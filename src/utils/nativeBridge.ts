@@ -609,10 +609,14 @@ export interface PollSdJobResult {
   nativeDiag?: Partial<SdServerRuntimeStatus>;
   status?: string;
   savedToDisk?: boolean;
+  mediaType?: 'image' | 'video';
   filePath?: string;
   mimeType?: string;
   width?: number;
   height?: number;
+  fps?: number;
+  frameCount?: number;
+  durationSec?: number;
   fileSize?: number;
   thumbnailDataUrl?: string;
   generationInfo?: string;
@@ -634,6 +638,10 @@ export interface PollSdJobResult {
   } | null;
   result?: {
     output_format?: string;
+    mime_type?: string;
+    fps?: number;
+    frame_count?: number;
+    b64_json?: string;
     images?: Array<{
       index?: number;
       b64_json?: string;

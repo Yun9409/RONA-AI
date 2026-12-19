@@ -400,9 +400,43 @@ export function buildRonaBootstrapScript(options: {
       generate: function (req) {
         var clean = Object.assign({}, req || {});
         var sig = clean.signal;
+        var onProgress = typeof clean.onProgress === 'function' ? clean.onProgress : null;
         delete clean.signal;
         delete clean.onProgress;
-        return sendRpc('videos.generate', clean, sig);
+        if (sig && sig.aborted) {
+          return Promise.reject(new DOMException('Aborted', 'AbortError'));
+        }
+        var requestId = nextId('vid');
+        if (onProgress) {
+          activeProgressHandlers.set(requestId, onProgress);
+        }
+        return new Promise(function (resolve, reject) {
+          var onAbort = function () {
+            pendingRpc.delete(requestId);
+            activeProgressHandlers.delete(requestId);
+            postToHost({ __ronaAbort: true, requestId: requestId });
+            reject(new DOMException('Aborted', 'AbortError'));
+          };
+          if (sig) sig.addEventListener('abort', onAbort, { once: true });
+          pendingRpc.set(requestId, {
+            resolve: function (val) {
+              if (sig) sig.removeEventListener('abort', onAbort);
+              activeProgressHandlers.delete(requestId);
+              resolve(val);
+            },
+            reject: function (err) {
+              if (sig) sig.removeEventListener('abort', onAbort);
+              activeProgressHandlers.delete(requestId);
+              reject(err);
+            }
+          });
+          postToHost({
+            __ronaRpc: true,
+            requestId: requestId,
+            method: 'videos.generate',
+            params: clean
+          });
+        });
       },
       cancel: function () { return sendRpc('videos.cancel'); }
     },

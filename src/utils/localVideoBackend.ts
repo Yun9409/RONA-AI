@@ -1,0 +1,727 @@
+import { Capacitor } from '@capacitor/core';
+import { getNativeWebViewFetch } from '@rona/core-ai';
+import type {
+  RonaVideoGenerateRequest,
+  RonaVideoGenerateResponse,
+  RonaVideoProgress,
+} from '../sdk/ronaSdkTypes';
+import type { EngineSettings } from '../types/studio';
+import { saveGalleryImageToIdb } from './imageGalleryIdb';
+import {
+  getLocalSdAuthToken,
+  isNativeAndroidApp,
+  KoraOnDevice,
+  setLocalSdAuthToken,
+  type SdVaultFileEntry,
+} from './nativeBridge';
+import { resolveSdStudioSettings } from './sdStudioHelpers';
+
+export interface LocalVideoModelBundle {
+  modelKey: 'wan22_5b' | 'wan22_14b' | 'minimax_h3' | 'neodragon';
+  displayName: string;
+  ready: boolean;
+  diffusionModelPath?: string;
+  highNoiseDiffusionModelPath?: string;
+  vaePath?: string;
+  taePath?: string;
+  t5xxlPath?: string;
+  llmPath?: string;
+  clipVisionPath?: string;
+  backend?: string;
+  hexagonDevices?: string;
+  missingComponents: string[];
+}
+
+export interface MobileSafeVideoParams {
+  width: number;
+  height: number;
+  videoFrames: number;
+  fps: number;
+  steps: number;
+  cfgScale: number;
+  flowShift: number;
+  seed: number;
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+function normLower(s?: string): string {
+  return (s || '').trim().toLowerCase();
+}
+
+function isWan22_5bName(s: string): boolean {
+  const low = s.toLowerCase();
+  return /wan[-_. ]?2\.?2/i.test(low) && /(5b|ti2v)/i.test(low) && !/vae|umt5|t5xxl|clip|audio/i.test(low);
+}
+
+function isWan22_14bName(s: string): boolean {
+  const low = s.toLowerCase();
+  return /wan[-_. ]?2\.?2/i.test(low) && /(a14b|14b)/i.test(low) && !/vae|umt5|t5xxl|clip|audio/i.test(low);
+}
+
+function isMiniMaxH3Name(s: string): boolean {
+  const low = s.toLowerCase();
+  return /minimax[-_. ]?h3/i.test(low) && !/vae|qwen|audio/i.test(low);
+}
+
+function isWan22VaeName(s: string): boolean {
+  const low = s.toLowerCase();
+  return /wan[-_. ]?2\.?2.*vae|vae.*wan[-_. ]?2\.?2/i.test(low);
+}
+
+function isWan21VaeName(s: string): boolean {
+  const low = s.toLowerCase();
+  return /wan[-_. ]?2\.?1.*vae|vae.*wan[-_. ]?2\.?1/i.test(low);
+}
+
+function isAnyWanVaeName(s: string): boolean {
+  const low = s.toLowerCase();
+  return /wan.*vae|vae.*wan/i.test(low);
+}
+
+function isUmt5EncoderName(s: string): boolean {
+  const low = s.toLowerCase();
+  return /umt5/i.test(low);
+}
+
+function isTaeVideoName(s: string): boolean {
+  const low = s.toLowerCase();
+  return /taew|taehv/i.test(low);
+}
+
+function isClipVisionName(s: string): boolean {
+  const low = s.toLowerCase();
+  return /clip[-_. ]?vision/i.test(low);
+}
+
+function isMiniMaxLlmName(s: string): boolean {
+  const low = s.toLowerCase();
+  return /qwen3[-_. ]?vl|minimax.*(llm|text|encoder)/i.test(low);
+}
+
+function isMiniMaxVaeName(s: string): boolean {
+  const low = s.toLowerCase();
+  return /minimax.*vae|visual[-_. ]?vae/i.test(low);
+}
+
+/**
+ * Resolves installed local video diffusion weights and required companion components
+ * (VAE / UMT5 / Qwen3-VL / HighNoise) from both configured SD models and Android SD vault files.
+ */
+export function resolveLocalVideoModelBundle(
+  settings: EngineSettings,
+  vaultFiles: ReadonlyArray<SdVaultFileEntry>,
+  requestedPreset?: string
+): LocalVideoModelBundle {
+  const preset = (requestedPreset || 'wan22_5b').trim() as LocalVideoModelBundle['modelKey'];
+  if (preset === 'neodragon') {
+    return {
+      modelKey: 'neodragon',
+      displayName: 'Neodragon',
+      ready: false,
+      missingComponents: ['모바일 NPU 가중치·어댑터 준비 중'],
+    };
+  }
+
+  const sdStudio = resolveSdStudioSettings(settings.sdStudio);
+  const configuredModels = sdStudio.models || [];
+  const allVault = [...vaultFiles];
+
+  const findVault = (
+    pred: (f: SdVaultFileEntry) => boolean,
+    preferredCategories?: Array<SdVaultFileEntry['category']>
+  ): SdVaultFileEntry | undefined => {
+    if (preferredCategories && preferredCategories.length > 0) {
+      const hit = allVault.find((f) => preferredCategories.includes(f.category) && pred(f));
+      if (hit) return hit;
+    }
+    return allVault.find(pred);
+  };
+
+  if (preset === 'minimax_h3') {
+    const cfg = configuredModels.find((m) =>
+      isMiniMaxH3Name(`${m.name || ''} ${m.diffusionModelPath || ''} ${m.checkpointPath || ''}`)
+    );
+    const ditFile = findVault((f) => isMiniMaxH3Name(`${f.name} ${f.path}`), ['checkpoints']);
+    const diffusionModelPath = cfg?.diffusionModelPath || cfg?.checkpointPath || ditFile?.path;
+    const vaePath =
+      cfg?.vaePath ||
+      findVault((f) => isMiniMaxVaeName(`${f.name} ${f.path}`), ['vae'])?.path;
+    const llmPath =
+      cfg?.llmPath ||
+      findVault((f) => isMiniMaxLlmName(`${f.name} ${f.path}`), ['encoders', 'checkpoints'])?.path;
+
+    const missing: string[] = [];
+    if (!diffusionModelPath) missing.push('MiniMax-H3 모델 파일');
+    if (!vaePath) missing.push('MiniMax-H3 Visual VAE');
+    if (!llmPath) missing.push('Qwen3-VL 텍스트 인코더');
+
+    return {
+      modelKey: 'minimax_h3',
+      displayName: cfg?.name || ditFile?.name || 'MiniMax-H3',
+      ready: missing.length === 0,
+      diffusionModelPath,
+      vaePath,
+      llmPath,
+      backend: cfg?.backend,
+      hexagonDevices: cfg?.devices,
+      missingComponents: missing,
+    };
+  }
+
+  if (preset === 'wan22_14b') {
+    const cfg = configuredModels.find((m) =>
+      isWan22_14bName(`${m.name || ''} ${m.diffusionModelPath || ''} ${m.checkpointPath || ''}`)
+    );
+    const lowFile =
+      findVault((f) => isWan22_14bName(`${f.name} ${f.path}`) && /low[-_. ]?noise/i.test(`${f.name} ${f.path}`), ['checkpoints']) ||
+      findVault((f) => isWan22_14bName(`${f.name} ${f.path}`) && !/high[-_. ]?noise/i.test(`${f.name} ${f.path}`), ['checkpoints']) ||
+      findVault((f) => isWan22_14bName(`${f.name} ${f.path}`), ['checkpoints']);
+    const highFile = findVault(
+      (f) => isWan22_14bName(`${f.name} ${f.path}`) && /high[-_. ]?noise/i.test(`${f.name} ${f.path}`),
+      ['checkpoints']
+    );
+    const diffusionModelPath = cfg?.diffusionModelPath || cfg?.checkpointPath || lowFile?.path;
+    const highNoiseDiffusionModelPath =
+      cfg?.highNoiseDiffusionModelPath ||
+      (highFile && highFile.path !== diffusionModelPath ? highFile.path : undefined);
+    const vaePath =
+      cfg?.vaePath ||
+      findVault((f) => isWan21VaeName(`${f.name} ${f.path}`), ['vae'])?.path ||
+      findVault((f) => isAnyWanVaeName(`${f.name} ${f.path}`), ['vae'])?.path;
+    const taePath =
+      cfg?.taePath ||
+      findVault((f) => isTaeVideoName(`${f.name} ${f.path}`), ['vae'])?.path;
+    const t5xxlPath =
+      cfg?.t5xxlPath ||
+      findVault((f) => isUmt5EncoderName(`${f.name} ${f.path}`), ['encoders'])?.path;
+    const clipVisionPath =
+      cfg?.clipVisionPath ||
+      findVault((f) => isClipVisionName(`${f.name} ${f.path}`), ['encoders'])?.path;
+
+    const missing: string[] = [];
+    if (!diffusionModelPath) missing.push('Wan 2.2 14B GGUF/Safetensors 모델');
+    if (!vaePath && !taePath) missing.push('wan_2.1_vae.safetensors');
+    if (!t5xxlPath) missing.push('umt5-xxl 인코더(GGUF/Safetensors)');
+
+    return {
+      modelKey: 'wan22_14b',
+      displayName: cfg?.name || lowFile?.name || 'Wan 2.2 14B',
+      ready: missing.length === 0,
+      diffusionModelPath,
+      highNoiseDiffusionModelPath,
+      vaePath,
+      taePath,
+      t5xxlPath,
+      clipVisionPath,
+      backend: cfg?.backend,
+      hexagonDevices: cfg?.devices,
+      missingComponents: missing,
+    };
+  }
+
+  // Default: Wan 2.2 TI2V 5B (Priority 1 on-device mobile model)
+  const cfg = configuredModels.find((m) =>
+    isWan22_5bName(`${m.name || ''} ${m.diffusionModelPath || ''} ${m.checkpointPath || ''}`)
+  );
+  const ditFile = findVault((f) => isWan22_5bName(`${f.name} ${f.path}`), ['checkpoints']);
+  const diffusionModelPath = cfg?.diffusionModelPath || cfg?.checkpointPath || ditFile?.path;
+  const vaePath =
+    cfg?.vaePath ||
+    findVault((f) => isWan22VaeName(`${f.name} ${f.path}`), ['vae'])?.path ||
+    findVault((f) => isAnyWanVaeName(`${f.name} ${f.path}`), ['vae'])?.path;
+  const taePath =
+    cfg?.taePath ||
+    findVault((f) => isTaeVideoName(`${f.name} ${f.path}`), ['vae'])?.path;
+  const t5xxlPath =
+    cfg?.t5xxlPath ||
+    findVault((f) => isUmt5EncoderName(`${f.name} ${f.path}`), ['encoders'])?.path;
+
+  const missing: string[] = [];
+  if (!diffusionModelPath) missing.push('Wan2.2-TI2V-5B GGUF 모델');
+  if (!vaePath && !taePath) missing.push('Wan2.2_VAE.safetensors');
+  if (!t5xxlPath) missing.push('umt5-xxl 인코더(GGUF/Safetensors)');
+
+  return {
+    modelKey: 'wan22_5b',
+    displayName: cfg?.name || ditFile?.name || 'Wan 2.2 TI2V 5B',
+    ready: missing.length === 0,
+    diffusionModelPath,
+    vaePath,
+    taePath,
+    t5xxlPath,
+    backend: cfg?.backend,
+    hexagonDevices: cfg?.devices,
+    missingComponents: missing,
+  };
+}
+
+/**
+ * Aligns requested video generation parameters to Wan 2.2 / sd.cpp constraints
+ * and mobile RAM/thermal safety bounds (16px spatial alignment, 4k+1 temporal frames).
+ */
+export function computeMobileSafeVideoParams(
+  req: Pick<RonaVideoGenerateRequest, 'width' | 'height' | 'durationSec' | 'fps' | 'steps' | 'cfgScale' | 'seed'>,
+  totalRamGb?: number
+): MobileSafeVideoParams {
+  const snap16 = (v: number, lo: number, hi: number) => {
+    const clamped = Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo));
+    return Math.max(lo, Math.round(clamped / 16) * 16);
+  };
+  const lowRamDevice = typeof totalRamGb === 'number' && totalRamGb > 0 && totalRamGb <= 12.5;
+  const maxLongEdge = lowRamDevice ? 640 : 832;
+  let width = snap16(req.width || 640, 256, maxLongEdge);
+  let height = snap16(req.height || 384, 256, maxLongEdge);
+  if (width * height > maxLongEdge * 480) {
+    const scale = Math.sqrt((maxLongEdge * 480) / (width * height));
+    width = snap16(width * scale, 256, maxLongEdge);
+    height = snap16(height * scale, 256, maxLongEdge);
+  }
+
+  const fps = Math.max(8, Math.min(24, Math.round(req.fps || 16)));
+  const rawDuration = Math.max(1, Math.min(5, Number(req.durationSec) || 2));
+  const rawFrames = Math.round(rawDuration * fps) + 1;
+  const maxFrames = lowRamDevice ? 25 : 49;
+  const clampedFrames = Math.max(5, Math.min(maxFrames, rawFrames));
+  // Wan 2.2 requires 4k+1 frames (5, 9, 13, 17, 21, 25, 29, 33, ...)
+  const videoFrames = Math.max(5, Math.floor((clampedFrames - 1) / 4) * 4 + 1);
+
+  const steps = Math.max(4, Math.min(40, Math.round(req.steps || 16)));
+  const cfgScale = Math.max(1.0, Math.min(12.0, Number.isFinite(req.cfgScale) ? Number(req.cfgScale) : 5.0));
+  const seed =
+    typeof req.seed === 'number' && Number.isFinite(req.seed) && req.seed >= 0
+      ? Math.floor(req.seed)
+      : Math.floor(Math.random() * 2_147_483_647);
+
+  return {
+    width,
+    height,
+    videoFrames,
+    fps,
+    steps,
+    cfgScale,
+    flowShift: 3.0,
+    seed,
+  };
+}
+
+let activeLocalVideoAbort: AbortController | null = null;
+let activeLocalVideoCancelCtx: { baseUrl: string; token: string; jobId: string } | null = null;
+
+export async function cancelActiveLocalVideoJob(): Promise<void> {
+  const ctx = activeLocalVideoCancelCtx;
+  activeLocalVideoAbort?.abort();
+  if (ctx?.baseUrl && ctx.jobId) {
+    const doFetch: typeof fetch = getNativeWebViewFetch() || fetch;
+    try {
+      await doFetch(`${ctx.baseUrl}/sdcpp/v1/jobs/${encodeURIComponent(ctx.jobId)}/cancel`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(ctx.token ? { Authorization: `Bearer ${ctx.token}` } : {}),
+        },
+        body: '{}',
+      });
+    } catch {
+      // Fall through
+    }
+  }
+}
+
+async function probeSdServerVideoFormat(baseUrl: string, token: string): Promise<'webm' | 'avi'> {
+  const doFetch: typeof fetch = getNativeWebViewFetch() || fetch;
+  try {
+    const res = await doFetch(`${baseUrl}/sdcpp/v1/capabilities`, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        output_formats_by_mode?: { vid_gen?: string[] };
+      };
+      const fmts = data?.output_formats_by_mode?.vid_gen;
+      if (Array.isArray(fmts)) {
+        if (fmts.includes('webm')) return 'webm';
+        if (fmts.includes('avi')) return 'avi';
+      }
+    }
+  } catch {
+    // Default safely to avi (auto-transcoded to H.264 MP4 by KoraOnDevicePlugin.pollSdJob)
+  }
+  return 'avi';
+}
+
+function stripDataUrlPrefix(raw?: string): string {
+  const s = (raw || '').trim();
+  if (!s) return '';
+  const idx = s.indexOf(',');
+  return s.startsWith('data:') && idx >= 0 ? s.slice(idx + 1) : s;
+}
+
+export async function generateLocalAndroidVideo(
+  settings: EngineSettings,
+  req: RonaVideoGenerateRequest,
+  onProgress?: (p: RonaVideoProgress) => void
+): Promise<RonaVideoGenerateResponse> {
+  if (!isNativeAndroidApp()) {
+    return {
+      ok: false,
+      ready: false,
+      status: 'not_connected',
+      mode: 'local',
+      message: '로컬 영상 생성은 Android 기기 환경에서 지원됩니다.',
+    };
+  }
+
+  const startedAt = Date.now();
+  const emit = (phase: string, percent?: number, extra?: Partial<RonaVideoProgress>) => {
+    try {
+      onProgress?.({
+        phase,
+        percent,
+        elapsedMs: Date.now() - startedAt,
+        ...extra,
+      });
+    } catch {
+      // Ignore detached callback
+    }
+  };
+
+  const vaultRes = await KoraOnDevice.listSdVaultFiles().catch(() => ({ files: [] as SdVaultFileEntry[] }));
+  const bundle = resolveLocalVideoModelBundle(settings, vaultRes.files || [], req.modelPreset);
+  if (bundle.modelKey === 'neodragon') {
+    return {
+      ok: false,
+      ready: false,
+      status: 'preparing',
+      mode: 'local',
+      message: 'Neodragon은 모바일 NPU용 가중치와 어댑터를 준비 중이어서 아직 생성을 시작할 수 없습니다.',
+    };
+  }
+  if (!bundle.ready || !bundle.diffusionModelPath) {
+    return {
+      ok: false,
+      ready: false,
+      status: 'model_missing',
+      mode: 'local',
+      message: `로컬 영상 모델 구성이 부족합니다. 누락된 파일: ${bundle.missingComponents.join(', ')}`,
+    };
+  }
+
+  const ac = new AbortController();
+  activeLocalVideoAbort = ac;
+  const onExternalAbort = () => ac.abort();
+  if (req.signal?.aborted) {
+    ac.abort();
+  } else {
+    req.signal?.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  let keepAliveSet = false;
+  try {
+    emit('기기 메모리 확인 및 로컬 영상 엔진 준비 중…', 3, { stage: 'loading' });
+    const hw = await KoraOnDevice.getHardwareMetrics().catch(() => null);
+    const safeParams = computeMobileSafeVideoParams(req, hw?.totalRamGB);
+
+    if (ac.signal.aborted) {
+      return {
+        ok: false,
+        ready: true,
+        status: 'cancelled',
+        mode: 'local',
+        message: '영상 생성을 중단했습니다.',
+      };
+    }
+
+    try {
+      await KoraOnDevice.setKeepAliveWorkloadState?.({ imageActive: true });
+      keepAliveSet = true;
+    } catch {
+      // Ignore optional keepalive notification errors
+    }
+
+    emit(`${bundle.displayName} 로컬 엔진 로드 중…`, 10, { stage: 'loading' });
+    const startRes = await KoraOnDevice.startSdServer({
+      port: 8081,
+      modelName: bundle.displayName,
+      diffusionModelPath: bundle.diffusionModelPath,
+      ...(bundle.highNoiseDiffusionModelPath
+        ? { highNoiseDiffusionModelPath: bundle.highNoiseDiffusionModelPath }
+        : {}),
+      ...(bundle.vaePath ? { vaePath: bundle.vaePath } : {}),
+      ...(bundle.taePath ? { taePath: bundle.taePath } : {}),
+      ...(bundle.t5xxlPath ? { t5xxlPath: bundle.t5xxlPath } : {}),
+      ...(bundle.llmPath ? { llmPath: bundle.llmPath } : {}),
+      ...(bundle.clipVisionPath ? { clipVisionPath: bundle.clipVisionPath } : {}),
+      backend: bundle.backend || 'auto',
+      hexagonDevices: bundle.hexagonDevices || '',
+      offloadParamsToCpu: 'on',
+      keepClipOnCpu: 'on',
+      vaeTiling: 'on',
+      flashAttn: 'on',
+      diffusionFlashAttn: 'on',
+    });
+
+    if (!startRes?.ok || !startRes.baseUrl) {
+      throw new Error('로컬 SD/영상 엔진 서버를 시작하지 못했습니다.');
+    }
+    const baseUrl = startRes.baseUrl.replace(/\/+$/, '');
+    const token = (startRes.localApiToken || getLocalSdAuthToken() || '').trim();
+    if (token) setLocalSdAuthToken(token, startRes.port);
+
+    if (ac.signal.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+
+    const outputFormat = await probeSdServerVideoFormat(baseUrl, token);
+    emit(`영상 생성 요청 전송 중 (${safeParams.width}×${safeParams.height}, ${safeParams.videoFrames}프레임)…`, 18, {
+      stage: 'conditioning',
+    });
+
+    const payload: Record<string, unknown> = {
+      prompt: req.prompt.trim(),
+      negative_prompt:
+        (req.negativePrompt || '').trim() ||
+        'lowres, blurry, flicker, watermark, distorted motion',
+      width: safeParams.width,
+      height: safeParams.height,
+      seed: safeParams.seed,
+      video_frames: safeParams.videoFrames,
+      fps: safeParams.fps,
+      sample_params: {
+        scheduler: 'discrete',
+        sample_method: 'euler',
+        sample_steps: safeParams.steps,
+        flow_shift: safeParams.flowShift,
+        guidance: {
+          txt_cfg: safeParams.cfgScale,
+          img_cfg: safeParams.cfgScale,
+        },
+      },
+      vae_tiling_params: {
+        enabled: true,
+        temporal_tiling: true,
+        target_overlap: 0.5,
+        extra_tiling_args: 'temporal_decode_frames=1',
+      },
+      preview: 'none',
+      output_format: outputFormat,
+      output_compression: 88,
+    };
+
+    if (req.inputMode === 'i2v' && req.initImageDataUrl) {
+      const b64 = stripDataUrlPrefix(req.initImageDataUrl);
+      if (b64) {
+        payload.init_image = b64;
+      }
+    }
+
+    const doFetch: typeof fetch = getNativeWebViewFetch() || fetch;
+    const submitRes = await doFetch(`${baseUrl}/sdcpp/v1/vid_gen`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const submitText = await submitRes.text();
+    if (!submitRes.ok) {
+      throw new Error(`로컬 영상 생성 시작 실패(${submitRes.status}): ${submitText.slice(0, 260)}`);
+    }
+    const submitJson = JSON.parse(submitText) as { id?: string; poll_url?: string };
+    const jobId = (submitJson.id || '').trim();
+    if (!jobId) {
+      throw new Error('로컬 영상 작업 ID를 받지 못했습니다.');
+    }
+    const pollPath = (submitJson.poll_url || `/sdcpp/v1/jobs/${encodeURIComponent(jobId)}`).trim();
+    const pollUrl = pollPath.startsWith('http') ? pollPath : `${baseUrl}${pollPath.startsWith('/') ? '' : '/'}${pollPath}`;
+    activeLocalVideoCancelCtx = { baseUrl, token, jobId };
+
+    let lastPreviewKey = '';
+    while (true) {
+      if (ac.signal.aborted) {
+        await cancelActiveLocalVideoJob();
+        return {
+          ok: false,
+          ready: true,
+          status: 'cancelled',
+          mode: 'local',
+          message: '영상 생성을 중단했습니다.',
+        };
+      }
+
+      const polled = await KoraOnDevice.pollSdJob({
+        url: pollUrl,
+        token,
+        timeoutMs: 25000,
+        saveCompletedToDisk: true,
+        lastPreviewKey,
+        includeLogs: false,
+      });
+
+      const status = normLower(polled.status);
+      const diag = polled.nativeDiag;
+      const step =
+        typeof polled.preview?.step === 'number' && polled.preview.step > 0
+          ? polled.preview.step
+          : typeof diag?.liveStep === 'number' && diag.liveStep > 0
+            ? diag.liveStep
+            : undefined;
+      const totalSteps =
+        typeof polled.preview?.total_steps === 'number' && polled.preview.total_steps > 0
+          ? polled.preview.total_steps
+          : typeof diag?.liveTotalSteps === 'number' && diag.liveTotalSteps > 0
+            ? diag.liveTotalSteps
+            : safeParams.steps;
+
+      if (polled.preview && typeof polled.preview.step === 'number') {
+        lastPreviewKey = `${polled.preview.pass ?? 0}:${polled.preview.step}`;
+      }
+
+      if (status === 'completed') {
+        if (!polled.savedToDisk || !polled.filePath) {
+          throw new Error('영상 파일 저장 결과를 확인하지 못했습니다.');
+        }
+        const mimeType = polled.mimeType || (polled.filePath.endsWith('.webm') ? 'video/webm' : 'video/mp4');
+        const videoUrl = Capacitor.convertFileSrc(polled.filePath);
+        const fileName = polled.filePath.split(/[/\\]/).pop() || `lana-video-${Date.now()}.mp4`;
+        const elapsedMs = Date.now() - startedAt;
+        const finalWidth = polled.width && polled.width > 0 ? polled.width : safeParams.width;
+        const finalHeight = polled.height && polled.height > 0 ? polled.height : safeParams.height;
+        const finalFps = polled.fps && polled.fps > 0 ? polled.fps : safeParams.fps;
+        const finalFrames = polled.frameCount && polled.frameCount > 0 ? polled.frameCount : safeParams.videoFrames;
+        const finalDuration =
+          typeof polled.durationSec === 'number' && polled.durationSec > 0
+            ? polled.durationSec
+            : Number((finalFrames / finalFps).toFixed(2));
+
+        let galleryItemId: string | undefined;
+        try {
+          galleryItemId = `rona-vid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          await saveGalleryImageToIdb(
+            {
+              id: galleryItemId,
+              dataUrl: videoUrl,
+              nativePath: polled.filePath,
+              thumbnailDataUrl: polled.thumbnailDataUrl || undefined,
+              fileSize: polled.fileSize,
+              mimeType,
+              fileName,
+              mediaType: 'video',
+              prompt: req.prompt.trim(),
+              negativePrompt: req.negativePrompt || '',
+              width: finalWidth,
+              height: finalHeight,
+              steps: safeParams.steps,
+              cfgScale: safeParams.cfgScale,
+              sampler: 'euler',
+              seed: safeParams.seed,
+              model: bundle.displayName,
+              backend: 'sd',
+              source: 'webui',
+              createdAt: new Date().toISOString(),
+            },
+            { force: true }
+          );
+          window.dispatchEvent(new CustomEvent('kora:gallery-updated', { detail: { addedCount: 1 } }));
+        } catch {
+          galleryItemId = undefined;
+        }
+
+        emit('영상 생성 완료', 100, { step: totalSteps, totalSteps, stage: 'done' });
+        return {
+          ok: true,
+          ready: true,
+          status: 'done',
+          mode: 'local',
+          message: `로컬 영상 생성이 완료되었습니다 (${finalWidth}×${finalHeight}, ${finalFrames}프레임 · ${(elapsedMs / 1000).toFixed(1)}초).`,
+          videoUrl,
+          mimeType,
+          width: finalWidth,
+          height: finalHeight,
+          fps: finalFps,
+          frameCount: finalFrames,
+          durationSec: finalDuration,
+          nativePath: polled.filePath,
+          fileName,
+          galleryItemId,
+          seed: safeParams.seed,
+          model: bundle.displayName,
+          elapsedMs,
+        };
+      }
+
+      if (status === 'cancelled') {
+        return {
+          ok: false,
+          ready: true,
+          status: 'cancelled',
+          mode: 'local',
+          message: '영상 생성을 중단했습니다.',
+        };
+      }
+
+      if (status === 'failed') {
+        const errMsg = polled.error?.message || diag?.crashReason || '로컬 영상 생성에 실패했습니다.';
+        throw new Error(errMsg);
+      }
+
+      const stage = diag?.stage || polled.progress?.stage || 'generating';
+      let pct = 22;
+      let phaseText = '영상 프레임 생성 중…';
+      if (stage === 'conditioning') {
+        pct = 20;
+        phaseText = '텍스트·참조 이미지 인코딩 중…';
+      } else if (stage === 'vae_decode') {
+        pct = 92;
+        phaseText = '영상 프레임 디코딩 및 인코딩 중…';
+      } else if (step && totalSteps > 0) {
+        pct = Math.min(90, 24 + Math.round((step / totalSteps) * 66));
+        phaseText = `영상 샘플링 중 (${step}/${totalSteps})`;
+      }
+
+      emit(phaseText, pct, {
+        step,
+        totalSteps,
+        stage,
+        ...(polled.preview?.b64_json && !polled.preview.unchanged
+          ? { previewDataUrl: `data:image/png;base64,${polled.preview.b64_json}` }
+          : {}),
+      });
+
+      await sleep(700);
+    }
+  } catch (err) {
+    const isAbort =
+      ac.signal.aborted || (err instanceof DOMException && err.name === 'AbortError');
+    if (isAbort) {
+      return {
+        ok: false,
+        ready: true,
+        status: 'cancelled',
+        mode: 'local',
+        message: '영상 생성을 중단했습니다.',
+      };
+    }
+    return {
+      ok: false,
+      ready: true,
+      status: 'error',
+      mode: 'local',
+      message: err instanceof Error ? err.message : '로컬 영상 생성 중 오류가 발생했습니다.',
+      elapsedMs: Date.now() - startedAt,
+    };
+  } finally {
+    req.signal?.removeEventListener('abort', onExternalAbort);
+    if (activeLocalVideoAbort === ac) activeLocalVideoAbort = null;
+    activeLocalVideoCancelCtx = null;
+    if (keepAliveSet) {
+      void KoraOnDevice.setKeepAliveWorkloadState?.({ imageActive: false }).catch(() => undefined);
+    }
+  }
+}

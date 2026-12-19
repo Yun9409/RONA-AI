@@ -101,7 +101,10 @@ import {
   syncSdModelsRegistry,
 } from '../utils/sdStudioHelpers';
 import {
+  cancelActivePcServerVideoJob,
   fetchPcServerModels,
+  fetchPcServerVideoModels,
+  generatePcServerVideo,
   getEffectiveImageBackend,
   getEffectiveLlmRuntime,
   getPcServerStatusSnapshot,
@@ -113,6 +116,11 @@ import {
   unloadPcServerEngine,
   updatePcServerEngineSettings,
 } from '../utils/pcServerClient';
+import {
+  cancelActiveLocalVideoJob,
+  generateLocalAndroidVideo,
+  resolveLocalVideoModelBundle,
+} from '../utils/localVideoBackend';
 import {
   callIpc,
   consumePendingMiniAppLaunchPayload,
@@ -1542,49 +1550,110 @@ export function createRonaHostBridge(
             if (m.fileName) localCandidates.push(m.fileName);
             if (m.filePath) localCandidates.push(m.filePath);
           }
+          const isAndroid = isNativeAndroidApp();
+          const vaultFiles = isAndroid
+            ? (await KoraOnDevice.listSdVaultFiles().catch(() => null))?.files || []
+            : [];
+          for (const vf of vaultFiles) {
+            if (vf.name) localCandidates.push(vf.name);
+            if (vf.path) localCandidates.push(vf.path);
+          }
           const localDetectedModels = detectInstalledVideoModelKeys(localCandidates);
+
+          const localBundles = isAndroid
+            ? (['wan22_5b', 'wan22_14b', 'minimax_h3'] as const).map((k) =>
+                resolveLocalVideoModelBundle(s, vaultFiles, k)
+              )
+            : [];
+          const readyLocalBundle = localBundles.find((b) => b.ready);
+          const partialLocalBundle = localBundles.find(
+            (b) => !b.ready && Boolean(b.diffusionModelPath)
+          );
+          const localAvailableModels = localBundles
+            .filter((b) => Boolean(b.diffusionModelPath))
+            .map((b) => ({
+              id: b.modelKey,
+              name: b.displayName,
+              modelKey: b.modelKey,
+              ready: b.ready,
+              missingComponents: b.missingComponents,
+            }));
+
           const hasServer = hasPcServerConfigured(s);
           const serverSnap = hasServer ? await getPcServerStatusSnapshot(s).catch(() => null) : null;
           const serverReachable = Boolean(serverSnap?.reachable);
-          const serverModelsCatalog = serverReachable
-            ? await fetchPcServerModels(s, false).catch(() => null)
-            : null;
+          const [serverModelsCatalog, serverVideoInfo] = serverReachable
+            ? await Promise.all([
+                fetchPcServerModels(s, false).catch(() => null),
+                fetchPcServerVideoModels(s).catch(() => null),
+              ])
+            : [null, null];
           const serverCandidates = (serverModelsCatalog?.models || []).flatMap((m) => [
             m.id,
             m.filename,
             m.displayName,
             m.relativePath,
           ]);
-          const serverDetectedModels = detectInstalledVideoModelKeys(serverCandidates);
-          const hasHexagonHint = isNativeAndroidApp();
+          const serverDetectedModels = Array.from(
+            new Set([
+              ...detectInstalledVideoModelKeys(serverCandidates),
+              ...(serverVideoInfo?.detectedModels || []),
+            ])
+          );
+
+          const localReady = Boolean(isAndroid && readyLocalBundle);
+          const localStatus: RonaVideoBackendCapability['status'] = !isAndroid
+            ? 'not_connected'
+            : localReady
+              ? 'ready'
+              : 'model_missing';
+          const localMessage = !isAndroid
+            ? '로컬 영상 생성은 Android 기기 환경에서 지원됩니다.'
+            : localReady
+              ? `${readyLocalBundle?.displayName || '로컬 영상 모델'}이 준비되어 기기 안에서 바로 영상을 생성할 수 있습니다.`
+              : partialLocalBundle
+                ? `${partialLocalBundle.displayName} 모델이 감지되었으나 구성 파일이 부족합니다. 누락: ${partialLocalBundle.missingComponents.join(', ')}`
+                : '설치된 로컬 영상 모델이 없습니다. 아래 추천 모델을 모델허브에서 받아 준비할 수 있습니다.';
+
+          const serverReady = Boolean(serverReachable && serverVideoInfo?.ready);
+          const serverStatus: RonaVideoBackendCapability['status'] = !serverReachable
+            ? 'not_connected'
+            : !serverVideoInfo
+              ? 'preparing'
+              : serverReady
+                ? 'ready'
+                : 'model_missing';
+          const serverMessage = !serverReachable
+            ? 'PC 서버에 연결되어 있지 않습니다. 설정에서 PC 서버를 먼저 연결해 주세요.'
+            : !serverVideoInfo
+              ? '연결된 PC 서버를 최신 버전으로 업데이트하면 영상 생성을 사용할 수 있습니다.'
+              : serverVideoInfo.message ||
+                (serverReady
+                  ? 'PC 서버에서 영상을 바로 생성할 수 있습니다.'
+                  : 'PC 서버에 영상 모델 또는 구성 파일이 부족합니다.');
+
           const backends: RonaVideoBackendCapability[] = [
             {
               mode: 'local',
               label: '로컬 엔진',
-              ready: false,
-              status: localDetectedModels.length > 0
-                ? 'preparing'
-                : hasHexagonHint
-                  ? 'model_missing'
-                  : 'not_connected',
-              message: localDetectedModels.length > 0
-                ? '로컬 영상 모델 파일은 감지되었으나 모바일 영상 실행 연동이 아직 준비 중입니다.'
-                : hasHexagonHint
-                  ? '설치된 로컬 영상 모델이 없습니다. 아래 추천 모델을 모델허브에서 받아 준비할 수 있습니다.'
-                  : '로컬 영상 생성은 Android 기기 환경에서 지원됩니다.',
+              ready: localReady,
+              status: localStatus,
+              message: localMessage,
               detectedModels: localDetectedModels,
+              ...(partialLocalBundle ? { missingComponents: partialLocalBundle.missingComponents } : {}),
+              ...(localAvailableModels.length > 0 ? { availableModels: localAvailableModels } : {}),
             },
             {
               mode: 'server',
               label: 'PC 서버',
-              ready: false,
-              status: serverReachable ? 'preparing' : 'not_connected',
-              message: serverReachable
-                ? serverDetectedModels.length > 0
-                  ? 'PC 서버에 영상 모델 파일이 감지되었으나 영상 생성 백엔드가 아직 준비 중입니다.'
-                  : 'PC 서버는 연결되어 있으나 설치된 영상 모델과 영상 실행 백엔드가 아직 준비 중입니다.'
-                : 'PC 서버에 연결되어 있지 않습니다. 설정에서 PC 서버를 먼저 연결해 주세요.',
+              ready: serverReady,
+              status: serverStatus,
+              message: serverMessage,
               detectedModels: serverDetectedModels,
+              ...(serverVideoInfo?.missingComponents?.length
+                ? { missingComponents: serverVideoInfo.missingComponents }
+                : {}),
+              ...(serverVideoInfo?.models?.length ? { availableModels: serverVideoInfo.models } : {}),
             },
             {
               mode: 'external_api',
@@ -1634,50 +1703,82 @@ export function createRonaHostBridge(
             sendOk(noImgRes);
             return;
           }
+
           const s = options.getSettings();
-          let status: RonaVideoGenerateResponse['status'] = 'not_connected';
-          let message = '';
-          if (mode === 'local') {
-            if (!isNativeAndroidApp()) {
-              status = 'not_connected';
-              message = '로컬 영상 생성은 Android 기기 환경에서 지원됩니다.';
-            } else if (modelPreset === 'neodragon') {
-              status = 'preparing';
-              message = 'Neodragon은 모바일 NPU용 가중치와 어댑터를 준비 중이어서 아직 생성을 시작할 수 없습니다.';
-            } else if (modelPreset === 'minimax_h3') {
-              status = 'model_missing';
-              message = 'MiniMax-H3 모델이 설치되지 않았거나 로컬 실행이 준비 중입니다. 초대용량 모델이므로 PC 서버나 외부 API 병행을 권장합니다.';
-            } else if (modelPreset === 'wan22_14b') {
-              status = 'model_missing';
-              message = 'Wan 2.2 14B 모델이 설치되지 않았습니다. 대용량 고사양 모델이므로 폰 로컬 대신 PC 서버 실행을 권장합니다.';
-            } else {
-              status = 'model_missing';
-              message = '선택한 로컬 영상 모델이 아직 설치되지 않았거나 실행 연동이 준비 중입니다. 모델허브에서 추천 GGUF 모델을 먼저 확인해 주세요.';
-            }
-          } else if (mode === 'server') {
-            const reachable = hasPcServerConfigured(s)
-              ? Boolean((await getPcServerStatusSnapshot(s).catch(() => null))?.reachable)
-              : false;
-            status = reachable ? 'preparing' : 'not_connected';
-            message = reachable
-              ? 'PC 서버 영상 생성 백엔드가 아직 준비 중이어서 현재는 생성을 시작할 수 없습니다.'
-              : 'PC 서버에 연결되어 있지 않습니다. 설정에서 PC 서버 연결을 확인해 주세요.';
-          } else {
-            status = 'not_connected';
-            message = '외부 영상 API가 아직 연결되지 않아 생성을 시작할 수 없습니다.';
-          }
-          const resPayload: RonaVideoGenerateResponse = {
-            ok: false,
-            ready: false,
-            status,
-            mode,
-            message,
+          const videoAc = new AbortController();
+          activeControllers.set(req.requestId, { controller: videoAc, label: 'Lana 영상 생성 중…' });
+          updateActivity();
+          const emitVideoProgress = (chunk: {
+            phase: string;
+            percent?: number;
+            step?: number;
+            totalSteps?: number;
+            stage?: string;
+            previewDataUrl?: string;
+            elapsedMs?: number;
+          }) => {
+            postToIframe({
+              __ronaStreamChunk: true,
+              requestId: req.requestId,
+              chunk,
+            });
           };
-          sendOk(resPayload);
-          return;
+
+          const videoReq = {
+            mode,
+            inputMode,
+            prompt,
+            negativePrompt: typeof params.negativePrompt === 'string' ? params.negativePrompt : undefined,
+            modelPreset: modelPreset || undefined,
+            width: typeof params.width === 'number' && Number.isFinite(params.width) ? params.width : 832,
+            height: typeof params.height === 'number' && Number.isFinite(params.height) ? params.height : 480,
+            durationSec:
+              typeof params.durationSec === 'number' && Number.isFinite(params.durationSec)
+                ? params.durationSec
+                : 3,
+            fps: typeof params.fps === 'number' && Number.isFinite(params.fps) ? params.fps : 16,
+            steps: typeof params.steps === 'number' && Number.isFinite(params.steps) ? params.steps : undefined,
+            cfgScale:
+              typeof params.cfgScale === 'number' && Number.isFinite(params.cfgScale)
+                ? params.cfgScale
+                : undefined,
+            seed: typeof params.seed === 'number' && Number.isFinite(params.seed) ? params.seed : undefined,
+            initImageDataUrl:
+              typeof params.initImageDataUrl === 'string' ? params.initImageDataUrl : undefined,
+            signal: videoAc.signal,
+          } as const;
+
+          try {
+            if (mode === 'local') {
+              const resPayload = await generateLocalAndroidVideo(s, videoReq, emitVideoProgress);
+              sendOk(resPayload);
+              return;
+            }
+            if (mode === 'server') {
+              const resPayload = await generatePcServerVideo(s, videoReq, emitVideoProgress);
+              sendOk(resPayload);
+              return;
+            }
+            const extRes: RonaVideoGenerateResponse = {
+              ok: false,
+              ready: false,
+              status: 'not_connected',
+              mode: 'external_api',
+              message: '외부 영상 API가 아직 연결되지 않아 생성을 시작할 수 없습니다.',
+            };
+            sendOk(extRes);
+            return;
+          } finally {
+            activeControllers.delete(req.requestId);
+            updateActivity();
+          }
         }
 
         case 'videos.cancel': {
+          await Promise.allSettled([
+            cancelActiveLocalVideoJob(),
+            cancelActivePcServerVideoJob(),
+          ]);
           sendOk(null);
           return;
         }
@@ -1711,6 +1812,42 @@ export function createRonaHostBridge(
 
         case 'gallery.save': {
           const dataUrl = typeof params.dataUrl === 'string' ? params.dataUrl : '';
+          const nativePath = typeof params.nativePath === 'string' ? params.nativePath.trim() : '';
+          const mimeType = typeof params.mimeType === 'string' ? params.mimeType.trim() : '';
+          const fileName = typeof params.fileName === 'string' ? params.fileName.trim() : '';
+          const isVideoSave =
+            params.mediaType === 'video' ||
+            dataUrl.startsWith('data:video/') ||
+            mimeType.startsWith('video/') ||
+            /\.(mp4|webm|mov)$/i.test(nativePath || fileName);
+
+          if (isVideoSave) {
+            const safeMime = mimeType || (dataUrl.startsWith('data:video/webm') || /\.webm$/i.test(nativePath || fileName) ? 'video/webm' : 'video/mp4');
+            const ext = safeMime.includes('webm') ? 'webm' : 'mp4';
+            const saveName = fileName || `lana-video-${Date.now()}.${ext}`;
+            if (isNativeAndroidApp()) {
+              let exportDataUrl = dataUrl.startsWith('data:video/') ? dataUrl : '';
+              if (!nativePath && !exportDataUrl && (dataUrl.startsWith('http://') || dataUrl.startsWith('https://'))) {
+                const resp = await fetch(dataUrl);
+                if (!resp.ok) throw new Error('영상 파일을 내려받지 못했습니다.');
+                const buf = new Uint8Array(await resp.arrayBuffer());
+                exportDataUrl = `data:${safeMime};base64,${bytesToBase64(buf)}`;
+              }
+              await KoraOnDevice.saveGalleryImagesToDevice({
+                items: [
+                  {
+                    dataUrl: exportDataUrl,
+                    fileName: saveName,
+                    ...(nativePath ? { nativePath } : {}),
+                    mimeType: safeMime,
+                  },
+                ],
+              });
+            }
+            sendOk({ id: saveName, width: 0, height: 0 });
+            return;
+          }
+
           if (!dataUrl.startsWith('data:image/')) {
             throw new Error('gallery.save requires a valid data:image/* dataUrl.');
           }

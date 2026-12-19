@@ -6605,6 +6605,106 @@ public class KoraOnDevicePlugin extends Plugin {
                         call.resolve(completedRet);
                         return;
                     }
+
+                    // Video generation completion (kind == "vid_gen", result.b64_json)
+                    final String rawVideoB64Init = resultObj != null ? resultObj.optString("b64_json", "") : "";
+                    if (!rawVideoB64Init.isEmpty()) {
+                        String rawVideoB64 = rawVideoB64Init;
+                        int commaIdx = rawVideoB64.indexOf(',');
+                        if (rawVideoB64.startsWith("data:") && commaIdx >= 0) {
+                            rawVideoB64 = rawVideoB64.substring(commaIdx + 1);
+                        }
+                        final int reportedFps = resultObj != null ? Math.max(1, resultObj.optInt("fps", 16)) : 16;
+                        final int reportedFrames = resultObj != null ? Math.max(0, resultObj.optInt("frame_count", 0)) : 0;
+                        final String reportedFormat = resultObj != null ? safeTrimStr(resultObj.optString("output_format", "")) : "";
+                        final String reportedMime = resultObj != null ? safeTrimStr(resultObj.optString("mime_type", "")) : "";
+                        final Object genInfoRaw = resultObj != null ? resultObj.opt("generation_info") : null;
+                        final String genInfoStr = genInfoRaw instanceof JSONObject
+                            ? genInfoRaw.toString()
+                            : (genInfoRaw != null && genInfoRaw != JSONObject.NULL ? String.valueOf(genInfoRaw) : "");
+                        // Release JSON objects before base64 decoding to minimize Java heap peak
+                        root = null;
+                        resultObj = null;
+                        imagesArr = null;
+                        firstImg = null;
+                        byte[] mediaBytes = Base64.decode(rawVideoB64, Base64.DEFAULT);
+                        rawVideoB64 = null;
+
+                        File outDir = new File(getContext().getFilesDir(), "rona_generated_videos");
+                        if (!outDir.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            outDir.mkdirs();
+                        }
+                        ensureNoMediaFile(outDir, false);
+                        final String baseName = "sd_vid_" + System.currentTimeMillis() + "_" + (int) (Math.random() * 100000);
+                        File outFile;
+                        String finalMime;
+                        RonaVideoTranscoder.VideoInfo videoInfo;
+
+                        if (RonaVideoTranscoder.isWebmBytes(mediaBytes)) {
+                            outFile = new File(outDir, baseName + ".webm");
+                            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                                fos.write(mediaBytes);
+                                fos.flush();
+                            }
+                            finalMime = "video/webm";
+                            mediaBytes = null;
+                            videoInfo = RonaVideoTranscoder.inspectVideoFile(outFile, reportedFps, reportedFrames);
+                        } else if (RonaVideoTranscoder.isMp4Bytes(mediaBytes)) {
+                            outFile = new File(outDir, baseName + ".mp4");
+                            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                                fos.write(mediaBytes);
+                                fos.flush();
+                            }
+                            finalMime = "video/mp4";
+                            mediaBytes = null;
+                            videoInfo = RonaVideoTranscoder.inspectVideoFile(outFile, reportedFps, reportedFrames);
+                        } else if (RonaVideoTranscoder.isAviBytes(mediaBytes)) {
+                            outFile = new File(outDir, baseName + ".mp4");
+                            videoInfo = RonaVideoTranscoder.transcodeMjpgAviToMp4(mediaBytes, outFile, reportedFps);
+                            finalMime = "video/mp4";
+                            mediaBytes = null;
+                        } else if (RonaVideoTranscoder.isWebpBytes(mediaBytes)) {
+                            outFile = new File(outDir, baseName + ".webp");
+                            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                                fos.write(mediaBytes);
+                                fos.flush();
+                            }
+                            finalMime = "image/webp";
+                            mediaBytes = null;
+                            videoInfo = new RonaVideoTranscoder.VideoInfo(0, 0, reportedFps, reportedFrames,
+                                reportedFrames > 0 ? ((double) reportedFrames / (double) reportedFps) : 0.0, "");
+                        } else {
+                            String fallbackExt = "webm".equalsIgnoreCase(reportedFormat) ? ".webm" : ".mp4";
+                            outFile = new File(outDir, baseName + fallbackExt);
+                            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                                fos.write(mediaBytes);
+                                fos.flush();
+                            }
+                            finalMime = !reportedMime.isEmpty() ? reportedMime : ("webm".equalsIgnoreCase(reportedFormat) ? "video/webm" : "video/mp4");
+                            mediaBytes = null;
+                            videoInfo = RonaVideoTranscoder.inspectVideoFile(outFile, reportedFps, reportedFrames);
+                        }
+
+                        JSObject completedRet = new JSObject();
+                        completedRet.put("status", "completed");
+                        completedRet.put("savedToDisk", true);
+                        completedRet.put("mediaType", "video");
+                        completedRet.put("filePath", outFile.getAbsolutePath());
+                        completedRet.put("mimeType", finalMime);
+                        completedRet.put("width", videoInfo.width);
+                        completedRet.put("height", videoInfo.height);
+                        completedRet.put("fps", videoInfo.fps);
+                        completedRet.put("frameCount", videoInfo.frameCount);
+                        completedRet.put("durationSec", videoInfo.durationSec);
+                        completedRet.put("fileSize", outFile.length());
+                        completedRet.put("thumbnailDataUrl", videoInfo.thumbnailDataUrl);
+                        completedRet.put("generationInfo", genInfoStr);
+                        completedRet.put("httpStatus", code);
+                        completedRet.put("nativeDiag", buildSdPollDiagObject(pollIncludeLogs));
+                        call.resolve(completedRet);
+                        return;
+                    }
                 }
 
                 // Strip unchanged preview payload so identical Base64 frames are not re-serialized over IPC every tick
@@ -13106,6 +13206,8 @@ public class KoraOnDevicePlugin extends Plugin {
             File filesDir = ctx.getFilesDir();
             if (filesDir != null) {
                 allowedRoots.add(new File(filesDir, "kora_gallery_videos"));
+                allowedRoots.add(new File(filesDir, "rona_generated_videos"));
+                allowedRoots.add(new File(filesDir, "rona_generated_images"));
                 allowedRoots.add(new File(filesDir, RonaVaultContract.GALLERY_QUEUE_DIR));
             }
             File vaultGalleryDir = getKoraVaultGalleryDir(ctx);

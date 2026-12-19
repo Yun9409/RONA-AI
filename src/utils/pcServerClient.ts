@@ -1,6 +1,12 @@
 import { getNativeWebViewFetch, normalizeUrl, sanitizeBearerToken } from '@rona/core-ai';
 import type { GenerateImageParams, GenerateImageResult } from '@rona/core-image-hub';
-import type { RonaServerModelsCatalog, RonaServerStatusSnapshot } from '../sdk/ronaSdkTypes';
+import type {
+  RonaServerModelsCatalog,
+  RonaServerStatusSnapshot,
+  RonaVideoGenerateRequest,
+  RonaVideoGenerateResponse,
+  RonaVideoProgress,
+} from '../sdk/ronaSdkTypes';
 import type { ActiveLlmRuntime, EngineSettings, ImageBackendMode } from '../types/studio';
 
 // ───────────── 서버 프리셋 타입 (rona-pc-server 의 /api/presets 와 1:1) ─────────────
@@ -1142,5 +1148,270 @@ export async function waitForPcServerReconnect(
       sawDisconnect = true;
     }
     await sleep(intervalMs);
+  }
+}
+
+// ───────────── 영상 생성 (PC 서버 /api/video/*) ─────────────
+
+export interface PcServerVideoModelInfo {
+  id: string;
+  name: string;
+  modelKey: string;
+  ready: boolean;
+  missingComponents: string[];
+  vaeId?: string;
+  t5xxlId?: string;
+  llmEncoderId?: string;
+  highNoiseId?: string;
+}
+
+export interface PcServerVideoModelsResponse {
+  ok: boolean;
+  ready: boolean;
+  runtimeReady: boolean;
+  models: PcServerVideoModelInfo[];
+  detectedModels: string[];
+  missingComponents: string[];
+  message: string;
+}
+
+export async function fetchPcServerVideoModels(
+  settings: PcSettings,
+  signal?: AbortSignal
+): Promise<PcServerVideoModelsResponse | null> {
+  const res = await pcFetch(settings, '/api/video/models', { signal, timeoutMs: 10000 });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as PcServerVideoModelsResponse;
+}
+
+let activePcVideoAbort: AbortController | null = null;
+let activePcVideoJobCtx: { settings: PcSettings; jobId: string } | null = null;
+
+export async function cancelActivePcServerVideoJob(): Promise<void> {
+  const ctx = activePcVideoJobCtx;
+  activePcVideoAbort?.abort();
+  if (ctx?.jobId) {
+    try {
+      await pcFetch(ctx.settings, `/api/video/jobs/${encodeURIComponent(ctx.jobId)}/cancel`, {
+        method: 'POST',
+        body: '{}',
+        timeoutMs: 8000,
+      });
+    } catch {
+      // Ignore cancel cleanup errors
+    }
+  }
+}
+
+export async function generatePcServerVideo(
+  settings: PcSettings,
+  req: RonaVideoGenerateRequest,
+  onProgress?: (p: RonaVideoProgress) => void
+): Promise<RonaVideoGenerateResponse> {
+  const startedAt = Date.now();
+  const base = resolvePcServerBase(settings);
+  if (!base) {
+    return {
+      ok: false,
+      ready: false,
+      status: 'not_connected',
+      mode: 'server',
+      message: 'PC 서버에 연결되어 있지 않습니다. 설정에서 PC 서버 주소를 확인해 주세요.',
+    };
+  }
+
+  const ctrl = new AbortController();
+  activePcVideoAbort = ctrl;
+  const onOuterAbort = () => ctrl.abort();
+  if (req.signal?.aborted) ctrl.abort();
+  else req.signal?.addEventListener('abort', onOuterAbort, { once: true });
+
+  const emit = (phase: string, percent?: number, extra?: Partial<RonaVideoProgress>) => {
+    try {
+      onProgress?.({ phase, percent, elapsedMs: Date.now() - startedAt, ...extra });
+    } catch {
+      // Ignore listener errors
+    }
+  };
+
+  try {
+    emit('PC 서버에 영상 생성 요청 전송 중…', 4, { stage: 'queued' });
+    const startRes = await pcFetch(settings, '/api/video/generate', {
+      method: 'POST',
+      body: JSON.stringify({
+        inputMode: req.inputMode,
+        prompt: req.prompt,
+        negativePrompt: req.negativePrompt,
+        modelPreset: req.modelPreset,
+        width: req.width,
+        height: req.height,
+        durationSec: req.durationSec,
+        fps: req.fps,
+        steps: req.steps,
+        cfgScale: req.cfgScale,
+        seed: req.seed,
+        ...(req.inputMode === 'i2v' && req.initImageDataUrl
+          ? { initImageDataUrl: req.initImageDataUrl }
+          : {}),
+      }),
+      signal: ctrl.signal,
+      timeoutMs: 30000,
+    });
+
+    if (startRes.status === 404) {
+      return {
+        ok: false,
+        ready: false,
+        status: 'preparing',
+        mode: 'server',
+        message: '연결된 PC 서버가 영상 생성 API를 아직 지원하지 않습니다. PC 서버를 최신 버전으로 업데이트해 주세요.',
+      };
+    }
+    if (startRes.status === 409) {
+      const msg = await readError(startRes);
+      return {
+        ok: false,
+        ready: true,
+        status: 'error',
+        mode: 'server',
+        message: msg || 'PC 서버에서 다른 작업이 실행 중입니다. 완료 후 다시 시도해 주세요.',
+      };
+    }
+    if (!startRes.ok) {
+      const msg = await readError(startRes);
+      return {
+        ok: false,
+        ready: false,
+        status: startRes.status === 400 || startRes.status === 422 ? 'model_missing' : 'error',
+        mode: 'server',
+        message: msg,
+      };
+    }
+
+    const started = (await startRes.json()) as { id?: string; job?: { id?: string } };
+    const jobId = (started.id || started.job?.id || '').trim();
+    if (!jobId) {
+      throw new Error('PC 서버로부터 영상 작업 ID를 받지 못했습니다.');
+    }
+    activePcVideoJobCtx = { settings, jobId };
+
+    for (;;) {
+      if (ctrl.signal.aborted) {
+        await cancelActivePcServerVideoJob();
+        return {
+          ok: false,
+          ready: true,
+          status: 'cancelled',
+          mode: 'server',
+          message: 'PC 서버 영상 생성을 중단했습니다.',
+        };
+      }
+
+      const job = await pcJson<{
+        id: string;
+        status: 'queued' | 'running' | 'done' | 'error' | 'cancelled';
+        stage?: string;
+        stageLabel?: string;
+        phase?: string;
+        percent?: number;
+        step?: number;
+        totalSteps?: number;
+        error?: string | null;
+        seed?: number;
+        width?: number;
+        height?: number;
+        fps?: number;
+        frameCount?: number;
+        durationSec?: number;
+        model?: string;
+        outputFile?: string | null;
+        outputUrl?: string | null;
+        mimeType?: string | null;
+        elapsedMs?: number;
+      }>(settings, `/api/video/jobs/${encodeURIComponent(jobId)}`, {
+        signal: ctrl.signal,
+        timeoutMs: 15000,
+      });
+
+      emit(job.phase || job.stageLabel || 'PC 서버 영상 생성 중…', job.percent, {
+        step: job.step,
+        totalSteps: job.totalSteps,
+        stage: job.stage,
+      });
+
+      if (job.status === 'done') {
+        const token = sanitizeBearerToken(settings.pcServerAccessToken);
+        const relUrl = job.outputUrl || `/api/video/jobs/${encodeURIComponent(jobId)}/file`;
+        const fullBase = relUrl.startsWith('http') ? relUrl : `${base}${relUrl.startsWith('/') ? '' : '/'}${relUrl}`;
+        const videoUrl = token
+          ? `${fullBase}${fullBase.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+          : fullBase;
+        const elapsedMs = job.elapsedMs || Date.now() - startedAt;
+        return {
+          ok: true,
+          ready: true,
+          status: 'done',
+          mode: 'server',
+          message: `PC 서버 영상 생성이 완료되었습니다 (${job.width || req.width}×${job.height || req.height}, ${(elapsedMs / 1000).toFixed(1)}초).`,
+          videoUrl,
+          mimeType: job.mimeType || 'video/webm',
+          width: job.width || req.width,
+          height: job.height || req.height,
+          fps: job.fps || req.fps,
+          frameCount: job.frameCount,
+          durationSec: job.durationSec,
+          fileName: job.outputFile || undefined,
+          seed: job.seed,
+          model: job.model,
+          elapsedMs,
+        };
+      }
+      if (job.status === 'cancelled') {
+        return {
+          ok: false,
+          ready: true,
+          status: 'cancelled',
+          mode: 'server',
+          message: 'PC 서버 영상 생성을 중단했습니다.',
+        };
+      }
+      if (job.status === 'error') {
+        return {
+          ok: false,
+          ready: true,
+          status: 'error',
+          mode: 'server',
+          message: job.error || 'PC 서버 영상 생성에 실패했습니다.',
+          elapsedMs: job.elapsedMs || Date.now() - startedAt,
+        };
+      }
+
+      await sleep(600);
+    }
+  } catch (err) {
+    const isAbort =
+      ctrl.signal.aborted || (err instanceof DOMException && err.name === 'AbortError');
+    if (isAbort) {
+      return {
+        ok: false,
+        ready: true,
+        status: 'cancelled',
+        mode: 'server',
+        message: 'PC 서버 영상 생성을 중단했습니다.',
+      };
+    }
+    return {
+      ok: false,
+      ready: true,
+      status: 'error',
+      mode: 'server',
+      message: err instanceof Error ? err.message : 'PC 서버 영상 생성 중 오류가 발생했습니다.',
+      elapsedMs: Date.now() - startedAt,
+    };
+  } finally {
+    req.signal?.removeEventListener('abort', onOuterAbort);
+    if (activePcVideoAbort === ctrl) activePcVideoAbort = null;
+    activePcVideoJobCtx = null;
   }
 }

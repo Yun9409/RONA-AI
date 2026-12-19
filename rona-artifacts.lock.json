@@ -1,27 +1,27 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-18T15:20:00.000Z",
+  "generatedAt": "2026-12-19T16:15:00.000Z",
   "owner": "Yun9409",
   "releaseBaseline": "v1.0.0",
   "artifacts": {
     "rona-engine-sdcpp": {
-      "version": "1.0.0",
-      "tag": "v1.0.0",
+      "version": "1.0.1",
+      "tag": "v1.0.1",
       "repo": "Yun9409/rona-engine-sdcpp",
       "kind": "native-so-zip",
       "targetDir": "android/app/src/main/jniLibs/arm64-v8a",
       "assets": [
         {
-          "name": "rona-engine-sdcpp-arm64-v8a-v1.0.0.zip",
-          "url": "https://github.com/Yun9409/rona-engine-sdcpp/releases/download/v1.0.0/rona-engine-sdcpp-arm64-v8a-v1.0.0.zip",
-          "size": 49984544,
-          "sha256": "82a680ca70030c7337b0e30666abfbc03a2d42dd5087ff77591bb7d07aa1743b"
+          "name": "rona-engine-sdcpp-arm64-v8a-v1.0.1.zip",
+          "url": "https://github.com/Yun9409/rona-engine-sdcpp/releases/download/v1.0.1/rona-engine-sdcpp-arm64-v8a-v1.0.1.zip",
+          "size": 49700066,
+          "sha256": "2baa468b6d2f0773519e7007cdc158eaa6ddfef01ecb3cb284bf7580e669f4db"
         },
         {
           "name": "manifest.json",
-          "url": "https://github.com/Yun9409/rona-engine-sdcpp/releases/download/v1.0.0/manifest.json",
-          "size": 1242,
-          "sha256": "0fe659315e2243ca50655e94c4c589e99e2dedde9d2988e3ed29b8d32e8ff785"
+          "url": "https://github.com/Yun9409/rona-engine-sdcpp/releases/download/v1.0.1/manifest.json",
+          "size": 453,
+          "sha256": "18ff8176b070a86dfbc0292b69d1a9dbd853aa399e428f5f8ba300fef4359f00"
         }
       ]
     },

@@ -119,7 +119,7 @@ final class RonaVideoTranscoder {
         int height = 0;
         double durationSec = 0.0;
         String thumbDataUrl = "";
-        int safeFallbackFps = Math.max(1, Math.min(60, fallbackFps > 0 ? fallbackFps : 16));
+        int safeFallbackFps = Math.max(1, Math.min(240, fallbackFps > 0 ? fallbackFps : 16));
         int detectedFps = 0;
         int detectedFrames = 0;
 
@@ -142,7 +142,7 @@ final class RonaVideoTranscoder {
             if (capFpsStr != null && !capFpsStr.trim().isEmpty()) {
                 try {
                     double parsedCapFps = Double.parseDouble(capFpsStr.trim());
-                    if (parsedCapFps >= 1.0 && parsedCapFps <= 120.0) {
+                    if (parsedCapFps >= 1.0 && parsedCapFps <= 240.0) {
                         detectedFps = (int) Math.round(parsedCapFps);
                     }
                 } catch (NumberFormatException ignored) {}
@@ -184,7 +184,7 @@ final class RonaVideoTranscoder {
                 if (matchesFallback) {
                     finalFps = safeFallbackFps;
                 } else {
-                    finalFps = Math.max(1, Math.min(60, (int) Math.round(estN)));
+                    finalFps = Math.max(1, Math.min(240, (int) Math.round(estN)));
                 }
             } else {
                 finalFps = safeFallbackFps;
@@ -249,7 +249,7 @@ final class RonaVideoTranscoder {
         if (jpegFrames.isEmpty()) {
             throw new IOException("AVI 컨테이너에서 JPEG 프레임을 찾을 수 없습니다.");
         }
-        int safeFps = Math.max(1, Math.min(60, fps > 0 ? fps : 16));
+        int safeFps = Math.max(1, Math.min(240, fps > 0 ? fps : 16));
 
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
@@ -293,7 +293,7 @@ final class RonaVideoTranscoder {
         if (frames == null || frames.isEmpty()) {
             throw new IOException("인코딩할 영상 프레임이 비어 있습니다.");
         }
-        int safeFps = Math.max(1, Math.min(60, fps > 0 ? fps : 8));
+        int safeFps = Math.max(1, Math.min(240, fps > 0 ? fps : 8));
         Bitmap first = frames.get(0);
         if (first == null || first.isRecycled()) {
             throw new IOException("첫 번째 영상 프레임이 유효하지 않습니다.");
@@ -317,7 +317,362 @@ final class RonaVideoTranscoder {
 
     private static int computeBitrate(int width, int height, int fps) {
         long target = ((long) width * (long) height * (long) fps) / 2L;
-        return (int) Math.max(2_500_000L, Math.min(16_000_000L, target));
+        return (int) Math.max(2_500_000L, Math.min(24_000_000L, target));
+    }
+
+    private static boolean encoderSupportsDimensions(MediaCodec encoder, int width, int height) {
+        try {
+            MediaCodecInfo info = encoder.getCodecInfo();
+            MediaCodecInfo.CodecCapabilities caps = info.getCapabilitiesForType(MIME_AVC);
+            if (caps != null) {
+                MediaCodecInfo.VideoCapabilities vc = caps.getVideoCapabilities();
+                if (vc != null) {
+                    return vc.isSizeSupported(width, height);
+                }
+            }
+        } catch (Throwable ignored) {
+            // Allow configure() to decide if capabilities query fails
+        }
+        return true;
+    }
+
+    /**
+     * Streaming H.264 MP4 encoder that accepts one Bitmap at a time, writes encoded packets
+     * straight to MediaMuxer, and never retains frame Bitmaps in memory (O(1) RAM regardless
+     * of total frame count). Automatically falls back from hardware Surface -> software AVC Surface
+     * -> YUV420Flexible byte buffers during open().
+     */
+    static final class StreamingMp4Encoder implements AutoCloseable {
+        private final File outputMp4;
+        private final int width;
+        private final int height;
+        private final int safeFps;
+        private final AtomicBoolean cancelled;
+        private final boolean surfaceMode;
+        private final String actualCodecName;
+        private final MediaCodec encoder;
+        private final Surface inputSurface;
+        private final MediaMuxer muxer;
+        private final MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
+        private final Rect dstRect;
+        private final Paint drawPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        private final int[] argbScratch;
+        private final int yuvStride;
+        private final int yuvSliceHeight;
+        private final int yuvColorFormat;
+
+        private int trackIndex = -1;
+        private boolean muxerStarted = false;
+        private int submittedCount = 0;
+        private int outFrameIndex = 0;
+        private String thumbDataUrl = "";
+        private boolean finished = false;
+        private boolean closed = false;
+
+        StreamingMp4Encoder(File outputMp4, int rawWidth, int rawHeight, int fps, AtomicBoolean cancelled) throws IOException {
+            this.outputMp4 = outputMp4;
+            this.width = Math.max(16, rawWidth & ~1);
+            this.height = Math.max(16, rawHeight & ~1);
+            this.safeFps = Math.max(1, Math.min(240, fps > 0 ? fps : 8));
+            this.cancelled = cancelled;
+            this.dstRect = new Rect(0, 0, this.width, this.height);
+
+            if (outputMp4.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                outputMp4.delete();
+            }
+            File parent = outputMp4.getParentFile();
+            if (parent != null && !parent.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                parent.mkdirs();
+            }
+
+            String softwareCodec = findSoftwareAvcEncoderName();
+            MediaCodec openedCodec = null;
+            Surface openedSurface = null;
+            boolean openedSurfaceMode = false;
+            String openedName = "";
+            Throwable lastErr = null;
+
+            // 1) Try default (hardware) Surface encoder if it supports these even dimensions
+            try {
+                MediaCodec hw = MediaCodec.createEncoderByType(MIME_AVC);
+                if (!encoderSupportsDimensions(hw, this.width, this.height) && softwareCodec != null) {
+                    try { hw.release(); } catch (Throwable ignored) {}
+                    throw new IOException("Hardware encoder does not advertise support for " + this.width + "x" + this.height);
+                }
+                MediaFormat fmt = buildAvcFormat(this.width, this.height, this.safeFps, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+                hw.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                Surface surf = hw.createInputSurface();
+                hw.start();
+                openedCodec = hw;
+                openedSurface = surf;
+                openedSurfaceMode = true;
+                openedName = hw.getName();
+            } catch (Throwable t) {
+                lastErr = t;
+                if (openedSurface != null) {
+                    try { openedSurface.release(); } catch (Throwable ignored) {}
+                    openedSurface = null;
+                }
+                if (openedCodec != null) {
+                    try { openedCodec.release(); } catch (Throwable ignored) {}
+                    openedCodec = null;
+                }
+            }
+
+            // 2) Fallback: software AVC Surface encoder
+            if (openedCodec == null && softwareCodec != null && !softwareCodec.isEmpty()) {
+                try {
+                    MediaCodec sw = MediaCodec.createByCodecName(softwareCodec);
+                    MediaFormat fmt = buildAvcFormat(this.width, this.height, this.safeFps, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+                    sw.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    Surface surf = sw.createInputSurface();
+                    sw.start();
+                    openedCodec = sw;
+                    openedSurface = surf;
+                    openedSurfaceMode = true;
+                    openedName = sw.getName();
+                } catch (Throwable t) {
+                    lastErr = t;
+                    if (openedSurface != null) {
+                        try { openedSurface.release(); } catch (Throwable ignored) {}
+                        openedSurface = null;
+                    }
+                    if (openedCodec != null) {
+                        try { openedCodec.release(); } catch (Throwable ignored) {}
+                        openedCodec = null;
+                    }
+                }
+            }
+
+            // 3) Final fallback: YUV420Flexible byte-buffer encoder
+            if (openedCodec == null) {
+                try {
+                    MediaCodec yuv = (softwareCodec != null && !softwareCodec.isEmpty())
+                        ? MediaCodec.createByCodecName(softwareCodec)
+                        : MediaCodec.createEncoderByType(MIME_AVC);
+                    MediaFormat fmt = buildAvcFormat(this.width, this.height, this.safeFps, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+                    yuv.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    yuv.start();
+                    openedCodec = yuv;
+                    openedSurface = null;
+                    openedSurfaceMode = false;
+                    openedName = yuv.getName();
+                } catch (Throwable t) {
+                    lastErr = t;
+                }
+            }
+
+            if (openedCodec == null) {
+                throw new IOException(
+                    "스트리밍 H.264 인코더를 초기화하지 못했습니다: "
+                        + (lastErr != null ? lastErr.getMessage() : "unknown error"),
+                    lastErr
+                );
+            }
+
+            this.encoder = openedCodec;
+            this.inputSurface = openedSurface;
+            this.surfaceMode = openedSurfaceMode;
+            this.actualCodecName = openedName;
+
+            if (!this.surfaceMode) {
+                MediaFormat inFmt = this.encoder.getInputFormat();
+                this.yuvStride = (inFmt != null && inFmt.containsKey(MediaFormat.KEY_STRIDE))
+                    ? Math.max(this.width, inFmt.getInteger(MediaFormat.KEY_STRIDE))
+                    : this.width;
+                this.yuvSliceHeight = (inFmt != null && inFmt.containsKey(MediaFormat.KEY_SLICE_HEIGHT))
+                    ? Math.max(this.height, inFmt.getInteger(MediaFormat.KEY_SLICE_HEIGHT))
+                    : this.height;
+                this.yuvColorFormat = (inFmt != null && inFmt.containsKey(MediaFormat.KEY_COLOR_FORMAT))
+                    ? inFmt.getInteger(MediaFormat.KEY_COLOR_FORMAT)
+                    : MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar;
+                this.argbScratch = new int[this.width * this.height];
+            } else {
+                this.yuvStride = this.width;
+                this.yuvSliceHeight = this.height;
+                this.yuvColorFormat = MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface;
+                this.argbScratch = null;
+            }
+
+            try {
+                this.muxer = new MediaMuxer(outputMp4.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            } catch (Throwable t) {
+                close();
+                throw new IOException("MP4 Muxer 초기화 실패: " + t.getMessage(), t);
+            }
+        }
+
+        private static MediaFormat buildAvcFormat(int width, int height, int fps, int colorFormat) {
+            MediaFormat format = MediaFormat.createVideoFormat(MIME_AVC, width, height);
+            format.setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFormat);
+            format.setInteger(MediaFormat.KEY_BIT_RATE, computeBitrate(width, height, fps));
+            format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
+            format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+            if (Build.VERSION.SDK_INT >= 29) {
+                format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
+            }
+            return format;
+        }
+
+        void writeFrame(Bitmap frame) throws IOException {
+            if (closed) {
+                throw new IOException("스트리밍 인코더가 이미 종료되었습니다.");
+            }
+            if (cancelled != null && cancelled.get()) {
+                throw new IOException("영상 인코딩을 중단했습니다.");
+            }
+            if (frame == null || frame.isRecycled()) {
+                return;
+            }
+            if (thumbDataUrl.isEmpty()) {
+                thumbDataUrl = encodeThumbnailDataUrl(frame);
+            }
+            if (surfaceMode) {
+                Canvas canvas = inputSurface.lockCanvas(dstRect);
+                try {
+                    canvas.drawBitmap(frame, null, dstRect, drawPaint);
+                } finally {
+                    inputSurface.unlockCanvasAndPost(canvas);
+                }
+                submittedCount++;
+                int[] state = drainSurfaceEncoder(
+                    encoder, muxer, bufferInfo, trackIndex, muxerStarted, false,
+                    safeFps, outFrameIndex, submittedCount, cancelled, actualCodecName
+                );
+                trackIndex = state[0];
+                muxerStarted = state[1] == 1;
+                outFrameIndex = state[2];
+            } else {
+                Bitmap scaled = frame;
+                try {
+                    if (frame.getWidth() != width || frame.getHeight() != height) {
+                        scaled = Bitmap.createScaledBitmap(frame, width, height, true);
+                    }
+                    scaled.getPixels(argbScratch, 0, width, 0, 0, width, height);
+                } finally {
+                    if (scaled != frame && !scaled.isRecycled()) {
+                        scaled.recycle();
+                    }
+                }
+                int inIdx = encoder.dequeueInputBuffer(20_000L);
+                int retries = 0;
+                while (inIdx < 0 && retries < 25) {
+                    int[] state = drainBufferEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, false);
+                    trackIndex = state[0];
+                    muxerStarted = state[1] == 1;
+                    inIdx = encoder.dequeueInputBuffer(20_000L);
+                    retries++;
+                }
+                if (inIdx < 0) {
+                    throw new IOException("MediaCodec 입력 버퍼를 확보하지 못했습니다.");
+                }
+                Image inputImage = encoder.getInputImage(inIdx);
+                int bufSize;
+                if (inputImage != null) {
+                    try {
+                        writeArgbToYuv420Image(argbScratch, width, height, inputImage);
+                        bufSize = computeYuv420FrameSize(yuvStride, yuvSliceHeight);
+                    } finally {
+                        try { inputImage.close(); } catch (Throwable ignored) {}
+                    }
+                } else {
+                    ByteBuffer inBuf = encoder.getInputBuffer(inIdx);
+                    if (inBuf == null) {
+                        throw new IOException("MediaCodec 입력 버퍼가 비어 있습니다.");
+                    }
+                    inBuf.clear();
+                    bufSize = writeArgbToYuvBuffer(argbScratch, width, height, yuvStride, yuvSliceHeight, yuvColorFormat, inBuf);
+                }
+                long ptsUs = ((long) submittedCount * 1_000_000L) / (long) safeFps;
+                encoder.queueInputBuffer(inIdx, 0, bufSize, ptsUs, 0);
+                submittedCount++;
+                outFrameIndex = submittedCount;
+                int[] state = drainBufferEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, false);
+                trackIndex = state[0];
+                muxerStarted = state[1] == 1;
+            }
+        }
+
+        VideoInfo finish() throws IOException {
+            if (closed) {
+                throw new IOException("스트리밍 인코더가 이미 종료되었습니다.");
+            }
+            if (submittedCount <= 0) {
+                close();
+                throw new IOException("인코딩 가능한 유효 프레임이 없습니다.");
+            }
+            try {
+                if (surfaceMode) {
+                    encoder.signalEndOfInputStream();
+                    int[] finalState = drainSurfaceEncoder(
+                        encoder, muxer, bufferInfo, trackIndex, muxerStarted, true,
+                        safeFps, outFrameIndex, submittedCount, cancelled, actualCodecName
+                    );
+                    trackIndex = finalState[0];
+                    muxerStarted = finalState[1] == 1;
+                    outFrameIndex = finalState[2];
+                } else {
+                    int eosIdx = encoder.dequeueInputBuffer(50_000L);
+                    int eosRetries = 0;
+                    while (eosIdx < 0 && eosRetries < 25) {
+                        int[] state = drainBufferEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, false);
+                        trackIndex = state[0];
+                        muxerStarted = state[1] == 1;
+                        eosIdx = encoder.dequeueInputBuffer(50_000L);
+                        eosRetries++;
+                    }
+                    if (eosIdx >= 0) {
+                        long eosPts = ((long) submittedCount * 1_000_000L) / (long) safeFps;
+                        encoder.queueInputBuffer(eosIdx, 0, 0, eosPts, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                    }
+                    int[] finalState = drainBufferEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, true);
+                    trackIndex = finalState[0];
+                    muxerStarted = finalState[1] == 1;
+                }
+                if (!muxerStarted) {
+                    throw new IOException("MP4 인코딩 출력 트랙이 생성되지 않았습니다(" + actualCodecName + ").");
+                }
+                finished = true;
+            } finally {
+                close();
+            }
+
+            int encodedCount = Math.max(submittedCount, outFrameIndex);
+            VideoInfo probed = inspectVideoFile(outputMp4, safeFps, encodedCount);
+            int finalW = probed.width > 0 ? probed.width : width;
+            int finalH = probed.height > 0 ? probed.height : height;
+            int finalFrames = probed.frameCount > 0 ? probed.frameCount : encodedCount;
+            int finalFps = probed.fps > 0 ? probed.fps : safeFps;
+            double expectedDur = (double) finalFrames / (double) Math.max(1, finalFps);
+            double finalDur = probed.durationSec > 0.0 ? probed.durationSec : expectedDur;
+            String finalThumb = !probed.thumbnailDataUrl.isEmpty() ? probed.thumbnailDataUrl : thumbDataUrl;
+            return new VideoInfo(finalW, finalH, finalFps, finalFrames, finalDur, finalThumb);
+        }
+
+        @Override
+        public void close() {
+            if (closed) return;
+            closed = true;
+            if (encoder != null) {
+                try { encoder.stop(); } catch (Throwable ignored) {}
+                try { encoder.release(); } catch (Throwable ignored) {}
+            }
+            if (inputSurface != null) {
+                try { inputSurface.release(); } catch (Throwable ignored) {}
+            }
+            if (muxer != null) {
+                if (muxerStarted) {
+                    try { muxer.stop(); } catch (Throwable ignored) {}
+                }
+                try { muxer.release(); } catch (Throwable ignored) {}
+            }
+            if (!finished && outputMp4 != null && outputMp4.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                outputMp4.delete();
+            }
+        }
     }
 
     private static String findSoftwareAvcEncoderName() {

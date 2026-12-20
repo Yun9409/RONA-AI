@@ -1748,6 +1748,10 @@ export function createRonaHostBridge(
             percent?: number;
             step?: number;
             totalSteps?: number;
+            chunkIndex?: number;
+            totalChunks?: number;
+            framesDone?: number;
+            targetFrames?: number;
             stage?: string;
             previewDataUrl?: string;
             elapsedMs?: number;
@@ -1802,6 +1806,10 @@ export function createRonaHostBridge(
                 ? params.durationSec
                 : 3,
             fps: typeof params.fps === 'number' && Number.isFinite(params.fps) ? params.fps : 16,
+            targetFrames:
+              typeof params.targetFrames === 'number' && Number.isFinite(params.targetFrames) && params.targetFrames > 0
+                ? Math.round(params.targetFrames)
+                : undefined,
             steps: typeof params.steps === 'number' && Number.isFinite(params.steps) ? params.steps : undefined,
             cfgScale:
               typeof params.cfgScale === 'number' && Number.isFinite(params.cfgScale)

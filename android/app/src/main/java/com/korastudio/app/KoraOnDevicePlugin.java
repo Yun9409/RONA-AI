@@ -17450,6 +17450,10 @@ public class KoraOnDevicePlugin extends Plugin {
         volatile int percent = 2;
         volatile int step = 0;
         volatile int totalSteps = 8;
+        volatile int chunkIndex = 0;
+        volatile int totalChunks = 1;
+        volatile int framesDone = 0;
+        volatile int targetFrames = NeodragonVideoEngine.VIDEO_FRAMES;
         volatile String backend = "litert_cpu";
         volatile String filePath = "";
         volatile String mimeType = "video/mp4";
@@ -17501,8 +17505,9 @@ public class KoraOnDevicePlugin extends Plugin {
         final String initImageBase64 = safeTrimStr(call.getString("initImageBase64", ""));
         final String fitMode = safeTrimStr(call.getString("fitMode", "contain_pad"));
         final String padColorHex = safeTrimStr(call.getString("padColor", "#000000"));
-        final int fps = Math.max(4, Math.min(60, safeInt(call, "fps", 8)));
-        final int targetFrames = NeodragonVideoEngine.snapFrameCount(
+        final int fps = Math.max(1, Math.min(240, safeInt(call, "fps", 8)));
+        final int targetFrames = Math.max(
+            1,
             safeInt(call, "targetFrames", NeodragonVideoEngine.VIDEO_FRAMES)
         );
         final long seed = call.getData() != null ? call.getData().optLong("seed", -1L) : -1L;
@@ -17539,9 +17544,11 @@ public class KoraOnDevicePlugin extends Plugin {
         final NeodragonJobState state = new NeodragonJobState(jobId);
         state.fps = fps;
         state.frameCount = targetFrames;
+        state.targetFrames = targetFrames;
+        final int chunks = NeodragonVideoEngine.computeChunkCount(targetFrames);
+        state.totalChunks = chunks;
         activeNeodragonJob = state;
 
-        final int chunks = NeodragonVideoEngine.computeChunkCount(targetFrames);
         final String diagHeader = String.format(
             Locale.US,
             "mode=%s · 512x320 · %dfps · %d프레임(%d청크) · seed=%d · fit=%s",
@@ -17616,6 +17623,12 @@ public class KoraOnDevicePlugin extends Plugin {
                         if (phase != null && !phase.isEmpty()) {
                             appendNeodragonDiagLog("[Neodragon][" + stage + "] " + phase);
                         }
+                    },
+                    (chunkIndex, totalChunks, framesDone, totalTargetFrames) -> {
+                        state.chunkIndex = chunkIndex;
+                        state.totalChunks = totalChunks;
+                        state.framesDone = framesDone;
+                        state.targetFrames = totalTargetFrames;
                     },
                     (teMs, ditMs, ditSteps, vaeMs, logLine) -> {
                         state.stageTeMs = teMs;
@@ -17731,6 +17744,10 @@ public class KoraOnDevicePlugin extends Plugin {
         ret.put("percent", st.percent);
         ret.put("step", st.step);
         ret.put("totalSteps", st.totalSteps);
+        ret.put("chunkIndex", st.chunkIndex);
+        ret.put("totalChunks", st.totalChunks);
+        ret.put("framesDone", st.framesDone);
+        ret.put("targetFrames", st.targetFrames);
         ret.put("backend", st.backend);
         ret.put("stageTeMs", st.stageTeMs);
         ret.put("stageDitMs", st.stageDitMs);

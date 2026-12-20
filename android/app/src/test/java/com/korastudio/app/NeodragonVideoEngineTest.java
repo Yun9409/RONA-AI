@@ -114,13 +114,59 @@ public class NeodragonVideoEngineTest {
     }
 
     @Test
-    public void multiChunkFrameSnapAndReverseCropWorkCorrectly() {
+    public void multiChunkUnlimitedFramesStreamingAndReverseCropWorkCorrectly() throws Exception {
+        // Exact ceiling chunk math with NO 49-frame / 6-chunk cap
+        assertEquals(1, NeodragonVideoEngine.computeChunkCount(1));
+        assertEquals(1, NeodragonVideoEngine.computeChunkCount(8));
         assertEquals(1, NeodragonVideoEngine.computeChunkCount(9));
-        assertEquals(9, NeodragonVideoEngine.snapFrameCount(5));
-        assertEquals(17, NeodragonVideoEngine.snapFrameCount(17));
-        assertEquals(25, NeodragonVideoEngine.snapFrameCount(24));
-        assertEquals(33, NeodragonVideoEngine.snapFrameCount(33));
-        assertEquals(49, NeodragonVideoEngine.snapFrameCount(99));
+        assertEquals(2, NeodragonVideoEngine.computeChunkCount(10));
+        assertEquals(2, NeodragonVideoEngine.computeChunkCount(17));
+        assertEquals(3, NeodragonVideoEngine.computeChunkCount(24));
+        assertEquals(4, NeodragonVideoEngine.computeChunkCount(33));
+        // 5s x 60fps = 300 frames -> 38 chunks (305 raw frames -> trim last 5 -> exact 300)
+        assertEquals(38, NeodragonVideoEngine.computeChunkCount(300));
+        assertEquals(305, NeodragonVideoEngine.computeGeneratedFrameCount(300));
+        assertEquals(300, NeodragonVideoEngine.snapFrameCount(300));
+        // 10s x 60fps = 600 frames -> 75 chunks (601 raw frames -> trim last 1 -> exact 600)
+        assertEquals(75, NeodragonVideoEngine.computeChunkCount(600));
+        assertEquals(601, NeodragonVideoEngine.computeGeneratedFrameCount(600));
+        assertEquals(600, NeodragonVideoEngine.snapFrameCount(600));
+
+        // Verify streaming frame delivery, exact trimming, and O(1) live frame memory (peak <= 1 live bitmap)
+        int[] peak300 = new int[1];
+        int[] chunks300 = new int[1];
+        int written300 = NeodragonVideoEngine.simulateStreamingLoopForTest(300, null, peak300, chunks300);
+        assertEquals(300, written300);
+        assertEquals(38, chunks300[0]);
+        assertTrue("Peak retained frames must stay O(1), got " + peak300[0], peak300[0] <= 2);
+
+        int[] peak600 = new int[1];
+        int[] chunks600 = new int[1];
+        int written600 = NeodragonVideoEngine.simulateStreamingLoopForTest(600, null, peak600, chunks600);
+        assertEquals(600, written600);
+        assertEquals(75, chunks600[0]);
+        assertTrue("Peak retained frames must stay O(1), got " + peak600[0], peak600[0] <= 2);
+
+        // Verify mid-stream cancellation stops cleanly
+        java.util.concurrent.atomic.AtomicBoolean cancelFlag = new java.util.concurrent.atomic.AtomicBoolean(true);
+        boolean caughtCancel = false;
+        try {
+            NeodragonVideoEngine.simulateStreamingLoopForTest(600, cancelFlag, new int[1], new int[1]);
+        } catch (NeodragonVideoEngine.CancelledException expected) {
+            caughtCancel = true;
+        }
+        assertTrue(caughtCancel);
+
+        // Verify 1712x1280 (1.34:1) -> internal 512x320 -> reverse-cropped 428x320 (1.34:1)
+        NeodragonVideoEngine.FitPlacement padded1712 =
+            NeodragonVideoEngine.computeFitPlacement(1712, 1280, 512, 320, false);
+        NeodragonVideoEngine.CropRect crop1712 =
+            NeodragonVideoEngine.computeReverseCropRect(padded1712, 512, 320);
+        assertTrue(crop1712 != null);
+        assertEquals(428, crop1712.width);
+        assertEquals(320, crop1712.height);
+        assertEquals(0, crop1712.width % 2);
+        assertEquals(0, crop1712.height % 2);
 
         NeodragonVideoEngine.FitPlacement padded43 =
             NeodragonVideoEngine.computeFitPlacement(832, 624, 512, 320, false);
@@ -140,10 +186,10 @@ public class NeodragonVideoEngineTest {
         NeodragonVideoEngine.ModelPaths emptyPaths = new NeodragonVideoEngine.ModelPaths(
             "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""
         );
-        NeodragonVideoEngine.Request req30 = new NeodragonVideoEngine.Request(
-            "test", "i2v", "", "contain_pad", "#000000", 30, 25, 123L, "litert_cpu", emptyPaths, null
+        NeodragonVideoEngine.Request req60 = new NeodragonVideoEngine.Request(
+            "test", "i2v", "", "contain_pad", "#000000", 60, 600, 123L, "litert_cpu", emptyPaths, null
         );
-        assertEquals(30, req30.fps);
-        assertEquals(25, req30.targetFrames);
+        assertEquals(60, req60.fps);
+        assertEquals(600, req60.targetFrames);
     }
 }

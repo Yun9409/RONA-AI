@@ -135,23 +135,34 @@ describe('폰 로컬 영상 엔진(localVideoBackend) 모델 번들 해석 및 �
     assert.ok(p16.seed >= 0);
   });
 
-  it('Neodragon 멀티 청크 스냅(9·17·25·33·41·49), FPS 실반영, ssd_1b_clip 혼용 차단을 검증한다', () => {
-    assert.deepEqual(snapNeodragonFrameCount(9), { frames: 9, chunks: 1 });
-    assert.deepEqual(snapNeodragonFrameCount(17), { frames: 17, chunks: 2 });
-    assert.deepEqual(snapNeodragonFrameCount(25), { frames: 25, chunks: 3 });
-    assert.deepEqual(snapNeodragonFrameCount(49), { frames: 49, chunks: 6 });
+  it('Neodragon 무제한 멀티 청크(300·600프레임), 정확한 FPS·길이 반영, ssd_1b_clip 혼용 차단을 검증한다', () => {
+    assert.deepEqual(snapNeodragonFrameCount(9), { frames: 9, chunks: 1, rawGeneratedFrames: 9 });
+    assert.deepEqual(snapNeodragonFrameCount(17), { frames: 17, chunks: 2, rawGeneratedFrames: 17 });
+    assert.deepEqual(snapNeodragonFrameCount(25), { frames: 25, chunks: 3, rawGeneratedFrames: 25 });
+    assert.deepEqual(snapNeodragonFrameCount(300), { frames: 300, chunks: 38, rawGeneratedFrames: 305 });
+    assert.deepEqual(snapNeodragonFrameCount(600), { frames: 600, chunks: 75, rawGeneratedFrames: 601 });
 
-    const neo30 = computeMobileSafeVideoParams(
-      { width: 832, height: 480, durationSec: 2, fps: 12, steps: 20, cfgScale: 7.0, seed: 99 },
+    // 5s x 60fps = exact 300 frames (no 49-frame hard cap)
+    const neo300 = computeMobileSafeVideoParams(
+      { width: 832, height: 480, durationSec: 5, fps: 60, steps: 20, cfgScale: 7.0, seed: 99 },
       12,
       'neodragon'
     );
-    assert.equal(neo30.width, 512);
-    assert.equal(neo30.height, 320);
-    assert.equal(neo30.fps, 12);
-    assert.equal(neo30.videoFrames, 25);
-    assert.equal(neo30.steps, 3);
-    assert.equal(neo30.cfgScale, 1.0);
+    assert.equal(neo300.width, 512);
+    assert.equal(neo300.height, 320);
+    assert.equal(neo300.fps, 60);
+    assert.equal(neo300.videoFrames, 300);
+    assert.equal(neo300.steps, 3);
+    assert.equal(neo300.cfgScale, 1.0);
+
+    // 10s x 60fps = exact 600 frames
+    const neo600 = computeMobileSafeVideoParams(
+      { width: 832, height: 480, durationSec: 10, fps: 60, steps: 20, cfgScale: 7.0, seed: 100 },
+      12,
+      'neodragon'
+    );
+    assert.equal(neo600.fps, 60);
+    assert.equal(neo600.videoFrames, 600);
 
     // Ensure ssd_1b_clip_* is never bound to Neodragon DiT clip_l / clip_g slots
     const wrongClipVault = [

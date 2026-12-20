@@ -371,6 +371,10 @@ export interface RonaVideoProgress {
   percent?: number;
   step?: number;
   totalSteps?: number;
+  chunkIndex?: number;
+  totalChunks?: number;
+  framesDone?: number;
+  targetFrames?: number;
   stage?: string;
   previewDataUrl?: string;
   elapsedMs?: number;
@@ -391,6 +395,7 @@ export interface RonaVideoGenerateRequest {
   height: number;
   durationSec: number;
   fps: number;
+  targetFrames?: number;
   steps?: number;
   cfgScale?: number;
   seed?: number;
@@ -411,8 +416,11 @@ export interface RonaVideoGenerateResponse {
   mimeType?: string;
   width?: number;
   height?: number;
+  internalWidth?: number;
+  internalHeight?: number;
   fps?: number;
   frameCount?: number;
+  chunks?: number;
   durationSec?: number;
   nativePath?: string;
   fileName?: string;

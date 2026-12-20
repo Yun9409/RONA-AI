@@ -57,17 +57,42 @@ final class NeodragonVideoEngine {
     static final int LATENT_H = VIDEO_HEIGHT / 8; // 40
     static final int LATENT_W = VIDEO_WIDTH / 8;  // 64
     static final int VIDEO_FRAMES = 9;            // 1 chunk: 2 latent units -> 9 decoded frames
-    static final int FRAMES_PER_EXTRA_CHUNK = 8;  // Each chained chunk appends 8 new frames (9, 17, 25, 33, 41, 49)
-    static final int MAX_CHUNKS = 6;              // Up to 49 frames max on mobile
+    static final int FRAMES_PER_EXTRA_CHUNK = 8;  // Each chained chunk appends 8 new frames (1 + 8 * chunks)
 
+    /**
+     * Computes the exact number of Neodragon chunks (1 + 8*k generated frames) needed
+     * to cover {@code targetFrames} without any hard upper cap.
+     * Trailing surplus frames beyond {@code targetFrames} are trimmed during streaming write.
+     */
     static int computeChunkCount(int targetFrames) {
-        if (targetFrames <= VIDEO_FRAMES) return 1;
-        int chunks = (int) Math.round((double) (targetFrames - 1) / (double) FRAMES_PER_EXTRA_CHUNK);
-        return Math.max(1, Math.min(MAX_CHUNKS, chunks));
+        int safeTarget = Math.max(1, targetFrames);
+        if (safeTarget <= VIDEO_FRAMES) return 1;
+        return 1 + (safeTarget - VIDEO_FRAMES + FRAMES_PER_EXTRA_CHUNK - 1) / FRAMES_PER_EXTRA_CHUNK;
     }
 
-    static int snapFrameCount(int targetFrames) {
+    /**
+     * Total raw frames decoded across all chunks (1 + 8 * chunks) before trimming to targetFrames.
+     */
+    static int computeGeneratedFrameCount(int targetFrames) {
         return 1 + computeChunkCount(targetFrames) * FRAMES_PER_EXTRA_CHUNK;
+    }
+
+    /**
+     * Preserves the exact requested frame count (>= 1) without clamping or shrinking.
+     */
+    static int snapFrameCount(int targetFrames) {
+        return Math.max(1, targetFrames);
+    }
+
+    /**
+     * Computes how many frames a given 0-based chunk index writes before reaching targetFrames.
+     */
+    static int computeFramesWrittenInChunk(int chunkIndex, int targetFrames) {
+        int safeTarget = Math.max(1, targetFrames);
+        int priorFrames = chunkIndex <= 0 ? 0 : (1 + chunkIndex * FRAMES_PER_EXTRA_CHUNK);
+        int remaining = Math.max(0, safeTarget - priorFrames);
+        int chunkCapacity = chunkIndex <= 0 ? VIDEO_FRAMES : FRAMES_PER_EXTRA_CHUNK;
+        return Math.min(chunkCapacity, remaining);
     }
 
     static final class CropRect {
@@ -117,6 +142,14 @@ final class NeodragonVideoEngine {
 
     interface ProgressListener {
         void onProgress(String stage, String phase, int percent, int step, int totalSteps);
+    }
+
+    interface ChunkProgressListener {
+        void onChunkProgress(int chunkIndex, int totalChunks, int framesDone, int targetFrames);
+    }
+
+    interface FrameSink {
+        void acceptFrame(Bitmap frame, int frameIndex, int totalFrames) throws IOException;
     }
 
     interface DiagnosticsListener {
@@ -191,8 +224,8 @@ final class NeodragonVideoEngine {
             this.initImageBase64 = initImageBase64 != null ? initImageBase64.trim() : "";
             this.fitMode = "crop_frame".equalsIgnoreCase(fitMode) ? "crop_frame" : "contain_pad";
             this.padColorHex = (padColorHex != null && !padColorHex.trim().isEmpty()) ? padColorHex.trim() : "#000000";
-            this.fps = Math.max(4, Math.min(60, fps > 0 ? fps : 8));
-            this.targetFrames = snapFrameCount(targetFrames > 0 ? targetFrames : VIDEO_FRAMES);
+            this.fps = Math.max(1, Math.min(240, fps > 0 ? fps : 8));
+            this.targetFrames = Math.max(1, targetFrames > 0 ? targetFrames : VIDEO_FRAMES);
             this.seed = seed >= 0 ? seed : System.nanoTime();
             this.preferredBackend = preferredBackend != null ? preferredBackend.trim() : "auto";
             this.paths = paths;
@@ -320,13 +353,15 @@ final class NeodragonVideoEngine {
     interface NeodragonBackend {
         String id();
         boolean isAvailable(Context ctx, ModelPaths paths);
-        List<Bitmap> generateFrames(
+        int generateStreaming(
             Context ctx,
             Request req,
             AtomicBoolean cancelled,
             ProgressListener listener,
+            ChunkProgressListener chunkListener,
             DiagnosticsListener diagListener,
-            StageTimings timings
+            StageTimings timings,
+            FrameSink sink
         ) throws IOException;
     }
 
@@ -349,13 +384,15 @@ final class NeodragonVideoEngine {
         }
 
         @Override
-        public List<Bitmap> generateFrames(
+        public int generateStreaming(
             Context ctx,
             Request req,
             AtomicBoolean cancelled,
             ProgressListener listener,
+            ChunkProgressListener chunkListener,
             DiagnosticsListener diagListener,
-            StageTimings timings
+            StageTimings timings,
+            FrameSink sink
         ) throws IOException {
             throw new IOException(
                 "QAIRT Hexagon NPU 컨텍스트 바이너리 런타임이 아직 기기에 구성되지 않았습니다. LiteRT CPU 경로를 사용해 주세요."
@@ -366,7 +403,8 @@ final class NeodragonVideoEngine {
     /**
      * Production LiteRT 2.x CPU backend executing published litert-community/Neo_Dragon .tflite graphs.
      * Strictly uses Accelerator.CPU (never GPU delegate) to avoid 5D tensor rank-4 crashes.
-     * Supports multi-chunk autoregressive chaining (9, 17, 25, 33, 41, 49 frames) and reverse-crop
+     * Supports arbitrary-length multi-chunk autoregressive chaining (1 + 8*k generated, trimmed to exact
+     * targetFrames), chunk-by-chunk streaming encoding with O(1) bitmap RAM, and reverse-crop
      * restoration of padded aspect ratios right after VAE decoding.
      */
     static final class LiteRtCpuBackend implements NeodragonBackend {
@@ -381,13 +419,15 @@ final class NeodragonVideoEngine {
         }
 
         @Override
-        public List<Bitmap> generateFrames(
+        public int generateStreaming(
             Context ctx,
             Request req,
             AtomicBoolean cancelled,
             ProgressListener listener,
+            ChunkProgressListener chunkListener,
             DiagnosticsListener diagListener,
-            StageTimings timings
+            StageTimings timings,
+            FrameSink sink
         ) throws IOException {
             ModelPaths p = req.paths;
             if (!p.hasCoreLiteRtFiles()) {
@@ -433,23 +473,26 @@ final class NeodragonVideoEngine {
                 }
             }
 
-            final int numChunks = computeChunkCount(req.targetFrames);
-            final int snappedFrames = 1 + numChunks * FRAMES_PER_EXTRA_CHUNK;
+            final int targetFrames = Math.max(1, req.targetFrames);
+            final int numChunks = computeChunkCount(targetFrames);
+            final int rawGeneratedFrames = computeGeneratedFrameCount(targetFrames);
             timings.chunkCount = numChunks;
             // Base steps: (firstFrame: 1 or 4) + TE(2) + per-chunk(VAE_enc + DiT*3 + VAE_dec = 5)
             final int totalSteps = (useInitImage ? 1 : 4) + 2 + numChunks * 5;
             int step = 0;
 
+            emitChunk(chunkListener, 0, numChunks, 0, targetFrames);
             emit(listener, "loading", "토크나이저 및 LiteRT CPU 런타임 초기화 중…", 3, step, totalSteps);
             emitDiag(
                 diagListener,
                 timings,
                 String.format(
                     Locale.US,
-                    "[Neodragon] 시작 mode=%s targetFrames=%d(%d청크) fps=%d seed=%d fitMode=%s",
+                    "[Neodragon] 시작 mode=%s targetFrames=%d(%d청크, 원시 %d프레임) fps=%d seed=%d fitMode=%s",
                     useInitImage ? "i2v" : "t2v",
-                    snappedFrames,
+                    targetFrames,
                     numChunks,
+                    rawGeneratedFrames,
                     req.fps,
                     req.seed,
                     req.fitMode
@@ -466,8 +509,7 @@ final class NeodragonVideoEngine {
             Environment env = null;
             Bitmap firstFrameBmp = null;
             Bitmap nextChunkSeedBmp = null;
-            List<Bitmap> outputFrames = new ArrayList<>(snappedFrames);
-            boolean succeeded = false;
+            int writtenFrames = 0;
             try {
                 try {
                     env = Environment.create(ctx);
@@ -560,14 +602,22 @@ final class NeodragonVideoEngine {
                 int expectedVideoLen = 3 * VIDEO_FRAMES * framePixels;
                 boolean cropMode = useInitImage && "crop_frame".equals(req.fitMode);
                 int padColor = parsePadColor(req.padColorHex);
+                // Reused single ARGB scratch buffer across all chunks (constant memory regardless of duration)
+                int[] argb = new int[framePixels];
 
                 for (int chunk = 0; chunk < numChunks; chunk++) {
                     checkCancelled(cancelled);
-                    String chunkPrefix = numChunks > 1
-                        ? String.format(Locale.ROOT, "청크 %d/%d · ", chunk + 1, numChunks)
-                        : "";
-                    int chunkPctStart = 22 + (chunk * 73) / numChunks;
-                    int chunkPctSpan = Math.max(10, 73 / numChunks);
+                    String chunkPrefix = String.format(
+                        Locale.ROOT,
+                        "청크 %d/%d · %d/%d프레임 · ",
+                        chunk + 1,
+                        numChunks,
+                        writtenFrames,
+                        targetFrames
+                    );
+                    emitChunk(chunkListener, chunk + 1, numChunks, writtenFrames, targetFrames);
+                    int chunkPctStart = 20 + (int) (((long) chunk * 76L) / (long) numChunks);
+                    int chunkPctSpan = Math.max(1, (int) (76L / (long) numChunks));
 
                     // Encode anchor frame into Causal Video VAE latent [1,16,1,40,64]
                     emit(
@@ -743,9 +793,15 @@ final class NeodragonVideoEngine {
                     }
 
                     // videoTensor layout: [1, 3, 9, 320, 512] in [-1, 1]
+                    // Stream each decoded frame straight to sink (MP4 encoder) and immediately recycle bitmaps
+                    // so only 1 next-chunk seed bitmap (512x320) is ever retained across chunks.
                     int startFrameIdx = (chunk == 0) ? 0 : 1; // Drop duplicate anchor frame on chained chunks
-                    int[] argb = new int[framePixels];
                     for (int f = startFrameIdx; f < VIDEO_FRAMES; f++) {
+                        if (writtenFrames >= targetFrames) {
+                            // Trim trailing surplus frames on final chunk so output matches exact targetFrames
+                            break;
+                        }
+                        checkCancelled(cancelled);
                         int rBase = (0 * VIDEO_FRAMES + f) * framePixels;
                         int gBase = (1 * VIDEO_FRAMES + f) * framePixels;
                         int bBase = (2 * VIDEO_FRAMES + f) * framePixels;
@@ -765,20 +821,49 @@ final class NeodragonVideoEngine {
                                 reverseCropRect.width,
                                 reverseCropRect.height
                             );
-                            outputFrames.add(cropped);
+                            try {
+                                sink.acceptFrame(cropped, writtenFrames, targetFrames);
+                            } finally {
+                                if (!cropped.isRecycled()) {
+                                    cropped.recycle();
+                                }
+                            }
                             if (needSeedForNext) {
                                 nextChunkSeedBmp = fullBmp;
                             } else if (!fullBmp.isRecycled()) {
                                 fullBmp.recycle();
                             }
                         } else {
-                            if (needSeedForNext) {
-                                nextChunkSeedBmp = fullBmp.copy(Bitmap.Config.ARGB_8888, false);
+                            try {
+                                sink.acceptFrame(fullBmp, writtenFrames, targetFrames);
+                            } finally {
+                                if (needSeedForNext) {
+                                    nextChunkSeedBmp = fullBmp;
+                                } else if (!fullBmp.isRecycled()) {
+                                    fullBmp.recycle();
+                                }
                             }
-                            outputFrames.add(fullBmp);
                         }
+                        writtenFrames++;
                     }
                     videoTensor = null;
+                    int chunkDonePct = Math.min(96, 20 + (int) (((long) (chunk + 1) * 76L) / (long) numChunks));
+                    emitChunk(chunkListener, chunk + 1, numChunks, writtenFrames, targetFrames);
+                    emit(
+                        listener,
+                        "encoding",
+                        String.format(
+                            Locale.ROOT,
+                            "청크 %d/%d · %d/%d프레임 스트리밍 저장 완료",
+                            chunk + 1,
+                            numChunks,
+                            writtenFrames,
+                            targetFrames
+                        ),
+                        chunkDonePct,
+                        step,
+                        totalSteps
+                    );
                 }
 
                 if (reverseCropRect != null) {
@@ -798,22 +883,13 @@ final class NeodragonVideoEngine {
                     );
                 }
 
-                succeeded = true;
-                return outputFrames;
+                return writtenFrames;
             } finally {
                 if (firstFrameBmp != null && !firstFrameBmp.isRecycled()) {
                     firstFrameBmp.recycle();
                 }
                 if (nextChunkSeedBmp != null && !nextChunkSeedBmp.isRecycled()) {
                     nextChunkSeedBmp.recycle();
-                }
-                if (!succeeded) {
-                    for (Bitmap b : outputFrames) {
-                        if (b != null && !b.isRecycled()) {
-                            b.recycle();
-                        }
-                    }
-                    outputFrames.clear();
                 }
                 if (env != null) {
                     try { env.close(); } catch (Throwable ignored) {}
@@ -1063,7 +1139,7 @@ final class NeodragonVideoEngine {
         AtomicBoolean cancelled,
         ProgressListener listener
     ) throws IOException {
-        return generate(ctx, req, cancelled, listener, null);
+        return generate(ctx, req, cancelled, listener, null, null);
     }
 
     static Result generate(
@@ -1073,30 +1149,62 @@ final class NeodragonVideoEngine {
         ProgressListener listener,
         DiagnosticsListener diagListener
     ) throws IOException {
+        return generate(ctx, req, cancelled, listener, null, diagListener);
+    }
+
+    static Result generate(
+        Context ctx,
+        Request req,
+        AtomicBoolean cancelled,
+        ProgressListener listener,
+        ChunkProgressListener chunkListener,
+        DiagnosticsListener diagListener
+    ) throws IOException {
         NeodragonBackend backend = selectBackend(ctx, req);
         StageTimings timings = new StageTimings();
-        List<Bitmap> frames = null;
+        final RonaVideoTranscoder.StreamingMp4Encoder[] encHolder = new RonaVideoTranscoder.StreamingMp4Encoder[1];
+        final long[] encodeMsHolder = new long[1];
         boolean finished = false;
         try {
-            frames = backend.generateFrames(ctx, req, cancelled, listener, diagListener, timings);
-            checkCancelled(cancelled);
-            emit(listener, "encoding", "MP4 영상 저장 중…", 97, 1, 1);
             File parent = req.outputMp4.getParentFile();
             if (parent != null && !parent.exists()) {
                 //noinspection ResultOfMethodCallIgnored
                 parent.mkdirs();
             }
-            long encStart = System.currentTimeMillis();
-            RonaVideoTranscoder.VideoInfo info = RonaVideoTranscoder.encodeBitmapsToMp4(
-                frames, req.outputMp4, req.fps, cancelled
+
+            FrameSink streamingSink = (frame, frameIndex, totalFrames) -> {
+                long t0 = System.currentTimeMillis();
+                if (encHolder[0] == null) {
+                    encHolder[0] = new RonaVideoTranscoder.StreamingMp4Encoder(
+                        req.outputMp4,
+                        frame.getWidth(),
+                        frame.getHeight(),
+                        req.fps,
+                        cancelled
+                    );
+                }
+                encHolder[0].writeFrame(frame);
+                encodeMsHolder[0] += Math.max(0L, System.currentTimeMillis() - t0);
+            };
+
+            int writtenFrames = backend.generateStreaming(
+                ctx, req, cancelled, listener, chunkListener, diagListener, timings, streamingSink
             );
-            timings.encodeMs = Math.max(1L, System.currentTimeMillis() - encStart);
+            checkCancelled(cancelled);
+            if (encHolder[0] == null || writtenFrames <= 0) {
+                throw new IOException("스트리밍 인코딩할 영상 프레임이 생성되지 않았습니다.");
+            }
+            emit(listener, "encoding", "MP4 컨테이너 마무리 중…", 98, 1, 1);
+            long finStart = System.currentTimeMillis();
+            RonaVideoTranscoder.VideoInfo info = encHolder[0].finish();
+            encodeMsHolder[0] += Math.max(1L, System.currentTimeMillis() - finStart);
+            timings.encodeMs = Math.max(1L, encodeMsHolder[0]);
             emitDiag(
                 diagListener,
                 timings,
                 String.format(
                     Locale.US,
-                    "[Neodragon] MP4 인코딩 완료 (%dx%d · %dfps · %d프레임 · 재생 %.2fs · 인코딩 %.2fs)",
+                    "[Neodragon] MP4 스트리밍 인코딩 완료 (%dx%d · %dfps · %d프레임 · 재생 %.2fs · 인코딩 %.2fs)",
                     info.width,
                     info.height,
                     info.fps,
@@ -1109,16 +1217,85 @@ final class NeodragonVideoEngine {
             finished = true;
             return new Result(req.outputMp4, "video/mp4", backend.id(), info, timings);
         } finally {
-            if (frames != null) {
-                for (Bitmap bmp : frames) {
-                    if (bmp != null && !bmp.isRecycled()) {
-                        bmp.recycle();
-                    }
-                }
+            if (encHolder[0] != null) {
+                encHolder[0].close();
             }
             if (!finished && req.outputMp4 != null && req.outputMp4.exists()) {
                 //noinspection ResultOfMethodCallIgnored
                 req.outputMp4.delete();
+            }
+        }
+    }
+
+    private static void emitChunk(
+        ChunkProgressListener listener,
+        int chunkIndex,
+        int totalChunks,
+        int framesDone,
+        int targetFrames
+    ) {
+        if (listener != null) {
+            listener.onChunkProgress(chunkIndex, totalChunks, framesDone, targetFrames);
+        }
+    }
+
+    /**
+     * JVM-testable simulation of chunk-by-chunk streaming generation, trailing surplus trimming,
+     * O(1) immediate per-frame disposal (keeping only 1 next-chunk seed), and cancellation checks.
+     */
+    static int simulateStreamingLoopForTest(
+        int targetFrames,
+        AtomicBoolean cancelled,
+        int[] outPeakLiveFrames,
+        int[] outChunksRun
+    ) throws IOException {
+        int safeTarget = Math.max(1, targetFrames);
+        int numChunks = computeChunkCount(safeTarget);
+        int written = 0;
+        int liveFrames = 0;
+        int peakLive = 0;
+        int chunksRun = 0;
+        boolean hasSeed = false;
+
+        try {
+            for (int chunk = 0; chunk < numChunks; chunk++) {
+                checkCancelled(cancelled);
+                chunksRun++;
+                if (hasSeed) {
+                    // Consumed previous chunk seed into VAE encoder and immediately released
+                    liveFrames--;
+                    hasSeed = false;
+                }
+                int startIdx = (chunk == 0) ? 0 : 1;
+                for (int f = startIdx; f < VIDEO_FRAMES; f++) {
+                    if (written >= safeTarget) {
+                        break;
+                    }
+                    checkCancelled(cancelled);
+                    // Allocate decoded frame
+                    liveFrames++;
+                    if (liveFrames > peakLive) peakLive = liveFrames;
+                    boolean needSeed = (chunk < numChunks - 1) && (f == VIDEO_FRAMES - 1);
+                    // Stream to encoder and release immediately unless retained as next-chunk seed
+                    written++;
+                    if (needSeed) {
+                        hasSeed = true;
+                    } else {
+                        liveFrames--;
+                    }
+                }
+            }
+            return written;
+        } finally {
+            if (hasSeed) {
+                liveFrames--;
+                hasSeed = false;
+            }
+            if (outPeakLiveFrames != null && outPeakLiveFrames.length > 0) {
+                outPeakLiveFrames[0] = peakLive;
+            }
+            if (outChunksRun != null && outChunksRun.length > 0) {
+                outChunksRun[0] = chunksRun;
             }
         }
     }

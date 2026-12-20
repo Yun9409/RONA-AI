@@ -1445,6 +1445,10 @@ export interface KoraOnDevicePlugin {
     percent?: number;
     step?: number;
     totalSteps?: number;
+    chunkIndex?: number;
+    totalChunks?: number;
+    framesDone?: number;
+    targetFrames?: number;
     backend?: string;
     stageTeMs?: number;
     stageDitMs?: number;

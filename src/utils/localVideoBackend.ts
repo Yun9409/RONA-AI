@@ -157,10 +157,19 @@ function isMiniMaxAudioVaeName(s: string): boolean {
   return /minimax.*audio[-_. ]?vae|h3.*audio[-_. ]?vae/i.test(low);
 }
 
-export function snapNeodragonFrameCount(targetFrames: number): { frames: number; chunks: number } {
-  const raw = Number.isFinite(targetFrames) ? Math.round(targetFrames) : 9;
-  const chunks = raw <= 9 ? 1 : Math.max(1, Math.min(6, Math.round((raw - 1) / 8)));
-  return { frames: 1 + chunks * 8, chunks };
+/**
+ * Computes Neodragon chunk count for arbitrary requested targetFrames (NO 49-frame / 6-chunk cap).
+ * Each chunk generates 1 + 8*k frames; trailing surplus frames beyond targetFrames are trimmed
+ * during streaming encoding so the output matches the exact requested frames/duration/FPS.
+ */
+export function snapNeodragonFrameCount(targetFrames: number): {
+  frames: number;
+  chunks: number;
+  rawGeneratedFrames: number;
+} {
+  const frames = Math.max(1, Number.isFinite(targetFrames) ? Math.round(targetFrames) : 9);
+  const chunks = frames <= 9 ? 1 : 1 + Math.ceil((frames - 9) / 8);
+  return { frames, chunks, rawGeneratedFrames: 1 + chunks * 8 };
 }
 
 export function snapMiniMaxH3FrameCount(targetFrames: number, maxFrames = 124): number {
@@ -469,7 +478,7 @@ export function resolveLocalVideoModelBundle(
  * and mobile RAM/thermal safety bounds (16px spatial alignment, 4k+1 temporal frames).
  */
 export function computeMobileSafeVideoParams(
-  req: Pick<RonaVideoGenerateRequest, 'width' | 'height' | 'durationSec' | 'fps' | 'steps' | 'cfgScale' | 'seed'>,
+  req: Pick<RonaVideoGenerateRequest, 'width' | 'height' | 'durationSec' | 'fps' | 'targetFrames' | 'steps' | 'cfgScale' | 'seed'>,
   totalRamGb?: number,
   modelKey?: string
 ): MobileSafeVideoParams {
@@ -481,10 +490,13 @@ export function computeMobileSafeVideoParams(
       : Math.floor(Math.random() * 2_147_483_647);
 
   if (normKey === 'neodragon') {
-    const fps = Math.max(4, Math.min(60, Math.round(req.fps || preset?.fps || 8)));
-    const rawDuration = Math.max(1, Math.min(15, Number(req.durationSec) || preset?.durationSec || 1));
-    const rawFrames = Math.round(rawDuration * fps) + 1;
-    const { frames: videoFrames } = snapNeodragonFrameCount(rawFrames);
+    const fps = Math.max(1, Math.min(240, Math.round(req.fps || preset?.fps || 8)));
+    const rawDuration = Math.max(0.1, Number(req.durationSec) || preset?.durationSec || 1);
+    const requestedFrames =
+      typeof req.targetFrames === 'number' && Number.isFinite(req.targetFrames) && req.targetFrames > 0
+        ? Math.round(req.targetFrames)
+        : Math.max(1, Math.round(rawDuration * fps));
+    const { frames: videoFrames } = snapNeodragonFrameCount(requestedFrames);
     return {
       width: 512,
       height: 320,
@@ -746,26 +758,34 @@ async function runLocalNeodragonVideoJob(
       typeof req.seed === 'number' && Number.isFinite(req.seed) && req.seed >= 0
         ? Math.floor(req.seed)
         : Math.floor(Math.random() * 2_147_483_647);
-    const safeFps = Math.max(4, Math.min(60, Math.round(req.fps || 8)));
-    const rawDuration = Math.max(1, Math.min(15, Number(req.durationSec) || 1));
-    const { frames: snappedFrames, chunks: chunkCount } = snapNeodragonFrameCount(
-      Math.round(rawDuration * safeFps) + 1
-    );
+    const safeFps = Math.max(1, Math.min(240, Math.round(req.fps || 8)));
+    const rawDuration = Math.max(0.1, Number(req.durationSec) || 1);
+    const requestedFrames =
+      typeof req.targetFrames === 'number' && Number.isFinite(req.targetFrames) && req.targetFrames > 0
+        ? Math.round(req.targetFrames)
+        : Math.max(1, Math.round(rawDuration * safeFps));
+    const { frames: exactTargetFrames, chunks: chunkCount } = snapNeodragonFrameCount(requestedFrames);
     const initB64 = req.inputMode === 'i2v' ? stripDataUrlPrefix(req.initImageDataUrl) : '';
     const safeFitMode = req.framing?.fitMode === 'crop_frame' ? 'crop_frame' : 'contain_pad';
     const safePadColor = (req.framing?.padColor || '#000000').trim() || '#000000';
 
     emit(
-      `Neodragon LiteRT CPU 엔진 시작 중 (${snappedFrames}프레임 · ${chunkCount}청크 · ${safeFps}fps)…`,
+      `Neodragon LiteRT CPU 엔진 시작 중 (${exactTargetFrames}프레임 · ${chunkCount}청크 · ${safeFps}fps)…`,
       5,
-      { stage: 'loading' }
+      {
+        stage: 'loading',
+        chunkIndex: 0,
+        totalChunks: chunkCount,
+        framesDone: 0,
+        targetFrames: exactTargetFrames,
+      }
     );
     const started = await KoraOnDevice.startNeodragonVideoJob({
       prompt: req.prompt.trim(),
       inputMode: initB64 ? 'i2v' : 't2v',
       ...(initB64 ? { initImageBase64: initB64, fitMode: safeFitMode, padColor: safePadColor } : {}),
       fps: safeFps,
-      targetFrames: snappedFrames,
+      targetFrames: exactTargetFrames,
       seed: safeSeed,
       preferredBackend: 'litert_cpu',
       paths: {
@@ -819,7 +839,7 @@ async function runLocalNeodragonVideoJob(
         const finalWidth = st.width && st.width > 0 ? st.width : 512;
         const finalHeight = st.height && st.height > 0 ? st.height : 320;
         const finalFps = st.fps && st.fps > 0 ? st.fps : safeFps;
-        const finalFrames = st.frameCount && st.frameCount > 0 ? st.frameCount : snappedFrames;
+        const finalFrames = st.frameCount && st.frameCount > 0 ? st.frameCount : exactTargetFrames;
         const finalDuration =
           typeof st.durationSec === 'number' && st.durationSec > 0
             ? Number(st.durationSec.toFixed(2))
@@ -868,18 +888,25 @@ async function runLocalNeodragonVideoJob(
           stageVaeMs: st.stageVaeMs,
           timingSummary: st.timingSummary,
         });
+        const resDimText =
+          finalWidth !== 512 || finalHeight !== 320
+            ? `${finalWidth}×${finalHeight} (내부 512×320)`
+            : `${finalWidth}×${finalHeight}`;
         return {
           ok: true,
           ready: true,
           status: 'done',
           mode: 'local',
-          message: `영상 생성 완료 · ${finalWidth}×${finalHeight} · ${finalFps}fps · ${finalFrames}프레임 · 재생 ${finalDuration.toFixed(1)}초 (생성 ${(elapsedMs / 1000).toFixed(1)}초)`,
+          message: `영상 생성 완료 · ${resDimText} · ${finalFps}fps · ${finalFrames}프레임 · 재생 ${finalDuration.toFixed(1)}초 (생성 ${(elapsedMs / 1000).toFixed(1)}초)`,
           videoUrl,
           mimeType,
           width: finalWidth,
           height: finalHeight,
+          internalWidth: 512,
+          internalHeight: 320,
           fps: finalFps,
           frameCount: finalFrames,
+          chunks: chunkCount,
           durationSec: finalDuration,
           nativePath: st.filePath,
           fileName,
@@ -908,6 +935,10 @@ async function runLocalNeodragonVideoJob(
       emit(st.phase || 'Neodragon 영상 생성 중…', typeof st.percent === 'number' ? st.percent : 25, {
         step: st.step,
         totalSteps: st.totalSteps,
+        chunkIndex: st.chunkIndex,
+        totalChunks: st.totalChunks ?? chunkCount,
+        framesDone: st.framesDone,
+        targetFrames: st.targetFrames ?? exactTargetFrames,
         stage: st.stage || 'generating',
         stageTeMs: st.stageTeMs,
         stageDitMs: st.stageDitMs,

@@ -532,7 +532,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
       onVaultFilesUpdated?.();
     } catch (err) {
       setPickErrorMsg(
-        err instanceof Error ? err.message : '파일을 KORA 비공개 보관함으로 복사하지 못했습니다.'
+        err instanceof Error ? err.message : '파일을 앱 내부 보관함으로 복사하지 못했습니다.'
       );
     } finally {
       setPickingFieldKey(null);
@@ -554,7 +554,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
         className={`kora-btn-glass h-9 px-2.5 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1 whitespace-nowrap disabled:opacity-50 ${
           fullWidth ? 'w-full justify-center' : 'shrink-0'
         }`}
-        title="기기 파일 탐색기에서 선택해 KORA 비공개 보관함으로 복사"
+        title="기기 파일 탐색기에서 선택해 앱 내부 보관함으로 복사"
       >
         {busy ? (
           <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3B9EFF]" />

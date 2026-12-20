@@ -4319,7 +4319,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   inputMode="url"
                   value={settings.comfyBaseUrl}
                   onChange={(e) => onUpdateSettings({ comfyBaseUrl: e.target.value })}
-                  placeholder="100.119.78.6:8188 (프로토콜 생략 가능)"
+                  placeholder="192.168.0.10:8188 (프로토콜 생략 가능)"
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
@@ -4620,7 +4620,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     프롬프트 전송 설정
                   </span>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    최종 Positive 프롬프트 맨 앞에 붙는 지정 프리픽스, 조립 미리보기 및 ComfyUI 노드 주입 방식을 설정합니다.
+                    적용 Positive 프롬프트 맨 앞에 붙는 지정 프리픽스, 조립 미리보기 및 ComfyUI 노드 주입 방식을 설정합니다.
                   </p>
                 </div>
               </div>
@@ -4838,10 +4838,10 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   </div>
                 </div>
 
-                {/* 최종 Positive 결합 문자열 */}
+                {/* 적용 Positive 결합 문자열 */}
                 <div className="pt-1.5 border-t border-slate-200/70 dark:border-slate-800/80 space-y-1">
                   <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                    최종 결합 Positive 전송 문자열
+                    적용 Positive 전송 문자열
                   </div>
                   <pre className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 text-[11px] font-mono text-slate-800 dark:text-slate-100 whitespace-pre-wrap break-all leading-relaxed select-text">
                     {previewPromptData.previewFinalPositive}
@@ -4873,7 +4873,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     <code className="px-1 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 font-mono text-[10px] text-indigo-700 dark:text-indigo-300">
                       {'{{positive}}'}
                     </code>
-                    를 적어 두면 해당 위치가 최종 Positive 프롬프트로 자동 치환됩니다.
+                    를 적어 두면 해당 위치가 적용 Positive 프롬프트로 자동 치환됩니다.
                   </p>
                   <button
                     type="button"
@@ -5852,7 +5852,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                       RONA 드래프트 모델 (-md)
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      비공개 보관함(rona_vault/llm_models/) GGUF 연결 · 기본 --draft-max 6
+                      앱 내부 보관함 GGUF 연결 · 기본 --draft-max 6
                     </p>
                   </div>
                   <span

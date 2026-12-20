@@ -1344,7 +1344,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                       inputMode="url"
                       value={endpointUrl}
                       onChange={(e) => setEndpointUrl(e.target.value)}
-                      placeholder="100.119.78.6:8188 또는 comfy.example.com"
+                      placeholder="192.168.0.10:8188 또는 comfy.example.com"
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}

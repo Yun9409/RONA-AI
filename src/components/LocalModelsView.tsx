@@ -388,7 +388,7 @@ export const LocalModelsView: React.FC<LocalModelsViewProps> = ({
             )}
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            모델 파일 등록·이름 변경·완전 삭제는 [모델 허브 · 모델 관리]에서 통합 관리됩니다. 여기에서는 사용할 로컬 모델을 선택할 수 있습니다.
+            모델 파일 등록·이름 변경·영구 삭제는 [모델 허브 · 모델 관리]에서 통합 관리됩니다. 여기에서는 사용할 로컬 모델을 선택할 수 있습니다.
           </p>
 
           {notice && (

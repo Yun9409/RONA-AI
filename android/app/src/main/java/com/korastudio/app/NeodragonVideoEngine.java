@@ -1,5 +1,6 @@
 package com.korastudio.app;
 
+import android.app.ActivityManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -34,7 +35,7 @@ import org.json.JSONObject;
  *
  * Architecture:
  * - Backend adapter interface ({@link NeodragonBackend}) cleanly separates runtime execution
- *   so LiteRT CPU (.tflite) runs immediately while QAIRT/Hexagon NPU (HTP v81 / SM8850)
+ *   so LiteRT CPU (.tflite) runs immediately while QAIRT/Hexagon NPU
  *   compiled context binaries can plug into the same contract.
  * - LiteRT GPU delegate is intentionally never used because Neodragon uses 5D (B,C,T,H,W)
  *   latents that fail rank-4 GPU delegate constraints.
@@ -115,7 +116,7 @@ final class NeodragonVideoEngine {
         final String ssd1bClipG;
         final String ssd1bUnet;
         final String ssd1bVaeDecoder;
-        // Optional QAIRT/Hexagon NPU context binary directory (HTP v81 / SM8850)
+        // Optional QAIRT/Hexagon NPU context binary directory
         final String qairtContextDir;
 
         ModelPaths(
@@ -224,13 +225,13 @@ final class NeodragonVideoEngine {
     }
 
     /**
-     * Future-ready QAIRT / Hexagon NPU (HTP v81 / SM8850) context binary backend adapter.
+     * Future-ready QAIRT / Hexagon NPU context binary backend adapter.
      * Activates only when compiled HTP context binaries and native QNN HTP runtime are present.
      */
     static final class QairtHtpBackend implements NeodragonBackend {
         @Override
         public String id() {
-            return "qairt_htp_v81";
+            return "qairt_htp";
         }
 
         @Override
@@ -249,7 +250,7 @@ final class NeodragonVideoEngine {
             ProgressListener listener
         ) throws IOException {
             throw new IOException(
-                "QAIRT Hexagon NPU(HTP v81) 컨텍스트 바이너리 런타임이 아직 기기에 구성되지 않았습니다. LiteRT CPU 경로를 사용해 주세요."
+                "QAIRT Hexagon NPU 컨텍스트 바이너리 런타임이 아직 기기에 구성되지 않았습니다. LiteRT CPU 경로를 사용해 주세요."
             );
         }
     }
@@ -289,6 +290,29 @@ final class NeodragonVideoEngine {
             }
 
             checkCancelled(cancelled);
+            if (ctx != null) {
+                try {
+                    ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+                    if (am != null) {
+                        ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                        am.getMemoryInfo(mi);
+                        long availMb = mi.availMem / (1024L * 1024L);
+                        if (mi.lowMemory || (availMb > 0L && availMb < 900L)) {
+                            throw new IOException(
+                                String.format(
+                                    Locale.US,
+                                    "기기 여유 메모리가 부족합니다(현재 여유 약 %dMB). 다른 앱을 닫고 다시 시도하거나 PC 서버 모드를 이용해 주세요.",
+                                    availMb
+                                )
+                            );
+                        }
+                    }
+                } catch (IOException memErr) {
+                    throw memErr;
+                } catch (Throwable ignored) {
+                    // Ignore ActivityManager lookup errors
+                }
+            }
             int totalSteps = useInitImage ? 8 : 12;
             int step = 0;
 
@@ -759,7 +783,7 @@ final class NeodragonVideoEngine {
 
         if ("qairt_htp".equalsIgnoreCase(req.preferredBackend)) {
             if (qairt.isAvailable(ctx, req.paths)) return qairt;
-            throw new IOException("QAIRT Hexagon NPU(HTP v81) 컨텍스트 바이너리가 설치되지 않았습니다.");
+            throw new IOException("QAIRT Hexagon NPU 컨텍스트 바이너리가 설치되지 않았습니다.");
         }
         if ("auto".equalsIgnoreCase(req.preferredBackend) && qairt.isAvailable(ctx, req.paths)) {
             // Keep LiteRT CPU fallback ready if QAIRT binary bundle is not fully wired yet

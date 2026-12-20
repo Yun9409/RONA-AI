@@ -853,7 +853,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         await refreshAll();
         setCategoryFilter('image');
         setNotice(
-          `이미지 모델 "${created.name}" 등록 완료 (비공개 보관함 격리 저장${
+          `이미지 모델 "${created.name}" 등록 완료 (앱 내부 보관함 저장${
             linkedFieldsCount > 0 ? ` · 동일 계통 부속품 ${linkedFieldsCount}개 자동 연결됨` : ''
           })`
         );
@@ -886,7 +886,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             ? 'Tokenizer (.json)'
             : '인코더';
       setNotice(
-        `${kindLabel} "${picked.name}" 등록 완료 (비공개 보관함 rona_vault/sd_models/${vaultCat}/ 격리 저장${
+        `${kindLabel} "${picked.name}" 등록 완료 (앱 내부 보관함 저장${
           linkedCount > 0 ? ` · 동일 계통 이미지 모델 ${linkedCount}개에 자동 연결됨` : ''
         })`
       );
@@ -1046,7 +1046,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
       }
       window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
       await refreshAll();
-      setNotice(`"${item.displayName}" 파일을 RONA 비공개 보관함으로 격리 복사했습니다.`);
+      setNotice(`"${item.displayName}" 파일을 앱 내부 보관함으로 복사했습니다.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : '보관함 격리 복사에 실패했습니다.');
     } finally {
@@ -1247,7 +1247,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         }
         if (Object.keys(patch).length > 0) onUpdateSettings(patch);
         onDeleteModel?.(lm.id);
-        setNotice(`"${target.displayName}" 모델과 디스크 파일을 완전히 삭제했습니다.`);
+        setNotice(`"${target.displayName}" 모델과 디스크 파일을 삭제했습니다.`);
       } else if (target.sdModel) {
         const sm = target.sdModel;
         if (isNative) {
@@ -1289,7 +1289,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         });
         syncSdModelsRegistry(remainingModels, cur.activeLoras || []);
         window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
-        setNotice(`"${target.displayName}" 이미지 모델과 디스크 파일을 완전히 삭제했습니다.`);
+        setNotice(`"${target.displayName}" 이미지 모델과 디스크 파일을 삭제했습니다.`);
       } else if (target.category === 'lora') {
         if (isNative) {
           await KoraOnDevice.stopSdServer().catch(() => undefined);
@@ -1333,7 +1333,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         });
         syncSdModelsRegistry(nextModels, nextActive);
         window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
-        setNotice(`"${target.displayName}" LoRA 파일과 메타데이터를 완전히 삭제했습니다.`);
+        setNotice(`"${target.displayName}" LoRA 파일과 메타데이터를 삭제했습니다.`);
       } else if (target.category === 'vae' || target.category === 'encoder') {
         if (isNative) {
           await KoraOnDevice.stopSdServer().catch(() => undefined);
@@ -1362,12 +1362,12 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         deleteVaultAssetDisplayName(target.filePath);
         syncSdModelsRegistry(nextModels, cur.activeLoras || []);
         window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
-        setNotice(`"${target.displayName}" 파일과 연결 정보를 완전히 삭제했습니다.`);
+        setNotice(`"${target.displayName}" 파일과 연결 정보를 삭제했습니다.`);
       }
 
       await refreshAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '완전 삭제 처리 중 오류가 발생했습니다.');
+      setError(err instanceof Error ? err.message : '삭제 처리 중 오류가 발생했습니다.');
     } finally {
       setDeleting(false);
       setDeleteTarget(null);
@@ -1448,7 +1448,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
               )}
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              직접 등록한 모델·LoRA·VAE·인코더는 모두 앱 비공개 보관함(rona_vault/)에 격리 저장되며, 여기에서 삭제하면 디스크 파일까지 완전히 삭제됩니다.
+              직접 등록한 모델·LoRA·VAE·인코더는 모두 앱 내부 보관함에 저장되며, 여기에서 삭제하면 기기 파일도 함께 제거됩니다.
             </p>
           </div>
 
@@ -1677,7 +1677,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                     {item.isolation === 'rona_vault' ? (
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 font-semibold">
                         <ShieldCheck className="w-3 h-3" />
-                        비공개 보관함 격리됨
+                        앱 내부 보관함 저장됨
                       </span>
                     ) : item.isolation === 'kora_vault' ? (
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-500/12 text-sky-700 dark:text-sky-300 font-semibold">
@@ -2030,7 +2030,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="모델 완전 삭제 확인"
+          aria-label="모델 영구 삭제 확인"
           onClick={() => {
             if (!deleting) setDeleteTarget(null);
           }}
@@ -2045,13 +2045,13 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
               </div>
               <div className="space-y-1 min-w-0">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                  모델을 기기에서 완전히 삭제할까요?
+                  모델을 기기에서 영구 삭제할까요?
                 </h2>
                 <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
                   {deleteTarget.displayName}
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                  실행 중인 엔진은 먼저 안전하게 언로드되며, 비공개 보관함의 실제 디스크 파일(
+                  실행 중인 엔진은 먼저 안전하게 언로드되며, 앱 내부 보관함의 실제 파일(
                   {deleteTarget.sizeBytes > 0
                     ? formatHubBytesLabel(deleteTarget.sizeBytes)
                     : '파일'}
@@ -2075,7 +2075,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 className="h-9 px-4 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
               >
                 {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                {deleting ? '삭제 중...' : '완전 삭제 (용량 확보)'}
+                {deleting ? '삭제 중...' : '영구 삭제 (용량 확보)'}
               </button>
             </div>
           </div>

@@ -364,7 +364,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
       }
     } catch (err) {
       setPickAddError(
-        err instanceof Error ? err.message : '파일을 비공개 보관함에 복사하지 못했습니다.'
+        err instanceof Error ? err.message : '파일을 앱 내부 보관함에 복사하지 못했습니다.'
       );
     } finally {
       setPickingAddFile(false);
@@ -382,7 +382,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
       onVaultFilesUpdated?.();
     } catch (err) {
       setPickAddError(
-        err instanceof Error ? err.message : '파일을 비공개 보관함에 복사하지 못했습니다.'
+        err instanceof Error ? err.message : '파일을 앱 내부 보관함에 복사하지 못했습니다.'
       );
     } finally {
       setPickingSlotKey(null);

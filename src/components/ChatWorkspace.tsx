@@ -5121,7 +5121,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               {presetTab === 'compiled' && (
                 <div className="space-y-2">
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    현재 캐릭터 카드 + 활성화된 RisuP 토글 + 로어북/장기기억이 결합되어 LLM에 전달되는 최종 시스템 프롬프트입니다.
+                    현재 캐릭터 카드 + 활성화된 RisuP 토글 + 로어북/장기기억이 결합되어 LLM에 전달되는 실제 시스템 프롬프트입니다.
                   </p>
                   <pre className="kora-glass-tile p-4 rounded-xl text-xs font-mono text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed max-h-[380px] overflow-y-auto">
                     {compiledSystemPrompt}

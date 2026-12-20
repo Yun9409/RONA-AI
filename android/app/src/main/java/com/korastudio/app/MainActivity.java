@@ -18,6 +18,8 @@ import android.view.View;
 import android.widget.Toast;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -152,6 +154,24 @@ public class MainActivity extends BridgeActivity {
                     }
                 });
                 bridgeWebView.setWebChromeClient(new BridgeWebChromeClient(bridge) {
+                    @Override
+                    public boolean onShowFileChooser(
+                        WebView webView,
+                        ValueCallback<Uri[]> filePathCallback,
+                        WebChromeClient.FileChooserParams fileChooserParams
+                    ) {
+                        try {
+                            return super.onShowFileChooser(webView, filePathCallback, fileChooserParams);
+                        } catch (Throwable ignored) {
+                            if (filePathCallback != null) {
+                                try {
+                                    filePathCallback.onReceiveValue(null);
+                                } catch (Throwable ignored2) {}
+                            }
+                            return false;
+                        }
+                    }
+
                     @Override
                     public boolean onCreateWindow(
                         WebView view,

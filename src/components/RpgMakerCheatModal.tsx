@@ -370,7 +370,7 @@ export const RpgMakerCheatModal: React.FC<RpgMakerCheatModalProps> = ({
                     onClearTranslations();
                   }}
                   className="min-h-[36px] sm:min-h-[40px] px-2.5 rounded-xl bg-rose-500/30 border border-rose-400/50 text-rose-100 text-[11px] font-bold whitespace-nowrap shrink-0"
-                  title="누르면 저장된 번역 목록을 완전히 삭제합니다"
+                  title="누르면 저장된 번역 목록을 모두 삭제합니다"
                 >
                   삭제 확인
                 </button>
@@ -592,7 +592,7 @@ export const RpgMakerCheatModal: React.FC<RpgMakerCheatModalProps> = ({
                     >
                       <Heart className="w-5 h-5 text-emerald-300 shrink-0" />
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-white">파티 전원 완전 회복</p>
+                        <p className="text-xs font-bold text-white">파티 전원 HP/MP 회복</p>
                         <p className="text-[11px] text-slate-300">
                           아군 전원 HP · MP 100% 회복 및 상태이상 해제
                         </p>

@@ -50,7 +50,7 @@
 
 ---
 
-## 4. 비공개 Vault 버전 보관 & 원클릭 롤백
+## 4. 앱 내부 보관함 버전 보관 & 원클릭 롤백
 
-- 설치된 모든 모듈은 Android 비공개 보관함 `rona_vault/modules/{moduleId}/{version}/`(모든 계층 `.nomedia` 자동 생성) 및 IndexedDB 버전 스토어에 압축 해제되어 보관된다.
+- 설치된 모든 모듈은 Android 앱 내부 보관함 `rona_vault/modules/{moduleId}/{version}/`(모든 계층 `.nomedia` 자동 생성) 및 IndexedDB 버전 스토어에 압축 해제되어 보관된다.
 - OTA 업데이트 시 최소 직전 2개 이상의 버전이 자동 유지되며, `앱 관리 → OTA 모듈`에서 **[이전 버전으로 되돌리기]** 및 **[내장 기본 화면 사용]**을 1탭으로 즉시 실행할 수 있다.

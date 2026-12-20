@@ -50,6 +50,7 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
   const [query, setQuery] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(40);
   const [brokenIds, setBrokenIds] = useState<Set<string>>(() => new Set());
+  const [selectingId, setSelectingId] = useState<string | null>(null);
   const [semanticTick, setSemanticTick] = useState(0);
   const mountedRef = useRef(true);
   const fetchSeqRef = useRef(0);
@@ -93,6 +94,7 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
       setLoading(false);
       setImages([]);
       setBrokenIds(new Set());
+      setSelectingId(null);
       setQuery('');
     }
   }, [isOpen, fetchGallery]);
@@ -241,13 +243,20 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
                     <button
                       key={item.id}
                       type="button"
-                      disabled={isBroken}
+                      disabled={isBroken || Boolean(selectingId)}
                       onClick={() => {
-                        if (isBroken) return;
-                        void resolveFullGalleryItem(item).then((full) => {
-                          onSelect(full);
-                        });
-                        onClose();
+                        if (isBroken || selectingId) return;
+                        setSelectingId(item.id);
+                        void resolveFullGalleryItem(item)
+                          .catch(() => item)
+                          .then((full) => {
+                            if (!mountedRef.current) return;
+                            onSelect(full);
+                            onClose();
+                          })
+                          .finally(() => {
+                            if (mountedRef.current) setSelectingId(null);
+                          });
                       }}
                       className={`group relative block w-full break-inside-avoid mb-2.5 rounded-2xl overflow-hidden text-left transition-all border ${
                         isBroken

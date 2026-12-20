@@ -1281,7 +1281,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
       }
       exitSelectionMode();
       await deleteGalleryItemsCompletely(targets);
-      showToast(`${targets.length}장을 통합 갤러리(비공개 보관함)에서 삭제했습니다.`);
+      showToast(`${targets.length}장을 통합 갤러리에서 삭제했습니다.`);
     } catch (e) {
       showToast(e instanceof Error ? e.message : '일괄 삭제 중 오류가 발생했습니다.');
     } finally {

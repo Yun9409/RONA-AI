@@ -11,7 +11,7 @@ import {
   searchHuggingFaceVideoModelsPage,
 } from '../src/utils/modelHubAndComfy.ts';
 
-describe('모델허브 영상 모델 검색 · 파이프라인 태그 · 딥링크 전달', () => {
+describe('모델허브 영상 모델 검색 · 작업 태그 · 딥링크 전달', () => {
   it('단일 추천 카탈로그에 Neodragon(.tflite/BF16)과 Wan 2.2 · MiniMax-H3 공개 저장소가 포함된다', () => {
     const repoIds = RECOMMENDED_VIDEO_MODELS.map((m) => m.repoId);
     assert.deepEqual(repoIds, [

@@ -109,8 +109,8 @@ describe('RONA-AI PC 서버 원격 업데이트 조건부 노출 및 흐름', ()
           stateLabel: '대기 중',
           gpu: {
             backend: 'cuda',
-            deviceName: 'RTX 4070',
-            vramTotalMb: 8188,
+            deviceName: 'NVIDIA GeForce GPU 8GB',
+            vramTotalMb: 8192,
             vramFreeMb: 7800,
             vramUsedMb: 388,
             driverVersion: '560',

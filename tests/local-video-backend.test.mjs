@@ -105,6 +105,22 @@ describe('폰 로컬 영상 엔진(localVideoBackend) 모델 번들 해석 및 �
     assert.equal(p12.flowShift, 3.0);
     assert.equal(p12.seed, 42);
 
+    const p6 = computeMobileSafeVideoParams(
+      { width: 832, height: 480, durationSec: 5, fps: 24, steps: 20, cfgScale: 5.0, seed: 7 },
+      6
+    );
+    assert.ok(p6.width <= 448);
+    assert.ok(p6.videoFrames <= 13);
+    assert.equal(p6.vaeTileSize, 256);
+
+    const p8 = computeMobileSafeVideoParams(
+      { width: 832, height: 480, durationSec: 5, fps: 24, steps: 20, cfgScale: 5.0, seed: 8 },
+      8
+    );
+    assert.ok(p8.width <= 512);
+    assert.ok(p8.videoFrames <= 17);
+    assert.equal(p8.vaeTileSize, 384);
+
     const p16 = computeMobileSafeVideoParams(
       { width: 832, height: 480, durationSec: 3, fps: 16, steps: 16, cfgScale: 5.5, seed: -1 },
       16
@@ -113,6 +129,7 @@ describe('폰 로컬 영상 엔진(localVideoBackend) 모델 번들 해석 및 �
     assert.equal(p16.height, 480);
     assert.equal((p16.videoFrames - 1) % 4, 0);
     assert.ok(p16.videoFrames <= 49);
+    assert.equal(p16.vaeTileSize, 512);
     assert.ok(p16.seed >= 0);
   });
 });

@@ -50,7 +50,7 @@ export interface KoraCartridge {
   mounted: boolean;
   /** Built-in cartridges can be ejected to the vault and re-mounted anytime, never permanently deleted */
   builtin: boolean;
-  /** Target endpoint URL for `custom_endpoint` packs (protocol-less allowed, e.g. 100.119.78.6:8188) */
+  /** Target endpoint URL for `custom_endpoint` packs (protocol-less allowed, e.g. 192.168.0.10:8188) */
   endpointUrl?: string;
   /** Prefer launching in native Android WebUiBrowserActivity (with lossless auto-save) for endpoint packs */
   openInNativeBrowser?: boolean;

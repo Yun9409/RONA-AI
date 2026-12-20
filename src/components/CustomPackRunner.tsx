@@ -16,6 +16,7 @@ import {
   type RonaGameStageSessionLayout,
   type RonaHostBridgeController,
 } from '../sdk/ronaHostBridge';
+import { normalizePickedGalleryItemForBridge } from '../sdk/galleryBridgeHelpers';
 import type {
   RonaGalleryItem,
   RonaInstalledModuleRecord,
@@ -849,28 +850,15 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
             onSelect={(item) => {
               const resolver = galleryPickerResolveRef.current;
               galleryPickerResolveRef.current = null;
-              if (resolver) {
-                resolver(
-                  item
-                    ? {
-                        id: item.id,
-                        dataUrl: item.dataUrl,
-                        mediaType: item.mediaType || 'image',
-                        prompt: item.prompt,
-                        negativePrompt: item.negativePrompt,
-                        width: item.width,
-                        height: item.height,
-                        model: item.model,
-                        backend: item.backend,
-                        seed: item.seed,
-                        createdAt: item.createdAt,
-                        fileName: item.fileName,
-                        mimeType: item.mimeType,
-                      }
-                    : null
-                );
-              }
               setGalleryPickerReq(null);
+              if (!resolver) return;
+              if (!item) {
+                resolver(null);
+                return;
+              }
+              void normalizePickedGalleryItemForBridge(item)
+                .then((normalized) => resolver(normalized))
+                .catch(() => resolver(null));
             }}
             title={galleryPickerReq?.title || 'RONA 갤러리에서 이미지 선택'}
             subtitle={

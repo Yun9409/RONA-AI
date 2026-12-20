@@ -2220,22 +2220,32 @@ public class KoraOnDevicePlugin extends Plugin {
         return sdDetectedHtpDevices;
     }
 
+    private static int parseQualcommFlagshipSeries(String socUpper) {
+        if (socUpper == null || socUpper.isEmpty()) return 0;
+        Matcher m = Pattern.compile("\\bSM(8\\d{3}|9\\d{3})\\b").matcher(socUpper);
+        int best = 0;
+        while (m.find()) {
+            try {
+                int val = Integer.parseInt(m.group(1));
+                if (val > best) best = val;
+            } catch (NumberFormatException ignored) {}
+        }
+        return best;
+    }
+
     private double resolveSdHexagonArchCapGiB(int probedArch) {
         if (probedArch >= 81) return 6.0;
         if (probedArch == 79) return 3.0;
         if (probedArch == 75) return 2.8;
         if (probedArch > 0) return 2.5;
-        String soc = getDetectedSocUpper();
-        String padded = " " + soc.replace('-', ' ').replace('_', ' ') + " ";
-        if (soc.contains("SM8850") || soc.contains("SM8845") || soc.contains("SM8950")
-                || soc.contains("SM8975") || containsSocToken(padded, "CANOE")) {
+        int smSeries = parseQualcommFlagshipSeries(getDetectedSocUpper());
+        if (smSeries >= 8840) {
             return 6.0;
         }
-        if (soc.contains("SM8750") || containsSocToken(padded, "SUN")) {
+        if (smSeries >= 8750) {
             return 3.0;
         }
-        if (soc.contains("SM8650") || soc.contains("SM8635") || soc.contains("SM8735")
-                || containsSocToken(padded, "PINEAPPLE")) {
+        if (smSeries >= 8630) {
             return 2.8;
         }
         return 2.5;
@@ -2278,7 +2288,7 @@ public class KoraOnDevicePlugin extends Plugin {
         };
         for (String p : candidates) {
             File f = new File(p);
-            // Android 10+ vendor .so files may be execute-only (--x--x--x); check isFile() like Nightmare DitGpu.kt
+            // Android 10+ vendor .so files may be execute-only (--x--x--x); check isFile() instead of canRead()
             if (f.isFile()) {
                 return p;
             }
@@ -2338,40 +2348,38 @@ public class KoraOnDevicePlugin extends Plugin {
     }
 
     private boolean isUltraFlagshipAdrenoGpu() {
-        String soc = getDetectedSocUpper();
-        String padded = " " + soc.replace('-', ' ').replace('_', ' ') + " ";
-        // Snapdragon 8 Elite (SM8750 / SUN, Adreno 830) & Snapdragon 8 Elite Gen 5+ (SM8850 / CANOE, Adreno 840+)
-        return soc.contains("SM8750") || soc.contains("SM8845") || soc.contains("SM8850")
-            || soc.contains("SM8950") || soc.contains("SM8975")
-            || containsSocToken(padded, "CANOE") || containsSocToken(padded, "SUN");
+        if (sdDetectedHexagonArch >= 79) {
+            return true;
+        }
+        int smSeries = parseQualcommFlagshipSeries(getDetectedSocUpper());
+        return smSeries >= 8750;
     }
 
     private boolean isFlagshipAdrenoGpu(double totalGiB) {
         if (isUltraFlagshipAdrenoGpu()) {
             return true;
         }
-        String soc = getDetectedSocUpper();
-        String padded = " " + soc.replace('-', ' ').replace('_', ' ') + " ";
-        if (soc.contains("SM8550") || soc.contains("SM8650")
-                || containsSocToken(padded, "KALAMA") || containsSocToken(padded, "PINEAPPLE")) {
+        if (sdDetectedHexagonArch >= 73) {
             return true;
         }
-        if (soc.contains("SM7") || soc.contains("SM6") || soc.contains("SM8450")
-                || soc.contains("SM8475") || soc.contains("SM8635") || soc.contains("SM8735")) {
+        String soc = getDetectedSocUpper();
+        int smSeries = parseQualcommFlagshipSeries(soc);
+        if (smSeries >= 8550 && (smSeries % 100) != 35) {
+            return true;
+        }
+        if (soc.contains("SM7") || soc.contains("SM6") || (smSeries > 0 && smSeries < 8550) || (smSeries % 100) == 35) {
             return false;
         }
         return isAdrenoOpenClPreferred() && totalGiB >= 10.5;
     }
 
     private boolean isAdrenoXmemSdpaSafeSoc() {
-        if (isUltraFlagshipAdrenoGpu()) {
+        if (isUltraFlagshipAdrenoGpu() || sdDetectedHexagonArch >= 73) {
             return true;
         }
-        String soc = getDetectedSocUpper();
-        String padded = " " + soc.replace('-', ' ').replace('_', ' ') + " ";
-        // Full flagship Adreno 740/750/830/840+ support xmem SDPA; exclude s-tier 735 (SM8635) & 825 (SM8735) workgroup limits
-        return soc.contains("SM8550") || soc.contains("SM8650")
-            || containsSocToken(padded, "KALAMA") || containsSocToken(padded, "PINEAPPLE");
+        int smSeries = parseQualcommFlagshipSeries(getDetectedSocUpper());
+        // Full flagship Adreno tiers support xmem SDPA; exclude s-tier (*35) workgroup limits
+        return smSeries >= 8550 && (smSeries % 100) != 35;
     }
 
     private static long fileLengthOrZero(String path) {
@@ -2849,7 +2857,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 Context ctx = getContext();
                 File sdVaultRoot = getKoraVaultSdModelsDir(ctx);
                 if (sdVaultRoot == null) {
-                    call.reject("KORA 비공개 보관함 경로를 열 수 없습니다.");
+                    call.reject("앱 내부 보관함 경로를 열 수 없습니다.");
                     return;
                 }
                 ensureNoMediaFile(getKoraVaultRoot(ctx), false);
@@ -2986,7 +2994,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     //noinspection ResultOfMethodCallIgnored
                     activeTmpFile.delete();
                 }
-                call.reject("SD 파일 비공개 보관함 복사 실패: " + e.getMessage());
+                call.reject("SD 파일 앱 내부 보관함 복사 실패: " + e.getMessage());
             }
         });
     }
@@ -3173,7 +3181,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 if (isSd) {
                     File sdVaultRoot = getKoraVaultSdModelsDir(ctx);
                     if (sdVaultRoot == null) {
-                        call.reject("RONA SD 비공개 보관함 경로를 열 수 없습니다.");
+                        call.reject("RONA SD 앱 내부 보관함 경로를 열 수 없습니다.");
                         return;
                     }
                     ensureNoMediaFile(getKoraVaultRoot(ctx), false);
@@ -3279,7 +3287,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     //noinspection ResultOfMethodCallIgnored
                     activeTmpFile.delete();
                 }
-                call.reject("비공개 보관함 복사 실패: " + e.getMessage());
+                call.reject("앱 내부 보관함 복사 실패: " + e.getMessage());
             }
         });
     }
@@ -3716,7 +3724,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 ret.put("inVault", true);
                 call.resolve(ret);
             } catch (Exception e) {
-                call.reject("파일 비공개 보관함 가져오기 실패: " + e.getMessage());
+                call.reject("파일 앱 내부 보관함 가져오기 실패: " + e.getMessage());
             }
         });
     }
@@ -7426,8 +7434,8 @@ public class KoraOnDevicePlugin extends Plugin {
         final boolean isMobileRamLimited = totalWeightBytes > 1_500_000_000L || (totalGiB > 0.0 && totalGiB <= 16.5);
         final long primaryDitBytes = activePrimaryWeightBytes > 0L ? activePrimaryWeightBytes : maxComponentWeightBytes;
         final long vaeWeightBytes = fileLengthOrZero(vaePath);
-        // Keep DiT weights 100% resident in RAM/GPU whenever MemAvailable covers DiT + ~1.55 GB working set;
-        // keep ~250-335 MB VAE resident in RAM too (te=disk only, matching Nightmare) when free RAM covers DiT + VAE + 1.35 GB.
+        // Keep DiT weights resident in RAM/GPU whenever MemAvailable covers DiT + ~1.55 GB working set;
+        // keep ~250-335 MB VAE resident in RAM too (te=disk only) when free RAM covers DiT + VAE + 1.35 GB.
         final long residentFloorBytes = 1_550_000_000L;
         final boolean ditFitsResident = !isSafeOrCompat
             && primaryDitBytes > 0L
@@ -17022,7 +17030,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 ret.put("recommendDeleteSourceZip", true);
                 ret.put(
                     "recommendMessage",
-                    "비공개 보관함(rona_vault/media)으로 압축 해제가 완료되었습니다. 저장 공간 확보 및 일반 파일 탐색기 노출 방지를 위해 원본 .zip 파일을 삭제하는 것을 권장합니다."
+                    "앱 내부 보관함으로 압축 해제가 완료되었습니다. 저장 공간 확보를 위해 원본 .zip 파일을 삭제하는 것을 권장합니다."
                 );
                 ret.put("sourceZipName", rawZipName != null ? rawZipName : (cleanTitle + ".zip"));
                 if (resolvedSourcePath != null) ret.put("sourceZipPath", resolvedSourcePath);

@@ -2012,7 +2012,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
             '- <previous_value>가 있더라도 그대로 베끼지 말고 새로운 구상·표현으로 다시 생성하세요.',
           ].join('\n'),
       `기본 언어: ${targetLang} (단, <user_request>나 <current_value>에서 다른 언어를 원하면 그에 맞추세요.)`,
-      '절대 설명, 머리말("수정 결과:" 등), 마크다운 코드블록(```)을 붙이지 말고 해당 항목에 바로 들어갈 최종 텍스트만 출력하세요.',
+      '절대 설명, 머리말("수정 결과:" 등), 마크다운 코드블록(```)을 붙이지 말고 해당 항목에 바로 들어갈 결과 텍스트만 출력하세요.',
     ].join('\n\n');
 
     const ragRes = runScopedRag({

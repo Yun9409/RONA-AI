@@ -65,6 +65,7 @@ export interface MobileSafeVideoParams {
   cfgScale: number;
   flowShift: number;
   seed: number;
+  vaeTileSize: number;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -379,12 +380,17 @@ export function computeMobileSafeVideoParams(
     const clamped = Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo));
     return Math.max(lo, Math.round(clamped / 16) * 16);
   };
-  const lowRamDevice = typeof totalRamGb === 'number' && totalRamGb > 0 && totalRamGb <= 12.5;
-  const maxLongEdge = lowRamDevice ? 640 : 832;
-  let width = snap16(req.width || 640, 256, maxLongEdge);
-  let height = snap16(req.height || 384, 256, maxLongEdge);
-  if (width * height > maxLongEdge * 480) {
-    const scale = Math.sqrt((maxLongEdge * 480) / (width * height));
+  const hasRamInfo = typeof totalRamGb === 'number' && Number.isFinite(totalRamGb) && totalRamGb > 0;
+  const entryRamDevice = hasRamInfo && totalRamGb <= 6.5;
+  const midRamDevice = hasRamInfo && totalRamGb > 6.5 && totalRamGb <= 10.5;
+  const standardRamDevice = hasRamInfo && totalRamGb > 10.5 && totalRamGb <= 12.5;
+  const maxLongEdge = entryRamDevice ? 448 : midRamDevice ? 512 : standardRamDevice ? 640 : 832;
+  const maxShortBudget = entryRamDevice ? 288 : midRamDevice ? 320 : 480;
+  const vaeTileSize = entryRamDevice ? 256 : midRamDevice ? 384 : 512;
+  let width = snap16(req.width || (entryRamDevice ? 448 : midRamDevice ? 512 : 640), 256, maxLongEdge);
+  let height = snap16(req.height || (entryRamDevice ? 288 : midRamDevice ? 320 : 384), 256, maxLongEdge);
+  if (width * height > maxLongEdge * maxShortBudget) {
+    const scale = Math.sqrt((maxLongEdge * maxShortBudget) / (width * height));
     width = snap16(width * scale, 256, maxLongEdge);
     height = snap16(height * scale, 256, maxLongEdge);
   }
@@ -392,7 +398,7 @@ export function computeMobileSafeVideoParams(
   const fps = Math.max(8, Math.min(24, Math.round(req.fps || 16)));
   const rawDuration = Math.max(1, Math.min(5, Number(req.durationSec) || 2));
   const rawFrames = Math.round(rawDuration * fps) + 1;
-  const maxFrames = lowRamDevice ? 25 : 49;
+  const maxFrames = entryRamDevice ? 13 : midRamDevice ? 17 : standardRamDevice ? 25 : 49;
   const clampedFrames = Math.max(5, Math.min(maxFrames, rawFrames));
   // Wan 2.2 requires 4k+1 frames (5, 9, 13, 17, 21, 25, 29, 33, ...)
   const videoFrames = Math.max(5, Math.floor((clampedFrames - 1) / 4) * 4 + 1);
@@ -413,6 +419,7 @@ export function computeMobileSafeVideoParams(
     cfgScale,
     flowShift: 3.0,
     seed,
+    vaeTileSize,
   };
 }
 
@@ -550,6 +557,17 @@ async function runLocalNeodragonVideoJob(
       keepAliveSet = true;
     } catch {
       // Ignore optional keepalive notification errors
+    }
+
+    const hw = await KoraOnDevice.getHardwareMetrics().catch(() => null);
+    if (hw && typeof hw.freeRamGB === 'number' && hw.freeRamGB > 0 && hw.freeRamGB < 1.1) {
+      return {
+        ok: false,
+        ready: true,
+        status: 'error',
+        mode: 'local',
+        message: `기기 여유 메모리가 부족합니다(현재 여유 ${hw.freeRamGB.toFixed(1)}GB). 실행 중인 다른 앱을 닫고 다시 시도하거나 PC 서버 모드를 이용해 주세요.`,
+      };
     }
 
     const safeSeed =
@@ -809,6 +827,15 @@ export async function generateLocalAndroidVideo(
   try {
     emit('기기 메모리 확인 및 로컬 영상 엔진 준비 중…', 3, { stage: 'loading' });
     const hw = await KoraOnDevice.getHardwareMetrics().catch(() => null);
+    if (hw && typeof hw.freeRamGB === 'number' && hw.freeRamGB > 0 && hw.freeRamGB < 1.5) {
+      return {
+        ok: false,
+        ready: true,
+        status: 'error',
+        mode: 'local',
+        message: `기기 여유 메모리가 부족해 로컬 영상 생성을 시작할 수 없습니다(현재 여유 ${hw.freeRamGB.toFixed(1)}GB). 다른 앱을 정리하거나 PC 서버 모드를 이용해 주세요.`,
+      };
+    }
     const safeParams = computeMobileSafeVideoParams(req, hw?.totalRamGB);
 
     if (ac.signal.aborted) {
@@ -888,6 +915,8 @@ export async function generateLocalAndroidVideo(
       },
       vae_tiling_params: {
         enabled: true,
+        tile_size_x: safeParams.vaeTileSize,
+        tile_size_y: safeParams.vaeTileSize,
         temporal_tiling: true,
         target_overlap: 0.5,
         extra_tiling_args: 'temporal_decode_frames=1',

@@ -58,6 +58,39 @@ final class NeodragonVideoEngine {
     static final int LATENT_W = VIDEO_WIDTH / 8;  // 64
     static final int VIDEO_FRAMES = 9;            // 1 chunk: 2 latent units -> 9 decoded frames
     static final int FRAMES_PER_EXTRA_CHUNK = 8;  // Each chained chunk appends 8 new frames (1 + 8 * chunks)
+    static final int NATIVE_MAX_FPS = 8;          // Native Neodragon generation FPS ceiling (decoupled from output FPS)
+
+    /**
+     * Computes Neodragon's native generation FPS, capped at {@link #NATIVE_MAX_FPS} so high-FPS outputs
+     * (e.g. 24/30/60fps) do not explode autoregressive chunk counts and drift.
+     */
+    static int computeGenerationFps(int outputFps) {
+        int safeOut = outputFps > 0 ? outputFps : NATIVE_MAX_FPS;
+        return Math.max(1, Math.min(NATIVE_MAX_FPS, safeOut));
+    }
+
+    /**
+     * Maps requested output frame count at {@code outputFps} to the native generation frame count
+     * at {@code computeGenerationFps(outputFps)}. When {@code outputFps <= NATIVE_MAX_FPS}, returns
+     * {@code outputTargetFrames} 1:1 with no interpolation.
+     */
+    static int computeGenerationTargetFrames(int outputTargetFrames, int outputFps) {
+        int safeOutFrames = Math.max(1, outputTargetFrames);
+        int safeOutFps = outputFps > 0 ? outputFps : NATIVE_MAX_FPS;
+        int genFps = computeGenerationFps(safeOutFps);
+        if (safeOutFps <= genFps || safeOutFrames <= 1) {
+            return safeOutFrames;
+        }
+        int genFrames = (int) Math.ceil(((double) safeOutFrames * (double) genFps) / (double) safeOutFps) + 1;
+        return Math.min(safeOutFrames, Math.max(2, genFrames));
+    }
+
+    /**
+     * Computes the actual autoregressive chunk count after FPS decoupling.
+     */
+    static int computeDecoupledChunkCount(int outputTargetFrames, int outputFps) {
+        return computeChunkCount(computeGenerationTargetFrames(outputTargetFrames, outputFps));
+    }
 
     /**
      * Computes the exact number of Neodragon chunks (1 + 8*k generated frames) needed
@@ -500,7 +533,11 @@ final class NeodragonVideoEngine {
                 }
             }
 
-            final int targetFrames = Math.max(1, req.targetFrames);
+            final int outputFps = Math.max(1, Math.min(240, req.fps > 0 ? req.fps : NATIVE_MAX_FPS));
+            final int outputTargetFrames = Math.max(1, req.targetFrames);
+            final int genFps = computeGenerationFps(outputFps);
+            final int targetFrames = computeGenerationTargetFrames(outputTargetFrames, outputFps);
+            final boolean decoupledFps = outputFps > genFps && outputTargetFrames > targetFrames;
             final int numChunks = computeChunkCount(targetFrames);
             final int rawGeneratedFrames = computeGeneratedFrameCount(targetFrames);
             final int[] stageSteps = distributeStepsAcrossStages(req.steps);
@@ -518,12 +555,15 @@ final class NeodragonVideoEngine {
                 timings,
                 String.format(
                     Locale.US,
-                    "[Neodragon] 시작 mode=%s targetFrames=%d(%d청크, 원시 %d프레임) fps=%d steps=%d(%d/%d/%d) cfg=%.2f seed=%d fitMode=%s",
+                    "[Neodragon] 시작 mode=%s genFrames=%d(%d청크, 원시 %d프레임, %dfps) outputFrames=%d(%dfps%s) steps=%d(%d/%d/%d) cfg=%.2f seed=%d fitMode=%s",
                     useInitImage ? "i2v" : "t2v",
                     targetFrames,
                     numChunks,
                     rawGeneratedFrames,
-                    req.fps,
+                    genFps,
+                    outputTargetFrames,
+                    outputFps,
+                    decoupledFps ? ", 선형보간" : "",
                     stepsPerChunk,
                     stageSteps[0],
                     stageSteps[1],
@@ -944,17 +984,18 @@ final class NeodragonVideoEngine {
                             break;
                         }
                         checkCancelled(cancelled);
-                        if (chunk > 0 && refFrameStats != null) {
-                            stabilizeOutputFrameFloat(videoTensor, f, VIDEO_WIDTH, VIDEO_HEIGHT, reverseCropRect, refFrameStats);
-                        }
                         int rBase = (0 * VIDEO_FRAMES + f) * framePixels;
                         int gBase = (1 * VIDEO_FRAMES + f) * framePixels;
                         int bBase = (2 * VIDEO_FRAMES + f) * framePixels;
+                        // Copy raw float32 frame 8 BEFORE output stabilization to avoid double stabilization on chunk seeds
                         if (needSeedFromThisChunk && f == VIDEO_FRAMES - 1) {
                             nextChunkSeedFrame = new float[3 * framePixels];
                             System.arraycopy(videoTensor, rBase, nextChunkSeedFrame, 0, framePixels);
                             System.arraycopy(videoTensor, gBase, nextChunkSeedFrame, framePixels, framePixels);
                             System.arraycopy(videoTensor, bBase, nextChunkSeedFrame, 2 * framePixels, framePixels);
+                        }
+                        if (chunk > 0 && refFrameStats != null) {
+                            stabilizeOutputFrameFloat(videoTensor, f, VIDEO_WIDTH, VIDEO_HEIGHT, reverseCropRect, refFrameStats);
                         }
                         for (int i = 0; i < framePixels; i++) {
                             int r = toUint8(videoTensor[rBase + i]);
@@ -1316,6 +1357,10 @@ final class NeodragonVideoEngine {
                 parent.mkdirs();
             }
 
+            final int outputFps = Math.max(1, Math.min(240, req.fps > 0 ? req.fps : NATIVE_MAX_FPS));
+            final int outputTargetFrames = Math.max(1, req.targetFrames);
+            final int genTargetFrames = computeGenerationTargetFrames(outputTargetFrames, outputFps);
+
             FrameSink streamingSink = (frame, frameIndex, totalFrames) -> {
                 long t0 = System.currentTimeMillis();
                 if (encHolder[0] == null) {
@@ -1323,7 +1368,9 @@ final class NeodragonVideoEngine {
                         req.outputMp4,
                         frame.getWidth(),
                         frame.getHeight(),
-                        req.fps,
+                        outputFps,
+                        genTargetFrames,
+                        outputTargetFrames,
                         cancelled
                     );
                 }
@@ -2144,9 +2191,9 @@ final class NeodragonVideoEngine {
 
     /**
      * Stabilizes the raw float32 frame-8 seed before re-encoding into the next chunk:
-     * 1) Softly re-anchors per-channel (mean, std) toward chunk-0 reference to stop shadow crush & color shift.
-     * 2) Applies chroma oversaturation damping and smooth [-1, 1] knee rolloff to prevent neon/magenta blowout.
-     * 3) Blends a gentle 4-neighbor anti-ringing pass to damp 8x8 vertical grid resonance across chunks.
+     * 1) Re-anchors per-channel (mean, std) toward chunk-0 reference to stop shadow crush & color shift.
+     * 2) Applies mid-saturation chroma damping and luminance-preserving magenta-tint drift suppression.
+     * 3) Suppresses 8px vertical banding via column-phase mean correction and horizontal 5-tap smoothing.
      */
     static void stabilizeSeedFrameFloat(
         float[] frameCthw,
@@ -2158,7 +2205,7 @@ final class NeodragonVideoEngine {
         if (frameCthw == null || refStats == null) return;
         applyFrameColorStabilization(
             frameCthw, 0, w * h, 2 * w * h, w, h, activeRect, refStats,
-            0.70f, 0.60f, 0.90f, true
+            0.85f, 0.75f, 0.90f, true
         );
     }
 
@@ -2264,16 +2311,32 @@ final class NeodragonVideoEngine {
         float targetMeanG = curMeanG + meanPull * (refStats.mean[1] - curMeanG);
         float targetMeanB = curMeanB + meanPull * (refStats.mean[2] - curMeanB);
 
+        // Luminance-neutral residual magenta-tint ((R+B)/2 - G) re-anchoring toward chunk-0 reference
+        float refMagenta = 0.5f * (refStats.mean[0] + refStats.mean[2]) - refStats.mean[1];
+        float curTargetMagenta = 0.5f * (targetMeanR + targetMeanB) - targetMeanG;
+        float magResidual = curTargetMagenta - refMagenta;
+        float magGlobalCorr = magResidual * (applyAntiGrid ? 0.80f : 0.45f);
+        targetMeanR -= magGlobalCorr * 0.587f;
+        targetMeanG += magGlobalCorr * 0.413f;
+        targetMeanB -= magGlobalCorr * 0.587f;
+
         float targetStdR = curStdR + stdPull * (refStats.std[0] - curStdR);
         float targetStdG = curStdG + stdPull * (refStats.std[1] - curStdG);
         float targetStdB = curStdB + stdPull * (refStats.std[2] - curStdB);
 
-        float gainR = Math.max(0.72f, Math.min(1.38f, targetStdR / curStdR));
-        float gainG = Math.max(0.72f, Math.min(1.38f, targetStdG / curStdG));
-        float gainB = Math.max(0.72f, Math.min(1.38f, targetStdB / curStdB));
+        float gainMin = applyAntiGrid ? 0.65f : 0.72f;
+        float gainMax = applyAntiGrid ? 1.50f : 1.38f;
+        float gainR = Math.max(gainMin, Math.min(gainMax, targetStdR / curStdR));
+        float gainG = Math.max(gainMin, Math.min(gainMax, targetStdG / curStdG));
+        float gainB = Math.max(gainMin, Math.min(gainMax, targetStdB / curStdB));
 
-        float maxChroma = refStats.chromaRms * 1.18f;
-        float chromaGain = curChroma > maxChroma ? Math.max(0.55f, maxChroma / curChroma) : 1.0f;
+        float maxChroma = refStats.chromaRms * (applyAntiGrid ? 1.05f : 1.12f);
+        float chromaGain = curChroma > maxChroma ? Math.max(0.50f, maxChroma / curChroma) : 1.0f;
+        float satKnee = applyAntiGrid ? 0.48f : 0.62f;
+        float satSlope = applyAntiGrid ? 0.24f : 0.28f;
+        float magPixelThreshold = applyAntiGrid ? 0.14f : 0.22f;
+        float magPosDamp = applyAntiGrid ? 0.62f : 0.35f;
+        float magNegDamp = applyAntiGrid ? 0.35f : 0.20f;
 
         for (int i = 0; i < plane; i++) {
             float r = buf[rBase + i];
@@ -2287,14 +2350,28 @@ final class NeodragonVideoEngine {
             g = (g - curMeanG) * gainG + targetMeanG;
             b = (b - curMeanB) * gainB + targetMeanB;
 
-            // Global + per-pixel oversaturation soft-knee damping (stops neon magenta/cyan spikes)
+            // Luminance-neutral per-pixel magenta/green tint drift damping
+            float pxMag = (0.5f * (r + b) - g) - refMagenta;
+            if (pxMag > magPixelThreshold) {
+                float corr = (pxMag - magPixelThreshold) * magPosDamp;
+                r -= corr * 0.587f;
+                g += corr * 0.413f;
+                b -= corr * 0.587f;
+            } else if (pxMag < -magPixelThreshold) {
+                float corr = (pxMag + magPixelThreshold) * magNegDamp;
+                r -= corr * 0.587f;
+                g += corr * 0.413f;
+                b -= corr * 0.587f;
+            }
+
+            // Global + per-pixel mid/high-saturation soft-knee damping (stops neon magenta/cyan creep)
             float luma = 0.299f * r + 0.587f * g + 0.114f * b;
             float cr = (r - luma) * chromaGain;
             float cg = (g - luma) * chromaGain;
             float cb = (b - luma) * chromaGain;
             float satMag = Math.max(Math.abs(cr), Math.max(Math.abs(cg), Math.abs(cb)));
-            if (satMag > 0.78f) {
-                float damp = (0.78f + 0.22f * (float) Math.tanh((satMag - 0.78f) / 0.35f)) / satMag;
+            if (satMag > satKnee) {
+                float damp = (satKnee + satSlope * (float) Math.tanh((satMag - satKnee) / 0.35f)) / satMag;
                 cr *= damp;
                 cg *= damp;
                 cb *= damp;
@@ -2305,21 +2382,68 @@ final class NeodragonVideoEngine {
             buf[bBase + i] = softKneeUnit(luma + cb, knee);
         }
 
-        if (applyAntiGrid && w >= 3 && h >= 3) {
-            // Subtle 4-neighbor high-frequency damping on the seed frame breaks 8x8 vertical banding resonance
-            final float blend = 0.14f;
+        if (applyAntiGrid && w >= 8 && h >= 3) {
+            // Seed-only 8px vertical banding suppression:
+            // 1) Remove 8px column-phase periodic mean bias (x % 8 notch)
+            // 2) Apply horizontal 5-tap [1,4,6,4,1]/16 smoothing (3-tap at borders) to damp seam ringing
+            final float phaseDamp = 0.80f;
+            final float hBlend = 0.32f;
             float[] scratch = new float[plane];
+            double[] phaseSum = new double[8];
+            int[] phaseCnt = new int[8];
+            float[] phaseOffset = new float[8];
             int[] bases = new int[] { rBase, gBase, bBase };
             for (int base : bases) {
+                Arrays.fill(phaseSum, 0.0);
+                Arrays.fill(phaseCnt, 0);
+                for (int y = y0; y < y1; y++) {
+                    int row = y * w;
+                    for (int x = x0; x < x1; x++) {
+                        int p = x & 7;
+                        phaseSum[p] += buf[base + row + x];
+                        phaseCnt[p]++;
+                    }
+                }
+                double meanSum = 0.0;
+                int validPhases = 0;
+                for (int p = 0; p < 8; p++) {
+                    if (phaseCnt[p] > 0) {
+                        phaseOffset[p] = (float) (phaseSum[p] / phaseCnt[p]);
+                        meanSum += phaseOffset[p];
+                        validPhases++;
+                    } else {
+                        phaseOffset[p] = 0f;
+                    }
+                }
+                if (validPhases == 8) {
+                    float overallPhaseMean = (float) (meanSum / 8.0);
+                    for (int p = 0; p < 8; p++) {
+                        phaseOffset[p] = (phaseOffset[p] - overallPhaseMean) * phaseDamp;
+                    }
+                    for (int y = 0; y < h; y++) {
+                        int row = y * w;
+                        for (int x = 0; x < w; x++) {
+                            int idx = row + x;
+                            float v = buf[base + idx] - phaseOffset[x & 7];
+                            buf[base + idx] = Math.max(-1.0f, Math.min(1.0f, v));
+                        }
+                    }
+                }
+
                 System.arraycopy(buf, base, scratch, 0, plane);
-                for (int y = 1; y < h - 1; y++) {
+                for (int y = 0; y < h; y++) {
                     int row = y * w;
                     for (int x = 1; x < w - 1; x++) {
                         int idx = row + x;
-                        float avg = 0.25f * (
-                            scratch[idx - 1] + scratch[idx + 1] + scratch[idx - w] + scratch[idx + w]
-                        );
-                        buf[base + idx] = scratch[idx] * (1.0f - blend) + avg * blend;
+                        float hSmooth;
+                        if (x >= 2 && x <= w - 3) {
+                            hSmooth = (scratch[idx - 2] + 4.0f * scratch[idx - 1] + 6.0f * scratch[idx]
+                                + 4.0f * scratch[idx + 1] + scratch[idx + 2]) * (1.0f / 16.0f);
+                        } else {
+                            hSmooth = (scratch[idx - 1] + 2.0f * scratch[idx] + scratch[idx + 1]) * 0.25f;
+                        }
+                        float blended = scratch[idx] * (1.0f - hBlend) + hSmooth * hBlend;
+                        buf[base + idx] = Math.max(-1.0f, Math.min(1.0f, blended));
                     }
                 }
             }
@@ -2377,9 +2501,9 @@ final class NeodragonVideoEngine {
                 var += d * d;
             }
             float curS = Math.max(0.10f, (float) Math.sqrt(var / plane));
-            float targetM = curM + 0.50f * (ref.mean[c] - curM);
-            float targetS = curS + 0.50f * (ref.std[c] - curS);
-            float gain = Math.max(0.75f, Math.min(1.33f, targetS / curS));
+            float targetM = curM + 0.70f * (ref.mean[c] - curM);
+            float targetS = curS + 0.70f * (ref.std[c] - curS);
+            float gain = Math.max(0.65f, Math.min(1.50f, targetS / curS));
             float limit = Math.max(3.5f * ref.std[c], 2.5f);
             for (int i = 0; i < plane; i++) {
                 float v = unit[base + i];

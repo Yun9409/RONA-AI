@@ -157,6 +157,8 @@ function isMiniMaxAudioVaeName(s: string): boolean {
   return /minimax.*audio[-_. ]?vae|h3.*audio[-_. ]?vae/i.test(low);
 }
 
+export const NEODRAGON_NATIVE_MAX_FPS = 8;
+
 /**
  * Computes Neodragon chunk count for arbitrary requested targetFrames (NO 49-frame / 6-chunk cap).
  * Each chunk generates 1 + 8*k frames; trailing surplus frames beyond targetFrames are trimmed
@@ -170,6 +172,38 @@ export function snapNeodragonFrameCount(targetFrames: number): {
   const frames = Math.max(1, Number.isFinite(targetFrames) ? Math.round(targetFrames) : 9);
   const chunks = frames <= 9 ? 1 : 1 + Math.ceil((frames - 9) / 8);
   return { frames, chunks, rawGeneratedFrames: 1 + chunks * 8 };
+}
+
+/**
+ * Decouples Neodragon's native generation FPS (capped at 8fps) from the requested output MP4 FPS
+ * so high-FPS videos stay within a few autoregressive chunks while preserving output duration.
+ */
+export function computeNeodragonGenerationPlan(outputTargetFrames: number, outputFps: number): {
+  outputFps: number;
+  outputTargetFrames: number;
+  genFps: number;
+  genTargetFrames: number;
+  chunks: number;
+  rawGeneratedFrames: number;
+  interpolated: boolean;
+} {
+  const safeOutFps = Math.max(1, Math.min(240, Number.isFinite(outputFps) && outputFps > 0 ? Math.round(outputFps) : NEODRAGON_NATIVE_MAX_FPS));
+  const safeOutFrames = Math.max(1, Number.isFinite(outputTargetFrames) ? Math.round(outputTargetFrames) : 9);
+  const genFps = Math.max(1, Math.min(NEODRAGON_NATIVE_MAX_FPS, safeOutFps));
+  const interpolated = safeOutFps > genFps && safeOutFrames > 1;
+  const genTargetFrames = interpolated
+    ? Math.min(safeOutFrames, Math.max(2, Math.ceil((safeOutFrames * genFps) / safeOutFps) + 1))
+    : safeOutFrames;
+  const snapped = snapNeodragonFrameCount(genTargetFrames);
+  return {
+    outputFps: safeOutFps,
+    outputTargetFrames: safeOutFrames,
+    genFps,
+    genTargetFrames: snapped.frames,
+    chunks: snapped.chunks,
+    rawGeneratedFrames: snapped.rawGeneratedFrames,
+    interpolated: interpolated && safeOutFrames > snapped.frames,
+  };
 }
 
 export function snapMiniMaxH3FrameCount(targetFrames: number, maxFrames = 124): number {
@@ -764,7 +798,11 @@ async function runLocalNeodragonVideoJob(
       typeof req.targetFrames === 'number' && Number.isFinite(req.targetFrames) && req.targetFrames > 0
         ? Math.round(req.targetFrames)
         : Math.max(1, Math.round(rawDuration * safeFps));
-    const { frames: exactTargetFrames, chunks: chunkCount } = snapNeodragonFrameCount(requestedFrames);
+    const genPlan = computeNeodragonGenerationPlan(requestedFrames, safeFps);
+    const exactTargetFrames = genPlan.outputTargetFrames;
+    const genFps = genPlan.genFps;
+    const genTargetFrames = genPlan.genTargetFrames;
+    const chunkCount = genPlan.chunks;
     const initB64 = req.inputMode === 'i2v' ? stripDataUrlPrefix(req.initImageDataUrl) : '';
     const safeFitMode = req.framing?.fitMode === 'crop_frame' ? 'crop_frame' : 'contain_pad';
     const safePadColor = (req.framing?.padColor || '#000000').trim() || '#000000';
@@ -780,14 +818,16 @@ async function runLocalNeodragonVideoJob(
     const cleanNegativePrompt = (req.negativePrompt || '').trim();
 
     emit(
-      `Neodragon LiteRT CPU 엔진 시작 중 · ${exactTargetFrames}프레임 · ${chunkCount}청크 · ${safeFps}fps…`,
+      genPlan.interpolated
+        ? `Neodragon LiteRT CPU 엔진 시작 중 · 생성 ${genTargetFrames}프레임(${chunkCount}청크, ${genFps}fps) → 출력 ${exactTargetFrames}프레임(${safeFps}fps 보간)…`
+        : `Neodragon LiteRT CPU 엔진 시작 중 · ${genTargetFrames}프레임 · ${chunkCount}청크 · ${safeFps}fps…`,
       5,
       {
         stage: 'loading',
         chunkIndex: 0,
         totalChunks: chunkCount,
         framesDone: 0,
-        targetFrames: exactTargetFrames,
+        targetFrames: genTargetFrames,
       }
     );
     const started = await KoraOnDevice.startNeodragonVideoJob({
@@ -905,12 +945,15 @@ async function runLocalNeodragonVideoJob(
           finalWidth !== 512 || finalHeight !== 320
             ? `${finalWidth}×${finalHeight} (내부 512×320)`
             : `${finalWidth}×${finalHeight}`;
+        const fpsSummaryText = genPlan.interpolated
+          ? `출력 ${finalFps}fps · ${finalFrames}프레임 (생성 ${genFps}fps · ${genTargetFrames}프레임 · ${chunkCount}청크)`
+          : `${finalFps}fps · ${finalFrames}프레임 · ${chunkCount}청크`;
         return {
           ok: true,
           ready: true,
           status: 'done',
           mode: 'local',
-          message: `영상 생성 완료 · ${resDimText} · ${finalFps}fps · ${finalFrames}프레임 · 재생 ${finalDuration.toFixed(1)}초 (생성 ${(elapsedMs / 1000).toFixed(1)}초)`,
+          message: `영상 생성 완료 · ${resDimText} · ${fpsSummaryText} · 재생 ${finalDuration.toFixed(1)}초 (소요 ${(elapsedMs / 1000).toFixed(1)}초)`,
           videoUrl,
           mimeType,
           width: finalWidth,
@@ -945,13 +988,18 @@ async function runLocalNeodragonVideoJob(
         throw new Error(sanitizeLocalVideoErrorMessage(st.error || 'Neodragon 로컬 영상 생성에 실패했습니다.'));
       }
 
-      emit(st.phase || 'Neodragon 영상 생성 중…', typeof st.percent === 'number' ? st.percent : 25, {
+      const phaseLabel =
+        genPlan.interpolated && st.phase && !st.phase.includes('출력')
+          ? `${st.phase} · 생성 ${genFps}fps → 출력 ${safeFps}fps`
+          : st.phase || 'Neodragon 영상 생성 중…';
+
+      emit(phaseLabel, typeof st.percent === 'number' ? st.percent : 25, {
         step: st.step,
         totalSteps: st.totalSteps,
         chunkIndex: st.chunkIndex,
         totalChunks: st.totalChunks ?? chunkCount,
         framesDone: st.framesDone,
-        targetFrames: st.targetFrames ?? exactTargetFrames,
+        targetFrames: st.targetFrames ?? genTargetFrames,
         stage: st.stage || 'generating',
         stageTeMs: st.stageTeMs,
         stageDitMs: st.stageDitMs,

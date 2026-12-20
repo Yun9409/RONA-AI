@@ -342,6 +342,69 @@ final class RonaVideoTranscoder {
      * of total frame count). Automatically falls back from hardware Surface -> software AVC Surface
      * -> YUV420Flexible byte buffers during open().
      */
+    /**
+     * Fast integer fixed-point linear RGB frame blending for O(1)-memory FPS interpolation.
+     * Alpha in [0, 1]: 0 returns prevArgb, 1 returns nextArgb. Pure-JVM testable.
+     */
+    static void blendArgbFrames(int[] prevArgb, int[] nextArgb, float alpha, int[] outArgb) {
+        if (prevArgb == null || nextArgb == null || outArgb == null) return;
+        int len = Math.min(outArgb.length, Math.min(prevArgb.length, nextArgb.length));
+        float clamped = Math.max(0.0f, Math.min(1.0f, alpha));
+        int wNext = Math.round(clamped * 256.0f);
+        if (wNext <= 0) {
+            System.arraycopy(prevArgb, 0, outArgb, 0, len);
+            return;
+        }
+        if (wNext >= 256) {
+            System.arraycopy(nextArgb, 0, outArgb, 0, len);
+            return;
+        }
+        int wPrev = 256 - wNext;
+        for (int i = 0; i < len; i++) {
+            int p = prevArgb[i];
+            int n = nextArgb[i];
+            int r = (((p >>> 16) & 0xFF) * wPrev + ((n >>> 16) & 0xFF) * wNext + 128) >>> 8;
+            int g = (((p >>> 8) & 0xFF) * wPrev + ((n >>> 8) & 0xFF) * wNext + 128) >>> 8;
+            int b = ((p & 0xFF) * wPrev + (n & 0xFF) * wNext + 128) >>> 8;
+            outArgb[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
+        }
+    }
+
+    /**
+     * Pure-JVM helper simulating how streaming linear interpolation maps {@code sourceFrameCount}
+     * generated keyframes into {@code outputFrameCount} output frames.
+     * Returns the exact number of emitted output frames.
+     */
+    static int simulateLinearInterpolationFrameCount(int sourceFrameCount, int outputFrameCount) {
+        int srcTotal = Math.max(1, sourceFrameCount);
+        int outTotal = Math.max(1, outputFrameCount);
+        if (srcTotal <= 1 || outTotal <= srcTotal) {
+            return srcTotal;
+        }
+        int emitted = 0;
+        int nextOutIdx = 0;
+        for (int g = 0; g < srcTotal; g++) {
+            if (g == 0) {
+                emitted++;
+                nextOutIdx = 1;
+            } else {
+                while (nextOutIdx < outTotal) {
+                    double srcPos = ((double) nextOutIdx * (double) (srcTotal - 1)) / (double) (outTotal - 1);
+                    if (srcPos > g + 1e-9) {
+                        break;
+                    }
+                    emitted++;
+                    nextOutIdx++;
+                }
+            }
+        }
+        while (nextOutIdx < outTotal) {
+            emitted++;
+            nextOutIdx++;
+        }
+        return emitted;
+    }
+
     static final class StreamingMp4Encoder implements AutoCloseable {
         private final File outputMp4;
         private final int width;
@@ -360,6 +423,15 @@ final class RonaVideoTranscoder {
         private final int yuvStride;
         private final int yuvSliceHeight;
         private final int yuvColorFormat;
+        private final boolean interpolateFrames;
+        private final int interpSourceFrames;
+        private final int interpOutputFrames;
+        private int[] prevInterpPixels;
+        private int[] curInterpPixels;
+        private int[] blendInterpPixels;
+        private Bitmap blendBitmap;
+        private int receivedSourceFrames = 0;
+        private int nextInterpolatedOutIdx = 0;
 
         private int trackIndex = -1;
         private boolean muxerStarted = false;
@@ -370,12 +442,34 @@ final class RonaVideoTranscoder {
         private boolean closed = false;
 
         StreamingMp4Encoder(File outputMp4, int rawWidth, int rawHeight, int fps, AtomicBoolean cancelled) throws IOException {
+            this(outputMp4, rawWidth, rawHeight, fps, 0, 0, cancelled);
+        }
+
+        StreamingMp4Encoder(
+            File outputMp4,
+            int rawWidth,
+            int rawHeight,
+            int fps,
+            int sourceFrameCount,
+            int outputFrameCount,
+            AtomicBoolean cancelled
+        ) throws IOException {
             this.outputMp4 = outputMp4;
             this.width = Math.max(16, rawWidth & ~1);
             this.height = Math.max(16, rawHeight & ~1);
             this.safeFps = Math.max(1, Math.min(240, fps > 0 ? fps : 8));
             this.cancelled = cancelled;
             this.dstRect = new Rect(0, 0, this.width, this.height);
+            this.interpolateFrames = sourceFrameCount > 1 && outputFrameCount > sourceFrameCount;
+            this.interpSourceFrames = this.interpolateFrames ? sourceFrameCount : 0;
+            this.interpOutputFrames = this.interpolateFrames ? outputFrameCount : 0;
+            if (this.interpolateFrames) {
+                int plane = this.width * this.height;
+                this.prevInterpPixels = new int[plane];
+                this.curInterpPixels = new int[plane];
+                this.blendInterpPixels = new int[plane];
+                this.blendBitmap = Bitmap.createBitmap(this.width, this.height, Bitmap.Config.ARGB_8888);
+            }
 
             if (outputMp4.exists()) {
                 //noinspection ResultOfMethodCallIgnored
@@ -531,6 +625,60 @@ final class RonaVideoTranscoder {
             if (frame == null || frame.isRecycled()) {
                 return;
             }
+            if (!interpolateFrames) {
+                encodeSingleFrame(frame);
+                return;
+            }
+            extractScaledPixels(frame, curInterpPixels);
+            int g = receivedSourceFrames;
+            if (g == 0) {
+                encodeSingleFrame(frame);
+                nextInterpolatedOutIdx = 1;
+            } else {
+                while (nextInterpolatedOutIdx < interpOutputFrames) {
+                    if (cancelled != null && cancelled.get()) {
+                        throw new IOException("영상 인코딩을 중단했습니다.");
+                    }
+                    double srcPos = ((double) nextInterpolatedOutIdx * (double) (interpSourceFrames - 1))
+                        / (double) (interpOutputFrames - 1);
+                    if (srcPos > g + 1e-9) {
+                        break;
+                    }
+                    float alpha = (float) Math.max(0.0, Math.min(1.0, srcPos - (double) (g - 1)));
+                    if (alpha <= 1e-3f) {
+                        blendBitmap.setPixels(prevInterpPixels, 0, width, 0, 0, width, height);
+                        encodeSingleFrame(blendBitmap);
+                    } else if (alpha >= 1.0f - 1e-3f) {
+                        encodeSingleFrame(frame);
+                    } else {
+                        blendArgbFrames(prevInterpPixels, curInterpPixels, alpha, blendInterpPixels);
+                        blendBitmap.setPixels(blendInterpPixels, 0, width, 0, 0, width, height);
+                        encodeSingleFrame(blendBitmap);
+                    }
+                    nextInterpolatedOutIdx++;
+                }
+            }
+            int[] tmp = prevInterpPixels;
+            prevInterpPixels = curInterpPixels;
+            curInterpPixels = tmp;
+            receivedSourceFrames++;
+        }
+
+        private void extractScaledPixels(Bitmap frame, int[] dst) {
+            Bitmap scaled = frame;
+            try {
+                if (frame.getWidth() != width || frame.getHeight() != height) {
+                    scaled = Bitmap.createScaledBitmap(frame, width, height, true);
+                }
+                scaled.getPixels(dst, 0, width, 0, 0, width, height);
+            } finally {
+                if (scaled != frame && !scaled.isRecycled()) {
+                    scaled.recycle();
+                }
+            }
+        }
+
+        private void encodeSingleFrame(Bitmap frame) throws IOException {
             if (thumbDataUrl.isEmpty()) {
                 thumbDataUrl = encodeThumbnailDataUrl(frame);
             }
@@ -550,17 +698,7 @@ final class RonaVideoTranscoder {
                 muxerStarted = state[1] == 1;
                 outFrameIndex = state[2];
             } else {
-                Bitmap scaled = frame;
-                try {
-                    if (frame.getWidth() != width || frame.getHeight() != height) {
-                        scaled = Bitmap.createScaledBitmap(frame, width, height, true);
-                    }
-                    scaled.getPixels(argbScratch, 0, width, 0, 0, width, height);
-                } finally {
-                    if (scaled != frame && !scaled.isRecycled()) {
-                        scaled.recycle();
-                    }
-                }
+                extractScaledPixels(frame, argbScratch);
                 int inIdx = encoder.dequeueInputBuffer(20_000L);
                 int retries = 0;
                 while (inIdx < 0 && retries < 25) {
@@ -603,6 +741,13 @@ final class RonaVideoTranscoder {
         VideoInfo finish() throws IOException {
             if (closed) {
                 throw new IOException("스트리밍 인코더가 이미 종료되었습니다.");
+            }
+            if (interpolateFrames && receivedSourceFrames > 0 && blendBitmap != null && !blendBitmap.isRecycled()) {
+                while (nextInterpolatedOutIdx < interpOutputFrames) {
+                    blendBitmap.setPixels(prevInterpPixels, 0, width, 0, 0, width, height);
+                    encodeSingleFrame(blendBitmap);
+                    nextInterpolatedOutIdx++;
+                }
             }
             if (submittedCount <= 0) {
                 close();
@@ -673,6 +818,13 @@ final class RonaVideoTranscoder {
                 }
                 try { muxer.release(); } catch (Throwable ignored) {}
             }
+            if (blendBitmap != null && !blendBitmap.isRecycled()) {
+                try { blendBitmap.recycle(); } catch (Throwable ignored) {}
+            }
+            blendBitmap = null;
+            prevInterpPixels = null;
+            curInterpPixels = null;
+            blendInterpPixels = null;
             if (!finished && outputMp4 != null && outputMp4.exists()) {
                 //noinspection ResultOfMethodCallIgnored
                 outputMp4.delete();

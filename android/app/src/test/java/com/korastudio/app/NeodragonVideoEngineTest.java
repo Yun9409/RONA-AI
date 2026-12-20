@@ -334,4 +334,197 @@ public class NeodragonVideoEngineTest {
             assertTrue("Sanitized latent must stay bounded", Math.abs(v) <= 6.1f);
         }
     }
+
+    @Test
+    public void fpsDecouplingReducesChunksFor60FpsWhilePreservingOutputDurationAndLinearBlend() {
+        // 5s @ 60fps = 300 output frames: native generation capped at 8fps -> 41 frames -> 5 chunks (down from 38)
+        int outputFps = 60;
+        int outputFrames = 300;
+        int genFps = NeodragonVideoEngine.computeGenerationFps(outputFps);
+        int genFrames = NeodragonVideoEngine.computeGenerationTargetFrames(outputFrames, outputFps);
+        int decoupledChunks = NeodragonVideoEngine.computeDecoupledChunkCount(outputFrames, outputFps);
+        int rawChunks = NeodragonVideoEngine.computeChunkCount(outputFrames);
+
+        assertEquals(8, genFps);
+        assertEquals(41, genFrames);
+        assertEquals(38, rawChunks);
+        assertEquals(5, decoupledChunks);
+        assertTrue("Decoupled chunks must drop sharply from 38 to <= 7", decoupledChunks <= 7);
+
+        int emittedFrames = RonaVideoTranscoder.simulateLinearInterpolationFrameCount(genFrames, outputFrames);
+        assertEquals(outputFrames, emittedFrames);
+        double outputDurationSec = (double) emittedFrames / (double) outputFps;
+        assertEquals(5.0, outputDurationSec, 1e-6);
+
+        // 5s @ 24fps = 120 output frames -> 41 native frames (5 chunks) -> 120 interpolated output frames (5.0s)
+        assertEquals(8, NeodragonVideoEngine.computeGenerationFps(24));
+        assertEquals(41, NeodragonVideoEngine.computeGenerationTargetFrames(120, 24));
+        assertEquals(5, NeodragonVideoEngine.computeDecoupledChunkCount(120, 24));
+        assertEquals(120, RonaVideoTranscoder.simulateLinearInterpolationFrameCount(41, 120));
+
+        // 5s @ 8fps -> 1:1 pass-through with no interpolation
+        assertEquals(8, NeodragonVideoEngine.computeGenerationFps(8));
+        assertEquals(40, NeodragonVideoEngine.computeGenerationTargetFrames(40, 8));
+        assertEquals(5, NeodragonVideoEngine.computeDecoupledChunkCount(40, 8));
+        assertEquals(40, RonaVideoTranscoder.simulateLinearInterpolationFrameCount(40, 40));
+
+        // Verify linear ARGB frame blending precision
+        int[] prev = new int[] { 0xFF002040, 0xFF6480C8 };
+        int[] next = new int[] { 0xFF80A0C0, 0xFFE40048 };
+        int[] out = new int[2];
+
+        RonaVideoTranscoder.blendArgbFrames(prev, next, 0.0f, out);
+        assertEquals(prev[0], out[0]);
+        assertEquals(prev[1], out[1]);
+
+        RonaVideoTranscoder.blendArgbFrames(prev, next, 1.0f, out);
+        assertEquals(next[0], out[0]);
+        assertEquals(next[1], out[1]);
+
+        RonaVideoTranscoder.blendArgbFrames(prev, next, 0.5f, out);
+        assertEquals(0xFF406080, out[0]);
+        assertEquals(0xFFA44088, out[1]);
+
+        RonaVideoTranscoder.blendArgbFrames(prev, next, 0.25f, out);
+        assertEquals(0xFF204060, out[0]);
+        assertEquals(0xFF8460A8, out[1]);
+    }
+
+    private static float measure8pxVerticalGridEnergy(float[] frameCthw, int w, int h, NeodragonVideoEngine.CropRect active) {
+        int plane = w * h;
+        int x0 = active != null ? active.left : 0;
+        int y0 = active != null ? active.top : 0;
+        int x1 = active != null ? active.left + active.width : w;
+        int y1 = active != null ? active.top + active.height : h;
+        float maxDev = 0f;
+        for (int c = 0; c < 3; c++) {
+            int base = c * plane;
+            double[] sum = new double[8];
+            int[] cnt = new int[8];
+            for (int y = y0; y < y1; y++) {
+                int row = y * w;
+                for (int x = x0; x < x1; x++) {
+                    int p = x & 7;
+                    sum[p] += frameCthw[base + row + x];
+                    cnt[p]++;
+                }
+            }
+            double totalMean = 0.0;
+            for (int p = 0; p < 8; p++) {
+                totalMean += sum[p] / Math.max(1, cnt[p]);
+            }
+            totalMean /= 8.0;
+            for (int p = 0; p < 8; p++) {
+                float dev = (float) Math.abs((sum[p] / Math.max(1, cnt[p])) - totalMean);
+                if (dev > maxDev) maxDev = dev;
+            }
+        }
+        return maxDev;
+    }
+
+    @Test
+    public void grid8pxAndMidSaturationMagentaDriftStayBoundedOver38Chunks() {
+        int w = 64;
+        int h = 40;
+        int plane = w * h;
+        NeodragonVideoEngine.CropRect active = new NeodragonVideoEngine.CropRect(8, 0, 48, 40);
+
+        float[] refFrame = new float[3 * plane];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int idx = y * w + x;
+                float fx = (float) x / (float) w;
+                float fy = (float) y / (float) h;
+                // Natural mid-saturation scene with balanced R/G/B
+                refFrame[idx] = -0.15f + 0.35f * fx + 0.08f * (float) Math.sin(fy * 6.0);
+                refFrame[plane + idx] = -0.12f + 0.32f * fy + 0.06f * (float) Math.cos(fx * 5.0);
+                refFrame[2 * plane + idx] = -0.10f + 0.30f * (1.0f - fx);
+            }
+        }
+        NeodragonVideoEngine.replicateEdgePaddingFloat(refFrame, w, h, active);
+        NeodragonVideoEngine.FrameColorStats refStats =
+            NeodragonVideoEngine.computeFrameColorStats(refFrame, w, h, active);
+        float refMagenta = 0.5f * (refStats.mean[0] + refStats.mean[2]) - refStats.mean[1];
+
+        float[] curFrame = refFrame.clone();
+        float gridEnergyAt16 = 0f;
+        float magentaDevAt16 = 0f;
+        float chromaAt16 = 0f;
+
+        // Simulate 38 chained chunks with continuous 8px vertical banding + mid-saturation magenta drift
+        for (int chunk = 1; chunk <= 38; chunk++) {
+            for (int y = 0; y < h; y++) {
+                int row = y * w;
+                for (int x = 0; x < w; x++) {
+                    int idx = row + x;
+                    float band = ((x & 7) == 0) ? 0.11f : (((x & 7) == 4) ? -0.05f : -0.01f);
+                    // Mid-saturation magenta creep (+R/+B, -G, mild contrast inflation)
+                    curFrame[idx] = curFrame[idx] * 1.08f + 0.055f + band;
+                    curFrame[plane + idx] = curFrame[plane + idx] * 0.94f - 0.065f - band * 0.8f;
+                    curFrame[2 * plane + idx] = curFrame[2 * plane + idx] * 1.07f + 0.050f + band;
+                }
+            }
+            NeodragonVideoEngine.stabilizeSeedFrameFloat(curFrame, w, h, active, refStats);
+            NeodragonVideoEngine.replicateEdgePaddingFloat(curFrame, w, h, active);
+
+            if (chunk == 16) {
+                gridEnergyAt16 = measure8pxVerticalGridEnergy(curFrame, w, h, active);
+                NeodragonVideoEngine.FrameColorStats st16 =
+                    NeodragonVideoEngine.computeFrameColorStats(curFrame, w, h, active);
+                float mag16 = 0.5f * (st16.mean[0] + st16.mean[2]) - st16.mean[1];
+                magentaDevAt16 = Math.abs(mag16 - refMagenta);
+                chromaAt16 = st16.chromaRms;
+            }
+        }
+
+        float gridEnergyAt38 = measure8pxVerticalGridEnergy(curFrame, w, h, active);
+        NeodragonVideoEngine.FrameColorStats st38 =
+            NeodragonVideoEngine.computeFrameColorStats(curFrame, w, h, active);
+        float mag38 = 0.5f * (st38.mean[0] + st38.mean[2]) - st38.mean[1];
+        float magentaDevAt38 = Math.abs(mag38 - refMagenta);
+
+        // 8px vertical stripe energy must be damped and stay bounded across 16..38 chunks
+        assertTrue("8px grid energy at chunk 16 too high: " + gridEnergyAt16, gridEnergyAt16 < 0.045f);
+        assertTrue("8px grid energy at chunk 38 too high: " + gridEnergyAt38, gridEnergyAt38 < 0.045f);
+        // Magenta tint ((R+B)/2 - G) drift must not accumulate over 16..38 chunks
+        assertTrue("Magenta drift at chunk 16 too high: " + magentaDevAt16, magentaDevAt16 < 0.12f);
+        assertTrue("Magenta drift at chunk 38 too high: " + magentaDevAt38, magentaDevAt38 < 0.12f);
+        // Mid-saturation chroma RMS must stay bounded
+        assertTrue("Chroma RMS at chunk 16 drifted: " + chromaAt16, chromaAt16 < refStats.chromaRms * 1.45f);
+        assertTrue("Chroma RMS at chunk 38 drifted: " + st38.chromaRms, st38.chromaRms < refStats.chromaRms * 1.45f);
+        for (float v : curFrame) {
+            assertFalse(Float.isNaN(v));
+            assertFalse(Float.isInfinite(v));
+            assertTrue(v >= -1.0f && v <= 1.0f);
+        }
+
+        // Verify strengthened latent stabilization (0.70 pull) prevents runaway over 38 chunks
+        int c = 16;
+        int lPlane = 64;
+        float[] refLat = new float[c * lPlane];
+        for (int i = 0; i < refLat.length; i++) {
+            refLat[i] = (float) Math.sin(i * 0.29) * 0.75f;
+        }
+        NeodragonVideoEngine.LatentChannelStats refLatStats =
+            NeodragonVideoEngine.computeLatentChannelStats(refLat, c, lPlane);
+        float[] curLat = refLat.clone();
+        for (int chunk = 1; chunk <= 38; chunk++) {
+            for (int i = 0; i < curLat.length; i++) {
+                curLat[i] = curLat[i] * 1.15f + 0.18f;
+            }
+            NeodragonVideoEngine.stabilizeLatentUnit(curLat, c, lPlane, refLatStats);
+        }
+        NeodragonVideoEngine.LatentChannelStats finalLatStats =
+            NeodragonVideoEngine.computeLatentChannelStats(curLat, c, lPlane);
+        for (int ch = 0; ch < c; ch++) {
+            assertTrue(
+                "Latent mean drifted at ch " + ch + ": " + finalLatStats.mean[ch],
+                Math.abs(finalLatStats.mean[ch] - refLatStats.mean[ch]) < 0.20f
+            );
+            assertTrue(
+                "Latent std drifted at ch " + ch + ": " + finalLatStats.std[ch],
+                Math.abs(finalLatStats.std[ch] - refLatStats.std[ch]) < 0.25f
+            );
+        }
+    }
 }

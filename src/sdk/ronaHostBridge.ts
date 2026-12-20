@@ -60,6 +60,13 @@ import {
   RECOMMENDED_VIDEO_MODELS,
 } from '../utils/videoModelCatalog';
 import {
+  buildMissingBundleDownloadItems,
+  evaluateRecommendedBundleStatus,
+  getRecommendedBundleByKey,
+  type BundleOptionalGroup,
+} from '../utils/recommendedModelBundles';
+import { enqueueOrStartHubDownload } from '../utils/modelHubDownloader';
+import {
   isNativeAndroidApp,
   KoraOnDevice,
   type RpgMakerNativeGame,
@@ -79,9 +86,12 @@ import {
   translateRpgMakerScreenImage,
 } from '../utils/rpgMakerStore';
 import {
+  autoPairFamilyEncodersAndVae,
+  buildHubComponentCandidates,
   buildSettingsPatchForSdModelSwitch,
   createSdModelConfig,
   extractSdModelWorkStateFromSettings,
+  getAutoPairedComponentFields,
   getLoraMetadata,
   getSelectedSdModelConfig,
   getVaultAssetDisplayName,
@@ -1566,24 +1576,43 @@ export function createRonaHostBridge(
               )
             : [];
           const readyLocalBundle = localBundles.find((b) => b.ready);
-          const partialLocalBundle = localBundles.find(
-            (b) => !b.ready && Boolean(b.diffusionModelPath)
+          const partialLocalBundle = localBundles.find((b) => b.installState === 'partial');
+          const localAvailableModels = (['neodragon', 'wan22_5b', 'wan22_14b', 'minimax_h3'] as const).map(
+            (k) => {
+              const b = localBundles.find((item) => item.modelKey === k);
+              const spec = getRecommendedBundleByKey(k);
+              const evalStatus = isAndroid
+                ? evaluateRecommendedBundleStatus(k, vaultFiles, sdStudio.models || [])
+                : null;
+              const installState = b?.installState ?? evalStatus?.installState ?? 'not_installed';
+              const missingComponents = b ? b.missingComponents : evalStatus?.missingLabels || [];
+              const missingOptionalComponents =
+                b?.missingSsd1bComponents ??
+                evalStatus?.missingOptionalAssets.map((a) => a.fileName) ??
+                [];
+              return {
+                id: k,
+                name: b?.displayName || spec?.title || k,
+                modelKey: k,
+                ready: installState === 'installed',
+                installState,
+                installedRequiredCount: b?.installedRequiredCount ?? evalStatus?.installedRequiredCount ?? 0,
+                totalRequiredCount:
+                  b?.totalRequiredCount ??
+                  evalStatus?.totalRequiredCount ??
+                  (spec ? spec.assets.filter((a) => a.required).length : 0),
+                ...(typeof b?.i2vReady === 'boolean' ? { i2vReady: b.i2vReady } : {}),
+                ...(typeof b?.t2vReady === 'boolean' ? { t2vReady: b.t2vReady } : {}),
+                missingComponents,
+                ...(missingOptionalComponents.length > 0 ? { missingOptionalComponents } : {}),
+                directBundleDownloadable: Boolean(spec?.directBundleDownloadable),
+                ...(spec?.defaultPreset ? { defaultPreset: spec.defaultPreset } : {}),
+              };
+            }
           );
-          const localAvailableModels = localBundles
-            .filter((b) => Boolean(b.diffusionModelPath))
-            .map((b) => ({
-              id: b.modelKey,
-              name: b.displayName,
-              modelKey: b.modelKey,
-              ready: b.ready,
-              missingComponents: b.missingComponents,
-            }));
-          const effectiveLocalDetectedModels = Array.from(
-            new Set([
-              ...localDetectedModels.filter((k) => k !== 'neodragon'),
-              ...localBundles.filter((b) => b.ready).map((b) => b.modelKey),
-            ])
-          );
+          const effectiveLocalDetectedModels = localAvailableModels
+            .filter((m) => m.ready)
+            .map((m) => m.id);
 
           const hasServer = hasPcServerConfigured(s);
           const serverSnap = hasServer ? await getPcServerStatusSnapshot(s).catch(() => null) : null;
@@ -1730,6 +1759,31 @@ export function createRonaHostBridge(
             });
           };
 
+          const rawFraming =
+            params.framing && typeof params.framing === 'object'
+              ? (params.framing as Record<string, unknown>)
+              : null;
+          const framing = rawFraming
+            ? {
+                fitMode:
+                  rawFraming.fitMode === 'crop_frame' || rawFraming.fitMode === 'match_source'
+                    ? (rawFraming.fitMode as 'crop_frame' | 'match_source')
+                    : ('contain_pad' as const),
+                ...(typeof rawFraming.padColor === 'string' && rawFraming.padColor.trim()
+                  ? { padColor: rawFraming.padColor.trim() }
+                  : {}),
+                ...(typeof rawFraming.panX === 'number' ? { panX: rawFraming.panX } : {}),
+                ...(typeof rawFraming.panY === 'number' ? { panY: rawFraming.panY } : {}),
+                ...(typeof rawFraming.zoom === 'number' ? { zoom: rawFraming.zoom } : {}),
+                ...(typeof rawFraming.sourceWidth === 'number'
+                  ? { sourceWidth: rawFraming.sourceWidth }
+                  : {}),
+                ...(typeof rawFraming.sourceHeight === 'number'
+                  ? { sourceHeight: rawFraming.sourceHeight }
+                  : {}),
+              }
+            : undefined;
+
           const videoReq = {
             mode,
             inputMode,
@@ -1751,6 +1805,7 @@ export function createRonaHostBridge(
             seed: typeof params.seed === 'number' && Number.isFinite(params.seed) ? params.seed : undefined,
             initImageDataUrl:
               typeof params.initImageDataUrl === 'string' ? params.initImageDataUrl : undefined,
+            ...(framing ? { framing } : {}),
             signal: videoAc.signal,
           } as const;
 
@@ -1786,6 +1841,85 @@ export function createRonaHostBridge(
             cancelActivePcServerVideoJob(),
           ]);
           sendOk(null);
+          return;
+        }
+
+        case 'videos.installModelBundle': {
+          const modelKey = typeof params.modelKey === 'string' ? params.modelKey.trim() : '';
+          const optionalGroup: BundleOptionalGroup | undefined =
+            params.optionalGroup === 't2v_first_frame' || params.optionalGroup === 'high_noise'
+              ? params.optionalGroup
+              : undefined;
+          const spec = getRecommendedBundleByKey(modelKey);
+          if (!spec) {
+            sendOk({
+              ok: false,
+              modelKey,
+              queuedCount: 0,
+              reusedCount: 0,
+              message: '지원하는 추천 모델 묶음을 찾지 못했습니다.',
+            });
+            return;
+          }
+          if (!spec.directBundleDownloadable) {
+            if (options.onOpenModelHub) {
+              options.onOpenModelHub(
+                parseModelHubLaunchParams({
+                  tab: 'huggingface',
+                  mode: 'video',
+                  hfFilter: 'video',
+                  query: spec.searchQuery,
+                })
+              );
+            }
+            sendOk({
+              ok: false,
+              modelKey: spec.modelKey,
+              queuedCount: 0,
+              reusedCount: 0,
+              fallbackOpenModelHub: true,
+              message: `${spec.title}은 대용량 분할 모델이므로 모델허브에서 저장소를 열어 확인해 주세요.`,
+            });
+            return;
+          }
+          const s = options.getSettings();
+          const sdStudio = resolveSdStudioSettings(s.sdStudio);
+          const vaultFiles = isNativeAndroidApp()
+            ? (await KoraOnDevice.listSdVaultFiles().catch(() => null))?.files || []
+            : [];
+          const { items, reusedSharedLabels } = buildMissingBundleDownloadItems(
+            spec,
+            vaultFiles,
+            sdStudio.models || [],
+            optionalGroup ? { optionalGroup } : undefined
+          );
+          if (items.length === 0) {
+            sendOk({
+              ok: true,
+              modelKey: spec.modelKey,
+              queuedCount: 0,
+              reusedCount: reusedSharedLabels.length,
+              reusedLabels: reusedSharedLabels,
+              alreadyInstalled: true,
+              message: `${spec.title} 필수 구성품이 이미 모두 설치되어 있습니다.`,
+            });
+            return;
+          }
+          for (const item of items) {
+            await enqueueOrStartHubDownload(item);
+          }
+          const reusedHint =
+            reusedSharedLabels.length > 0
+              ? ` (공용 구성품 ${reusedSharedLabels.length}개 자동 재사용)`
+              : '';
+          sendOk({
+            ok: true,
+            modelKey: spec.modelKey,
+            queuedCount: items.length,
+            reusedCount: reusedSharedLabels.length,
+            reusedLabels: reusedSharedLabels,
+            message: `${spec.title} 누락 구성품 ${items.length}개를 다운로드 대기열에 추가했습니다.${reusedHint}`,
+          });
           return;
         }
 
@@ -2321,7 +2455,26 @@ export function createRonaHostBridge(
           const studio = resolveSdStudioSettings(base.sdStudio);
           const target = studio.models.find((m) => m.id === modelId);
           if (!target) throw new Error('선택한 SD 모델을 찾을 수 없습니다.');
-          const patch = buildSettingsPatchForSdModelSwitch(base, target);
+          let effectiveTarget = target;
+          let nextModels = studio.models;
+          if (isNativeAndroidApp() && target.kind !== 'api') {
+            const liveVault = (await KoraOnDevice.listSdVaultFiles().catch(() => null))?.files || [];
+            if (liveVault.length > 0) {
+              const candidates = buildHubComponentCandidates({
+                vaultFiles: liveVault,
+                localModels: options.getModels(),
+              });
+              const paired = autoPairFamilyEncodersAndVae(target, candidates, {
+                replaceExisting: false,
+                existingModels: studio.models,
+              });
+              if (getAutoPairedComponentFields(target, paired).length > 0) {
+                effectiveTarget = createSdModelConfig({ ...target, ...paired, id: target.id });
+                nextModels = studio.models.map((m) => (m.id === target.id ? effectiveTarget : m));
+              }
+            }
+          }
+          const patch = buildSettingsPatchForSdModelSwitch(base, effectiveTarget, { nextModels });
           const updated = applySettingsPatch({ ...patch, imageBackend: 'sd' });
           sendOk(await buildSdStudioSnapshot(updated));
           return;

@@ -1,21 +1,19 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# RONA-AI / KORA Android ProGuard & R8 keep rules
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+-keepattributes SourceFile,LineNumberTable,InnerClasses,EnclosingMethod,Signature
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Preserve NeodragonVideoEngine and all nested tokenizer/backend/request classes
+-keep class com.korastudio.app.NeodragonVideoEngine { *; }
+-keep class com.korastudio.app.NeodragonVideoEngine$* { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Preserve Capacitor native plugin bridge & video transcoder classes
+-keep class com.korastudio.app.KoraOnDevicePlugin { *; }
+-keep class com.korastudio.app.KoraOnDevicePlugin$* { *; }
+-keep class com.korastudio.app.RonaVideoTranscoder { *; }
+-keep class com.korastudio.app.RonaVideoTranscoder$* { *; }
+
+# Preserve LiteRT CompiledModel / Environment / TensorBuffer JNI & reflection bindings
+-keep class com.google.ai.edge.litert.** { *; }
+-keep class com.google.ai.edge.litertlm.** { *; }
+-dontwarn com.google.ai.edge.litert.**
+-dontwarn com.google.ai.edge.litertlm.**

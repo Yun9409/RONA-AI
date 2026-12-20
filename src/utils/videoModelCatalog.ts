@@ -1,4 +1,5 @@
 import type { RonaVideoRecommendedModel } from '../sdk/ronaSdkTypes';
+import { getRecommendedBundleByKey } from './recommendedModelBundles';
 
 export const VIDEO_PIPELINE_TAGS = [
   'text-to-video',
@@ -26,8 +27,10 @@ export const RECOMMENDED_VIDEO_MODELS: ReadonlyArray<RonaVideoRecommendedModel> 
     envTier: 'mobile_local',
     isGguf: false,
     approxSizeLabel: '약 4.3GB(I2V) · T2V +8.5GB · .tflite',
-    summary: '안드로이드 폰 로컬에서 320×512 영상을 바로 생성할 수 있는 공개 LiteRT(.tflite) 변환 세트입니다.',
+    summary: '안드로이드 폰 로컬에서 512×320 영상을 바로 생성할 수 있는 공개 LiteRT(.tflite) 변환 세트입니다.',
     specCaution: 'LiteRT CPU 안전 실행으로 동작하며, 이미지→영상(I2V)은 12개 필수 파일(약 4.3GB), 텍스트→영상(T2V)은 SSD1B 4개 파일이 추가로 필요합니다.',
+    directBundleDownloadable: true,
+    defaultPreset: getRecommendedBundleByKey('neodragon')?.defaultPreset,
   },
   {
     id: 'neodragon-official-bf16',
@@ -58,6 +61,8 @@ export const RECOMMENDED_VIDEO_MODELS: ReadonlyArray<RonaVideoRecommendedModel> 
     approxSizeLabel: '약 3.5~6GB · GGUF',
     summary: '텍스트와 이미지 기반 영상 생성을 모두 지원하는 5B GGUF로 모바일 로컬 시작에 가장 적합합니다.',
     specCaution: 'Q4 양자화 기준 약 4GB 전후이며 VAE와 텍스트 인코더 용량이 추가로 필요합니다.',
+    directBundleDownloadable: true,
+    defaultPreset: getRecommendedBundleByKey('wan22_5b')?.defaultPreset,
   },
   {
     id: 'wan22-5b-sdcpp-gguf',
@@ -73,6 +78,8 @@ export const RECOMMENDED_VIDEO_MODELS: ReadonlyArray<RonaVideoRecommendedModel> 
     approxSizeLabel: '약 3.5~5.5GB · GGUF',
     summary: '로컬 확산 엔진 연동에 맞춰 정리된 Wan 2.2 5B TI2V GGUF 저장소입니다.',
     specCaution: '모바일 실행 시 여유 RAM 12GB 이상과 충분한 저장 공간을 권장합니다.',
+    directBundleDownloadable: true,
+    defaultPreset: getRecommendedBundleByKey('wan22_5b')?.defaultPreset,
   },
   {
     id: 'wan22-i2v-a14b-gguf',
@@ -88,6 +95,8 @@ export const RECOMMENDED_VIDEO_MODELS: ReadonlyArray<RonaVideoRecommendedModel> 
     approxSizeLabel: '약 9~18GB+ · GGUF',
     summary: '고화질 이미지 기반 영상 생성용 14B MoE 모델입니다.',
     specCaution: '대용량 고사양 모델로 폰 단독 실행 시 메모리 부족 위험이 커 PC 서버나 스트리밍을 권장합니다.',
+    directBundleDownloadable: true,
+    defaultPreset: getRecommendedBundleByKey('wan22_14b')?.defaultPreset,
   },
   {
     id: 'minimax-h3',
@@ -103,6 +112,8 @@ export const RECOMMENDED_VIDEO_MODELS: ReadonlyArray<RonaVideoRecommendedModel> 
     approxSizeLabel: '초대용량 · 32B 인코더 포함',
     summary: '영상과 오디오를 함께 생성하는 통합 모델입니다.',
     specCaution: 'Qwen3-VL-32B 텍스트 인코더와 Visual·Audio VAE가 포함되어 모바일 로컬은 실험적이며 PC 서버나 외부 API 병행을 권장합니다.',
+    directBundleDownloadable: false,
+    defaultPreset: getRecommendedBundleByKey('minimax_h3')?.defaultPreset,
   },
 ];
 

@@ -72,6 +72,18 @@ import {
 } from '../utils/modelHubDownloader';
 import { isImageDiffusionGgufFile } from '../utils/onDeviceLifecycle';
 import {
+  isNativeAndroidApp,
+  KoraOnDevice,
+  type SdVaultFileEntry,
+} from '../utils/nativeBridge';
+import {
+  buildMissingBundleDownloadItems,
+  buildMissingCompanionItemsForRepoFile,
+  evaluateRecommendedBundleStatus,
+  RECOMMENDED_IMAGE_BUNDLES,
+  type RecommendedModelBundleSpec,
+} from '../utils/recommendedModelBundles';
+import {
   inferLoraBaseModelFromHints,
   resolveSdStudioSettings,
   stripModelFileExtension,
@@ -469,10 +481,40 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
     [settings.sdStudio]
   );
 
+  const [sdVaultFiles, setSdVaultFiles] = useState<SdVaultFileEntry[]>([]);
+
+  const refreshSdVaultFiles = useCallback(async () => {
+    if (!isNativeAndroidApp()) return;
+    try {
+      const res = await KoraOnDevice.listSdVaultFiles();
+      setSdVaultFiles(Array.isArray(res?.files) ? res.files : []);
+    } catch {
+      // Ignore vault scan errors
+    }
+  }, []);
+
   // Reconcile any background-completed native download whenever Model Hub mounts
   useEffect(() => {
     void reconcileHubDownloadsNow();
-  }, []);
+    void refreshSdVaultFiles();
+  }, [refreshSdVaultFiles]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onVaultUpdated = () => {
+      void refreshSdVaultFiles();
+    };
+    window.addEventListener('kora:sd-vault-updated', onVaultUpdated);
+    return () => {
+      window.removeEventListener('kora:sd-vault-updated', onVaultUpdated);
+    };
+  }, [refreshSdVaultFiles]);
+
+  useEffect(() => {
+    if (!dlSnap.activeItem) {
+      void refreshSdVaultFiles();
+    }
+  }, [dlSnap.activeItem, refreshSdVaultFiles]);
 
   const runHuggingFaceSearch = useCallback(
     async (
@@ -995,11 +1037,23 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
       if (targetVault === 'sd_vault') {
         if (role === 'sd_lora') {
           const stem = stripModelFileExtension(fileName).toLowerCase();
-          return (settings.activeLoras || []).some(
-            (l) =>
-              (l.filePath || '').toLowerCase().endsWith(lower) ||
-              l.name.toLowerCase() === stem
+          return (
+            (settings.activeLoras || []).some(
+              (l) =>
+                (l.filePath || '').toLowerCase().endsWith(lower) ||
+                l.name.toLowerCase() === stem
+            ) ||
+            sdVaultFiles.some(
+              (vf) => vf.category === 'loras' && vf.name.toLowerCase() === lower
+            )
           );
+        }
+        if (
+          sdVaultFiles.some(
+            (vf) => vf.name.toLowerCase() === lower || vf.path.toLowerCase().endsWith(`/${lower}`)
+          )
+        ) {
+          return true;
         }
         return sdStudio.models.some((m) =>
           [
@@ -1021,7 +1075,45 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
       }
       return models.some((m) => m.fileName.toLowerCase() === lower);
     },
-    [models, sdStudio.models, settings.activeLoras]
+    [models, sdStudio.models, sdVaultFiles, settings.activeLoras]
+  );
+
+  const handleInstallRecommendedBundle = useCallback(
+    async (specOrKey: RecommendedModelBundleSpec | string) => {
+      const { status, items, reusedSharedLabels } = buildMissingBundleDownloadItems(
+        specOrKey,
+        sdVaultFiles,
+        sdStudio.models
+      );
+      if (!status) return;
+      if (!status.bundle.directBundleDownloadable) {
+        setHfQuery(status.bundle.searchQuery);
+        void runHuggingFaceSearch(
+          status.bundle.domain === 'video' ? 'video' : 'sd_dit',
+          status.bundle.searchQuery,
+          hfSort
+        );
+        setLocalNotice(
+          `${status.bundle.title}은 대용량 분할 모델이므로 저장소 목록에서 확인해 주세요.`
+        );
+        return;
+      }
+      if (items.length === 0) {
+        setLocalNotice(`${status.bundle.title} 필수 구성품이 이미 모두 설치되어 있습니다.`);
+        return;
+      }
+      for (const item of items) {
+        await enqueueOrStartHubDownload(item);
+      }
+      const reusedMsg =
+        reusedSharedLabels.length > 0
+          ? ` (공용 구성품 ${reusedSharedLabels.length}개 자동 재사용)`
+          : '';
+      setLocalNotice(
+        `${status.bundle.title} 누락 구성품 ${items.length}개를 다운로드 대기열에 추가했습니다.${reusedMsg}`
+      );
+    },
+    [hfSort, runHuggingFaceSearch, sdStudio.models, sdVaultFiles]
   );
 
   const hasHfToken = Boolean((settings.hfToken || '').trim());
@@ -1521,6 +1613,116 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             </div>
           )}
 
+          {/* Recommended Image Model Bundles (Download -> Ready to Generate) */}
+          {hfFilter === 'sd_dit' && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 px-0.5 min-w-0">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 min-w-0 truncate">
+                  <ImageIcon className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                  <span className="truncate">추천 이미지 모델 묶음</span>
+                </span>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0 whitespace-nowrap">
+                  필수 구성품 자동 포함
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {RECOMMENDED_IMAGE_BUNDLES.map((spec) => {
+                  const bundleEval = evaluateRecommendedBundleStatus(
+                    spec,
+                    sdVaultFiles,
+                    sdStudio.models
+                  );
+                  const installState = bundleEval?.installState || 'not_installed';
+                  const missingCount = bundleEval?.missingRequiredAssets.length || 0;
+                  return (
+                    <div
+                      key={spec.id}
+                      className="kora-surface rounded-2xl p-3 flex flex-col justify-between gap-2 min-w-0"
+                    >
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex items-start justify-between gap-2 min-w-0">
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                              {spec.title}
+                            </p>
+                            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 break-all">
+                              {spec.repoId}
+                            </p>
+                          </div>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 whitespace-nowrap ${
+                              installState === 'installed'
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : installState === 'partial'
+                                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                  : 'bg-slate-500/12 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {installState === 'installed'
+                              ? '설치됨'
+                              : installState === 'partial'
+                                ? `일부 누락 (${bundleEval?.installedRequiredCount}/${bundleEval?.totalRequiredCount})`
+                                : '미설치'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
+                          {spec.summary}
+                        </p>
+                        <p className="text-[10.5px] text-slate-500 dark:text-slate-400 break-words">
+                          기본 설정: {spec.defaultPreset.summaryLabel} · {spec.approxSizeLabel}
+                        </p>
+                        {installState === 'partial' && bundleEval && bundleEval.missingLabels.length > 0 && (
+                          <p className="text-[10.5px] text-amber-700 dark:text-amber-300 break-words">
+                            누락: {bundleEval.missingLabels.join(', ')}
+                          </p>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5 min-w-0">
+                        <button
+                          type="button"
+                          disabled={installState === 'installed'}
+                          onClick={() => void handleInstallRecommendedBundle(spec)}
+                          className={`h-9 px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 min-w-0 ${
+                            installState === 'installed'
+                              ? 'border border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                              : 'kora-btn-primary'
+                          }`}
+                        >
+                          {installState === 'installed' ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">설치됨</span>
+                            </>
+                          ) : (
+                            <>
+                              <Download className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">
+                                {installState === 'partial'
+                                  ? `누락 구성품 받기 (${missingCount})`
+                                  : `필수 번들 받기 (${missingCount})`}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHfQuery(spec.searchQuery);
+                            void runHuggingFaceSearch('sd_dit', spec.searchQuery, hfSort);
+                          }}
+                          className="kora-btn-glass h-9 px-2.5 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1 min-w-0"
+                        >
+                          <Search className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                          <span className="truncate">저장소 찾기</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Recommended Video Models Quick Browse */}
           {hfFilter === 'video' && (
             <div className="space-y-2">
@@ -1530,13 +1732,20 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                   <span className="truncate">추천 영상 모델</span>
                 </span>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0 whitespace-nowrap">
-                  누르면 바로 검색
+                  필수 구성품 자동 묶음 설치
                 </span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {RECOMMENDED_VIDEO_MODELS.map((item) => {
                   const isActiveSearch =
                     hfQuery.trim().toLowerCase() === item.searchQuery.toLowerCase();
+                  const isOfficialBf16Card = item.id === 'neodragon-official-bf16';
+                  const bundleEval = !isOfficialBf16Card
+                    ? evaluateRecommendedBundleStatus(item.modelKey, sdVaultFiles, sdStudio.models)
+                    : null;
+                  const installState = bundleEval?.installState || 'not_installed';
+                  const missingCount = bundleEval?.missingRequiredAssets.length || 0;
+                  const canOneClickBundle = Boolean(bundleEval?.bundle.directBundleDownloadable);
                   return (
                     <div
                       key={item.id}
@@ -1554,10 +1763,28 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                               {item.repoId}
                             </p>
                           </div>
-                          {item.isGguf && (
-                            <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold shrink-0 whitespace-nowrap">
-                              GGUF
+                          {bundleEval ? (
+                            <span
+                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 whitespace-nowrap ${
+                                installState === 'installed'
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : installState === 'partial'
+                                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                    : 'bg-slate-500/12 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {installState === 'installed'
+                                ? '설치됨'
+                                : installState === 'partial'
+                                  ? `일부 누락 (${bundleEval.installedRequiredCount}/${bundleEval.totalRequiredCount})`
+                                  : '미설치'}
                             </span>
+                          ) : (
+                            item.isGguf && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold shrink-0 whitespace-nowrap">
+                                GGUF
+                              </span>
+                            )
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-1">
@@ -1580,18 +1807,56 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                         <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
                           {item.summary}
                         </p>
+                        {installState === 'partial' && bundleEval && bundleEval.missingLabels.length > 0 && (
+                          <p className="text-[10.5px] text-amber-700 dark:text-amber-300 break-words">
+                            누락: {bundleEval.missingLabels.slice(0, 4).join(', ')}
+                            {bundleEval.missingLabels.length > 4
+                              ? ` 외 ${bundleEval.missingLabels.length - 4}개`
+                              : ''}
+                          </p>
+                        )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHfQuery(item.searchQuery);
-                          void runHuggingFaceSearch('video', item.searchQuery, hfSort);
-                        }}
-                        className="kora-btn-glass h-9 w-full px-3 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5"
-                      >
-                        <Search className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
-                        <span className="truncate">저장소 찾기</span>
-                      </button>
+                      <div className={`grid gap-1.5 min-w-0 ${canOneClickBundle ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                        {canOneClickBundle && (
+                          <button
+                            type="button"
+                            disabled={installState === 'installed'}
+                            onClick={() => void handleInstallRecommendedBundle(item.modelKey)}
+                            className={`h-9 px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 min-w-0 ${
+                              installState === 'installed'
+                                ? 'border border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                : 'kora-btn-primary'
+                            }`}
+                          >
+                            {installState === 'installed' ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">설치됨</span>
+                              </>
+                            ) : (
+                              <>
+                                <Download className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">
+                                  {installState === 'partial'
+                                    ? `누락 구성품 받기 (${missingCount})`
+                                    : `필수 번들 받기 (${missingCount})`}
+                                </span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHfQuery(item.searchQuery);
+                            void runHuggingFaceSearch('video', item.searchQuery, hfSort);
+                          }}
+                          className="kora-btn-glass h-9 w-full px-2.5 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1 min-w-0"
+                        >
+                          <Search className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                          <span className="truncate">저장소 찾기</span>
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -1983,48 +2248,71 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                   )}
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    void enqueueOrStartHubDownload({
-                                      id: `hf-${repo.repoId}-${f.path}`,
-                                      name:
-                                        f.targetVault === 'sd_vault'
-                                          ? `${repo.repoId.split('/').pop() || baseName} · ${stripModelFileExtension(baseName)}`
-                                          : baseName,
-                                      subtitle: repo.repoId,
-                                      source: 'huggingface',
-                                      category: cat,
-                                      subdir:
-                                        f.targetVault === 'sd_vault'
-                                          ? f.sdCategory || 'checkpoints'
-                                          : 'llm_models',
-                                      fileName: baseName,
-                                      downloadUrl: f.downloadUrl,
-                                      sizeLabel,
-                                      sizeMB,
-                                      baseArch: f.targetVault === 'sd_vault' ? 'SDXL' : 'LLM',
-                                      autoSlot:
-                                        f.targetRole === 'mmproj'
-                                          ? 'mmproj'
-                                          : isDraftCandidateFile
-                                            ? 'draft'
-                                            : 'llm',
-                                      repoId: repo.repoId,
-                                      targetRole: f.targetRole,
-                                      targetVault:
-                                        isDraftCandidateFile ? 'llm_vault' : f.targetVault,
-                                      sdCategory: f.sdCategory,
-                                      baseModel: inferLoraBaseModelFromHints({
-                                        baseModels: hfDetail?.baseModels,
-                                        tags: repo.tags,
-                                        repoId: repo.repoId,
+                                  onClick={() => {
+                                    void (async () => {
+                                      await enqueueOrStartHubDownload({
+                                        id: `hf-${repo.repoId}-${f.path}`,
+                                        name:
+                                          f.targetVault === 'sd_vault'
+                                            ? `${repo.repoId.split('/').pop() || baseName} · ${stripModelFileExtension(baseName)}`
+                                            : baseName,
+                                        subtitle: repo.repoId,
+                                        source: 'huggingface',
+                                        category: cat,
+                                        subdir:
+                                          f.targetVault === 'sd_vault'
+                                            ? f.sdCategory || 'checkpoints'
+                                            : 'llm_models',
                                         fileName: baseName,
-                                      }),
-                                      sourceUrl: `https://huggingface.co/${repo.repoId}`,
-                                      ...(hfDetail?.instancePrompt
-                                        ? { trainedWords: [hfDetail.instancePrompt] }
-                                        : {}),
-                                    })
-                                  }
+                                        downloadUrl: f.downloadUrl,
+                                        sizeLabel,
+                                        sizeMB,
+                                        baseArch: f.targetVault === 'sd_vault' ? 'SDXL' : 'LLM',
+                                        autoSlot:
+                                          f.targetRole === 'mmproj'
+                                            ? 'mmproj'
+                                            : isDraftCandidateFile
+                                              ? 'draft'
+                                              : 'llm',
+                                        repoId: repo.repoId,
+                                        targetRole: f.targetRole,
+                                        targetVault:
+                                          isDraftCandidateFile ? 'llm_vault' : f.targetVault,
+                                        sdCategory: f.sdCategory,
+                                        baseModel: inferLoraBaseModelFromHints({
+                                          baseModels: hfDetail?.baseModels,
+                                          tags: repo.tags,
+                                          repoId: repo.repoId,
+                                          fileName: baseName,
+                                        }),
+                                        sourceUrl: `https://huggingface.co/${repo.repoId}`,
+                                        ...(hfDetail?.instancePrompt
+                                          ? { trainedWords: [hfDetail.instancePrompt] }
+                                          : {}),
+                                      });
+                                      if (f.targetVault === 'sd_vault' && !isDraftCandidateFile) {
+                                        const { bundle, companionItems, reusedSharedLabels } =
+                                          buildMissingCompanionItemsForRepoFile(
+                                            repo.repoId,
+                                            f.path,
+                                            sdVaultFiles,
+                                            sdStudio.models
+                                          );
+                                        if (bundle && companionItems.length > 0) {
+                                          for (const comp of companionItems) {
+                                            await enqueueOrStartHubDownload(comp);
+                                          }
+                                          const reusedHint =
+                                            reusedSharedLabels.length > 0
+                                              ? ` · 공용 ${reusedSharedLabels.length}개 재사용`
+                                              : '';
+                                          setLocalNotice(
+                                            `${bundle.title} 필수 짝꿍 구성품 ${companionItems.length}개를 함께 대기열에 추가했습니다.${reusedHint}`
+                                          );
+                                        }
+                                      }
+                                    })();
+                                  }}
                                   className={`min-h-[34px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1 ${
                                     installed
                                       ? 'border border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'

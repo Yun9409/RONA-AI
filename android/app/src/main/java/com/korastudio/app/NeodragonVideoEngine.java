@@ -4,7 +4,13 @@ import android.app.ActivityManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.util.Base64;
+import android.util.Log;
 import com.google.ai.edge.litert.Accelerator;
 import com.google.ai.edge.litert.CompiledModel;
 import com.google.ai.edge.litert.Environment;
@@ -13,14 +19,16 @@ import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -28,7 +36,6 @@ import java.util.Random;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.json.JSONObject;
 
 /**
  * On-device Neodragon 320x512 video generation engine.
@@ -71,6 +78,8 @@ final class NeodragonVideoEngine {
         final String prompt;
         final String inputMode; // "t2v" or "i2v"
         final String initImageBase64;
+        final String fitMode; // "contain_pad" (default safe pad) or "crop_frame"
+        final String padColorHex;
         final int fps;
         final long seed;
         final String preferredBackend; // "auto", "litert_cpu", "qairt_htp"
@@ -87,9 +96,26 @@ final class NeodragonVideoEngine {
             ModelPaths paths,
             File outputMp4
         ) {
+            this(prompt, inputMode, initImageBase64, "contain_pad", "#000000", fps, seed, preferredBackend, paths, outputMp4);
+        }
+
+        Request(
+            String prompt,
+            String inputMode,
+            String initImageBase64,
+            String fitMode,
+            String padColorHex,
+            int fps,
+            long seed,
+            String preferredBackend,
+            ModelPaths paths,
+            File outputMp4
+        ) {
             this.prompt = prompt != null ? prompt.trim() : "";
             this.inputMode = "i2v".equalsIgnoreCase(inputMode) ? "i2v" : "t2v";
             this.initImageBase64 = initImageBase64 != null ? initImageBase64.trim() : "";
+            this.fitMode = "crop_frame".equalsIgnoreCase(fitMode) ? "crop_frame" : "contain_pad";
+            this.padColorHex = (padColorHex != null && !padColorHex.trim().isEmpty()) ? padColorHex.trim() : "#000000";
             this.fps = Math.max(4, Math.min(24, fps > 0 ? fps : 8));
             this.seed = seed >= 0 ? seed : System.nanoTime();
             this.preferredBackend = preferredBackend != null ? preferredBackend.trim() : "auto";
@@ -350,8 +376,10 @@ final class NeodragonVideoEngine {
                 checkCancelled(cancelled);
 
                 // Step 2: Causal Video VAE encode first frame [1,3,1,320,512] -> [1,16,1,40,64]
-                emit(listener, "conditioning", "첫 프레임 VAE 인코딩 중 (320×512)…", 22, ++step, totalSteps);
-                float[] firstFrameInput = bitmapToCthwNormalized(firstFrameBmp, VIDEO_WIDTH, VIDEO_HEIGHT);
+                emit(listener, "conditioning", "첫 프레임 VAE 인코딩 중 (512×320)…", 22, ++step, totalSteps);
+                boolean cropMode = useInitImage && "crop_frame".equals(req.fitMode);
+                int padColor = parsePadColor(req.padColorHex);
+                float[] firstFrameInput = bitmapToCthwNormalized(firstFrameBmp, VIDEO_WIDTH, VIDEO_HEIGHT, cropMode, padColor);
                 if (!firstFrameBmp.isRecycled()) {
                     firstFrameBmp.recycle();
                 }
@@ -822,39 +850,144 @@ final class NeodragonVideoEngine {
         return x;
     }
 
-    private static Bitmap decodeBase64Bitmap(String raw) {
-        String clean = raw;
+    private static Bitmap decodeBase64Bitmap(String raw) throws IOException {
+        if (raw == null || raw.trim().isEmpty()) {
+            throw new IOException("참조 이미지가 비어 있습니다. 이미지를 다시 선택해 주세요.");
+        }
+        String clean = raw.trim();
         int comma = clean.indexOf(',');
         if (clean.startsWith("data:") && comma >= 0) {
             clean = clean.substring(comma + 1);
         }
-        byte[] bytes = Base64.decode(clean, Base64.DEFAULT);
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-    }
-
-    private static Bitmap centerCropToAspect(Bitmap src, int targetW, int targetH) {
-        float want = (float) targetW / (float) targetH;
-        float have = (float) src.getWidth() / (float) src.getHeight();
-        if (Math.abs(want - have) < 1e-3f) return src;
-        if (have > want) {
-            int cw = Math.min(src.getWidth(), Math.max(1, Math.round(src.getHeight() * want)));
-            int x0 = Math.max(0, (src.getWidth() - cw) / 2);
-            return Bitmap.createBitmap(src, x0, 0, cw, src.getHeight());
-        }
-        int ch = Math.min(src.getHeight(), Math.max(1, Math.round(src.getWidth() / want)));
-        int y0 = Math.max(0, (src.getHeight() - ch) / 2);
-        return Bitmap.createBitmap(src, 0, y0, src.getWidth(), ch);
-    }
-
-    private static float[] bitmapToCthwNormalized(Bitmap src, int targetW, int targetH) {
-        Bitmap cropped = centerCropToAspect(src, targetW, targetH);
-        Bitmap scaled = (cropped.getWidth() == targetW && cropped.getHeight() == targetH)
-            ? cropped
-            : Bitmap.createScaledBitmap(cropped, targetW, targetH, true);
+        byte[] bytes;
         try {
+            bytes = Base64.decode(clean, Base64.DEFAULT);
+        } catch (IllegalArgumentException e) {
+            throw new IOException("참조 이미지 형식을 해석하지 못했습니다. PNG 또는 JPG 이미지를 선택해 주세요.", e);
+        }
+        if (bytes == null || bytes.length == 0) {
+            throw new IOException("참조 이미지 데이터가 비어 있습니다.");
+        }
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+        int srcW = bounds.outWidth;
+        int srcH = bounds.outHeight;
+        if (srcW <= 0 || srcH <= 0) {
+            throw new IOException("참조 이미지 크기를 읽지 못했습니다. 다른 이미지를 선택해 주세요.");
+        }
+        int sampleSize = 1;
+        while ((srcW / (sampleSize * 2)) >= VIDEO_WIDTH * 2 && (srcH / (sampleSize * 2)) >= VIDEO_HEIGHT * 2) {
+            sampleSize *= 2;
+        }
+        BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+        decodeOpts.inSampleSize = sampleSize;
+        decodeOpts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, decodeOpts);
+        if (bmp == null || bmp.getWidth() <= 0 || bmp.getHeight() <= 0) {
+            throw new IOException("참조 이미지를 디코딩하지 못했습니다.");
+        }
+        return bmp;
+    }
+
+    static final class FitPlacement {
+        final int srcLeft;
+        final int srcTop;
+        final int srcRight;
+        final int srcBottom;
+        final int dstLeft;
+        final int dstTop;
+        final int dstRight;
+        final int dstBottom;
+
+        FitPlacement(
+            int srcLeft,
+            int srcTop,
+            int srcRight,
+            int srcBottom,
+            int dstLeft,
+            int dstTop,
+            int dstRight,
+            int dstBottom
+        ) {
+            this.srcLeft = srcLeft;
+            this.srcTop = srcTop;
+            this.srcRight = srcRight;
+            this.srcBottom = srcBottom;
+            this.dstLeft = dstLeft;
+            this.dstTop = dstTop;
+            this.dstRight = dstRight;
+            this.dstBottom = dstBottom;
+        }
+    }
+
+    /**
+     * Computes distortion-free resize/padding (contain) or center-crop placement
+     * from any input dimensions (e.g. 832x624 4:3) into fixed model dimensions (512x320).
+     */
+    static FitPlacement computeFitPlacement(int srcW, int srcH, int targetW, int targetH, boolean crop) {
+        int safeSrcW = Math.max(1, srcW);
+        int safeSrcH = Math.max(1, srcH);
+        int safeDstW = Math.max(1, targetW);
+        int safeDstH = Math.max(1, targetH);
+
+        if (crop) {
+            double want = (double) safeDstW / (double) safeDstH;
+            double have = (double) safeSrcW / (double) safeSrcH;
+            if (Math.abs(want - have) < 1e-3) {
+                return new FitPlacement(0, 0, safeSrcW, safeSrcH, 0, 0, safeDstW, safeDstH);
+            }
+            if (have > want) {
+                int cw = Math.min(safeSrcW, Math.max(1, (int) Math.round(safeSrcH * want)));
+                int x0 = Math.max(0, (safeSrcW - cw) / 2);
+                return new FitPlacement(x0, 0, x0 + cw, safeSrcH, 0, 0, safeDstW, safeDstH);
+            }
+            int ch = Math.min(safeSrcH, Math.max(1, (int) Math.round(safeSrcW / want)));
+            int y0 = Math.max(0, (safeSrcH - ch) / 2);
+            return new FitPlacement(0, y0, safeSrcW, y0 + ch, 0, 0, safeDstW, safeDstH);
+        }
+
+        // Default contain-and-pad: preserves full subject and exact aspect ratio without distortion
+        double scale = Math.min((double) safeDstW / (double) safeSrcW, (double) safeDstH / (double) safeSrcH);
+        int drawW = Math.min(safeDstW, Math.max(1, (int) Math.round(safeSrcW * scale)));
+        int drawH = Math.min(safeDstH, Math.max(1, (int) Math.round(safeSrcH * scale)));
+        int dx = Math.max(0, (safeDstW - drawW) / 2);
+        int dy = Math.max(0, (safeDstH - drawH) / 2);
+        return new FitPlacement(0, 0, safeSrcW, safeSrcH, dx, dy, dx + drawW, dy + drawH);
+    }
+
+    private static int parsePadColor(String hex) {
+        if (hex == null || hex.trim().isEmpty()) return Color.BLACK;
+        try {
+            return Color.parseColor(hex.trim());
+        } catch (IllegalArgumentException ignored) {
+            return Color.BLACK;
+        }
+    }
+
+    private static float[] bitmapToCthwNormalized(
+        Bitmap src,
+        int targetW,
+        int targetH,
+        boolean crop,
+        int padColor
+    ) throws IOException {
+        if (src == null || src.isRecycled() || src.getWidth() <= 0 || src.getHeight() <= 0) {
+            throw new IOException("참조 이미지가 올바르지 않습니다.");
+        }
+        Bitmap canvasBmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888);
+        try {
+            Canvas canvas = new Canvas(canvasBmp);
+            canvas.drawColor(padColor);
+            FitPlacement place = computeFitPlacement(src.getWidth(), src.getHeight(), targetW, targetH, crop);
+            Rect srcRect = new Rect(place.srcLeft, place.srcTop, place.srcRight, place.srcBottom);
+            RectF dstRect = new RectF(place.dstLeft, place.dstTop, place.dstRight, place.dstBottom);
+            Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+            canvas.drawBitmap(src, srcRect, dstRect, paint);
+
             int plane = targetW * targetH;
             int[] px = new int[plane];
-            scaled.getPixels(px, 0, targetW, 0, 0, targetW, targetH);
+            canvasBmp.getPixels(px, 0, targetW, 0, 0, targetW, targetH);
             float[] out = new float[3 * plane];
             for (int i = 0; i < plane; i++) {
                 int p = px[i];
@@ -864,8 +997,100 @@ final class NeodragonVideoEngine {
             }
             return out;
         } finally {
-            if (scaled != cropped && !scaled.isRecycled()) scaled.recycle();
-            if (cropped != src && !cropped.isRecycled()) cropped.recycle();
+            if (!canvasBmp.isRecycled()) {
+                canvasBmp.recycle();
+            }
+        }
+    }
+
+    /**
+     * Writes full stack trace to diagnostic log and maps any JVM/class/native Throwable
+     * into natural Korean user guidance without exposing raw Java class names.
+     */
+    static String recordAndFormatUserError(Context ctx, Throwable t) {
+        if (ctx != null && t != null) {
+            writeDiagnosticErrorLog(ctx, t);
+        }
+        return formatUserErrorMessage(t);
+    }
+
+    static String formatUserErrorMessage(Throwable t) {
+        if (t == null) {
+            return "영상 생성 중 알 수 없는 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.";
+        }
+        Throwable root = t;
+        int depth = 0;
+        while (root.getCause() != null && root.getCause() != root && depth < 8) {
+            root = root.getCause();
+            depth++;
+        }
+
+        if (t instanceof OutOfMemoryError || root instanceof OutOfMemoryError) {
+            return "기기 메모리가 부족해 영상 생성을 계속할 수 없습니다. 다른 앱을 닫고 다시 시도해 주세요.";
+        }
+        if (t instanceof UnsatisfiedLinkError || root instanceof UnsatisfiedLinkError) {
+            return "로컬 영상 실행 라이브러리를 불러오지 못했습니다. 앱을 최신 버전으로 다시 설치해 주세요.";
+        }
+        if (
+            t instanceof ExceptionInInitializerError
+                || t instanceof NoClassDefFoundError
+                || root instanceof ExceptionInInitializerError
+                || root instanceof NoClassDefFoundError
+        ) {
+            return "영상 텍스트 분석기 초기화 중 오류가 발생했습니다. 모델 구성 파일을 확인한 뒤 다시 시도해 주세요.";
+        }
+
+        String msg = t.getMessage() != null ? t.getMessage().trim() : "";
+        String rootMsg = root.getMessage() != null ? root.getMessage().trim() : "";
+        String candidate = !msg.isEmpty() ? msg : rootMsg;
+
+        if (isRawTechnicalErrorText(candidate)) {
+            if (candidate.contains("Tokenizer") || candidate.contains("Pattern") || candidate.contains("vocab") || candidate.contains("merges")) {
+                return "프롬프트 토크나이저를 준비하는 중 문제가 발생했습니다. 토크나이저 파일을 확인하고 다시 시도해 주세요.";
+            }
+            if (candidate.toLowerCase(Locale.ROOT).contains("out of memory") || candidate.toLowerCase(Locale.ROOT).contains("oom")) {
+                return "기기 메모리가 부족해 영상 생성을 계속할 수 없습니다. 다른 앱을 닫고 다시 시도해 주세요.";
+            }
+            return "로컬 영상 생성 중 내부 처리 오류가 발생했습니다. 진단 로그를 확인하거나 모델 구성품을 점검해 주세요.";
+        }
+        return candidate;
+    }
+
+    static boolean isRawTechnicalErrorText(String text) {
+        if (text == null || text.trim().isEmpty()) return true;
+        String s = text.trim();
+        if (s.contains("com.korastudio.") || s.contains("java.lang.") || s.contains("android.") || s.contains("dalvik.")) {
+            return true;
+        }
+        if (s.contains("$ClipBpeTokenizer") || s.contains("$T5SentencePieceTokenizer") || s.contains("$LiteRtCpuBackend")) {
+            return true;
+        }
+        return s.matches("^[A-Za-z0-9_.]+\\$[A-Za-z0-9_$]+$");
+    }
+
+    private static void writeDiagnosticErrorLog(Context ctx, Throwable t) {
+        try {
+            Log.e("KoraNeodragon", "Neodragon generation failed", t);
+        } catch (Throwable ignored) {
+            // Ignore when running in non-Android unit test JVM
+        }
+        try {
+            File logDir = new File(ctx.getFilesDir(), "rona_logs");
+            if (!logDir.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                logDir.mkdirs();
+            }
+            File logFile = new File(logDir, "neodragon_last_error.log");
+            StringWriter sw = new StringWriter();
+            PrintWriter pw = new PrintWriter(sw);
+            pw.println("timestamp=" + System.currentTimeMillis());
+            t.printStackTrace(pw);
+            pw.flush();
+            try (FileOutputStream fos = new FileOutputStream(logFile, false)) {
+                fos.write(sw.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Throwable ignored) {
+            // Best-effort diagnostic log only
         }
     }
 
@@ -1183,17 +1408,34 @@ final class NeodragonVideoEngine {
 
     // ==================== CLIP BPE Tokenizer ====================
 
-    private static final class ClipBpeTokenizer {
+    static final class ClipBpeTokenizer {
         static final int BOS_ID = 49406;
         static final int EOS_ID = 49407;
         static final int PAD_ID_CLIP_L = 49407;
         static final int PAD_ID_CLIP_G = 0;
 
-        private static final Pattern TOKEN_PATTERN = Pattern.compile(
+        // NOTE: Do NOT pass Pattern.UNICODE_CHARACTER_CLASS on Android.
+        // Android's ICU-backed java.util.regex.Pattern throws UnsupportedOperationException
+        // when UNICODE_CHARACTER_CLASS is set, causing <clinit> failure and NoClassDefFoundError.
+        // \p{L} and \p{N} already use Unicode character classes natively in Android ICU and JVM.
+        private static final String TOKEN_REGEX =
             "<\\|startoftext\\|>|<\\|endoftext\\|>|'s|'t|'re|'ve|'m|'ll|'d|"
-                + "[\\p{L}]+|[\\p{N}]|[^\\s\\p{L}\\p{N}]+",
-            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CHARACTER_CLASS
-        );
+                + "[\\p{L}]+|[\\p{N}]|[^\\s\\p{L}\\p{N}]+";
+
+        private static volatile Pattern sTokenPattern;
+
+        private static Pattern getTokenPattern() {
+            Pattern cached = sTokenPattern;
+            if (cached != null) return cached;
+            Pattern compiled;
+            try {
+                compiled = Pattern.compile(TOKEN_REGEX, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+            } catch (Throwable ignored) {
+                compiled = Pattern.compile(TOKEN_REGEX, Pattern.CASE_INSENSITIVE);
+            }
+            sTokenPattern = compiled;
+            return compiled;
+        }
 
         private final Map<String, Integer> vocab = new HashMap<>(50000);
         private final Map<String, Integer> mergeRanks = new HashMap<>(50000);
@@ -1201,9 +1443,18 @@ final class NeodragonVideoEngine {
         private final Map<String, List<String>> bpeCache = new HashMap<>();
 
         ClipBpeTokenizer(File vocabFile, File mergesFile) throws IOException {
+            if (vocabFile == null || !vocabFile.isFile() || vocabFile.length() <= 0L) {
+                throw new IOException("CLIP 어휘 파일(clip_vocab.json)이 누락되었거나 비어 있습니다. 누락 구성품을 다시 받아 주세요.");
+            }
+            if (mergesFile == null || !mergesFile.isFile() || mergesFile.length() <= 0L) {
+                throw new IOException("CLIP 병합 규칙 파일(clip_merges.txt)이 누락되었거나 비어 있습니다. 누락 구성품을 다시 받아 주세요.");
+            }
             initByteEncoder();
             loadVocab(vocabFile);
             loadMerges(mergesFile);
+            if (vocab.isEmpty() || mergeRanks.isEmpty()) {
+                throw new IOException("CLIP 토크나이저 파일이 손상되었습니다. 토크나이저 구성품을 다시 받아 주세요.");
+            }
         }
 
         private void initByteEncoder() {
@@ -1224,16 +1475,121 @@ final class NeodragonVideoEngine {
 
         private void loadVocab(File vocabFile) throws IOException {
             String raw = readTextFile(vocabFile);
-            try {
-                JSONObject obj = new JSONObject(raw);
-                Iterator<String> it = obj.keys();
-                while (it.hasNext()) {
-                    String k = it.next();
-                    vocab.put(k, obj.getInt(k));
-                }
-            } catch (Exception e) {
-                throw new IOException("clip_vocab.json 파싱 실패: " + e.getMessage(), e);
+            if (raw.startsWith("\uFEFF")) {
+                raw = raw.substring(1);
             }
+            parseFlatStringIntJson(raw, vocab);
+        }
+
+        /**
+         * Pure-Java RFC 8259 parser for flat {"token": id, ...} CLIP vocab JSON.
+         * Avoids Android org.json overhead and runs identically on Android ART and JVM tests.
+         */
+        private static void parseFlatStringIntJson(String json, Map<String, Integer> out) throws IOException {
+            int n = json.length();
+            int i = skipJsonWs(json, 0, n);
+            if (i >= n || json.charAt(i) != '{') {
+                throw new IOException("clip_vocab.json 형식이 올바르지 않습니다. 구성품을 다시 받아 주세요.");
+            }
+            i++;
+            while (i < n) {
+                i = skipJsonWs(json, i, n);
+                if (i >= n) {
+                    throw new IOException("clip_vocab.json 파일이 끝까지 저장되지 않았습니다.");
+                }
+                char c = json.charAt(i);
+                if (c == '}') return;
+                if (c != '"') {
+                    throw new IOException("clip_vocab.json 키 구문이 손상되었습니다.");
+                }
+                StringBuilder keyBuf = new StringBuilder(32);
+                i = readJsonString(json, i + 1, n, keyBuf);
+                i = skipJsonWs(json, i, n);
+                if (i >= n || json.charAt(i) != ':') {
+                    throw new IOException("clip_vocab.json 구분자가 손상되었습니다.");
+                }
+                i = skipJsonWs(json, i + 1, n);
+                int numStart = i;
+                if (i < n && json.charAt(i) == '-') i++;
+                while (i < n) {
+                    char dc = json.charAt(i);
+                    if (dc >= '0' && dc <= '9') {
+                        i++;
+                    } else {
+                        break;
+                    }
+                }
+                if (i == numStart || (i == numStart + 1 && json.charAt(numStart) == '-')) {
+                    throw new IOException("clip_vocab.json 토큰 번호 형식이 올바르지 않습니다.");
+                }
+                int id;
+                try {
+                    id = Integer.parseInt(json.substring(numStart, i));
+                } catch (NumberFormatException nfe) {
+                    throw new IOException("clip_vocab.json 토큰 번호 범위를 벗어났습니다.", nfe);
+                }
+                out.put(keyBuf.toString(), id);
+                i = skipJsonWs(json, i, n);
+                if (i < n && json.charAt(i) == ',') {
+                    i++;
+                } else if (i < n && json.charAt(i) == '}') {
+                    return;
+                } else {
+                    throw new IOException("clip_vocab.json 객체 구분이 손상되었습니다.");
+                }
+            }
+            throw new IOException("clip_vocab.json 파일이 완전하지 않습니다.");
+        }
+
+        private static int skipJsonWs(String s, int idx, int len) {
+            while (idx < len) {
+                char c = s.charAt(idx);
+                if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                    idx++;
+                } else {
+                    break;
+                }
+            }
+            return idx;
+        }
+
+        private static int readJsonString(String s, int idx, int len, StringBuilder out) throws IOException {
+            while (idx < len) {
+                char c = s.charAt(idx++);
+                if (c == '"') return idx;
+                if (c == '\\') {
+                    if (idx >= len) throw new IOException("clip_vocab.json 문자열 이스케이프가 손상되었습니다.");
+                    char esc = s.charAt(idx++);
+                    switch (esc) {
+                        case '"': out.append('"'); break;
+                        case '\\': out.append('\\'); break;
+                        case '/': out.append('/'); break;
+                        case 'b': out.append('\b'); break;
+                        case 'f': out.append('\f'); break;
+                        case 'n': out.append('\n'); break;
+                        case 'r': out.append('\r'); break;
+                        case 't': out.append('\t'); break;
+                        case 'u':
+                            if (idx + 4 > len) {
+                                throw new IOException("clip_vocab.json 유니코드 이스케이프가 손상되었습니다.");
+                            }
+                            try {
+                                int cp = Integer.parseInt(s.substring(idx, idx + 4), 16);
+                                out.append((char) cp);
+                            } catch (NumberFormatException e) {
+                                throw new IOException("clip_vocab.json 유니코드 값이 손상되었습니다.", e);
+                            }
+                            idx += 4;
+                            break;
+                        default:
+                            out.append(esc);
+                            break;
+                    }
+                } else {
+                    out.append(c);
+                }
+            }
+            throw new IOException("clip_vocab.json 문자열이 닫히지 않았습니다.");
         }
 
         private void loadMerges(File mergesFile) throws IOException {
@@ -1246,6 +1602,9 @@ final class NeodragonVideoEngine {
                 while ((line = br.readLine()) != null) {
                     if (first) {
                         first = false;
+                        if (line.startsWith("\uFEFF")) {
+                            line = line.substring(1);
+                        }
                         // Skip "#version: 0.2" header line so merge ranks do not shift
                         if (line.startsWith("#version:")) continue;
                     }
@@ -1299,7 +1658,7 @@ final class NeodragonVideoEngine {
         long[] encodeLong(String text, int padId, int maxLen) {
             String clean = text == null ? "" : text.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
             List<Integer> rawIds = new ArrayList<>();
-            Matcher m = TOKEN_PATTERN.matcher(clean);
+            Matcher m = getTokenPattern().matcher(clean);
             while (m.find()) {
                 byte[] utf8 = m.group().getBytes(StandardCharsets.UTF_8);
                 StringBuilder sb = new StringBuilder(utf8.length);

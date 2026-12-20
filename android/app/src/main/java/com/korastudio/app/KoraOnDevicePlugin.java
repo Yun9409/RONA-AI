@@ -17432,6 +17432,8 @@ public class KoraOnDevicePlugin extends Plugin {
         final String prompt = safeTrimStr(call.getString("prompt", ""));
         final String inputMode = safeTrimStr(call.getString("inputMode", "t2v"));
         final String initImageBase64 = safeTrimStr(call.getString("initImageBase64", ""));
+        final String fitMode = safeTrimStr(call.getString("fitMode", "contain_pad"));
+        final String padColorHex = safeTrimStr(call.getString("padColor", "#000000"));
         final int fps = safeInt(call, "fps", 8);
         final long seed = call.getInt("seed", -1) != null ? call.getInt("seed", -1).longValue() : -1L;
         final String preferredBackend = safeTrimStr(call.getString("preferredBackend", "auto"));
@@ -17486,6 +17488,8 @@ public class KoraOnDevicePlugin extends Plugin {
                     prompt,
                     inputMode,
                     initImageBase64,
+                    fitMode,
+                    padColorHex,
                     fps,
                     seed,
                     preferredBackend,
@@ -17530,9 +17534,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 } else {
                     state.status = "failed";
                     state.stage = "error";
-                    state.error = t.getMessage() != null && !t.getMessage().trim().isEmpty()
-                        ? t.getMessage().trim()
-                        : ("Neodragon 영상 생성 실패: " + t.getClass().getSimpleName());
+                    state.error = NeodragonVideoEngine.recordAndFormatUserError(appCtx, t);
                     state.phase = state.error;
                 }
             }

@@ -1408,6 +1408,8 @@ export interface KoraOnDevicePlugin {
     prompt: string;
     inputMode: 't2v' | 'i2v';
     initImageBase64?: string;
+    fitMode?: 'contain_pad' | 'crop_frame' | 'match_source';
+    padColor?: string;
     fps?: number;
     seed?: number;
     preferredBackend?: 'auto' | 'litert_cpu' | 'qairt_htp';

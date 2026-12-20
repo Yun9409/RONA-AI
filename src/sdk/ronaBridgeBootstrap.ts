@@ -438,7 +438,8 @@ export function buildRonaBootstrapScript(options: {
           });
         });
       },
-      cancel: function () { return sendRpc('videos.cancel'); }
+      cancel: function () { return sendRpc('videos.cancel'); },
+      installModelBundle: function (req) { return sendRpc('videos.installModelBundle', req || {}); }
     },
     gallery: {
       list: function (opts) { return sendRpc('gallery.list', opts || {}); },

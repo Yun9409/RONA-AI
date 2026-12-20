@@ -44,7 +44,7 @@ android {
             } else {
                 signingConfig signingConfigs.debug
             }
-            minifyEnabled false
+            minifyEnabled (project.findProperty('koraMinifyEnabled')?.toBoolean() ?: false)
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

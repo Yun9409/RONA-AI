@@ -15,6 +15,10 @@ import {
   type SdVaultFileEntry,
 } from './nativeBridge';
 import { resolveSdStudioSettings } from './sdStudioHelpers';
+import {
+  getRecommendedBundleByKey,
+  type BundleInstallState,
+} from './recommendedModelBundles';
 
 export interface NeodragonResolvedPaths {
   dt5Encoder?: string;
@@ -40,6 +44,9 @@ export interface LocalVideoModelBundle {
   modelKey: 'wan22_5b' | 'wan22_14b' | 'minimax_h3' | 'neodragon';
   displayName: string;
   ready: boolean;
+  installState: BundleInstallState;
+  installedRequiredCount: number;
+  totalRequiredCount: number;
   i2vReady?: boolean;
   t2vReady?: boolean;
   diffusionModelPath?: string;
@@ -218,10 +225,18 @@ export function resolveLocalVideoModelBundle(
       dt5Encoder ||
       contextAdapter;
 
+    const totalRequiredCount = 12;
+    const installedRequiredCount = totalRequiredCount - missing.length;
+    const installState: BundleInstallState =
+      missing.length === 0 ? 'installed' : installedRequiredCount > 0 ? 'partial' : 'not_installed';
+
     return {
       modelKey: 'neodragon',
       displayName: 'Neodragon (LiteRT CPU)',
       ready: i2vReady,
+      installState,
+      installedRequiredCount,
+      totalRequiredCount,
       i2vReady,
       t2vReady,
       diffusionModelPath: anyDetectedPath,
@@ -268,10 +283,18 @@ export function resolveLocalVideoModelBundle(
     if (!vaePath) missing.push('MiniMax-H3 Visual VAE');
     if (!llmPath) missing.push('Qwen3-VL 텍스트 인코더');
 
+    const totalRequiredCount = 3;
+    const installedRequiredCount = totalRequiredCount - missing.length;
+    const installState: BundleInstallState =
+      missing.length === 0 ? 'installed' : installedRequiredCount > 0 ? 'partial' : 'not_installed';
+
     return {
       modelKey: 'minimax_h3',
       displayName: cfg?.name || ditFile?.name || 'MiniMax-H3',
       ready: missing.length === 0,
+      installState,
+      installedRequiredCount,
+      totalRequiredCount,
       diffusionModelPath,
       vaePath,
       llmPath,
@@ -316,10 +339,18 @@ export function resolveLocalVideoModelBundle(
     if (!vaePath && !taePath) missing.push('wan_2.1_vae.safetensors');
     if (!t5xxlPath) missing.push('umt5-xxl 인코더(GGUF/Safetensors)');
 
+    const totalRequiredCount = 3;
+    const installedRequiredCount = totalRequiredCount - missing.length;
+    const installState: BundleInstallState =
+      missing.length === 0 ? 'installed' : installedRequiredCount > 0 ? 'partial' : 'not_installed';
+
     return {
       modelKey: 'wan22_14b',
       displayName: cfg?.name || lowFile?.name || 'Wan 2.2 14B',
       ready: missing.length === 0,
+      installState,
+      installedRequiredCount,
+      totalRequiredCount,
       diffusionModelPath,
       highNoiseDiffusionModelPath,
       vaePath,
@@ -354,10 +385,18 @@ export function resolveLocalVideoModelBundle(
   if (!vaePath && !taePath) missing.push('Wan2.2_VAE.safetensors');
   if (!t5xxlPath) missing.push('umt5-xxl 인코더(GGUF/Safetensors)');
 
+  const totalRequiredCount = 3;
+  const installedRequiredCount = totalRequiredCount - missing.length;
+  const installState: BundleInstallState =
+    missing.length === 0 ? 'installed' : installedRequiredCount > 0 ? 'partial' : 'not_installed';
+
   return {
     modelKey: 'wan22_5b',
     displayName: cfg?.name || ditFile?.name || 'Wan 2.2 TI2V 5B',
     ready: missing.length === 0,
+    installState,
+    installedRequiredCount,
+    totalRequiredCount,
     diffusionModelPath,
     vaePath,
     taePath,
@@ -374,8 +413,10 @@ export function resolveLocalVideoModelBundle(
  */
 export function computeMobileSafeVideoParams(
   req: Pick<RonaVideoGenerateRequest, 'width' | 'height' | 'durationSec' | 'fps' | 'steps' | 'cfgScale' | 'seed'>,
-  totalRamGb?: number
+  totalRamGb?: number,
+  modelKey?: string
 ): MobileSafeVideoParams {
+  const preset = modelKey ? getRecommendedBundleByKey(modelKey)?.defaultPreset : undefined;
   const snap16 = (v: number, lo: number, hi: number) => {
     const clamped = Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo));
     return Math.max(lo, Math.round(clamped / 16) * 16);
@@ -387,24 +428,31 @@ export function computeMobileSafeVideoParams(
   const maxLongEdge = entryRamDevice ? 448 : midRamDevice ? 512 : standardRamDevice ? 640 : 832;
   const maxShortBudget = entryRamDevice ? 288 : midRamDevice ? 320 : 480;
   const vaeTileSize = entryRamDevice ? 256 : midRamDevice ? 384 : 512;
-  let width = snap16(req.width || (entryRamDevice ? 448 : midRamDevice ? 512 : 640), 256, maxLongEdge);
-  let height = snap16(req.height || (entryRamDevice ? 288 : midRamDevice ? 320 : 384), 256, maxLongEdge);
+  let width = snap16(req.width || preset?.width || (entryRamDevice ? 448 : midRamDevice ? 512 : 640), 256, maxLongEdge);
+  let height = snap16(req.height || preset?.height || (entryRamDevice ? 288 : midRamDevice ? 320 : 384), 256, maxLongEdge);
   if (width * height > maxLongEdge * maxShortBudget) {
     const scale = Math.sqrt((maxLongEdge * maxShortBudget) / (width * height));
     width = snap16(width * scale, 256, maxLongEdge);
     height = snap16(height * scale, 256, maxLongEdge);
   }
 
-  const fps = Math.max(8, Math.min(24, Math.round(req.fps || 16)));
-  const rawDuration = Math.max(1, Math.min(5, Number(req.durationSec) || 2));
+  const fps = Math.max(8, Math.min(24, Math.round(req.fps || preset?.fps || 16)));
+  const rawDuration = Math.max(1, Math.min(5, Number(req.durationSec) || preset?.durationSec || 2));
   const rawFrames = Math.round(rawDuration * fps) + 1;
   const maxFrames = entryRamDevice ? 13 : midRamDevice ? 17 : standardRamDevice ? 25 : 49;
   const clampedFrames = Math.max(5, Math.min(maxFrames, rawFrames));
   // Wan 2.2 requires 4k+1 frames (5, 9, 13, 17, 21, 25, 29, 33, ...)
   const videoFrames = Math.max(5, Math.floor((clampedFrames - 1) / 4) * 4 + 1);
 
-  const steps = Math.max(4, Math.min(40, Math.round(req.steps || 16)));
-  const cfgScale = Math.max(1.0, Math.min(12.0, Number.isFinite(req.cfgScale) ? Number(req.cfgScale) : 5.0));
+  const steps = Math.max(4, Math.min(40, Math.round(req.steps || preset?.steps || 16)));
+  const cfgScale = Math.max(
+    1.0,
+    Math.min(12.0, Number.isFinite(req.cfgScale) ? Number(req.cfgScale) : (preset?.cfgScale ?? 5.0))
+  );
+  const flowShift =
+    typeof preset?.flowShift === 'number' && Number.isFinite(preset.flowShift)
+      ? preset.flowShift
+      : 3.0;
   const seed =
     typeof req.seed === 'number' && Number.isFinite(req.seed) && req.seed >= 0
       ? Math.floor(req.seed)
@@ -417,7 +465,7 @@ export function computeMobileSafeVideoParams(
     fps,
     steps,
     cfgScale,
-    flowShift: 3.0,
+    flowShift,
     seed,
     vaeTileSize,
   };
@@ -486,6 +534,29 @@ function stripDataUrlPrefix(raw?: string): string {
   if (!s) return '';
   const idx = s.indexOf(',');
   return s.startsWith('data:') && idx >= 0 ? s.slice(idx + 1) : s;
+}
+
+export function sanitizeLocalVideoErrorMessage(raw: unknown): string {
+  const text =
+    raw instanceof Error
+      ? (raw.message || '').trim()
+      : typeof raw === 'string'
+        ? raw.trim()
+        : '';
+  if (!text) {
+    return '로컬 영상 생성 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
+  }
+  if (
+    /com\.korastudio\.|java\.lang\.|android\.|dalvik\.|\$ClipBpeTokenizer|\$T5SentencePieceTokenizer|^[A-Za-z0-9_.]+\$[A-Za-z0-9_$]+$/i.test(
+      text
+    )
+  ) {
+    if (/tokenizer|vocab|merges/i.test(text)) {
+      return '프롬프트 토크나이저를 초기화하지 못했습니다. 토크나이저 구성품을 확인한 뒤 다시 시도해 주세요.';
+    }
+    return '로컬 영상 엔진 처리 중 내부 오류가 발생했습니다. 모델 구성품을 확인하거나 잠시 후 다시 시도해 주세요.';
+  }
+  return text;
 }
 
 async function runLocalNeodragonVideoJob(
@@ -576,12 +647,14 @@ async function runLocalNeodragonVideoJob(
         : Math.floor(Math.random() * 2_147_483_647);
     const safeFps = Math.max(4, Math.min(24, Math.round(req.fps || 8)));
     const initB64 = req.inputMode === 'i2v' ? stripDataUrlPrefix(req.initImageDataUrl) : '';
+    const safeFitMode = req.framing?.fitMode === 'crop_frame' ? 'crop_frame' : 'contain_pad';
+    const safePadColor = (req.framing?.padColor || '#000000').trim() || '#000000';
 
-    emit('Neodragon LiteRT CPU 엔진 시작 중 (320×512 · 9프레임)…', 5, { stage: 'loading' });
+    emit('Neodragon LiteRT CPU 엔진 시작 중 (512×320 · 9프레임)…', 5, { stage: 'loading' });
     const started = await KoraOnDevice.startNeodragonVideoJob({
       prompt: req.prompt.trim(),
       inputMode: initB64 ? 'i2v' : 't2v',
-      ...(initB64 ? { initImageBase64: initB64 } : {}),
+      ...(initB64 ? { initImageBase64: initB64, fitMode: safeFitMode, padColor: safePadColor } : {}),
       fps: safeFps,
       seed: safeSeed,
       preferredBackend: 'litert_cpu',
@@ -709,7 +782,7 @@ async function runLocalNeodragonVideoJob(
       }
 
       if (status === 'failed') {
-        throw new Error(st.error || 'Neodragon 로컬 영상 생성에 실패했습니다.');
+        throw new Error(sanitizeLocalVideoErrorMessage(st.error || 'Neodragon 로컬 영상 생성에 실패했습니다.'));
       }
 
       emit(st.phase || 'Neodragon 영상 생성 중…', typeof st.percent === 'number' ? st.percent : 25, {
@@ -737,7 +810,7 @@ async function runLocalNeodragonVideoJob(
       ready: true,
       status: 'error',
       mode: 'local',
-      message: err instanceof Error ? err.message : 'Neodragon 영상 생성 중 오류가 발생했습니다.',
+      message: sanitizeLocalVideoErrorMessage(err),
       elapsedMs: Date.now() - startedAt,
     };
   } finally {
@@ -836,7 +909,7 @@ export async function generateLocalAndroidVideo(
         message: `기기 여유 메모리가 부족해 로컬 영상 생성을 시작할 수 없습니다(현재 여유 ${hw.freeRamGB.toFixed(1)}GB). 다른 앱을 정리하거나 PC 서버 모드를 이용해 주세요.`,
       };
     }
-    const safeParams = computeMobileSafeVideoParams(req, hw?.totalRamGB);
+    const safeParams = computeMobileSafeVideoParams(req, hw?.totalRamGB, bundle.modelKey);
 
     if (ac.signal.aborted) {
       return {

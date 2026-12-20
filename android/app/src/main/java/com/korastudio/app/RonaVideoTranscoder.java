@@ -510,6 +510,11 @@ final class RonaVideoTranscoder {
             format.setInteger(MediaFormat.KEY_BIT_RATE, computeBitrate(width, height, fps));
             format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
             format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+            if (Build.VERSION.SDK_INT >= 24) {
+                format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT601_NTSC);
+                format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
+                format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
+            }
             if (Build.VERSION.SDK_INT >= 29) {
                 format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
             }
@@ -803,6 +808,11 @@ final class RonaVideoTranscoder {
         format.setInteger(MediaFormat.KEY_BIT_RATE, computeBitrate(width, height, safeFps));
         format.setInteger(MediaFormat.KEY_FRAME_RATE, safeFps);
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+        if (Build.VERSION.SDK_INT >= 24) {
+            format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT601_NTSC);
+            format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
+            format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
+        }
         if (Build.VERSION.SDK_INT >= 29) {
             format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
         }
@@ -1019,6 +1029,11 @@ final class RonaVideoTranscoder {
             format.setInteger(MediaFormat.KEY_BIT_RATE, computeBitrate(width, height, safeFps));
             format.setInteger(MediaFormat.KEY_FRAME_RATE, safeFps);
             format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+            if (Build.VERSION.SDK_INT >= 24) {
+                format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT601_NTSC);
+                format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
+                format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
+            }
             if (Build.VERSION.SDK_INT >= 29) {
                 format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
             }

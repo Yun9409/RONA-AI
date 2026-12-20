@@ -1409,12 +1409,15 @@ export interface KoraOnDevicePlugin {
   }>;
   startNeodragonVideoJob?(options: {
     prompt: string;
+    negativePrompt?: string;
     inputMode: 't2v' | 'i2v';
     initImageBase64?: string;
     fitMode?: 'contain_pad' | 'crop_frame' | 'match_source';
     padColor?: string;
     fps?: number;
     targetFrames?: number;
+    steps?: number;
+    cfgScale?: number;
     seed?: number;
     preferredBackend?: 'auto' | 'litert_cpu' | 'qairt_htp';
     paths: {

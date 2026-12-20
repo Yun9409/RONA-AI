@@ -1776,7 +1776,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                               {installState === 'installed'
                                 ? '설치됨'
                                 : installState === 'partial'
-                                  ? `일부 누락 (${bundleEval.installedRequiredCount}/${bundleEval.totalRequiredCount})`
+                                  ? `일부 누락 ${bundleEval.installedRequiredCount}/${bundleEval.totalRequiredCount}`
                                   : '미설치'}
                             </span>
                           ) : (
@@ -1838,8 +1838,8 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                 <Download className="w-3.5 h-3.5 shrink-0" />
                                 <span className="truncate">
                                   {installState === 'partial'
-                                    ? `누락 구성품 받기 (${missingCount})`
-                                    : `필수 번들 받기 (${missingCount})`}
+                                    ? `누락 ${missingCount}개 받기`
+                                    : `필수 번들 ${missingCount}개 받기`}
                                 </span>
                               </>
                             )}
@@ -2118,7 +2118,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                             return (
                               <div className="rounded-xl border border-[#3B9EFF]/30 bg-[#3B9EFF]/8 p-2.5 space-y-2 min-w-0">
                                 <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 break-words">
-                                  Neodragon LiteRT 일괄 설치 (자동 보관함 배치)
+                                  Neodragon LiteRT 일괄 설치 · 자동 보관함 배치
                                 </p>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 min-w-0">
                                   <button
@@ -2130,8 +2130,8 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                     <Download className="w-3.5 h-3.5 shrink-0" />
                                     <span className="truncate">
                                       {missingCore.length === 0
-                                        ? `필수 세트 보유 중 (${coreFiles.length}개)`
-                                        : `필수 세트 일괄 받기 (${missingCore.length}개 · I2V)`}
+                                        ? `필수 세트 보유 중 · ${coreFiles.length}개`
+                                        : `필수 세트 ${missingCore.length}개 일괄 받기`}
                                     </span>
                                   </button>
                                   {ssdFiles.length > 0 && (
@@ -2144,8 +2144,8 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                       <Download className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
                                       <span className="truncate">
                                         {missingSsd.length === 0
-                                          ? `T2V 첫 프레임 보유 중 (${ssdFiles.length}개)`
-                                          : `T2V 첫 프레임 일괄 받기 (${missingSsd.length}개)`}
+                                          ? `T2V 첫 프레임 보유 중 · ${ssdFiles.length}개`
+                                          : `T2V 첫 프레임 ${missingSsd.length}개 받기`}
                                       </span>
                                     </button>
                                   )}
@@ -2815,7 +2815,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           {isLoadingDetail ? (
                             <p className="text-xs text-slate-500 flex items-center gap-1.5 py-2">
                               <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#3B9EFF]" />
-                              Civitai 모델 페이지 공식 설명 및 트리거워드 불러오는 중…
+                              Civitai 모델 페이지 설명 및 트리거워드 불러오는 중…
                             </p>
                           ) : detailErr ? (
                             <p className="text-xs text-rose-500">{detailErr}</p>
@@ -2826,7 +2826,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                 <div className="rounded-xl bg-[#3B9EFF]/10 border border-[#3B9EFF]/30 p-2.5 space-y-1.5">
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-[10.5px] font-bold text-[#1A7FE8] dark:text-[#7CC4FF]">
-                                      공식 트리거워드 ({displayTriggers.length})
+                                      트리거워드 {displayTriggers.length}개
                                     </span>
                                     <button
                                       type="button"

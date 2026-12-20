@@ -769,8 +769,18 @@ async function runLocalNeodragonVideoJob(
     const safeFitMode = req.framing?.fitMode === 'crop_frame' ? 'crop_frame' : 'contain_pad';
     const safePadColor = (req.framing?.padColor || '#000000').trim() || '#000000';
 
+    const safeSteps =
+      typeof req.steps === 'number' && Number.isFinite(req.steps) && req.steps >= 1
+        ? Math.max(1, Math.min(60, Math.round(req.steps)))
+        : 3;
+    const safeCfgScale =
+      typeof req.cfgScale === 'number' && Number.isFinite(req.cfgScale) && req.cfgScale >= 0
+        ? Math.max(0.5, Math.min(20, Number(req.cfgScale)))
+        : 1.0;
+    const cleanNegativePrompt = (req.negativePrompt || '').trim();
+
     emit(
-      `Neodragon LiteRT CPU 엔진 시작 중 (${exactTargetFrames}프레임 · ${chunkCount}청크 · ${safeFps}fps)…`,
+      `Neodragon LiteRT CPU 엔진 시작 중 · ${exactTargetFrames}프레임 · ${chunkCount}청크 · ${safeFps}fps…`,
       5,
       {
         stage: 'loading',
@@ -782,10 +792,13 @@ async function runLocalNeodragonVideoJob(
     );
     const started = await KoraOnDevice.startNeodragonVideoJob({
       prompt: req.prompt.trim(),
+      ...(cleanNegativePrompt ? { negativePrompt: cleanNegativePrompt } : {}),
       inputMode: initB64 ? 'i2v' : 't2v',
       ...(initB64 ? { initImageBase64: initB64, fitMode: safeFitMode, padColor: safePadColor } : {}),
       fps: safeFps,
       targetFrames: exactTargetFrames,
+      steps: safeSteps,
+      cfgScale: safeCfgScale,
       seed: safeSeed,
       preferredBackend: 'litert_cpu',
       paths: {

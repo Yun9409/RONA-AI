@@ -17057,9 +17057,10 @@ public class KoraOnDevicePlugin extends Plugin {
                 KoraMediaVaultManager.ensureNoMediaRecursive(extractDir);
 
                 final List<File> mediaFiles = KoraMediaVaultManager.collectMediaFilesSorted(extractDir);
-                if (mediaFiles.isEmpty()) {
+                final List<File> subtitleFiles = KoraMediaVaultManager.collectSubtitleFilesSorted(extractDir);
+                if (mediaFiles.isEmpty() && subtitleFiles.isEmpty()) {
                     KoraMediaVaultManager.deleteDirRecursive(extractDir);
-                    call.reject("선택한 ZIP 압축 파일 안에 재생 가능한 영상 또는 오디오 파일이 없습니다.");
+                    call.reject("선택한 ZIP 압축 파일 안에 재생 가능한 영상·오디오 또는 자막 파일이 없습니다.");
                     return;
                 }
 
@@ -17071,9 +17072,16 @@ public class KoraOnDevicePlugin extends Plugin {
                     sourceZipBytes
                 );
 
+                final int matchedSubCount = itemJson != null ? itemJson.optInt("matchedSubtitleCount", 0) : 0;
+                final int standaloneSubCount = itemJson != null ? itemJson.optInt("standaloneSubtitleCount", 0) : 0;
+
                 JSONObject ret = new JSONObject();
                 ret.put("item", itemJson);
-                ret.put("extractedCount", mediaFiles.size());
+                ret.put("extractedCount", mediaFiles.size() > 0 ? mediaFiles.size() : subtitleFiles.size());
+                ret.put("mediaCount", mediaFiles.size());
+                ret.put("subtitleCount", subtitleFiles.size());
+                ret.put("matchedSubtitleCount", matchedSubCount);
+                ret.put("standaloneSubtitleCount", standaloneSubCount);
                 ret.put("recoveredCharset", "auto".equalsIgnoreCase(chosenCharset) ? "AUTO (UTF-8/CP949/Shift-JIS)" : chosenCharset);
                 ret.put("recommendDeleteSourceZip", true);
                 ret.put(
@@ -17510,6 +17518,14 @@ public class KoraOnDevicePlugin extends Plugin {
             1,
             safeInt(call, "targetFrames", NeodragonVideoEngine.VIDEO_FRAMES)
         );
+        final int steps = Math.max(3, Math.min(60, safeInt(call, "steps", 3)));
+        final double rawCfg = (call.getData() != null && call.getData().has("cfgScale") && !call.getData().isNull("cfgScale"))
+            ? call.getData().optDouble("cfgScale", 1.0)
+            : 1.0;
+        final float cfgScale = (Double.isNaN(rawCfg) || Double.isInfinite(rawCfg))
+            ? 1.0f
+            : (float) Math.max(0.0, Math.min(20.0, rawCfg));
+        final String negativePrompt = safeTrimStr(call.getString("negativePrompt", ""));
         final long seed = call.getData() != null ? call.getData().optLong("seed", -1L) : -1L;
         final String preferredBackend = safeTrimStr(call.getString("preferredBackend", "auto"));
 
@@ -17551,8 +17567,8 @@ public class KoraOnDevicePlugin extends Plugin {
 
         final String diagHeader = String.format(
             Locale.US,
-            "mode=%s · 512x320 · %dfps · %d프레임(%d청크) · seed=%d · fit=%s",
-            inputMode, fps, targetFrames, chunks, seed, fitMode
+            "mode=%s · 512x320 · %dfps · %d프레임(%d청크) · steps=%d · cfg=%.2f · seed=%d · fit=%s",
+            inputMode, fps, targetFrames, chunks, steps, cfgScale, seed, fitMode
         );
 
         NEODRAGON_VIDEO_EXECUTOR.execute(() -> {
@@ -17602,6 +17618,9 @@ public class KoraOnDevicePlugin extends Plugin {
                     padColorHex,
                     fps,
                     targetFrames,
+                    steps,
+                    cfgScale,
+                    negativePrompt,
                     seed,
                     preferredBackend,
                     modelPaths,

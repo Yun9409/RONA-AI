@@ -191,5 +191,147 @@ public class NeodragonVideoEngineTest {
         );
         assertEquals(60, req60.fps);
         assertEquals(600, req60.targetFrames);
+        assertEquals(3, req60.steps);
+        assertEquals(1.0f, req60.cfgScale, 1e-5f);
+        assertEquals("", req60.negativePrompt);
+
+        NeodragonVideoEngine.Request reqCustom = new NeodragonVideoEngine.Request(
+            "test", "i2v", "", "contain_pad", "#000000", 16, 40, 9, 4.5f, "blurry, dark", 123L, "litert_cpu", emptyPaths, null
+        );
+        assertEquals(9, reqCustom.steps);
+        assertEquals(4.5f, reqCustom.cfgScale, 1e-5f);
+        assertEquals("blurry, dark", reqCustom.negativePrompt);
+    }
+
+    @Test
+    public void pyramidStepsAndScheduleSupportBaselineAndMultiStepEuler() {
+        int[] s3 = NeodragonVideoEngine.distributeStepsAcrossStages(3);
+        assertEquals(1, s3[0]);
+        assertEquals(1, s3[1]);
+        assertEquals(1, s3[2]);
+
+        int[] s4 = NeodragonVideoEngine.distributeStepsAcrossStages(4);
+        assertEquals(1, s4[0]);
+        assertEquals(1, s4[1]);
+        assertEquals(2, s4[2]);
+
+        int[] s5 = NeodragonVideoEngine.distributeStepsAcrossStages(5);
+        assertEquals(1, s5[0]);
+        assertEquals(2, s5[1]);
+        assertEquals(2, s5[2]);
+
+        int[] s9 = NeodragonVideoEngine.distributeStepsAcrossStages(9);
+        assertEquals(3, s9[0]);
+        assertEquals(3, s9[1]);
+        assertEquals(3, s9[2]);
+
+        int[] sLow = NeodragonVideoEngine.distributeStepsAcrossStages(1);
+        assertEquals(1, sLow[0]);
+        assertEquals(1, sLow[1]);
+        assertEquals(1, sLow[2]);
+
+        NeodragonVideoEngine.PyramidSchedule sched =
+            new NeodragonVideoEngine.PyramidSchedule(1000, 3, 1.0 / 3.0);
+        for (int s = 0; s < 3; s++) {
+            float[] t1 = sched.getStageTimesteps(s, 1);
+            float[] sig1 = sched.getStageSigmas(s, 1);
+            assertEquals(1, t1.length);
+            assertEquals(sched.stageMaxTimesteps[s], t1[0], 1e-5f);
+            assertEquals(2, sig1.length);
+            assertEquals(1.0f, sig1[0], 1e-5f);
+            assertEquals(0.0f, sig1[1], 1e-5f);
+
+            float[] t4 = sched.getStageTimesteps(s, 4);
+            float[] sig4 = sched.getStageSigmas(s, 4);
+            assertEquals(4, t4.length);
+            assertEquals(5, sig4.length);
+            assertEquals(1.0f, sig4[0], 1e-5f);
+            assertEquals(0.0f, sig4[4], 1e-5f);
+            for (int k = 0; k < 3; k++) {
+                assertTrue("Timesteps must decrease", t4[k] >= t4[k + 1]);
+                assertTrue("Sigmas must strictly decrease", sig4[k] > sig4[k + 1]);
+            }
+        }
+    }
+
+    @Test
+    public void multiChunkDriftStabilizationPreventsCollapseAndReplicatesBorderPadding() {
+        int w = 64;
+        int h = 40;
+        int plane = w * h;
+        NeodragonVideoEngine.CropRect active = new NeodragonVideoEngine.CropRect(8, 0, 48, 40);
+
+        float[] refFrame = new float[3 * plane];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int idx = y * w + x;
+                float fx = (float) x / (float) w;
+                float fy = (float) y / (float) h;
+                refFrame[idx] = -0.25f + 0.50f * fx;              // R
+                refFrame[plane + idx] = -0.20f + 0.45f * fy;      // G
+                refFrame[2 * plane + idx] = -0.15f + 0.40f * (1f - fx); // B
+            }
+        }
+        NeodragonVideoEngine.replicateEdgePaddingFloat(refFrame, w, h, active);
+        // Verify left/right border padding matches active edge exactly
+        for (int y = 0; y < h; y++) {
+            assertEquals(refFrame[y * w + 8], refFrame[y * w], 1e-6f);
+            assertEquals(refFrame[y * w + 55], refFrame[y * w + 63], 1e-6f);
+        }
+
+        NeodragonVideoEngine.FrameColorStats refStats =
+            NeodragonVideoEngine.computeFrameColorStats(refFrame, w, h, active);
+
+        // Simulate 8 chained chunks with severe compound dark crush + magenta shift + vertical banding
+        float[] curFrame = refFrame.clone();
+        for (int chunk = 1; chunk <= 8; chunk++) {
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int idx = y * w + x;
+                    float band = ((x % 8) == 0) ? 0.12f : -0.02f;
+                    // Simulate shadow crush on G + magenta blowout on R/B
+                    curFrame[idx] = curFrame[idx] * 1.18f + 0.10f + band;
+                    curFrame[plane + idx] = curFrame[plane + idx] * 0.85f - 0.16f - band;
+                    curFrame[2 * plane + idx] = curFrame[2 * plane + idx] * 1.16f + 0.08f + band;
+                }
+            }
+            NeodragonVideoEngine.stabilizeSeedFrameFloat(curFrame, w, h, active, refStats);
+            NeodragonVideoEngine.replicateEdgePaddingFloat(curFrame, w, h, active);
+        }
+
+        NeodragonVideoEngine.FrameColorStats finalStats =
+            NeodragonVideoEngine.computeFrameColorStats(curFrame, w, h, active);
+        assertTrue("R mean should not blow out", Math.abs(finalStats.mean[0] - refStats.mean[0]) < 0.25f);
+        assertTrue("G mean should not crush to black", Math.abs(finalStats.mean[1] - refStats.mean[1]) < 0.25f);
+        assertTrue("B mean should not blow out", Math.abs(finalStats.mean[2] - refStats.mean[2]) < 0.25f);
+        assertTrue("Chroma must not neon-oversaturate", finalStats.chromaRms < refStats.chromaRms * 1.6f);
+        for (float v : curFrame) {
+            assertFalse(Float.isNaN(v));
+            assertFalse(Float.isInfinite(v));
+            assertTrue(v >= -1.0f && v <= 1.0f);
+        }
+
+        // Verify latent channel stabilization & NaN guard
+        int c = 16;
+        int lPlane = 64;
+        float[] refLat = new float[c * lPlane];
+        for (int i = 0; i < refLat.length; i++) {
+            refLat[i] = (float) Math.sin(i * 0.37) * 0.8f;
+        }
+        NeodragonVideoEngine.LatentChannelStats refLatStats =
+            NeodragonVideoEngine.computeLatentChannelStats(refLat, c, lPlane);
+        float[] driftedLat = new float[c * lPlane];
+        for (int i = 0; i < driftedLat.length; i++) {
+            driftedLat[i] = refLat[i] * 2.8f + 1.5f;
+        }
+        driftedLat[0] = Float.NaN;
+        driftedLat[1] = 25.0f;
+        NeodragonVideoEngine.stabilizeLatentUnit(driftedLat, c, lPlane, refLatStats);
+        NeodragonVideoEngine.sanitizeLatentForDecode(driftedLat);
+        for (float v : driftedLat) {
+            assertFalse(Float.isNaN(v));
+            assertFalse(Float.isInfinite(v));
+            assertTrue("Sanitized latent must stay bounded", Math.abs(v) <= 6.1f);
+        }
     }
 }

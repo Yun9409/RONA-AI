@@ -173,6 +173,9 @@ final class NeodragonVideoEngine {
         final String padColorHex;
         final int fps;
         final int targetFrames;
+        final int steps;
+        final float cfgScale;
+        final String negativePrompt;
         final long seed;
         final String preferredBackend; // "auto", "litert_cpu", "qairt_htp"
         final ModelPaths paths;
@@ -188,7 +191,7 @@ final class NeodragonVideoEngine {
             ModelPaths paths,
             File outputMp4
         ) {
-            this(prompt, inputMode, initImageBase64, "contain_pad", "#000000", fps, VIDEO_FRAMES, seed, preferredBackend, paths, outputMp4);
+            this(prompt, inputMode, initImageBase64, "contain_pad", "#000000", fps, VIDEO_FRAMES, 3, 1.0f, "", seed, preferredBackend, paths, outputMp4);
         }
 
         Request(
@@ -203,7 +206,7 @@ final class NeodragonVideoEngine {
             ModelPaths paths,
             File outputMp4
         ) {
-            this(prompt, inputMode, initImageBase64, fitMode, padColorHex, fps, VIDEO_FRAMES, seed, preferredBackend, paths, outputMp4);
+            this(prompt, inputMode, initImageBase64, fitMode, padColorHex, fps, VIDEO_FRAMES, 3, 1.0f, "", seed, preferredBackend, paths, outputMp4);
         }
 
         Request(
@@ -219,6 +222,25 @@ final class NeodragonVideoEngine {
             ModelPaths paths,
             File outputMp4
         ) {
+            this(prompt, inputMode, initImageBase64, fitMode, padColorHex, fps, targetFrames, 3, 1.0f, "", seed, preferredBackend, paths, outputMp4);
+        }
+
+        Request(
+            String prompt,
+            String inputMode,
+            String initImageBase64,
+            String fitMode,
+            String padColorHex,
+            int fps,
+            int targetFrames,
+            int steps,
+            float cfgScale,
+            String negativePrompt,
+            long seed,
+            String preferredBackend,
+            ModelPaths paths,
+            File outputMp4
+        ) {
             this.prompt = prompt != null ? prompt.trim() : "";
             this.inputMode = "i2v".equalsIgnoreCase(inputMode) ? "i2v" : "t2v";
             this.initImageBase64 = initImageBase64 != null ? initImageBase64.trim() : "";
@@ -226,6 +248,11 @@ final class NeodragonVideoEngine {
             this.padColorHex = (padColorHex != null && !padColorHex.trim().isEmpty()) ? padColorHex.trim() : "#000000";
             this.fps = Math.max(1, Math.min(240, fps > 0 ? fps : 8));
             this.targetFrames = Math.max(1, targetFrames > 0 ? targetFrames : VIDEO_FRAMES);
+            this.steps = Math.max(PYRAMID_STAGES, Math.min(60, steps > 0 ? steps : PYRAMID_STAGES));
+            this.cfgScale = (Float.isNaN(cfgScale) || Float.isInfinite(cfgScale))
+                ? 1.0f
+                : Math.max(0.0f, Math.min(20.0f, cfgScale));
+            this.negativePrompt = negativePrompt != null ? negativePrompt.trim() : "";
             this.seed = seed >= 0 ? seed : System.nanoTime();
             this.preferredBackend = preferredBackend != null ? preferredBackend.trim() : "auto";
             this.paths = paths;
@@ -476,9 +503,12 @@ final class NeodragonVideoEngine {
             final int targetFrames = Math.max(1, req.targetFrames);
             final int numChunks = computeChunkCount(targetFrames);
             final int rawGeneratedFrames = computeGeneratedFrameCount(targetFrames);
+            final int[] stageSteps = distributeStepsAcrossStages(req.steps);
+            final int stepsPerChunk = stageSteps[0] + stageSteps[1] + stageSteps[2];
+            final boolean useCfg = Math.abs(req.cfgScale - 1.0f) > 1e-3f;
             timings.chunkCount = numChunks;
-            // Base steps: (firstFrame: 1 or 4) + TE(2) + per-chunk(VAE_enc + DiT*3 + VAE_dec = 5)
-            final int totalSteps = (useInitImage ? 1 : 4) + 2 + numChunks * 5;
+            // Base steps: (firstFrame: 1 or 4) + TE(2 or 3 with CFG) + per-chunk(VAE_enc + DiT(stepsPerChunk) + VAE_dec)
+            final int totalSteps = (useInitImage ? 1 : 4) + (useCfg ? 3 : 2) + numChunks * (2 + stepsPerChunk);
             int step = 0;
 
             emitChunk(chunkListener, 0, numChunks, 0, targetFrames);
@@ -488,12 +518,17 @@ final class NeodragonVideoEngine {
                 timings,
                 String.format(
                     Locale.US,
-                    "[Neodragon] 시작 mode=%s targetFrames=%d(%d청크, 원시 %d프레임) fps=%d seed=%d fitMode=%s",
+                    "[Neodragon] 시작 mode=%s targetFrames=%d(%d청크, 원시 %d프레임) fps=%d steps=%d(%d/%d/%d) cfg=%.2f seed=%d fitMode=%s",
                     useInitImage ? "i2v" : "t2v",
                     targetFrames,
                     numChunks,
                     rawGeneratedFrames,
                     req.fps,
+                    stepsPerChunk,
+                    stageSteps[0],
+                    stageSteps[1],
+                    stageSteps[2],
+                    req.cfgScale,
                     req.seed,
                     req.fitMode
                 )
@@ -508,7 +543,7 @@ final class NeodragonVideoEngine {
             int cpuThreads = Math.max(2, Math.min(6, Runtime.getRuntime().availableProcessors()));
             Environment env = null;
             Bitmap firstFrameBmp = null;
-            Bitmap nextChunkSeedBmp = null;
+            float[] nextChunkSeedFrame = null;
             int writtenFrames = 0;
             try {
                 try {
@@ -579,19 +614,62 @@ final class NeodragonVideoEngine {
                 );
                 checkCancelled(cancelled);
 
-                emit(listener, "conditioning", "컨텍스트 어댑터 변환 중…", 20, ++step, totalSteps);
+                emit(listener, "conditioning", "컨텍스트 어댑터 변환 중…", 18, ++step, totalSteps);
                 float[] context = runSingleFloatOutput(
                     env,
                     p.contextAdapter,
                     cpuThreads,
                     Collections.singletonList(TensorInput.ofFloat(promptEmbeds))
                 );
+
+                // Optional unconditional/negative conditioning pass for experimental CFG != 1
+                float[] uncondPooled = null;
+                float[] uncondContext = null;
+                float[] uncondMaskFloat = null;
+                if (useCfg) {
+                    checkCancelled(cancelled);
+                    emit(listener, "conditioning", "CFG 비조건부 텍스트 인코딩 중…", 20, ++step, totalSteps);
+                    String uncondText = req.negativePrompt;
+                    long[] negClipLIds = clipTok.encodeLong(uncondText, ClipBpeTokenizer.PAD_ID_CLIP_L, 77);
+                    long[] negClipGIds = clipTok.encodeLong(uncondText, ClipBpeTokenizer.PAD_ID_CLIP_G, 77);
+                    float[] negPooledL = runSingleFloatOutput(
+                        env, p.clipLEncoder, cpuThreads, Collections.singletonList(TensorInput.ofLong(negClipLIds))
+                    );
+                    checkCancelled(cancelled);
+                    float[] negPooledG = runSingleFloatOutput(
+                        env, p.clipGEncoder, cpuThreads, Collections.singletonList(TensorInput.ofLong(negClipGIds))
+                    );
+                    checkCancelled(cancelled);
+                    uncondPooled = new float[2048];
+                    System.arraycopy(negPooledL, 0, uncondPooled, 0, Math.min(768, negPooledL.length));
+                    System.arraycopy(negPooledG, 0, uncondPooled, 768, Math.min(1280, negPooledG.length));
+
+                    T5SentencePieceTokenizer.Encoded negT5 = t5Tok.encode(uncondText);
+                    uncondMaskFloat = negT5.maskFloat;
+                    float[] negPromptEmbeds = runSingleFloatOutput(
+                        env,
+                        p.dt5Encoder,
+                        cpuThreads,
+                        Arrays.asList(
+                            TensorInput.ofLong(negT5.idsLong),
+                            TensorInput.ofLong(negT5.maskLong)
+                        )
+                    );
+                    checkCancelled(cancelled);
+                    uncondContext = runSingleFloatOutput(
+                        env,
+                        p.contextAdapter,
+                        cpuThreads,
+                        Collections.singletonList(TensorInput.ofFloat(negPromptEmbeds))
+                    );
+                }
+
                 long teElapsed = Math.max(1L, System.currentTimeMillis() - teStartMs);
                 timings.teMs += teElapsed;
-                emitDiag(diagListener, timings, String.format(Locale.US, "[Neodragon] TE 완료 (%.2fs)", teElapsed / 1000.0));
+                emitDiag(diagListener, timings, String.format(Locale.US, "[Neodragon] TE 완료 (%.2fs%s)", teElapsed / 1000.0, useCfg ? ", CFG 이중 인코딩" : ""));
                 checkCancelled(cancelled);
 
-                // Step 3: Multi-chunk Pyramid Flow-Matching DiT (3 fixed 1-step DMD stages per chunk) + Causal VAE
+                // Step 3: Multi-chunk Pyramid Flow-Matching DiT (configurable steps/CFG) + Causal VAE
                 PyramidSchedule schedule = new PyramidSchedule(NUM_TRAIN_TIMESTEPS, PYRAMID_STAGES, PYRAMID_GAMMA);
                 float[][] blockChol = computeBlockNoiseCholesky(PYRAMID_GAMMA);
                 String[] stagePaths = new String[] { p.ditStage0, p.ditStage1, p.ditStage2 };
@@ -604,6 +682,9 @@ final class NeodragonVideoEngine {
                 int padColor = parsePadColor(req.padColorHex);
                 // Reused single ARGB scratch buffer across all chunks (constant memory regardless of duration)
                 int[] argb = new int[framePixels];
+                // Anchor color & latent envelopes captured on chunk 0 to stop autoregressive multi-chunk drift
+                FrameColorStats refFrameStats = null;
+                LatentChannelStats refLatentStats = null;
 
                 for (int chunk = 0; chunk < numChunks; chunk++) {
                     checkCancelled(cancelled);
@@ -639,24 +720,22 @@ final class NeodragonVideoEngine {
                             padColor,
                             reverseCropRect != null
                         );
+                        refFrameStats = computeFrameColorStats(anchorInput, VIDEO_WIDTH, VIDEO_HEIGHT, reverseCropRect);
                         if (firstFrameBmp != null && !firstFrameBmp.isRecycled()) {
                             firstFrameBmp.recycle();
                         }
                         firstFrameBmp = null;
                     } else {
-                        // Reuse the uncropped 512x320 last decoded frame of previous chunk so padding/alignment stay identical
-                        anchorInput = bitmapToCthwNormalized(
-                            nextChunkSeedBmp,
-                            VIDEO_WIDTH,
-                            VIDEO_HEIGHT,
-                            false,
-                            padColor,
-                            false
-                        );
-                        if (nextChunkSeedBmp != null && !nextChunkSeedBmp.isRecycled()) {
-                            nextChunkSeedBmp.recycle();
+                        // Reuse raw float32 frame 8 from previous chunk (eliminating 8-bit Bitmap/Canvas quantization loss),
+                        // stabilize color/exposure/grid drift relative to chunk 0 anchor, and re-apply border edge padding.
+                        anchorInput = nextChunkSeedFrame;
+                        nextChunkSeedFrame = null;
+                        if (refFrameStats != null) {
+                            stabilizeSeedFrameFloat(anchorInput, VIDEO_WIDTH, VIDEO_HEIGHT, reverseCropRect, refFrameStats);
                         }
-                        nextChunkSeedBmp = null;
+                        if (reverseCropRect != null) {
+                            replicateEdgePaddingFloat(anchorInput, VIDEO_WIDTH, VIDEO_HEIGHT, reverseCropRect);
+                        }
                     }
 
                     float[] unit0Raw = runSingleFloatOutput(
@@ -676,6 +755,11 @@ final class NeodragonVideoEngine {
                         unit0[i] = (unit0Raw[i] - VAE_SHIFT_FACTOR) * VAE_SCALE_FACTOR;
                     }
                     unit0Raw = null;
+                    if (chunk == 0) {
+                        refLatentStats = computeLatentChannelStats(unit0, LATENT_C, plane);
+                    } else if (refLatentStats != null) {
+                        stabilizeLatentUnit(unit0, LATENT_C, plane, refLatentStats);
+                    }
                     checkCancelled(cancelled);
 
                     // Build conditioning pyramid [stage0 (10x16), stage1 (20x32), stage2 (40x64)]
@@ -690,63 +774,120 @@ final class NeodragonVideoEngine {
                     Latent4D lat = downsampleNoise2x(noiseFull, PYRAMID_STAGES - 1);
                     noiseFull = null;
 
+                    int chunkDitDone = 0;
                     for (int s = 0; s < PYRAMID_STAGES; s++) {
                         checkCancelled(cancelled);
                         if (s > 0) {
                             lat = upsamplePyramidal(lat, 1.0 - schedule.origStartSigmas[s], PYRAMID_GAMMA, blockChol, rng);
                         }
-                        int stagePct = chunkPctStart + Math.round((chunkPctSpan * (float) (s + 1)) / 4.5f);
-                        emit(
-                            listener,
-                            "sampling",
-                            String.format(Locale.ROOT, "%sDiT %d/3 단계 생성 중 (%s)…", chunkPrefix, s + 1, stageLabels[s]),
-                            Math.min(93, stagePct),
-                            ++step,
-                            totalSteps
-                        );
+                        int nStageSteps = stageSteps[s];
+                        float[] stageTimesteps = schedule.getStageTimesteps(s, nStageSteps);
+                        float[] stageSigmas = schedule.getStageSigmas(s, nStageSteps);
 
                         long ditStageStart = System.currentTimeMillis();
-                        float[] tVal = new float[] { schedule.stageMaxTimesteps[s] };
-                        float[] pred = runSingleFloatOutput(
-                            env,
-                            stagePaths[s],
-                            cpuThreads,
-                            Arrays.asList(
-                                TensorInput.ofFloat(condPyramid[s].data),
-                                TensorInput.ofFloat(lat.data),
-                                TensorInput.ofFloat(context),
-                                TensorInput.ofFloat(t5Encoded.maskFloat),
-                                TensorInput.ofFloat(pooled),
-                                TensorInput.ofFloat(tVal)
-                            )
-                        );
+                        CompiledModel ditModel = null;
+                        List<TensorBuffer> inBufs = null;
+                        List<TensorBuffer> outBufs = null;
+                        try {
+                            ditModel = openCpuModel(env, stagePaths[s], cpuThreads);
+                            inBufs = ditModel.createInputBuffers();
+                            outBufs = ditModel.createOutputBuffers();
+                            if (inBufs.size() < 6) {
+                                throw new IOException("DiT 입력 텐서 수 부족(" + stageLabels[s] + "): " + inBufs.size());
+                            }
+                            inBufs.get(0).writeFloat(condPyramid[s].data);
+                            if (!useCfg) {
+                                inBufs.get(2).writeFloat(context);
+                                inBufs.get(3).writeFloat(t5Encoded.maskFloat);
+                                inBufs.get(4).writeFloat(pooled);
+                            }
+
+                            for (int k = 0; k < nStageSteps; k++) {
+                                checkCancelled(cancelled);
+                                chunkDitDone++;
+                                int stagePct = chunkPctStart + Math.round((chunkPctSpan * (float) chunkDitDone) / (float) (stepsPerChunk + 1.5f));
+                                String stepLabel = nStageSteps > 1
+                                    ? String.format(Locale.ROOT, "%sDiT %d/3 단계 %d/%d (%s)…", chunkPrefix, s + 1, k + 1, nStageSteps, stageLabels[s])
+                                    : String.format(Locale.ROOT, "%sDiT %d/3 단계 생성 중 (%s)…", chunkPrefix, s + 1, stageLabels[s]);
+                                emit(
+                                    listener,
+                                    "sampling",
+                                    stepLabel,
+                                    Math.min(93, stagePct),
+                                    ++step,
+                                    totalSteps
+                                );
+
+                                float[] tVal = new float[] { stageTimesteps[k] };
+                                inBufs.get(1).writeFloat(lat.data);
+                                if (useCfg) {
+                                    inBufs.get(2).writeFloat(context);
+                                    inBufs.get(3).writeFloat(t5Encoded.maskFloat);
+                                    inBufs.get(4).writeFloat(pooled);
+                                }
+                                inBufs.get(5).writeFloat(tVal);
+                                ditModel.run(inBufs, outBufs);
+                                float[] pred = outBufs.get(0).readFloat();
+                                if (pred.length != lat.data.length) {
+                                    throw new IOException(
+                                        "DiT 단계 " + s + " 출력 크기 불일치: " + pred.length + " vs " + lat.data.length
+                                    );
+                                }
+                                if (useCfg) {
+                                    checkCancelled(cancelled);
+                                    inBufs.get(2).writeFloat(uncondContext);
+                                    inBufs.get(3).writeFloat(uncondMaskFloat);
+                                    inBufs.get(4).writeFloat(uncondPooled);
+                                    ditModel.run(inBufs, outBufs);
+                                    float[] predUncond = outBufs.get(0).readFloat();
+                                    if (predUncond.length != lat.data.length) {
+                                        throw new IOException(
+                                            "DiT CFG 비조건부 출력 크기 불일치: " + predUncond.length + " vs " + lat.data.length
+                                        );
+                                    }
+                                    float cfg = req.cfgScale;
+                                    for (int i = 0; i < pred.length; i++) {
+                                        pred[i] = predUncond[i] + cfg * (pred[i] - predUncond[i]);
+                                    }
+                                }
+
+                                // PyramidFlow Euler step: for 1-step DMD, sigmaNext - sigma == -1.0f (lat -= pred)
+                                float dt = stageSigmas[k + 1] - stageSigmas[k];
+                                for (int i = 0; i < lat.data.length; i++) {
+                                    lat.data[i] += dt * pred[i];
+                                }
+                                timings.ditSteps += 1;
+                            }
+                        } catch (Throwable t) {
+                            if (t instanceof IOException) throw (IOException) t;
+                            throw new IOException("DiT 단계 " + (s + 1) + " 추론 실패: " + t.getMessage(), t);
+                        } finally {
+                            closeBuffers(inBufs);
+                            closeBuffers(outBufs);
+                            closeQuietly(ditModel);
+                        }
                         long ditStageElapsed = Math.max(1L, System.currentTimeMillis() - ditStageStart);
                         timings.ditMs += ditStageElapsed;
-                        timings.ditSteps += 1;
                         emitDiag(
                             diagListener,
                             timings,
                             String.format(
                                 Locale.US,
-                                "[Neodragon] %sDiT stage %d/3 (%s) 완료 (%.2fs)",
+                                "[Neodragon] %sDiT stage %d/3 (%s, %d스텝%s) 완료 (%.2fs)",
                                 chunkPrefix,
                                 s + 1,
                                 stageLabels[s],
+                                nStageSteps,
+                                useCfg ? String.format(Locale.US, ", CFG=%.2f", req.cfgScale) : "",
                                 ditStageElapsed / 1000.0
                             )
                         );
-                        if (pred.length != lat.data.length) {
-                            throw new IOException(
-                                "DiT 단계 " + s + " 출력 크기 불일치: " + pred.length + " vs " + lat.data.length
-                            );
-                        }
-                        // Fixed 1-step DMD Euler update: sigma 1 -> 0 => lat = lat - pred
-                        for (int i = 0; i < lat.data.length; i++) {
-                            lat.data[i] -= pred[i];
-                        }
                     }
                     condPyramid = null;
                     checkCancelled(cancelled);
+
+                    // Guard against latent NaN/Inf or runaway spikes before Causal VAE decode
+                    sanitizeLatentForDecode(lat.data);
 
                     // Unscale [unit0, unit1] and decode 9 frames via Causal Video VAE Decoder
                     int vaePct = Math.min(95, chunkPctStart + Math.round(chunkPctSpan * 0.88f));
@@ -793,18 +934,28 @@ final class NeodragonVideoEngine {
                     }
 
                     // videoTensor layout: [1, 3, 9, 320, 512] in [-1, 1]
-                    // Stream each decoded frame straight to sink (MP4 encoder) and immediately recycle bitmaps
-                    // so only 1 next-chunk seed bitmap (512x320) is ever retained across chunks.
+                    // Stream each decoded frame straight to sink (MP4 encoder) and immediately recycle bitmaps.
+                    // For chained chunks, preserve frame 8 in raw float32 without 8-bit Bitmap round-trip.
                     int startFrameIdx = (chunk == 0) ? 0 : 1; // Drop duplicate anchor frame on chained chunks
+                    boolean needSeedFromThisChunk = (chunk < numChunks - 1);
                     for (int f = startFrameIdx; f < VIDEO_FRAMES; f++) {
                         if (writtenFrames >= targetFrames) {
                             // Trim trailing surplus frames on final chunk so output matches exact targetFrames
                             break;
                         }
                         checkCancelled(cancelled);
+                        if (chunk > 0 && refFrameStats != null) {
+                            stabilizeOutputFrameFloat(videoTensor, f, VIDEO_WIDTH, VIDEO_HEIGHT, reverseCropRect, refFrameStats);
+                        }
                         int rBase = (0 * VIDEO_FRAMES + f) * framePixels;
                         int gBase = (1 * VIDEO_FRAMES + f) * framePixels;
                         int bBase = (2 * VIDEO_FRAMES + f) * framePixels;
+                        if (needSeedFromThisChunk && f == VIDEO_FRAMES - 1) {
+                            nextChunkSeedFrame = new float[3 * framePixels];
+                            System.arraycopy(videoTensor, rBase, nextChunkSeedFrame, 0, framePixels);
+                            System.arraycopy(videoTensor, gBase, nextChunkSeedFrame, framePixels, framePixels);
+                            System.arraycopy(videoTensor, bBase, nextChunkSeedFrame, 2 * framePixels, framePixels);
+                        }
                         for (int i = 0; i < framePixels; i++) {
                             int r = toUint8(videoTensor[rBase + i]);
                             int g = toUint8(videoTensor[gBase + i]);
@@ -812,7 +963,6 @@ final class NeodragonVideoEngine {
                             argb[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
                         }
                         Bitmap fullBmp = Bitmap.createBitmap(argb, VIDEO_WIDTH, VIDEO_HEIGHT, Bitmap.Config.ARGB_8888);
-                        boolean needSeedForNext = (chunk < numChunks - 1) && (f == VIDEO_FRAMES - 1);
                         if (reverseCropRect != null) {
                             Bitmap cropped = Bitmap.createBitmap(
                                 fullBmp,
@@ -827,19 +977,15 @@ final class NeodragonVideoEngine {
                                 if (!cropped.isRecycled()) {
                                     cropped.recycle();
                                 }
-                            }
-                            if (needSeedForNext) {
-                                nextChunkSeedBmp = fullBmp;
-                            } else if (!fullBmp.isRecycled()) {
-                                fullBmp.recycle();
+                                if (!fullBmp.isRecycled()) {
+                                    fullBmp.recycle();
+                                }
                             }
                         } else {
                             try {
                                 sink.acceptFrame(fullBmp, writtenFrames, targetFrames);
                             } finally {
-                                if (needSeedForNext) {
-                                    nextChunkSeedBmp = fullBmp;
-                                } else if (!fullBmp.isRecycled()) {
+                                if (!fullBmp.isRecycled()) {
                                     fullBmp.recycle();
                                 }
                             }
@@ -888,9 +1034,7 @@ final class NeodragonVideoEngine {
                 if (firstFrameBmp != null && !firstFrameBmp.isRecycled()) {
                     firstFrameBmp.recycle();
                 }
-                if (nextChunkSeedBmp != null && !nextChunkSeedBmp.isRecycled()) {
-                    nextChunkSeedBmp.recycle();
-                }
+                nextChunkSeedFrame = null;
                 if (env != null) {
                     try { env.close(); } catch (Throwable ignored) {}
                 }
@@ -1828,11 +1972,453 @@ final class NeodragonVideoEngine {
     }
 
     /**
-     * Exact reproduction of PyramidFlowMatchEulerDiscreteScheduler._init_sigmas_for_each_stage().
+     * Distributes total requested sampling steps across the 3 PyramidFlow spatial stages
+     * (minimum 1 step per stage; remainder allocated from highest-resolution stage downward).
      */
-    private static final class PyramidSchedule {
+    static int[] distributeStepsAcrossStages(int requestedSteps) {
+        int clamped = Math.max(PYRAMID_STAGES, Math.min(60, requestedSteps));
+        int base = clamped / PYRAMID_STAGES;
+        int rem = clamped % PYRAMID_STAGES;
+        int[] out = new int[PYRAMID_STAGES];
+        for (int s = 0; s < PYRAMID_STAGES; s++) {
+            out[s] = base;
+        }
+        for (int s = PYRAMID_STAGES - 1; s >= 0 && rem > 0; s--, rem--) {
+            out[s] += 1;
+        }
+        return out;
+    }
+
+    static final class FrameColorStats {
+        final float[] mean = new float[3];
+        final float[] std = new float[3];
+        final float chromaRms;
+
+        FrameColorStats(float mR, float mG, float mB, float sR, float sG, float sB, float chromaRms) {
+            this.mean[0] = mR;
+            this.mean[1] = mG;
+            this.mean[2] = mB;
+            this.std[0] = Math.max(0.05f, sR);
+            this.std[1] = Math.max(0.05f, sG);
+            this.std[2] = Math.max(0.05f, sB);
+            this.chromaRms = Math.max(0.08f, chromaRms);
+        }
+    }
+
+    static final class LatentChannelStats {
+        final float[] mean;
+        final float[] std;
+
+        LatentChannelStats(float[] mean, float[] std) {
+            this.mean = mean;
+            this.std = std;
+        }
+    }
+
+    private static float softKneeUnit(float v, float knee) {
+        if (Float.isNaN(v) || Float.isInfinite(v)) return 0f;
+        float av = Math.abs(v);
+        if (av <= knee) return v;
+        float span = Math.max(1e-4f, 1.0f - knee);
+        float compressed = knee + span * (float) Math.tanh((av - knee) / span);
+        return v >= 0f ? compressed : -compressed;
+    }
+
+    /**
+     * Computes per-channel RGB mean, std, and chroma RMS on the active (non-padded) region
+     * of a single [3, H, W] float32 frame in [-1, 1].
+     */
+    static FrameColorStats computeFrameColorStats(float[] frameCthw, int w, int h, CropRect activeRect) {
+        int plane = w * h;
+        int x0 = activeRect != null ? Math.max(0, activeRect.left) : 0;
+        int y0 = activeRect != null ? Math.max(0, activeRect.top) : 0;
+        int x1 = activeRect != null ? Math.min(w, activeRect.left + activeRect.width) : w;
+        int y1 = activeRect != null ? Math.min(h, activeRect.top + activeRect.height) : h;
+        if (x1 <= x0 || y1 <= y0) {
+            x0 = 0; y0 = 0; x1 = w; y1 = h;
+        }
+        double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+        long count = 0L;
+        for (int y = y0; y < y1; y++) {
+            int row = y * w;
+            for (int x = x0; x < x1; x++) {
+                int idx = row + x;
+                float r = frameCthw[idx];
+                float g = frameCthw[plane + idx];
+                float b = frameCthw[2 * plane + idx];
+                if (Float.isNaN(r) || Float.isInfinite(r)) r = 0f;
+                if (Float.isNaN(g) || Float.isInfinite(g)) g = 0f;
+                if (Float.isNaN(b) || Float.isInfinite(b)) b = 0f;
+                sumR += r;
+                sumG += g;
+                sumB += b;
+                count++;
+            }
+        }
+        if (count <= 0L) {
+            return new FrameColorStats(0f, 0f, 0f, 0.4f, 0.4f, 0.4f, 0.25f);
+        }
+        float mR = (float) (sumR / count);
+        float mG = (float) (sumG / count);
+        float mB = (float) (sumB / count);
+        double varR = 0.0, varG = 0.0, varB = 0.0, chromaSq = 0.0;
+        for (int y = y0; y < y1; y++) {
+            int row = y * w;
+            for (int x = x0; x < x1; x++) {
+                int idx = row + x;
+                float r = frameCthw[idx];
+                float g = frameCthw[plane + idx];
+                float b = frameCthw[2 * plane + idx];
+                if (Float.isNaN(r) || Float.isInfinite(r)) r = mR;
+                if (Float.isNaN(g) || Float.isInfinite(g)) g = mG;
+                if (Float.isNaN(b) || Float.isInfinite(b)) b = mB;
+                double dr = r - mR;
+                double dg = g - mG;
+                double db = b - mB;
+                varR += dr * dr;
+                varG += dg * dg;
+                varB += db * db;
+                double luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                double cr = r - luma;
+                double cg = g - luma;
+                double cb = b - luma;
+                chromaSq += (cr * cr + cg * cg + cb * cb) / 3.0;
+            }
+        }
+        return new FrameColorStats(
+            mR,
+            mG,
+            mB,
+            (float) Math.sqrt(varR / count),
+            (float) Math.sqrt(varG / count),
+            (float) Math.sqrt(varB / count),
+            (float) Math.sqrt(chromaSq / count)
+        );
+    }
+
+    /**
+     * Re-replicates clean border pixels into padded letterbox/pillarbox margins in float32 space
+     * so Causal VAE 3x3 convolutions never bleed margin drift inward on chained chunks.
+     */
+    static void replicateEdgePaddingFloat(float[] frameCthw, int w, int h, CropRect rect) {
+        if (frameCthw == null || rect == null) return;
+        int left = Math.max(0, Math.min(w - 1, rect.left));
+        int top = Math.max(0, Math.min(h - 1, rect.top));
+        int right = Math.max(left + 1, Math.min(w, rect.left + rect.width));
+        int bottom = Math.max(top + 1, Math.min(h, rect.top + rect.height));
+        int plane = w * h;
+        for (int c = 0; c < 3; c++) {
+            int base = c * plane;
+            if (left > 0) {
+                for (int y = top; y < bottom; y++) {
+                    int row = base + y * w;
+                    float edge = frameCthw[row + left];
+                    for (int x = 0; x < left; x++) {
+                        frameCthw[row + x] = edge;
+                    }
+                }
+            }
+            if (right < w) {
+                for (int y = top; y < bottom; y++) {
+                    int row = base + y * w;
+                    float edge = frameCthw[row + right - 1];
+                    for (int x = right; x < w; x++) {
+                        frameCthw[row + x] = edge;
+                    }
+                }
+            }
+            if (top > 0) {
+                int srcRow = base + top * w;
+                for (int y = 0; y < top; y++) {
+                    System.arraycopy(frameCthw, srcRow, frameCthw, base + y * w, w);
+                }
+            }
+            if (bottom < h) {
+                int srcRow = base + (bottom - 1) * w;
+                for (int y = bottom; y < h; y++) {
+                    System.arraycopy(frameCthw, srcRow, frameCthw, base + y * w, w);
+                }
+            }
+        }
+    }
+
+    /**
+     * Stabilizes the raw float32 frame-8 seed before re-encoding into the next chunk:
+     * 1) Softly re-anchors per-channel (mean, std) toward chunk-0 reference to stop shadow crush & color shift.
+     * 2) Applies chroma oversaturation damping and smooth [-1, 1] knee rolloff to prevent neon/magenta blowout.
+     * 3) Blends a gentle 4-neighbor anti-ringing pass to damp 8x8 vertical grid resonance across chunks.
+     */
+    static void stabilizeSeedFrameFloat(
+        float[] frameCthw,
+        int w,
+        int h,
+        CropRect activeRect,
+        FrameColorStats refStats
+    ) {
+        if (frameCthw == null || refStats == null) return;
+        applyFrameColorStabilization(
+            frameCthw, 0, w * h, 2 * w * h, w, h, activeRect, refStats,
+            0.70f, 0.60f, 0.90f, true
+        );
+    }
+
+    /**
+     * Applies milder exposure/color/chroma drift stabilization to decoded output frames on chunk > 0
+     * so multi-chunk videos keep natural color continuity without visible chunk jumps.
+     */
+    static void stabilizeOutputFrameFloat(
+        float[] videoTensor,
+        int frameIdx,
+        int w,
+        int h,
+        CropRect activeRect,
+        FrameColorStats refStats
+    ) {
+        if (videoTensor == null || refStats == null) return;
+        int plane = w * h;
+        int rBase = (0 * VIDEO_FRAMES + frameIdx) * plane;
+        int gBase = (1 * VIDEO_FRAMES + frameIdx) * plane;
+        int bBase = (2 * VIDEO_FRAMES + frameIdx) * plane;
+        applyFrameColorStabilization(
+            videoTensor, rBase, gBase, bBase, w, h, activeRect, refStats,
+            0.40f, 0.35f, 0.94f, false
+        );
+    }
+
+    private static void applyFrameColorStabilization(
+        float[] buf,
+        int rBase,
+        int gBase,
+        int bBase,
+        int w,
+        int h,
+        CropRect activeRect,
+        FrameColorStats refStats,
+        float meanPull,
+        float stdPull,
+        float knee,
+        boolean applyAntiGrid
+    ) {
+        int plane = w * h;
+        int x0 = activeRect != null ? Math.max(0, activeRect.left) : 0;
+        int y0 = activeRect != null ? Math.max(0, activeRect.top) : 0;
+        int x1 = activeRect != null ? Math.min(w, activeRect.left + activeRect.width) : w;
+        int y1 = activeRect != null ? Math.min(h, activeRect.top + activeRect.height) : h;
+        if (x1 <= x0 || y1 <= y0) {
+            x0 = 0; y0 = 0; x1 = w; y1 = h;
+        }
+
+        double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+        long count = 0L;
+        for (int y = y0; y < y1; y++) {
+            int row = y * w;
+            for (int x = x0; x < x1; x++) {
+                int i = row + x;
+                float r = buf[rBase + i];
+                float g = buf[gBase + i];
+                float b = buf[bBase + i];
+                if (Float.isNaN(r) || Float.isInfinite(r)) r = 0f;
+                if (Float.isNaN(g) || Float.isInfinite(g)) g = 0f;
+                if (Float.isNaN(b) || Float.isInfinite(b)) b = 0f;
+                sumR += r;
+                sumG += g;
+                sumB += b;
+                count++;
+            }
+        }
+        if (count <= 0L) return;
+
+        float curMeanR = (float) (sumR / count);
+        float curMeanG = (float) (sumG / count);
+        float curMeanB = (float) (sumB / count);
+        double varR = 0.0, varG = 0.0, varB = 0.0, chromaSq = 0.0;
+        for (int y = y0; y < y1; y++) {
+            int row = y * w;
+            for (int x = x0; x < x1; x++) {
+                int i = row + x;
+                float r = buf[rBase + i];
+                float g = buf[gBase + i];
+                float b = buf[bBase + i];
+                if (Float.isNaN(r) || Float.isInfinite(r)) r = curMeanR;
+                if (Float.isNaN(g) || Float.isInfinite(g)) g = curMeanG;
+                if (Float.isNaN(b) || Float.isInfinite(b)) b = curMeanB;
+                double dr = r - curMeanR;
+                double dg = g - curMeanG;
+                double db = b - curMeanB;
+                varR += dr * dr;
+                varG += dg * dg;
+                varB += db * db;
+                double luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                double cr = r - luma;
+                double cg = g - luma;
+                double cb = b - luma;
+                chromaSq += (cr * cr + cg * cg + cb * cb) / 3.0;
+            }
+        }
+        float curStdR = Math.max(0.05f, (float) Math.sqrt(varR / count));
+        float curStdG = Math.max(0.05f, (float) Math.sqrt(varG / count));
+        float curStdB = Math.max(0.05f, (float) Math.sqrt(varB / count));
+        float curChroma = Math.max(0.05f, (float) Math.sqrt(chromaSq / count));
+
+        float targetMeanR = curMeanR + meanPull * (refStats.mean[0] - curMeanR);
+        float targetMeanG = curMeanG + meanPull * (refStats.mean[1] - curMeanG);
+        float targetMeanB = curMeanB + meanPull * (refStats.mean[2] - curMeanB);
+
+        float targetStdR = curStdR + stdPull * (refStats.std[0] - curStdR);
+        float targetStdG = curStdG + stdPull * (refStats.std[1] - curStdG);
+        float targetStdB = curStdB + stdPull * (refStats.std[2] - curStdB);
+
+        float gainR = Math.max(0.72f, Math.min(1.38f, targetStdR / curStdR));
+        float gainG = Math.max(0.72f, Math.min(1.38f, targetStdG / curStdG));
+        float gainB = Math.max(0.72f, Math.min(1.38f, targetStdB / curStdB));
+
+        float maxChroma = refStats.chromaRms * 1.18f;
+        float chromaGain = curChroma > maxChroma ? Math.max(0.55f, maxChroma / curChroma) : 1.0f;
+
+        for (int i = 0; i < plane; i++) {
+            float r = buf[rBase + i];
+            float g = buf[gBase + i];
+            float b = buf[bBase + i];
+            if (Float.isNaN(r) || Float.isInfinite(r)) r = curMeanR;
+            if (Float.isNaN(g) || Float.isInfinite(g)) g = curMeanG;
+            if (Float.isNaN(b) || Float.isInfinite(b)) b = curMeanB;
+
+            r = (r - curMeanR) * gainR + targetMeanR;
+            g = (g - curMeanG) * gainG + targetMeanG;
+            b = (b - curMeanB) * gainB + targetMeanB;
+
+            // Global + per-pixel oversaturation soft-knee damping (stops neon magenta/cyan spikes)
+            float luma = 0.299f * r + 0.587f * g + 0.114f * b;
+            float cr = (r - luma) * chromaGain;
+            float cg = (g - luma) * chromaGain;
+            float cb = (b - luma) * chromaGain;
+            float satMag = Math.max(Math.abs(cr), Math.max(Math.abs(cg), Math.abs(cb)));
+            if (satMag > 0.78f) {
+                float damp = (0.78f + 0.22f * (float) Math.tanh((satMag - 0.78f) / 0.35f)) / satMag;
+                cr *= damp;
+                cg *= damp;
+                cb *= damp;
+            }
+
+            buf[rBase + i] = softKneeUnit(luma + cr, knee);
+            buf[gBase + i] = softKneeUnit(luma + cg, knee);
+            buf[bBase + i] = softKneeUnit(luma + cb, knee);
+        }
+
+        if (applyAntiGrid && w >= 3 && h >= 3) {
+            // Subtle 4-neighbor high-frequency damping on the seed frame breaks 8x8 vertical banding resonance
+            final float blend = 0.14f;
+            float[] scratch = new float[plane];
+            int[] bases = new int[] { rBase, gBase, bBase };
+            for (int base : bases) {
+                System.arraycopy(buf, base, scratch, 0, plane);
+                for (int y = 1; y < h - 1; y++) {
+                    int row = y * w;
+                    for (int x = 1; x < w - 1; x++) {
+                        int idx = row + x;
+                        float avg = 0.25f * (
+                            scratch[idx - 1] + scratch[idx + 1] + scratch[idx - w] + scratch[idx + w]
+                        );
+                        buf[base + idx] = scratch[idx] * (1.0f - blend) + avg * blend;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Captures per-channel (mean, std) of the normalized VAE anchor latent [C, H, W].
+     */
+    static LatentChannelStats computeLatentChannelStats(float[] unit, int channels, int plane) {
+        float[] mean = new float[channels];
+        float[] std = new float[channels];
+        for (int c = 0; c < channels; c++) {
+            int base = c * plane;
+            double sum = 0.0;
+            for (int i = 0; i < plane; i++) {
+                float v = unit[base + i];
+                if (Float.isNaN(v) || Float.isInfinite(v)) v = 0f;
+                sum += v;
+            }
+            float m = (float) (sum / plane);
+            double var = 0.0;
+            for (int i = 0; i < plane; i++) {
+                float v = unit[base + i];
+                if (Float.isNaN(v) || Float.isInfinite(v)) v = m;
+                double d = v - m;
+                var += d * d;
+            }
+            mean[c] = m;
+            std[c] = Math.max(0.10f, (float) Math.sqrt(var / plane));
+        }
+        return new LatentChannelStats(mean, std);
+    }
+
+    /**
+     * Keeps chained conditioning latents inside INT4 DiT's calibrated activation envelope
+     * by softly pulling per-channel (mean, std) toward chunk 0 and soft-clamping >3.5 sigma outliers.
+     */
+    static void stabilizeLatentUnit(float[] unit, int channels, int plane, LatentChannelStats ref) {
+        if (unit == null || ref == null) return;
+        for (int c = 0; c < channels; c++) {
+            int base = c * plane;
+            double sum = 0.0;
+            for (int i = 0; i < plane; i++) {
+                float v = unit[base + i];
+                if (Float.isNaN(v) || Float.isInfinite(v)) v = 0f;
+                sum += v;
+            }
+            float curM = (float) (sum / plane);
+            double var = 0.0;
+            for (int i = 0; i < plane; i++) {
+                float v = unit[base + i];
+                if (Float.isNaN(v) || Float.isInfinite(v)) v = curM;
+                double d = v - curM;
+                var += d * d;
+            }
+            float curS = Math.max(0.10f, (float) Math.sqrt(var / plane));
+            float targetM = curM + 0.50f * (ref.mean[c] - curM);
+            float targetS = curS + 0.50f * (ref.std[c] - curS);
+            float gain = Math.max(0.75f, Math.min(1.33f, targetS / curS));
+            float limit = Math.max(3.5f * ref.std[c], 2.5f);
+            for (int i = 0; i < plane; i++) {
+                float v = unit[base + i];
+                if (Float.isNaN(v) || Float.isInfinite(v)) v = curM;
+                float centered = (v - curM) * gain;
+                float ac = Math.abs(centered);
+                if (ac > limit) {
+                    centered = (centered >= 0f ? 1f : -1f) * (limit + 0.5f * (float) Math.tanh((ac - limit) / 1.5f));
+                }
+                unit[base + i] = targetM + centered;
+            }
+        }
+    }
+
+    /**
+     * Guards against NaN/Inf and extreme latent activations before Causal Video VAE decoding.
+     */
+    static void sanitizeLatentForDecode(float[] latent) {
+        if (latent == null) return;
+        final float knee = 4.5f;
+        for (int i = 0; i < latent.length; i++) {
+            float v = latent[i];
+            if (Float.isNaN(v) || Float.isInfinite(v)) {
+                latent[i] = 0f;
+            } else if (Math.abs(v) > knee) {
+                float sign = v >= 0f ? 1f : -1f;
+                latent[i] = sign * (knee + 1.5f * (float) Math.tanh((Math.abs(v) - knee) / 1.5f));
+            }
+        }
+    }
+
+    /**
+     * Exact reproduction of PyramidFlowMatchEulerDiscreteScheduler._init_sigmas_for_each_stage()
+     * with support for both 1-step-per-stage DMD (3 total steps) and multi-step Euler integration.
+     */
+    static final class PyramidSchedule {
         final double[] origStartSigmas;
         final float[] stageMaxTimesteps;
+        final float[] stageMinTimesteps;
 
         PyramidSchedule(int trainingSteps, int stages, double gamma) {
             float[] sigmas = new float[trainingSteps];
@@ -1866,13 +2452,52 @@ final class NeodragonVideoEngine {
             }
 
             this.stageMaxTimesteps = new float[stages];
+            this.stageMinTimesteps = new float[stages];
             double accum = 0.0;
             for (int s = 0; s < stages; s++) {
                 double startRatio = (s == 0) ? 0.0 : (accum / totDist);
                 int idx = Math.max(0, Math.min(trainingSteps - 1, (int) (startRatio * trainingSteps)));
                 this.stageMaxTimesteps[s] = timesteps[idx];
                 accum += stageDist[s];
+                if (s == stages - 1) {
+                    this.stageMinTimesteps[s] = 1.0f;
+                } else {
+                    double endRatio = Math.min(1.0, accum / totDist);
+                    int endIdx = Math.max(0, Math.min(trainingSteps - 1, (int) (endRatio * trainingSteps)));
+                    this.stageMinTimesteps[s] = timesteps[endIdx];
+                }
             }
+        }
+
+        float[] getStageTimesteps(int stage, int nSteps) {
+            int n = Math.max(1, nSteps);
+            float tMax = stageMaxTimesteps[stage];
+            if (n == 1) {
+                return new float[] { tMax };
+            }
+            float tMin = stageMinTimesteps[stage];
+            float[] out = new float[n];
+            for (int i = 0; i < n; i++) {
+                double frac = (double) i / (double) (n - 1);
+                out[i] = (float) (tMax + (tMin - tMax) * frac);
+            }
+            return out;
+        }
+
+        float[] getStageSigmas(int stage, int nSteps) {
+            int n = Math.max(1, nSteps);
+            float[] out = new float[n + 1];
+            if (n == 1) {
+                out[0] = 1.0f;
+                out[1] = 0.0f;
+                return out;
+            }
+            for (int i = 0; i < n; i++) {
+                double frac = (double) i / (double) (n - 1);
+                out[i] = (float) (1.0 - (1.0 - 0.001) * frac);
+            }
+            out[n] = 0.0f;
+            return out;
         }
     }
 

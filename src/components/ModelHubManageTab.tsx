@@ -1682,7 +1682,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                     ) : item.isolation === 'kora_vault' ? (
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-500/12 text-sky-700 dark:text-sky-300 font-semibold">
                         <ShieldCheck className="w-3 h-3" />
-                        기존 보관함 (호환)
+                        기존 보관함
                       </span>
                     ) : item.isolation === 'api' ? (
                       <span className="px-1.5 py-0.5 rounded-md bg-slate-500/12 text-slate-500 dark:text-slate-400 font-semibold">

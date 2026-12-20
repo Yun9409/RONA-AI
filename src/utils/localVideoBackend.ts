@@ -16,10 +16,32 @@ import {
 } from './nativeBridge';
 import { resolveSdStudioSettings } from './sdStudioHelpers';
 
+export interface NeodragonResolvedPaths {
+  dt5Encoder?: string;
+  contextAdapter?: string;
+  clipLEncoder?: string;
+  clipGEncoder?: string;
+  ditStage0?: string;
+  ditStage1?: string;
+  ditStage2?: string;
+  vaeEncoder?: string;
+  vaeDecoder?: string;
+  clipVocab?: string;
+  clipMerges?: string;
+  t5SpieceModel?: string;
+  ssd1bClipL?: string;
+  ssd1bClipG?: string;
+  ssd1bUnet?: string;
+  ssd1bVaeDecoder?: string;
+  qairtContextDir?: string;
+}
+
 export interface LocalVideoModelBundle {
   modelKey: 'wan22_5b' | 'wan22_14b' | 'minimax_h3' | 'neodragon';
   displayName: string;
   ready: boolean;
+  i2vReady?: boolean;
+  t2vReady?: boolean;
   diffusionModelPath?: string;
   highNoiseDiffusionModelPath?: string;
   vaePath?: string;
@@ -27,6 +49,8 @@ export interface LocalVideoModelBundle {
   t5xxlPath?: string;
   llmPath?: string;
   clipVisionPath?: string;
+  neodragonPaths?: NeodragonResolvedPaths;
+  missingSsd1bComponents?: string[];
   backend?: string;
   hexagonDevices?: string;
   missingComponents: string[];
@@ -114,15 +138,6 @@ export function resolveLocalVideoModelBundle(
   requestedPreset?: string
 ): LocalVideoModelBundle {
   const preset = (requestedPreset || 'wan22_5b').trim() as LocalVideoModelBundle['modelKey'];
-  if (preset === 'neodragon') {
-    return {
-      modelKey: 'neodragon',
-      displayName: 'Neodragon',
-      ready: false,
-      missingComponents: ['모바일 NPU 가중치·어댑터 준비 중'],
-    };
-  }
-
   const sdStudio = resolveSdStudioSettings(settings.sdStudio);
   const configuredModels = sdStudio.models || [];
   const allVault = [...vaultFiles];
@@ -137,6 +152,102 @@ export function resolveLocalVideoModelBundle(
     }
     return allVault.find(pred);
   };
+
+  if (preset === 'neodragon') {
+    const byName = (
+      patterns: RegExp[],
+      preferredCategories?: Array<SdVaultFileEntry['category']>
+    ): string | undefined => {
+      for (const re of patterns) {
+        const hit = findVault((f) => re.test(f.name) || re.test(f.path), preferredCategories);
+        if (hit?.path) return hit.path;
+      }
+      return undefined;
+    };
+
+    const dt5Encoder = byName([/^dt5_text_encoder\.tflite$/i, /dt5_text_encoder.*\.tflite$/i], ['encoders', 'checkpoints']);
+    const contextAdapter = byName([/^context_adapter_dynamic_int8\.tflite$/i, /context_adapter.*\.tflite$/i], ['encoders', 'checkpoints']);
+    const clipLEncoder = byName([/^clip_l_text_encoder\.tflite$/i, /clip_l_text_encoder.*\.tflite$/i], ['encoders', 'checkpoints']);
+    const clipGEncoder = byName([/^clip_g_text_encoder_int8\.tflite$/i, /clip_g_text_encoder.*\.tflite$/i], ['encoders', 'checkpoints']);
+    const ditStage0 = byName([/^dit_stage0_10x16_int4\.tflite$/i, /dit_stage0.*\.tflite$/i], ['checkpoints']);
+    const ditStage1 = byName([/^dit_stage1_20x32_int4\.tflite$/i, /dit_stage1.*\.tflite$/i], ['checkpoints']);
+    const ditStage2 = byName([/^dit_stage2_40x64_int4\.tflite$/i, /dit_stage2.*\.tflite$/i], ['checkpoints']);
+    const vaeEncoder = byName(
+      [/^causal_video_vae_encoder_320x512_conv2d\.tflite$/i, /^causal_video_vae_encoder_320x512\.tflite$/i, /causal_video_vae_encoder.*\.tflite$/i],
+      ['vae', 'checkpoints']
+    );
+    const vaeDecoder = byName([/^causal_video_vae_decoder\.tflite$/i, /causal_video_vae_decoder.*\.tflite$/i], ['vae', 'checkpoints']);
+    const clipVocab = byName([/^clip_vocab\.json$/i], ['encoders', 'checkpoints']);
+    const clipMerges = byName([/^clip_merges\.txt$/i], ['encoders', 'checkpoints']);
+    const t5SpieceModel = byName([/^t5_spiece\.model$/i], ['encoders', 'checkpoints']);
+
+    const ssd1bClipL = byName([/^ssd_1b_clip_l\.tflite$/i], ['encoders', 'checkpoints']);
+    const ssd1bClipG = byName([/^ssd_1b_clip_g\.tflite$/i], ['encoders', 'checkpoints']);
+    const ssd1bUnet = byName([/^ssd_1b_unet_640x1024\.tflite$/i], ['checkpoints']);
+    const ssd1bVaeDecoder = byName([/^ssd_1b_vae_decoder_640x1024\.tflite$/i], ['vae', 'checkpoints']);
+
+    const missing: string[] = [];
+    if (!ditStage0) missing.push('dit_stage0_10x16_int4.tflite');
+    if (!ditStage1) missing.push('dit_stage1_20x32_int4.tflite');
+    if (!ditStage2) missing.push('dit_stage2_40x64_int4.tflite');
+    if (!dt5Encoder) missing.push('dt5_text_encoder.tflite');
+    if (!contextAdapter) missing.push('context_adapter_dynamic_int8.tflite');
+    if (!clipLEncoder) missing.push('clip_l_text_encoder.tflite');
+    if (!clipGEncoder) missing.push('clip_g_text_encoder_int8.tflite');
+    if (!vaeEncoder) missing.push('causal_video_vae_encoder_320x512_conv2d.tflite');
+    if (!vaeDecoder) missing.push('causal_video_vae_decoder.tflite');
+    if (!clipVocab) missing.push('clip_vocab.json');
+    if (!clipMerges) missing.push('clip_merges.txt');
+    if (!t5SpieceModel) missing.push('t5_spiece.model');
+
+    const missingSsd1b: string[] = [];
+    if (!ssd1bClipL) missingSsd1b.push('ssd_1b_clip_l.tflite');
+    if (!ssd1bClipG) missingSsd1b.push('ssd_1b_clip_g.tflite');
+    if (!ssd1bUnet) missingSsd1b.push('ssd_1b_unet_640x1024.tflite');
+    if (!ssd1bVaeDecoder) missingSsd1b.push('ssd_1b_vae_decoder_640x1024.tflite');
+
+    const i2vReady = missing.length === 0;
+    const t2vReady = i2vReady && missingSsd1b.length === 0;
+    const anyDetectedPath =
+      ditStage0 ||
+      ditStage1 ||
+      ditStage2 ||
+      vaeDecoder ||
+      vaeEncoder ||
+      dt5Encoder ||
+      contextAdapter;
+
+    return {
+      modelKey: 'neodragon',
+      displayName: 'Neodragon (LiteRT CPU)',
+      ready: i2vReady,
+      i2vReady,
+      t2vReady,
+      diffusionModelPath: anyDetectedPath,
+      vaePath: vaeDecoder,
+      neodragonPaths: {
+        dt5Encoder,
+        contextAdapter,
+        clipLEncoder,
+        clipGEncoder,
+        ditStage0,
+        ditStage1,
+        ditStage2,
+        vaeEncoder,
+        vaeDecoder,
+        clipVocab,
+        clipMerges,
+        t5SpieceModel,
+        ssd1bClipL,
+        ssd1bClipG,
+        ssd1bUnet,
+        ssd1bVaeDecoder,
+      },
+      missingSsd1bComponents: missingSsd1b,
+      backend: 'litert_cpu',
+      missingComponents: missing,
+    };
+  }
 
   if (preset === 'minimax_h3') {
     const cfg = configuredModels.find((m) =>
@@ -307,10 +418,19 @@ export function computeMobileSafeVideoParams(
 
 let activeLocalVideoAbort: AbortController | null = null;
 let activeLocalVideoCancelCtx: { baseUrl: string; token: string; jobId: string } | null = null;
+let activeNeodragonJobId: string | null = null;
 
 export async function cancelActiveLocalVideoJob(): Promise<void> {
   const ctx = activeLocalVideoCancelCtx;
+  const neoJobId = activeNeodragonJobId;
   activeLocalVideoAbort?.abort();
+  if (neoJobId) {
+    try {
+      await KoraOnDevice.cancelNeodragonVideoJob?.();
+    } catch {
+      // Fall through
+    }
+  }
   if (ctx?.baseUrl && ctx.jobId) {
     const doFetch: typeof fetch = getNativeWebViewFetch() || fetch;
     try {
@@ -361,6 +481,257 @@ function stripDataUrlPrefix(raw?: string): string {
   return s.startsWith('data:') && idx >= 0 ? s.slice(idx + 1) : s;
 }
 
+async function runLocalNeodragonVideoJob(
+  bundle: LocalVideoModelBundle,
+  req: RonaVideoGenerateRequest,
+  emit: (phase: string, percent?: number, extra?: Partial<RonaVideoProgress>) => void,
+  startedAt: number
+): Promise<RonaVideoGenerateResponse> {
+  if (!KoraOnDevice.startNeodragonVideoJob || !KoraOnDevice.getNeodragonVideoJobStatus) {
+    return {
+      ok: false,
+      ready: false,
+      status: 'error',
+      mode: 'local',
+      message: '현재 앱 빌드에 Neodragon 네이티브 실행 브릿지가 포함되어 있지 않습니다.',
+    };
+  }
+  const p = bundle.neodragonPaths;
+  if (
+    !p ||
+    !p.dt5Encoder ||
+    !p.contextAdapter ||
+    !p.clipLEncoder ||
+    !p.clipGEncoder ||
+    !p.ditStage0 ||
+    !p.ditStage1 ||
+    !p.ditStage2 ||
+    !p.vaeEncoder ||
+    !p.vaeDecoder ||
+    !p.clipVocab ||
+    !p.clipMerges ||
+    !p.t5SpieceModel
+  ) {
+    return {
+      ok: false,
+      ready: false,
+      status: 'model_missing',
+      mode: 'local',
+      message: `Neodragon 필수 모델 파일이 누락되었습니다: ${bundle.missingComponents.join(', ')}`,
+    };
+  }
+
+  const ac = new AbortController();
+  activeLocalVideoAbort = ac;
+  const onExternalAbort = () => {
+    ac.abort();
+    void KoraOnDevice.cancelNeodragonVideoJob?.().catch(() => undefined);
+  };
+  if (req.signal?.aborted) {
+    ac.abort();
+  } else {
+    req.signal?.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  let keepAliveSet = false;
+  try {
+    if (ac.signal.aborted) {
+      return {
+        ok: false,
+        ready: true,
+        status: 'cancelled',
+        mode: 'local',
+        message: '영상 생성을 중단했습니다.',
+      };
+    }
+
+    try {
+      await KoraOnDevice.setKeepAliveWorkloadState?.({ imageActive: true });
+      keepAliveSet = true;
+    } catch {
+      // Ignore optional keepalive notification errors
+    }
+
+    const safeSeed =
+      typeof req.seed === 'number' && Number.isFinite(req.seed) && req.seed >= 0
+        ? Math.floor(req.seed)
+        : Math.floor(Math.random() * 2_147_483_647);
+    const safeFps = Math.max(4, Math.min(24, Math.round(req.fps || 8)));
+    const initB64 = req.inputMode === 'i2v' ? stripDataUrlPrefix(req.initImageDataUrl) : '';
+
+    emit('Neodragon LiteRT CPU 엔진 시작 중 (320×512 · 9프레임)…', 5, { stage: 'loading' });
+    const started = await KoraOnDevice.startNeodragonVideoJob({
+      prompt: req.prompt.trim(),
+      inputMode: initB64 ? 'i2v' : 't2v',
+      ...(initB64 ? { initImageBase64: initB64 } : {}),
+      fps: safeFps,
+      seed: safeSeed,
+      preferredBackend: 'litert_cpu',
+      paths: {
+        dt5Encoder: p.dt5Encoder,
+        contextAdapter: p.contextAdapter,
+        clipLEncoder: p.clipLEncoder,
+        clipGEncoder: p.clipGEncoder,
+        ditStage0: p.ditStage0,
+        ditStage1: p.ditStage1,
+        ditStage2: p.ditStage2,
+        vaeEncoder: p.vaeEncoder,
+        vaeDecoder: p.vaeDecoder,
+        clipVocab: p.clipVocab,
+        clipMerges: p.clipMerges,
+        t5SpieceModel: p.t5SpieceModel,
+        ...(p.ssd1bClipL ? { ssd1bClipL: p.ssd1bClipL } : {}),
+        ...(p.ssd1bClipG ? { ssd1bClipG: p.ssd1bClipG } : {}),
+        ...(p.ssd1bUnet ? { ssd1bUnet: p.ssd1bUnet } : {}),
+        ...(p.ssd1bVaeDecoder ? { ssd1bVaeDecoder: p.ssd1bVaeDecoder } : {}),
+        ...(p.qairtContextDir ? { qairtContextDir: p.qairtContextDir } : {}),
+      },
+    });
+    if (!started?.ok || !started.jobId) {
+      throw new Error('Neodragon 영상 생성 작업을 시작하지 못했습니다.');
+    }
+    activeNeodragonJobId = started.jobId;
+
+    while (true) {
+      if (ac.signal.aborted) {
+        await KoraOnDevice.cancelNeodragonVideoJob?.().catch(() => undefined);
+        return {
+          ok: false,
+          ready: true,
+          status: 'cancelled',
+          mode: 'local',
+          message: '영상 생성을 중단했습니다.',
+        };
+      }
+
+      const st = await KoraOnDevice.getNeodragonVideoJobStatus({ jobId: started.jobId });
+      const status = normLower(st.status);
+
+      if (status === 'completed') {
+        if (!st.savedToDisk || !st.filePath) {
+          throw new Error('Neodragon 영상 파일 저장 결과를 확인하지 못했습니다.');
+        }
+        const mimeType = st.mimeType || 'video/mp4';
+        const videoUrl = Capacitor.convertFileSrc(st.filePath);
+        const fileName = st.filePath.split(/[/\\]/).pop() || `neodragon-${Date.now()}.mp4`;
+        const elapsedMs = Date.now() - startedAt;
+        const finalWidth = st.width && st.width > 0 ? st.width : 512;
+        const finalHeight = st.height && st.height > 0 ? st.height : 320;
+        const finalFps = st.fps && st.fps > 0 ? st.fps : safeFps;
+        const finalFrames = st.frameCount && st.frameCount > 0 ? st.frameCount : 9;
+        const finalDuration =
+          typeof st.durationSec === 'number' && st.durationSec > 0
+            ? st.durationSec
+            : Number((finalFrames / finalFps).toFixed(2));
+
+        let galleryItemId: string | undefined;
+        try {
+          galleryItemId = `rona-vid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          await saveGalleryImageToIdb(
+            {
+              id: galleryItemId,
+              dataUrl: videoUrl,
+              nativePath: st.filePath,
+              thumbnailDataUrl: st.thumbnailDataUrl || undefined,
+              fileSize: st.fileSize,
+              mimeType,
+              fileName,
+              mediaType: 'video',
+              prompt: req.prompt.trim(),
+              negativePrompt: req.negativePrompt || '',
+              width: finalWidth,
+              height: finalHeight,
+              steps: 3,
+              cfgScale: 0,
+              sampler: 'pyramid_flow',
+              seed: safeSeed,
+              model: bundle.displayName,
+              backend: 'sd',
+              source: 'webui',
+              createdAt: new Date().toISOString(),
+            },
+            { force: true }
+          );
+          window.dispatchEvent(new CustomEvent('kora:gallery-updated', { detail: { addedCount: 1 } }));
+        } catch {
+          galleryItemId = undefined;
+        }
+
+        emit('영상 생성 완료', 100, { step: st.totalSteps || 8, totalSteps: st.totalSteps || 8, stage: 'done' });
+        return {
+          ok: true,
+          ready: true,
+          status: 'done',
+          mode: 'local',
+          message: `Neodragon 로컬 영상 생성이 완료되었습니다 (${finalWidth}×${finalHeight}, ${finalFrames}프레임 · ${(elapsedMs / 1000).toFixed(1)}초).`,
+          videoUrl,
+          mimeType,
+          width: finalWidth,
+          height: finalHeight,
+          fps: finalFps,
+          frameCount: finalFrames,
+          durationSec: finalDuration,
+          nativePath: st.filePath,
+          fileName,
+          galleryItemId,
+          seed: safeSeed,
+          model: bundle.displayName,
+          elapsedMs,
+        };
+      }
+
+      if (status === 'cancelled') {
+        return {
+          ok: false,
+          ready: true,
+          status: 'cancelled',
+          mode: 'local',
+          message: '영상 생성을 중단했습니다.',
+        };
+      }
+
+      if (status === 'failed') {
+        throw new Error(st.error || 'Neodragon 로컬 영상 생성에 실패했습니다.');
+      }
+
+      emit(st.phase || 'Neodragon 영상 생성 중…', typeof st.percent === 'number' ? st.percent : 25, {
+        step: st.step,
+        totalSteps: st.totalSteps,
+        stage: st.stage || 'generating',
+      });
+
+      await sleep(750);
+    }
+  } catch (err) {
+    const isAbort =
+      ac.signal.aborted || (err instanceof DOMException && err.name === 'AbortError');
+    if (isAbort) {
+      return {
+        ok: false,
+        ready: true,
+        status: 'cancelled',
+        mode: 'local',
+        message: '영상 생성을 중단했습니다.',
+      };
+    }
+    return {
+      ok: false,
+      ready: true,
+      status: 'error',
+      mode: 'local',
+      message: err instanceof Error ? err.message : 'Neodragon 영상 생성 중 오류가 발생했습니다.',
+      elapsedMs: Date.now() - startedAt,
+    };
+  } finally {
+    req.signal?.removeEventListener('abort', onExternalAbort);
+    if (activeLocalVideoAbort === ac) activeLocalVideoAbort = null;
+    activeNeodragonJobId = null;
+    if (keepAliveSet) {
+      void KoraOnDevice.setKeepAliveWorkloadState?.({ imageActive: false }).catch(() => undefined);
+    }
+  }
+}
+
 export async function generateLocalAndroidVideo(
   settings: EngineSettings,
   req: RonaVideoGenerateRequest,
@@ -393,13 +764,27 @@ export async function generateLocalAndroidVideo(
   const vaultRes = await KoraOnDevice.listSdVaultFiles().catch(() => ({ files: [] as SdVaultFileEntry[] }));
   const bundle = resolveLocalVideoModelBundle(settings, vaultRes.files || [], req.modelPreset);
   if (bundle.modelKey === 'neodragon') {
-    return {
-      ok: false,
-      ready: false,
-      status: 'preparing',
-      mode: 'local',
-      message: 'Neodragon은 모바일 NPU용 가중치와 어댑터를 준비 중이어서 아직 생성을 시작할 수 없습니다.',
-    };
+    if (!bundle.ready || !bundle.neodragonPaths) {
+      return {
+        ok: false,
+        ready: false,
+        status: 'model_missing',
+        mode: 'local',
+        message: `Neodragon 필수 LiteRT(.tflite) 파일이 부족합니다. 누락: ${bundle.missingComponents.slice(0, 6).join(', ')}${bundle.missingComponents.length > 6 ? ` 외 ${bundle.missingComponents.length - 6}개` : ''}`,
+      };
+    }
+    const isI2v = req.inputMode === 'i2v' && Boolean(stripDataUrlPrefix(req.initImageDataUrl));
+    if (!isI2v && !bundle.t2vReady) {
+      const missSsd = bundle.missingSsd1bComponents || [];
+      return {
+        ok: false,
+        ready: false,
+        status: 'model_missing',
+        mode: 'local',
+        message: `텍스트→영상(T2V) 첫 프레임용 SSD1B 파일이 부족합니다(${missSsd.join(', ')}). 모델허브에서 첫 프레임 세트를 추가 받거나 이미지→영상(I2V) 모드로 바로 생성할 수 있습니다.`,
+      };
+    }
+    return runLocalNeodragonVideoJob(bundle, req, emit, startedAt);
   }
   if (!bundle.ready || !bundle.diffusionModelPath) {
     return {

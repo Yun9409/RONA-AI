@@ -1561,7 +1561,7 @@ export function createRonaHostBridge(
           const localDetectedModels = detectInstalledVideoModelKeys(localCandidates);
 
           const localBundles = isAndroid
-            ? (['wan22_5b', 'wan22_14b', 'minimax_h3'] as const).map((k) =>
+            ? (['neodragon', 'wan22_5b', 'wan22_14b', 'minimax_h3'] as const).map((k) =>
                 resolveLocalVideoModelBundle(s, vaultFiles, k)
               )
             : [];
@@ -1578,6 +1578,12 @@ export function createRonaHostBridge(
               ready: b.ready,
               missingComponents: b.missingComponents,
             }));
+          const effectiveLocalDetectedModels = Array.from(
+            new Set([
+              ...localDetectedModels.filter((k) => k !== 'neodragon'),
+              ...localBundles.filter((b) => b.ready).map((b) => b.modelKey),
+            ])
+          );
 
           const hasServer = hasPcServerConfigured(s);
           const serverSnap = hasServer ? await getPcServerStatusSnapshot(s).catch(() => null) : null;
@@ -1639,7 +1645,7 @@ export function createRonaHostBridge(
               ready: localReady,
               status: localStatus,
               message: localMessage,
-              detectedModels: localDetectedModels,
+              detectedModels: effectiveLocalDetectedModels,
               ...(partialLocalBundle ? { missingComponents: partialLocalBundle.missingComponents } : {}),
               ...(localAvailableModels.length > 0 ? { availableModels: localAvailableModels } : {}),
             },

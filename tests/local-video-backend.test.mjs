@@ -45,10 +45,51 @@ describe('폰 로컬 영상 엔진(localVideoBackend) 모델 번들 해석 및 �
 
     const neo = resolveLocalVideoModelBundle(baseSettings, vault, 'neodragon');
     assert.equal(neo.ready, false);
+    assert.equal(neo.i2vReady, false);
+    assert.equal(neo.t2vReady, false);
+    assert.ok(neo.missingComponents.includes('dit_stage0_10x16_int4.tflite'));
+    assert.ok(neo.missingComponents.includes('causal_video_vae_decoder.tflite'));
 
     const mm = resolveLocalVideoModelBundle(baseSettings, vault, 'minimax_h3');
     assert.equal(mm.ready, false);
     assert.ok(mm.missingComponents.some((m) => /MiniMax-H3/.test(m)));
+  });
+
+  it('Neodragon LiteRT(.tflite) 12개 필수 세트(I2V)와 SSD1B 4개(T2V) 구성을 정확히 판별한다', () => {
+    const coreVault = [
+      { path: '/vault/checkpoints/dit_stage0_10x16_int4.tflite', name: 'dit_stage0_10x16_int4.tflite', sizeBytes: 855_641_104, category: 'checkpoints' },
+      { path: '/vault/checkpoints/dit_stage1_20x32_int4.tflite', name: 'dit_stage1_20x32_int4.tflite', sizeBytes: 856_659_680, category: 'checkpoints' },
+      { path: '/vault/checkpoints/dit_stage2_40x64_int4.tflite', name: 'dit_stage2_40x64_int4.tflite', sizeBytes: 861_885_920, category: 'checkpoints' },
+      { path: '/vault/encoders/dt5_text_encoder.tflite', name: 'dt5_text_encoder.tflite', sizeBytes: 518_898_176, category: 'encoders' },
+      { path: '/vault/encoders/context_adapter_dynamic_int8.tflite', name: 'context_adapter_dynamic_int8.tflite', sizeBytes: 130_314_976, category: 'encoders' },
+      { path: '/vault/encoders/clip_l_text_encoder.tflite', name: 'clip_l_text_encoder.tflite', sizeBytes: 494_994_068, category: 'encoders' },
+      { path: '/vault/encoders/clip_g_text_encoder_int8.tflite', name: 'clip_g_text_encoder_int8.tflite', sizeBytes: 702_166_032, category: 'encoders' },
+      { path: '/vault/vae/causal_video_vae_encoder_320x512_conv2d.tflite', name: 'causal_video_vae_encoder_320x512_conv2d.tflite', sizeBytes: 149_878_588, category: 'vae' },
+      { path: '/vault/vae/causal_video_vae_decoder.tflite', name: 'causal_video_vae_decoder.tflite', sizeBytes: 39_720_268, category: 'vae' },
+      { path: '/vault/encoders/clip_vocab.json', name: 'clip_vocab.json', sizeBytes: 1_059_962, category: 'encoders' },
+      { path: '/vault/encoders/clip_merges.txt', name: 'clip_merges.txt', sizeBytes: 524_619, category: 'encoders' },
+      { path: '/vault/encoders/t5_spiece.model', name: 't5_spiece.model', sizeBytes: 791_656, category: 'encoders' },
+    ];
+    const i2vOnly = resolveLocalVideoModelBundle(baseSettings, coreVault, 'neodragon');
+    assert.equal(i2vOnly.ready, true);
+    assert.equal(i2vOnly.i2vReady, true);
+    assert.equal(i2vOnly.t2vReady, false);
+    assert.deepEqual(i2vOnly.missingComponents, []);
+    assert.equal(i2vOnly.missingSsd1bComponents?.length, 4);
+
+    const fullVault = [
+      ...coreVault,
+      { path: '/vault/encoders/ssd_1b_clip_l.tflite', name: 'ssd_1b_clip_l.tflite', sizeBytes: 464_132_792, category: 'encoders' },
+      { path: '/vault/encoders/ssd_1b_clip_g.tflite', name: 'ssd_1b_clip_g.tflite', sizeBytes: 2_779_194_992, category: 'encoders' },
+      { path: '/vault/checkpoints/ssd_1b_unet_640x1024.tflite', name: 'ssd_1b_unet_640x1024.tflite', sizeBytes: 5_314_769_280, category: 'checkpoints' },
+      { path: '/vault/vae/ssd_1b_vae_decoder_640x1024.tflite', name: 'ssd_1b_vae_decoder_640x1024.tflite', sizeBytes: 198_303_220, category: 'vae' },
+    ];
+    const full = resolveLocalVideoModelBundle(baseSettings, fullVault, 'neodragon');
+    assert.equal(full.ready, true);
+    assert.equal(full.i2vReady, true);
+    assert.equal(full.t2vReady, true);
+    assert.deepEqual(full.missingSsd1bComponents, []);
+    assert.equal(full.neodragonPaths?.ditStage2, '/vault/checkpoints/dit_stage2_40x64_int4.tflite');
   });
 
   it('모바일 안전 파라미터가 16px 해상도 정렬, 4k+1 프레임 정렬, 12GB 이하 RAM 상한을 적용한다', () => {

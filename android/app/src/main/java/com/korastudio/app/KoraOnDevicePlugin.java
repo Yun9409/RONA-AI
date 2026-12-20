@@ -3115,7 +3115,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 File[] roots = new File[] { sdVaultRoot, legacySdVaultRoot };
                 Set<String> seenPaths = new HashSet<>();
                 JSArray arr = new JSArray();
-                String[] cats = new String[] { "checkpoints", "loras", "vae", "encoders" };
+                String[] cats = new String[] { "checkpoints", "loras", "vae", "encoders", "neodragon" };
                 for (File root : roots) {
                     if (root == null || !root.isDirectory()) continue;
                     for (String cat : cats) {
@@ -3123,6 +3123,7 @@ public class KoraOnDevicePlugin extends Plugin {
                         if (!sub.isDirectory()) continue;
                         File[] files = sub.listFiles();
                         if (files == null) continue;
+                        final String exposedCat = "neodragon".equals(cat) ? "checkpoints" : cat;
                         for (File f : files) {
                             if (!f.isFile()) continue;
                             String name = f.getName();
@@ -3134,7 +3135,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             obj.put("path", f.getAbsolutePath());
                             obj.put("name", name);
                             obj.put("sizeBytes", f.length());
-                            obj.put("category", cat);
+                            obj.put("category", exposedCat);
                             arr.put(obj);
                         }
                     }
@@ -17376,6 +17377,210 @@ public class KoraOnDevicePlugin extends Plugin {
             ret.put("deletedCount", deleted);
             call.resolve(ret);
         });
+    }
+
+    private static final ExecutorService NEODRAGON_VIDEO_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "kora-neodragon-video");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private static final class NeodragonJobState {
+        final String jobId;
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        volatile String status = "running";
+        volatile String stage = "loading";
+        volatile String phase = "Neodragon 엔진 준비 중…";
+        volatile int percent = 2;
+        volatile int step = 0;
+        volatile int totalSteps = 8;
+        volatile String backend = "litert_cpu";
+        volatile String filePath = "";
+        volatile String mimeType = "video/mp4";
+        volatile long fileSize = 0L;
+        volatile int width = NeodragonVideoEngine.VIDEO_WIDTH;
+        volatile int height = NeodragonVideoEngine.VIDEO_HEIGHT;
+        volatile int fps = 8;
+        volatile int frameCount = NeodragonVideoEngine.VIDEO_FRAMES;
+        volatile double durationSec = 0.0;
+        volatile String thumbnailDataUrl = "";
+        volatile String error = "";
+
+        NeodragonJobState(String jobId) {
+            this.jobId = jobId;
+        }
+    }
+
+    private volatile NeodragonJobState activeNeodragonJob = null;
+
+    @PluginMethod
+    public void startNeodragonVideoJob(PluginCall call) {
+        final NeodragonJobState prev = activeNeodragonJob;
+        if (prev != null && "running".equals(prev.status)) {
+            call.reject("이미 Neodragon 영상 생성 작업이 진행 중입니다.");
+            return;
+        }
+
+        final String prompt = safeTrimStr(call.getString("prompt", ""));
+        final String inputMode = safeTrimStr(call.getString("inputMode", "t2v"));
+        final String initImageBase64 = safeTrimStr(call.getString("initImageBase64", ""));
+        final int fps = safeInt(call, "fps", 8);
+        final long seed = call.getInt("seed", -1) != null ? call.getInt("seed", -1).longValue() : -1L;
+        final String preferredBackend = safeTrimStr(call.getString("preferredBackend", "auto"));
+
+        final JSObject pathsObj = call.getObject("paths", new JSObject());
+        final NeodragonVideoEngine.ModelPaths modelPaths = new NeodragonVideoEngine.ModelPaths(
+            safeTrimStr(pathsObj.getString("dt5Encoder", "")),
+            safeTrimStr(pathsObj.getString("contextAdapter", "")),
+            safeTrimStr(pathsObj.getString("clipLEncoder", "")),
+            safeTrimStr(pathsObj.getString("clipGEncoder", "")),
+            safeTrimStr(pathsObj.getString("ditStage0", "")),
+            safeTrimStr(pathsObj.getString("ditStage1", "")),
+            safeTrimStr(pathsObj.getString("ditStage2", "")),
+            safeTrimStr(pathsObj.getString("vaeEncoder", "")),
+            safeTrimStr(pathsObj.getString("vaeDecoder", "")),
+            safeTrimStr(pathsObj.getString("clipVocab", "")),
+            safeTrimStr(pathsObj.getString("clipMerges", "")),
+            safeTrimStr(pathsObj.getString("t5SpieceModel", "")),
+            safeTrimStr(pathsObj.getString("ssd1bClipL", "")),
+            safeTrimStr(pathsObj.getString("ssd1bClipG", "")),
+            safeTrimStr(pathsObj.getString("ssd1bUnet", "")),
+            safeTrimStr(pathsObj.getString("ssd1bVaeDecoder", "")),
+            safeTrimStr(pathsObj.getString("qairtContextDir", ""))
+        );
+
+        final Context rawCtx = getContext();
+        if (rawCtx == null) {
+            call.reject("Android 컨텍스트를 사용할 수 없습니다.");
+            return;
+        }
+        final Context appCtx = rawCtx.getApplicationContext() != null ? rawCtx.getApplicationContext() : rawCtx;
+        final String jobId = "neodragon-" + System.currentTimeMillis() + "-" + (int) (Math.random() * 10000);
+        final NeodragonJobState state = new NeodragonJobState(jobId);
+        activeNeodragonJob = state;
+
+        NEODRAGON_VIDEO_EXECUTOR.execute(() -> {
+            try {
+                state.stage = "loading";
+                state.phase = "다른 로컬 엔진 메모리 정리 중…";
+                state.percent = 3;
+                ensureAllLocalEnginesUnloadedInternal("neodragon_video", appCtx);
+
+                File outDir = new File(appCtx.getFilesDir(), "rona_generated_videos");
+                if (!outDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    outDir.mkdirs();
+                }
+                ensureNoMediaFile(outDir, false);
+                File outFile = new File(outDir, "neodragon_" + System.currentTimeMillis() + ".mp4");
+
+                NeodragonVideoEngine.Request req = new NeodragonVideoEngine.Request(
+                    prompt,
+                    inputMode,
+                    initImageBase64,
+                    fps,
+                    seed,
+                    preferredBackend,
+                    modelPaths,
+                    outFile
+                );
+                NeodragonVideoEngine.Result result = NeodragonVideoEngine.generate(
+                    appCtx,
+                    req,
+                    state.cancelled,
+                    (stage, phase, percent, step, totalSteps) -> {
+                        state.stage = stage;
+                        state.phase = phase;
+                        state.percent = percent;
+                        state.step = step;
+                        state.totalSteps = totalSteps;
+                    }
+                );
+                state.backend = result.backendId;
+                state.filePath = result.videoFile.getAbsolutePath();
+                state.mimeType = result.mimeType;
+                state.fileSize = result.videoFile.length();
+                state.width = result.videoInfo.width > 0 ? result.videoInfo.width : NeodragonVideoEngine.VIDEO_WIDTH;
+                state.height = result.videoInfo.height > 0 ? result.videoInfo.height : NeodragonVideoEngine.VIDEO_HEIGHT;
+                state.fps = result.videoInfo.fps;
+                state.frameCount = result.videoInfo.frameCount;
+                state.durationSec = result.videoInfo.durationSec;
+                state.thumbnailDataUrl = result.videoInfo.thumbnailDataUrl;
+                state.percent = 100;
+                state.stage = "done";
+                state.phase = "Neodragon 영상 생성 완료";
+                state.status = "completed";
+            } catch (NeodragonVideoEngine.CancelledException ce) {
+                state.status = "cancelled";
+                state.stage = "cancelled";
+                state.phase = ce.getMessage();
+            } catch (Throwable t) {
+                if (state.cancelled.get()) {
+                    state.status = "cancelled";
+                    state.stage = "cancelled";
+                    state.phase = "Neodragon 영상 생성을 중단했습니다.";
+                } else {
+                    state.status = "failed";
+                    state.stage = "error";
+                    state.error = t.getMessage() != null && !t.getMessage().trim().isEmpty()
+                        ? t.getMessage().trim()
+                        : ("Neodragon 영상 생성 실패: " + t.getClass().getSimpleName());
+                    state.phase = state.error;
+                }
+            }
+        });
+
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("jobId", jobId);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getNeodragonVideoJobStatus(PluginCall call) {
+        final String requestedId = safeTrimStr(call.getString("jobId", ""));
+        final NeodragonJobState st = activeNeodragonJob;
+        JSObject ret = new JSObject();
+        if (st == null || (!requestedId.isEmpty() && !requestedId.equals(st.jobId))) {
+            ret.put("status", "failed");
+            ret.put("error", "진행 중인 Neodragon 작업을 찾을 수 없습니다.");
+            call.resolve(ret);
+            return;
+        }
+        ret.put("jobId", st.jobId);
+        ret.put("status", st.status);
+        ret.put("stage", st.stage);
+        ret.put("phase", st.phase);
+        ret.put("percent", st.percent);
+        ret.put("step", st.step);
+        ret.put("totalSteps", st.totalSteps);
+        ret.put("backend", st.backend);
+        if ("completed".equals(st.status)) {
+            ret.put("savedToDisk", !st.filePath.isEmpty());
+            ret.put("filePath", st.filePath);
+            ret.put("mimeType", st.mimeType);
+            ret.put("fileSize", st.fileSize);
+            ret.put("width", st.width);
+            ret.put("height", st.height);
+            ret.put("fps", st.fps);
+            ret.put("frameCount", st.frameCount);
+            ret.put("durationSec", st.durationSec);
+            ret.put("thumbnailDataUrl", st.thumbnailDataUrl);
+        } else if ("failed".equals(st.status)) {
+            ret.put("error", st.error);
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void cancelNeodragonVideoJob(PluginCall call) {
+        final NeodragonJobState st = activeNeodragonJob;
+        if (st != null) {
+            st.cancelled.set(true);
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
     }
 
     @Override

@@ -15,6 +15,36 @@ export type VideoTaskBadge = 'T2V' | 'I2V' | 'V2V';
  */
 export const RECOMMENDED_VIDEO_MODELS: ReadonlyArray<RonaVideoRecommendedModel> = [
   {
+    id: 'neodragon-litert-tflite',
+    repoId: 'litert-community/Neo_Dragon',
+    modelKey: 'neodragon',
+    title: 'Neodragon (LiteRT 모바일)',
+    searchQuery: 'litert-community/Neo_Dragon',
+    taskBadge: 'T2V+I2V',
+    pipelineTags: ['text-to-video', 'image-to-video'],
+    envBadge: '폰 로컬 즉시 실행',
+    envTier: 'mobile_local',
+    isGguf: false,
+    approxSizeLabel: '약 4.3GB(I2V) · T2V +8.5GB · .tflite',
+    summary: '안드로이드 폰 로컬에서 320×512 영상을 바로 생성할 수 있는 공개 LiteRT(.tflite) 변환 세트입니다.',
+    specCaution: 'LiteRT CPU 안전 실행으로 동작하며, 이미지→영상(I2V)은 12개 필수 파일(약 4.3GB), 텍스트→영상(T2V)은 SSD1B 4개 파일이 추가로 필요합니다.',
+  },
+  {
+    id: 'neodragon-official-bf16',
+    repoId: 'Qualcomm-AI-Research/Neodragon',
+    modelKey: 'neodragon',
+    title: 'Neodragon 공식 원본',
+    searchQuery: 'Qualcomm-AI-Research/Neodragon',
+    taskBadge: 'T2V+I2V',
+    pipelineTags: ['text-to-video', 'image-to-video'],
+    envBadge: '공식 원본 · BF16',
+    envTier: 'pc_high_spec',
+    isGguf: false,
+    approxSizeLabel: '4.95B · BF16 원본 가중치',
+    summary: 'Qualcomm AI Research가 공개한 Neodragon 공식 원본 모델(BF16)로, PC 추론이나 NPU/LiteRT 변환 기준입니다.',
+    specCaution: '모바일 폰에서 바로 실행하려면 위의 litert-community/Neo_Dragon (.tflite) 세트를 내려받아 주세요.',
+  },
+  {
     id: 'wan22-ti2v-5b-gguf',
     repoId: 'QuantStack/Wan2.2-TI2V-5B-GGUF',
     modelKey: 'wan22_5b',
@@ -78,7 +108,7 @@ export const RECOMMENDED_VIDEO_MODELS: ReadonlyArray<RonaVideoRecommendedModel> 
 
 const VIDEO_PIPELINE_SET = new Set<string>(VIDEO_PIPELINE_TAGS);
 const VIDEO_REPO_REGEX =
-  /(wan[-_. ]?2(\.2|\.1)?|minimax[-_. ]?h3|neodragon|ltx[-_. ]?video|hunyuan[-_. ]?video|cogvideo|mochi[-_. ]?1|skyreels|framepack|allegro|ti2v|i2v|t2v|v2v|text[-_ ]?to[-_ ]?video|image[-_ ]?to[-_ ]?video|video[-_ ]?to[-_ ]?video)/i;
+  /(wan[-_. ]?2(\.2|\.1)?|minimax[-_. ]?h3|neo[-_. ]?dragon|ltx[-_. ]?video|hunyuan[-_. ]?video|cogvideo|mochi[-_. ]?1|skyreels|framepack|allegro|ti2v|i2v|t2v|v2v|text[-_ ]?to[-_ ]?video|image[-_ ]?to[-_ ]?video|video[-_ ]?to[-_ ]?video)/i;
 
 export function isVideoModelRepo(repo: {
   repoId: string;
@@ -115,7 +145,7 @@ export function inferVideoTaskBadges(repo: {
     if (/(^|[^a-z0-9])v2v([^a-z0-9]|$)/i.test(text)) badges.add('V2V');
   }
 
-  if (badges.size === 0 && /minimax[-_. ]?h3/i.test(text)) {
+  if (badges.size === 0 && (/minimax[-_. ]?h3/i.test(text) || /neo[-_. ]?dragon/i.test(text))) {
     badges.add('T2V');
     badges.add('I2V');
   }
@@ -139,7 +169,11 @@ export function detectInstalledVideoModelKeys(candidates: string[]): string[] {
   for (const raw of candidates) {
     const text = (raw || '').toLowerCase();
     if (!text) continue;
-    if (/neodragon/i.test(text)) {
+    if (
+      /neo[-_. ]?dragon/i.test(text) ||
+      /dit_stage[0-2]_(10x16|20x32|40x64)_int4\.tflite/i.test(text) ||
+      /causal_video_vae_decoder\.tflite/i.test(text)
+    ) {
       found.add('neodragon');
     }
     if (/minimax[-_. ]?h3/i.test(text)) {

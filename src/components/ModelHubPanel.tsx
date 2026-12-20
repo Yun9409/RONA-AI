@@ -29,6 +29,7 @@ import {
   CIVITAI_MODEL_TYPE_OPTIONS,
   CIVITAI_PERIOD_OPTIONS,
   CIVITAI_SORT_OPTIONS,
+  classifyNeodragonFile,
   CURATED_ONDEVICE_PACKAGES,
   fetchCivitaiModelPageDetail,
   fetchCivitaiModelVersionDetail,
@@ -39,6 +40,7 @@ import {
   hasGgufHint,
   inferVideoTaskBadges,
   isGatedAccessErrorMessage,
+  isNeodragonLiteRtRepo,
   loadMergedCivitaiBaseModels,
   RECOMMENDED_VIDEO_MODELS,
   sanitizeModelHubHtml,
@@ -1339,8 +1341,8 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 }}
                 placeholder={
                   hfFilter === 'video'
-                    ? '영상 모델 검색 (예: Wan2.2-TI2V-5B-GGUF, MiniMax-H3, ltx-video)...'
-                    : 'HuggingFace 모델 검색 (예: qwen3, gemma, flux, wan2.2, minimax-h3)...'
+                    ? '영상 모델 검색 (예: Neo_Dragon, Wan2.2-TI2V-5B-GGUF, MiniMax-H3)...'
+                    : 'HuggingFace 모델 검색 (예: qwen3, gemma, flux, Neo_Dragon, wan2.2)...'
                 }
                 aria-label="HuggingFace 모델 검색"
                 className="kora-input flex-1 min-w-[180px] h-10 px-3 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none"
@@ -1802,7 +1804,91 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           선택한 포맷 필터에 해당하는 모델 파일이 없습니다. [전체] 필터로 전환해 확인해 보세요.
                         </p>
                       ) : (
-                        files.map((f) => {
+                        <>
+                          {isNeodragonLiteRtRepo(repo.repoId) && (() => {
+                            const coreFiles = files.filter((f) => classifyNeodragonFile(f.path)?.isCoreVideo);
+                            const ssdFiles = files.filter((f) => classifyNeodragonFile(f.path)?.isSsd1bFirstFrame);
+                            if (coreFiles.length === 0) return null;
+                            const missingCore = coreFiles.filter((f) => {
+                              const base = f.path.split('/').pop() || f.path;
+                              return !isFileInstalled(base, f.targetVault, f.targetRole);
+                            });
+                            const missingSsd = ssdFiles.filter((f) => {
+                              const base = f.path.split('/').pop() || f.path;
+                              return !isFileInstalled(base, f.targetVault, f.targetRole);
+                            });
+                            const enqueueBatch = async (targetFiles: HuggingFaceRepoFile[], label: string) => {
+                              for (const f of targetFiles) {
+                                const baseName = f.path.split('/').pop() || f.path;
+                                const sizeMB = Math.max(1, Math.round(f.size / (1024 * 1024)));
+                                const sizeLabel = formatHubBytesLabel(f.size);
+                                const cat: HubDownloadItem['category'] =
+                                  f.targetRole === 'sd_vae'
+                                    ? 'vae'
+                                    : f.targetRole === 'sd_encoder'
+                                      ? 'encoder'
+                                      : 'image';
+                                await enqueueOrStartHubDownload({
+                                  id: `hf-${repo.repoId}-${f.path}`,
+                                  name: `${repo.repoId.split('/').pop() || baseName} · ${stripModelFileExtension(baseName)}`,
+                                  subtitle: repo.repoId,
+                                  source: 'huggingface',
+                                  category: cat,
+                                  subdir: f.sdCategory || 'checkpoints',
+                                  fileName: baseName,
+                                  downloadUrl: f.downloadUrl,
+                                  sizeLabel,
+                                  sizeMB,
+                                  baseArch: 'SDXL',
+                                  autoSlot: 'llm',
+                                  repoId: repo.repoId,
+                                  targetRole: f.targetRole,
+                                  targetVault: 'sd_vault',
+                                  sdCategory: f.sdCategory,
+                                  sourceUrl: `https://huggingface.co/${repo.repoId}`,
+                                });
+                              }
+                              setLocalNotice(`${label} ${targetFiles.length}개 파일을 다운로드 대기열에 추가했습니다.`);
+                            };
+                            return (
+                              <div className="rounded-xl border border-[#3B9EFF]/30 bg-[#3B9EFF]/8 p-2.5 space-y-2 min-w-0">
+                                <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 break-words">
+                                  Neodragon LiteRT 일괄 설치 (자동 보관함 배치)
+                                </p>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 min-w-0">
+                                  <button
+                                    type="button"
+                                    disabled={missingCore.length === 0}
+                                    onClick={() => void enqueueBatch(missingCore, 'Neodragon 필수 세트')}
+                                    className="kora-btn-primary h-9 px-3 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 disabled:opacity-60"
+                                  >
+                                    <Download className="w-3.5 h-3.5 shrink-0" />
+                                    <span className="truncate">
+                                      {missingCore.length === 0
+                                        ? `필수 세트 보유 중 (${coreFiles.length}개)`
+                                        : `필수 세트 일괄 받기 (${missingCore.length}개 · I2V)`}
+                                    </span>
+                                  </button>
+                                  {ssdFiles.length > 0 && (
+                                    <button
+                                      type="button"
+                                      disabled={missingSsd.length === 0}
+                                      onClick={() => void enqueueBatch(missingSsd, 'T2V 첫 프레임 세트')}
+                                      className="kora-btn-glass h-9 px-3 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 min-w-0 disabled:opacity-60"
+                                    >
+                                      <Download className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                                      <span className="truncate">
+                                        {missingSsd.length === 0
+                                          ? `T2V 첫 프레임 보유 중 (${ssdFiles.length}개)`
+                                          : `T2V 첫 프레임 일괄 받기 (${missingSsd.length}개)`}
+                                      </span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })()}
+                          {files.map((f) => {
                           const baseName = f.path.split('/').pop() || f.path;
                           const sizeMB = Math.max(1, Math.round(f.size / (1024 * 1024)));
                           const sizeLabel = formatHubBytesLabel(f.size);
@@ -1960,7 +2046,8 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                               </div>
                             </div>
                           );
-                        })
+                        })}
+                        </>
                       )}
                     </div>
                   )}

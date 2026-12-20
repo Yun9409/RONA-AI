@@ -1,0 +1,1517 @@
+package com.korastudio.app;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.util.Base64;
+import com.google.ai.edge.litert.Accelerator;
+import com.google.ai.edge.litert.CompiledModel;
+import com.google.ai.edge.litert.Environment;
+import com.google.ai.edge.litert.TensorBuffer;
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Random;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.json.JSONObject;
+
+/**
+ * On-device Neodragon 320x512 video generation engine.
+ *
+ * Architecture:
+ * - Backend adapter interface ({@link NeodragonBackend}) cleanly separates runtime execution
+ *   so LiteRT CPU (.tflite) runs immediately while QAIRT/Hexagon NPU (HTP v81 / SM8850)
+ *   compiled context binaries can plug into the same contract.
+ * - LiteRT GPU delegate is intentionally never used because Neodragon uses 5D (B,C,T,H,W)
+ *   latents that fail rank-4 GPU delegate constraints.
+ * - Each .tflite graph is loaded, executed, and immediately closed sequentially to stay
+ *   within mobile RAM limits.
+ */
+final class NeodragonVideoEngine {
+
+    static final int VIDEO_HEIGHT = 320;
+    static final int VIDEO_WIDTH = 512;
+    static final int LATENT_C = 16;
+    static final int LATENT_H = VIDEO_HEIGHT / 8; // 40
+    static final int LATENT_W = VIDEO_WIDTH / 8;  // 64
+    static final int VIDEO_FRAMES = 9;            // 2 latent units -> 9 decoded frames
+
+    private static final float VAE_SCALE_FACTOR = 0.5430f;
+    private static final float VAE_SHIFT_FACTOR = 0.1490f;
+    private static final float VAE_VIDEO_SCALE_FACTOR = 0.3031f;
+    private static final float VAE_VIDEO_SHIFT_FACTOR = -0.2343f;
+    private static final float SSD1B_VAE_SCALE_FACTOR = 0.13025f;
+    private static final double PYRAMID_GAMMA = 1.0 / 3.0;
+    private static final int PYRAMID_STAGES = 3;
+    private static final int NUM_TRAIN_TIMESTEPS = 1000;
+    private static final int[] SSD1B_TIMESTEPS = new int[] { 999, 749, 499, 249 };
+    private static final String DEFAULT_PROMPT_MODIFIER =
+        ", cinematic, realistic textures, high detail, natural colours";
+
+    interface ProgressListener {
+        void onProgress(String stage, String phase, int percent, int step, int totalSteps);
+    }
+
+    static final class Request {
+        final String prompt;
+        final String inputMode; // "t2v" or "i2v"
+        final String initImageBase64;
+        final int fps;
+        final long seed;
+        final String preferredBackend; // "auto", "litert_cpu", "qairt_htp"
+        final ModelPaths paths;
+        final File outputMp4;
+
+        Request(
+            String prompt,
+            String inputMode,
+            String initImageBase64,
+            int fps,
+            long seed,
+            String preferredBackend,
+            ModelPaths paths,
+            File outputMp4
+        ) {
+            this.prompt = prompt != null ? prompt.trim() : "";
+            this.inputMode = "i2v".equalsIgnoreCase(inputMode) ? "i2v" : "t2v";
+            this.initImageBase64 = initImageBase64 != null ? initImageBase64.trim() : "";
+            this.fps = Math.max(4, Math.min(24, fps > 0 ? fps : 8));
+            this.seed = seed >= 0 ? seed : System.nanoTime();
+            this.preferredBackend = preferredBackend != null ? preferredBackend.trim() : "auto";
+            this.paths = paths;
+            this.outputMp4 = outputMp4;
+        }
+    }
+
+    static final class ModelPaths {
+        final String dt5Encoder;
+        final String contextAdapter;
+        final String clipLEncoder;
+        final String clipGEncoder;
+        final String ditStage0;
+        final String ditStage1;
+        final String ditStage2;
+        final String vaeEncoder;
+        final String vaeDecoder;
+        final String clipVocab;
+        final String clipMerges;
+        final String t5SpieceModel;
+        // Optional first-frame T2V components (SSD1B)
+        final String ssd1bClipL;
+        final String ssd1bClipG;
+        final String ssd1bUnet;
+        final String ssd1bVaeDecoder;
+        // Optional QAIRT/Hexagon NPU context binary directory (HTP v81 / SM8850)
+        final String qairtContextDir;
+
+        ModelPaths(
+            String dt5Encoder,
+            String contextAdapter,
+            String clipLEncoder,
+            String clipGEncoder,
+            String ditStage0,
+            String ditStage1,
+            String ditStage2,
+            String vaeEncoder,
+            String vaeDecoder,
+            String clipVocab,
+            String clipMerges,
+            String t5SpieceModel,
+            String ssd1bClipL,
+            String ssd1bClipG,
+            String ssd1bUnet,
+            String ssd1bVaeDecoder,
+            String qairtContextDir
+        ) {
+            this.dt5Encoder = safePath(dt5Encoder);
+            this.contextAdapter = safePath(contextAdapter);
+            this.clipLEncoder = safePath(clipLEncoder);
+            this.clipGEncoder = safePath(clipGEncoder);
+            this.ditStage0 = safePath(ditStage0);
+            this.ditStage1 = safePath(ditStage1);
+            this.ditStage2 = safePath(ditStage2);
+            this.vaeEncoder = safePath(vaeEncoder);
+            this.vaeDecoder = safePath(vaeDecoder);
+            this.clipVocab = safePath(clipVocab);
+            this.clipMerges = safePath(clipMerges);
+            this.t5SpieceModel = safePath(t5SpieceModel);
+            this.ssd1bClipL = safePath(ssd1bClipL);
+            this.ssd1bClipG = safePath(ssd1bClipG);
+            this.ssd1bUnet = safePath(ssd1bUnet);
+            this.ssd1bVaeDecoder = safePath(ssd1bVaeDecoder);
+            this.qairtContextDir = safePath(qairtContextDir);
+        }
+
+        private static String safePath(String p) {
+            return p != null ? p.trim() : "";
+        }
+
+        boolean hasCoreLiteRtFiles() {
+            return fileExists(dt5Encoder)
+                && fileExists(contextAdapter)
+                && fileExists(clipLEncoder)
+                && fileExists(clipGEncoder)
+                && fileExists(ditStage0)
+                && fileExists(ditStage1)
+                && fileExists(ditStage2)
+                && fileExists(vaeEncoder)
+                && fileExists(vaeDecoder)
+                && fileExists(clipVocab)
+                && fileExists(clipMerges)
+                && fileExists(t5SpieceModel);
+        }
+
+        boolean hasSsd1bFiles() {
+            return fileExists(ssd1bClipL)
+                && fileExists(ssd1bClipG)
+                && fileExists(ssd1bUnet)
+                && fileExists(ssd1bVaeDecoder);
+        }
+
+        private static boolean fileExists(String path) {
+            if (path == null || path.isEmpty()) return false;
+            File f = new File(path);
+            return f.isFile() && f.length() > 0L;
+        }
+    }
+
+    static final class Result {
+        final File videoFile;
+        final String mimeType;
+        final String backendId;
+        final RonaVideoTranscoder.VideoInfo videoInfo;
+
+        Result(File videoFile, String mimeType, String backendId, RonaVideoTranscoder.VideoInfo videoInfo) {
+            this.videoFile = videoFile;
+            this.mimeType = mimeType;
+            this.backendId = backendId;
+            this.videoInfo = videoInfo;
+        }
+    }
+
+    static final class CancelledException extends IOException {
+        CancelledException() {
+            super("Neodragon 영상 생성을 중단했습니다.");
+        }
+    }
+
+    /**
+     * Pluggable runtime interface for Neodragon inference backends.
+     */
+    interface NeodragonBackend {
+        String id();
+        boolean isAvailable(Context ctx, ModelPaths paths);
+        List<Bitmap> generateFrames(
+            Context ctx,
+            Request req,
+            AtomicBoolean cancelled,
+            ProgressListener listener
+        ) throws IOException;
+    }
+
+    /**
+     * Future-ready QAIRT / Hexagon NPU (HTP v81 / SM8850) context binary backend adapter.
+     * Activates only when compiled HTP context binaries and native QNN HTP runtime are present.
+     */
+    static final class QairtHtpBackend implements NeodragonBackend {
+        @Override
+        public String id() {
+            return "qairt_htp_v81";
+        }
+
+        @Override
+        public boolean isAvailable(Context ctx, ModelPaths paths) {
+            if (paths == null || paths.qairtContextDir.isEmpty()) return false;
+            File dir = new File(paths.qairtContextDir);
+            File manifest = new File(dir, "qnn_neodragon_manifest.json");
+            return dir.isDirectory() && manifest.isFile() && manifest.length() > 0L;
+        }
+
+        @Override
+        public List<Bitmap> generateFrames(
+            Context ctx,
+            Request req,
+            AtomicBoolean cancelled,
+            ProgressListener listener
+        ) throws IOException {
+            throw new IOException(
+                "QAIRT Hexagon NPU(HTP v81) 컨텍스트 바이너리 런타임이 아직 기기에 구성되지 않았습니다. LiteRT CPU 경로를 사용해 주세요."
+            );
+        }
+    }
+
+    /**
+     * Production LiteRT 2.x CPU backend executing published litert-community/Neo_Dragon .tflite graphs.
+     * Strictly uses Accelerator.CPU (never GPU delegate) to avoid 5D tensor rank-4 crashes.
+     */
+    static final class LiteRtCpuBackend implements NeodragonBackend {
+        @Override
+        public String id() {
+            return "litert_cpu";
+        }
+
+        @Override
+        public boolean isAvailable(Context ctx, ModelPaths paths) {
+            return paths != null && paths.hasCoreLiteRtFiles();
+        }
+
+        @Override
+        public List<Bitmap> generateFrames(
+            Context ctx,
+            Request req,
+            AtomicBoolean cancelled,
+            ProgressListener listener
+        ) throws IOException {
+            ModelPaths p = req.paths;
+            if (!p.hasCoreLiteRtFiles()) {
+                throw new IOException("Neodragon LiteRT 필수 모델 파일이 부족합니다.");
+            }
+            boolean useInitImage = "i2v".equals(req.inputMode) && !req.initImageBase64.isEmpty();
+            if (!useInitImage && !p.hasSsd1bFiles()) {
+                throw new IOException(
+                    "텍스트→영상(T2V) 첫 프레임 생성용 SSD1B(.tflite) 4개 파일이 누락되었습니다. "
+                        + "모델허브에서 SSD1B 첫 프레임 세트를 추가 받거나 이미지→영상(I2V) 모드를 사용해 주세요."
+                );
+            }
+
+            checkCancelled(cancelled);
+            int totalSteps = useInitImage ? 8 : 12;
+            int step = 0;
+
+            emit(listener, "loading", "토크나이저 및 LiteRT CPU 런타임 초기화 중…", 4, step, totalSteps);
+            ClipBpeTokenizer clipTok = new ClipBpeTokenizer(new File(p.clipVocab), new File(p.clipMerges));
+            T5SentencePieceTokenizer t5Tok = new T5SentencePieceTokenizer(new File(p.t5SpieceModel));
+
+            String basePrompt = req.prompt.isEmpty() ? "cinematic motion scene" : req.prompt;
+            String fullPrompt = basePrompt + DEFAULT_PROMPT_MODIFIER;
+            Random rng = new Random(req.seed);
+
+            int cpuThreads = Math.max(2, Math.min(6, Runtime.getRuntime().availableProcessors()));
+            Environment env = null;
+            Bitmap firstFrameBmp = null;
+            try {
+                try {
+                    env = Environment.create(ctx);
+                } catch (Throwable t) {
+                    throw new IOException("LiteRT 런타임 환경 초기화 실패: " + t.getMessage(), t);
+                }
+
+                // Step 1: First frame (I2V user image or T2V SSD1B 4-step LCM)
+                if (useInitImage) {
+                    emit(listener, "conditioning", "참조 이미지 준비 중 (320×512)…", 10, ++step, totalSteps);
+                    firstFrameBmp = decodeBase64Bitmap(req.initImageBase64);
+                    if (firstFrameBmp == null) {
+                        throw new IOException("참조 이미지를 디코딩하지 못했습니다.");
+                    }
+                } else {
+                    firstFrameBmp = runSsd1bFirstFrame(
+                        env, cpuThreads, p, clipTok, fullPrompt, rng, cancelled, listener, step, totalSteps
+                    );
+                    step += 4;
+                }
+                checkCancelled(cancelled);
+
+                // Step 2: Causal Video VAE encode first frame [1,3,1,320,512] -> [1,16,1,40,64]
+                emit(listener, "conditioning", "첫 프레임 VAE 인코딩 중 (320×512)…", 22, ++step, totalSteps);
+                float[] firstFrameInput = bitmapToCthwNormalized(firstFrameBmp, VIDEO_WIDTH, VIDEO_HEIGHT);
+                if (!firstFrameBmp.isRecycled()) {
+                    firstFrameBmp.recycle();
+                }
+                firstFrameBmp = null;
+
+                float[] unit0Raw = runSingleFloatOutput(
+                    env,
+                    p.vaeEncoder,
+                    cpuThreads,
+                    Collections.singletonList(TensorInput.ofFloat(firstFrameInput))
+                );
+                int expectedUnitLen = LATENT_C * LATENT_H * LATENT_W;
+                if (unit0Raw.length < expectedUnitLen) {
+                    throw new IOException("VAE 인코더 출력 크기가 예상과 다릅니다: " + unit0Raw.length);
+                }
+                float[] unit0 = new float[expectedUnitLen];
+                for (int i = 0; i < expectedUnitLen; i++) {
+                    unit0[i] = (unit0Raw[i] - VAE_SHIFT_FACTOR) * VAE_SCALE_FACTOR;
+                }
+                checkCancelled(cancelled);
+
+                // Step 3: Text encoders (CLIP-L, CLIP-G, DT5, ContextAdapter) sequentially
+                emit(listener, "conditioning", "텍스트 인코딩 중 (CLIP-L/G · DT5)…", 32, ++step, totalSteps);
+                long[] clipLIds = clipTok.encodeLong(fullPrompt, ClipBpeTokenizer.PAD_ID_CLIP_L, 77);
+                long[] clipGIds = clipTok.encodeLong(fullPrompt, ClipBpeTokenizer.PAD_ID_CLIP_G, 77);
+
+                float[] pooledL = runSingleFloatOutput(
+                    env, p.clipLEncoder, cpuThreads, Collections.singletonList(TensorInput.ofLong(clipLIds))
+                );
+                checkCancelled(cancelled);
+
+                float[] pooledG = runSingleFloatOutput(
+                    env, p.clipGEncoder, cpuThreads, Collections.singletonList(TensorInput.ofLong(clipGIds))
+                );
+                checkCancelled(cancelled);
+
+                float[] pooled = new float[2048];
+                System.arraycopy(pooledL, 0, pooled, 0, Math.min(768, pooledL.length));
+                System.arraycopy(pooledG, 0, pooled, 768, Math.min(1280, pooledG.length));
+
+                T5SentencePieceTokenizer.Encoded t5Encoded = t5Tok.encode(fullPrompt);
+                float[] promptEmbeds = runSingleFloatOutput(
+                    env,
+                    p.dt5Encoder,
+                    cpuThreads,
+                    Arrays.asList(
+                        TensorInput.ofLong(t5Encoded.idsLong),
+                        TensorInput.ofLong(t5Encoded.maskLong)
+                    )
+                );
+                checkCancelled(cancelled);
+
+                emit(listener, "conditioning", "컨텍스트 어댑터 변환 중…", 42, ++step, totalSteps);
+                float[] context = runSingleFloatOutput(
+                    env,
+                    p.contextAdapter,
+                    cpuThreads,
+                    Collections.singletonList(TensorInput.ofFloat(promptEmbeds))
+                );
+                checkCancelled(cancelled);
+
+                // Step 4: Pyramid Flow-Matching DiT 3 stages (10x16 -> 20x32 -> 40x64)
+                PyramidSchedule schedule = new PyramidSchedule(NUM_TRAIN_TIMESTEPS, PYRAMID_STAGES, PYRAMID_GAMMA);
+                float[][] blockChol = computeBlockNoiseCholesky(PYRAMID_GAMMA);
+
+                // Build conditioning pyramid from unit0: [stage0 (10x16), stage1 (20x32), stage2 (40x64)]
+                Latent4D unit0Lat = new Latent4D(LATENT_C, 1, LATENT_H, LATENT_W, unit0);
+                Latent4D[] condPyramid = buildPyramid(unit0Lat, PYRAMID_STAGES);
+
+                // Prepare initial Gaussian noise at full resolution and downsample 2x twice -> 10x16
+                Latent4D noiseFull = new Latent4D(LATENT_C, 1, LATENT_H, LATENT_W);
+                for (int i = 0; i < noiseFull.data.length; i++) {
+                    noiseFull.data[i] = (float) rng.nextGaussian();
+                }
+                Latent4D lat = downsampleNoise2x(noiseFull, PYRAMID_STAGES - 1);
+
+                String[] stagePaths = new String[] { p.ditStage0, p.ditStage1, p.ditStage2 };
+                String[] stageLabels = new String[] { "10×16", "20×32", "40×64" };
+                int[] stagePercents = new int[] { 54, 68, 84 };
+
+                for (int s = 0; s < PYRAMID_STAGES; s++) {
+                    checkCancelled(cancelled);
+                    if (s > 0) {
+                        lat = upsamplePyramidal(lat, 1.0 - schedule.origStartSigmas[s], PYRAMID_GAMMA, blockChol, rng);
+                    }
+                    emit(
+                        listener,
+                        "generating",
+                        String.format(Locale.ROOT, "Neodragon DiT %d/3 단계 생성 중 (%s)…", s + 1, stageLabels[s]),
+                        stagePercents[s],
+                        ++step,
+                        totalSteps
+                    );
+
+                    float[] tVal = new float[] { schedule.stageMaxTimesteps[s] };
+                    float[] pred = runSingleFloatOutput(
+                        env,
+                        stagePaths[s],
+                        cpuThreads,
+                        Arrays.asList(
+                            TensorInput.ofFloat(condPyramid[s].data),
+                            TensorInput.ofFloat(lat.data),
+                            TensorInput.ofFloat(context),
+                            TensorInput.ofFloat(t5Encoded.maskFloat),
+                            TensorInput.ofFloat(pooled),
+                            TensorInput.ofFloat(tVal)
+                        )
+                    );
+                    if (pred.length != lat.data.length) {
+                        throw new IOException(
+                            "DiT 단계 " + s + " 출력 크기 불일치: " + pred.length + " vs " + lat.data.length
+                        );
+                    }
+                    // Single Euler step for num_inference_steps=[1,1,1]: sigma 1 -> 0 => lat = lat - pred
+                    for (int i = 0; i < lat.data.length; i++) {
+                        lat.data[i] -= pred[i];
+                    }
+                }
+                checkCancelled(cancelled);
+
+                // Step 5: Unscale [unit0, unit1] and decode via Causal Video VAE Decoder
+                emit(listener, "vae_decode", "영상 프레임 디코딩 중 (9프레임 · 320×512)…", 92, ++step, totalSteps);
+                float[] decInput = new float[LATENT_C * 2 * LATENT_H * LATENT_W];
+                int plane = LATENT_H * LATENT_W;
+                for (int c = 0; c < LATENT_C; c++) {
+                    int srcBase = c * plane;
+                    int dstT0 = (c * 2) * plane;
+                    int dstT1 = (c * 2 + 1) * plane;
+                    for (int i = 0; i < plane; i++) {
+                        decInput[dstT0 + i] = (unit0[srcBase + i] / VAE_SCALE_FACTOR) + VAE_SHIFT_FACTOR;
+                        decInput[dstT1 + i] = (lat.data[srcBase + i] / VAE_VIDEO_SCALE_FACTOR) + VAE_VIDEO_SHIFT_FACTOR;
+                    }
+                }
+
+                float[] videoTensor = runSingleFloatOutput(
+                    env,
+                    p.vaeDecoder,
+                    cpuThreads,
+                    Collections.singletonList(TensorInput.ofFloat(decInput))
+                );
+                checkCancelled(cancelled);
+
+                // videoTensor layout: [1, 3, 9, 320, 512] in [-1, 1]
+                int framePixels = VIDEO_HEIGHT * VIDEO_WIDTH;
+                int expectedVideoLen = 3 * VIDEO_FRAMES * framePixels;
+                if (videoTensor.length < expectedVideoLen) {
+                    throw new IOException("VAE 디코더 출력 크기가 부족합니다: " + videoTensor.length);
+                }
+
+                List<Bitmap> frames = new ArrayList<>(VIDEO_FRAMES);
+                int[] argb = new int[framePixels];
+                for (int f = 0; f < VIDEO_FRAMES; f++) {
+                    int rBase = (0 * VIDEO_FRAMES + f) * framePixels;
+                    int gBase = (1 * VIDEO_FRAMES + f) * framePixels;
+                    int bBase = (2 * VIDEO_FRAMES + f) * framePixels;
+                    for (int i = 0; i < framePixels; i++) {
+                        int r = toUint8(videoTensor[rBase + i]);
+                        int g = toUint8(videoTensor[gBase + i]);
+                        int b = toUint8(videoTensor[bBase + i]);
+                        argb[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
+                    }
+                    frames.add(Bitmap.createBitmap(argb, VIDEO_WIDTH, VIDEO_HEIGHT, Bitmap.Config.ARGB_8888));
+                }
+                return frames;
+            } finally {
+                if (firstFrameBmp != null && !firstFrameBmp.isRecycled()) {
+                    firstFrameBmp.recycle();
+                }
+                if (env != null) {
+                    try { env.close(); } catch (Throwable ignored) {}
+                }
+            }
+        }
+
+        private static Bitmap runSsd1bFirstFrame(
+            Environment env,
+            int cpuThreads,
+            ModelPaths p,
+            ClipBpeTokenizer clipTok,
+            String fullPrompt,
+            Random rng,
+            AtomicBoolean cancelled,
+            ProgressListener listener,
+            int baseStep,
+            int totalSteps
+        ) throws IOException {
+            emit(listener, "conditioning", "첫 프레임 텍스트 인코딩 중 (SSD1B CLIP)…", 8, baseStep + 1, totalSteps);
+            long[] idsL = clipTok.encodeLong(fullPrompt, ClipBpeTokenizer.PAD_ID_CLIP_L, 77);
+            long[] idsG = clipTok.encodeLong(fullPrompt, ClipBpeTokenizer.PAD_ID_CLIP_G, 77);
+
+            float[] hiddenL = runSingleFloatOutput(
+                env, p.ssd1bClipL, cpuThreads, Collections.singletonList(TensorInput.ofLong(idsL))
+            );
+            checkCancelled(cancelled);
+
+            List<float[]> gOuts = runMultiFloatOutputs(
+                env, p.ssd1bClipG, cpuThreads, Collections.singletonList(TensorInput.ofLong(idsG))
+            );
+            checkCancelled(cancelled);
+            if (gOuts.size() < 2) {
+                throw new IOException("SSD1B CLIP-G 출력 텐서가 부족합니다.");
+            }
+            float[] textEmbeds = gOuts.get(0); // [1, 1280]
+            float[] hiddenG = gOuts.get(1);    // [1, 77, 1280]
+
+            // Concat hiddenL [77, 768] and hiddenG [77, 1280] -> ehs [77, 2048]
+            float[] ehs = new float[77 * 2048];
+            for (int tok = 0; tok < 77; tok++) {
+                System.arraycopy(hiddenL, tok * 768, ehs, tok * 2048, 768);
+                System.arraycopy(hiddenG, tok * 1280, ehs, tok * 2048 + 768, 1280);
+            }
+            float[] timeIds = new float[] { 640f, 1024f, 0f, 0f, 640f, 1024f };
+
+            // 4-step LCM UNet at 640x1024 (latent [1, 4, 80, 128])
+            LcmScheduler lcm = new LcmScheduler(SSD1B_TIMESTEPS);
+            float[] sample = new float[4 * 80 * 128];
+            for (int i = 0; i < sample.length; i++) {
+                sample[i] = (float) rng.nextGaussian();
+            }
+
+            CompiledModel unet = null;
+            List<TensorBuffer> inBufs = null;
+            List<TensorBuffer> outBufs = null;
+            try {
+                emit(listener, "conditioning", "첫 프레임 생성 모델 로드 중 (SSD1B UNet)…", 12, baseStep + 2, totalSteps);
+                unet = openCpuModel(env, p.ssd1bUnet, cpuThreads);
+                inBufs = unet.createInputBuffers();
+                outBufs = unet.createOutputBuffers();
+                inBufs.get(2).writeFloat(ehs);
+                inBufs.get(3).writeFloat(textEmbeds);
+                inBufs.get(4).writeFloat(timeIds);
+
+                float[] denoised = sample;
+                for (int si = 0; si < SSD1B_TIMESTEPS.length; si++) {
+                    checkCancelled(cancelled);
+                    int t = SSD1B_TIMESTEPS[si];
+                    emit(
+                        listener,
+                        "conditioning",
+                        String.format(Locale.ROOT, "첫 프레임 샘플링 중 (%d/%d)…", si + 1, SSD1B_TIMESTEPS.length),
+                        13 + si * 2,
+                        baseStep + 3,
+                        totalSteps
+                    );
+                    inBufs.get(0).writeFloat(sample);
+                    inBufs.get(1).writeFloat(new float[] { (float) t });
+                    unet.run(inBufs, outBufs);
+                    float[] noisePred = outBufs.get(0).readFloat();
+                    LcmScheduler.StepResult sr = lcm.step(noisePred, t, sample, si, rng);
+                    sample = sr.prevSample;
+                    denoised = sr.denoised;
+                }
+                sample = denoised;
+            } catch (Throwable t) {
+                if (t instanceof IOException) throw (IOException) t;
+                throw new IOException("SSD1B UNet 실행 실패: " + t.getMessage(), t);
+            } finally {
+                closeBuffers(inBufs);
+                closeBuffers(outBufs);
+                closeQuietly(unet);
+            }
+            checkCancelled(cancelled);
+
+            // Decode 640x1024 first frame
+            emit(listener, "conditioning", "첫 프레임 VAE 디코딩 중…", 20, baseStep + 4, totalSteps);
+            float[] scaledLatent = new float[sample.length];
+            for (int i = 0; i < sample.length; i++) {
+                scaledLatent[i] = sample[i] / SSD1B_VAE_SCALE_FACTOR;
+            }
+            float[] imgTensor = runSingleFloatOutput(
+                env,
+                p.ssd1bVaeDecoder,
+                cpuThreads,
+                Collections.singletonList(TensorInput.ofFloat(scaledLatent))
+            );
+            int w = 1024;
+            int h = 640;
+            int plane = w * h;
+            if (imgTensor.length < 3 * plane) {
+                throw new IOException("SSD1B VAE 디코더 출력 크기가 부족합니다: " + imgTensor.length);
+            }
+            int[] argb = new int[plane];
+            for (int i = 0; i < plane; i++) {
+                int r = toUint8(imgTensor[i]);
+                int g = toUint8(imgTensor[plane + i]);
+                int b = toUint8(imgTensor[2 * plane + i]);
+                argb[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
+            }
+            return Bitmap.createBitmap(argb, w, h, Bitmap.Config.ARGB_8888);
+        }
+
+        private static CompiledModel openCpuModel(Environment env, String path, int threads) throws IOException {
+            try {
+                CompiledModel.Options opts = new CompiledModel.Options(Accelerator.CPU);
+                opts.setCpuOptions(new CompiledModel.CpuOptions(threads, null, null));
+                return CompiledModel.create(path, opts, env);
+            } catch (Throwable t) {
+                throw new IOException("LiteRT 모델 로드 실패(" + new File(path).getName() + "): " + t.getMessage(), t);
+            }
+        }
+
+        private static float[] runSingleFloatOutput(
+            Environment env,
+            String modelPath,
+            int threads,
+            List<TensorInput> inputs
+        ) throws IOException {
+            List<float[]> outs = runMultiFloatOutputs(env, modelPath, threads, inputs);
+            if (outs.isEmpty()) {
+                throw new IOException("LiteRT 모델 출력이 비어 있습니다: " + new File(modelPath).getName());
+            }
+            return outs.get(0);
+        }
+
+        private static List<float[]> runMultiFloatOutputs(
+            Environment env,
+            String modelPath,
+            int threads,
+            List<TensorInput> inputs
+        ) throws IOException {
+            CompiledModel model = null;
+            List<TensorBuffer> inBufs = null;
+            List<TensorBuffer> outBufs = null;
+            try {
+                model = openCpuModel(env, modelPath, threads);
+                inBufs = model.createInputBuffers();
+                outBufs = model.createOutputBuffers();
+                if (inBufs.size() < inputs.size()) {
+                    throw new IOException(
+                        "입력 텐서 수 불일치(" + new File(modelPath).getName() + "): expected "
+                            + inputs.size() + ", got " + inBufs.size()
+                    );
+                }
+                for (int i = 0; i < inputs.size(); i++) {
+                    inputs.get(i).writeTo(inBufs.get(i));
+                }
+                model.run(inBufs, outBufs);
+                List<float[]> results = new ArrayList<>(outBufs.size());
+                for (TensorBuffer out : outBufs) {
+                    results.add(out.readFloat());
+                }
+                return results;
+            } catch (Throwable t) {
+                if (t instanceof IOException) throw (IOException) t;
+                throw new IOException("LiteRT 추론 실패(" + new File(modelPath).getName() + "): " + t.getMessage(), t);
+            } finally {
+                closeBuffers(inBufs);
+                closeBuffers(outBufs);
+                closeQuietly(model);
+            }
+        }
+
+        private static void closeBuffers(List<TensorBuffer> buffers) {
+            if (buffers == null) return;
+            for (TensorBuffer b : buffers) {
+                if (b != null) {
+                    try { b.close(); } catch (Throwable ignored) {}
+                }
+            }
+        }
+
+        private static void closeQuietly(AutoCloseable c) {
+            if (c != null) {
+                try { c.close(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private static final class TensorInput {
+        private final float[] floats;
+        private final long[] longs;
+
+        private TensorInput(float[] floats, long[] longs) {
+            this.floats = floats;
+            this.longs = longs;
+        }
+
+        static TensorInput ofFloat(float[] data) {
+            return new TensorInput(data, null);
+        }
+
+        static TensorInput ofLong(long[] data) {
+            return new TensorInput(null, data);
+        }
+
+        void writeTo(TensorBuffer buf) throws Exception {
+            if (floats != null) {
+                buf.writeFloat(floats);
+            } else if (longs != null) {
+                buf.writeLong(longs);
+            }
+        }
+    }
+
+    static Result generate(
+        Context ctx,
+        Request req,
+        AtomicBoolean cancelled,
+        ProgressListener listener
+    ) throws IOException {
+        NeodragonBackend backend = selectBackend(ctx, req);
+        List<Bitmap> frames = null;
+        try {
+            frames = backend.generateFrames(ctx, req, cancelled, listener);
+            checkCancelled(cancelled);
+            emit(listener, "encoding", "MP4 영상 저장 중…", 97, 1, 1);
+            File parent = req.outputMp4.getParentFile();
+            if (parent != null && !parent.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                parent.mkdirs();
+            }
+            RonaVideoTranscoder.VideoInfo info = RonaVideoTranscoder.encodeBitmapsToMp4(frames, req.outputMp4, req.fps);
+            emit(listener, "done", "Neodragon 영상 생성 완료", 100, 1, 1);
+            return new Result(req.outputMp4, "video/mp4", backend.id(), info);
+        } finally {
+            if (frames != null) {
+                for (Bitmap bmp : frames) {
+                    if (bmp != null && !bmp.isRecycled()) {
+                        bmp.recycle();
+                    }
+                }
+            }
+        }
+    }
+
+    private static NeodragonBackend selectBackend(Context ctx, Request req) throws IOException {
+        QairtHtpBackend qairt = new QairtHtpBackend();
+        LiteRtCpuBackend cpu = new LiteRtCpuBackend();
+
+        if ("qairt_htp".equalsIgnoreCase(req.preferredBackend)) {
+            if (qairt.isAvailable(ctx, req.paths)) return qairt;
+            throw new IOException("QAIRT Hexagon NPU(HTP v81) 컨텍스트 바이너리가 설치되지 않았습니다.");
+        }
+        if ("auto".equalsIgnoreCase(req.preferredBackend) && qairt.isAvailable(ctx, req.paths)) {
+            // Keep LiteRT CPU fallback ready if QAIRT binary bundle is not fully wired yet
+            if (cpu.isAvailable(ctx, req.paths)) return cpu;
+            return qairt;
+        }
+        if (cpu.isAvailable(ctx, req.paths)) {
+            return cpu;
+        }
+        throw new IOException("Neodragon 실행에 필요한 LiteRT(.tflite) 모델 세트가 설치되지 않았습니다.");
+    }
+
+    private static void checkCancelled(AtomicBoolean cancelled) throws CancelledException {
+        if (cancelled != null && cancelled.get()) {
+            throw new CancelledException();
+        }
+    }
+
+    private static void emit(
+        ProgressListener listener,
+        String stage,
+        String phase,
+        int percent,
+        int step,
+        int totalSteps
+    ) {
+        if (listener != null) {
+            listener.onProgress(stage, phase, percent, step, totalSteps);
+        }
+    }
+
+    private static int toUint8(float v) {
+        int x = Math.round((v + 1f) * 127.5f);
+        if (x < 0) return 0;
+        if (x > 255) return 255;
+        return x;
+    }
+
+    private static Bitmap decodeBase64Bitmap(String raw) {
+        String clean = raw;
+        int comma = clean.indexOf(',');
+        if (clean.startsWith("data:") && comma >= 0) {
+            clean = clean.substring(comma + 1);
+        }
+        byte[] bytes = Base64.decode(clean, Base64.DEFAULT);
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+    }
+
+    private static Bitmap centerCropToAspect(Bitmap src, int targetW, int targetH) {
+        float want = (float) targetW / (float) targetH;
+        float have = (float) src.getWidth() / (float) src.getHeight();
+        if (Math.abs(want - have) < 1e-3f) return src;
+        if (have > want) {
+            int cw = Math.min(src.getWidth(), Math.max(1, Math.round(src.getHeight() * want)));
+            int x0 = Math.max(0, (src.getWidth() - cw) / 2);
+            return Bitmap.createBitmap(src, x0, 0, cw, src.getHeight());
+        }
+        int ch = Math.min(src.getHeight(), Math.max(1, Math.round(src.getWidth() / want)));
+        int y0 = Math.max(0, (src.getHeight() - ch) / 2);
+        return Bitmap.createBitmap(src, 0, y0, src.getWidth(), ch);
+    }
+
+    private static float[] bitmapToCthwNormalized(Bitmap src, int targetW, int targetH) {
+        Bitmap cropped = centerCropToAspect(src, targetW, targetH);
+        Bitmap scaled = (cropped.getWidth() == targetW && cropped.getHeight() == targetH)
+            ? cropped
+            : Bitmap.createScaledBitmap(cropped, targetW, targetH, true);
+        try {
+            int plane = targetW * targetH;
+            int[] px = new int[plane];
+            scaled.getPixels(px, 0, targetW, 0, 0, targetW, targetH);
+            float[] out = new float[3 * plane];
+            for (int i = 0; i < plane; i++) {
+                int p = px[i];
+                out[i] = ((p >> 16) & 0xFF) / 127.5f - 1f;
+                out[plane + i] = ((p >> 8) & 0xFF) / 127.5f - 1f;
+                out[2 * plane + i] = (p & 0xFF) / 127.5f - 1f;
+            }
+            return out;
+        } finally {
+            if (scaled != cropped && !scaled.isRecycled()) scaled.recycle();
+            if (cropped != src && !cropped.isRecycled()) cropped.recycle();
+        }
+    }
+
+    // ==================== Latent Math & Pyramid Flow Scheduler ====================
+
+    private static final class Latent4D {
+        final int c;
+        final int t;
+        final int h;
+        final int w;
+        final float[] data;
+
+        Latent4D(int c, int t, int h, int w) {
+            this(c, t, h, w, new float[c * t * h * w]);
+        }
+
+        Latent4D(int c, int t, int h, int w, float[] data) {
+            this.c = c;
+            this.t = t;
+            this.h = h;
+            this.w = w;
+            this.data = data;
+        }
+    }
+
+    private static Latent4D bilinearResize(Latent4D x, int newH, int newW) {
+        if (x.h == newH && x.w == newW) return x;
+        Latent4D out = new Latent4D(x.c, x.t, newH, newW);
+        double sy = (double) x.h / (double) newH;
+        double sx = (double) x.w / (double) newW;
+
+        int[] ys0 = new int[newH];
+        int[] ys1 = new int[newH];
+        double[] wy = new double[newH];
+        for (int i = 0; i < newH; i++) {
+            double src = (i + 0.5) * sy - 0.5;
+            double fl = Math.floor(src);
+            int y0 = (int) fl;
+            wy[i] = src - fl;
+            ys0[i] = Math.max(0, Math.min(x.h - 1, y0));
+            ys1[i] = Math.max(0, Math.min(x.h - 1, y0 + 1));
+            if (y0 < 0 || y0 > x.h - 1) wy[i] = 0.0;
+        }
+
+        int[] xs0 = new int[newW];
+        int[] xs1 = new int[newW];
+        double[] wx = new double[newW];
+        for (int j = 0; j < newW; j++) {
+            double src = (j + 0.5) * sx - 0.5;
+            double fl = Math.floor(src);
+            int x0 = (int) fl;
+            wx[j] = src - fl;
+            xs0[j] = Math.max(0, Math.min(x.w - 1, x0));
+            xs1[j] = Math.max(0, Math.min(x.w - 1, x0 + 1));
+            if (x0 < 0 || x0 > x.w - 1) wx[j] = 0.0;
+        }
+
+        int sPlane = x.h * x.w;
+        int dPlane = newH * newW;
+        for (int ci = 0; ci < x.c; ci++) {
+            for (int ti = 0; ti < x.t; ti++) {
+                int sBase = (ci * x.t + ti) * sPlane;
+                int dBase = (ci * out.t + ti) * dPlane;
+                for (int i = 0; i < newH; i++) {
+                    double a = wy[i];
+                    int r0 = sBase + ys0[i] * x.w;
+                    int r1 = sBase + ys1[i] * x.w;
+                    int dRow = dBase + i * newW;
+                    for (int j = 0; j < newW; j++) {
+                        double b = wx[j];
+                        float v00 = x.data[r0 + xs0[j]];
+                        float v01 = x.data[r0 + xs1[j]];
+                        float v10 = x.data[r1 + xs0[j]];
+                        float v11 = x.data[r1 + xs1[j]];
+                        double top = v00 + (v01 - v00) * b;
+                        double bot = v10 + (v11 - v10) * b;
+                        out.data[dRow + j] = (float) (top + (bot - top) * a);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static Latent4D nearest2x(Latent4D x) {
+        Latent4D out = new Latent4D(x.c, x.t, x.h * 2, x.w * 2);
+        int sPlane = x.h * x.w;
+        int dPlane = out.h * out.w;
+        for (int ci = 0; ci < x.c; ci++) {
+            for (int ti = 0; ti < x.t; ti++) {
+                int sBase = (ci * x.t + ti) * sPlane;
+                int dBase = (ci * out.t + ti) * dPlane;
+                for (int i = 0; i < out.h; i++) {
+                    int sRow = sBase + (i >> 1) * x.w;
+                    int dRow = dBase + i * out.w;
+                    for (int j = 0; j < out.w; j++) {
+                        out.data[dRow + j] = x.data[sRow + (j >> 1)];
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static Latent4D[] buildPyramid(Latent4D x, int numStages) {
+        Latent4D[] res = new Latent4D[numStages];
+        Latent4D cur = x;
+        res[numStages - 1] = cur;
+        for (int s = numStages - 2; s >= 0; s--) {
+            cur = bilinearResize(cur, cur.h / 2, cur.w / 2);
+            res[s] = cur;
+        }
+        return res;
+    }
+
+    private static Latent4D downsampleNoise2x(Latent4D x, int times) {
+        Latent4D cur = x;
+        for (int k = 0; k < times; k++) {
+            cur = bilinearResize(cur, cur.h / 2, cur.w / 2);
+            for (int i = 0; i < cur.data.length; i++) {
+                cur.data[i] *= 2.0f;
+            }
+        }
+        return cur;
+    }
+
+    private static float[][] computeBlockNoiseCholesky(double gamma) {
+        double[][] cov = new double[4][4];
+        for (int i = 0; i < 4; i++) {
+            for (int j = 0; j < 4; j++) {
+                cov[i][j] = (i == j ? (1.0 + gamma) : 0.0) - gamma;
+            }
+        }
+        double[][] L = new double[4][4];
+        for (int i = 0; i < 4; i++) {
+            for (int j = 0; j <= i; j++) {
+                double sum = cov[i][j];
+                for (int k = 0; k < j; k++) {
+                    sum -= L[i][k] * L[j][k];
+                }
+                if (i == j) {
+                    L[i][j] = sum > 1e-12 ? Math.sqrt(sum) : 0.0;
+                } else {
+                    L[i][j] = L[j][j] > 1e-12 ? (sum / L[j][j]) : 0.0;
+                }
+            }
+        }
+        float[][] out = new float[4][4];
+        for (int i = 0; i < 4; i++) {
+            for (int j = 0; j < 4; j++) {
+                out[i][j] = (float) L[i][j];
+            }
+        }
+        return out;
+    }
+
+    private static Latent4D upsamplePyramidal(
+        Latent4D x,
+        double origSigma,
+        double gamma,
+        float[][] chol,
+        Random rng
+    ) {
+        Latent4D up = nearest2x(x);
+        double alpha = 1.0 / (Math.sqrt(1.0 + (1.0 / gamma)) * (1.0 - origSigma) + origSigma);
+        double beta = alpha * (1.0 - origSigma) / Math.sqrt(gamma);
+
+        float[] z = new float[4];
+        float[] v = new float[4];
+        int plane = up.h * up.w;
+        for (int ci = 0; ci < up.c; ci++) {
+            for (int ti = 0; ti < up.t; ti++) {
+                int base = (ci * up.t + ti) * plane;
+                for (int by = 0; by < up.h / 2; by++) {
+                    for (int bx = 0; bx < up.w / 2; bx++) {
+                        for (int k = 0; k < 4; k++) z[k] = (float) rng.nextGaussian();
+                        for (int r = 0; r < 4; r++) {
+                            float acc = 0f;
+                            for (int k = 0; k <= r; k++) acc += chol[r][k] * z[k];
+                            v[r] = acc;
+                        }
+                        int i00 = base + (2 * by) * up.w + (2 * bx);
+                        int i01 = i00 + 1;
+                        int i10 = base + (2 * by + 1) * up.w + (2 * bx);
+                        int i11 = i10 + 1;
+                        up.data[i00] = (float) (alpha * up.data[i00] + beta * v[0]);
+                        up.data[i01] = (float) (alpha * up.data[i01] + beta * v[1]);
+                        up.data[i10] = (float) (alpha * up.data[i10] + beta * v[2]);
+                        up.data[i11] = (float) (alpha * up.data[i11] + beta * v[3]);
+                    }
+                }
+            }
+        }
+        return up;
+    }
+
+    /**
+     * Exact reproduction of PyramidFlowMatchEulerDiscreteScheduler._init_sigmas_for_each_stage().
+     */
+    private static final class PyramidSchedule {
+        final double[] origStartSigmas;
+        final float[] stageMaxTimesteps;
+
+        PyramidSchedule(int trainingSteps, int stages, double gamma) {
+            float[] sigmas = new float[trainingSteps];
+            float[] timesteps = new float[trainingSteps];
+            for (int i = 0; i < trainingSteps; i++) {
+                float t = (float) (trainingSteps - i);
+                sigmas[i] = t / (float) trainingSteps;
+                timesteps[i] = sigmas[i] * (float) trainingSteps;
+            }
+
+            this.origStartSigmas = new double[stages];
+            double[] stageDist = new double[stages];
+            double totDist = 0.0;
+
+            for (int s = 0; s < stages; s++) {
+                double sr0 = (double) s / (double) stages;
+                double sr1 = (double) (s + 1) / (double) stages;
+                int startIdx = Math.max(0, (int) (sr0 * trainingSteps));
+                int endIdx = Math.min(trainingSteps, (int) (sr1 * trainingSteps));
+                double startSigma = sigmas[startIdx];
+                double endSigma = endIdx < trainingSteps ? sigmas[endIdx] : 0.0;
+                this.origStartSigmas[s] = startSigma;
+
+                if (s != 0) {
+                    double oriSigma = 1.0 - startSigma;
+                    double corrected = (1.0 / (Math.sqrt(1.0 + (1.0 / gamma)) * (1.0 - oriSigma) + oriSigma)) * oriSigma;
+                    startSigma = 1.0 - corrected;
+                }
+                stageDist[s] = startSigma - endSigma;
+                totDist += stageDist[s];
+            }
+
+            this.stageMaxTimesteps = new float[stages];
+            double accum = 0.0;
+            for (int s = 0; s < stages; s++) {
+                double startRatio = (s == 0) ? 0.0 : (accum / totDist);
+                int idx = Math.max(0, Math.min(trainingSteps - 1, (int) (startRatio * trainingSteps)));
+                this.stageMaxTimesteps[s] = timesteps[idx];
+                accum += stageDist[s];
+            }
+        }
+    }
+
+    /**
+     * Exact reproduction of LCMScheduler(set_alpha_to_one=False, original_inference_steps=4, steps_offset=1).
+     */
+    private static final class LcmScheduler {
+        private static final double BETA_START = 0.00085;
+        private static final double BETA_END = 0.012;
+        private static final double TIMESTEP_SCALING = 10.0;
+        private static final double SIGMA_DATA = 0.5;
+
+        private final int[] timesteps;
+        private final double[] alphasCumprod;
+        private final double finalAlphaCumprod;
+
+        static final class StepResult {
+            final float[] prevSample;
+            final float[] denoised;
+
+            StepResult(float[] prevSample, float[] denoised) {
+                this.prevSample = prevSample;
+                this.denoised = denoised;
+            }
+        }
+
+        LcmScheduler(int[] timesteps) {
+            this.timesteps = timesteps;
+            this.alphasCumprod = new double[NUM_TRAIN_TIMESTEPS];
+            double bs = Math.sqrt(BETA_START);
+            double be = Math.sqrt(BETA_END);
+            double acc = 1.0;
+            for (int i = 0; i < NUM_TRAIN_TIMESTEPS; i++) {
+                double b = bs + (be - bs) * ((double) i / (double) (NUM_TRAIN_TIMESTEPS - 1));
+                acc *= (1.0 - b * b);
+                this.alphasCumprod[i] = acc;
+            }
+            this.finalAlphaCumprod = this.alphasCumprod[0];
+        }
+
+        StepResult step(float[] modelOutput, int t, float[] sample, int stepIndex, Random rng) {
+            int prevT = (stepIndex + 1 < timesteps.length) ? timesteps[stepIndex + 1] : t;
+            double alphaT = alphasCumprod[t];
+            double alphaPrev = prevT >= 0 ? alphasCumprod[prevT] : finalAlphaCumprod;
+            double betaT = 1.0 - alphaT;
+            double betaPrev = 1.0 - alphaPrev;
+
+            double st = t * TIMESTEP_SCALING;
+            double d2 = SIGMA_DATA * SIGMA_DATA;
+            double cSkip = d2 / (st * st + d2);
+            double cOut = st / Math.sqrt(st * st + d2);
+
+            double sqrtAlphaT = Math.sqrt(alphaT);
+            double sqrtBetaT = Math.sqrt(betaT);
+            int n = sample.length;
+            float[] denoised = new float[n];
+            for (int i = 0; i < n; i++) {
+                double x0 = (sample[i] - sqrtBetaT * modelOutput[i]) / sqrtAlphaT;
+                denoised[i] = (float) (cOut * x0 + cSkip * sample[i]);
+            }
+            if (stepIndex == timesteps.length - 1) {
+                return new StepResult(denoised, denoised);
+            }
+            double sa = Math.sqrt(alphaPrev);
+            double sb = Math.sqrt(betaPrev);
+            float[] prev = new float[n];
+            for (int i = 0; i < n; i++) {
+                prev[i] = (float) (sa * denoised[i] + sb * rng.nextGaussian());
+            }
+            return new StepResult(prev, denoised);
+        }
+    }
+
+    // ==================== CLIP BPE Tokenizer ====================
+
+    private static final class ClipBpeTokenizer {
+        static final int BOS_ID = 49406;
+        static final int EOS_ID = 49407;
+        static final int PAD_ID_CLIP_L = 49407;
+        static final int PAD_ID_CLIP_G = 0;
+
+        private static final Pattern TOKEN_PATTERN = Pattern.compile(
+            "<\\|startoftext\\|>|<\\|endoftext\\|>|'s|'t|'re|'ve|'m|'ll|'d|"
+                + "[\\p{L}]+|[\\p{N}]|[^\\s\\p{L}\\p{N}]+",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CHARACTER_CLASS
+        );
+
+        private final Map<String, Integer> vocab = new HashMap<>(50000);
+        private final Map<String, Integer> mergeRanks = new HashMap<>(50000);
+        private final char[] byteToChar = new char[256];
+        private final Map<String, List<String>> bpeCache = new HashMap<>();
+
+        ClipBpeTokenizer(File vocabFile, File mergesFile) throws IOException {
+            initByteEncoder();
+            loadVocab(vocabFile);
+            loadMerges(mergesFile);
+        }
+
+        private void initByteEncoder() {
+            boolean[] direct = new boolean[256];
+            for (int b = 33; b <= 126; b++) direct[b] = true;
+            for (int b = 161; b <= 172; b++) direct[b] = true;
+            for (int b = 174; b <= 255; b++) direct[b] = true;
+            int n = 0;
+            for (int b = 0; b < 256; b++) {
+                if (direct[b]) {
+                    byteToChar[b] = (char) b;
+                } else {
+                    byteToChar[b] = (char) (256 + n);
+                    n++;
+                }
+            }
+        }
+
+        private void loadVocab(File vocabFile) throws IOException {
+            String raw = readTextFile(vocabFile);
+            try {
+                JSONObject obj = new JSONObject(raw);
+                Iterator<String> it = obj.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    vocab.put(k, obj.getInt(k));
+                }
+            } catch (Exception e) {
+                throw new IOException("clip_vocab.json 파싱 실패: " + e.getMessage(), e);
+            }
+        }
+
+        private void loadMerges(File mergesFile) throws IOException {
+            int rank = 0;
+            try (BufferedReader br = new BufferedReader(
+                new InputStreamReader(new FileInputStream(mergesFile), StandardCharsets.UTF_8)
+            )) {
+                String line;
+                boolean first = true;
+                while ((line = br.readLine()) != null) {
+                    if (first) {
+                        first = false;
+                        // Skip "#version: 0.2" header line so merge ranks do not shift
+                        if (line.startsWith("#version:")) continue;
+                    }
+                    String trimmed = line.trim();
+                    if (trimmed.isEmpty()) continue;
+                    int sp = trimmed.indexOf(' ');
+                    if (sp <= 0 || sp >= trimmed.length() - 1) continue;
+                    mergeRanks.put(trimmed, rank++);
+                }
+            }
+        }
+
+        private List<String> bpe(String token) {
+            List<String> cached = bpeCache.get(token);
+            if (cached != null) return cached;
+            int len = token.length();
+            if (len == 0) return Collections.emptyList();
+            List<String> word = new ArrayList<>(len);
+            for (int i = 0; i < len; i++) {
+                String ch = String.valueOf(token.charAt(i));
+                word.add(i == len - 1 ? ch + "</w>" : ch);
+            }
+            while (word.size() > 1) {
+                int bestRank = Integer.MAX_VALUE;
+                int bestIdx = -1;
+                for (int i = 0; i < word.size() - 1; i++) {
+                    Integer rk = mergeRanks.get(word.get(i) + " " + word.get(i + 1));
+                    if (rk != null && rk < bestRank) {
+                        bestRank = rk;
+                        bestIdx = i;
+                    }
+                }
+                if (bestIdx < 0) break;
+                List<String> merged = new ArrayList<>(word.size() - 1);
+                int i = 0;
+                while (i < word.size()) {
+                    if (i == bestIdx) {
+                        merged.add(word.get(i) + word.get(i + 1));
+                        i += 2;
+                    } else {
+                        merged.add(word.get(i));
+                        i++;
+                    }
+                }
+                word = merged;
+            }
+            bpeCache.put(token, word);
+            return word;
+        }
+
+        long[] encodeLong(String text, int padId, int maxLen) {
+            String clean = text == null ? "" : text.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+            List<Integer> rawIds = new ArrayList<>();
+            Matcher m = TOKEN_PATTERN.matcher(clean);
+            while (m.find()) {
+                byte[] utf8 = m.group().getBytes(StandardCharsets.UTF_8);
+                StringBuilder sb = new StringBuilder(utf8.length);
+                for (byte b : utf8) {
+                    sb.append(byteToChar[b & 0xFF]);
+                }
+                for (String piece : bpe(sb.toString())) {
+                    Integer id = vocab.get(piece);
+                    if (id != null) rawIds.add(id);
+                }
+            }
+            long[] out = new long[maxLen];
+            Arrays.fill(out, padId);
+            out[0] = BOS_ID;
+            int keep = Math.min(rawIds.size(), maxLen - 2);
+            for (int i = 0; i < keep; i++) {
+                out[i + 1] = rawIds.get(i);
+            }
+            out[keep + 1] = EOS_ID;
+            return out;
+        }
+    }
+
+    // ==================== SentencePiece Unigram Tokenizer (t5_spiece.model) ====================
+
+    private static final class T5SentencePieceTokenizer {
+        static final int PAD_ID = 0;
+        static final int EOS_ID = 1;
+        static final int MAX_LEN = 128;
+        private static final char METASPACE = '\u2581';
+
+        static final class Encoded {
+            final long[] idsLong;
+            final long[] maskLong;
+            final float[] maskFloat;
+
+            Encoded(long[] idsLong, long[] maskLong, float[] maskFloat) {
+                this.idsLong = idsLong;
+                this.maskLong = maskLong;
+                this.maskFloat = maskFloat;
+            }
+        }
+
+        private final Map<String, Integer> pieceToId = new HashMap<>(40000);
+        private final List<Float> pieceScores = new ArrayList<>(32100);
+        private int unkId = 2;
+        private int maxPieceLen = 1;
+
+        T5SentencePieceTokenizer(File spieceModelFile) throws IOException {
+            byte[] data = readAllBytes(spieceModelFile);
+            parseModelProto(data);
+            if (pieceScores.size() < 1000) {
+                throw new IOException("t5_spiece.model 어휘 파싱 결과가 비정상입니다: " + pieceScores.size());
+            }
+        }
+
+        private void parseModelProto(byte[] buf) throws IOException {
+            int pos = 0;
+            int len = buf.length;
+            int id = 0;
+            while (pos < len) {
+                long[] tagRes = readVarint(buf, pos);
+                long tag = tagRes[0];
+                pos = (int) tagRes[1];
+                int field = (int) (tag >>> 3);
+                int wireType = (int) (tag & 7L);
+                if (wireType == 2) {
+                    long[] lenRes = readVarint(buf, pos);
+                    int subLen = (int) lenRes[0];
+                    pos = (int) lenRes[1];
+                    if (subLen < 0 || pos + subLen > len) {
+                        throw new IOException("SentencePiece protobuf 길이가 손상되었습니다.");
+                    }
+                    if (field == 1) {
+                        parsePiece(buf, pos, pos + subLen, id++);
+                    }
+                    pos += subLen;
+                } else if (wireType == 0) {
+                    pos = (int) readVarint(buf, pos)[1];
+                } else if (wireType == 5) {
+                    pos += 4;
+                } else if (wireType == 1) {
+                    pos += 8;
+                } else {
+                    throw new IOException("지원하지 않는 protobuf wireType: " + wireType);
+                }
+            }
+        }
+
+        private void parsePiece(byte[] buf, int start, int end, int id) throws IOException {
+            int pos = start;
+            String piece = "";
+            float score = 0f;
+            int type = 1;
+            while (pos < end) {
+                long[] tagRes = readVarint(buf, pos);
+                long tag = tagRes[0];
+                pos = (int) tagRes[1];
+                int field = (int) (tag >>> 3);
+                int wireType = (int) (tag & 7L);
+                if (wireType == 2) {
+                    long[] lenRes = readVarint(buf, pos);
+                    int subLen = (int) lenRes[0];
+                    pos = (int) lenRes[1];
+                    if (field == 1 && subLen >= 0 && pos + subLen <= end) {
+                        piece = new String(buf, pos, subLen, StandardCharsets.UTF_8);
+                    }
+                    pos += subLen;
+                } else if (wireType == 5) {
+                    if (field == 2 && pos + 4 <= end) {
+                        int bits = (buf[pos] & 0xFF)
+                            | ((buf[pos + 1] & 0xFF) << 8)
+                            | ((buf[pos + 2] & 0xFF) << 16)
+                            | ((buf[pos + 3] & 0xFF) << 24);
+                        score = Float.intBitsToFloat(bits);
+                    }
+                    pos += 4;
+                } else if (wireType == 0) {
+                    long[] vRes = readVarint(buf, pos);
+                    if (field == 3) type = (int) vRes[0];
+                    pos = (int) vRes[1];
+                } else if (wireType == 1) {
+                    pos += 8;
+                } else {
+                    break;
+                }
+            }
+            pieceScores.add(score);
+            if (type == 2) {
+                unkId = id;
+            }
+            if (!piece.isEmpty() && type == 1) {
+                pieceToId.putIfAbsent(piece, id);
+                if (piece.length() > maxPieceLen) maxPieceLen = piece.length();
+            }
+        }
+
+        private static long[] readVarint(byte[] buf, int pos) throws IOException {
+            long val = 0L;
+            int shift = 0;
+            while (pos < buf.length && shift < 64) {
+                int b = buf[pos++] & 0xFF;
+                val |= (long) (b & 0x7F) << shift;
+                if ((b & 0x80) == 0) {
+                    return new long[] { val, pos };
+                }
+                shift += 7;
+            }
+            throw new IOException("잘못된 protobuf varint입니다.");
+        }
+
+        private List<Integer> viterbi(String s) {
+            int n = s.length();
+            double[] best = new double[n + 1];
+            int[] backPiece = new int[n + 1];
+            int[] backStart = new int[n + 1];
+            Arrays.fill(best, Double.NEGATIVE_INFINITY);
+            Arrays.fill(backPiece, -1);
+            Arrays.fill(backStart, -1);
+            best[0] = 0.0;
+
+            for (int i = 0; i < n; i++) {
+                if (best[i] == Double.NEGATIVE_INFINITY) continue;
+                int limit = Math.min(n, i + maxPieceLen);
+                for (int j = i + 1; j <= limit; j++) {
+                    Integer id = pieceToId.get(s.substring(i, j));
+                    if (id == null) continue;
+                    double cand = best[i] + pieceScores.get(id);
+                    if (cand > best[j]) {
+                        best[j] = cand;
+                        backPiece[j] = id;
+                        backStart[j] = i;
+                    }
+                }
+                int j = i + 1;
+                if (backPiece[j] == -1) {
+                    double cand = best[i] - 10.0;
+                    if (cand > best[j]) {
+                        best[j] = cand;
+                        backPiece[j] = unkId;
+                        backStart[j] = i;
+                    }
+                }
+            }
+
+            List<Integer> out = new ArrayList<>();
+            int p = n;
+            while (p > 0) {
+                int id = backPiece[p];
+                if (id < 0) break;
+                out.add(id);
+                p = backStart[p];
+            }
+            Collections.reverse(out);
+            return out;
+        }
+
+        Encoded encode(String text) {
+            String norm = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+            List<Integer> tokens;
+            if (norm.isEmpty()) {
+                tokens = Collections.emptyList();
+            } else {
+                String meta = METASPACE + norm.replace(' ', METASPACE);
+                tokens = viterbi(meta);
+            }
+            int keep = Math.min(tokens.size(), MAX_LEN - 1);
+            long[] idsLong = new long[MAX_LEN];
+            long[] maskLong = new long[MAX_LEN];
+            float[] maskFloat = new float[MAX_LEN];
+            Arrays.fill(idsLong, PAD_ID);
+            for (int i = 0; i < keep; i++) {
+                idsLong[i] = tokens.get(i);
+                maskLong[i] = 1L;
+                maskFloat[i] = 1.0f;
+            }
+            idsLong[keep] = EOS_ID;
+            maskLong[keep] = 1L;
+            maskFloat[keep] = 1.0f;
+            return new Encoded(idsLong, maskLong, maskFloat);
+        }
+    }
+
+    private static String readTextFile(File f) throws IOException {
+        return new String(readAllBytes(f), StandardCharsets.UTF_8);
+    }
+
+    private static byte[] readAllBytes(File f) throws IOException {
+        try (FileInputStream fis = new FileInputStream(f);
+             ByteArrayOutputStream bos = new ByteArrayOutputStream((int) Math.min(f.length(), 4 * 1024 * 1024))) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = fis.read(buf)) >= 0) {
+                if (n > 0) bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
+        }
+    }
+}

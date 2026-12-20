@@ -348,13 +348,14 @@ export async function searchHuggingFaceVideoModelsPage(options: {
     };
   }
 
-  // Empty query in Video category: aggregate text-to-video, image-to-video, video-to-video + popular Wan2.2 GGUF
+  // Empty query in Video category: aggregate text-to-video, image-to-video, video-to-video + Wan2.2 GGUF + Neodragon
   const perCallLimit = Math.min(30, Math.max(limit, 12));
   const urls = [
     ...VIDEO_PIPELINE_TAGS.map((tag) =>
       buildVideoHfSearchUrl({ pipelineTag: tag, sort, limit: perCallLimit })
     ),
     buildVideoHfSearchUrl({ search: 'Wan2.2 GGUF', sort, limit: perCallLimit }),
+    buildVideoHfSearchUrl({ search: 'Neo_Dragon', sort, limit: 8 }),
   ];
 
   const settled = await Promise.allSettled(
@@ -441,12 +442,138 @@ export async function searchHuggingFaceModels(
   return baseSearchHuggingFaceModels(query, hfToken, limit, filter, sort);
 }
 
+export interface NeodragonAssetClassification {
+  isCoreVideo: boolean;
+  isSsd1bFirstFrame: boolean;
+  sdCategory: 'checkpoints' | 'vae' | 'encoders';
+  targetRole: 'sd_dit' | 'sd_vae' | 'sd_encoder';
+  roleBadge: string;
+}
+
+export function isNeodragonLiteRtRepo(repoId: string): boolean {
+  const low = (repoId || '').trim().toLowerCase();
+  return low === 'litert-community/neo_dragon' || /neo[-_]?dragon/i.test(low);
+}
+
+export function classifyNeodragonFile(path: string): NeodragonAssetClassification | null {
+  const base = (path.split('/').pop() || path).toLowerCase();
+  if (/^dit_stage[0-2].*\.tflite$/i.test(base)) {
+    return {
+      isCoreVideo: true,
+      isSsd1bFirstFrame: false,
+      sdCategory: 'checkpoints',
+      targetRole: 'sd_dit',
+      roleBadge: 'Neodragon DiT',
+    };
+  }
+  if (/^causal_video_vae_(encoder|decoder).*\.tflite$/i.test(base)) {
+    return {
+      isCoreVideo: true,
+      isSsd1bFirstFrame: false,
+      sdCategory: 'vae',
+      targetRole: 'sd_vae',
+      roleBadge: 'Neodragon VAE',
+    };
+  }
+  if (/^(dt5_text_encoder|context_adapter|clip_l_text_encoder|clip_g_text_encoder).*\.tflite$/i.test(base)) {
+    return {
+      isCoreVideo: true,
+      isSsd1bFirstFrame: false,
+      sdCategory: 'encoders',
+      targetRole: 'sd_encoder',
+      roleBadge: 'Neodragon 인코더',
+    };
+  }
+  if (base === 'clip_vocab.json' || base === 'clip_merges.txt' || base === 't5_spiece.model') {
+    return {
+      isCoreVideo: true,
+      isSsd1bFirstFrame: false,
+      sdCategory: 'encoders',
+      targetRole: 'sd_encoder',
+      roleBadge: 'Neodragon 토크나이저',
+    };
+  }
+  if (/^ssd_1b_unet.*\.tflite$/i.test(base)) {
+    return {
+      isCoreVideo: false,
+      isSsd1bFirstFrame: true,
+      sdCategory: 'checkpoints',
+      targetRole: 'sd_dit',
+      roleBadge: 'T2V 첫 프레임 UNet',
+    };
+  }
+  if (/^ssd_1b_vae_decoder.*\.tflite$/i.test(base)) {
+    return {
+      isCoreVideo: false,
+      isSsd1bFirstFrame: true,
+      sdCategory: 'vae',
+      targetRole: 'sd_vae',
+      roleBadge: 'T2V 첫 프레임 VAE',
+    };
+  }
+  if (/^ssd_1b_clip_[lg].*\.tflite$/i.test(base)) {
+    return {
+      isCoreVideo: false,
+      isSsd1bFirstFrame: true,
+      sdCategory: 'encoders',
+      targetRole: 'sd_encoder',
+      roleBadge: 'T2V 첫 프레임 CLIP',
+    };
+  }
+  return null;
+}
+
+async function fetchNeodragonLiteRtRepoFiles(
+  repoId: string,
+  hfToken?: string,
+  fetcher?: typeof fetch
+): Promise<HuggingFaceRepoFile[]> {
+  const treeUrl = `https://huggingface.co/api/models/${encodeURIComponent(repoId).replace(/%2F/gi, '/')}/tree/main`;
+  const res = await fetchHfApiJson(treeUrl, hfToken, fetcher);
+  const rawList = Array.isArray(res.data)
+    ? (res.data as Array<{ type?: string; path?: string; size?: number; lfs?: { size?: number } }>)
+    : [];
+  const mapped: HuggingFaceRepoFile[] = [];
+  for (const entry of rawList) {
+    if (entry.type !== 'file' || !entry.path) continue;
+    const cls = classifyNeodragonFile(entry.path);
+    if (!cls) continue;
+    const size = Number(entry.lfs?.size ?? entry.size ?? 0);
+    mapped.push({
+      path: entry.path,
+      size: Number.isFinite(size) ? size : 0,
+      downloadUrl: `https://huggingface.co/${repoId}/resolve/main/${entry.path}`,
+      targetRole: cls.targetRole,
+      targetVault: 'sd_vault',
+      sdCategory: cls.sdCategory,
+      roleBadge: cls.roleBadge,
+    });
+  }
+  // Order core video files first, then optional T2V SSD1B first-frame files
+  mapped.sort((a, b) => {
+    const ca = classifyNeodragonFile(a.path);
+    const cb = classifyNeodragonFile(b.path);
+    const rankA = ca?.isCoreVideo ? 0 : 1;
+    const rankB = cb?.isCoreVideo ? 0 : 1;
+    if (rankA !== rankB) return rankA - rankB;
+    return a.path.localeCompare(b.path);
+  });
+  return mapped;
+}
+
 export async function fetchHuggingFaceRepoFiles(
   repoId: string,
   hfToken?: string,
   filter: HuggingFaceSearchFilter = 'all',
-  hintTags: string[] = []
+  hintTags: string[] = [],
+  fetcher?: typeof fetch
 ): Promise<HuggingFaceRepoFile[]> {
+  if (isNeodragonLiteRtRepo(repoId)) {
+    const neoFiles = await fetchNeodragonLiteRtRepoFiles(repoId, hfToken, fetcher).catch(() => []);
+    if (neoFiles.length > 0) {
+      return neoFiles;
+    }
+  }
   if (filter !== 'video') {
     return baseFetchHuggingFaceRepoFiles(repoId, hfToken, filter, hintTags);
   }

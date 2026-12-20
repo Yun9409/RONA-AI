@@ -1404,6 +1404,55 @@ export interface KoraOnDevicePlugin {
     modelName?: string;
     message?: string;
   }>;
+  startNeodragonVideoJob?(options: {
+    prompt: string;
+    inputMode: 't2v' | 'i2v';
+    initImageBase64?: string;
+    fps?: number;
+    seed?: number;
+    preferredBackend?: 'auto' | 'litert_cpu' | 'qairt_htp';
+    paths: {
+      dt5Encoder: string;
+      contextAdapter: string;
+      clipLEncoder: string;
+      clipGEncoder: string;
+      ditStage0: string;
+      ditStage1: string;
+      ditStage2: string;
+      vaeEncoder: string;
+      vaeDecoder: string;
+      clipVocab: string;
+      clipMerges: string;
+      t5SpieceModel: string;
+      ssd1bClipL?: string;
+      ssd1bClipG?: string;
+      ssd1bUnet?: string;
+      ssd1bVaeDecoder?: string;
+      qairtContextDir?: string;
+    };
+  }): Promise<{ ok: boolean; jobId: string }>;
+  getNeodragonVideoJobStatus?(options: { jobId?: string }): Promise<{
+    jobId?: string;
+    status: 'running' | 'completed' | 'cancelled' | 'failed';
+    stage?: string;
+    phase?: string;
+    percent?: number;
+    step?: number;
+    totalSteps?: number;
+    backend?: string;
+    savedToDisk?: boolean;
+    filePath?: string;
+    mimeType?: string;
+    fileSize?: number;
+    width?: number;
+    height?: number;
+    fps?: number;
+    frameCount?: number;
+    durationSec?: number;
+    thumbnailDataUrl?: string;
+    error?: string;
+  }>;
+  cancelNeodragonVideoJob?(): Promise<{ ok: boolean }>;
   addListener?(
     eventName: 'mediaAsrDownloadProgress',
     listenerFunc: (event: {
@@ -1452,6 +1501,7 @@ const RawKoraOnDevice = registerPlugin<KoraOnDevicePlugin>('KoraOnDevice');
 const NATIVE_ENGINE_SLOT_GUARDS: Record<string, { slot: string; label: string }> = {
   startSdServer: { slot: 'lana', label: 'Lana' },
   generateSdImage: { slot: 'lana', label: 'Lana' },
+  startNeodragonVideoJob: { slot: 'lana', label: 'Lana' },
   openMediaPlayer: { slot: 'media-player', label: '미디어' },
   downloadMediaAsrModel: { slot: 'media-player', label: '미디어' },
   searchMediaScenesWithEmbeddingGemma: { slot: 'media-player', label: '미디어' },

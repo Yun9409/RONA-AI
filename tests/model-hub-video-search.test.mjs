@@ -3,16 +3,20 @@ import { describe, it } from 'node:test';
 import {
   RECOMMENDED_VIDEO_MODELS,
   VIDEO_PIPELINE_TAGS,
+  classifyNeodragonFile,
   detectInstalledVideoModelKeys,
+  fetchHuggingFaceRepoFiles,
   inferVideoTaskBadges,
   parseModelHubLaunchParams,
   searchHuggingFaceVideoModelsPage,
 } from '../src/utils/modelHubAndComfy.ts';
 
 describe('모델허브 영상 모델 검색 · 파이프라인 태그 · 딥링크 전달', () => {
-  it('단일 추천 카탈로그에 검증된 4종 공개 영상 저장소가 포함된다', () => {
+  it('단일 추천 카탈로그에 Neodragon(.tflite/BF16)과 Wan 2.2 · MiniMax-H3 공개 저장소가 포함된다', () => {
     const repoIds = RECOMMENDED_VIDEO_MODELS.map((m) => m.repoId);
     assert.deepEqual(repoIds, [
+      'litert-community/Neo_Dragon',
+      'Qualcomm-AI-Research/Neodragon',
       'QuantStack/Wan2.2-TI2V-5B-GGUF',
       'isfs/wan-2.2-5b-ti2v-gguf-stable-diffusion-cpp',
       'QuantStack/Wan2.2-I2V-A14B-GGUF',
@@ -187,19 +191,44 @@ describe('모델허브 영상 모델 검색 · 파이프라인 태그 · 딥링�
     assert.equal(implicitVideoCtx.query, 'MiniMax-H3');
   });
 
-  it('로컬·서버 설치 영상 모델 키 감지가 Wan 2.2 5B/14B·MiniMax-H3·Neodragon을 구분한다', () => {
+  it('로컬·서버 설치 영상 모델 키 감지가 Wan 2.2 5B/14B·MiniMax-H3·Neodragon(.tflite)을 구분한다', async () => {
     assert.deepEqual(
       detectInstalledVideoModelKeys([
         'flux1-dev-Q4_K_S.gguf',
         'Wan2.2-TI2V-5B-Q4_K_M.gguf',
         'Wan2.2-I2V-A14B-Q4_K_M.gguf',
         'MiniMax-H3.safetensors',
+        'dit_stage0_10x16_int4.tflite',
       ]).sort(),
-      ['minimax_h3', 'wan22_14b', 'wan22_5b']
+      ['minimax_h3', 'neodragon', 'wan22_14b', 'wan22_5b']
     );
     assert.deepEqual(
       inferVideoTaskBadges({ repoId: 'QuantStack/Wan2.2-I2V-A14B-GGUF', tags: ['gguf'] }),
       ['I2V']
     );
+    assert.deepEqual(
+      inferVideoTaskBadges({ repoId: 'litert-community/Neo_Dragon', tags: ['litert', 'tflite'] }),
+      ['T2V', 'I2V']
+    );
+    assert.equal(classifyNeodragonFile('dit_stage0_10x16_int4.tflite')?.sdCategory, 'checkpoints');
+    assert.equal(classifyNeodragonFile('causal_video_vae_decoder.tflite')?.sdCategory, 'vae');
+    assert.equal(classifyNeodragonFile('t5_spiece.model')?.sdCategory, 'encoders');
+    assert.equal(classifyNeodragonFile('ssd_1b_unet_640x1024.tflite')?.isSsd1bFirstFrame, true);
+
+    const mockTreeFetch = async () =>
+      new Response(
+        JSON.stringify([
+          { type: 'file', path: 'dit_stage0_10x16_int4.tflite', size: 855_641_104 },
+          { type: 'file', path: 'causal_video_vae_decoder.tflite', size: 39_720_268 },
+          { type: 'file', path: 't5_spiece.model', size: 791_656 },
+          { type: 'file', path: 'ssd_1b_unet_640x1024.tflite', size: 5_314_769_280 },
+          { type: 'file', path: 'README.md', size: 5034 },
+        ]),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    const files = await fetchHuggingFaceRepoFiles('litert-community/Neo_Dragon', '', 'video', [], mockTreeFetch);
+    assert.equal(files.length, 4);
+    assert.equal(files[0].targetVault, 'sd_vault');
+    assert.equal(files[3].path, 'ssd_1b_unet_640x1024.tflite');
   });
 });

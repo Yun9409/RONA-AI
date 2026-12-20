@@ -466,6 +466,7 @@ public class KoraOnDevicePlugin extends Plugin {
     );
     private volatile String sdFallbackReason = "";
     private volatile String sdDiagnosticSummary = "";
+    private volatile boolean sdLastRunWasNeodragon = false;
     private volatile String sdLoadedComponentsSummary = "";
     private volatile String sdCurrentStage = "idle";
     private volatile String sdLastLogLine = "";
@@ -638,6 +639,7 @@ public class KoraOnDevicePlugin extends Plugin {
         }
         if ("opencl".equals(k)) return "OpenCL";
         if ("vulkan".equals(k)) return "Vulkan";
+        if ("litert_cpu".equals(k)) return "LiteRT CPU";
         if ("cpu".equals(k)) return "CPU";
         return "";
     }
@@ -6394,9 +6396,29 @@ public class KoraOnDevicePlugin extends Plugin {
                 alive = true;
             }
         }
+        final NeodragonJobState neoJob = activeNeodragonJob;
+        final boolean neoDiagMode = !alive && sdLastRunWasNeodragon && neoJob != null;
+        final boolean effAlive = neoDiagMode ? "running".equals(neoJob.status) : alive;
+        final int effExitCode = neoDiagMode
+            ? ("failed".equals(neoJob.status) ? 1 : 0)
+            : exitCode;
+        final String effStage;
+        if (neoDiagMode) {
+            if ("running".equals(neoJob.status)) {
+                effStage = neoJob.stage != null ? neoJob.stage : "generating";
+            } else if ("completed".equals(neoJob.status)) {
+                effStage = "done";
+            } else if ("cancelled".equals(neoJob.status)) {
+                effStage = "cancelled";
+            } else {
+                effStage = "error";
+            }
+        } else {
+            effStage = alive ? sdCurrentStage : (crashReason != null && !crashReason.isEmpty() ? "error" : "idle");
+        }
         JSObject ret = new JSObject();
-        ret.put("running", alive);
-        ret.put("exitCode", exitCode);
+        ret.put("running", effAlive);
+        ret.put("exitCode", effExitCode);
         ret.put("crashReason", crashReason != null ? crashReason : "");
         ret.put("port", sdPort);
         ret.put("baseUrl", "http://127.0.0.1:" + sdPort);
@@ -6405,7 +6427,7 @@ public class KoraOnDevicePlugin extends Plugin {
         ret.put("diagSummary", sdDiagnosticSummary != null ? sdDiagnosticSummary : "");
         ret.put("modelName", sdLoadedModel != null ? sdLoadedModel : "");
         ret.put("loadedComponents", sdLoadedComponentsSummary != null ? sdLoadedComponentsSummary : "");
-        ret.put("stage", alive ? sdCurrentStage : (crashReason != null && !crashReason.isEmpty() ? "error" : "idle"));
+        ret.put("stage", effStage);
         ret.put("timingSummary", sdLastTimingSummary != null ? sdLastTimingSummary : "");
         ret.put("stageTeMs", sdStageTeMs);
         ret.put("stageDitMs", sdStageDitMs);
@@ -6420,11 +6442,11 @@ public class KoraOnDevicePlugin extends Plugin {
         final boolean lightStatus = safeBool(call, "light", false);
         final int maxLogLines = Math.max(10, Math.min(SD_LOG_RING_MAX, safeInt(call, "maxLogLines", 120)));
         final long nowMs = System.currentTimeMillis();
-        ret.put("alive", alive);
+        ret.put("alive", effAlive);
         ret.put("backendKind", normalizeSdBackendKindLabel(sdBackendKind, sdActiveBackend));
         ret.put("cliArgsSummary", sdLastCliArgsSummary);
         ret.put("stageStartedAtMs", sdStageStartedAtMs);
-        ret.put("stageElapsedMs", alive && sdStageStartedAtMs > 0L ? Math.max(0L, nowMs - sdStageStartedAtMs) : 0L);
+        ret.put("stageElapsedMs", effAlive && sdStageStartedAtMs > 0L ? Math.max(0L, nowMs - sdStageStartedAtMs) : 0L);
         ret.put("teStartedAtMs", sdTeStartedAtMs);
         ret.put("ditStartedAtMs", sdDitStartedAtMs);
         ret.put("vaeStartedAtMs", sdVaeStartedAtMs);
@@ -6437,7 +6459,7 @@ public class KoraOnDevicePlugin extends Plugin {
             ret.put("fullLogs", getSdFullLogs(maxLogLines));
             ret.put("recentLogs", getSdRecentLogs(12));
             ret.put("logTail", getSdLogTail());
-        } else if (!lightStatus || !alive || "error".equals(sdCurrentStage)) {
+        } else if (!lightStatus || !effAlive || "error".equals(effStage)) {
             ret.put("fullLogs", "");
             ret.put("recentLogs", getSdRecentLogs(6));
             ret.put("logTail", getSdLogTail());
@@ -6450,8 +6472,8 @@ public class KoraOnDevicePlugin extends Plugin {
         ret.put("detectedHtpDevices", new JSONArray(sdDetectedHtpDevices));
         ret.put("hexagonArch", sdDetectedHexagonArch);
         ret.put("physicalCdspCount", sdDetectedPhysicalCdspCount);
-        ret.put("liveStep", alive ? sdLiveStep : 0);
-        ret.put("liveTotalSteps", alive ? sdLiveTotalSteps : 0);
+        ret.put("liveStep", neoDiagMode ? (effAlive ? neoJob.step : 0) : (alive ? sdLiveStep : 0));
+        ret.put("liveTotalSteps", neoDiagMode ? (effAlive ? neoJob.totalSteps : 0) : (alive ? sdLiveTotalSteps : 0));
         call.resolve(ret);
     }
 
@@ -6463,6 +6485,7 @@ public class KoraOnDevicePlugin extends Plugin {
         final boolean saveCompletedToDisk = safeBool(call, "saveCompletedToDisk", true);
         final String lastPreviewKey = safeTrimStr(call.getString("lastPreviewKey", ""));
         final boolean pollIncludeLogs = safeBool(call, "includeLogs", false);
+        final int expectedFps = Math.max(1, Math.min(60, safeInt(call, "expectedFps", 16)));
 
         if (!pollUrl.startsWith("http://127.0.0.1:") && !pollUrl.startsWith("http://localhost:")) {
             call.reject("Invalid local SD poll URL");
@@ -6623,7 +6646,7 @@ public class KoraOnDevicePlugin extends Plugin {
                         if (rawVideoB64.startsWith("data:") && commaIdx >= 0) {
                             rawVideoB64 = rawVideoB64.substring(commaIdx + 1);
                         }
-                        final int reportedFps = resultObj != null ? Math.max(1, resultObj.optInt("fps", 16)) : 16;
+                        final int reportedFps = resultObj != null ? Math.max(1, resultObj.optInt("fps", expectedFps)) : expectedFps;
                         final int reportedFrames = resultObj != null ? Math.max(0, resultObj.optInt("frame_count", 0)) : 0;
                         final String reportedFormat = resultObj != null ? safeTrimStr(resultObj.optString("output_format", "")) : "";
                         final String reportedMime = resultObj != null ? safeTrimStr(resultObj.optString("mime_type", "")) : "";
@@ -6755,12 +6778,14 @@ public class KoraOnDevicePlugin extends Plugin {
         final String highNoiseDiffusionModelPath = safeTrimStr(call.getString("highNoiseDiffusionModelPath", ""));
         final String uncondDiffusionModelPath = safeTrimStr(call.getString("uncondDiffusionModelPath", ""));
         final String vaePath = safeTrimStr(call.getString("vaePath", ""));
+        final String audioVaePath = safeTrimStr(call.getString("audioVaePath", ""));
         final String taePath = safeTrimStr(call.getString("taePath", ""));
         final String clipLPath = safeTrimStr(call.getString("clipLPath", ""));
         final String clipGPath = safeTrimStr(call.getString("clipGPath", ""));
         final String t5xxlPath = safeTrimStr(call.getString("t5xxlPath", ""));
         final String llmPath = safeTrimStr(call.getString("llmPath", ""));
         final String llmVisionPath = safeTrimStr(call.getString("llmVisionPath", ""));
+        final String embeddingsConnectorsPath = safeTrimStr(call.getString("embeddingsConnectorsPath", ""));
         final String clipVisionPath = safeTrimStr(call.getString("clipVisionPath", ""));
         final String tokenizerPath = safeTrimStr(call.getString("tokenizerPath", ""));
         final String controlNetPath = safeTrimStr(call.getString("controlNetPath", ""));
@@ -6847,6 +6872,11 @@ public class KoraOnDevicePlugin extends Plugin {
                         call.reject("선택한 VAE 파일을 찾을 수 없습니다: " + vaePath);
                         return;
                     }
+                    String resAudioVae = resolveSdInputPath(audioVaePath, sdVaultRoot, "vae", effModelDir);
+                    if (resAudioVae == null) {
+                        call.reject("선택한 오디오 VAE 파일을 찾을 수 없습니다: " + audioVaePath);
+                        return;
+                    }
                     String resTae = resolveSdInputPath(taePath, sdVaultRoot, "vae", effModelDir);
                     if (resTae == null) {
                         call.reject("선택한 TAE 파일을 찾을 수 없습니다: " + taePath);
@@ -6875,6 +6905,11 @@ public class KoraOnDevicePlugin extends Plugin {
                     String resLlmVision = resolveSdInputPath(llmVisionPath, sdVaultRoot, "encoders", effModelDir);
                     if (resLlmVision == null) {
                         call.reject("LLM 비전 인코더 파일을 찾을 수 없습니다: " + llmVisionPath);
+                        return;
+                    }
+                    String resEmbeddingsConnectors = resolveSdInputPath(embeddingsConnectorsPath, sdVaultRoot, "encoders", effModelDir);
+                    if (resEmbeddingsConnectors == null) {
+                        call.reject("임베딩 커넥터 파일을 찾을 수 없습니다: " + embeddingsConnectorsPath);
                         return;
                     }
                     String resClipVision = resolveSdInputPath(clipVisionPath, sdVaultRoot, "encoders", effModelDir);
@@ -6958,8 +6993,8 @@ public class KoraOnDevicePlugin extends Plugin {
                     String reqSignature = String.join("|",
                         String.valueOf(port),
                         effCkpt, effDiff, resHighNoise, resUncond,
-                        resVae, resTae, resClipL, resClipG, resT5,
-                        resLlm, resLlmVision, resClipVision, resTokenizer, resControlNet,
+                        resVae, resAudioVae, resTae, resClipL, resClipG, resT5,
+                        resLlm, resLlmVision, resEmbeddingsConnectors, resClipVision, resTokenizer, resControlNet,
                         effServerWeightType, prediction, vaeFormat, rngType, tensorTypeRules, loraApplyMode,
                         requestedBackend, hexagonDevicesSpec, String.valueOf(vramBudgetMb), autoFit, effModelDir, effLoraDir, extraArgs,
                         String.valueOf(requestedThreads), flashAttn, mmapMode,
@@ -7053,8 +7088,8 @@ public class KoraOnDevicePlugin extends Plugin {
                         reqSignature = String.join("|",
                             String.valueOf(port),
                             effCkpt, effDiff, resHighNoise, resUncond,
-                            resVae, resTae, resClipL, resClipG, resT5,
-                            resLlm, resLlmVision, resClipVision, resTokenizer, resControlNet,
+                            resVae, resAudioVae, resTae, resClipL, resClipG, resT5,
+                            resLlm, resLlmVision, resEmbeddingsConnectors, resClipVision, resTokenizer, resControlNet,
                             effServerWeightType, prediction, vaeFormat, rngType, tensorTypeRules, loraApplyMode,
                             requestedBackend, hexagonDevicesSpec, String.valueOf(vramBudgetMb), autoFit, effModelDir, effLoraDir, extraArgs,
                             String.valueOf(requestedThreads), flashAttn, mmapMode,
@@ -7090,8 +7125,8 @@ public class KoraOnDevicePlugin extends Plugin {
                         launchErr = launchSdServer(
                             sdBin, port, effDisplayName, effModelDir, effLoraDir,
                             effCkpt, effDiff, resHighNoise, resUncond,
-                            resVae, resTae, resClipL, resClipG, resT5,
-                            resLlm, resLlmVision, resClipVision, resTokenizer, resControlNet,
+                            resVae, resAudioVae, resTae, resClipL, resClipG, resT5,
+                            resLlm, resLlmVision, resEmbeddingsConnectors, resClipVision, resTokenizer, resControlNet,
                             effServerWeightType, prediction, vaeFormat, rngType, tensorTypeRules, loraApplyMode,
                             modeThreads, vramBudgetMb, autoFit, flashAttn, mmapMode, offloadParamsToCpu,
                             keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
@@ -7104,8 +7139,8 @@ public class KoraOnDevicePlugin extends Plugin {
                             launchErr = launchSdServer(
                                 sdBin, port, effDisplayName, effModelDir, effLoraDir,
                                 effCkpt, effDiff, resHighNoise, resUncond,
-                                resVae, resTae, resClipL, resClipG, resT5,
-                                resLlm, resLlmVision, resClipVision, resTokenizer, resControlNet,
+                                resVae, resAudioVae, resTae, resClipL, resClipG, resT5,
+                                resLlm, resLlmVision, resEmbeddingsConnectors, resClipVision, resTokenizer, resControlNet,
                                 effServerWeightType, prediction, vaeFormat, rngType, tensorTypeRules, loraApplyMode,
                                 modeThreads, vramBudgetMb, autoFit, flashAttn, mmapMode, offloadParamsToCpu,
                                 keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
@@ -7216,12 +7251,14 @@ public class KoraOnDevicePlugin extends Plugin {
         String highNoisePath,
         String uncondPath,
         String vaePath,
+        String audioVaePath,
         String taePath,
         String clipLPath,
         String clipGPath,
         String t5xxlPath,
         String llmPath,
         String llmVisionPath,
+        String embeddingsConnectorsPath,
         String clipVisionPath,
         String tokenizerPath,
         String controlNetPath,
@@ -7256,6 +7293,7 @@ public class KoraOnDevicePlugin extends Plugin {
         final int effCompat = (useCpuOnly || useHexagon || useOpenCl) ? 0 : Math.max(vulkanSafeMode ? 1 : 0, Math.min(2, vulkanCompatLevel));
         final boolean isSafeOrCompat = !useCpuOnly && !useHexagon && !useOpenCl && effCompat > 0;
         sdPort = port;
+        sdLastRunWasNeodragon = false;
         sdLoadedModel = displayName;
         sdLoadedSignature = "";
         sdBackendKind = useCpuOnly ? "cpu" : (useHexagon ? "hexagon" : (useOpenCl ? "opencl" : "vulkan"));
@@ -7340,6 +7378,10 @@ public class KoraOnDevicePlugin extends Plugin {
             cmd.add("--vae");
             cmd.add(vaePath);
         }
+        if (!audioVaePath.isEmpty()) {
+            cmd.add("--audio-vae");
+            cmd.add(audioVaePath);
+        }
         if (!taePath.isEmpty()) {
             cmd.add("--tae");
             cmd.add(taePath);
@@ -7363,6 +7405,10 @@ public class KoraOnDevicePlugin extends Plugin {
         if (!llmVisionPath.isEmpty()) {
             cmd.add("--llm_vision");
             cmd.add(llmVisionPath);
+        }
+        if (!embeddingsConnectorsPath.isEmpty()) {
+            cmd.add("--embeddings-connectors");
+            cmd.add(embeddingsConnectorsPath);
         }
         if (!clipVisionPath.isEmpty()) {
             cmd.add("--clip_vision");
@@ -7456,6 +7502,8 @@ public class KoraOnDevicePlugin extends Plugin {
         if (!t5xxlPath.isEmpty()) compParts.add("t5xxl=" + new File(t5xxlPath).getName());
         if (!tokenizerPath.isEmpty()) compParts.add("tokenizer=" + new File(tokenizerPath).getName());
         if (!vaePath.isEmpty()) compParts.add("vae=" + new File(vaePath).getName());
+        if (!audioVaePath.isEmpty()) compParts.add("audio_vae=" + new File(audioVaePath).getName());
+        if (!embeddingsConnectorsPath.isEmpty()) compParts.add("connectors=" + new File(embeddingsConnectorsPath).getName());
         if (!taePath.isEmpty()) compParts.add("tae=" + new File(taePath).getName());
         sdLoadedComponentsSummary = String.join(", ", compParts);
 
@@ -17412,6 +17460,11 @@ public class KoraOnDevicePlugin extends Plugin {
         volatile int frameCount = NeodragonVideoEngine.VIDEO_FRAMES;
         volatile double durationSec = 0.0;
         volatile String thumbnailDataUrl = "";
+        volatile long stageTeMs = 0L;
+        volatile long stageDitMs = 0L;
+        volatile int stageDitSteps = 0;
+        volatile long stageVaeMs = 0L;
+        volatile String timingSummary = "";
         volatile String error = "";
 
         NeodragonJobState(String jobId) {
@@ -17420,6 +17473,20 @@ public class KoraOnDevicePlugin extends Plugin {
     }
 
     private volatile NeodragonJobState activeNeodragonJob = null;
+
+    private void appendNeodragonDiagLog(String line) {
+        if (line == null || line.trim().isEmpty()) return;
+        String clean = line.trim();
+        sdLastLogLine = clean;
+        sdLastLogAtMs = System.currentTimeMillis();
+        synchronized (sdLogRing) {
+            if (sdLogRing.size() >= SD_LOG_RING_MAX) {
+                sdLogRing.removeFirst();
+            }
+            sdLogRing.addLast(clean);
+        }
+        enqueueSdLastRunLogLine(clean);
+    }
 
     @PluginMethod
     public void startNeodragonVideoJob(PluginCall call) {
@@ -17434,8 +17501,11 @@ public class KoraOnDevicePlugin extends Plugin {
         final String initImageBase64 = safeTrimStr(call.getString("initImageBase64", ""));
         final String fitMode = safeTrimStr(call.getString("fitMode", "contain_pad"));
         final String padColorHex = safeTrimStr(call.getString("padColor", "#000000"));
-        final int fps = safeInt(call, "fps", 8);
-        final long seed = call.getInt("seed", -1) != null ? call.getInt("seed", -1).longValue() : -1L;
+        final int fps = Math.max(4, Math.min(60, safeInt(call, "fps", 8)));
+        final int targetFrames = NeodragonVideoEngine.snapFrameCount(
+            safeInt(call, "targetFrames", NeodragonVideoEngine.VIDEO_FRAMES)
+        );
+        final long seed = call.getData() != null ? call.getData().optLong("seed", -1L) : -1L;
         final String preferredBackend = safeTrimStr(call.getString("preferredBackend", "auto"));
 
         final JSObject pathsObj = call.getObject("paths", new JSObject());
@@ -17467,7 +17537,16 @@ public class KoraOnDevicePlugin extends Plugin {
         final Context appCtx = rawCtx.getApplicationContext() != null ? rawCtx.getApplicationContext() : rawCtx;
         final String jobId = "neodragon-" + System.currentTimeMillis() + "-" + (int) (Math.random() * 10000);
         final NeodragonJobState state = new NeodragonJobState(jobId);
+        state.fps = fps;
+        state.frameCount = targetFrames;
         activeNeodragonJob = state;
+
+        final int chunks = NeodragonVideoEngine.computeChunkCount(targetFrames);
+        final String diagHeader = String.format(
+            Locale.US,
+            "mode=%s · 512x320 · %dfps · %d프레임(%d청크) · seed=%d · fit=%s",
+            inputMode, fps, targetFrames, chunks, seed, fitMode
+        );
 
         NEODRAGON_VIDEO_EXECUTOR.execute(() -> {
             try {
@@ -17475,6 +17554,30 @@ public class KoraOnDevicePlugin extends Plugin {
                 state.phase = "다른 로컬 엔진 메모리 정리 중…";
                 state.percent = 3;
                 ensureAllLocalEnginesUnloadedInternal("neodragon_video", appCtx);
+
+                // Initialize unified diagnostics snapshot for Neodragon in-process LiteRT CPU execution
+                sdLastRunWasNeodragon = true;
+                sdLoadedModel = "Neodragon (LiteRT CPU)";
+                sdActiveBackend = "Neodragon LiteRT CPU (5D 안전 실행)";
+                sdBackendKind = "litert_cpu";
+                sdLastCliArgsSummary = diagHeader;
+                sdFallbackReason = "";
+                sdLastCrashReason = "";
+                sdLastExitCode = 0;
+                sdStageTeMs = 0L;
+                sdStageDitMs = 0L;
+                sdStageDitSteps = 0;
+                sdStageVaeMs = 0L;
+                sdTimingCycleDone = false;
+                sdLastTimingSummary = "";
+                sdLastPollError = "";
+                sdLastPollHttpStatus = 0;
+                synchronized (sdLogRing) {
+                    sdLogRing.clear();
+                }
+                resetSdLastRunLogFileAsync("Neodragon LiteRT CPU | " + diagHeader);
+                setSdCurrentStage("loading");
+                appendNeodragonDiagLog("[Neodragon] 로컬 LiteRT CPU 엔진 준비 완료 | " + diagHeader);
 
                 File outDir = new File(appCtx.getFilesDir(), "rona_generated_videos");
                 if (!outDir.exists()) {
@@ -17491,6 +17594,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     fitMode,
                     padColorHex,
                     fps,
+                    targetFrames,
                     seed,
                     preferredBackend,
                     modelPaths,
@@ -17506,6 +17610,34 @@ public class KoraOnDevicePlugin extends Plugin {
                         state.percent = percent;
                         state.step = step;
                         state.totalSteps = totalSteps;
+                        setSdCurrentStage(stage);
+                        sdLiveStep = step;
+                        sdLiveTotalSteps = totalSteps;
+                        if (phase != null && !phase.isEmpty()) {
+                            appendNeodragonDiagLog("[Neodragon][" + stage + "] " + phase);
+                        }
+                    },
+                    (teMs, ditMs, ditSteps, vaeMs, logLine) -> {
+                        state.stageTeMs = teMs;
+                        state.stageDitMs = ditMs;
+                        state.stageDitSteps = ditSteps;
+                        state.stageVaeMs = vaeMs;
+                        sdStageTeMs = teMs;
+                        sdStageDitMs = ditMs;
+                        sdStageDitSteps = ditSteps;
+                        sdStageVaeMs = vaeMs;
+                        sdLastTimingSummary = String.format(
+                            Locale.US,
+                            "TE %.1fs · DiT %.1fs (%d단계) · VAE %.1fs",
+                            teMs / 1000.0,
+                            ditMs / 1000.0,
+                            ditSteps,
+                            vaeMs / 1000.0
+                        );
+                        state.timingSummary = sdLastTimingSummary;
+                        if (logLine != null && !logLine.isEmpty()) {
+                            appendNeodragonDiagLog(logLine);
+                        }
                     }
                 );
                 state.backend = result.backendId;
@@ -17518,6 +17650,28 @@ public class KoraOnDevicePlugin extends Plugin {
                 state.frameCount = result.videoInfo.frameCount;
                 state.durationSec = result.videoInfo.durationSec;
                 state.thumbnailDataUrl = result.videoInfo.thumbnailDataUrl;
+                state.stageTeMs = result.timings.teMs;
+                state.stageDitMs = result.timings.ditMs;
+                state.stageDitSteps = result.timings.ditSteps;
+                state.stageVaeMs = result.timings.vaeMs;
+                sdStageTeMs = result.timings.teMs;
+                sdStageDitMs = result.timings.ditMs;
+                sdStageDitSteps = result.timings.ditSteps;
+                sdStageVaeMs = result.timings.vaeMs;
+                sdLastTimingSummary = String.format(
+                    Locale.US,
+                    "TE %.1fs · DiT %.1fs (%d단계) · VAE %.1fs",
+                    result.timings.teMs / 1000.0,
+                    result.timings.ditMs / 1000.0,
+                    result.timings.ditSteps,
+                    result.timings.vaeMs / 1000.0
+                );
+                state.timingSummary = sdLastTimingSummary;
+                sdTimingCycleDone = true;
+                sdLastExitCode = 0;
+                sdLastCrashReason = "";
+                setSdCurrentStage("done");
+                flushSdLastRunLogNow();
                 state.percent = 100;
                 state.stage = "done";
                 state.phase = "Neodragon 영상 생성 완료";
@@ -17526,16 +17680,29 @@ public class KoraOnDevicePlugin extends Plugin {
                 state.status = "cancelled";
                 state.stage = "cancelled";
                 state.phase = ce.getMessage();
+                sdLastExitCode = 0;
+                setSdCurrentStage("idle");
+                appendNeodragonDiagLog("[Neodragon] 사용자 요청으로 생성 중단");
+                flushSdLastRunLogNow();
             } catch (Throwable t) {
                 if (state.cancelled.get()) {
                     state.status = "cancelled";
                     state.stage = "cancelled";
                     state.phase = "Neodragon 영상 생성을 중단했습니다.";
+                    sdLastExitCode = 0;
+                    setSdCurrentStage("idle");
+                    appendNeodragonDiagLog("[Neodragon] 생성 중단");
+                    flushSdLastRunLogNow();
                 } else {
                     state.status = "failed";
                     state.stage = "error";
                     state.error = NeodragonVideoEngine.recordAndFormatUserError(appCtx, t);
                     state.phase = state.error;
+                    sdLastExitCode = 1;
+                    sdLastCrashReason = state.error;
+                    setSdCurrentStage("error");
+                    appendNeodragonDiagLog("[Neodragon][ERROR] " + state.error);
+                    flushSdLastRunLogNow();
                 }
             }
         });
@@ -17565,6 +17732,11 @@ public class KoraOnDevicePlugin extends Plugin {
         ret.put("step", st.step);
         ret.put("totalSteps", st.totalSteps);
         ret.put("backend", st.backend);
+        ret.put("stageTeMs", st.stageTeMs);
+        ret.put("stageDitMs", st.stageDitMs);
+        ret.put("stageDitSteps", st.stageDitSteps);
+        ret.put("stageVaeMs", st.stageVaeMs);
+        ret.put("timingSummary", st.timingSummary);
         if ("completed".equals(st.status)) {
             ret.put("savedToDisk", !st.filePath.isEmpty());
             ret.put("filePath", st.filePath);

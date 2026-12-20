@@ -112,4 +112,38 @@ public class NeodragonVideoEngineTest {
         Throwable friendly = new IOException("참조 이미지를 디코딩하지 못했습니다.");
         assertEquals("참조 이미지를 디코딩하지 못했습니다.", NeodragonVideoEngine.formatUserErrorMessage(friendly));
     }
+
+    @Test
+    public void multiChunkFrameSnapAndReverseCropWorkCorrectly() {
+        assertEquals(1, NeodragonVideoEngine.computeChunkCount(9));
+        assertEquals(9, NeodragonVideoEngine.snapFrameCount(5));
+        assertEquals(17, NeodragonVideoEngine.snapFrameCount(17));
+        assertEquals(25, NeodragonVideoEngine.snapFrameCount(24));
+        assertEquals(33, NeodragonVideoEngine.snapFrameCount(33));
+        assertEquals(49, NeodragonVideoEngine.snapFrameCount(99));
+
+        NeodragonVideoEngine.FitPlacement padded43 =
+            NeodragonVideoEngine.computeFitPlacement(832, 624, 512, 320, false);
+        NeodragonVideoEngine.CropRect crop43 =
+            NeodragonVideoEngine.computeReverseCropRect(padded43, 512, 320);
+        assertTrue(crop43 != null);
+        assertEquals(0, crop43.width % 2);
+        assertEquals(0, crop43.height % 2);
+        assertEquals(426, crop43.width);
+        assertEquals(320, crop43.height);
+        assertTrue(crop43.left >= 42 && crop43.left + crop43.width <= 512);
+
+        NeodragonVideoEngine.FitPlacement exact =
+            NeodragonVideoEngine.computeFitPlacement(512, 320, 512, 320, false);
+        assertEquals(null, NeodragonVideoEngine.computeReverseCropRect(exact, 512, 320));
+
+        NeodragonVideoEngine.ModelPaths emptyPaths = new NeodragonVideoEngine.ModelPaths(
+            "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""
+        );
+        NeodragonVideoEngine.Request req30 = new NeodragonVideoEngine.Request(
+            "test", "i2v", "", "contain_pad", "#000000", 30, 25, 123L, "litert_cpu", emptyPaths, null
+        );
+        assertEquals(30, req30.fps);
+        assertEquals(25, req30.targetFrames);
+    }
 }

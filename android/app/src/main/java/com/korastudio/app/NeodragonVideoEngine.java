@@ -56,7 +56,52 @@ final class NeodragonVideoEngine {
     static final int LATENT_C = 16;
     static final int LATENT_H = VIDEO_HEIGHT / 8; // 40
     static final int LATENT_W = VIDEO_WIDTH / 8;  // 64
-    static final int VIDEO_FRAMES = 9;            // 2 latent units -> 9 decoded frames
+    static final int VIDEO_FRAMES = 9;            // 1 chunk: 2 latent units -> 9 decoded frames
+    static final int FRAMES_PER_EXTRA_CHUNK = 8;  // Each chained chunk appends 8 new frames (9, 17, 25, 33, 41, 49)
+    static final int MAX_CHUNKS = 6;              // Up to 49 frames max on mobile
+
+    static int computeChunkCount(int targetFrames) {
+        if (targetFrames <= VIDEO_FRAMES) return 1;
+        int chunks = (int) Math.round((double) (targetFrames - 1) / (double) FRAMES_PER_EXTRA_CHUNK);
+        return Math.max(1, Math.min(MAX_CHUNKS, chunks));
+    }
+
+    static int snapFrameCount(int targetFrames) {
+        return 1 + computeChunkCount(targetFrames) * FRAMES_PER_EXTRA_CHUNK;
+    }
+
+    static final class CropRect {
+        final int left;
+        final int top;
+        final int width;
+        final int height;
+
+        CropRect(int left, int top, int width, int height) {
+            this.left = left;
+            this.top = top;
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    /**
+     * Computes even-aligned reverse-crop coordinates from contain-pad placement
+     * so padded letterbox/pillarbox bars are removed right after VAE decode.
+     * Returns null when the image already fills the full canvas.
+     */
+    static CropRect computeReverseCropRect(FitPlacement place, int canvasW, int canvasH) {
+        if (place == null || canvasW < 16 || canvasH < 16) return null;
+        int rawW = Math.max(16, Math.min(canvasW, place.dstRight - place.dstLeft));
+        int rawH = Math.max(16, Math.min(canvasH, place.dstBottom - place.dstTop));
+        if (rawW >= canvasW - 1 && rawH >= canvasH - 1) {
+            return null;
+        }
+        int evenW = Math.max(16, rawW & ~1);
+        int evenH = Math.max(16, rawH & ~1);
+        int left = Math.max(0, Math.min(canvasW - evenW, place.dstLeft + (rawW - evenW) / 2));
+        int top = Math.max(0, Math.min(canvasH - evenH, place.dstTop + (rawH - evenH) / 2));
+        return new CropRect(left, top, evenW, evenH);
+    }
 
     private static final float VAE_SCALE_FACTOR = 0.5430f;
     private static final float VAE_SHIFT_FACTOR = 0.1490f;
@@ -74,13 +119,27 @@ final class NeodragonVideoEngine {
         void onProgress(String stage, String phase, int percent, int step, int totalSteps);
     }
 
+    interface DiagnosticsListener {
+        void onStageTiming(long teMs, long ditMs, int ditSteps, long vaeMs, String logLine);
+    }
+
+    static final class StageTimings {
+        long teMs;
+        long ditMs;
+        int ditSteps;
+        long vaeMs;
+        long encodeMs;
+        int chunkCount;
+    }
+
     static final class Request {
         final String prompt;
         final String inputMode; // "t2v" or "i2v"
         final String initImageBase64;
-        final String fitMode; // "contain_pad" (default safe pad) or "crop_frame"
+        final String fitMode; // "contain_pad" (default safe pad + reverse-crop) or "crop_frame"
         final String padColorHex;
         final int fps;
+        final int targetFrames;
         final long seed;
         final String preferredBackend; // "auto", "litert_cpu", "qairt_htp"
         final ModelPaths paths;
@@ -96,7 +155,7 @@ final class NeodragonVideoEngine {
             ModelPaths paths,
             File outputMp4
         ) {
-            this(prompt, inputMode, initImageBase64, "contain_pad", "#000000", fps, seed, preferredBackend, paths, outputMp4);
+            this(prompt, inputMode, initImageBase64, "contain_pad", "#000000", fps, VIDEO_FRAMES, seed, preferredBackend, paths, outputMp4);
         }
 
         Request(
@@ -111,12 +170,29 @@ final class NeodragonVideoEngine {
             ModelPaths paths,
             File outputMp4
         ) {
+            this(prompt, inputMode, initImageBase64, fitMode, padColorHex, fps, VIDEO_FRAMES, seed, preferredBackend, paths, outputMp4);
+        }
+
+        Request(
+            String prompt,
+            String inputMode,
+            String initImageBase64,
+            String fitMode,
+            String padColorHex,
+            int fps,
+            int targetFrames,
+            long seed,
+            String preferredBackend,
+            ModelPaths paths,
+            File outputMp4
+        ) {
             this.prompt = prompt != null ? prompt.trim() : "";
             this.inputMode = "i2v".equalsIgnoreCase(inputMode) ? "i2v" : "t2v";
             this.initImageBase64 = initImageBase64 != null ? initImageBase64.trim() : "";
             this.fitMode = "crop_frame".equalsIgnoreCase(fitMode) ? "crop_frame" : "contain_pad";
             this.padColorHex = (padColorHex != null && !padColorHex.trim().isEmpty()) ? padColorHex.trim() : "#000000";
-            this.fps = Math.max(4, Math.min(24, fps > 0 ? fps : 8));
+            this.fps = Math.max(4, Math.min(60, fps > 0 ? fps : 8));
+            this.targetFrames = snapFrameCount(targetFrames > 0 ? targetFrames : VIDEO_FRAMES);
             this.seed = seed >= 0 ? seed : System.nanoTime();
             this.preferredBackend = preferredBackend != null ? preferredBackend.trim() : "auto";
             this.paths = paths;
@@ -221,12 +297,14 @@ final class NeodragonVideoEngine {
         final String mimeType;
         final String backendId;
         final RonaVideoTranscoder.VideoInfo videoInfo;
+        final StageTimings timings;
 
-        Result(File videoFile, String mimeType, String backendId, RonaVideoTranscoder.VideoInfo videoInfo) {
+        Result(File videoFile, String mimeType, String backendId, RonaVideoTranscoder.VideoInfo videoInfo, StageTimings timings) {
             this.videoFile = videoFile;
             this.mimeType = mimeType;
             this.backendId = backendId;
             this.videoInfo = videoInfo;
+            this.timings = timings != null ? timings : new StageTimings();
         }
     }
 
@@ -246,7 +324,9 @@ final class NeodragonVideoEngine {
             Context ctx,
             Request req,
             AtomicBoolean cancelled,
-            ProgressListener listener
+            ProgressListener listener,
+            DiagnosticsListener diagListener,
+            StageTimings timings
         ) throws IOException;
     }
 
@@ -273,7 +353,9 @@ final class NeodragonVideoEngine {
             Context ctx,
             Request req,
             AtomicBoolean cancelled,
-            ProgressListener listener
+            ProgressListener listener,
+            DiagnosticsListener diagListener,
+            StageTimings timings
         ) throws IOException {
             throw new IOException(
                 "QAIRT Hexagon NPU 컨텍스트 바이너리 런타임이 아직 기기에 구성되지 않았습니다. LiteRT CPU 경로를 사용해 주세요."
@@ -284,6 +366,8 @@ final class NeodragonVideoEngine {
     /**
      * Production LiteRT 2.x CPU backend executing published litert-community/Neo_Dragon .tflite graphs.
      * Strictly uses Accelerator.CPU (never GPU delegate) to avoid 5D tensor rank-4 crashes.
+     * Supports multi-chunk autoregressive chaining (9, 17, 25, 33, 41, 49 frames) and reverse-crop
+     * restoration of padded aspect ratios right after VAE decoding.
      */
     static final class LiteRtCpuBackend implements NeodragonBackend {
         @Override
@@ -301,11 +385,20 @@ final class NeodragonVideoEngine {
             Context ctx,
             Request req,
             AtomicBoolean cancelled,
-            ProgressListener listener
+            ProgressListener listener,
+            DiagnosticsListener diagListener,
+            StageTimings timings
         ) throws IOException {
             ModelPaths p = req.paths;
             if (!p.hasCoreLiteRtFiles()) {
                 throw new IOException("Neodragon LiteRT 필수 모델 파일이 부족합니다.");
+            }
+            // Guard against accidentally wiring SSD1B CLIP encoders into Neodragon's DiT text path
+            if (isSsd1bClipPath(p.clipLEncoder) || isSsd1bClipPath(p.clipGEncoder)) {
+                throw new IOException(
+                    "Neodragon DiT 전용 CLIP 인코더(clip_l_text_encoder / clip_g_text_encoder) 경로에 "
+                        + "SSD1B 인코더가 잘못 연결되었습니다. 모델 구성품을 확인해 주세요."
+                );
             }
             boolean useInitImage = "i2v".equals(req.inputMode) && !req.initImageBase64.isEmpty();
             if (!useInitImage && !p.hasSsd1bFiles()) {
@@ -339,10 +432,29 @@ final class NeodragonVideoEngine {
                     // Ignore ActivityManager lookup errors
                 }
             }
-            int totalSteps = useInitImage ? 8 : 12;
+
+            final int numChunks = computeChunkCount(req.targetFrames);
+            final int snappedFrames = 1 + numChunks * FRAMES_PER_EXTRA_CHUNK;
+            timings.chunkCount = numChunks;
+            // Base steps: (firstFrame: 1 or 4) + TE(2) + per-chunk(VAE_enc + DiT*3 + VAE_dec = 5)
+            final int totalSteps = (useInitImage ? 1 : 4) + 2 + numChunks * 5;
             int step = 0;
 
-            emit(listener, "loading", "토크나이저 및 LiteRT CPU 런타임 초기화 중…", 4, step, totalSteps);
+            emit(listener, "loading", "토크나이저 및 LiteRT CPU 런타임 초기화 중…", 3, step, totalSteps);
+            emitDiag(
+                diagListener,
+                timings,
+                String.format(
+                    Locale.US,
+                    "[Neodragon] 시작 mode=%s targetFrames=%d(%d청크) fps=%d seed=%d fitMode=%s",
+                    useInitImage ? "i2v" : "t2v",
+                    snappedFrames,
+                    numChunks,
+                    req.fps,
+                    req.seed,
+                    req.fitMode
+                )
+            );
             ClipBpeTokenizer clipTok = new ClipBpeTokenizer(new File(p.clipVocab), new File(p.clipMerges));
             T5SentencePieceTokenizer t5Tok = new T5SentencePieceTokenizer(new File(p.t5SpieceModel));
 
@@ -353,6 +465,9 @@ final class NeodragonVideoEngine {
             int cpuThreads = Math.max(2, Math.min(6, Runtime.getRuntime().availableProcessors()));
             Environment env = null;
             Bitmap firstFrameBmp = null;
+            Bitmap nextChunkSeedBmp = null;
+            List<Bitmap> outputFrames = new ArrayList<>(snappedFrames);
+            boolean succeeded = false;
             try {
                 try {
                     env = Environment.create(ctx);
@@ -361,48 +476,38 @@ final class NeodragonVideoEngine {
                 }
 
                 // Step 1: First frame (I2V user image or T2V SSD1B 4-step LCM)
+                CropRect reverseCropRect = null;
                 if (useInitImage) {
-                    emit(listener, "conditioning", "참조 이미지 준비 중 (320×512)…", 10, ++step, totalSteps);
+                    emit(listener, "conditioning", "참조 이미지 준비 중 (512×320)…", 6, ++step, totalSteps);
                     firstFrameBmp = decodeBase64Bitmap(req.initImageBase64);
                     if (firstFrameBmp == null) {
                         throw new IOException("참조 이미지를 디코딩하지 못했습니다.");
                     }
+                    if (!"crop_frame".equals(req.fitMode)) {
+                        FitPlacement place = computeFitPlacement(
+                            firstFrameBmp.getWidth(),
+                            firstFrameBmp.getHeight(),
+                            VIDEO_WIDTH,
+                            VIDEO_HEIGHT,
+                            false
+                        );
+                        reverseCropRect = computeReverseCropRect(place, VIDEO_WIDTH, VIDEO_HEIGHT);
+                    }
                 } else {
+                    long ssdStart = System.currentTimeMillis();
                     firstFrameBmp = runSsd1bFirstFrame(
                         env, cpuThreads, p, clipTok, fullPrompt, rng, cancelled, listener, step, totalSteps
                     );
                     step += 4;
+                    long ssdElapsed = Math.max(1L, System.currentTimeMillis() - ssdStart);
+                    timings.teMs += ssdElapsed;
+                    emitDiag(diagListener, timings, String.format(Locale.US, "[Neodragon] SSD1B 첫 프레임 생성 완료 (%.2fs)", ssdElapsed / 1000.0));
                 }
                 checkCancelled(cancelled);
 
-                // Step 2: Causal Video VAE encode first frame [1,3,1,320,512] -> [1,16,1,40,64]
-                emit(listener, "conditioning", "첫 프레임 VAE 인코딩 중 (512×320)…", 22, ++step, totalSteps);
-                boolean cropMode = useInitImage && "crop_frame".equals(req.fitMode);
-                int padColor = parsePadColor(req.padColorHex);
-                float[] firstFrameInput = bitmapToCthwNormalized(firstFrameBmp, VIDEO_WIDTH, VIDEO_HEIGHT, cropMode, padColor);
-                if (!firstFrameBmp.isRecycled()) {
-                    firstFrameBmp.recycle();
-                }
-                firstFrameBmp = null;
-
-                float[] unit0Raw = runSingleFloatOutput(
-                    env,
-                    p.vaeEncoder,
-                    cpuThreads,
-                    Collections.singletonList(TensorInput.ofFloat(firstFrameInput))
-                );
-                int expectedUnitLen = LATENT_C * LATENT_H * LATENT_W;
-                if (unit0Raw.length < expectedUnitLen) {
-                    throw new IOException("VAE 인코더 출력 크기가 예상과 다릅니다: " + unit0Raw.length);
-                }
-                float[] unit0 = new float[expectedUnitLen];
-                for (int i = 0; i < expectedUnitLen; i++) {
-                    unit0[i] = (unit0Raw[i] - VAE_SHIFT_FACTOR) * VAE_SCALE_FACTOR;
-                }
-                checkCancelled(cancelled);
-
-                // Step 3: Text encoders (CLIP-L, CLIP-G, DT5, ContextAdapter) sequentially
-                emit(listener, "conditioning", "텍스트 인코딩 중 (CLIP-L/G · DT5)…", 32, ++step, totalSteps);
+                // Step 2: Text encoders (CLIP-L, CLIP-G, DT5, ContextAdapter) run once for all chunks
+                long teStartMs = System.currentTimeMillis();
+                emit(listener, "conditioning", "텍스트 인코딩 중 (CLIP-L/G · DT5)…", 14, ++step, totalSteps);
                 long[] clipLIds = clipTok.encodeLong(fullPrompt, ClipBpeTokenizer.PAD_ID_CLIP_L, 77);
                 long[] clipGIds = clipTok.encodeLong(fullPrompt, ClipBpeTokenizer.PAD_ID_CLIP_G, 77);
 
@@ -432,126 +537,294 @@ final class NeodragonVideoEngine {
                 );
                 checkCancelled(cancelled);
 
-                emit(listener, "conditioning", "컨텍스트 어댑터 변환 중…", 42, ++step, totalSteps);
+                emit(listener, "conditioning", "컨텍스트 어댑터 변환 중…", 20, ++step, totalSteps);
                 float[] context = runSingleFloatOutput(
                     env,
                     p.contextAdapter,
                     cpuThreads,
                     Collections.singletonList(TensorInput.ofFloat(promptEmbeds))
                 );
+                long teElapsed = Math.max(1L, System.currentTimeMillis() - teStartMs);
+                timings.teMs += teElapsed;
+                emitDiag(diagListener, timings, String.format(Locale.US, "[Neodragon] TE 완료 (%.2fs)", teElapsed / 1000.0));
                 checkCancelled(cancelled);
 
-                // Step 4: Pyramid Flow-Matching DiT 3 stages (10x16 -> 20x32 -> 40x64)
+                // Step 3: Multi-chunk Pyramid Flow-Matching DiT (3 fixed 1-step DMD stages per chunk) + Causal VAE
                 PyramidSchedule schedule = new PyramidSchedule(NUM_TRAIN_TIMESTEPS, PYRAMID_STAGES, PYRAMID_GAMMA);
                 float[][] blockChol = computeBlockNoiseCholesky(PYRAMID_GAMMA);
-
-                // Build conditioning pyramid from unit0: [stage0 (10x16), stage1 (20x32), stage2 (40x64)]
-                Latent4D unit0Lat = new Latent4D(LATENT_C, 1, LATENT_H, LATENT_W, unit0);
-                Latent4D[] condPyramid = buildPyramid(unit0Lat, PYRAMID_STAGES);
-
-                // Prepare initial Gaussian noise at full resolution and downsample 2x twice -> 10x16
-                Latent4D noiseFull = new Latent4D(LATENT_C, 1, LATENT_H, LATENT_W);
-                for (int i = 0; i < noiseFull.data.length; i++) {
-                    noiseFull.data[i] = (float) rng.nextGaussian();
-                }
-                Latent4D lat = downsampleNoise2x(noiseFull, PYRAMID_STAGES - 1);
-
                 String[] stagePaths = new String[] { p.ditStage0, p.ditStage1, p.ditStage2 };
                 String[] stageLabels = new String[] { "10×16", "20×32", "40×64" };
-                int[] stagePercents = new int[] { 54, 68, 84 };
+                int expectedUnitLen = LATENT_C * LATENT_H * LATENT_W;
+                int plane = LATENT_H * LATENT_W;
+                int framePixels = VIDEO_HEIGHT * VIDEO_WIDTH;
+                int expectedVideoLen = 3 * VIDEO_FRAMES * framePixels;
+                boolean cropMode = useInitImage && "crop_frame".equals(req.fitMode);
+                int padColor = parsePadColor(req.padColorHex);
 
-                for (int s = 0; s < PYRAMID_STAGES; s++) {
+                for (int chunk = 0; chunk < numChunks; chunk++) {
                     checkCancelled(cancelled);
-                    if (s > 0) {
-                        lat = upsamplePyramidal(lat, 1.0 - schedule.origStartSigmas[s], PYRAMID_GAMMA, blockChol, rng);
-                    }
+                    String chunkPrefix = numChunks > 1
+                        ? String.format(Locale.ROOT, "청크 %d/%d · ", chunk + 1, numChunks)
+                        : "";
+                    int chunkPctStart = 22 + (chunk * 73) / numChunks;
+                    int chunkPctSpan = Math.max(10, 73 / numChunks);
+
+                    // Encode anchor frame into Causal Video VAE latent [1,16,1,40,64]
                     emit(
                         listener,
-                        "generating",
-                        String.format(Locale.ROOT, "Neodragon DiT %d/3 단계 생성 중 (%s)…", s + 1, stageLabels[s]),
-                        stagePercents[s],
+                        "conditioning",
+                        chunkPrefix + "기준 프레임 VAE 인코딩 중 (512×320)…",
+                        chunkPctStart,
                         ++step,
                         totalSteps
                     );
+                    long vaeEncStart = System.currentTimeMillis();
+                    float[] anchorInput;
+                    if (chunk == 0) {
+                        anchorInput = bitmapToCthwNormalized(
+                            firstFrameBmp,
+                            VIDEO_WIDTH,
+                            VIDEO_HEIGHT,
+                            cropMode,
+                            padColor,
+                            reverseCropRect != null
+                        );
+                        if (firstFrameBmp != null && !firstFrameBmp.isRecycled()) {
+                            firstFrameBmp.recycle();
+                        }
+                        firstFrameBmp = null;
+                    } else {
+                        // Reuse the uncropped 512x320 last decoded frame of previous chunk so padding/alignment stay identical
+                        anchorInput = bitmapToCthwNormalized(
+                            nextChunkSeedBmp,
+                            VIDEO_WIDTH,
+                            VIDEO_HEIGHT,
+                            false,
+                            padColor,
+                            false
+                        );
+                        if (nextChunkSeedBmp != null && !nextChunkSeedBmp.isRecycled()) {
+                            nextChunkSeedBmp.recycle();
+                        }
+                        nextChunkSeedBmp = null;
+                    }
 
-                    float[] tVal = new float[] { schedule.stageMaxTimesteps[s] };
-                    float[] pred = runSingleFloatOutput(
+                    float[] unit0Raw = runSingleFloatOutput(
                         env,
-                        stagePaths[s],
+                        p.vaeEncoder,
                         cpuThreads,
-                        Arrays.asList(
-                            TensorInput.ofFloat(condPyramid[s].data),
-                            TensorInput.ofFloat(lat.data),
-                            TensorInput.ofFloat(context),
-                            TensorInput.ofFloat(t5Encoded.maskFloat),
-                            TensorInput.ofFloat(pooled),
-                            TensorInput.ofFloat(tVal)
+                        Collections.singletonList(TensorInput.ofFloat(anchorInput))
+                    );
+                    anchorInput = null;
+                    long vaeEncElapsed = Math.max(1L, System.currentTimeMillis() - vaeEncStart);
+                    timings.vaeMs += vaeEncElapsed;
+                    if (unit0Raw.length < expectedUnitLen) {
+                        throw new IOException("VAE 인코더 출력 크기가 예상과 다릅니다: " + unit0Raw.length);
+                    }
+                    float[] unit0 = new float[expectedUnitLen];
+                    for (int i = 0; i < expectedUnitLen; i++) {
+                        unit0[i] = (unit0Raw[i] - VAE_SHIFT_FACTOR) * VAE_SCALE_FACTOR;
+                    }
+                    unit0Raw = null;
+                    checkCancelled(cancelled);
+
+                    // Build conditioning pyramid [stage0 (10x16), stage1 (20x32), stage2 (40x64)]
+                    Latent4D unit0Lat = new Latent4D(LATENT_C, 1, LATENT_H, LATENT_W, unit0);
+                    Latent4D[] condPyramid = buildPyramid(unit0Lat, PYRAMID_STAGES);
+
+                    // Prepare initial Gaussian noise at 40x64 and downsample 2x twice -> 10x16
+                    Latent4D noiseFull = new Latent4D(LATENT_C, 1, LATENT_H, LATENT_W);
+                    for (int i = 0; i < noiseFull.data.length; i++) {
+                        noiseFull.data[i] = (float) rng.nextGaussian();
+                    }
+                    Latent4D lat = downsampleNoise2x(noiseFull, PYRAMID_STAGES - 1);
+                    noiseFull = null;
+
+                    for (int s = 0; s < PYRAMID_STAGES; s++) {
+                        checkCancelled(cancelled);
+                        if (s > 0) {
+                            lat = upsamplePyramidal(lat, 1.0 - schedule.origStartSigmas[s], PYRAMID_GAMMA, blockChol, rng);
+                        }
+                        int stagePct = chunkPctStart + Math.round((chunkPctSpan * (float) (s + 1)) / 4.5f);
+                        emit(
+                            listener,
+                            "sampling",
+                            String.format(Locale.ROOT, "%sDiT %d/3 단계 생성 중 (%s)…", chunkPrefix, s + 1, stageLabels[s]),
+                            Math.min(93, stagePct),
+                            ++step,
+                            totalSteps
+                        );
+
+                        long ditStageStart = System.currentTimeMillis();
+                        float[] tVal = new float[] { schedule.stageMaxTimesteps[s] };
+                        float[] pred = runSingleFloatOutput(
+                            env,
+                            stagePaths[s],
+                            cpuThreads,
+                            Arrays.asList(
+                                TensorInput.ofFloat(condPyramid[s].data),
+                                TensorInput.ofFloat(lat.data),
+                                TensorInput.ofFloat(context),
+                                TensorInput.ofFloat(t5Encoded.maskFloat),
+                                TensorInput.ofFloat(pooled),
+                                TensorInput.ofFloat(tVal)
+                            )
+                        );
+                        long ditStageElapsed = Math.max(1L, System.currentTimeMillis() - ditStageStart);
+                        timings.ditMs += ditStageElapsed;
+                        timings.ditSteps += 1;
+                        emitDiag(
+                            diagListener,
+                            timings,
+                            String.format(
+                                Locale.US,
+                                "[Neodragon] %sDiT stage %d/3 (%s) 완료 (%.2fs)",
+                                chunkPrefix,
+                                s + 1,
+                                stageLabels[s],
+                                ditStageElapsed / 1000.0
+                            )
+                        );
+                        if (pred.length != lat.data.length) {
+                            throw new IOException(
+                                "DiT 단계 " + s + " 출력 크기 불일치: " + pred.length + " vs " + lat.data.length
+                            );
+                        }
+                        // Fixed 1-step DMD Euler update: sigma 1 -> 0 => lat = lat - pred
+                        for (int i = 0; i < lat.data.length; i++) {
+                            lat.data[i] -= pred[i];
+                        }
+                    }
+                    condPyramid = null;
+                    checkCancelled(cancelled);
+
+                    // Unscale [unit0, unit1] and decode 9 frames via Causal Video VAE Decoder
+                    int vaePct = Math.min(95, chunkPctStart + Math.round(chunkPctSpan * 0.88f));
+                    emit(
+                        listener,
+                        "vae_decode",
+                        String.format(Locale.ROOT, "%s영상 프레임 디코딩 중 (9프레임)…", chunkPrefix),
+                        vaePct,
+                        ++step,
+                        totalSteps
+                    );
+                    long vaeDecStart = System.currentTimeMillis();
+                    float[] decInput = new float[LATENT_C * 2 * LATENT_H * LATENT_W];
+                    for (int c = 0; c < LATENT_C; c++) {
+                        int srcBase = c * plane;
+                        int dstT0 = (c * 2) * plane;
+                        int dstT1 = (c * 2 + 1) * plane;
+                        for (int i = 0; i < plane; i++) {
+                            decInput[dstT0 + i] = (unit0[srcBase + i] / VAE_SCALE_FACTOR) + VAE_SHIFT_FACTOR;
+                            decInput[dstT1 + i] = (lat.data[srcBase + i] / VAE_VIDEO_SCALE_FACTOR) + VAE_VIDEO_SHIFT_FACTOR;
+                        }
+                    }
+                    unit0 = null;
+                    lat = null;
+
+                    float[] videoTensor = runSingleFloatOutput(
+                        env,
+                        p.vaeDecoder,
+                        cpuThreads,
+                        Collections.singletonList(TensorInput.ofFloat(decInput))
+                    );
+                    decInput = null;
+                    long vaeDecElapsed = Math.max(1L, System.currentTimeMillis() - vaeDecStart);
+                    timings.vaeMs += vaeDecElapsed;
+                    emitDiag(
+                        diagListener,
+                        timings,
+                        String.format(Locale.US, "[Neodragon] %sVAE 디코딩 완료 (%.2fs)", chunkPrefix, vaeDecElapsed / 1000.0)
+                    );
+                    checkCancelled(cancelled);
+
+                    if (videoTensor.length < expectedVideoLen) {
+                        throw new IOException("VAE 디코더 출력 크기가 부족합니다: " + videoTensor.length);
+                    }
+
+                    // videoTensor layout: [1, 3, 9, 320, 512] in [-1, 1]
+                    int startFrameIdx = (chunk == 0) ? 0 : 1; // Drop duplicate anchor frame on chained chunks
+                    int[] argb = new int[framePixels];
+                    for (int f = startFrameIdx; f < VIDEO_FRAMES; f++) {
+                        int rBase = (0 * VIDEO_FRAMES + f) * framePixels;
+                        int gBase = (1 * VIDEO_FRAMES + f) * framePixels;
+                        int bBase = (2 * VIDEO_FRAMES + f) * framePixels;
+                        for (int i = 0; i < framePixels; i++) {
+                            int r = toUint8(videoTensor[rBase + i]);
+                            int g = toUint8(videoTensor[gBase + i]);
+                            int b = toUint8(videoTensor[bBase + i]);
+                            argb[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
+                        }
+                        Bitmap fullBmp = Bitmap.createBitmap(argb, VIDEO_WIDTH, VIDEO_HEIGHT, Bitmap.Config.ARGB_8888);
+                        boolean needSeedForNext = (chunk < numChunks - 1) && (f == VIDEO_FRAMES - 1);
+                        if (reverseCropRect != null) {
+                            Bitmap cropped = Bitmap.createBitmap(
+                                fullBmp,
+                                reverseCropRect.left,
+                                reverseCropRect.top,
+                                reverseCropRect.width,
+                                reverseCropRect.height
+                            );
+                            outputFrames.add(cropped);
+                            if (needSeedForNext) {
+                                nextChunkSeedBmp = fullBmp;
+                            } else if (!fullBmp.isRecycled()) {
+                                fullBmp.recycle();
+                            }
+                        } else {
+                            if (needSeedForNext) {
+                                nextChunkSeedBmp = fullBmp.copy(Bitmap.Config.ARGB_8888, false);
+                            }
+                            outputFrames.add(fullBmp);
+                        }
+                    }
+                    videoTensor = null;
+                }
+
+                if (reverseCropRect != null) {
+                    emitDiag(
+                        diagListener,
+                        timings,
+                        String.format(
+                            Locale.US,
+                            "[Neodragon] 여백 역크롭 복원 (%d×%d → %d×%d, offset=%d,%d)",
+                            VIDEO_WIDTH,
+                            VIDEO_HEIGHT,
+                            reverseCropRect.width,
+                            reverseCropRect.height,
+                            reverseCropRect.left,
+                            reverseCropRect.top
                         )
                     );
-                    if (pred.length != lat.data.length) {
-                        throw new IOException(
-                            "DiT 단계 " + s + " 출력 크기 불일치: " + pred.length + " vs " + lat.data.length
-                        );
-                    }
-                    // Single Euler step for num_inference_steps=[1,1,1]: sigma 1 -> 0 => lat = lat - pred
-                    for (int i = 0; i < lat.data.length; i++) {
-                        lat.data[i] -= pred[i];
-                    }
-                }
-                checkCancelled(cancelled);
-
-                // Step 5: Unscale [unit0, unit1] and decode via Causal Video VAE Decoder
-                emit(listener, "vae_decode", "영상 프레임 디코딩 중 (9프레임 · 320×512)…", 92, ++step, totalSteps);
-                float[] decInput = new float[LATENT_C * 2 * LATENT_H * LATENT_W];
-                int plane = LATENT_H * LATENT_W;
-                for (int c = 0; c < LATENT_C; c++) {
-                    int srcBase = c * plane;
-                    int dstT0 = (c * 2) * plane;
-                    int dstT1 = (c * 2 + 1) * plane;
-                    for (int i = 0; i < plane; i++) {
-                        decInput[dstT0 + i] = (unit0[srcBase + i] / VAE_SCALE_FACTOR) + VAE_SHIFT_FACTOR;
-                        decInput[dstT1 + i] = (lat.data[srcBase + i] / VAE_VIDEO_SCALE_FACTOR) + VAE_VIDEO_SHIFT_FACTOR;
-                    }
                 }
 
-                float[] videoTensor = runSingleFloatOutput(
-                    env,
-                    p.vaeDecoder,
-                    cpuThreads,
-                    Collections.singletonList(TensorInput.ofFloat(decInput))
-                );
-                checkCancelled(cancelled);
-
-                // videoTensor layout: [1, 3, 9, 320, 512] in [-1, 1]
-                int framePixels = VIDEO_HEIGHT * VIDEO_WIDTH;
-                int expectedVideoLen = 3 * VIDEO_FRAMES * framePixels;
-                if (videoTensor.length < expectedVideoLen) {
-                    throw new IOException("VAE 디코더 출력 크기가 부족합니다: " + videoTensor.length);
-                }
-
-                List<Bitmap> frames = new ArrayList<>(VIDEO_FRAMES);
-                int[] argb = new int[framePixels];
-                for (int f = 0; f < VIDEO_FRAMES; f++) {
-                    int rBase = (0 * VIDEO_FRAMES + f) * framePixels;
-                    int gBase = (1 * VIDEO_FRAMES + f) * framePixels;
-                    int bBase = (2 * VIDEO_FRAMES + f) * framePixels;
-                    for (int i = 0; i < framePixels; i++) {
-                        int r = toUint8(videoTensor[rBase + i]);
-                        int g = toUint8(videoTensor[gBase + i]);
-                        int b = toUint8(videoTensor[bBase + i]);
-                        argb[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
-                    }
-                    frames.add(Bitmap.createBitmap(argb, VIDEO_WIDTH, VIDEO_HEIGHT, Bitmap.Config.ARGB_8888));
-                }
-                return frames;
+                succeeded = true;
+                return outputFrames;
             } finally {
                 if (firstFrameBmp != null && !firstFrameBmp.isRecycled()) {
                     firstFrameBmp.recycle();
+                }
+                if (nextChunkSeedBmp != null && !nextChunkSeedBmp.isRecycled()) {
+                    nextChunkSeedBmp.recycle();
+                }
+                if (!succeeded) {
+                    for (Bitmap b : outputFrames) {
+                        if (b != null && !b.isRecycled()) {
+                            b.recycle();
+                        }
+                    }
+                    outputFrames.clear();
                 }
                 if (env != null) {
                     try { env.close(); } catch (Throwable ignored) {}
                 }
             }
+        }
+
+        private static boolean isSsd1bClipPath(String path) {
+            if (path == null || path.isEmpty()) return false;
+            String name = new File(path).getName().toLowerCase(Locale.ROOT);
+            return name.contains("ssd_1b_clip");
         }
 
         private static Bitmap runSsd1bFirstFrame(
@@ -582,8 +855,18 @@ final class NeodragonVideoEngine {
             if (gOuts.size() < 2) {
                 throw new IOException("SSD1B CLIP-G 출력 텐서가 부족합니다.");
             }
-            float[] textEmbeds = gOuts.get(0); // [1, 1280]
-            float[] hiddenG = gOuts.get(1);    // [1, 77, 1280]
+            float[] textEmbeds; // [1, 1280]
+            float[] hiddenG;    // [1, 77, 1280]
+            if (gOuts.get(0).length == 1280 && gOuts.get(1).length >= 77 * 1280) {
+                textEmbeds = gOuts.get(0);
+                hiddenG = gOuts.get(1);
+            } else if (gOuts.get(1).length == 1280 && gOuts.get(0).length >= 77 * 1280) {
+                textEmbeds = gOuts.get(1);
+                hiddenG = gOuts.get(0);
+            } else {
+                textEmbeds = gOuts.get(0);
+                hiddenG = gOuts.get(1);
+            }
 
             // Concat hiddenL [77, 768] and hiddenG [77, 1280] -> ehs [77, 2048]
             float[] ehs = new float[77 * 2048];
@@ -780,10 +1063,22 @@ final class NeodragonVideoEngine {
         AtomicBoolean cancelled,
         ProgressListener listener
     ) throws IOException {
+        return generate(ctx, req, cancelled, listener, null);
+    }
+
+    static Result generate(
+        Context ctx,
+        Request req,
+        AtomicBoolean cancelled,
+        ProgressListener listener,
+        DiagnosticsListener diagListener
+    ) throws IOException {
         NeodragonBackend backend = selectBackend(ctx, req);
+        StageTimings timings = new StageTimings();
         List<Bitmap> frames = null;
+        boolean finished = false;
         try {
-            frames = backend.generateFrames(ctx, req, cancelled, listener);
+            frames = backend.generateFrames(ctx, req, cancelled, listener, diagListener, timings);
             checkCancelled(cancelled);
             emit(listener, "encoding", "MP4 영상 저장 중…", 97, 1, 1);
             File parent = req.outputMp4.getParentFile();
@@ -791,9 +1086,28 @@ final class NeodragonVideoEngine {
                 //noinspection ResultOfMethodCallIgnored
                 parent.mkdirs();
             }
-            RonaVideoTranscoder.VideoInfo info = RonaVideoTranscoder.encodeBitmapsToMp4(frames, req.outputMp4, req.fps);
+            long encStart = System.currentTimeMillis();
+            RonaVideoTranscoder.VideoInfo info = RonaVideoTranscoder.encodeBitmapsToMp4(
+                frames, req.outputMp4, req.fps, cancelled
+            );
+            timings.encodeMs = Math.max(1L, System.currentTimeMillis() - encStart);
+            emitDiag(
+                diagListener,
+                timings,
+                String.format(
+                    Locale.US,
+                    "[Neodragon] MP4 인코딩 완료 (%dx%d · %dfps · %d프레임 · 재생 %.2fs · 인코딩 %.2fs)",
+                    info.width,
+                    info.height,
+                    info.fps,
+                    info.frameCount,
+                    info.durationSec,
+                    timings.encodeMs / 1000.0
+                )
+            );
             emit(listener, "done", "Neodragon 영상 생성 완료", 100, 1, 1);
-            return new Result(req.outputMp4, "video/mp4", backend.id(), info);
+            finished = true;
+            return new Result(req.outputMp4, "video/mp4", backend.id(), info, timings);
         } finally {
             if (frames != null) {
                 for (Bitmap bmp : frames) {
@@ -802,6 +1116,16 @@ final class NeodragonVideoEngine {
                     }
                 }
             }
+            if (!finished && req.outputMp4 != null && req.outputMp4.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                req.outputMp4.delete();
+            }
+        }
+    }
+
+    private static void emitDiag(DiagnosticsListener diagListener, StageTimings t, String logLine) {
+        if (diagListener != null && t != null) {
+            diagListener.onStageTiming(t.teMs, t.ditMs, t.ditSteps, t.vaeMs, logLine);
         }
     }
 
@@ -844,6 +1168,7 @@ final class NeodragonVideoEngine {
     }
 
     private static int toUint8(float v) {
+        if (Float.isNaN(v) || Float.isInfinite(v)) return 0;
         int x = Math.round((v + 1f) * 127.5f);
         if (x < 0) return 0;
         if (x > 255) return 255;
@@ -970,7 +1295,8 @@ final class NeodragonVideoEngine {
         int targetW,
         int targetH,
         boolean crop,
-        int padColor
+        int padColor,
+        boolean replicateEdgePad
     ) throws IOException {
         if (src == null || src.isRecycled() || src.getWidth() <= 0 || src.getHeight() <= 0) {
             throw new IOException("참조 이미지가 올바르지 않습니다.");
@@ -984,6 +1310,43 @@ final class NeodragonVideoEngine {
             RectF dstRect = new RectF(place.dstLeft, place.dstTop, place.dstRight, place.dstBottom);
             Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
             canvas.drawBitmap(src, srcRect, dstRect, paint);
+
+            // Replicate border pixels into padded margins when reverse-crop is active so VAE 3x3 convolutions
+            // do not bleed solid black/white bar edges into the cropped output boundary.
+            if (replicateEdgePad && !crop) {
+                if (place.dstLeft > 0) {
+                    canvas.drawBitmap(
+                        canvasBmp,
+                        new Rect(place.dstLeft, place.dstTop, place.dstLeft + 1, place.dstBottom),
+                        new Rect(0, place.dstTop, place.dstLeft, place.dstBottom),
+                        null
+                    );
+                }
+                if (place.dstRight < targetW) {
+                    canvas.drawBitmap(
+                        canvasBmp,
+                        new Rect(place.dstRight - 1, place.dstTop, place.dstRight, place.dstBottom),
+                        new Rect(place.dstRight, place.dstTop, targetW, place.dstBottom),
+                        null
+                    );
+                }
+                if (place.dstTop > 0) {
+                    canvas.drawBitmap(
+                        canvasBmp,
+                        new Rect(0, place.dstTop, targetW, place.dstTop + 1),
+                        new Rect(0, 0, targetW, place.dstTop),
+                        null
+                    );
+                }
+                if (place.dstBottom < targetH) {
+                    canvas.drawBitmap(
+                        canvasBmp,
+                        new Rect(0, place.dstBottom - 1, targetW, place.dstBottom),
+                        new Rect(0, place.dstBottom, targetW, targetH),
+                        null
+                    );
+                }
+            }
 
             int plane = targetW * targetH;
             int[] px = new int[plane];

@@ -3,6 +3,8 @@ import { describe, it } from 'node:test';
 import {
   computeMobileSafeVideoParams,
   resolveLocalVideoModelBundle,
+  snapMiniMaxH3FrameCount,
+  snapNeodragonFrameCount,
 } from '../src/utils/localVideoBackend.ts';
 
 describe('폰 로컬 영상 엔진(localVideoBackend) 모델 번들 해석 및 모바일 안전 파라미터', () => {
@@ -131,5 +133,76 @@ describe('폰 로컬 영상 엔진(localVideoBackend) 모델 번들 해석 및 �
     assert.ok(p16.videoFrames <= 49);
     assert.equal(p16.vaeTileSize, 512);
     assert.ok(p16.seed >= 0);
+  });
+
+  it('Neodragon 멀티 청크 스냅(9·17·25·33·41·49), FPS 실반영, ssd_1b_clip 혼용 차단을 검증한다', () => {
+    assert.deepEqual(snapNeodragonFrameCount(9), { frames: 9, chunks: 1 });
+    assert.deepEqual(snapNeodragonFrameCount(17), { frames: 17, chunks: 2 });
+    assert.deepEqual(snapNeodragonFrameCount(25), { frames: 25, chunks: 3 });
+    assert.deepEqual(snapNeodragonFrameCount(49), { frames: 49, chunks: 6 });
+
+    const neo30 = computeMobileSafeVideoParams(
+      { width: 832, height: 480, durationSec: 2, fps: 12, steps: 20, cfgScale: 7.0, seed: 99 },
+      12,
+      'neodragon'
+    );
+    assert.equal(neo30.width, 512);
+    assert.equal(neo30.height, 320);
+    assert.equal(neo30.fps, 12);
+    assert.equal(neo30.videoFrames, 25);
+    assert.equal(neo30.steps, 3);
+    assert.equal(neo30.cfgScale, 1.0);
+
+    // Ensure ssd_1b_clip_* is never bound to Neodragon DiT clip_l / clip_g slots
+    const wrongClipVault = [
+      { path: '/vault/encoders/ssd_1b_clip_l.tflite', name: 'ssd_1b_clip_l.tflite', sizeBytes: 1, category: 'encoders' },
+      { path: '/vault/encoders/ssd_1b_clip_g.tflite', name: 'ssd_1b_clip_g.tflite', sizeBytes: 1, category: 'encoders' },
+    ];
+    const neoWrong = resolveLocalVideoModelBundle(baseSettings, wrongClipVault, 'neodragon');
+    assert.equal(neoWrong.neodragonPaths?.clipLEncoder, undefined);
+    assert.equal(neoWrong.neodragonPaths?.clipGEncoder, undefined);
+    assert.equal(neoWrong.neodragonPaths?.ssd1bClipL, '/vault/encoders/ssd_1b_clip_l.tflite');
+  });
+
+  it('MiniMax-H3 CFG 1.0 · 24fps · 17k+5 프레임 · 32px 정렬 · Visual/Audio VAE 분리를 검증한다', () => {
+    assert.equal(snapMiniMaxH3FrameCount(22, 124), 22);
+    assert.equal(snapMiniMaxH3FrameCount(56, 124), 56);
+    assert.equal(snapMiniMaxH3FrameCount(50, 124), 56);
+
+    const h3Params = computeMobileSafeVideoParams(
+      { width: 640, height: 384, durationSec: 2, fps: 16, steps: 20, cfgScale: 5.0, seed: 7 },
+      16,
+      'minimax_h3'
+    );
+    assert.equal(h3Params.width % 32, 0);
+    assert.equal(h3Params.height % 32, 0);
+    assert.equal(h3Params.fps, 24);
+    assert.equal(h3Params.cfgScale, 1.0);
+    assert.equal(h3Params.flowShift, 12.0);
+    assert.equal((h3Params.videoFrames - 5) % 17, 0);
+
+    const h3Vault = [
+      { path: '/vault/checkpoints/minimax_h3_fl2va-Q4_K_M.gguf', name: 'minimax_h3_fl2va-Q4_K_M.gguf', sizeBytes: 1, category: 'checkpoints' },
+      { path: '/vault/vae/minimax_h3_audio_vae_fp32.safetensors', name: 'minimax_h3_audio_vae_fp32.safetensors', sizeBytes: 1, category: 'vae' },
+      { path: '/vault/encoders/qwen3vl_32b_minimax_h3-Q4_K_M.gguf', name: 'qwen3vl_32b_minimax_h3-Q4_K_M.gguf', sizeBytes: 1, category: 'encoders' },
+    ];
+    const h3MissingVisual = resolveLocalVideoModelBundle(baseSettings, h3Vault, 'minimax_h3');
+    assert.equal(h3MissingVisual.ready, false);
+    assert.equal(h3MissingVisual.vaePath, undefined);
+    assert.equal(h3MissingVisual.audioVaePath, '/vault/vae/minimax_h3_audio_vae_fp32.safetensors');
+
+    const h3Full = resolveLocalVideoModelBundle(
+      baseSettings,
+      [
+        ...h3Vault,
+        { path: '/vault/vae/minimax_h3_video_vae_fp16.safetensors', name: 'minimax_h3_video_vae_fp16.safetensors', sizeBytes: 1, category: 'vae' },
+        { path: '/vault/encoders/mmh3-4b-ClipProj-v3.1.safetensors', name: 'mmh3-4b-ClipProj-v3.1.safetensors', sizeBytes: 1, category: 'encoders' },
+      ],
+      'minimax_h3'
+    );
+    assert.equal(h3Full.ready, true);
+    assert.equal(h3Full.vaePath, '/vault/vae/minimax_h3_video_vae_fp16.safetensors');
+    assert.equal(h3Full.audioVaePath, '/vault/vae/minimax_h3_audio_vae_fp32.safetensors');
+    assert.equal(h3Full.embeddingsConnectorsPath, '/vault/encoders/mmh3-4b-ClipProj-v3.1.safetensors');
   });
 });

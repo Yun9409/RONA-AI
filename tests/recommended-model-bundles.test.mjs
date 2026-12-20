@@ -173,5 +173,21 @@ describe('추천 모델 번들 단일 출하 계약 (자동 번들 · 공유 재
       'wan22_14b'
     );
     assert.equal(wan14Params.flowShift, 5.0);
+
+    const h3Bundle = getRecommendedBundleByKey('minimax_h3');
+    assert.equal(h3Bundle?.defaultPreset.fps, 24);
+    assert.equal(h3Bundle?.defaultPreset.cfgScale, 1.0);
+    assert.equal(h3Bundle?.defaultPreset.flowShift, 12.0);
+    assert.equal(h3Bundle?.defaultPreset.fixedFps, true);
+    assert.equal(h3Bundle?.defaultPreset.fixedCfg, true);
+
+    // unsloth/Wan2.2-TI2V-5B-GGUF should also trigger companion auto-bundling
+    const unslothComp = buildMissingCompanionItemsForRepoFile(
+      'unsloth/Wan2.2-TI2V-5B-GGUF',
+      'Wan2.2-TI2V-5B-Q4_K_M.gguf',
+      []
+    );
+    assert.equal(unslothComp.bundle?.modelKey, 'wan22_5b');
+    assert.equal(unslothComp.companionItems.length, 2);
   });
 });

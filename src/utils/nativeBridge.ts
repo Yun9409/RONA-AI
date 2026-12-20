@@ -501,12 +501,14 @@ export interface StartSdServerParams {
   highNoiseDiffusionModelPath?: string;
   uncondDiffusionModelPath?: string;
   vaePath?: string;
+  audioVaePath?: string;
   taePath?: string;
   clipLPath?: string;
   clipGPath?: string;
   t5xxlPath?: string;
   llmPath?: string;
   llmVisionPath?: string;
+  embeddingsConnectorsPath?: string;
   clipVisionPath?: string;
   tokenizerPath?: string;
   controlNetPath?: string;
@@ -861,6 +863,7 @@ export interface KoraOnDevicePlugin {
     saveCompletedToDisk?: boolean;
     lastPreviewKey?: string;
     includeLogs?: boolean;
+    expectedFps?: number;
   }): Promise<PollSdJobResult>;
   convertSdModel(options: ConvertSdModelParams): Promise<ConvertSdModelResult>;
   unloadAllLocalEngines(options?: {
@@ -1411,6 +1414,7 @@ export interface KoraOnDevicePlugin {
     fitMode?: 'contain_pad' | 'crop_frame' | 'match_source';
     padColor?: string;
     fps?: number;
+    targetFrames?: number;
     seed?: number;
     preferredBackend?: 'auto' | 'litert_cpu' | 'qairt_htp';
     paths: {
@@ -1442,6 +1446,11 @@ export interface KoraOnDevicePlugin {
     step?: number;
     totalSteps?: number;
     backend?: string;
+    stageTeMs?: number;
+    stageDitMs?: number;
+    stageDitSteps?: number;
+    stageVaeMs?: number;
+    timingSummary?: string;
     savedToDisk?: boolean;
     filePath?: string;
     mimeType?: string;

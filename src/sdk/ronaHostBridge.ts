@@ -1751,6 +1751,11 @@ export function createRonaHostBridge(
             stage?: string;
             previewDataUrl?: string;
             elapsedMs?: number;
+            stageTeMs?: number;
+            stageDitMs?: number;
+            stageDitSteps?: number;
+            stageVaeMs?: number;
+            timingSummary?: string;
           }) => {
             postToIframe({
               __ronaStreamChunk: true,

@@ -190,6 +190,7 @@ export interface SdModelConfig {
   highNoiseDiffusionModelPath?: string;
   uncondDiffusionModelPath?: string;
   vaePath?: string;
+  audioVaePath?: string;
   taePath?: string;
 
   // Text & Vision Encoders
@@ -198,6 +199,7 @@ export interface SdModelConfig {
   t5xxlPath?: string;
   llmPath?: string;
   llmVisionPath?: string;
+  embeddingsConnectorsPath?: string;
   clipVisionPath?: string;
   tokenizerPath?: string;
 

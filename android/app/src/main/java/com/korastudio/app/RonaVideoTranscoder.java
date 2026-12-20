@@ -2,27 +2,40 @@ package com.korastudio.app;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
 import android.media.Image;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaMuxer;
+import android.os.Build;
 import android.util.Base64;
+import android.view.Surface;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Utility for saving and transcoding real video outputs produced by stable-diffusion.cpp vid_gen.
- * - Directly inspects WebM/MP4 files via MediaMetadataRetriever for metadata + first-frame thumbnail.
- * - Transcodes MJPG AVI frames (produced when SD_WEBM=OFF) into hardware-encoded H.264 MP4
- *   using Android MediaCodec + MediaMuxer so WebView <video> plays them natively.
+ * Utility for saving and transcoding real video outputs produced by stable-diffusion.cpp vid_gen
+ * and local LiteRT video engines (e.g. Neodragon).
+ * - Directly inspects WebM/MP4 files via MediaMetadataRetriever for real container metadata + first-frame thumbnail.
+ * - Encodes ARGB Bitmaps or MJPG AVI frames into hardware-encoded H.264 MP4 via MediaCodec Input Surface
+ *   with automatic software AVC encoder and YUV420Flexible buffer fallbacks so non-16-aligned even dimensions
+ *   (e.g. reverse-cropped 4:3/3:4 clips) and diverse OEM hardware codecs work reliably.
  */
 final class RonaVideoTranscoder {
+    private static final String MIME_AVC = MediaFormat.MIMETYPE_VIDEO_AVC;
+    private static final long ENCODER_STALL_MS = 20_000L;
+
     static final class VideoInfo {
         final int width;
         final int height;
@@ -38,6 +51,20 @@ final class RonaVideoTranscoder {
             this.frameCount = frameCount;
             this.durationSec = durationSec;
             this.thumbnailDataUrl = thumbnailDataUrl != null ? thumbnailDataUrl : "";
+        }
+    }
+
+    private interface FrameProvider {
+        Bitmap acquireFrame(int index) throws IOException;
+        boolean shouldRecycleAcquired();
+    }
+
+    private static final class EncoderStalledException extends IOException {
+        final String codecName;
+
+        EncoderStalledException(String message, String codecName) {
+            super(message);
+            this.codecName = codecName != null ? codecName : "";
         }
     }
 
@@ -92,8 +119,9 @@ final class RonaVideoTranscoder {
         int height = 0;
         double durationSec = 0.0;
         String thumbDataUrl = "";
-        int safeFps = fallbackFps > 0 ? fallbackFps : 16;
-        int safeFrames = Math.max(0, fallbackFrameCount);
+        int safeFallbackFps = Math.max(1, Math.min(60, fallbackFps > 0 ? fallbackFps : 16));
+        int detectedFps = 0;
+        int detectedFrames = 0;
 
         MediaMetadataRetriever mmr = new MediaMetadataRetriever();
         try {
@@ -101,6 +129,7 @@ final class RonaVideoTranscoder {
             String wStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
             String hStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
             String durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            String capFpsStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE);
             if (wStr != null) {
                 try { width = Math.max(0, Integer.parseInt(wStr.trim())); } catch (NumberFormatException ignored) {}
             }
@@ -109,6 +138,23 @@ final class RonaVideoTranscoder {
             }
             if (durStr != null) {
                 try { durationSec = Math.max(0.0, Long.parseLong(durStr.trim()) / 1000.0); } catch (NumberFormatException ignored) {}
+            }
+            if (capFpsStr != null && !capFpsStr.trim().isEmpty()) {
+                try {
+                    double parsedCapFps = Double.parseDouble(capFpsStr.trim());
+                    if (parsedCapFps >= 1.0 && parsedCapFps <= 120.0) {
+                        detectedFps = (int) Math.round(parsedCapFps);
+                    }
+                } catch (NumberFormatException ignored) {}
+            }
+            if (Build.VERSION.SDK_INT >= 28) {
+                String frameCountStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT);
+                if (frameCountStr != null && !frameCountStr.trim().isEmpty()) {
+                    try {
+                        int fc = Integer.parseInt(frameCountStr.trim());
+                        if (fc > 0) detectedFrames = fc;
+                    } catch (NumberFormatException ignored) {}
+                }
             }
             Bitmap frame = mmr.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
             if (frame != null) {
@@ -126,10 +172,28 @@ final class RonaVideoTranscoder {
             try { mmr.release(); } catch (Throwable ignored) {}
         }
 
-        if (durationSec <= 0.0 && safeFrames > 0 && safeFps > 0) {
-            durationSec = (double) safeFrames / (double) safeFps;
+        int finalFrames = detectedFrames > 0 ? detectedFrames : Math.max(0, fallbackFrameCount);
+        int finalFps = detectedFps;
+        if (finalFps <= 0) {
+            if (finalFrames > 1 && durationSec > 0.05) {
+                double estN = (double) finalFrames / durationSec;
+                double estNm1 = (double) (finalFrames - 1) / durationSec;
+                boolean matchesFallback =
+                    Math.abs(estN - safeFallbackFps) <= Math.max(1.5, safeFallbackFps * 0.2)
+                        || Math.abs(estNm1 - safeFallbackFps) <= Math.max(1.5, safeFallbackFps * 0.2);
+                if (matchesFallback) {
+                    finalFps = safeFallbackFps;
+                } else {
+                    finalFps = Math.max(1, Math.min(60, (int) Math.round(estN)));
+                }
+            } else {
+                finalFps = safeFallbackFps;
+            }
         }
-        return new VideoInfo(width, height, safeFps, safeFrames, durationSec, thumbDataUrl);
+        if (durationSec <= 0.0 && finalFrames > 0 && finalFps > 0) {
+            durationSec = (double) finalFrames / (double) finalFps;
+        }
+        return new VideoInfo(width, height, finalFps, finalFrames, durationSec, thumbDataUrl);
     }
 
     static List<byte[]> extractMjpgFramesFromAvi(byte[] aviBytes) {
@@ -197,125 +261,35 @@ final class RonaVideoTranscoder {
             throw new IOException("영상 프레임 해상도를 읽을 수 없습니다.");
         }
 
-        String thumbDataUrl = "";
-        MediaCodec encoder = null;
-        MediaMuxer muxer = null;
-        boolean muxerStarted = false;
-        int trackIndex = -1;
-
-        try {
-            int bitrate = (int) Math.max(1_500_000L, Math.min(12_000_000L, (long) width * (long) height * (long) safeFps / 4L));
-            MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
-            format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
-            format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
-            format.setInteger(MediaFormat.KEY_FRAME_RATE, safeFps);
-            format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-
-            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
-            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-            encoder.start();
-
-            muxer = new MediaMuxer(outputMp4.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
-            MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
-            int[] argb = new int[width * height];
-
-            for (int i = 0; i < jpegFrames.size(); i++) {
-                byte[] jpeg = jpegFrames.get(i);
-                Bitmap rawBmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
-                if (rawBmp == null) continue;
-                Bitmap frameBmp = rawBmp;
-                try {
-                    if (rawBmp.getWidth() != width || rawBmp.getHeight() != height) {
-                        frameBmp = Bitmap.createScaledBitmap(rawBmp, width, height, true);
-                    }
-                    if (thumbDataUrl.isEmpty()) {
-                        thumbDataUrl = encodeThumbnailDataUrl(frameBmp);
-                    }
-                    frameBmp.getPixels(argb, 0, width, 0, 0, width, height);
-                } finally {
-                    if (frameBmp != rawBmp && !frameBmp.isRecycled()) frameBmp.recycle();
-                    if (!rawBmp.isRecycled()) rawBmp.recycle();
-                }
-
-                int inIdx = encoder.dequeueInputBuffer(20_000L);
-                int retries = 0;
-                while (inIdx < 0 && retries < 25) {
-                    int[] state = drainEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, false);
-                    trackIndex = state[0];
-                    muxerStarted = state[1] == 1;
-                    inIdx = encoder.dequeueInputBuffer(20_000L);
-                    retries++;
-                }
-                if (inIdx < 0) {
-                    throw new IOException("MediaCodec 입력 버퍼를 확보하지 못했습니다.");
-                }
-
-                Image inputImage = encoder.getInputImage(inIdx);
-                int bufSize;
-                if (inputImage != null) {
-                    writeArgbToYuv420Image(argb, width, height, inputImage);
-                    ByteBuffer inBuf = encoder.getInputBuffer(inIdx);
-                    bufSize = inBuf != null ? inBuf.capacity() : (width * height * 3 / 2);
-                } else {
-                    ByteBuffer inBuf = encoder.getInputBuffer(inIdx);
-                    if (inBuf == null) {
-                        throw new IOException("MediaCodec 입력 버퍼가 비어 있습니다.");
-                    }
-                    inBuf.clear();
-                    bufSize = writeArgbToNv12Buffer(argb, width, height, inBuf);
-                }
-
-                long ptsUs = ((long) i * 1_000_000L) / (long) safeFps;
-                encoder.queueInputBuffer(inIdx, 0, bufSize, ptsUs, 0);
-
-                int[] state = drainEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, false);
-                trackIndex = state[0];
-                muxerStarted = state[1] == 1;
+        FrameProvider provider = new FrameProvider() {
+            @Override
+            public Bitmap acquireFrame(int index) {
+                byte[] jpeg = jpegFrames.get(index);
+                return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
             }
 
-            // Signal end of stream
-            int eosIdx = encoder.dequeueInputBuffer(50_000L);
-            int eosRetries = 0;
-            while (eosIdx < 0 && eosRetries < 25) {
-                int[] state = drainEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, false);
-                trackIndex = state[0];
-                muxerStarted = state[1] == 1;
-                eosIdx = encoder.dequeueInputBuffer(50_000L);
-                eosRetries++;
+            @Override
+            public boolean shouldRecycleAcquired() {
+                return true;
             }
-            if (eosIdx >= 0) {
-                long eosPts = ((long) jpegFrames.size() * 1_000_000L) / (long) safeFps;
-                encoder.queueInputBuffer(eosIdx, 0, 0, eosPts, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-            }
-            int[] finalState = drainEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, true);
-            trackIndex = finalState[0];
-            muxerStarted = finalState[1] == 1;
-
-            if (!muxerStarted) {
-                throw new IOException("MP4 인코딩 출력 트랙이 생성되지 않았습니다.");
-            }
-        } finally {
-            if (encoder != null) {
-                try { encoder.stop(); } catch (Throwable ignored) {}
-                try { encoder.release(); } catch (Throwable ignored) {}
-            }
-            if (muxer != null) {
-                if (muxerStarted) {
-                    try { muxer.stop(); } catch (Throwable ignored) {}
-                }
-                try { muxer.release(); } catch (Throwable ignored) {}
-            }
-        }
-
-        double durationSec = (double) jpegFrames.size() / (double) safeFps;
-        return new VideoInfo(width, height, safeFps, jpegFrames.size(), durationSec, thumbDataUrl);
+        };
+        return encodeFramesToMp4Internal(jpegFrames.size(), width, height, safeFps, outputMp4, null, provider);
     }
 
     /**
-     * Encodes an ordered list of ARGB Bitmaps (e.g. decoded Neodragon 320x512 video frames)
+     * Encodes an ordered list of ARGB Bitmaps (e.g. decoded Neodragon video frames)
      * into a WebView-playable H.264 MP4 file using Android MediaCodec + MediaMuxer.
      */
     static VideoInfo encodeBitmapsToMp4(List<Bitmap> frames, File outputMp4, int fps) throws IOException {
+        return encodeBitmapsToMp4(frames, outputMp4, fps, null);
+    }
+
+    static VideoInfo encodeBitmapsToMp4(
+        List<Bitmap> frames,
+        File outputMp4,
+        int fps,
+        AtomicBoolean cancelled
+    ) throws IOException {
         if (frames == null || frames.isEmpty()) {
             throw new IOException("인코딩할 영상 프레임이 비어 있습니다.");
         }
@@ -327,31 +301,399 @@ final class RonaVideoTranscoder {
         int width = Math.max(16, first.getWidth() & ~1);
         int height = Math.max(16, first.getHeight() & ~1);
 
+        FrameProvider provider = new FrameProvider() {
+            @Override
+            public Bitmap acquireFrame(int index) {
+                return frames.get(index);
+            }
+
+            @Override
+            public boolean shouldRecycleAcquired() {
+                return false;
+            }
+        };
+        return encodeFramesToMp4Internal(frames.size(), width, height, safeFps, outputMp4, cancelled, provider);
+    }
+
+    private static int computeBitrate(int width, int height, int fps) {
+        long target = ((long) width * (long) height * (long) fps) / 2L;
+        return (int) Math.max(2_500_000L, Math.min(16_000_000L, target));
+    }
+
+    private static String findSoftwareAvcEncoderName() {
+        try {
+            MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
+            for (MediaCodecInfo info : list.getCodecInfos()) {
+                if (!info.isEncoder()) continue;
+                boolean supportsAvc = false;
+                for (String type : info.getSupportedTypes()) {
+                    if (MIME_AVC.equalsIgnoreCase(type)) {
+                        supportsAvc = true;
+                        break;
+                    }
+                }
+                if (!supportsAvc) continue;
+                boolean isSw;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    isSw = info.isSoftwareOnly();
+                } else {
+                    String n = info.getName().toLowerCase(Locale.ROOT);
+                    isSw = n.startsWith("omx.google.") || n.startsWith("c2.android.");
+                }
+                if (isSw) return info.getName();
+            }
+        } catch (Throwable ignored) {
+            // Fall back to default encoder
+        }
+        return null;
+    }
+
+    private static VideoInfo encodeFramesToMp4Internal(
+        int frameCount,
+        int width,
+        int height,
+        int safeFps,
+        File outputMp4,
+        AtomicBoolean cancelled,
+        FrameProvider provider
+    ) throws IOException {
+        String softwareCodec = findSoftwareAvcEncoderName();
+        String firstThumb = "";
+        int encodedFrames = 0;
+
+        // 1) Try default (hardware) encoder with Surface input (exact RGB->YUV by driver + explicit PTS).
+        // 2) If hardware encoder rejects non-16-aligned dimensions or stalls, retry with software AVC encoder.
+        // 3) Final fallback: YUV420Flexible byte-buffer encoder with stride/sliceHeight support.
+        try {
+            EncodeOutcome outcome = encodeViaSurface(null, frameCount, width, height, safeFps, outputMp4, cancelled, provider);
+            firstThumb = outcome.thumbnailDataUrl;
+            encodedFrames = outcome.encodedCount;
+        } catch (EncoderStalledException hwErr) {
+            if (cancelled != null && cancelled.get()) {
+                throw new IOException("영상 인코딩을 중단했습니다.");
+            }
+            boolean triedSoftwareSurface = false;
+            if (softwareCodec != null && !softwareCodec.equals(hwErr.codecName)) {
+                triedSoftwareSurface = true;
+                try {
+                    EncodeOutcome swOutcome = encodeViaSurface(
+                        softwareCodec, frameCount, width, height, safeFps, outputMp4, cancelled, provider
+                    );
+                    firstThumb = swOutcome.thumbnailDataUrl;
+                    encodedFrames = swOutcome.encodedCount;
+                } catch (EncoderStalledException swErr) {
+                    if (cancelled != null && cancelled.get()) {
+                        throw new IOException("영상 인코딩을 중단했습니다.");
+                    }
+                    EncodeOutcome yuvOutcome = encodeViaYuvBuffers(
+                        softwareCodec, frameCount, width, height, safeFps, outputMp4, cancelled, provider
+                    );
+                    firstThumb = yuvOutcome.thumbnailDataUrl;
+                    encodedFrames = yuvOutcome.encodedCount;
+                }
+            }
+            if (!triedSoftwareSurface) {
+                EncodeOutcome yuvOutcome = encodeViaYuvBuffers(
+                    null, frameCount, width, height, safeFps, outputMp4, cancelled, provider
+                );
+                firstThumb = yuvOutcome.thumbnailDataUrl;
+                encodedFrames = yuvOutcome.encodedCount;
+            }
+        }
+
+        // Probe real container metadata from the finished MP4 so UI reflects actual output file properties
+        VideoInfo probed = inspectVideoFile(outputMp4, safeFps, encodedFrames);
+        int finalW = probed.width > 0 ? probed.width : width;
+        int finalH = probed.height > 0 ? probed.height : height;
+        int finalFrames = probed.frameCount > 0 ? probed.frameCount : encodedFrames;
+        int finalFps = probed.fps > 0 ? probed.fps : safeFps;
+        double expectedDur = (double) finalFrames / (double) Math.max(1, finalFps);
+        double finalDur = probed.durationSec > 0.0 ? probed.durationSec : expectedDur;
+        String finalThumb = !probed.thumbnailDataUrl.isEmpty() ? probed.thumbnailDataUrl : firstThumb;
+        return new VideoInfo(finalW, finalH, finalFps, finalFrames, finalDur, finalThumb);
+    }
+
+    private static final class EncodeOutcome {
+        final int encodedCount;
+        final String thumbnailDataUrl;
+
+        EncodeOutcome(int encodedCount, String thumbnailDataUrl) {
+            this.encodedCount = encodedCount;
+            this.thumbnailDataUrl = thumbnailDataUrl != null ? thumbnailDataUrl : "";
+        }
+    }
+
+    private static EncodeOutcome encodeViaSurface(
+        String codecName,
+        int frameCount,
+        int width,
+        int height,
+        int safeFps,
+        File outputMp4,
+        AtomicBoolean cancelled,
+        FrameProvider provider
+    ) throws IOException {
+        if (outputMp4.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            outputMp4.delete();
+        }
+        File parent = outputMp4.getParentFile();
+        if (parent != null && !parent.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            parent.mkdirs();
+        }
+
+        MediaFormat format = MediaFormat.createVideoFormat(MIME_AVC, width, height);
+        format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, computeBitrate(width, height, safeFps));
+        format.setInteger(MediaFormat.KEY_FRAME_RATE, safeFps);
+        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+        if (Build.VERSION.SDK_INT >= 29) {
+            format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
+        }
+
+        MediaCodec encoder = null;
+        Surface inputSurface = null;
+        MediaMuxer muxer = null;
+        boolean muxerStarted = false;
+        boolean finished = false;
+        String actualCodecName = codecName != null ? codecName : "";
+        String thumbDataUrl = "";
+        int submittedCount = 0;
+
+        try {
+            try {
+                encoder = (codecName != null && !codecName.isEmpty())
+                    ? MediaCodec.createByCodecName(codecName)
+                    : MediaCodec.createEncoderByType(MIME_AVC);
+                actualCodecName = encoder.getName();
+                encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                inputSurface = encoder.createInputSurface();
+                encoder.start();
+                muxer = new MediaMuxer(outputMp4.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            } catch (Throwable setupErr) {
+                if (setupErr instanceof IOException) {
+                    throw new EncoderStalledException(
+                        "H.264 인코더 시작 실패(" + actualCodecName + "): " + setupErr.getMessage(),
+                        actualCodecName
+                    );
+                }
+                throw new EncoderStalledException(
+                    "H.264 인코더 설정 실패(" + actualCodecName + " " + width + "x" + height + "): " + setupErr.getMessage(),
+                    actualCodecName
+                );
+            }
+
+            MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
+            int trackIndex = -1;
+            int outFrameIndex = 0;
+            Rect dstRect = new Rect(0, 0, width, height);
+            Paint drawPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+
+            for (int i = 0; i < frameCount; i++) {
+                if (cancelled != null && cancelled.get()) {
+                    throw new IOException("영상 인코딩을 중단했습니다.");
+                }
+                Bitmap rawBmp = provider.acquireFrame(i);
+                if (rawBmp == null || rawBmp.isRecycled()) continue;
+                try {
+                    if (thumbDataUrl.isEmpty()) {
+                        thumbDataUrl = encodeThumbnailDataUrl(rawBmp);
+                    }
+                    Canvas canvas = inputSurface.lockCanvas(dstRect);
+                    try {
+                        canvas.drawBitmap(rawBmp, null, dstRect, drawPaint);
+                    } finally {
+                        inputSurface.unlockCanvasAndPost(canvas);
+                    }
+                    submittedCount++;
+                } finally {
+                    if (provider.shouldRecycleAcquired() && !rawBmp.isRecycled()) {
+                        rawBmp.recycle();
+                    }
+                }
+
+                int[] state = drainSurfaceEncoder(
+                    encoder, muxer, bufferInfo, trackIndex, muxerStarted, false,
+                    safeFps, outFrameIndex, submittedCount, cancelled, actualCodecName
+                );
+                trackIndex = state[0];
+                muxerStarted = state[1] == 1;
+                outFrameIndex = state[2];
+            }
+
+            if (submittedCount <= 0) {
+                throw new IOException("인코딩 가능한 유효 프레임이 없습니다.");
+            }
+
+            encoder.signalEndOfInputStream();
+            int[] finalState = drainSurfaceEncoder(
+                encoder, muxer, bufferInfo, trackIndex, muxerStarted, true,
+                safeFps, outFrameIndex, submittedCount, cancelled, actualCodecName
+            );
+            trackIndex = finalState[0];
+            muxerStarted = finalState[1] == 1;
+            outFrameIndex = finalState[2];
+
+            if (!muxerStarted || outFrameIndex <= 0) {
+                throw new EncoderStalledException(
+                    "MP4 인코딩 출력 트랙이 생성되지 않았습니다(" + actualCodecName + ").",
+                    actualCodecName
+                );
+            }
+            finished = true;
+            return new EncodeOutcome(Math.max(submittedCount, outFrameIndex), thumbDataUrl);
+        } finally {
+            if (encoder != null) {
+                try { encoder.stop(); } catch (Throwable ignored) {}
+                try { encoder.release(); } catch (Throwable ignored) {}
+            }
+            if (inputSurface != null) {
+                try { inputSurface.release(); } catch (Throwable ignored) {}
+            }
+            if (muxer != null) {
+                if (muxerStarted) {
+                    try { muxer.stop(); } catch (Throwable ignored) {}
+                }
+                try { muxer.release(); } catch (Throwable ignored) {}
+            }
+            if (!finished && outputMp4.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                outputMp4.delete();
+            }
+        }
+    }
+
+    private static int[] drainSurfaceEncoder(
+        MediaCodec encoder,
+        MediaMuxer muxer,
+        MediaCodec.BufferInfo bufferInfo,
+        int trackIndex,
+        boolean muxerStarted,
+        boolean endOfStream,
+        int safeFps,
+        int outFrameIndex,
+        int expectedFrameCount,
+        AtomicBoolean cancelled,
+        String codecName
+    ) throws IOException {
+        final long timeoutUs = endOfStream ? 20_000L : 2_000L;
+        long lastProgressMs = System.currentTimeMillis();
+        int eosSpinsAfterAllFrames = 0;
+
+        while (true) {
+            if (cancelled != null && cancelled.get()) {
+                throw new IOException("영상 인코딩을 중단했습니다.");
+            }
+            int outIdx = encoder.dequeueOutputBuffer(bufferInfo, timeoutUs);
+            if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                if (!endOfStream) {
+                    break;
+                }
+                if (outFrameIndex >= expectedFrameCount && ++eosSpinsAfterAllFrames >= 5) {
+                    // Some hardware encoders omit explicit EOS flag after outputting all frames
+                    break;
+                }
+                if (System.currentTimeMillis() - lastProgressMs > ENCODER_STALL_MS) {
+                    throw new EncoderStalledException(
+                        "영상 인코더 응답 지연(" + codecName + ", " + outFrameIndex + "/" + expectedFrameCount + ")",
+                        codecName
+                    );
+                }
+            } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                lastProgressMs = System.currentTimeMillis();
+                if (!muxerStarted) {
+                    trackIndex = muxer.addTrack(encoder.getOutputFormat());
+                    muxer.start();
+                    muxerStarted = true;
+                }
+            } else if (outIdx >= 0) {
+                lastProgressMs = System.currentTimeMillis();
+                ByteBuffer encodedData = encoder.getOutputBuffer(outIdx);
+                if (encodedData != null
+                    && (bufferInfo.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
+                    && bufferInfo.size > 0
+                    && muxerStarted) {
+                    encodedData.position(bufferInfo.offset);
+                    encodedData.limit(bufferInfo.offset + bufferInfo.size);
+                    // Override Surface submit timestamp with exact 1/fps cadence so container playback matches requested FPS
+                    bufferInfo.presentationTimeUs = ((long) outFrameIndex * 1_000_000L) / (long) safeFps;
+                    outFrameIndex++;
+                    muxer.writeSampleData(trackIndex, encodedData, bufferInfo);
+                }
+                encoder.releaseOutputBuffer(outIdx, false);
+                if ((bufferInfo.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                    break;
+                }
+            }
+        }
+        return new int[] { trackIndex, muxerStarted ? 1 : 0, outFrameIndex };
+    }
+
+    private static EncodeOutcome encodeViaYuvBuffers(
+        String codecName,
+        int frameCount,
+        int width,
+        int height,
+        int safeFps,
+        File outputMp4,
+        AtomicBoolean cancelled,
+        FrameProvider provider
+    ) throws IOException {
+        if (outputMp4.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            outputMp4.delete();
+        }
+        File parent = outputMp4.getParentFile();
+        if (parent != null && !parent.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            parent.mkdirs();
+        }
+
         String thumbDataUrl = "";
         MediaCodec encoder = null;
         MediaMuxer muxer = null;
         boolean muxerStarted = false;
+        boolean finished = false;
         int trackIndex = -1;
         int encodedCount = 0;
 
         try {
-            int bitrate = (int) Math.max(1_500_000L, Math.min(12_000_000L, (long) width * (long) height * (long) safeFps / 4L));
-            MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
+            MediaFormat format = MediaFormat.createVideoFormat(MIME_AVC, width, height);
             format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
-            format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+            format.setInteger(MediaFormat.KEY_BIT_RATE, computeBitrate(width, height, safeFps));
             format.setInteger(MediaFormat.KEY_FRAME_RATE, safeFps);
             format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+            if (Build.VERSION.SDK_INT >= 29) {
+                format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
+            }
 
-            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+            encoder = (codecName != null && !codecName.isEmpty())
+                ? MediaCodec.createByCodecName(codecName)
+                : MediaCodec.createEncoderByType(MIME_AVC);
             encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             encoder.start();
+
+            MediaFormat inFmt = encoder.getInputFormat();
+            int stride = (inFmt != null && inFmt.containsKey(MediaFormat.KEY_STRIDE))
+                ? Math.max(width, inFmt.getInteger(MediaFormat.KEY_STRIDE))
+                : width;
+            int sliceHeight = (inFmt != null && inFmt.containsKey(MediaFormat.KEY_SLICE_HEIGHT))
+                ? Math.max(height, inFmt.getInteger(MediaFormat.KEY_SLICE_HEIGHT))
+                : height;
+            int actualColorFmt = (inFmt != null && inFmt.containsKey(MediaFormat.KEY_COLOR_FORMAT))
+                ? inFmt.getInteger(MediaFormat.KEY_COLOR_FORMAT)
+                : MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar;
 
             muxer = new MediaMuxer(outputMp4.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
             int[] argb = new int[width * height];
 
-            for (int i = 0; i < frames.size(); i++) {
-                Bitmap rawBmp = frames.get(i);
+            for (int i = 0; i < frameCount; i++) {
+                if (cancelled != null && cancelled.get()) {
+                    throw new IOException("영상 인코딩을 중단했습니다.");
+                }
+                Bitmap rawBmp = provider.acquireFrame(i);
                 if (rawBmp == null || rawBmp.isRecycled()) continue;
                 Bitmap frameBmp = rawBmp;
                 try {
@@ -364,12 +706,13 @@ final class RonaVideoTranscoder {
                     frameBmp.getPixels(argb, 0, width, 0, 0, width, height);
                 } finally {
                     if (frameBmp != rawBmp && !frameBmp.isRecycled()) frameBmp.recycle();
+                    if (provider.shouldRecycleAcquired() && !rawBmp.isRecycled()) rawBmp.recycle();
                 }
 
                 int inIdx = encoder.dequeueInputBuffer(20_000L);
                 int retries = 0;
                 while (inIdx < 0 && retries < 25) {
-                    int[] state = drainEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, false);
+                    int[] state = drainBufferEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, false);
                     trackIndex = state[0];
                     muxerStarted = state[1] == 1;
                     inIdx = encoder.dequeueInputBuffer(20_000L);
@@ -382,23 +725,26 @@ final class RonaVideoTranscoder {
                 Image inputImage = encoder.getInputImage(inIdx);
                 int bufSize;
                 if (inputImage != null) {
-                    writeArgbToYuv420Image(argb, width, height, inputImage);
-                    ByteBuffer inBuf = encoder.getInputBuffer(inIdx);
-                    bufSize = inBuf != null ? inBuf.capacity() : (width * height * 3 / 2);
+                    try {
+                        writeArgbToYuv420Image(argb, width, height, inputImage);
+                        bufSize = computeYuv420FrameSize(stride, sliceHeight);
+                    } finally {
+                        try { inputImage.close(); } catch (Throwable ignored) {}
+                    }
                 } else {
                     ByteBuffer inBuf = encoder.getInputBuffer(inIdx);
                     if (inBuf == null) {
                         throw new IOException("MediaCodec 입력 버퍼가 비어 있습니다.");
                     }
                     inBuf.clear();
-                    bufSize = writeArgbToNv12Buffer(argb, width, height, inBuf);
+                    bufSize = writeArgbToYuvBuffer(argb, width, height, stride, sliceHeight, actualColorFmt, inBuf);
                 }
 
                 long ptsUs = ((long) encodedCount * 1_000_000L) / (long) safeFps;
                 encoder.queueInputBuffer(inIdx, 0, bufSize, ptsUs, 0);
                 encodedCount++;
 
-                int[] state = drainEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, false);
+                int[] state = drainBufferEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, false);
                 trackIndex = state[0];
                 muxerStarted = state[1] == 1;
             }
@@ -410,7 +756,7 @@ final class RonaVideoTranscoder {
             int eosIdx = encoder.dequeueInputBuffer(50_000L);
             int eosRetries = 0;
             while (eosIdx < 0 && eosRetries < 25) {
-                int[] state = drainEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, false);
+                int[] state = drainBufferEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, false);
                 trackIndex = state[0];
                 muxerStarted = state[1] == 1;
                 eosIdx = encoder.dequeueInputBuffer(50_000L);
@@ -420,13 +766,15 @@ final class RonaVideoTranscoder {
                 long eosPts = ((long) encodedCount * 1_000_000L) / (long) safeFps;
                 encoder.queueInputBuffer(eosIdx, 0, 0, eosPts, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
             }
-            int[] finalState = drainEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, true);
+            int[] finalState = drainBufferEncoder(encoder, muxer, bufferInfo, trackIndex, muxerStarted, true);
             trackIndex = finalState[0];
             muxerStarted = finalState[1] == 1;
 
             if (!muxerStarted) {
                 throw new IOException("MP4 인코딩 출력 트랙이 생성되지 않았습니다.");
             }
+            finished = true;
+            return new EncodeOutcome(encodedCount, thumbDataUrl);
         } finally {
             if (encoder != null) {
                 try { encoder.stop(); } catch (Throwable ignored) {}
@@ -438,13 +786,18 @@ final class RonaVideoTranscoder {
                 }
                 try { muxer.release(); } catch (Throwable ignored) {}
             }
+            if (!finished && outputMp4.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                outputMp4.delete();
+            }
         }
-
-        double durationSec = (double) encodedCount / (double) safeFps;
-        return new VideoInfo(width, height, safeFps, encodedCount, durationSec, thumbDataUrl);
     }
 
-    private static int[] drainEncoder(
+    private static int computeYuv420FrameSize(int stride, int sliceHeight) {
+        return stride * sliceHeight + (stride * sliceHeight) / 2;
+    }
+
+    private static int[] drainBufferEncoder(
         MediaCodec encoder,
         MediaMuxer muxer,
         MediaCodec.BufferInfo bufferInfo,
@@ -523,31 +876,63 @@ final class RonaVideoTranscoder {
         }
     }
 
-    private static int writeArgbToNv12Buffer(int[] argb, int width, int height, ByteBuffer out) {
-        int ySize = width * height;
-        int uvSize = ySize / 2;
-        byte[] nv12 = new byte[ySize + uvSize];
-        int yIdx = 0;
-        int uvIdx = ySize;
+    private static int writeArgbToYuvBuffer(
+        int[] argb,
+        int width,
+        int height,
+        int stride,
+        int sliceHeight,
+        int colorFormat,
+        ByteBuffer out
+    ) {
+        int safeStride = Math.max(width, stride);
+        int safeSlice = Math.max(height, sliceHeight);
+        int yPlaneSize = safeStride * safeSlice;
+        int uvPlaneSize = yPlaneSize / 2;
+        int totalSize = Math.min(out.capacity(), yPlaneSize + uvPlaneSize);
+        byte[] buf = new byte[totalSize];
+        boolean isPlanar = colorFormat == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar;
+        int uvHalfStride = safeStride / 2;
+        int uPlaneOffset = yPlaneSize;
+        int vPlaneOffset = yPlaneSize + (yPlaneSize / 4);
+
         for (int j = 0; j < height; j++) {
             int rowBase = j * width;
+            int yRowOffset = j * safeStride;
+            int uvRow = j >> 1;
             for (int i = 0; i < width; i++) {
                 int px = argb[rowBase + i];
                 int r = (px >> 16) & 0xFF;
                 int g = (px >> 8) & 0xFF;
                 int b = px & 0xFF;
                 int y = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
-                nv12[yIdx++] = (byte) Math.max(0, Math.min(255, y));
+                int yPos = yRowOffset + i;
+                if (yPos < totalSize) {
+                    buf[yPos] = (byte) Math.max(0, Math.min(255, y));
+                }
                 if ((j & 1) == 0 && (i & 1) == 0) {
                     int u = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
                     int v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
-                    nv12[uvIdx++] = (byte) Math.max(0, Math.min(255, u));
-                    nv12[uvIdx++] = (byte) Math.max(0, Math.min(255, v));
+                    byte ub = (byte) Math.max(0, Math.min(255, u));
+                    byte vb = (byte) Math.max(0, Math.min(255, v));
+                    int uvCol = i >> 1;
+                    if (isPlanar) {
+                        int uIdx = uPlaneOffset + uvRow * uvHalfStride + uvCol;
+                        int vIdx = vPlaneOffset + uvRow * uvHalfStride + uvCol;
+                        if (uIdx < totalSize) buf[uIdx] = ub;
+                        if (vIdx < totalSize) buf[vIdx] = vb;
+                    } else {
+                        int uvIdx = uPlaneOffset + uvRow * safeStride + uvCol * 2;
+                        if (uvIdx + 1 < totalSize) {
+                            buf[uvIdx] = ub;
+                            buf[uvIdx + 1] = vb;
+                        }
+                    }
                 }
             }
         }
-        out.put(nv12);
-        return nv12.length;
+        out.put(buf, 0, totalSize);
+        return totalSize;
     }
 
     private static String encodeThumbnailDataUrl(Bitmap src) {

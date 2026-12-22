@@ -8036,11 +8036,11 @@ public class KoraOnDevicePlugin extends Plugin {
                 : "";
             sdEnv.put("GGML_HEXAGON_DEVICES", String.valueOf(htpSessionCount));
             sdEnv.put("GGML_HEXAGON_HOSTBUF", "0");
-            sdEnv.put("GGML_HEXAGON_MBUF", "128M,128M");
+            sdEnv.remove("GGML_HEXAGON_MBUF");
             sdEnv.put("KORA_OPENCL_DISABLE", "1");
             oclTuningDiag = " | htp(devices=" + hexDevicesStr + ",sessions=" + htpSessionCount
                 + collapseNote
-                + ",hostbuf=0,mbuf=128M"
+                + ",hostbuf=0"
                 + ",libhtp=" + (!safeTrimStr(sdEnv.get("GGML_HEXAGON_LIBHTP_DIR")).isEmpty() ? "ok" : "missing") + ")";
         } else if (useOpenCl) {
             // CRITICAL (1:1 parity with llama-server OpenCL in configureNativeAcceleratorEnv):

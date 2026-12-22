@@ -1,27 +1,27 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-22T15:35:00.000Z",
+  "generatedAt": "2026-12-22T16:35:00.000Z",
   "owner": "Yun9409",
   "releaseBaseline": "v1.0.0",
   "artifacts": {
     "rona-engine-sdcpp": {
-      "version": "1.0.3",
-      "tag": "v1.0.3",
+      "version": "1.0.4",
+      "tag": "v1.0.4",
       "repo": "Yun9409/rona-engine-sdcpp",
       "kind": "native-so-zip",
       "targetDir": "android/app/src/main/jniLibs/arm64-v8a",
       "assets": [
         {
-          "name": "rona-engine-sdcpp-arm64-v8a-v1.0.3.zip",
-          "url": "https://github.com/Yun9409/rona-engine-sdcpp/releases/download/v1.0.3/rona-engine-sdcpp-arm64-v8a-v1.0.3.zip",
-          "size": 55935136,
-          "sha256": "a09bb791dae45eed8ed314c09f58b054a2ac2e3d7cc54687a090b2f25ad165b0"
+          "name": "rona-engine-sdcpp-arm64-v8a-v1.0.4.zip",
+          "url": "https://github.com/Yun9409/rona-engine-sdcpp/releases/download/v1.0.4/rona-engine-sdcpp-arm64-v8a-v1.0.4.zip",
+          "size": 55936174,
+          "sha256": "e1714708b1ddec2a91199e93a400993281ace68f83219dfa6c18bd0830ff0885"
         },
         {
           "name": "manifest.json",
-          "url": "https://github.com/Yun9409/rona-engine-sdcpp/releases/download/v1.0.3/manifest.json",
+          "url": "https://github.com/Yun9409/rona-engine-sdcpp/releases/download/v1.0.4/manifest.json",
           "size": 588,
-          "sha256": "d645b0cb10b38de91ed9b975450c6de8088a3b2d70cde2e2b78fc7731081eaea"
+          "sha256": "d76dc3f4cd5afe64c47cd6719c6c3c8ab58a4071a99bb4378a0caefcbeba82b5"
         }
       ]
     },
@@ -317,32 +317,32 @@
       ]
     },
     "rona-core-ai": {
-      "version": "1.0.3",
-      "tag": "v1.0.3",
+      "version": "1.0.4",
+      "tag": "v1.0.4",
       "repo": "Yun9409/rona-core-ai",
       "kind": "npm-tgz",
       "npmName": "@rona/core-ai",
       "assets": [
         {
-          "name": "rona-core-ai-1.0.3.tgz",
-          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.3/rona-core-ai-1.0.3.tgz",
-          "size": 71253,
-          "sha256": "a4f7ce5a82a9eab740fea685ba2c579b05f92fd2354ad2090876be18de2f8410"
+          "name": "rona-core-ai-1.0.4.tgz",
+          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.4/rona-core-ai-1.0.4.tgz",
+          "size": 71726,
+          "sha256": "3aabcdd58aa91ddfd27adbc77c128f3c4149192069664ba954a59eb5cc89f439"
         }
       ]
     },
     "rona-core-image-hub": {
-      "version": "1.0.4",
-      "tag": "v1.0.4",
+      "version": "1.0.5",
+      "tag": "v1.0.5",
       "repo": "Yun9409/rona-core-image-hub",
       "kind": "npm-tgz",
       "npmName": "@rona/core-image-hub",
       "assets": [
         {
-          "name": "rona-core-image-hub-1.0.4.tgz",
-          "url": "https://github.com/Yun9409/rona-core-image-hub/releases/download/v1.0.4/rona-core-image-hub-1.0.4.tgz",
-          "size": 155106,
-          "sha256": "96ff300b3a47d73d016737bcfae32b2bf5673264124db88c94bc41527770ce96"
+          "name": "rona-core-image-hub-1.0.5.tgz",
+          "url": "https://github.com/Yun9409/rona-core-image-hub/releases/download/v1.0.5/rona-core-image-hub-1.0.5.tgz",
+          "size": 155615,
+          "sha256": "d1c21677673841d3fee20124f2c62ee8317d79f66ef0ef7697508c0d662a54ae"
         }
       ]
     },
@@ -377,17 +377,17 @@
       ]
     },
     "rona-core-i18n": {
-      "version": "1.0.1",
-      "tag": "v1.0.1",
+      "version": "1.0.2",
+      "tag": "v1.0.2",
       "repo": "Yun9409/rona-core-i18n",
       "kind": "npm-tgz",
       "npmName": "@rona/core-i18n",
       "assets": [
         {
-          "name": "rona-core-i18n-1.0.0.tgz",
-          "url": "https://github.com/Yun9409/rona-core-i18n/releases/download/v1.0.1/rona-core-i18n-1.0.0.tgz",
-          "size": 73801,
-          "sha256": "0f4ed1643b4d19e320b628691df1e396bc7625eb00176babc0fb057e281bcd08"
+          "name": "rona-core-i18n-1.0.2.tgz",
+          "url": "https://github.com/Yun9409/rona-core-i18n/releases/download/v1.0.2/rona-core-i18n-1.0.2.tgz",
+          "size": 74313,
+          "sha256": "4a45f00e6146ea31230e40f2d9a7867204ea3c04db9de2d8fd1a0baf9155c81f"
         }
       ]
     }

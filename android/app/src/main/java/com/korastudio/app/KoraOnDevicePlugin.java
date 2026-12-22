@@ -142,6 +142,7 @@ public class KoraOnDevicePlugin extends Plugin {
     private static volatile WeakReference<KoraOnDevicePlugin> sActivePlugin = null;
     private final Object gameDirMigrationLock = new Object();
     private final Map<String, NativeFileSaveSession> nativeFileSaveSessions = new ConcurrentHashMap<>();
+    private final Map<String, File> ronaModuleZipUploadFiles = new ConcurrentHashMap<>();
     private final KoraAiCoreBridge aiCoreBridge = new KoraAiCoreBridge();
     private volatile KoraMlKitGenAiBridge mlKitBridge = null;
     private final AtomicInteger embeddingGemmaActiveOps = new AtomicInteger(0);
@@ -8034,9 +8035,12 @@ public class KoraOnDevicePlugin extends Plugin {
                 ? (",collapsed=" + selectedHtpDevices.size() + "->" + activeHtpDevices.size() + "(cdsp=" + sdDetectedPhysicalCdspCount + ")")
                 : "";
             sdEnv.put("GGML_HEXAGON_DEVICES", String.valueOf(htpSessionCount));
+            sdEnv.put("GGML_HEXAGON_HOSTBUF", "0");
+            sdEnv.put("GGML_HEXAGON_MBUF", "128M,128M");
             sdEnv.put("KORA_OPENCL_DISABLE", "1");
             oclTuningDiag = " | htp(devices=" + hexDevicesStr + ",sessions=" + htpSessionCount
                 + collapseNote
+                + ",hostbuf=0,mbuf=128M"
                 + ",libhtp=" + (!safeTrimStr(sdEnv.get("GGML_HEXAGON_LIBHTP_DIR")).isEmpty() ? "ok" : "missing") + ")";
         } else if (useOpenCl) {
             // CRITICAL (1:1 parity with llama-server OpenCL in configureNativeAcceleratorEnv):
@@ -8159,7 +8163,9 @@ public class KoraOnDevicePlugin extends Plugin {
         }
 
         final double primaryDitGiB = primaryDitBytes / (1024.0 * 1024.0 * 1024.0);
-        final String vaeResidencyLabel = (!useParamsEviction || vaeFitsResident) ? "RAM상주" : "디스크";
+        final boolean actualDitResident = !useParamsEviction || (!useHexagon && ditFitsResident);
+        final boolean actualVaeResident = !useParamsEviction || (!useHexagon && vaeFitsResident);
+        final String vaeResidencyLabel = actualVaeResident ? "RAM상주" : "디스크";
         final String diagLine1 = String.format(
             Locale.US,
             "[KORA-SD] device=%s | soc=%s | MemAvailable=%.2fGiB / Total=%.2fGiB | DiT=%.2fGiB (%s) | TE=%s | VAE=%s (%s)",
@@ -8168,7 +8174,7 @@ public class KoraOnDevicePlugin extends Plugin {
             availGiB,
             totalGiB,
             primaryDitGiB,
-            (!useParamsEviction || ditFitsResident) ? "RAM상주" : "디스크스트리밍",
+            actualDitResident ? "RAM상주" : "디스크스트리밍",
             effectiveTeLoc,
             effectiveVaeLoc,
             vaeResidencyLabel
@@ -11840,14 +11846,90 @@ public class KoraOnDevicePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void beginRonaModuleZipUpload(PluginCall call) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                final String uploadId = "modup_" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 8);
+                final File tempZip = new File(getContext().getCacheDir(), "rona_mod_chunk_" + uploadId + ".zip");
+                try (FileOutputStream fos = new FileOutputStream(tempZip, false)) {
+                    fos.flush();
+                }
+                ronaModuleZipUploadFiles.put(uploadId, tempZip);
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("uploadId", uploadId);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("모듈 임시 업로드 세션 생성 실패: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void appendRonaModuleZipChunk(PluginCall call) {
+        final String uploadId = call.getString("uploadId", "").trim();
+        final String chunkBase64 = call.getString("chunkBase64", "");
+        if (uploadId.isEmpty()) {
+            call.reject("uploadId가 필요합니다.");
+            return;
+        }
+        final File target = ronaModuleZipUploadFiles.get(uploadId);
+        if (target == null) {
+            call.reject("유효하지 않은 모듈 업로드 세션입니다.");
+            return;
+        }
+        IO_EXECUTOR.execute(() -> {
+            try {
+                long totalWritten;
+                synchronized (target) {
+                    if (chunkBase64 != null && !chunkBase64.isEmpty()) {
+                        byte[] bytes = Base64.decode(chunkBase64, Base64.DEFAULT);
+                        try (FileOutputStream fos = new FileOutputStream(target, true)) {
+                            fos.write(bytes);
+                        }
+                    }
+                    totalWritten = target.length();
+                }
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("bytesWritten", totalWritten);
+                call.resolve(ret);
+            } catch (Exception e) {
+                ronaModuleZipUploadFiles.remove(uploadId);
+                if (target.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    target.delete();
+                }
+                call.reject("모듈 청크 기록 실패: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void abortRonaModuleZipUpload(PluginCall call) {
+        final String uploadId = call.getString("uploadId", "").trim();
+        if (!uploadId.isEmpty()) {
+            final File target = ronaModuleZipUploadFiles.remove(uploadId);
+            if (target != null && target.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                target.delete();
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void installRonaModuleZip(PluginCall call) {
         final String zipUrl = call.getString("zipUrl", "").trim();
+        final String uploadId = call.getString("uploadId", "").trim();
         final String zipBase64 = call.getString("zipBase64", "").trim();
         final String fallbackId = call.getString("moduleId", "").trim();
         final String fallbackVer = call.getString("expectedVersion", "").trim();
         final int keepVersions = Math.max(2, call.getInt("keepVersions", 3));
 
-        if (zipUrl.isEmpty() && zipBase64.isEmpty()) {
+        if (zipUrl.isEmpty() && uploadId.isEmpty() && zipBase64.isEmpty()) {
             call.reject("모듈 ZIP URL 또는 파일 데이터가 필요합니다.");
             return;
         }
@@ -11861,10 +11943,17 @@ public class KoraOnDevicePlugin extends Plugin {
             File zipTemp = null;
             File stagingDir = new File(getContext().getCacheDir(), "rona_mod_stage_" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 6));
             try {
-                zipTemp = new File(getContext().getCacheDir(), "rona_mod_dl_" + System.currentTimeMillis() + ".zip");
                 if (!zipUrl.isEmpty()) {
+                    zipTemp = new File(getContext().getCacheDir(), "rona_mod_dl_" + System.currentTimeMillis() + ".zip");
                     downloadFileWithProgress(zipUrl, zipTemp, 120000, true);
+                } else if (!uploadId.isEmpty()) {
+                    File stagedZip = ronaModuleZipUploadFiles.remove(uploadId);
+                    if (stagedZip == null || !stagedZip.isFile() || stagedZip.length() <= 0L) {
+                        throw new IOException("청크 업로드된 모듈 ZIP 파일을 찾을 수 없습니다.");
+                    }
+                    zipTemp = stagedZip;
                 } else {
+                    zipTemp = new File(getContext().getCacheDir(), "rona_mod_dl_" + System.currentTimeMillis() + ".zip");
                     byte[] decoded = Base64.decode(zipBase64, Base64.DEFAULT);
                     try (FileOutputStream fos = new FileOutputStream(zipTemp)) {
                         fos.write(decoded);
@@ -18181,6 +18270,14 @@ public class KoraOnDevicePlugin extends Plugin {
         }
         final List<NativeFileSaveSession> pendingSessions = new ArrayList<>(nativeFileSaveSessions.values());
         nativeFileSaveSessions.clear();
+        final List<File> pendingModUploads = new ArrayList<>(ronaModuleZipUploadFiles.values());
+        ronaModuleZipUploadFiles.clear();
+        for (File tmp : pendingModUploads) {
+            if (tmp != null && tmp.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
+        }
         if (!pendingSessions.isEmpty()) {
             FILE_SAVE_EXECUTOR.execute(() -> {
                 for (NativeFileSaveSession s : pendingSessions) {

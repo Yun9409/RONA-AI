@@ -1029,8 +1029,15 @@ export interface KoraOnDevicePlugin {
     force?: boolean;
   }): Promise<RisuOtaUpdateResult>;
   resetRisuOta(): Promise<{ ok: boolean }>;
+  beginRonaModuleZipUpload?(): Promise<{ ok: boolean; uploadId: string }>;
+  appendRonaModuleZipChunk?(options: {
+    uploadId: string;
+    chunkBase64: string;
+  }): Promise<{ ok: boolean; bytesWritten: number }>;
+  abortRonaModuleZipUpload?(options: { uploadId: string }): Promise<{ ok: boolean }>;
   installRonaModuleZip(options: {
     zipUrl?: string;
+    uploadId?: string;
     zipBase64?: string;
     moduleId?: string;
     expectedVersion?: string;

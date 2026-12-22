@@ -951,6 +951,15 @@ export function createRonaHostBridge(
     thumbnailDataUrl?: string;
     nativePath?: string;
   }): string => {
+    // Mini-app iframes run inside sandboxed srcDoc (Origin: null, no allow-same-origin).
+    // Prefer lightweight IDB STORE_META thumbnailDataUrl (data:image/*) for gallery.list/search
+    // to avoid multi-MB Base64 copies and CORS / Tainted Canvas errors from Capacitor file URLs.
+    if (item.thumbnailDataUrl && item.thumbnailDataUrl.startsWith('data:image/')) {
+      return item.thumbnailDataUrl;
+    }
+    if (item.dataUrl && item.dataUrl.startsWith('data:')) {
+      return item.dataUrl;
+    }
     if (isNativeAndroidApp() && item.nativePath) {
       try {
         const converted = Capacitor.convertFileSrc(item.nativePath);

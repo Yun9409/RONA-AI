@@ -935,12 +935,54 @@ export async function installRonaModuleFromZipBytes(
   let keepVersionNames: string[] | undefined;
 
   if (isNativeAndroidApp()) {
-    const nativeRes = await KoraOnDevice.installRonaModuleZip({
-      zipBase64: bytesToBase64(zipBytes),
-      moduleId,
-      expectedVersion: version,
-      keepVersions: MAX_RETAINED_MODULE_VERSIONS,
-    });
+    const CHUNK_THRESHOLD_BYTES = 256 * 1024;
+    const CHUNK_SLICE_BYTES = 512 * 1024;
+    let nativeRes: Awaited<ReturnType<typeof KoraOnDevice.installRonaModuleZip>> | null = null;
+
+    if (
+      zipBytes.byteLength > CHUNK_THRESHOLD_BYTES &&
+      typeof KoraOnDevice.beginRonaModuleZipUpload === 'function' &&
+      typeof KoraOnDevice.appendRonaModuleZipChunk === 'function'
+    ) {
+      let uploadId = '';
+      try {
+        const started = await KoraOnDevice.beginRonaModuleZipUpload();
+        if (started?.ok && started.uploadId) {
+          uploadId = started.uploadId;
+          for (let offset = 0; offset < zipBytes.byteLength; offset += CHUNK_SLICE_BYTES) {
+            const slice = zipBytes.subarray(
+              offset,
+              Math.min(offset + CHUNK_SLICE_BYTES, zipBytes.byteLength)
+            );
+            await KoraOnDevice.appendRonaModuleZipChunk({
+              uploadId,
+              chunkBase64: bytesToBase64(slice),
+            });
+          }
+          nativeRes = await KoraOnDevice.installRonaModuleZip({
+            uploadId,
+            moduleId,
+            expectedVersion: version,
+            keepVersions: MAX_RETAINED_MODULE_VERSIONS,
+          });
+          uploadId = '';
+        }
+      } catch {
+        if (uploadId && typeof KoraOnDevice.abortRonaModuleZipUpload === 'function') {
+          await KoraOnDevice.abortRonaModuleZipUpload({ uploadId }).catch(() => undefined);
+        }
+        nativeRes = null;
+      }
+    }
+
+    if (!nativeRes) {
+      nativeRes = await KoraOnDevice.installRonaModuleZip({
+        zipBase64: bytesToBase64(zipBytes),
+        moduleId,
+        expectedVersion: version,
+        keepVersions: MAX_RETAINED_MODULE_VERSIONS,
+      });
+    }
     vaultPath = nativeRes.vaultPath;
     keepVersionNames = nativeRes.installedVersions;
   }

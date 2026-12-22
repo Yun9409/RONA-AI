@@ -1240,6 +1240,15 @@ export interface LtmInteractionLink {
   isCharToChar: boolean;
 }
 
+export type LtmOntologyTier = 'snippet' | 'page';
+export type LtmOntologyStatus = 'draft' | 'published';
+
+export interface LtmOntologySource {
+  sessionId?: string;
+  turnRange?: string;
+  confidence?: number;
+}
+
 export interface LtmMemoryNode {
   id: string;
   scope: 'solo' | 'group';
@@ -1258,6 +1267,14 @@ export interface LtmMemoryNode {
   interactions: LtmInteractionLink[];
   sourceExcerpt: string;
   pinned?: boolean;
+  /** 경량 온톨로지 계층: page / snippet (미지정 시 기본값 사용) */
+  tier?: LtmOntologyTier;
+  /** 경량 온톨로지 상태: published / draft */
+  status?: LtmOntologyStatus;
+  /** 경량 온톨로지 도메인 식별자 */
+  domain?: string;
+  /** 출처 및 신뢰도 메타데이터 */
+  source?: LtmOntologySource;
   createdAt: string;
 }
 

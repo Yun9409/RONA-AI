@@ -68,6 +68,14 @@ import {
   type PcRuntimeStatus,
 } from '../utils/nativeBridge';
 import { CartridgeIcon } from './CartridgeIcon';
+import {
+  getHwAccelModuleState,
+  installHwAccelModule,
+  setHwAccelModuleEnabled,
+  subscribeHwAccelModule,
+  uninstallHwAccelModule,
+  type HwAccelModuleState,
+} from '../utils/hwAccelModuleStore';
 
 interface CartridgeVaultModalProps {
   open: boolean;
@@ -159,13 +167,19 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
   const [installedTagData, setInstalledTagData] = useState<RonaTagDataPackageMeta | null>(() =>
     getInstalledTagDataPackage()
   );
+  const [hwAccelMod, setHwAccelMod] = useState<HwAccelModuleState>(() => getHwAccelModuleState());
   const [remoteTagData, setRemoteTagData] = useState<RonaTagDataRemoteRelease | null>(null);
   const [tagDataBusy, setTagDataBusy] = useState<boolean>(
     () => Boolean(getGlobalOtaDownloadSnapshot(GLOBAL_TAG_DATA_KEY)?.active)
   );
 
   useEffect(() => {
-    return subscribeRonaModules(setInstalledModules);
+    const unsubOta = subscribeRonaModules(setInstalledModules);
+    const unsubHw = subscribeHwAccelModule(setHwAccelMod);
+    return () => {
+      unsubOta();
+      unsubHw();
+    };
   }, []);
 
   const handleRefreshOtaCatalog = useCallback(async (silent = false) => {
@@ -908,6 +922,84 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>제거</span>
                           </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Optional Hardware Acceleration & MoE Settings Module */}
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.07] space-y-2">
+                    <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                      선택 설정 모듈
+                    </p>
+                    <div className="kora-glass-tile rounded-2xl p-3.5 space-y-2.5">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold text-slate-900 dark:text-white">
+                            Hexagon 가속 · MoE 설정
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#3B9EFF]/12 text-[#2563EB] dark:text-[#78C2FF]">
+                            설정 모듈
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Hexagon NPU 가속 전환과 MoE 전문가 오프로드 세부 설정 패널을 제공합니다.
+                        </p>
+                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                          {hwAccelMod.installed
+                            ? hwAccelMod.enabled
+                              ? `설치됨 v${hwAccelMod.version}`
+                              : `일시 중지 v${hwAccelMod.version}`
+                            : '미설치'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {!hwAccelMod.installed && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setErrorMsg(null);
+                              setHwAccelMod(installHwAccelModule());
+                              setNotice('Hexagon 가속 · MoE 설정 모듈을 설치했습니다.');
+                            }}
+                            className="kora-btn-primary kora-press min-h-[36px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5"
+                          >
+                            <CloudDownload className="w-3.5 h-3.5" />
+                            <span>설치</span>
+                          </button>
+                        )}
+                        {hwAccelMod.installed && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setErrorMsg(null);
+                                const next = setHwAccelModuleEnabled(!hwAccelMod.enabled);
+                                setHwAccelMod(next);
+                                setNotice(
+                                  next.enabled
+                                    ? 'Hexagon 가속 · MoE 설정 모듈을 사용하도록 전환했습니다.'
+                                    : 'Hexagon 가속 · MoE 설정 모듈을 일시 중지했습니다.'
+                                );
+                              }}
+                              className="kora-btn-glass kora-press min-h-[36px] px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>{hwAccelMod.enabled ? '사용 중' : '다시 켜기'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setErrorMsg(null);
+                                setHwAccelMod(uninstallHwAccelModule());
+                                setNotice('Hexagon 가속 · MoE 설정 모듈을 제거했습니다.');
+                              }}
+                              className="kora-btn-glass kora-press min-h-[36px] px-2.5 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-300 flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>제거</span>
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>

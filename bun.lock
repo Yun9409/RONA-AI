@@ -9,10 +9,10 @@
         "@capacitor/cli": "^9.1.0",
         "@capacitor/core": "^9.1.0",
         "@google/genai": "^3.7.0",
-        "@rona/core-ai": "file:.rona-packages/rona-core-ai-1.0.1.tgz",
+        "@rona/core-ai": "file:.rona-packages/rona-core-ai-1.0.2.tgz",
         "@rona/core-codecs": "file:.rona-packages/rona-core-codecs-1.0.0.tgz",
         "@rona/core-i18n": "file:.rona-packages/rona-core-i18n-1.0.0.tgz",
-        "@rona/core-image-hub": "file:.rona-packages/rona-core-image-hub-1.0.2.tgz",
+        "@rona/core-image-hub": "file:.rona-packages/rona-core-image-hub-1.0.3.tgz",
         "@rona/core-rag-ltm": "file:.rona-packages/rona-core-rag-ltm-1.0.2.tgz",
         "@rona/data-tags-kr": "file:.rona-packages/rona-data-tags-kr-1.0.0.tgz",
         "@rona/engine-rpgmaker-bridge": "file:.rona-packages/rona-engine-rpgmaker-bridge-1.0.0.tgz",
@@ -187,13 +187,13 @@
 
     "@rolldown/pluginutils": ["@rolldown/pluginutils@1.1.1", "", {}, "sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA=="],
 
-    "@rona/core-ai": ["@rona/core-ai@.rona-packages/rona-core-ai-1.0.1.tgz", {}, "sha512-x9LyT23jgUhzHMDxFOIauh+JTtHZkRk+46oI6BZZyt9BQiX31J+H67c766nu94VMJDIeT3lW/sFjb/6yrKcaag=="],
+    "@rona/core-ai": ["@rona/core-ai@.rona-packages/rona-core-ai-1.0.2.tgz", {}, "sha512-dvSeyfl11Jw/szfTGoaPg4ru941H3ors/ke8RHtflASJzD1/LIjH3d4hIwUTqpO6XWUrqzKGZpgRF2FUFrUbkQ=="],
 
     "@rona/core-codecs": ["@rona/core-codecs@.rona-packages/rona-core-codecs-1.0.0.tgz", { "dependencies": { "fflate": "^0.8.3" } }, "sha512-KvFsTBZPlpATFiDym8BDET3ZGaiSyPk0fKkzrSVyMbbpXuqxPuicB6VYa6dg5ssLaoqPO9BZcFo+BOELcgItDw=="],
 
     "@rona/core-i18n": ["@rona/core-i18n@.rona-packages/rona-core-i18n-1.0.0.tgz", { "peerDependencies": { "react": ">=18" } }, "sha512-aqfi5gS68xcna8qRVadbwDp10Sd3Ne/rk5KdLXA1ArqnuNRqiH0BH/2veSwSAyPRZpG2d7F5mrhiDU2z3+y9ng=="],
 
-    "@rona/core-image-hub": ["@rona/core-image-hub@.rona-packages/rona-core-image-hub-1.0.2.tgz", { "peerDependencies": { "@capacitor/core": ">=6", "react": ">=18" } }, "sha512-vbjC4VJHHlJQy+SmGTVbny35/xOUmfX2hkVnMIveI7biqQTN5qa8C2WNocVXFl15OlOXa5S9GLOdulDijs9rGw=="],
+    "@rona/core-image-hub": ["@rona/core-image-hub@.rona-packages/rona-core-image-hub-1.0.3.tgz", { "peerDependencies": { "@capacitor/core": ">=6", "react": ">=18" } }, "sha512-ydjTW8hlnNuFwGhmIaQrzY3pVzCLnQ1Z/S5mNfKmytN3UVbEe5+ch4Jmy1PoVoRtKXiA+fQQRN/sPTSJUGSMMw=="],
 
     "@rona/core-rag-ltm": ["@rona/core-rag-ltm@.rona-packages/rona-core-rag-ltm-1.0.2.tgz", {}, "sha512-7kMGh64a2ZIXY70/z9mPaJRLPO5PKUFz/p5buDdXzTm2tp4hNwQrk9zCde5eDaCdEKAbVcEMLQGQ0EvV4sfgyA=="],
 

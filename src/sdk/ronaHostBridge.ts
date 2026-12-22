@@ -484,7 +484,11 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
       getPcServerStatusSnapshot(settings),
     ]);
   }
-  const activeModelId = studio.selectedModelId || selected?.id || '';
+  const isServerImg = isPcServerImage(settings);
+  const activeModelId =
+    isServerImg && settings.pcServerSdModelId
+      ? `server:${settings.pcServerSdModelId}`
+      : studio.selectedModelId || selected?.id || '';
   const activeWork = activeModelId ? studio.sdPerModelSettings?.[activeModelId] : undefined;
   return {
     imageBackend: getEffectiveImageBackend(settings),
@@ -1019,8 +1023,11 @@ export function createRonaHostBridge(
       ...patch,
       sdStudio: mergedStudio,
     };
+    const isServerImg = isPcServerImage(mergedSettings);
     const activeId =
-      mergedStudio.selectedModelId || getSelectedSdModelConfig(mergedSettings)?.id || '';
+      isServerImg && mergedSettings.pcServerSdModelId
+        ? `server:${mergedSettings.pcServerSdModelId}`
+        : mergedStudio.selectedModelId || getSelectedSdModelConfig(mergedSettings)?.id || '';
     if (!activeId) return patch;
     const extracted = extractSdModelWorkStateFromSettings(mergedSettings);
     const resolvedPrefixId =
@@ -1412,6 +1419,37 @@ export function createRonaHostBridge(
             };
           }
 
+          const prevServerModelId = (base.pcServerSdModelId || '').trim();
+          const nextServerModelId =
+            typeof params.serverSelectedModelId === 'string' ? params.serverSelectedModelId.trim() : '';
+          if (
+            serverWillBeActive &&
+            typeof params.serverSelectedModelId === 'string' &&
+            prevServerModelId &&
+            prevServerModelId !== nextServerModelId
+          ) {
+            const curStudio = patch.sdStudio ? resolveSdStudioSettings(patch.sdStudio) : studio;
+            const nextPerModel = { ...(curStudio.sdPerModelSettings || {}) };
+            nextPerModel[`server:${prevServerModelId}`] = extractSdModelWorkStateFromSettings(base);
+            const targetServerState = nextServerModelId ? nextPerModel[`server:${nextServerModelId}`] : undefined;
+            if (targetServerState) {
+              if (params.promptPrefixText === undefined) patch.imgPromptPrefix = targetServerState.promptPrefixText;
+              if (params.negativePrompt === undefined) patch.imgNegativePrompt = targetServerState.negativePrompt;
+              if (params.width === undefined) patch.imgWidth = targetServerState.width;
+              if (params.height === undefined) patch.imgHeight = targetServerState.height;
+              if (params.steps === undefined) patch.imgSteps = targetServerState.steps;
+              if (params.cfgScale === undefined) patch.imgCfgScale = targetServerState.cfgScale;
+              if (params.sampler === undefined) patch.imgSampler = targetServerState.sampler;
+              if (params.scheduler === undefined) patch.imgScheduler = targetServerState.scheduler;
+              if (params.activeLoras === undefined) {
+                patch.activeLoras = targetServerState.loras.map((l) => ({ ...l }));
+              }
+            }
+            patch.sdStudio = {
+              ...curStudio,
+              sdPerModelSettings: nextPerModel,
+            };
+          }
           const finalPatch = syncActivePerModelWorkState(base, patch, promptPrefixIdOverride);
           const updated = applySettingsPatch(finalPatch);
           sendOk(await buildSdStudioSnapshot(updated));

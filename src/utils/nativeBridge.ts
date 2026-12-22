@@ -66,6 +66,12 @@ export interface OnDeviceEngineStatus {
   llamaSpecNgramSupported?: boolean;
   llamaSpecNgramType?: string;
   llamaSpecNgramActive?: boolean;
+  llamaHasHexagon?: boolean;
+  llamaSupportsCpuMoe?: boolean;
+  llamaSupportsNCpuMoe?: boolean;
+  recommendedMoeMode?: 'all_cpu' | 'partial_cpu' | 'off';
+  recommendedNCpuMoe?: number;
+  recommendedMoeReason?: string;
   llamaExtraArgsFallback?: boolean;
   llamaDraftFallback?: boolean;
   llamaActiveBackend?: string;
@@ -211,6 +217,8 @@ export interface StartLlamaParams {
   ropeFreqBase?: number;
   ropeFreqScale?: number;
   accelerator?: 'auto' | 'vulkan' | 'opencl' | 'hexagon' | 'cpu';
+  moeMode?: 'auto' | 'all_cpu' | 'partial_cpu' | 'off';
+  nCpuMoe?: number;
   mmprojPath?: string;
   maxMemoryMode?: boolean;
   parallelSlots?: number;
@@ -1184,6 +1192,9 @@ export interface KoraOnDevicePlugin {
   }): Promise<{
     ok: boolean;
     savedCount: number;
+    failedCount?: number;
+    errorCode?: string;
+    errorMessage?: string;
   }>;
   pickRpgMakerFolder(): Promise<RpgMakerNativeGame>;
   importRpgMakerZip(options?: { charset?: string }): Promise<RpgMakerNativeGame>;
@@ -1612,6 +1623,11 @@ export function buildStartLlamaParams(
     ropeFreqBase: settings.ropeFreqBase,
     ropeFreqScale: settings.ropeFreqScale,
     accelerator: settings.llamaAccelerator || 'auto',
+    moeMode: settings.llamaMoeMode || 'auto',
+    nCpuMoe:
+      typeof settings.llamaNCpuMoe === 'number' && Number.isFinite(settings.llamaNCpuMoe)
+        ? Math.max(0, Math.round(settings.llamaNCpuMoe))
+        : 0,
     mmprojPath: options?.mmprojPath || undefined,
     maxMemoryMode: maxMem,
     parallelSlots: settings.llamaParallelSlots ?? 1,

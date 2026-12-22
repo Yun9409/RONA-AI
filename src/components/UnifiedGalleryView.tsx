@@ -1289,6 +1289,121 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
     }
   };
 
+  const formatNativeGallerySaveFailure = (
+    errorCode?: string,
+    errorMessage?: string
+  ): string => {
+    const code = (errorCode || '').trim().toUpperCase();
+    if (code === 'SOURCE_FILE_NOT_FOUND') {
+      return '원본 미디어 파일을 찾을 수 없어 기기 갤러리에 저장하지 못했습니다.';
+    }
+    if (code === 'SOURCE_PATH_NOT_ALLOWED') {
+      return '허용되지 않은 경로의 파일이라 기기 갤러리에 저장하지 못했습니다.';
+    }
+    if (code === 'CONTENT_URI_READ_FAILED' || code === 'UNSUPPORTED_MEDIA_URI') {
+      return '원본 미디어 URI를 읽지 못해 기기 갤러리에 저장하지 못했습니다.';
+    }
+    if (code === 'INVALID_BASE64' || code === 'INVALID_DATA_URL' || code === 'NON_DATA_URL_SOURCE') {
+      return '이미지 데이터를 변환하지 못해 기기 갤러리에 저장하지 못했습니다.';
+    }
+    if (code === 'MEDIASTORE_INSERT_FAILED' || code === 'STREAM_WRITE_FAILED' || code === 'FILE_WRITE_FAILED') {
+      return '기기 저장소 권한 또는 여유 공간 문제로 갤러리에 저장하지 못했습니다.';
+    }
+    if (code === 'EMPTY_SOURCE' || code === 'EMPTY_WRITE') {
+      return '저장할 원본 미디어 데이터가 비어 있습니다.';
+    }
+    return errorMessage?.trim() || '기기 갤러리에 저장하지 못했습니다.';
+  };
+
+  const fetchUrlAsDataUrl = async (rawUrl: string): Promise<string> => {
+    const targetUrl = (rawUrl || '').trim();
+    if (!targetUrl) return '';
+    if (/^data:/i.test(targetUrl)) return targetUrl;
+    const res = await fetch(targetUrl);
+    if (!res.ok) {
+      throw new Error(`미디어 데이터를 불러오지 못했습니다. HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    if (!blob || blob.size <= 0) {
+      throw new Error('불러온 미디어 데이터가 비어 있습니다.');
+    }
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        if (result.startsWith('data:')) {
+          resolve(result);
+        } else {
+          reject(new Error('이미지 데이터를 변환하지 못했습니다.'));
+        }
+      };
+      reader.onerror = () => reject(new Error('이미지 데이터를 읽는 중 오류가 발생했습니다.'));
+      reader.readAsDataURL(blob);
+    });
+  };
+
+  const saveSingleGalleryItemNative = async (
+    item: GeneratedImageItem
+  ): Promise<{ saved: boolean; errorCode?: string; errorMessage?: string }> => {
+    const fileName = getExportFileName(item);
+    const basePayload = {
+      dataUrl: item.dataUrl || '',
+      fileName,
+      ...(item.nativePath ? { nativePath: item.nativePath } : {}),
+      ...(item.mediaUri ? { mediaUri: item.mediaUri } : {}),
+      ...(item.mimeType ? { mimeType: item.mimeType } : {}),
+    };
+    const primaryRes = await KoraOnDevice.saveGalleryImagesToDevice({
+      items: [basePayload],
+    });
+    if (primaryRes.savedCount > 0) {
+      return { saved: true };
+    }
+
+    const fallbackUrl = isVideoGalleryItem(item)
+      ? resolveGalleryVideoUrl(item)
+      : item.dataUrl || '';
+    if (fallbackUrl && !/^data:/i.test(fallbackUrl)) {
+      try {
+        const fetchedDataUrl = await fetchUrlAsDataUrl(fallbackUrl);
+        if (fetchedDataUrl) {
+          const retryRes = await KoraOnDevice.saveGalleryImagesToDevice({
+            items: [
+              {
+                dataUrl: fetchedDataUrl,
+                fileName,
+                ...(item.mimeType ? { mimeType: item.mimeType } : {}),
+              },
+            ],
+          });
+          if (retryRes.savedCount > 0) {
+            return { saved: true };
+          }
+          return {
+            saved: false,
+            errorCode: retryRes.errorCode || primaryRes.errorCode,
+            errorMessage: retryRes.errorMessage || primaryRes.errorMessage,
+          };
+        }
+      } catch (fetchErr) {
+        return {
+          saved: false,
+          errorCode: primaryRes.errorCode || 'FETCH_FALLBACK_FAILED',
+          errorMessage:
+            fetchErr instanceof Error
+              ? fetchErr.message
+              : primaryRes.errorMessage,
+        };
+      }
+    }
+
+    return {
+      saved: false,
+      errorCode: primaryRes.errorCode,
+      errorMessage: primaryRes.errorMessage,
+    };
+  };
+
   const handleBatchSave = async () => {
     if (batchBusy || selectedIds.size === 0) return;
     const targets = items.filter((it) => selectedIds.has(it.id));
@@ -1297,27 +1412,32 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
     try {
       if (isNative) {
         let savedTotal = 0;
-        // One item per IPC call so only a single full-res Base64 is in memory at a time.
+        let failedTotal = 0;
+        let lastErrorCode: string | undefined;
+        let lastErrorMessage: string | undefined;
+        // One item per IPC call so only a single full-res payload is in memory at a time.
         for (const meta of targets) {
           const item = await resolveFullGalleryItem(meta);
-          const res = await KoraOnDevice.saveGalleryImagesToDevice({
-            items: [
-              {
-                dataUrl: item.dataUrl,
-                fileName: getExportFileName(item),
-                ...(item.nativePath ? { nativePath: item.nativePath } : {}),
-                ...(item.mediaUri ? { mediaUri: item.mediaUri } : {}),
-                ...(item.mimeType ? { mimeType: item.mimeType } : {}),
-              },
-            ],
-          });
-          savedTotal += res.savedCount > 0 ? res.savedCount : 0;
+          const outcome = await saveSingleGalleryItemNative(item);
+          if (outcome.saved) {
+            savedTotal += 1;
+          } else {
+            failedTotal += 1;
+            lastErrorCode = outcome.errorCode || lastErrorCode;
+            lastErrorMessage = outcome.errorMessage || lastErrorMessage;
+          }
         }
         if (savedTotal <= 0) {
-          showToast('기기 갤러리(RonaAI)에 저장할 수 있는 미디어가 없습니다.');
+          showToast(formatNativeGallerySaveFailure(lastErrorCode, lastErrorMessage));
           return;
         }
-        showToast(`${savedTotal}개를 기기 갤러리(RonaAI)에 저장했습니다.`);
+        if (failedTotal > 0) {
+          showToast(
+            `${savedTotal}개를 기기 갤러리에 저장했고 ${failedTotal}개는 실패했습니다. ${formatNativeGallerySaveFailure(lastErrorCode, lastErrorMessage)}`
+          );
+        } else {
+          showToast(`${savedTotal}개를 기기 갤러리에 저장했습니다.`);
+        }
       } else {
         for (const meta of targets) {
           const item = await resolveFullGalleryItem(meta);
@@ -1340,24 +1460,16 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
     const item = await resolveFullGalleryItem(metaItem);
     if (isNative) {
       try {
-        const res = await KoraOnDevice.saveGalleryImagesToDevice({
-          items: [
-            {
-              dataUrl: item.dataUrl,
-              fileName: getExportFileName(item),
-              ...(item.nativePath ? { nativePath: item.nativePath } : {}),
-              ...(item.mediaUri ? { mediaUri: item.mediaUri } : {}),
-              ...(item.mimeType ? { mimeType: item.mimeType } : {}),
-            },
-          ],
-        });
-        if (res.savedCount > 0) {
-          showToast('기기 갤러리(RonaAI)에 저장했습니다.');
-          return;
+        const outcome = await saveSingleGalleryItemNative(item);
+        if (outcome.saved) {
+          showToast('기기 갤러리에 저장했습니다.');
+        } else {
+          showToast(formatNativeGallerySaveFailure(outcome.errorCode, outcome.errorMessage));
         }
-      } catch {
-        // Fall through to anchor download
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : '기기 갤러리에 저장하지 못했습니다.');
       }
+      return;
     }
     const a = document.createElement('a');
     a.href = isVideoGalleryItem(item) ? resolveGalleryVideoUrl(item) : item.dataUrl;

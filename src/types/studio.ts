@@ -945,6 +945,8 @@ export interface ImagePrefixPreset {
   prefix: string;
 }
 
+export type LlamaMoeMode = 'auto' | 'all_cpu' | 'partial_cpu' | 'off';
+
 export interface EngineSettings {
   theme: AppThemeMode;
   /** App-wide UI language (default: 'ko') */
@@ -1072,6 +1074,8 @@ export interface EngineSettings {
   /** -1 = auto/all layers, 0 = CPU only, N = offload N layers */
   nGpuLayers: number;
   llamaAccelerator: 'auto' | 'vulkan' | 'opencl' | 'hexagon' | 'cpu';
+  llamaMoeMode?: 'auto' | 'all_cpu' | 'partial_cpu' | 'off';
+  llamaNCpuMoe?: number;
   kvCacheTypeK: KvCacheQuantType;
   kvCacheTypeV: KvCacheQuantType;
   flashAttn: 'auto' | 'on' | 'off';

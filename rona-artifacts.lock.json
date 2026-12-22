@@ -1,53 +1,53 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-21T05:25:00.000Z",
+  "generatedAt": "2026-12-22T13:06:00.000Z",
   "owner": "Yun9409",
   "releaseBaseline": "v1.0.0",
   "artifacts": {
     "rona-engine-sdcpp": {
-      "version": "1.0.1",
-      "tag": "v1.0.1",
+      "version": "1.0.2",
+      "tag": "v1.0.2",
       "repo": "Yun9409/rona-engine-sdcpp",
       "kind": "native-so-zip",
       "targetDir": "android/app/src/main/jniLibs/arm64-v8a",
       "assets": [
         {
-          "name": "rona-engine-sdcpp-arm64-v8a-v1.0.1.zip",
-          "url": "https://github.com/Yun9409/rona-engine-sdcpp/releases/download/v1.0.1/rona-engine-sdcpp-arm64-v8a-v1.0.1.zip",
-          "size": 49700066,
-          "sha256": "2baa468b6d2f0773519e7007cdc158eaa6ddfef01ecb3cb284bf7580e669f4db"
+          "name": "rona-engine-sdcpp-arm64-v8a-v1.0.2.zip",
+          "url": "https://github.com/Yun9409/rona-engine-sdcpp/releases/download/v1.0.2/rona-engine-sdcpp-arm64-v8a-v1.0.2.zip",
+          "size": 55935068,
+          "sha256": "54c81530811c96775062ce869d6e72ef0a8afaa5d70b70a8a3fc203fe1bb3d64"
         },
         {
           "name": "manifest.json",
-          "url": "https://github.com/Yun9409/rona-engine-sdcpp/releases/download/v1.0.1/manifest.json",
-          "size": 453,
-          "sha256": "18ff8176b070a86dfbc0292b69d1a9dbd853aa399e428f5f8ba300fef4359f00"
+          "url": "https://github.com/Yun9409/rona-engine-sdcpp/releases/download/v1.0.2/manifest.json",
+          "size": 588,
+          "sha256": "8f39ad8d9413c35f6245a2d52284b8e57b27150dc1b7d04943d98591f9411c0e"
         }
       ]
     },
     "rona-engine-llamacpp": {
-      "version": "1.0.2",
-      "tag": "v1.0.2",
+      "version": "1.0.3",
+      "tag": "v1.0.3",
       "repo": "Yun9409/rona-engine-llamacpp",
       "kind": "native-so-zip",
       "targetDir": "android/app/src/main/jniLibs/arm64-v8a",
       "upstream": {
-        "sha": "f8437be4f0ae6876793ad85440acee0e4cdc2bf0",
-        "shortSha": "f8437be",
-        "commitDate": "2026-12-20T13:04:04-08:00"
+        "sha": "eab7ba7ffcc21ecc0ec05004cf14c7ebdfc3cb2d",
+        "shortSha": "eab7ba7",
+        "commitDate": "2026-12-22T10:11:34+01:00"
       },
       "assets": [
         {
           "name": "manifest.json",
-          "url": "https://github.com/Yun9409/rona-engine-llamacpp/releases/download/v1.0.2/manifest.json",
+          "url": "https://github.com/Yun9409/rona-engine-llamacpp/releases/download/v1.0.3/manifest.json",
           "size": 1208,
-          "sha256": "6030f8575c5bddf0e18a66815ad2b5b11b36bce904127a605a8dc79a48455a93"
+          "sha256": "2e6389d48757e3d911e82b9892845a93843c27327be9b031256a53a65813620f"
         },
         {
-          "name": "rona-engine-llamacpp-arm64-v8a-v1.0.2.zip",
-          "url": "https://github.com/Yun9409/rona-engine-llamacpp/releases/download/v1.0.2/rona-engine-llamacpp-arm64-v8a-v1.0.2.zip",
-          "size": 19073828,
-          "sha256": "58c390649549176b9120c0d10af68ae744d76654023d143b97e634332c2934fb"
+          "name": "rona-engine-llamacpp-arm64-v8a-v1.0.3.zip",
+          "url": "https://github.com/Yun9409/rona-engine-llamacpp/releases/download/v1.0.3/rona-engine-llamacpp-arm64-v8a-v1.0.3.zip",
+          "size": 19136870,
+          "sha256": "0e20bf246b94694573700afec2fba36c41afcb7b37305a3c03a749af98493abc"
         }
       ]
     },
@@ -102,46 +102,46 @@
       ]
     },
     "rona-engine-mlkit-genai": {
-      "version": "1.0.0",
-      "tag": "v1.0.0",
+      "version": "1.0.1",
+      "tag": "v1.0.1",
       "repo": "Yun9409/rona-engine-mlkit-genai",
       "kind": "android-aar",
       "groupId": "com.rona",
       "artifactId": "rona-engine-mlkit-genai",
       "assets": [
         {
-          "name": "rona-engine-mlkit-genai-1.0.0.aar",
-          "url": "https://github.com/Yun9409/rona-engine-mlkit-genai/releases/download/v1.0.0/rona-engine-mlkit-genai-1.0.0.aar",
-          "size": 238523,
-          "sha256": "5adfe1a1412054a055f8c6d4e97cd0ed604a921dab50f718c2e21a86a204cdbf"
+          "name": "rona-engine-mlkit-genai-1.0.1.aar",
+          "url": "https://github.com/Yun9409/rona-engine-mlkit-genai/releases/download/v1.0.1/rona-engine-mlkit-genai-1.0.1.aar",
+          "size": 244812,
+          "sha256": "86e241af6dfdde03f9ff4e8d91befe9b8068cea476081a0254dcbe9ce9af9896"
         },
         {
-          "name": "rona-engine-mlkit-genai-1.0.0.pom",
-          "url": "https://github.com/Yun9409/rona-engine-mlkit-genai/releases/download/v1.0.0/rona-engine-mlkit-genai-1.0.0.pom",
-          "size": 3023,
-          "sha256": "1a59ecd20769fc63d5e1535d479e512765f513ae4da3eb3804a247f59cdfc86d"
+          "name": "rona-engine-mlkit-genai-1.0.1.pom",
+          "url": "https://github.com/Yun9409/rona-engine-mlkit-genai/releases/download/v1.0.1/rona-engine-mlkit-genai-1.0.1.pom",
+          "size": 2941,
+          "sha256": "46fd4d18fd6e96becc88f0a046cff9f63c97e872c3d511f2699643d878b9ecb5"
         }
       ]
     },
     "rona-core-media": {
-      "version": "1.0.5",
-      "tag": "v1.0.5",
+      "version": "1.0.6",
+      "tag": "v1.0.6",
       "repo": "Yun9409/rona-core-media",
       "kind": "android-aar",
       "groupId": "com.rona",
       "artifactId": "rona-core-media",
       "assets": [
         {
-          "name": "rona-core-media-1.0.5.aar",
-          "url": "https://github.com/Yun9409/rona-core-media/releases/download/v1.0.5/rona-core-media-1.0.5.aar",
-          "size": 108652,
-          "sha256": "ce7cbd911da01d33ee9ce2951eb04507d0dc3ce4dff17e089c86c09cc7cc2ad0"
+          "name": "rona-core-media-1.0.6.aar",
+          "url": "https://github.com/Yun9409/rona-core-media/releases/download/v1.0.6/rona-core-media-1.0.6.aar",
+          "size": 110813,
+          "sha256": "41e143e48cd21d8ecfba9a0534b09018b234f3dd25053abf88c71a7693a7952b"
         },
         {
-          "name": "rona-core-media-1.0.5.pom",
-          "url": "https://github.com/Yun9409/rona-core-media/releases/download/v1.0.5/rona-core-media-1.0.5.pom",
+          "name": "rona-core-media-1.0.6.pom",
+          "url": "https://github.com/Yun9409/rona-core-media/releases/download/v1.0.6/rona-core-media-1.0.6.pom",
           "size": 1538,
-          "sha256": "3ea60d9fd92291b44229eb26e2abf127c67088cccde718b3222a4bac3e9d250b"
+          "sha256": "358d680df0e9321ab447585ec7609c33153140ae2895c30b84b818683374c4a1"
         }
       ]
     },
@@ -317,32 +317,32 @@
       ]
     },
     "rona-core-ai": {
-      "version": "1.0.1",
-      "tag": "v1.0.1",
+      "version": "1.0.2",
+      "tag": "v1.0.2",
       "repo": "Yun9409/rona-core-ai",
       "kind": "npm-tgz",
       "npmName": "@rona/core-ai",
       "assets": [
         {
-          "name": "rona-core-ai-1.0.1.tgz",
-          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.1/rona-core-ai-1.0.1.tgz",
-          "size": 70649,
-          "sha256": "243788a0b8d133a35507578af4070d9af771d8287661074dc3a0cac7795a2696"
+          "name": "rona-core-ai-1.0.2.tgz",
+          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.2/rona-core-ai-1.0.2.tgz",
+          "size": 70910,
+          "sha256": "146506350013b5a8fbd3e99f2ab6ce251ccb9352ce9d246acb236eefa011d919"
         }
       ]
     },
     "rona-core-image-hub": {
-      "version": "1.0.2",
-      "tag": "v1.0.2",
+      "version": "1.0.3",
+      "tag": "v1.0.3",
       "repo": "Yun9409/rona-core-image-hub",
       "kind": "npm-tgz",
       "npmName": "@rona/core-image-hub",
       "assets": [
         {
-          "name": "rona-core-image-hub-1.0.2.tgz",
-          "url": "https://github.com/Yun9409/rona-core-image-hub/releases/download/v1.0.2/rona-core-image-hub-1.0.2.tgz",
-          "size": 150075,
-          "sha256": "d1a6b1f9be9da0e706fa3389de7a310cc2028ba052fd087fb7938abbb4ed09f5"
+          "name": "rona-core-image-hub-1.0.3.tgz",
+          "url": "https://github.com/Yun9409/rona-core-image-hub/releases/download/v1.0.3/rona-core-image-hub-1.0.3.tgz",
+          "size": 150328,
+          "sha256": "d4d12d071d8868087e2cb274cf82891fff717c794eb56d3e5c866db4dd17101b"
         }
       ]
     },

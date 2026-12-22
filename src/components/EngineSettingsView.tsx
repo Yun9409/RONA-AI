@@ -47,6 +47,14 @@ import { motion } from 'motion/react';
 import { animate } from 'animejs';
 import { PcServerSettingsPanel } from './PcServerSettingsPanel';
 import { PcServerRemoteUpdateCard } from './PcServerRemoteUpdateCard';
+import { HexagonMoeSettingsModule } from './HexagonMoeSettingsModule';
+import {
+  getHwAccelModuleState,
+  installHwAccelModule,
+  subscribeHwAccelModule,
+  uninstallHwAccelModule,
+  type HwAccelModuleState,
+} from '../utils/hwAccelModuleStore';
 import {
   getEffectiveImageBackend,
   hasPcServerConfigured,
@@ -529,10 +537,16 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   };
 
   const [aiCoreInfo, setAiCoreInfo] = useState<ActiveAiCoreRuntimeInfo | null>(null);
+  const [hwAccelMod, setHwAccelMod] = useState<HwAccelModuleState>(() => getHwAccelModuleState());
+  const hwAccelModActive = hwAccelMod.installed && hwAccelMod.enabled;
   const [switchingRuntime, setSwitchingRuntime] = useState<'api' | 'server' | 'local' | 'aicore' | null>(null);
   const [runtimeSwitchStatus, setRuntimeSwitchStatus] = useState<string | null>(null);
   const [runtimeSwitchNotice, setRuntimeSwitchNotice] = useState<string | null>(null);
   const [runtimeSwitchError, setRuntimeSwitchError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return subscribeHwAccelModule(setHwAccelMod);
+  }, []);
 
   useEffect(() => {
     void getStorageDiagnostics()
@@ -3737,13 +3751,20 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                           </span>
                           <div className="flex flex-wrap gap-1">
                             {(
-                              [
-                                ['default', '자동'],
-                                ['hexagon', 'Hexagon NPU'],
-                                ['opencl', 'OpenCL'],
-                                ['vulkan', 'Vulkan'],
-                                ['cpu', 'CPU'],
-                              ] as const
+                              (hwAccelModActive
+                                ? ([
+                                    ['default', '자동'],
+                                    ['hexagon', 'Hexagon NPU'],
+                                    ['opencl', 'OpenCL'],
+                                    ['vulkan', 'Vulkan'],
+                                    ['cpu', 'CPU'],
+                                  ] as const)
+                                : ([
+                                    ['default', '자동'],
+                                    ['opencl', 'OpenCL'],
+                                    ['vulkan', 'Vulkan'],
+                                    ['cpu', 'CPU'],
+                                  ] as const))
                             ).map(([bKey, bLabel]) => {
                               const isBackendActive = (selectedSdModel.backend || 'default') === bKey;
                               return (
@@ -5177,15 +5198,22 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   </div>
                 )}
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              <div className={`grid grid-cols-2 ${hwAccelModActive ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-2`}>
                 {(
-                  [
-                    { id: 'auto', label: '자동 (NPU·GPU)' },
-                    { id: 'vulkan', label: 'Vulkan GPU' },
-                    { id: 'opencl', label: 'OpenCL (Adreno)' },
-                    { id: 'hexagon', label: 'Hexagon NPU' },
-                    { id: 'cpu', label: 'CPU 전용' },
-                  ] as const
+                  (hwAccelModActive
+                    ? ([
+                        { id: 'auto', label: '자동' },
+                        { id: 'vulkan', label: 'Vulkan GPU' },
+                        { id: 'opencl', label: 'OpenCL' },
+                        { id: 'hexagon', label: 'Hexagon NPU' },
+                        { id: 'cpu', label: 'CPU 전용' },
+                      ] as const)
+                    : ([
+                        { id: 'auto', label: '자동' },
+                        { id: 'vulkan', label: 'Vulkan GPU' },
+                        { id: 'opencl', label: 'OpenCL' },
+                        { id: 'cpu', label: 'CPU 전용' },
+                      ] as const))
                 ).map((acc) => {
                   const active = (settings.llamaAccelerator || 'auto') === acc.id;
                   return (
@@ -5212,8 +5240,73 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 })}
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Hexagon NPU · Vulkan GPU · Adreno OpenCL · CPU 자동/수동 가속 (GPU 레이어 -1 = 자동)
+                현재 기기의 가용 메모리와 가속기를 런타임 감지해 자동 선택합니다.
               </p>
+
+              {hwAccelModActive ? (
+                <HexagonMoeSettingsModule
+                  settings={settings}
+                  engineStatus={engineStatus}
+                  selectedSdModel={selectedSdModel}
+                  onUpdateSettings={onUpdateSettings}
+                  onSelectSdBackend={
+                    selectedSdModel
+                      ? (backend) => {
+                          const nextModels = sdStudio.models.map((m) =>
+                            m.id === selectedSdModel.id ? { ...m, backend } : m
+                          );
+                          onUpdateSettings({
+                            sdStudio: {
+                              ...sdStudio,
+                              models: nextModels,
+                            },
+                          });
+                          syncSdModelsRegistry(nextModels, settings.activeLoras || []);
+                        }
+                      : undefined
+                  }
+                  onUpdateSdDevices={
+                    selectedSdModel
+                      ? (devices) => {
+                          const nextModels = sdStudio.models.map((m) =>
+                            m.id === selectedSdModel.id ? { ...m, devices } : m
+                          );
+                          onUpdateSettings({
+                            sdStudio: {
+                              ...sdStudio,
+                              models: nextModels,
+                            },
+                          });
+                          syncSdModelsRegistry(nextModels, settings.activeLoras || []);
+                        }
+                      : undefined
+                  }
+                  onUninstallModule={() => {
+                    setHwAccelMod(uninstallHwAccelModule());
+                    if (settings.llamaAccelerator === 'hexagon') {
+                      onUpdateSettings({ llamaAccelerator: 'auto' });
+                    }
+                  }}
+                />
+              ) : (
+                <div className="rounded-xl border border-slate-200/75 dark:border-white/[0.08] bg-slate-900/[0.03] dark:bg-white/[0.03] p-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Hexagon 가속 · MoE 설정 모듈
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      수동 Hexagon NPU 제어와 MoE 전문가 오프로드 설정이 필요할 때 설치할 수 있습니다.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHwAccelMod(installHwAccelModule())}
+                    className="kora-btn-tonal kora-press min-h-[34px] px-3 rounded-xl text-xs font-semibold shrink-0"
+                  >
+                    설정 모듈 설치
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* LiteRT-LM Accelerator & Context Window */}

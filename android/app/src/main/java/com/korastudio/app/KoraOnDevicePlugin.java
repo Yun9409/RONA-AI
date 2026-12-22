@@ -438,6 +438,10 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile boolean llamaSupportsDraftMinFlag = false;
     private volatile boolean llamaSupportsDraftModelFlag = false;
     private volatile boolean llamaSupportsSlotSavePathFlag = false;
+    private volatile boolean llamaSupportsCpuMoeFlag = false;
+    private volatile boolean llamaSupportsNCpuMoeFlag = false;
+    private volatile String llamaActiveMoeMode = "auto";
+    private volatile int llamaActiveNCpuMoe = 0;
     private volatile String localLlmApiToken = "";
 
     // Embedded stable-diffusion.cpp (sd-server) process state
@@ -2010,6 +2014,9 @@ public class KoraOnDevicePlugin extends Plugin {
                 ret.put("llamaSpecNgramSupported", llamaCapsProbed && !llamaBestNgramSpecType.isEmpty());
                 ret.put("llamaSpecNgramType", llamaAlive && llamaSpecNgramActive ? llamaActiveSpecNgramType : llamaBestNgramSpecType);
                 ret.put("llamaSpecNgramActive", llamaAlive && llamaSpecNgramActive);
+                ret.put("llamaHasHexagon", hasHexagonSupport(getContext().getApplicationInfo().nativeLibraryDir));
+                ret.put("llamaSupportsCpuMoe", llamaCapsProbed && llamaSupportsCpuMoeFlag);
+                ret.put("llamaSupportsNCpuMoe", llamaCapsProbed && llamaSupportsNCpuMoeFlag);
                 ret.put("llamaExtraArgsFallback", llamaAlive && llamaExtraArgsFallback);
                 ret.put("llamaDraftFallback", llamaAlive && llamaDraftFallback);
                 ret.put("llamaActiveBackend", llamaAlive ? llamaActiveBackend : "");
@@ -2052,6 +2059,16 @@ public class KoraOnDevicePlugin extends Plugin {
                     ret.put("freeStorageGB", freeGB);
                     ret.put("totalStorageGB", totalGB);
                     populateHardwareMetrics(ret, mem);
+                    double totalRamGBForMoe = mem.totalBytes > 0L ? (mem.totalBytes / (1024.0 * 1024.0 * 1024.0)) : 0.0;
+                    double availRamGBForMoe = mem.availBytes > 0L ? (mem.availBytes / (1024.0 * 1024.0 * 1024.0)) : 0.0;
+                    int cpuCoresForMoe = Math.max(2, Runtime.getRuntime().availableProcessors());
+                    boolean hasHexForMoe = hasHexagonSupport(getContext().getApplicationInfo().nativeLibraryDir);
+                    MoeRecommendation moeRec = resolveDynamicMoeRecommendation(
+                        totalRamGBForMoe, availRamGBForMoe, cpuCoresForMoe, hasHexForMoe, "auto", 0L
+                    );
+                    ret.put("recommendedMoeMode", moeRec.mode);
+                    ret.put("recommendedNCpuMoe", moeRec.nCpuMoe);
+                    ret.put("recommendedMoeReason", moeRec.reason);
                 } else {
                     ret.put("freeStorageGB", 0);
                     ret.put("totalStorageGB", 0);
@@ -4262,6 +4279,8 @@ public class KoraOnDevicePlugin extends Plugin {
         final boolean specNgramEnabled = safeBool(call, "specNgramEnabled", false);
         final String rawDraftModelPath = call.getString("draftModelPath", "");
         final String rawExtraArgs = call.getString("extraArgs", "");
+        final String rawMoeMode = call.getString("moeMode", "auto");
+        final int rawNCpuMoe = Math.max(0, Math.min(128, safeInt(call, "nCpuMoe", 0)));
 
         if (modelPath == null || modelPath.trim().isEmpty()) {
             call.reject("실행할 GGUF 모델 파일 경로를 먼저 선택해 주세요.");
@@ -4425,6 +4444,28 @@ public class KoraOnDevicePlugin extends Plugin {
 
                     probeLlamaCapabilities(llamaBin);
                     llamaActiveReasoningBudget = enableThinking ? -1 : 0;
+
+                    MemoryStats moeMemStats = readRealMemoryStats();
+                    double moeTotalRamGB = moeMemStats.totalBytes > 0L ? (moeMemStats.totalBytes / (1024.0 * 1024.0 * 1024.0)) : 0.0;
+                    double moeAvailRamGB = moeMemStats.availBytes > 0L ? (moeMemStats.availBytes / (1024.0 * 1024.0 * 1024.0)) : 0.0;
+                    boolean hasHexagonForMoe = hasHexagonSupport(getContext().getApplicationInfo().nativeLibraryDir);
+                    MoeRecommendation dynamicMoeRec = resolveDynamicMoeRecommendation(
+                        moeTotalRamGB, moeAvailRamGB, availCores, hasHexagonForMoe, effAcc, totalWeightBytes
+                    );
+                    String normalizedMoeMode = rawMoeMode != null ? rawMoeMode.trim().toLowerCase(Locale.ROOT) : "auto";
+                    if ("all_cpu".equals(normalizedMoeMode)) {
+                        llamaActiveMoeMode = "all_cpu";
+                        llamaActiveNCpuMoe = 0;
+                    } else if ("partial_cpu".equals(normalizedMoeMode)) {
+                        llamaActiveMoeMode = "partial_cpu";
+                        llamaActiveNCpuMoe = rawNCpuMoe > 0 ? rawNCpuMoe : Math.max(4, dynamicMoeRec.nCpuMoe);
+                    } else if ("off".equals(normalizedMoeMode)) {
+                        llamaActiveMoeMode = "off";
+                        llamaActiveNCpuMoe = 0;
+                    } else {
+                        llamaActiveMoeMode = dynamicMoeRec.mode;
+                        llamaActiveNCpuMoe = dynamicMoeRec.nCpuMoe;
+                    }
 
                     File activeDraftFile = resolvedDraftFile;
                     if (draftPathInvalid) {
@@ -4873,12 +4914,71 @@ public class KoraOnDevicePlugin extends Plugin {
                     || helpOut.contains("-md ")
                     || helpOut.contains("-md,");
                 llamaSupportsSlotSavePathFlag = helpOut.contains("--slot-save-path");
+                llamaSupportsCpuMoeFlag = helpOut.contains("--cpu-moe") || helpOut.contains("-cmoe");
+                llamaSupportsNCpuMoeFlag = helpOut.contains("--n-cpu-moe") || helpOut.contains("-ncmoe");
                 llamaCapsProbed = true;
             }
         } catch (Exception ignored) {
             llamaSupportsLoadModeFlag = false;
             llamaSupportsDeviceFlag = false;
         }
+    }
+
+    private static final class MoeRecommendation {
+        final String mode;
+        final int nCpuMoe;
+        final String reason;
+
+        MoeRecommendation(String mode, int nCpuMoe, String reason) {
+            this.mode = mode;
+            this.nCpuMoe = nCpuMoe;
+            this.reason = reason;
+        }
+    }
+
+    /**
+     * Runtime hardware-based MoE offload recommendation without hardcoding device model names.
+     * Uses live available/total memory, CPU core count, NPU presence, and model size.
+     */
+    private MoeRecommendation resolveDynamicMoeRecommendation(
+        double totalRamGB,
+        double availRamGB,
+        int cpuCores,
+        boolean hasHexagon,
+        String requestedAcc,
+        long modelBytes
+    ) {
+        if ("cpu".equalsIgnoreCase(requestedAcc)) {
+            return new MoeRecommendation("off", 0, "CPU 전용 모드");
+        }
+        double modelGB = modelBytes > 0L ? (modelBytes / (1024.0 * 1024.0 * 1024.0)) : 0.0;
+        double pressure = (modelGB > 0.0 && availRamGB > 0.0) ? (modelGB / availRamGB) : 0.0;
+
+        if ((availRamGB > 0.0 && availRamGB < 4.5) || (totalRamGB > 0.0 && totalRamGB <= 8.5) || pressure > 0.62) {
+            return new MoeRecommendation(
+                "all_cpu",
+                0,
+                "가용 메모리 여유가 적어 MoE 전문가를 CPU에 배치"
+            );
+        }
+        if ((availRamGB > 0.0 && availRamGB < 8.5) || (totalRamGB > 0.0 && totalRamGB <= 13.5) || pressure > 0.42) {
+            int baseLayers = (availRamGB >= 6.5) ? 8 : 12;
+            if (cpuCores < 6) {
+                baseLayers = Math.max(4, baseLayers - 2);
+            } else if (hasHexagon && availRamGB >= 7.0) {
+                baseLayers = Math.max(6, baseLayers - 2);
+            }
+            return new MoeRecommendation(
+                "partial_cpu",
+                baseLayers,
+                "가용 메모리와 CPU 코어 수 기준 일부 MoE 계층을 CPU에 분산"
+            );
+        }
+        return new MoeRecommendation(
+            "off",
+            0,
+            "메모리 여유가 충분해 가속기 우선 배치"
+        );
     }
 
     private boolean looksLikeLlamaOomError(String errText) {
@@ -5036,6 +5136,18 @@ public class KoraOnDevicePlugin extends Plugin {
         if (llamaSupportsDeviceFlag && ("cpu".equalsIgnoreCase(accelerator) || "0".equals(nglArg))) {
             cmd.add("--device");
             cmd.add("none");
+        }
+        if (!"cpu".equalsIgnoreCase(accelerator)
+                && !"0".equals(nglArg)
+                && !hasCliFlag(extraArgs, "--cpu-moe", "-cmoe", "--n-cpu-moe", "-ncmoe")) {
+            if ("all_cpu".equals(llamaActiveMoeMode) && llamaSupportsCpuMoeFlag) {
+                cmd.add("--cpu-moe");
+            } else if ("partial_cpu".equals(llamaActiveMoeMode)
+                    && llamaActiveNCpuMoe > 0
+                    && llamaSupportsNCpuMoeFlag) {
+                cmd.add("--n-cpu-moe");
+                cmd.add(String.valueOf(llamaActiveNCpuMoe));
+            }
         }
 
         cmd.add("-ctk");
@@ -13254,10 +13366,46 @@ public class KoraOnDevicePlugin extends Plugin {
         });
     }
 
+    private String normalizeGalleryLocalFilePath(String rawPath) {
+        if (rawPath == null) return "";
+        String trimmed = rawPath.trim();
+        if (trimmed.isEmpty()) return "";
+        if (trimmed.startsWith("file://")) {
+            try {
+                Uri parsed = Uri.parse(trimmed);
+                String decoded = parsed != null ? parsed.getPath() : null;
+                if (decoded != null && !decoded.trim().isEmpty()) {
+                    return decoded.trim();
+                }
+            } catch (Throwable ignored) {
+                return "";
+            }
+        }
+        int capIdx = trimmed.indexOf("/_capacitor_file_");
+        if (capIdx >= 0) {
+            String after = trimmed.substring(capIdx + "/_capacitor_file_".length());
+            int qIdx = after.indexOf('?');
+            if (qIdx >= 0) after = after.substring(0, qIdx);
+            int hIdx = after.indexOf('#');
+            if (hIdx >= 0) after = after.substring(0, hIdx);
+            try {
+                String decoded = Uri.decode(after);
+                if (decoded != null && !decoded.trim().isEmpty()) {
+                    return decoded.startsWith("/") ? decoded.trim() : ("/" + decoded.trim());
+                }
+            } catch (Throwable ignored) {
+                return "";
+            }
+        }
+        return trimmed;
+    }
+
     private File resolveAllowedGalleryReadFile(Context ctx, String rawPath) {
         if (ctx == null || rawPath == null || rawPath.trim().isEmpty()) return null;
         try {
-            File target = new File(rawPath.trim()).getCanonicalFile();
+            String normalizedPath = normalizeGalleryLocalFilePath(rawPath);
+            if (normalizedPath.isEmpty()) return null;
+            File target = new File(normalizedPath).getCanonicalFile();
             if (!target.exists() || !target.isFile()) return null;
             List<File> allowedRoots = new ArrayList<>();
             File filesDir = ctx.getFilesDir();
@@ -13265,7 +13413,17 @@ public class KoraOnDevicePlugin extends Plugin {
                 allowedRoots.add(new File(filesDir, "kora_gallery_videos"));
                 allowedRoots.add(new File(filesDir, "rona_generated_videos"));
                 allowedRoots.add(new File(filesDir, "rona_generated_images"));
+                allowedRoots.add(new File(filesDir, "results"));
                 allowedRoots.add(new File(filesDir, RonaVaultContract.GALLERY_QUEUE_DIR));
+            }
+            File cacheDir = ctx.getCacheDir();
+            if (cacheDir != null) {
+                allowedRoots.add(new File(cacheDir, "sd_output"));
+                allowedRoots.add(cacheDir);
+            }
+            File extCacheDir = ctx.getExternalCacheDir();
+            if (extCacheDir != null) {
+                allowedRoots.add(extCacheDir);
             }
             File vaultGalleryDir = getKoraVaultGalleryDir(ctx);
             if (vaultGalleryDir != null) {
@@ -13274,6 +13432,10 @@ public class KoraOnDevicePlugin extends Plugin {
             File legacyVaultGalleryDir = getLegacyKoraVaultGalleryDir(ctx);
             if (legacyVaultGalleryDir != null) {
                 allowedRoots.add(legacyVaultGalleryDir);
+            }
+            File vaultRoot = getKoraVaultRoot(ctx);
+            if (vaultRoot != null) {
+                allowedRoots.add(vaultRoot);
             }
             File extFiles = ctx.getExternalFilesDir(null);
             if (extFiles != null) {
@@ -13296,7 +13458,7 @@ public class KoraOnDevicePlugin extends Plugin {
             for (File root : allowedRoots) {
                 if (root == null) continue;
                 String rootPath = root.getCanonicalPath();
-                if (targetPath.startsWith(rootPath + File.separator)) {
+                if (targetPath.equals(rootPath) || targetPath.startsWith(rootPath + File.separator)) {
                     return target;
                 }
             }
@@ -13331,6 +13493,9 @@ public class KoraOnDevicePlugin extends Plugin {
 
         IO_EXECUTOR.execute(() -> {
             int savedCount = 0;
+            int failedCount = 0;
+            String lastFailureCode = "";
+            String lastFailureMessage = "";
             try {
                 Context ctx = getContext();
                 List<String> legacyScanPaths = new ArrayList<>();
@@ -13338,8 +13503,13 @@ public class KoraOnDevicePlugin extends Plugin {
 
                 for (int i = 0; i < itemsArr.length(); i++) {
                     JSONObject obj = itemsArr.optJSONObject(i);
-                    if (obj == null) continue;
-                    String dataUrl = obj.optString("dataUrl", "");
+                    if (obj == null) {
+                        failedCount++;
+                        lastFailureCode = "INVALID_ITEM";
+                        lastFailureMessage = "저장 대상 항목 정보가 올바르지 않습니다.";
+                        continue;
+                    }
+                    String dataUrl = obj.optString("dataUrl", "").trim();
                     String fileName = obj.optString("fileName", "").trim();
                     String nativePath = obj.optString("nativePath", "").trim();
                     String mediaUri = obj.optString("mediaUri", "").trim();
@@ -13351,11 +13521,20 @@ public class KoraOnDevicePlugin extends Plugin {
                         || isSupportedGalleryVideoName(fileName)
                         || isSupportedGalleryVideoName(nativePath);
 
-                    File allowedSrcFile = (isVideoItem || dataUrl.isEmpty())
+                    // 1) Always prioritize local file path (nativePath, or file:/// / _capacitor_file_ URL)
+                    File allowedSrcFile = !nativePath.isEmpty()
                         ? resolveAllowedGalleryReadFile(ctx, nativePath)
                         : null;
+                    if (allowedSrcFile == null && !mediaUri.isEmpty() && mediaUri.toLowerCase(Locale.ROOT).startsWith("file://")) {
+                        allowedSrcFile = resolveAllowedGalleryReadFile(ctx, mediaUri);
+                    }
+                    if (allowedSrcFile == null && !dataUrl.isEmpty() && (dataUrl.startsWith("file://") || dataUrl.contains("/_capacitor_file_"))) {
+                        allowedSrcFile = resolveAllowedGalleryReadFile(ctx, dataUrl);
+                    }
+
+                    // 2) Next, resolve content:// mediaUri directly via ContentResolver
                     Uri safeMediaUri = null;
-                    if (allowedSrcFile == null && (isVideoItem || dataUrl.isEmpty()) && !mediaUri.isEmpty()) {
+                    if (allowedSrcFile == null && !mediaUri.isEmpty()) {
                         try {
                             Uri parsedUri = Uri.parse(mediaUri);
                             String scheme = parsedUri != null && parsedUri.getScheme() != null
@@ -13369,38 +13548,86 @@ public class KoraOnDevicePlugin extends Plugin {
                         }
                     }
 
+                    // 3) Safe fallback to Base64 data: URL decoding
                     byte[] decodedDataUrlBytes = null;
                     if (allowedSrcFile == null && safeMediaUri == null) {
-                        if (dataUrl.isEmpty()) continue;
-                        int commaIdx = dataUrl.indexOf(',');
-                        if (commaIdx > 0 && commaIdx < dataUrl.length() - 1) {
-                            header = dataUrl.substring(0, commaIdx).toLowerCase(Locale.ROOT);
-                            String b64 = dataUrl.substring(commaIdx + 1);
-                            decodedDataUrlBytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                        if (dataUrl.toLowerCase(Locale.ROOT).startsWith("data:")) {
+                            int commaIdx = dataUrl.indexOf(',');
+                            if (commaIdx > 0 && commaIdx < dataUrl.length() - 1) {
+                                header = dataUrl.substring(0, commaIdx).toLowerCase(Locale.ROOT);
+                                String b64 = dataUrl.substring(commaIdx + 1).trim();
+                                try {
+                                    decodedDataUrlBytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                                } catch (IllegalArgumentException badB64) {
+                                    decodedDataUrlBytes = null;
+                                    lastFailureCode = "INVALID_BASE64";
+                                    lastFailureMessage = "이미지 데이터 디코딩에 실패했습니다.";
+                                }
+                            } else {
+                                lastFailureCode = "INVALID_DATA_URL";
+                                lastFailureMessage = "이미지 데이터 형식이 올바르지 않습니다.";
+                            }
                         }
-                        if (decodedDataUrlBytes == null || decodedDataUrlBytes.length == 0) continue;
+                        if (decodedDataUrlBytes == null || decodedDataUrlBytes.length == 0) {
+                            failedCount++;
+                            if (lastFailureCode.isEmpty()) {
+                                if (!nativePath.isEmpty()) {
+                                    File rawCheck = new File(normalizeGalleryLocalFilePath(nativePath));
+                                    if (!rawCheck.exists() || !rawCheck.isFile()) {
+                                        lastFailureCode = "SOURCE_FILE_NOT_FOUND";
+                                        lastFailureMessage = "원본 미디어 파일을 찾을 수 없습니다.";
+                                    } else {
+                                        lastFailureCode = "SOURCE_PATH_NOT_ALLOWED";
+                                        lastFailureMessage = "허용되지 않은 저장 경로의 파일입니다.";
+                                    }
+                                } else if (!mediaUri.isEmpty()) {
+                                    lastFailureCode = "UNSUPPORTED_MEDIA_URI";
+                                    lastFailureMessage = "지원하지 않는 미디어 URI 형식입니다.";
+                                } else if (!dataUrl.isEmpty()) {
+                                    lastFailureCode = "NON_DATA_URL_SOURCE";
+                                    lastFailureMessage = "직접 저장할 수 없는 URL 형식입니다.";
+                                } else {
+                                    lastFailureCode = "EMPTY_SOURCE";
+                                    lastFailureMessage = "저장할 원본 경로 또는 이미지 데이터가 비어 있습니다.";
+                                }
+                            }
+                            continue;
+                        }
                     }
 
-                    String mime = !explicitMime.isEmpty() ? explicitMime : "image/png";
+                    String probedMime = explicitMime;
+                    if (probedMime.isEmpty() && safeMediaUri != null) {
+                        try {
+                            String resolvedType = ctx.getContentResolver().getType(safeMediaUri);
+                            if (resolvedType != null) {
+                                probedMime = resolvedType.trim().toLowerCase(Locale.ROOT);
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                    String nameForExt = !fileName.isEmpty()
+                        ? fileName.toLowerCase(Locale.ROOT)
+                        : (allowedSrcFile != null ? allowedSrcFile.getName().toLowerCase(Locale.ROOT) : "");
+
+                    String mime = !probedMime.isEmpty() ? probedMime : "image/png";
                     String ext = "png";
-                    if (isVideoItem || header.contains("video/")) {
-                        if (mime.contains("webm") || header.contains("video/webm") || fileName.toLowerCase(Locale.ROOT).endsWith(".webm")) {
+                    if (isVideoItem || header.contains("video/") || mime.startsWith("video/")) {
+                        if (mime.contains("webm") || header.contains("video/webm") || nameForExt.endsWith(".webm")) {
                             mime = "video/webm";
                             ext = "webm";
-                        } else if (mime.contains("quicktime") || header.contains("video/quicktime") || fileName.toLowerCase(Locale.ROOT).endsWith(".mov")) {
+                        } else if (mime.contains("quicktime") || header.contains("video/quicktime") || nameForExt.endsWith(".mov")) {
                             mime = "video/quicktime";
                             ext = "mov";
                         } else {
                             mime = "video/mp4";
                             ext = "mp4";
                         }
-                    } else if (header.contains("image/gif") || mime.contains("gif")) {
+                    } else if (header.contains("image/gif") || mime.contains("gif") || nameForExt.endsWith(".gif")) {
                         mime = "image/gif";
                         ext = "gif";
-                    } else if (header.contains("image/jpeg") || header.contains("image/jpg") || mime.contains("jpeg")) {
+                    } else if (header.contains("image/jpeg") || header.contains("image/jpg") || mime.contains("jpeg") || nameForExt.endsWith(".jpg") || nameForExt.endsWith(".jpeg")) {
                         mime = "image/jpeg";
                         ext = "jpg";
-                    } else if (header.contains("image/webp") || mime.contains("webp")) {
+                    } else if (header.contains("image/webp") || mime.contains("webp") || nameForExt.endsWith(".webp")) {
                         mime = "image/webp";
                         ext = "webp";
                     }
@@ -13413,6 +13640,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     }
 
                     boolean saveAsVideo = mime.startsWith("video/");
+                    boolean itemSaved = false;
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         ContentValues cv = new ContentValues();
                         if (saveAsVideo) {
@@ -13450,17 +13678,29 @@ public class KoraOnDevicePlugin extends Plugin {
                                         wroteAny = decodedDataUrlBytes.length > 0;
                                     }
                                 }
+                            } catch (Throwable writeErr) {
+                                wroteAny = false;
+                                lastFailureCode = safeMediaUri != null ? "CONTENT_URI_READ_FAILED" : "STREAM_WRITE_FAILED";
+                                lastFailureMessage = "파일을 기기 갤러리로 복사하지 못했습니다: " + writeErr.getMessage();
                             }
                             if (wroteAny) {
                                 ContentValues doneCv = new ContentValues();
                                 doneCv.put(saveAsVideo ? MediaStore.Video.Media.IS_PENDING : MediaStore.Images.Media.IS_PENDING, 0);
                                 ctx.getContentResolver().update(uri, doneCv, null, null);
                                 savedCount++;
+                                itemSaved = true;
                             } else {
                                 try {
                                     ctx.getContentResolver().delete(uri, null, null);
                                 } catch (Throwable ignored) {}
+                                if (lastFailureCode.isEmpty()) {
+                                    lastFailureCode = "EMPTY_WRITE";
+                                    lastFailureMessage = "미디어 데이터를 쓰지 못했습니다.";
+                                }
                             }
+                        } else {
+                            lastFailureCode = "MEDIASTORE_INSERT_FAILED";
+                            lastFailureMessage = "기기 갤러리 항목을 생성하지 못했습니다.";
                         }
                     } else {
                         File dir = new File(
@@ -13491,14 +13731,26 @@ public class KoraOnDevicePlugin extends Plugin {
                                 fos.flush();
                                 wroteAny = decodedDataUrlBytes.length > 0;
                             }
+                        } catch (Throwable writeErr) {
+                            wroteAny = false;
+                            lastFailureCode = safeMediaUri != null ? "CONTENT_URI_READ_FAILED" : "FILE_WRITE_FAILED";
+                            lastFailureMessage = "저장소에 파일을 기록하지 못했습니다: " + writeErr.getMessage();
                         }
                         if (wroteAny) {
                             legacyScanPaths.add(out.getAbsolutePath());
                             legacyScanMimes.add(mime);
                             savedCount++;
+                            itemSaved = true;
                         } else {
                             out.delete();
+                            if (lastFailureCode.isEmpty()) {
+                                lastFailureCode = "EMPTY_WRITE";
+                                lastFailureMessage = "미디어 데이터를 쓰지 못했습니다.";
+                            }
                         }
+                    }
+                    if (!itemSaved) {
+                        failedCount++;
                     }
                 }
 
@@ -13512,8 +13764,13 @@ public class KoraOnDevicePlugin extends Plugin {
                 }
 
                 JSObject ret = new JSObject();
-                ret.put("ok", true);
+                ret.put("ok", savedCount > 0 || failedCount == 0);
                 ret.put("savedCount", savedCount);
+                ret.put("failedCount", failedCount);
+                if (!lastFailureCode.isEmpty()) {
+                    ret.put("errorCode", lastFailureCode);
+                    ret.put("errorMessage", lastFailureMessage);
+                }
                 call.resolve(ret);
             } catch (Throwable e) {
                 call.reject("기기 갤러리 저장 실패: " + e.getMessage());

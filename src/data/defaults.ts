@@ -262,6 +262,8 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   ubatchSize: 256,
   nGpuLayers: -1,
   llamaAccelerator: 'auto',
+  llamaMoeMode: 'auto',
+  llamaNCpuMoe: 0,
   kvCacheTypeK: 'f16',
   kvCacheTypeV: 'f16',
   flashAttn: 'off',

@@ -78,8 +78,8 @@ dependencies {
     implementation "com.rona:rona-engine-litertlm:1.1.0"
     // Compile-time LiteRT CompiledModel API (shares YNNPACK libLiteRt.so from rona-engine-litertlm -> litert-ynnpack:2.5.0)
     implementation "com.google.ai.edge.litert:litert-api:2.5.0"
-    implementation "com.rona:rona-engine-mlkit-genai:1.0.0"
-    implementation "com.rona:rona-core-media:1.0.5"
+    implementation "com.rona:rona-engine-mlkit-genai:1.0.1"
+    implementation "com.rona:rona-core-media:1.0.6"
     implementation "com.rona:rona-engine-asr:1.0.0"
     implementation "com.rona:rona-android-pc-overlay:1.0.0"
     implementation "com.rona:rona-android-webui-browser:1.0.0"

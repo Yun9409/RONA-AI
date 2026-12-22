@@ -673,9 +673,11 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   const [query, setQuery] = useState('');
   const [statusToast, setStatusToast] = useState<string | null>(null);
+  const [statusToastTone, setStatusToastTone] = useState<'info' | 'success' | 'error'>('info');
 
   // Lightbox state
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detailDownloadState, setDetailDownloadState] = useState<'idle' | 'saving' | 'done'>('idle');
   const [zoomLightboxOpen, setZoomLightboxOpen] = useState(false);
   const [targetCharId, setTargetCharId] = useState<string>(
     activeCharId || characters[0]?.id || '',
@@ -748,12 +750,14 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
   const mountedRef = useRef(true);
   const syncInFlightRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
+  const detailDownloadTimerRef = useRef<number | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const longPressFiredRef = useRef(false);
 
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, tone: 'info' | 'success' | 'error' = 'info') => {
     setStatusToast(msg);
+    setStatusToastTone(tone);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
@@ -764,12 +768,23 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
   }, []);
 
   useEffect(() => {
+    if (detailDownloadTimerRef.current !== null) {
+      window.clearTimeout(detailDownloadTimerRef.current);
+      detailDownloadTimerRef.current = null;
+    }
+    setDetailDownloadState('idle');
+  }, [selectedId]);
+
+  useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       remixAbortRef.current?.abort();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
+      }
+      if (detailDownloadTimerRef.current !== null) {
+        window.clearTimeout(detailDownloadTimerRef.current);
       }
       if (longPressTimerRef.current !== null) {
         window.clearTimeout(longPressTimerRef.current);
@@ -1457,24 +1472,56 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
   };
 
   const handleDownload = async (metaItem: GeneratedImageItem) => {
-    const item = await resolveFullGalleryItem(metaItem);
-    if (isNative) {
-      try {
-        const outcome = await saveSingleGalleryItemNative(item);
-        if (outcome.saved) {
-          showToast('기기 갤러리에 저장했습니다.');
-        } else {
-          showToast(formatNativeGallerySaveFailure(outcome.errorCode, outcome.errorMessage));
-        }
-      } catch (e) {
-        showToast(e instanceof Error ? e.message : '기기 갤러리에 저장하지 못했습니다.');
-      }
-      return;
+    if (detailDownloadState === 'saving') return;
+    if (detailDownloadTimerRef.current !== null) {
+      window.clearTimeout(detailDownloadTimerRef.current);
+      detailDownloadTimerRef.current = null;
     }
-    const a = document.createElement('a');
-    a.href = isVideoGalleryItem(item) ? resolveGalleryVideoUrl(item) : item.dataUrl;
-    a.download = getExportFileName(item);
-    a.click();
+    setDetailDownloadState('saving');
+    try {
+      const item = await resolveFullGalleryItem(metaItem);
+      if (isNative) {
+        const outcome = await saveSingleGalleryItemNative(item);
+        if (!mountedRef.current) return;
+        if (outcome.saved) {
+          setDetailDownloadState('done');
+          showToast('갤러리에 저장했습니다.', 'success');
+          detailDownloadTimerRef.current = window.setTimeout(() => {
+            detailDownloadTimerRef.current = null;
+            if (mountedRef.current) {
+              setDetailDownloadState('idle');
+            }
+          }, 1800);
+        } else {
+          setDetailDownloadState('idle');
+          showToast(
+            formatNativeGallerySaveFailure(outcome.errorCode, outcome.errorMessage),
+            'error',
+          );
+        }
+        return;
+      }
+      const a = document.createElement('a');
+      a.href = isVideoGalleryItem(item) ? resolveGalleryVideoUrl(item) : item.dataUrl;
+      a.download = getExportFileName(item);
+      a.click();
+      if (!mountedRef.current) return;
+      setDetailDownloadState('done');
+      showToast('갤러리에 저장했습니다.', 'success');
+      detailDownloadTimerRef.current = window.setTimeout(() => {
+        detailDownloadTimerRef.current = null;
+        if (mountedRef.current) {
+          setDetailDownloadState('idle');
+        }
+      }, 1800);
+    } catch (e) {
+      if (!mountedRef.current) return;
+      setDetailDownloadState('idle');
+      showToast(
+        e instanceof Error ? e.message : '기기 갤러리에 저장하지 못했습니다.',
+        'error',
+      );
+    }
   };
 
   const handleCopyPrompt = async (text: string) => {
@@ -2174,6 +2221,29 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
           className="fixed inset-0 z-[75] bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-5"
           onClick={() => setSelectedId(null)}
         >
+          {statusToast && (
+            <motion.div
+              key={`detail-toast-${statusToast}`}
+              initial={{ opacity: 0, y: -10, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.96 }}
+              transition={{ duration: 0.16 }}
+              className={`pointer-events-none fixed top-4 left-1/2 -translate-x-1/2 z-[90] max-w-[90vw] px-3.5 py-2 rounded-xl border shadow-lg backdrop-blur-md text-xs font-semibold flex items-center gap-1.5 ${
+                statusToastTone === 'success'
+                  ? 'bg-emerald-950/90 border-emerald-400/45 text-emerald-100'
+                  : statusToastTone === 'error'
+                    ? 'bg-rose-950/90 border-rose-400/45 text-rose-100'
+                    : 'bg-slate-900/90 border-[#3B9EFF]/45 text-sky-100'
+              }`}
+              role="status"
+              aria-live="polite"
+            >
+              {statusToastTone === 'success' && (
+                <Check className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
+              )}
+              <span className="truncate">{statusToast}</span>
+            </motion.div>
+          )}
           <motion.div
             key="gallery-lightbox-modal"
             initial={{ opacity: 0, y: 18, scale: 0.97 }}
@@ -2701,11 +2771,32 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
               <div className="p-3 border-t border-slate-200/60 dark:border-white/[0.08] flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleDownload(selectedItem)}
-                  className="flex-1 h-9 rounded-xl bg-[#3B9EFF] hover:bg-[#2a8ff0] text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                  disabled={detailDownloadState === 'saving'}
+                  onClick={() => void handleDownload(selectedItem)}
+                  className={`flex-1 h-9 rounded-xl text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                    detailDownloadState === 'done'
+                      ? 'bg-emerald-500 hover:bg-emerald-600'
+                      : detailDownloadState === 'saving'
+                        ? 'bg-[#3B9EFF]/75 cursor-not-allowed'
+                        : 'bg-[#3B9EFF] hover:bg-[#2a8ff0]'
+                  }`}
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  다운로드
+                  {detailDownloadState === 'saving' ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      저장 중...
+                    </>
+                  ) : detailDownloadState === 'done' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      저장 완료
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-3.5 h-3.5" />
+                      다운로드
+                    </>
+                  )}
                 </button>
                 <button
                   type="button"

@@ -17204,7 +17204,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 20,
                 0.9,
                 -1,
-                160,
+                512,
                 null
             );
             return res != null && res.text != null ? res.text.trim() : "";
@@ -17233,7 +17233,7 @@ public class KoraOnDevicePlugin extends Plugin {
         if (!llamaBin.exists() || !llamaBin.canExecute()) {
             return "내장 llama.cpp 바이너리(libllama_server.so)를 찾을 수 없습니다.";
         }
-        final int fixedSubCtx = Math.max(512, Math.min(1024, requestedCtx));
+        final int fixedSubCtx = Math.max(512, Math.min(2048, requestedCtx));
 
         synchronized (engineSwitchLock) {
             try {
@@ -17241,8 +17241,8 @@ public class KoraOnDevicePlugin extends Plugin {
                 if (llamaProcess != null
                     && llamaProcess.isAlive()
                     && canonicalPathOrAbs(targetGguf).equals(canonicalPathOrAbs(new File(llamaLoadedPath)))
-                    && llamaLoadedContextSize >= 512
-                    && llamaLoadedContextSize <= 1024) {
+                    && llamaLoadedContextSize >= fixedSubCtx
+                    && llamaLoadedContextSize <= 2048) {
                     mediaSubtitleSwapActive = true;
                     mediaSubtitleSwapModelName = targetGguf.getName();
                     KoraKeepAliveService.setTaskActive(ctx, "media_subtitle", true);
@@ -17898,6 +17898,46 @@ public class KoraOnDevicePlugin extends Plugin {
             ret.put("deletedCount", deleted);
             call.resolve(ret);
         });
+    }
+
+    @PluginMethod
+    public void startMediaSubtitleBatchTranslate(PluginCall call) {
+        final String itemId = call.getString("itemId", "").trim();
+        final String folderPrefix = call.getString("folderPrefix", "").trim();
+        final boolean forceRetranslate = safeBool(call, "forceRetranslate", false);
+        IO_EXECUTOR.execute(() -> {
+            try {
+                JSONObject res = KoraMediaSubtitleBatchTranslator.startBatchTranslate(
+                    getContext(),
+                    itemId,
+                    folderPrefix,
+                    forceRetranslate
+                );
+                call.resolve(new JSObject(res.toString()));
+            } catch (Throwable e) {
+                call.reject("폴더 자막 사전 번역 시작 실패: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void getMediaSubtitleBatchStatus(PluginCall call) {
+        try {
+            JSONObject st = KoraMediaSubtitleBatchTranslator.getBatchStatus();
+            call.resolve(new JSObject(st.toString()));
+        } catch (Throwable e) {
+            call.reject("자막 배치 상태 조회 실패: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void cancelMediaSubtitleBatchTranslate(PluginCall call) {
+        try {
+            JSONObject st = KoraMediaSubtitleBatchTranslator.cancelBatchTranslate();
+            call.resolve(new JSObject(st.toString()));
+        } catch (Throwable e) {
+            call.reject("자막 배치 번역 중단 실패: " + e.getMessage());
+        }
     }
 
     private static final ExecutorService NEODRAGON_VIDEO_EXECUTOR = Executors.newSingleThreadExecutor(r -> {

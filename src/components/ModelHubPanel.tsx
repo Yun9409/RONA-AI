@@ -26,6 +26,8 @@ import {
 import type { EngineSettings, LocalModel } from '../types/studio';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import {
+  CIVITAI_CHECKPOINT_TYPE_OPTIONS,
+  CIVITAI_LORA_TAG_OPTIONS,
   CIVITAI_MODEL_TYPE_OPTIONS,
   CIVITAI_PERIOD_OPTIONS,
   CIVITAI_SORT_OPTIONS,
@@ -39,6 +41,7 @@ import {
   groupCivitaiBaseModels,
   hasGgufHint,
   inferVideoTaskBadges,
+  isCivitaiLoraType,
   isGatedAccessErrorMessage,
   isNeodragonLiteRtRepo,
   loadMergedCivitaiBaseModels,
@@ -48,6 +51,8 @@ import {
   searchHuggingFaceModelsPage,
   syncCivitaiBaseModelsFromEnums,
   type CivitaiBaseModelFilter,
+  type CivitaiCheckpointTypeFilter,
+  type CivitaiLoraTagFilter,
   type CivitaiModelPageDetail,
   type CivitaiModelSearchItem,
   type CivitaiModelTypeFilter,
@@ -131,6 +136,8 @@ interface ModelHubPersistedPrefs {
   civitaiBase: CivitaiBaseModelFilter;
   civitaiSort: CivitaiSortOption;
   civitaiPeriod: CivitaiPeriodOption;
+  civitaiTag: CivitaiLoraTagFilter;
+  civitaiCheckpointType: CivitaiCheckpointTypeFilter;
 }
 
 const DEFAULT_MODEL_HUB_PREFS: ModelHubPersistedPrefs = {
@@ -142,6 +149,8 @@ const DEFAULT_MODEL_HUB_PREFS: ModelHubPersistedPrefs = {
   civitaiBase: 'all',
   civitaiSort: 'Most Downloaded',
   civitaiPeriod: 'AllTime',
+  civitaiTag: '',
+  civitaiCheckpointType: 'all',
 };
 
 const VALID_HF_FILTERS = new Set<HuggingFaceSearchFilter>([
@@ -163,6 +172,10 @@ const VALID_CIVITAI_PERIODS = new Set<CivitaiPeriodOption>(
   CIVITAI_PERIOD_OPTIONS.map((o) => o.value)
 );
 const VALID_CIVITAI_TYPES = new Set<string>(CIVITAI_MODEL_TYPE_OPTIONS.map((o) => o.value));
+const VALID_CIVITAI_LORA_TAGS = new Set<string>(CIVITAI_LORA_TAG_OPTIONS.map((o) => o.value));
+const VALID_CIVITAI_CKPT_TYPES = new Set<string>(
+  CIVITAI_CHECKPOINT_TYPE_OPTIONS.map((o) => o.value)
+);
 
 function loadModelHubPrefs(): ModelHubPersistedPrefs {
   try {
@@ -197,6 +210,14 @@ function loadModelHubPrefs(): ModelHubPersistedPrefs {
         p.civitaiPeriod && VALID_CIVITAI_PERIODS.has(p.civitaiPeriod)
           ? p.civitaiPeriod
           : DEFAULT_MODEL_HUB_PREFS.civitaiPeriod,
+      civitaiTag:
+        typeof p.civitaiTag === 'string' && VALID_CIVITAI_LORA_TAGS.has(p.civitaiTag)
+          ? (p.civitaiTag as CivitaiLoraTagFilter)
+          : DEFAULT_MODEL_HUB_PREFS.civitaiTag,
+      civitaiCheckpointType:
+        p.civitaiCheckpointType && VALID_CIVITAI_CKPT_TYPES.has(p.civitaiCheckpointType)
+          ? p.civitaiCheckpointType
+          : DEFAULT_MODEL_HUB_PREFS.civitaiCheckpointType,
     };
   } catch {
     return DEFAULT_MODEL_HUB_PREFS;
@@ -292,6 +313,12 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
   );
   const [civitaiPeriod, setCivitaiPeriod] = useState<CivitaiPeriodOption>(
     initialContext?.civitaiPeriod || savedPrefs.civitaiPeriod
+  );
+  const [civitaiTag, setCivitaiTag] = useState<CivitaiLoraTagFilter>(
+    initialContext?.civitaiTag ?? savedPrefs.civitaiTag
+  );
+  const [civitaiCheckpointType, setCivitaiCheckpointType] = useState<CivitaiCheckpointTypeFilter>(
+    initialContext?.civitaiCheckpointType || savedPrefs.civitaiCheckpointType
   );
   const [civitaiBaseModels, setCivitaiBaseModels] = useState<string[]>(() =>
     loadMergedCivitaiBaseModels()
@@ -639,6 +666,8 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
       baseModel?: CivitaiBaseModelFilter;
       sort?: CivitaiSortOption;
       period?: CivitaiPeriodOption;
+      tag?: CivitaiLoraTagFilter;
+      checkpointType?: CivitaiCheckpointTypeFilter;
       nsfw?: boolean;
       query?: string;
     }) => {
@@ -646,6 +675,8 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
       const nextBase = overrides?.baseModel ?? civitaiBase;
       const nextSort = overrides?.sort ?? civitaiSort;
       const nextPeriod = overrides?.period ?? civitaiPeriod;
+      const nextTag = overrides?.tag !== undefined ? overrides.tag : civitaiTag;
+      const nextCkptType = overrides?.checkpointType ?? civitaiCheckpointType;
       const nextNsfw = overrides?.nsfw ?? civitaiNsfw;
       const nextQuery = overrides?.query ?? civitaiQuery;
       const seq = ++civitaiReqSeqRef.current;
@@ -664,6 +695,8 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           baseModel: nextBase,
           sort: nextSort,
           period: nextPeriod,
+          tag: isCivitaiLoraType(nextType) ? nextTag : '',
+          checkpointType: nextType === 'Checkpoint' ? nextCkptType : 'all',
           nsfw: nextNsfw,
           civitaiToken: effectiveKey,
           limit: 20,
@@ -676,7 +709,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         setCivitaiBaseModels(loadMergedCivitaiBaseModels());
         if (page.items.length === 0) {
           setLocalNotice(
-            '조건에 일치하는 Civitai 모델이 없습니다. 타입·베이스 모델 필터를 변경해 보세요.'
+            '조건에 일치하는 Civitai 모델이 없습니다. 타입·베이스 모델·세부 필터를 변경해 보세요.'
           );
         }
       } catch (err) {
@@ -698,10 +731,12 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
     },
     [
       civitaiBase,
+      civitaiCheckpointType,
       civitaiNsfw,
       civitaiPeriod,
       civitaiQuery,
       civitaiSort,
+      civitaiTag,
       civitaiType,
       settings.civitaiToken,
     ]
@@ -719,6 +754,8 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         baseModel: civitaiBase,
         sort: civitaiSort,
         period: civitaiPeriod,
+        tag: isCivitaiLoraType(civitaiType) ? civitaiTag : '',
+        checkpointType: civitaiType === 'Checkpoint' ? civitaiCheckpointType : 'all',
         nsfw: civitaiNsfw,
         civitaiToken: effectiveKey,
         limit: 20,
@@ -754,6 +791,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
     }
   }, [
     civitaiBase,
+    civitaiCheckpointType,
     civitaiHasMore,
     civitaiLoadingMore,
     civitaiNextCursor,
@@ -762,6 +800,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
     civitaiQuery,
     civitaiSearching,
     civitaiSort,
+    civitaiTag,
     civitaiType,
     settings.civitaiToken,
   ]);
@@ -919,12 +958,16 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         setCivitaiBase(latestPrefs.civitaiBase);
         setCivitaiSort(latestPrefs.civitaiSort);
         setCivitaiPeriod(latestPrefs.civitaiPeriod);
+        setCivitaiTag(latestPrefs.civitaiTag);
+        setCivitaiCheckpointType(latestPrefs.civitaiCheckpointType);
         if (latestPrefs.primaryTab === 'civitai') {
           void runCivitaiSearch({
             type: latestPrefs.civitaiType,
             baseModel: latestPrefs.civitaiBase,
             sort: latestPrefs.civitaiSort,
             period: latestPrefs.civitaiPeriod,
+            tag: latestPrefs.civitaiTag,
+            checkpointType: latestPrefs.civitaiCheckpointType,
             nsfw: latestPrefs.civitaiNsfw,
             query: '',
           });
@@ -934,7 +977,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
       }
       return;
     }
-    const ctxKey = `${initialContext.nonce || 0}|${initialContext.tab}|${initialContext.mode || ''}|${initialContext.manageCategory || ''}|${initialContext.hfFilter || ''}|${initialContext.hfSort || ''}|${initialContext.civitaiType || ''}|${initialContext.civitaiBase || ''}|${initialContext.civitaiSort || ''}|${initialContext.civitaiPeriod || ''}|${initialContext.query || ''}`;
+    const ctxKey = `${initialContext.nonce || 0}|${initialContext.tab}|${initialContext.mode || ''}|${initialContext.manageCategory || ''}|${initialContext.hfFilter || ''}|${initialContext.hfSort || ''}|${initialContext.civitaiType || ''}|${initialContext.civitaiBase || ''}|${initialContext.civitaiSort || ''}|${initialContext.civitaiPeriod || ''}|${initialContext.civitaiTag || ''}|${initialContext.civitaiCheckpointType || ''}|${initialContext.query || ''}`;
     if (appliedNonceRef.current === ctxKey) return;
     appliedNonceRef.current = ctxKey;
 
@@ -953,6 +996,10 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
     if (initialContext.civitaiBase) setCivitaiBase(initialContext.civitaiBase);
     if (initialContext.civitaiSort) setCivitaiSort(initialContext.civitaiSort);
     if (initialContext.civitaiPeriod) setCivitaiPeriod(initialContext.civitaiPeriod);
+    if (initialContext.civitaiTag !== undefined) setCivitaiTag(initialContext.civitaiTag);
+    if (initialContext.civitaiCheckpointType) {
+      setCivitaiCheckpointType(initialContext.civitaiCheckpointType);
+    }
 
     if (nextTab === 'manage') {
       return;
@@ -965,6 +1012,9 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         baseModel: initialContext.civitaiBase || latestPrefs.civitaiBase,
         sort: initialContext.civitaiSort || latestPrefs.civitaiSort,
         period: initialContext.civitaiPeriod || latestPrefs.civitaiPeriod,
+        tag: initialContext.civitaiTag ?? latestPrefs.civitaiTag,
+        checkpointType:
+          initialContext.civitaiCheckpointType || latestPrefs.civitaiCheckpointType,
         nsfw: latestPrefs.civitaiNsfw,
         query: q,
       });
@@ -2595,6 +2645,70 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 </select>
               </div>
             </div>
+
+            {/* LoRA Sub-Category Tag Chips */}
+            {isCivitaiLoraType(civitaiType) && (
+              <div className="space-y-1.5 pt-1 border-t border-slate-200/70 dark:border-white/[0.06]">
+                <span className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 px-0.5">
+                  LoRA 세부 카테고리
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {CIVITAI_LORA_TAG_OPTIONS.map((opt) => {
+                    const active = civitaiTag === opt.value;
+                    return (
+                      <button
+                        key={opt.value || 'all'}
+                        type="button"
+                        onClick={() => {
+                          setCivitaiTag(opt.value);
+                          saveModelHubPrefs({ civitaiTag: opt.value });
+                          void runCivitaiSearch({ tag: opt.value });
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                          active
+                            ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                            : 'border-slate-200/80 dark:border-white/[0.1] bg-white/60 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Checkpoint Type Chips */}
+            {civitaiType === 'Checkpoint' && (
+              <div className="space-y-1.5 pt-1 border-t border-slate-200/70 dark:border-white/[0.06]">
+                <span className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 px-0.5">
+                  Checkpoint 유형
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {CIVITAI_CHECKPOINT_TYPE_OPTIONS.map((opt) => {
+                    const active = civitaiCheckpointType === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => {
+                          setCivitaiCheckpointType(opt.value);
+                          saveModelHubPrefs({ civitaiCheckpointType: opt.value });
+                          void runCivitaiSearch({ checkpointType: opt.value });
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                          active
+                            ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                            : 'border-slate-200/80 dark:border-white/[0.1] bg-white/60 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           <div

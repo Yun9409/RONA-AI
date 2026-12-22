@@ -129,6 +129,7 @@ export function buildRonaBootstrapScript(options: {
 
   function hydrateProgressChunk(requestId, chunk) {
     if (!chunk || typeof chunk !== 'object') return chunk;
+    var copy = null;
     if (chunk.__ronaPreviewBuffer instanceof ArrayBuffer) {
       var prevUrl = previewObjectUrlByReq.get(requestId);
       if (prevUrl) {
@@ -136,13 +137,24 @@ export function buildRonaBootstrapScript(options: {
       }
       var nextUrl = URL.createObjectURL(new Blob([chunk.__ronaPreviewBuffer], { type: chunk.__ronaPreviewMime || 'image/jpeg' }));
       previewObjectUrlByReq.set(requestId, nextUrl);
-      var copy = Object.assign({}, chunk);
+      copy = Object.assign({}, chunk);
       copy.previewDataUrl = nextUrl;
       delete copy.__ronaPreviewBuffer;
       delete copy.__ronaPreviewMime;
-      return copy;
     }
-    return chunk;
+    var srcCompleted = (copy || chunk).completedImage;
+    if (srcCompleted && typeof srcCompleted === 'object' && srcCompleted.__ronaCompletedBuffer instanceof ArrayBuffer) {
+      if (!copy) copy = Object.assign({}, chunk);
+      var completedCopy = Object.assign({}, srcCompleted);
+      completedCopy.dataUrl = registerGeneratedObjectUrl(
+        srcCompleted.__ronaCompletedBuffer,
+        srcCompleted.__ronaCompletedMime || 'image/png'
+      );
+      delete completedCopy.__ronaCompletedBuffer;
+      delete completedCopy.__ronaCompletedMime;
+      copy.completedImage = completedCopy;
+    }
+    return copy || chunk;
   }
 
   function cleanupPreviewObjectUrl(requestId) {
@@ -713,6 +725,9 @@ export function buildRonaBootstrapScript(options: {
         });
       },
       clearSubtitleCache: function (opts) { return sendRpc('media.clearSubtitleCache', opts || {}); },
+      startSubtitleBatchTranslate: function (opts) { return sendRpc('media.startSubtitleBatchTranslate', opts || {}); },
+      getSubtitleBatchStatus: function () { return sendRpc('media.getSubtitleBatchStatus'); },
+      cancelSubtitleBatchTranslate: function () { return sendRpc('media.cancelSubtitleBatchTranslate'); },
       searchScenes: function (opts) { return sendRpc('media.searchScenes', opts || {}); },
       getEmbeddingStatus: function () { return sendRpc('media.getEmbeddingStatus'); }
     },

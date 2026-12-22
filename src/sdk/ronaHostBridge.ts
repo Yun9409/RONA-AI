@@ -603,14 +603,18 @@ function formatHostBridgeImageActivityLabel(
   job: RonaBridgeImageGenerationSnapshot
 ): string {
   if (job.cancelling) return '이미지 생성 중단 중…';
+  const batchPrefix =
+    typeof job.batchTotal === 'number' && job.batchTotal > 1 && typeof job.batchIndex === 'number'
+      ? `${job.batchIndex}/${job.batchTotal}장 · `
+      : '';
   const pct =
     job.progress && typeof job.progress.percent === 'number' && job.progress.percent >= 0
       ? Math.round(job.progress.percent)
       : null;
   if (pct !== null && pct > 0 && pct < 100) {
-    return `Lana 이미지 생성 중… (${pct}%)`;
+    return `Lana 이미지 생성 중 (${batchPrefix}${pct}%)`;
   }
-  return job.label || 'Lana 이미지 생성 중…';
+  return job.label || `Lana 이미지 생성 중${batchPrefix ? ` (${batchPrefix.replace(/ · $/, '')})` : '…'}`;
 }
 
 function startHostBridgeImageGeneration(input: {
@@ -619,6 +623,7 @@ function startHostBridgeImageGeneration(input: {
   prompt: string;
   negativePrompt: string;
   initImageDataUrl?: string;
+  batchCount?: number;
   saveToGallery: boolean;
   effSettings: EngineSettings;
   backend: ImageBackendMode | 'server';
@@ -632,10 +637,22 @@ function startHostBridgeImageGeneration(input: {
   elapsedMs: number;
   galleryItemId?: string;
   timingSummary?: string;
+  batchCompleted?: number;
+  batchTotal?: number;
+  cancelled?: boolean;
 }> {
   if (hostBridgeImageJob?.active && hostBridgeImageController) {
     return Promise.reject(new Error('이미 이미지 생성이 진행 중입니다.'));
   }
+
+  const totalBatch =
+    typeof input.batchCount === 'number' && Number.isFinite(input.batchCount)
+      ? Math.max(1, Math.min(20, Math.round(input.batchCount)))
+      : 1;
+  const baseSeed =
+    typeof input.effSettings.imgSeed === 'number' && Number.isFinite(input.effSettings.imgSeed)
+      ? Math.round(input.effSettings.imgSeed)
+      : -1;
 
   const controller = new AbortController();
   hostBridgeImageController = controller;
@@ -650,135 +667,289 @@ function startHostBridgeImageGeneration(input: {
     requestId: input.requestId,
     active: true,
     cancelling: false,
-    label: 'Lana 이미지 생성 중…',
+    label: totalBatch > 1 ? `Lana 이미지 생성 중 1 / ${totalBatch}장` : 'Lana 이미지 생성 중…',
     prompt: input.prompt,
     backend: input.backend,
     modelName: input.modelName,
     startedAt,
     finishedAt: null,
-    progress: { phase: 'SD 엔진 준비 중…', percent: 0, elapsedMs: 0 },
+    batchIndex: 1,
+    batchTotal: totalBatch,
+    batchCompleted: 0,
+    progress: {
+      phase: 'SD 엔진 준비 중…',
+      percent: 0,
+      elapsedMs: 0,
+      batchIndex: 1,
+      batchTotal: totalBatch,
+    },
     result: null,
     error: null,
   });
 
   return (async () => {
+    type BatchItemPayload = {
+      dataUrl: string;
+      seed: number;
+      model: string;
+      backend: string;
+      elapsedMs: number;
+      galleryItemId?: string;
+      timingSummary?: string;
+    };
+    const batchState: {
+      completedCount: number;
+      lastCompletedPayload: BatchItemPayload | null;
+    } = {
+      completedCount: 0,
+      lastCompletedPayload: null,
+    };
+
     try {
-      const result = await runWithImageBackendLifecycle(
+      await runWithImageBackendLifecycle(
         input.effSettings,
-        () =>
-          generateStudioImage(input.effSettings, {
-            prompt: input.prompt,
-            negativePrompt: input.negativePrompt,
-            initImageDataUrl: input.initImageDataUrl,
-            comfyApplyGenerationParams: true,
-            signal: controller.signal,
-            onProgress: (p) => {
-              const sendPreview =
-                Boolean(p.previewDataUrl) && p.previewDataUrl !== lastSentPreviewDataUrl;
-              if (sendPreview) {
-                lastSentPreviewDataUrl = p.previewDataUrl;
-                lastPreviewDataUrl = p.previewDataUrl;
-              }
-              const chunk: Record<string, unknown> = {
-                phase: p.phase || 'Generating...',
-                step: p.step,
-                totalSteps: p.totalSteps,
-                percent: p.percent,
-                ...(sendPreview ? { previewDataUrl: p.previewDataUrl } : {}),
-                elapsedMs: Date.now() - startedAt,
-                alive: p.alive,
-                exitCode: p.exitCode,
-                stage: p.stage,
-                stageElapsedMs: p.stageElapsedMs,
-                lastLogAgeMs: p.lastLogAgeMs,
-                httpStatus: p.httpStatus,
-                accelerator: p.accelerator,
-                fallbackReason: p.fallbackReason,
-                timingSummary: p.timingSummary,
-              };
-              if (hostBridgeImageJob?.jobId === jobId) {
-                emitHostBridgeImageState({
-                  ...hostBridgeImageJob,
-                  progress: {
-                    ...chunk,
-                    ...(lastPreviewDataUrl ? { previewDataUrl: lastPreviewDataUrl } : {}),
-                  },
-                });
-              }
+        async () => {
+          for (let batchIdx = 0; batchIdx < totalBatch; batchIdx++) {
+            if (controller.signal.aborted) break;
+            const currentBatchNumber = batchIdx + 1;
+            const iterStartedAt = Date.now();
+            lastSentPreviewDataUrl = undefined;
+            lastPreviewDataUrl = undefined;
+            const iterSeed = baseSeed >= 0 ? baseSeed + batchIdx : -1;
+            const iterSettings: EngineSettings = {
+              ...input.effSettings,
+              imgSeed: iterSeed,
+            };
+
+            if (hostBridgeImageJob?.jobId === jobId) {
+              emitHostBridgeImageState({
+                ...hostBridgeImageJob,
+                batchIndex: currentBatchNumber,
+                batchTotal: totalBatch,
+                batchCompleted: batchState.completedCount,
+                label:
+                  totalBatch > 1
+                    ? `Lana 이미지 생성 중 ${currentBatchNumber} / ${totalBatch}장`
+                    : 'Lana 이미지 생성 중…',
+                progress: {
+                  phase:
+                    batchIdx === 0
+                      ? 'SD 엔진 준비 중…'
+                      : `${currentBatchNumber} / ${totalBatch}장 생성 준비 중…`,
+                  percent: batchIdx === 0 ? 0 : 2,
+                  elapsedMs: 0,
+                  batchIndex: currentBatchNumber,
+                  batchTotal: totalBatch,
+                },
+              });
+            }
+
+            if (batchIdx > 0) {
               try {
-                input.onChunk?.(chunk);
+                input.onChunk?.({
+                  phase: `${currentBatchNumber} / ${totalBatch}장 생성 준비 중…`,
+                  percent: 2,
+                  elapsedMs: 0,
+                  batchIndex: currentBatchNumber,
+                  batchTotal: totalBatch,
+                });
               } catch {
                 // Ignore detached iframe stream callback
               }
-            },
-          }),
-        { signal: controller.signal, activityLabel: 'Lana 이미지 생성 중…' }
+            }
+
+            const result = await generateStudioImage(iterSettings, {
+              prompt: input.prompt,
+              negativePrompt: input.negativePrompt,
+              initImageDataUrl: input.initImageDataUrl,
+              comfyApplyGenerationParams: true,
+              signal: controller.signal,
+              onProgress: (p) => {
+                const sendPreview =
+                  Boolean(p.previewDataUrl) && p.previewDataUrl !== lastSentPreviewDataUrl;
+                if (sendPreview) {
+                  lastSentPreviewDataUrl = p.previewDataUrl;
+                  lastPreviewDataUrl = p.previewDataUrl;
+                }
+                const chunk: Record<string, unknown> = {
+                  phase: p.phase || 'Generating...',
+                  step: p.step,
+                  totalSteps: p.totalSteps,
+                  percent: p.percent,
+                  ...(sendPreview ? { previewDataUrl: p.previewDataUrl } : {}),
+                  elapsedMs: Date.now() - iterStartedAt,
+                  alive: p.alive,
+                  exitCode: p.exitCode,
+                  stage: p.stage,
+                  stageElapsedMs: p.stageElapsedMs,
+                  lastLogAgeMs: p.lastLogAgeMs,
+                  httpStatus: p.httpStatus,
+                  accelerator: p.accelerator,
+                  fallbackReason: p.fallbackReason,
+                  timingSummary: p.timingSummary,
+                  batchIndex: currentBatchNumber,
+                  batchTotal: totalBatch,
+                };
+                if (hostBridgeImageJob?.jobId === jobId) {
+                  emitHostBridgeImageState({
+                    ...hostBridgeImageJob,
+                    batchIndex: currentBatchNumber,
+                    batchTotal: totalBatch,
+                    batchCompleted: batchState.completedCount,
+                    progress: {
+                      ...chunk,
+                      ...(lastPreviewDataUrl ? { previewDataUrl: lastPreviewDataUrl } : {}),
+                    },
+                  });
+                }
+                try {
+                  input.onChunk?.(chunk);
+                } catch {
+                  // Ignore detached iframe stream callback
+                }
+              },
+            });
+
+            if (controller.signal.aborted) break;
+
+            const iterFinishedAt = Date.now();
+            const iterElapsedMs = iterFinishedAt - iterStartedAt;
+            const createdAt = new Date().toISOString();
+            const resolvedModelName = input.modelName || result.model || 'Lana SD';
+            let galleryItemId: string | undefined;
+
+            if (input.saveToGallery && result.dataUrl) {
+              const dims =
+                result.width && result.height
+                  ? { width: result.width, height: result.height }
+                  : await probeImageDimensions(result.dataUrl);
+              galleryItemId = `rona-gal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+              await saveGalleryImageToIdb(
+                {
+                  id: galleryItemId,
+                  dataUrl: result.dataUrl,
+                  ...(result.nativePath ? { nativePath: result.nativePath } : {}),
+                  ...(result.thumbnailDataUrl ? { thumbnailDataUrl: result.thumbnailDataUrl } : {}),
+                  ...(result.fileSize ? { fileSize: result.fileSize } : {}),
+                  ...(result.mimeType ? { mimeType: result.mimeType } : {}),
+                  mediaType: 'image',
+                  prompt: input.prompt,
+                  negativePrompt: input.negativePrompt,
+                  width: dims.width,
+                  height: dims.height,
+                  steps: iterSettings.imgSteps,
+                  cfgScale: iterSettings.imgCfgScale,
+                  sampler: iterSettings.imgSampler,
+                  seed: result.seed,
+                  model: resolvedModelName,
+                  backend: result.backend,
+                  source: 'webui',
+                  createdAt,
+                },
+                { force: true }
+              );
+              window.dispatchEvent(new CustomEvent('kora:gallery-updated', { detail: { addedCount: 1 } }));
+              window.dispatchEvent(
+                new CustomEvent('kora:sd-completed-toast', {
+                  detail: {
+                    id: galleryItemId,
+                    dataUrl: result.dataUrl,
+                    seed: result.seed,
+                    modelName: resolvedModelName,
+                    timingSummary: result.timingSummary || '',
+                    totalElapsedSec: Math.max(0, iterElapsedMs / 1000),
+                    createdAt,
+                  },
+                })
+              );
+            }
+
+            const itemPayload: BatchItemPayload = {
+              dataUrl: result.dataUrl,
+              seed: result.seed,
+              model: resolvedModelName,
+              backend: isPcServerImage(iterSettings) ? 'server' : result.backend,
+              elapsedMs: iterElapsedMs,
+              ...(galleryItemId ? { galleryItemId } : {}),
+              ...(result.timingSummary ? { timingSummary: result.timingSummary } : {}),
+            };
+            batchState.lastCompletedPayload = itemPayload;
+            batchState.completedCount += 1;
+
+            if (hostBridgeImageJob?.jobId === jobId) {
+              emitHostBridgeImageState({
+                ...hostBridgeImageJob,
+                batchIndex: currentBatchNumber,
+                batchTotal: totalBatch,
+                batchCompleted: batchState.completedCount,
+                result: itemPayload,
+              });
+            }
+
+            try {
+              input.onChunk?.({
+                phase:
+                  totalBatch > 1
+                    ? `${currentBatchNumber} / ${totalBatch}장 완료`
+                    : '생성 완료',
+                percent: 100,
+                elapsedMs: iterElapsedMs,
+                batchIndex: currentBatchNumber,
+                batchTotal: totalBatch,
+                completedImage: {
+                  ...itemPayload,
+                  batchIndex: currentBatchNumber,
+                  batchTotal: totalBatch,
+                },
+              });
+            } catch {
+              // Ignore detached iframe stream callback
+            }
+          }
+        },
+        {
+          signal: controller.signal,
+          activityLabel:
+            totalBatch > 1 ? `Lana 이미지 생성 중 1 / ${totalBatch}장` : 'Lana 이미지 생성 중…',
+        }
       );
 
+      const finishedAt = Date.now();
+      const latestCompleted = batchState.lastCompletedPayload;
       if (controller.signal.aborted) {
+        if (batchState.completedCount > 0 && latestCompleted) {
+          const partialResponse = {
+            ...latestCompleted,
+            batchCompleted: batchState.completedCount,
+            batchTotal: totalBatch,
+            cancelled: true,
+          };
+          if (hostBridgeImageJob?.jobId === jobId) {
+            emitHostBridgeImageState({
+              ...hostBridgeImageJob,
+              active: false,
+              cancelling: false,
+              finishedAt,
+              batchCompleted: batchState.completedCount,
+              batchTotal: totalBatch,
+              result: latestCompleted,
+              error: null,
+            });
+          }
+          return partialResponse;
+        }
         throw new DOMException('Aborted', 'AbortError');
       }
 
-      const finishedAt = Date.now();
-      const elapsedMs = finishedAt - startedAt;
-      const createdAt = new Date().toISOString();
-      const resolvedModelName = input.modelName || result.model || 'Lana SD';
-      let galleryItemId: string | undefined;
-
-      if (input.saveToGallery && result.dataUrl) {
-        const dims =
-          result.width && result.height
-            ? { width: result.width, height: result.height }
-            : await probeImageDimensions(result.dataUrl);
-        galleryItemId = `rona-gal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        await saveGalleryImageToIdb(
-          {
-            id: galleryItemId,
-            dataUrl: result.dataUrl,
-            ...(result.nativePath ? { nativePath: result.nativePath } : {}),
-            ...(result.thumbnailDataUrl ? { thumbnailDataUrl: result.thumbnailDataUrl } : {}),
-            ...(result.fileSize ? { fileSize: result.fileSize } : {}),
-            ...(result.mimeType ? { mimeType: result.mimeType } : {}),
-            mediaType: 'image',
-            prompt: input.prompt,
-            negativePrompt: input.negativePrompt,
-            width: dims.width,
-            height: dims.height,
-            steps: input.effSettings.imgSteps,
-            cfgScale: input.effSettings.imgCfgScale,
-            sampler: input.effSettings.imgSampler,
-            seed: result.seed,
-            model: resolvedModelName,
-            backend: result.backend,
-            source: 'webui',
-            createdAt,
-          },
-          { force: true }
-        );
-        window.dispatchEvent(new CustomEvent('kora:gallery-updated', { detail: { addedCount: 1 } }));
-        window.dispatchEvent(
-          new CustomEvent('kora:sd-completed-toast', {
-            detail: {
-              id: galleryItemId,
-              dataUrl: result.dataUrl,
-              seed: result.seed,
-              modelName: resolvedModelName,
-              timingSummary: result.timingSummary || '',
-              totalElapsedSec: Math.max(0, elapsedMs / 1000),
-              createdAt,
-            },
-          })
-        );
+      if (!latestCompleted) {
+        throw new Error('생성된 이미지 결과가 없습니다.');
       }
 
       const responsePayload = {
-        dataUrl: result.dataUrl,
-        seed: result.seed,
-        model: resolvedModelName,
-        backend: isPcServerImage(input.effSettings) ? 'server' : result.backend,
-        elapsedMs,
-        ...(galleryItemId ? { galleryItemId } : {}),
-        ...(result.timingSummary ? { timingSummary: result.timingSummary } : {}),
+        ...latestCompleted,
+        batchCompleted: batchState.completedCount,
+        batchTotal: totalBatch,
+        cancelled: false,
       };
 
       if (hostBridgeImageJob?.jobId === jobId) {
@@ -787,7 +958,9 @@ function startHostBridgeImageGeneration(input: {
           active: false,
           cancelling: false,
           finishedAt,
-          result: responsePayload,
+          batchCompleted: batchState.completedCount,
+          batchTotal: totalBatch,
+          result: latestCompleted,
           error: null,
         });
       }
@@ -798,6 +971,28 @@ function startHostBridgeImageGeneration(input: {
       const isAbort =
         controller.signal.aborted ||
         (err instanceof Error && err.name === 'AbortError');
+      const latestCompleted = batchState.lastCompletedPayload;
+      if (isAbort && batchState.completedCount > 0 && latestCompleted) {
+        const partialResponse = {
+          ...latestCompleted,
+          batchCompleted: batchState.completedCount,
+          batchTotal: totalBatch,
+          cancelled: true,
+        };
+        if (hostBridgeImageJob?.jobId === jobId) {
+          emitHostBridgeImageState({
+            ...hostBridgeImageJob,
+            active: false,
+            cancelling: false,
+            finishedAt,
+            batchCompleted: batchState.completedCount,
+            batchTotal: totalBatch,
+            result: latestCompleted,
+            error: null,
+          });
+        }
+        return partialResponse;
+      }
       const errMsg = isAbort
         ? '이미지 생성을 중단했습니다.'
         : err instanceof Error
@@ -809,6 +1004,8 @@ function startHostBridgeImageGeneration(input: {
           active: false,
           cancelling: false,
           finishedAt,
+          batchCompleted: batchState.completedCount,
+          batchTotal: totalBatch,
           error: errMsg,
         });
       }
@@ -1634,6 +1831,11 @@ export function createRonaHostBridge(
               ? params.negativePrompt
               : effSettings.imgNegativePrompt;
 
+          const batchCount =
+            typeof params.batchCount === 'number' && Number.isFinite(params.batchCount)
+              ? Math.max(1, Math.min(20, Math.round(params.batchCount)))
+              : 1;
+
           const responsePayload = await startHostBridgeImageGeneration({
             packId: options.packId,
             requestId: req.requestId,
@@ -1641,35 +1843,54 @@ export function createRonaHostBridge(
             negativePrompt: negPrompt,
             initImageDataUrl:
               typeof params.initImageDataUrl === 'string' ? params.initImageDataUrl : undefined,
+            batchCount,
             saveToGallery: params.saveToGallery !== false,
             effSettings,
             backend: serverRequestedGen ? 'server' : requestedBackend,
             modelName: resolvedModelLabel,
             onChunk: (chunk) => {
+              const transfers: Transferable[] = [];
+              let outChunk: Record<string, unknown> = chunk;
               const previewUrl =
                 typeof chunk.previewDataUrl === 'string' ? chunk.previewDataUrl : undefined;
               const decodedPreview = decodeDataUrlToTransferBuffer(previewUrl);
               if (decodedPreview) {
-                const { previewDataUrl: _omit, ...restChunk } = chunk;
-                postToIframe(
-                  {
-                    __ronaStreamChunk: true,
-                    requestId: req.requestId,
-                    chunk: {
-                      ...restChunk,
-                      __ronaPreviewBuffer: decodedPreview.buffer,
-                      __ronaPreviewMime: decodedPreview.mime,
+                const { previewDataUrl: _omit, ...restChunk } = outChunk;
+                outChunk = {
+                  ...restChunk,
+                  __ronaPreviewBuffer: decodedPreview.buffer,
+                  __ronaPreviewMime: decodedPreview.mime,
+                };
+                transfers.push(decodedPreview.buffer);
+              }
+              const completed =
+                outChunk.completedImage && typeof outChunk.completedImage === 'object'
+                  ? (outChunk.completedImage as Record<string, unknown>)
+                  : null;
+              if (completed && typeof completed.dataUrl === 'string') {
+                const decodedCompleted = decodeDataUrlToTransferBuffer(completed.dataUrl);
+                if (decodedCompleted) {
+                  const { dataUrl: _omitCompleted, ...restCompleted } = completed;
+                  outChunk = {
+                    ...outChunk,
+                    completedImage: {
+                      ...restCompleted,
+                      dataUrl: '',
+                      __ronaCompletedBuffer: decodedCompleted.buffer,
+                      __ronaCompletedMime: decodedCompleted.mime,
                     },
-                  },
-                  [decodedPreview.buffer]
-                );
-              } else {
-                postToIframe({
+                  };
+                  transfers.push(decodedCompleted.buffer);
+                }
+              }
+              postToIframe(
+                {
                   __ronaStreamChunk: true,
                   requestId: req.requestId,
-                  chunk,
-                });
-              }
+                  chunk: outChunk,
+                },
+                transfers.length > 0 ? transfers : undefined
+              );
             },
           });
 
@@ -3616,6 +3837,57 @@ export function createRonaHostBridge(
               trackIndex: typeof params.trackIndex === 'number' ? params.trackIndex : undefined,
             })
           );
+          return;
+        }
+
+        case 'media.startSubtitleBatchTranslate': {
+          if (!isNativeAndroidApp()) {
+            throw new Error('폴더 자막 사전 번역은 Android 앱 환경에서 지원됩니다.');
+          }
+          sendOk(
+            await KoraOnDevice.startMediaSubtitleBatchTranslate({
+              itemId: String(params.itemId || ''),
+              folderPrefix: typeof params.folderPrefix === 'string' ? params.folderPrefix : '',
+              forceRetranslate: Boolean(params.forceRetranslate),
+            })
+          );
+          return;
+        }
+
+        case 'media.getSubtitleBatchStatus': {
+          if (!isNativeAndroidApp()) {
+            sendOk({
+              active: false,
+              cancelled: false,
+              done: false,
+              error: '',
+              itemId: '',
+              folderPrefix: '',
+              phase: '',
+              engine: '',
+              currentFileName: '',
+              currentRelPath: '',
+              totalTracks: 0,
+              completedTracks: 0,
+              failedTracks: 0,
+              skippedAlreadyKorean: 0,
+              skippedNoSubtitle: 0,
+              currentTrackDoneCues: 0,
+              currentTrackTotalCues: 0,
+              percent: 0,
+            });
+            return;
+          }
+          sendOk(await KoraOnDevice.getMediaSubtitleBatchStatus());
+          return;
+        }
+
+        case 'media.cancelSubtitleBatchTranslate': {
+          if (!isNativeAndroidApp()) {
+            sendOk({ ok: false, active: false, cancelled: true });
+            return;
+          }
+          sendOk(await KoraOnDevice.cancelMediaSubtitleBatchTranslate());
           return;
         }
 

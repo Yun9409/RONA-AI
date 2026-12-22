@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-22T17:14:00.000Z",
+  "generatedAt": "2026-12-22T18:05:00.000Z",
   "owner": "Yun9409",
   "releaseBaseline": "v1.0.0",
   "artifacts": {
@@ -124,24 +124,24 @@
       ]
     },
     "rona-core-media": {
-      "version": "1.0.7",
-      "tag": "v1.0.7",
+      "version": "1.0.8",
+      "tag": "v1.0.8",
       "repo": "Yun9409/rona-core-media",
       "kind": "android-aar",
       "groupId": "com.rona",
       "artifactId": "rona-core-media",
       "assets": [
         {
-          "name": "rona-core-media-1.0.7.aar",
-          "url": "https://github.com/Yun9409/rona-core-media/releases/download/v1.0.7/rona-core-media-1.0.7.aar",
-          "size": 121700,
-          "sha256": "7a841408d35bf27de3b0f0bad5c5bcafc5fddf9827e9702a0b0b9a8191c0fac2"
+          "name": "rona-core-media-1.0.8.aar",
+          "url": "https://github.com/Yun9409/rona-core-media/releases/download/v1.0.8/rona-core-media-1.0.8.aar",
+          "size": 149895,
+          "sha256": "212570d690b09b9d032597a6190eefff86849a5b6fbd3a2161902b3a24b2fcc1"
         },
         {
-          "name": "rona-core-media-1.0.7.pom",
-          "url": "https://github.com/Yun9409/rona-core-media/releases/download/v1.0.7/rona-core-media-1.0.7.pom",
+          "name": "rona-core-media-1.0.8.pom",
+          "url": "https://github.com/Yun9409/rona-core-media/releases/download/v1.0.8/rona-core-media-1.0.8.pom",
           "size": 1538,
-          "sha256": "918b8f3b15e6b91e9a9cc5bc62759f33ea4671049b9450389e255d01cf96f5b5"
+          "sha256": "d7d1b6ef6c1487e58217f8d6d3a2cccdf75efb3fc3813b2a44196c55f0828c73"
         }
       ]
     },
@@ -332,17 +332,17 @@
       ]
     },
     "rona-core-image-hub": {
-      "version": "1.0.5",
-      "tag": "v1.0.5",
+      "version": "1.0.6",
+      "tag": "v1.0.6",
       "repo": "Yun9409/rona-core-image-hub",
       "kind": "npm-tgz",
       "npmName": "@rona/core-image-hub",
       "assets": [
         {
-          "name": "rona-core-image-hub-1.0.5.tgz",
-          "url": "https://github.com/Yun9409/rona-core-image-hub/releases/download/v1.0.5/rona-core-image-hub-1.0.5.tgz",
-          "size": 155615,
-          "sha256": "d1c21677673841d3fee20124f2c62ee8317d79f66ef0ef7697508c0d662a54ae"
+          "name": "rona-core-image-hub-1.0.6.tgz",
+          "url": "https://github.com/Yun9409/rona-core-image-hub/releases/download/v1.0.6/rona-core-image-hub-1.0.6.tgz",
+          "size": 157438,
+          "sha256": "0c67ed4b93905b80214bf20d625168b71f1102db5719c3c1c7813651db97e714"
         }
       ]
     },

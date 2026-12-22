@@ -190,6 +190,7 @@ export interface RonaImageGenerateRequest {
   loras?: RonaLoraInput[];
   initImageDataUrl?: string;
   denoisingStrength?: number;
+  batchCount?: number;
   saveToGallery?: boolean;
   signal?: AbortSignal;
   onProgress?: (progress: RonaImageProgress) => void;
@@ -211,6 +212,19 @@ export interface RonaImageProgress {
   accelerator?: string;
   fallbackReason?: string;
   timingSummary?: string;
+  batchIndex?: number;
+  batchTotal?: number;
+  completedImage?: {
+    dataUrl: string;
+    seed: number;
+    model: string;
+    backend: string;
+    elapsedMs: number;
+    galleryItemId?: string;
+    timingSummary?: string;
+    batchIndex: number;
+    batchTotal: number;
+  };
 }
 
 export interface RonaSdLogsSnapshot {
@@ -263,6 +277,9 @@ export interface RonaImageGenerateResponse {
   galleryItemId?: string;
   timingSummary?: string;
   elapsedMs?: number;
+  batchCompleted?: number;
+  batchTotal?: number;
+  cancelled?: boolean;
 }
 
 export type RonaVideoExecutionMode = 'local' | 'server' | 'external_api';
@@ -642,6 +659,9 @@ export interface RonaBridgeImageGenerationSnapshot {
   modelName: string;
   startedAt: number;
   finishedAt: number | null;
+  batchIndex?: number;
+  batchTotal?: number;
+  batchCompleted?: number;
   progress: Record<string, unknown> | null;
   result: {
     dataUrl: string;
@@ -899,6 +919,8 @@ export interface RonaMediaStandaloneSubtitleEntry {
 export interface RonaMediaTrackEntry {
   index: number;
   relPath: string;
+  folderPath?: string;
+  diskFolderPath?: string;
   fileName: string;
   mediaKind: RonaMediaKind;
   mimeType: string;
@@ -907,6 +929,8 @@ export interface RonaMediaTrackEntry {
   width: number;
   height: number;
   hasKoSrt: boolean;
+  subtitleIsKorean?: boolean;
+  hasTranslatableSubtitle?: boolean;
   koSrtPath?: string;
   hasExternalSubtitle?: boolean;
   matchedSubtitlePath?: string;
@@ -936,11 +960,40 @@ export interface RonaMediaVaultItem {
   height: number;
   thumbDataUrl?: string;
   hasKoSrt: boolean;
+  hasSubfolders?: boolean;
+  subfolderCount?: number;
+  translatableTrackCount?: number;
+  koSubtitleTrackCount?: number;
+  commonWrapperFolder?: string;
   resumeTrackIndex?: number;
   resumePositionMs?: number;
   addedAt: number;
   lastPlayedAt?: number;
   tracks: RonaMediaTrackEntry[];
+}
+
+export interface RonaMediaSubtitleBatchStatus {
+  ok?: boolean;
+  started?: boolean;
+  message?: string;
+  active: boolean;
+  cancelled: boolean;
+  done: boolean;
+  error: string;
+  itemId: string;
+  folderPrefix: string;
+  phase: string;
+  engine: string;
+  currentFileName: string;
+  currentRelPath: string;
+  totalTracks: number;
+  completedTracks: number;
+  failedTracks: number;
+  skippedAlreadyKorean: number;
+  skippedNoSubtitle: number;
+  currentTrackDoneCues: number;
+  currentTrackTotalCues: number;
+  percent: number;
 }
 
 export interface RonaMediaImportZipResult {
@@ -1271,6 +1324,13 @@ export interface RonaSdk {
       itemId: string;
       trackIndex?: number;
     }) => Promise<{ ok: boolean; deletedCount: number }>;
+    startSubtitleBatchTranslate?: (opts: {
+      itemId: string;
+      folderPrefix?: string;
+      forceRetranslate?: boolean;
+    }) => Promise<RonaMediaSubtitleBatchStatus>;
+    getSubtitleBatchStatus?: () => Promise<RonaMediaSubtitleBatchStatus>;
+    cancelSubtitleBatchTranslate?: () => Promise<RonaMediaSubtitleBatchStatus>;
     searchScenes?: (opts: {
       itemId?: string;
       trackIndex?: number;

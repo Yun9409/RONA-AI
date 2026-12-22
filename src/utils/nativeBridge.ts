@@ -1361,6 +1361,13 @@ export interface KoraOnDevicePlugin {
     itemId: string;
     trackIndex?: number;
   }): Promise<{ ok: boolean; deletedCount: number }>;
+  startMediaSubtitleBatchTranslate(options: {
+    itemId: string;
+    folderPrefix?: string;
+    forceRetranslate?: boolean;
+  }): Promise<Record<string, unknown>>;
+  getMediaSubtitleBatchStatus(): Promise<Record<string, unknown>>;
+  cancelMediaSubtitleBatchTranslate(): Promise<Record<string, unknown>>;
   getEmbeddingGemmaStatus(): Promise<{
     available: boolean;
     loaded: boolean;

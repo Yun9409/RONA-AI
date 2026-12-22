@@ -870,8 +870,20 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 function joinPrompt(prefix: string, text: string): string {
-  const parts = [String(prefix || '').trim().replace(/,\s*$/, ''), String(text || '').trim()].filter(Boolean);
-  return parts.join(', ');
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+  for (const stage of [String(prefix || ''), String(text || '')]) {
+    if (!stage.trim()) continue;
+    for (const rawPart of stage.split(',')) {
+      const cleaned = rawPart.trim();
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      tokens.push(cleaned);
+    }
+  }
+  return tokens.join(', ');
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

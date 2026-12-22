@@ -1,2 +1,2 @@
-import '../adapters/ronaCoreBootstrap';
+import '../adapters/bootstrapCodecs';
 export * from '@rona/core-codecs';

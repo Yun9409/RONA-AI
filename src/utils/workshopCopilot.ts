@@ -1,2 +1,2 @@
-import '../adapters/ronaCoreBootstrap';
+import '../adapters/bootstrapRagLtm';
 export * from '@rona/core-rag-ltm';

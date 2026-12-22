@@ -1385,9 +1385,11 @@ export interface KoraOnDevicePlugin {
     topK?: number;
     modelPath?: string;
     precision?: 'auto' | 'bfloat16' | 'float32';
+    requestId?: number;
   }): Promise<{
     ok: boolean;
     available?: boolean;
+    cancelled?: boolean;
     hits: Array<{ id: string; score: number; source: 'image' | 'caption' }>;
     precision: 'bfloat16' | 'float32';
     backend?: string;

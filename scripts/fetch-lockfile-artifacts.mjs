@@ -3,7 +3,8 @@
  * RONA-AI SHA256 Lockfile Artifact Fetcher & Stager
  *
  * Reads rona-artifacts.lock.json, verifies every downloaded artifact against its
- * pinned SHA256 digest, caches verified downloads under .rona-cache/, and stages:
+ * pinned SHA256 digest using streaming I/O + bounded parallel workers (concurrency=6),
+ * caches verified downloads under .rona-cache/, and stages:
  *   - native-so-zip      -> android/app/src/main/jniLibs/arm64-v8a/
  *   - android-assets-zip -> android/app/src/main/assets/
  *   - android-aar        -> android/.rona-m2/com/rona/<artifactId>/<version>/
@@ -20,12 +21,15 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const LOCK_PATH = path.join(ROOT, 'rona-artifacts.lock.json');
 const CACHE_DIR = path.join(ROOT, '.rona-cache');
+const DOWNLOAD_CONCURRENCY = 6;
 
 const args = new Set(process.argv.slice(2));
 const STAGE_DIST = args.has('--stage-dist');
@@ -70,44 +74,99 @@ function unzipArchive(zipPath, destDir) {
   execFileSync('unzip', ['-q', '-o', zipPath, '-d', destDir], { stdio: 'inherit' });
 }
 
+const inFlightDownloads = new Map();
+
 async function fetchVerifiedAsset(repoKey, asset) {
-  const cacheSubdir = path.join(CACHE_DIR, repoKey);
-  fs.mkdirSync(cacheSubdir, { recursive: true });
-  const cachedPath = path.join(cacheSubdir, asset.name);
+  const dedupeKey = `${repoKey}/${asset.name}`;
+  if (inFlightDownloads.has(dedupeKey)) {
+    return inFlightDownloads.get(dedupeKey);
+  }
 
-  if (fs.existsSync(cachedPath)) {
-    const existingHash = sha256File(cachedPath);
-    if (existingHash === asset.sha256) {
-      console.log(`[cache-hit] ${repoKey}/${asset.name} (sha256=${existingHash.slice(0, 12)})`);
-      return cachedPath;
+  const promise = (async () => {
+    const cacheSubdir = path.join(CACHE_DIR, repoKey);
+    fs.mkdirSync(cacheSubdir, { recursive: true });
+    const cachedPath = path.join(cacheSubdir, asset.name);
+
+    if (fs.existsSync(cachedPath)) {
+      const existingHash = sha256File(cachedPath);
+      if (existingHash === asset.sha256) {
+        console.log(`[cache-hit] ${repoKey}/${asset.name} (sha256=${existingHash.slice(0, 12)})`);
+        return cachedPath;
+      }
+      console.warn(`[cache-stale] ${repoKey}/${asset.name} hash mismatch; re-downloading...`);
+      fs.unlinkSync(cachedPath);
     }
-    console.warn(`[cache-stale] ${repoKey}/${asset.name} hash mismatch; re-downloading...`);
-    fs.unlinkSync(cachedPath);
-  }
 
-  const headers = { 'User-Agent': 'RONA-AI-Lockfile-Fetcher' };
-  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
-  if (token) headers.Authorization = `Bearer ${token}`;
+    const headers = { 'User-Agent': 'RONA-AI-Lockfile-Fetcher' };
+    const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
+    if (token) headers.Authorization = `Bearer ${token}`;
 
-  console.log(`[download] ${asset.url}`);
-  const res = await fetch(asset.url, { redirect: 'follow', headers });
-  if (!res.ok) {
-    throw new Error(`Failed to download ${asset.url}: HTTP ${res.status}`);
-  }
-  const tmpPath = `${cachedPath}.tmp`;
-  const buf = Buffer.from(await res.arrayBuffer());
-  fs.writeFileSync(tmpPath, buf);
+    console.log(`[download] ${asset.url}`);
+    const res = await fetch(asset.url, { redirect: 'follow', headers });
+    if (!res.ok) {
+      throw new Error(`Failed to download ${asset.url}: HTTP ${res.status}`);
+    }
+    const tmpPath = `${cachedPath}.${process.pid}.${Date.now()}.tmp`;
+    const hash = crypto.createHash('sha256');
+    let totalBytes = 0;
 
-  const actualHash = sha256File(tmpPath);
-  if (actualHash !== asset.sha256) {
-    fs.unlinkSync(tmpPath);
-    throw new Error(
-      `SHA256 mismatch for ${repoKey}/${asset.name}!\n  expected: ${asset.sha256}\n  actual:   ${actualHash}`
-    );
+    try {
+      if (res.body) {
+        const hashTap = new Transform({
+          transform(chunk, _enc, cb) {
+            hash.update(chunk);
+            totalBytes += chunk.length;
+            cb(null, chunk);
+          },
+        });
+        await pipeline(Readable.fromWeb(res.body), hashTap, fs.createWriteStream(tmpPath));
+      } else {
+        const buf = Buffer.from(await res.arrayBuffer());
+        hash.update(buf);
+        totalBytes = buf.length;
+        fs.writeFileSync(tmpPath, buf);
+      }
+
+      const actualHash = hash.digest('hex');
+      if (actualHash !== asset.sha256) {
+        throw new Error(
+          `SHA256 mismatch for ${repoKey}/${asset.name}!\n  expected: ${asset.sha256}\n  actual:   ${actualHash}`
+        );
+      }
+      fs.renameSync(tmpPath, cachedPath);
+      console.log(`[verified] ${repoKey}/${asset.name} (${totalBytes}B, sha256=${actualHash.slice(0, 12)})`);
+      return cachedPath;
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Ignore cleanup failure
+      }
+      throw err;
+    }
+  })().finally(() => {
+    inFlightDownloads.delete(dedupeKey);
+  });
+
+  inFlightDownloads.set(dedupeKey, promise);
+  return promise;
+}
+
+async function runWithConcurrency(tasks, concurrency) {
+  const results = new Array(tasks.length);
+  let cursor = 0;
+  async function worker() {
+    while (true) {
+      const idx = cursor;
+      cursor += 1;
+      if (idx >= tasks.length) return;
+      results[idx] = await tasks[idx]();
+    }
   }
-  fs.renameSync(tmpPath, cachedPath);
-  console.log(`[verified] ${repoKey}/${asset.name} (${buf.length}B, sha256=${actualHash.slice(0, 12)})`);
-  return cachedPath;
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, Math.max(1, tasks.length)) }, () => worker())
+  );
+  return results;
 }
 
 async function main() {
@@ -123,9 +182,14 @@ async function main() {
     const zipAsset = risu.assets.find((a) => a.name === 'risu-bundle.zip');
     const verAsset = risu.assets.find((a) => a.name === 'risu-version.json');
     const bridgeAsset = risu.assets.find((a) => a.name === 'kora-risu-bridge.js');
-    const zipFile = await fetchVerifiedAsset('rona-mod-risu-bridge', zipAsset);
-    const verFile = await fetchVerifiedAsset('rona-mod-risu-bridge', verAsset);
-    const bridgeFile = await fetchVerifiedAsset('rona-mod-risu-bridge', bridgeAsset);
+    const [zipFile, verFile, bridgeFile] = await runWithConcurrency(
+      [
+        () => fetchVerifiedAsset('rona-mod-risu-bridge', zipAsset),
+        () => fetchVerifiedAsset('rona-mod-risu-bridge', verAsset),
+        () => fetchVerifiedAsset('rona-mod-risu-bridge', bridgeAsset),
+      ],
+      DOWNLOAD_CONCURRENCY
+    );
 
     const distRisu = path.join(ROOT, 'dist/risu');
     fs.rmSync(distRisu, { recursive: true, force: true });
@@ -137,6 +201,21 @@ async function main() {
     return;
   }
 
+  // Phase 1: Collect all required assets and download/verify in parallel (concurrency = 6)
+  const downloadJobs = [];
+  const cachedByAssetKey = new Map();
+  const queueAsset = (repoKey, asset) => {
+    if (!asset) return;
+    const mapKey = `${repoKey}::${asset.name}`;
+    if (cachedByAssetKey.has(mapKey)) return;
+    cachedByAssetKey.set(mapKey, null);
+    downloadJobs.push(async () => {
+      const p = await fetchVerifiedAsset(repoKey, asset);
+      cachedByAssetKey.set(mapKey, p);
+    });
+  };
+
+  const activeEntries = [];
   for (const [key, entry] of Object.entries(entries)) {
     if (ONLY_PACKAGES && entry.kind !== 'npm-tgz' && entry.kind !== 'risu-ota-bundle') {
       continue;
@@ -144,11 +223,32 @@ async function main() {
     if (SKIP_NATIVE && (entry.kind === 'native-so-zip' || entry.kind === 'android-assets-zip')) {
       continue;
     }
+    activeEntries.push([key, entry]);
 
+    if (entry.kind === 'native-so-zip' || entry.kind === 'android-assets-zip') {
+      queueAsset(key, entry.assets.find((a) => a.name.endsWith('.zip')));
+    } else if (entry.kind === 'android-aar') {
+      for (const a of entry.assets) {
+        if (a.name.endsWith('.aar') || a.name.endsWith('.pom')) queueAsset(key, a);
+      }
+    } else if (entry.kind === 'npm-tgz') {
+      queueAsset(key, entry.assets.find((a) => a.name.endsWith('.tgz')));
+      if (entry.publicScriptAsset && entry.targetPublicPath) {
+        queueAsset(key, entry.assets.find((a) => a.name === entry.publicScriptAsset));
+      }
+    } else if (entry.kind === 'risu-ota-bundle') {
+      queueAsset(key, entry.assets.find((a) => a.name === 'kora-risu-bridge.js'));
+    }
+  }
+
+  await runWithConcurrency(downloadJobs, DOWNLOAD_CONCURRENCY);
+
+  // Phase 2: Stage verified files cleanly in deterministic order
+  for (const [key, entry] of activeEntries) {
     if (entry.kind === 'native-so-zip') {
       const zipAsset = entry.assets.find((a) => a.name.endsWith('.zip'));
       if (!zipAsset) continue;
-      const cached = await fetchVerifiedAsset(key, zipAsset);
+      const cached = cachedByAssetKey.get(`${key}::${zipAsset.name}`);
       const outDir = path.join(ROOT, entry.targetDir);
       unzipArchive(cached, outDir);
       if (process.platform !== 'win32') {
@@ -162,7 +262,7 @@ async function main() {
     } else if (entry.kind === 'android-assets-zip') {
       const zipAsset = entry.assets.find((a) => a.name.endsWith('.zip'));
       if (!zipAsset) continue;
-      const cached = await fetchVerifiedAsset(key, zipAsset);
+      const cached = cachedByAssetKey.get(`${key}::${zipAsset.name}`);
       const outDir = path.join(ROOT, entry.targetDir);
       unzipArchive(cached, outDir);
       console.log(`[staged] ${key} -> ${entry.targetDir}`);
@@ -172,7 +272,7 @@ async function main() {
       fs.mkdirSync(m2Dir, { recursive: true });
       for (const a of entry.assets) {
         if (!a.name.endsWith('.aar') && !a.name.endsWith('.pom')) continue;
-        const cached = await fetchVerifiedAsset(key, a);
+        const cached = cachedByAssetKey.get(`${key}::${a.name}`);
         fs.copyFileSync(cached, path.join(m2Dir, a.name));
       }
       console.log(`[staged] ${entry.groupId}:${entry.artifactId}:${entry.version} -> android/.rona-m2`);
@@ -181,14 +281,14 @@ async function main() {
       fs.mkdirSync(pkgDir, { recursive: true });
       const tgzAsset = entry.assets.find((a) => a.name.endsWith('.tgz'));
       if (tgzAsset) {
-        const cached = await fetchVerifiedAsset(key, tgzAsset);
+        const cached = cachedByAssetKey.get(`${key}::${tgzAsset.name}`);
         fs.copyFileSync(cached, path.join(pkgDir, tgzAsset.name));
         console.log(`[staged] ${entry.npmName} -> .rona-packages/${tgzAsset.name}`);
       }
       if (entry.publicScriptAsset && entry.targetPublicPath) {
         const scriptAsset = entry.assets.find((a) => a.name === entry.publicScriptAsset);
         if (scriptAsset) {
-          const cached = await fetchVerifiedAsset(key, scriptAsset);
+          const cached = cachedByAssetKey.get(`${key}::${scriptAsset.name}`);
           const dst = path.join(ROOT, entry.targetPublicPath);
           fs.mkdirSync(path.dirname(dst), { recursive: true });
           fs.copyFileSync(cached, dst);
@@ -198,7 +298,7 @@ async function main() {
     } else if (entry.kind === 'risu-ota-bundle') {
       const bridgeAsset = entry.assets.find((a) => a.name === 'kora-risu-bridge.js');
       if (bridgeAsset) {
-        const cached = await fetchVerifiedAsset(key, bridgeAsset);
+        const cached = cachedByAssetKey.get(`${key}::${bridgeAsset.name}`);
         fs.mkdirSync(path.join(ROOT, 'public'), { recursive: true });
         fs.copyFileSync(cached, path.join(ROOT, 'public/kora-risu-bridge.js'));
         console.log(`[staged] kora-risu-bridge.js -> public/kora-risu-bridge.js`);

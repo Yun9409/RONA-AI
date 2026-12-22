@@ -24,17 +24,15 @@ import {
   INITIAL_MODELS,
   INITIAL_PRESETS,
 } from './data/defaults';
-import {
-  exportActiveKoreanTagCsv,
-  loadActiveKoreanTagDictionary,
-} from './data/koreanTagCsv';
 import { HomeLauncher, type LaunchOrigin } from './components/HomeLauncher';
 import { KoraLogo } from './components/KoraLogo';
 import {
   detectLiquidGlassRefractionSupport,
   LiquidGlassDefs,
 } from './components/LiquidGlass';
-import { NavigationDrawer } from './components/AppShellNav';
+const NavigationDrawer = lazy(() =>
+  import('./components/AppShellNav').then((m) => ({ default: m.NavigationDrawer }))
+);
 import type { WorkshopTab } from './components/CharacterWorkshopView';
 import type { SettingsSectionTab } from './components/EngineSettingsView';
 import {
@@ -404,6 +402,12 @@ export default function App() {
   const [ltmInitialSessionId, setLtmInitialSessionId] = useState<string | null>(null);
   const [vaultOpen, setVaultOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerEverOpened, setDrawerEverOpened] = useState(false);
+  useEffect(() => {
+    if (drawerOpen && !drawerEverOpened) {
+      setDrawerEverOpened(true);
+    }
+  }, [drawerOpen, drawerEverOpened]);
   const [exitToastVisible, setExitToastVisible] = useState(false);
   const [wallpaper, setWallpaper] = useState<{ dataUrl: string; dim: number }>({
     dataUrl: '',
@@ -1937,8 +1941,13 @@ export default function App() {
         case 'custom_endpoint':
           if (pack.openInNativeBrowser && isNativeAndroidApp() && pack.endpointUrl) {
             try {
-              const csvText = exportActiveKoreanTagCsv(
-                loadActiveKoreanTagDictionary().entries
+              const [{ ensureKoreanTagsBootstrapped }, tagsMod] = await Promise.all([
+                import('./adapters/bootstrapKoreanTags'),
+                import('@rona/data-tags-kr'),
+              ]);
+              ensureKoreanTagsBootstrapped();
+              const csvText = tagsMod.exportActiveKoreanTagCsv(
+                tagsMod.loadActiveKoreanTagDictionary().entries
               );
               await KoraOnDevice.openWebUiBrowser({
                 url: normalizeUrl(pack.endpointUrl),
@@ -3495,30 +3504,34 @@ export default function App() {
         </Suspense>
       </main>
 
-      {/* Edge Gallery Slide-Over Navigation Drawer */}
-      <NavigationDrawer
-        open={drawerOpen}
-        activeTab={activeTab}
-        activePackId={activePackId}
-        cartridges={visibleCartridges}
-        theme={settings.theme}
-        mlKitGenAi={settings.mlKitGenAi}
-        presetSummary={
-          (() => {
-            const active = presets.find((p) => p.id === activePresetId);
-            return active ? `활성: ${active.name} · ${presets.length}개` : `미사용 · 보유 ${presets.length}개`;
-          })()
-        }
-        onClose={() => setDrawerOpen(false)}
-        onSelectHome={() => navigateToTab('home')}
-        onLaunchCartridge={(pack) => void handleLaunchCartridge(pack)}
-        onOpenSettings={(section) => {
-          setSettingsInitialSection(section);
-          navigateToTab('settings');
-        }}
-        onOpenVault={() => setVaultOpen(true)}
-        onCycleTheme={handleCycleTheme}
-      />
+      {/* Edge Gallery Slide-Over Navigation Drawer (Mounted lazily on first open) */}
+      {(drawerEverOpened || drawerOpen) && (
+        <Suspense fallback={null}>
+          <NavigationDrawer
+            open={drawerOpen}
+            activeTab={activeTab}
+            activePackId={activePackId}
+            cartridges={visibleCartridges}
+            theme={settings.theme}
+            mlKitGenAi={settings.mlKitGenAi}
+            presetSummary={
+              (() => {
+                const active = presets.find((p) => p.id === activePresetId);
+                return active ? `활성: ${active.name} · ${presets.length}개` : `미사용 · 보유 ${presets.length}개`;
+              })()
+            }
+            onClose={() => setDrawerOpen(false)}
+            onSelectHome={() => navigateToTab('home')}
+            onLaunchCartridge={(pack) => void handleLaunchCartridge(pack)}
+            onOpenSettings={(section) => {
+              setSettingsInitialSection(section);
+              navigateToTab('settings');
+            }}
+            onOpenVault={() => setVaultOpen(true)}
+            onCycleTheme={handleCycleTheme}
+          />
+        </Suspense>
+      )}
 
       {/* Cartridge Vault Modal (Mounted strictly when open to save RAM) */}
       {vaultOpen && (

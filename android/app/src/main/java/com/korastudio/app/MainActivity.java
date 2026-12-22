@@ -51,6 +51,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -78,6 +79,18 @@ public class MainActivity extends BridgeActivity {
     private static volatile long lastRenderCrashRecreateAt = 0L;
     private static volatile int consecutiveRenderCrashCount = 0;
     private long lastNativeExitBackAt = 0L;
+    private final Set<WebView> activeTempWebViews = Collections.newSetFromMap(new ConcurrentHashMap<>());
+
+    private void destroyTempWebView(final WebView v) {
+        if (v == null) return;
+        activeTempWebViews.remove(v);
+        try {
+            v.stopLoading();
+        } catch (Throwable ignored) {}
+        try {
+            v.destroy();
+        } catch (Throwable ignored) {}
+    }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -183,7 +196,8 @@ public class MainActivity extends BridgeActivity {
                             return false;
                         }
                         try {
-                            WebView tempWebView = new WebView(MainActivity.this);
+                            final WebView tempWebView = new WebView(MainActivity.this);
+                            activeTempWebViews.add(tempWebView);
                             tempWebView.setWebViewClient(new WebViewClient() {
                                 @Override
                                 public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
@@ -191,7 +205,7 @@ public class MainActivity extends BridgeActivity {
                                     if (isExternalHttpUri(u)) {
                                         openExternalBrowserUri(u);
                                     }
-                                    v.post(v::destroy);
+                                    v.post(() -> destroyTempWebView(v));
                                     return true;
                                 }
 
@@ -202,16 +216,12 @@ public class MainActivity extends BridgeActivity {
                                         if (isExternalHttpUri(u)) {
                                             openExternalBrowserUri(u);
                                             v.stopLoading();
-                                            v.post(v::destroy);
+                                            v.post(() -> destroyTempWebView(v));
                                         }
                                     }
                                 }
                             });
-                            tempWebView.postDelayed(() -> {
-                                try {
-                                    tempWebView.destroy();
-                                } catch (Throwable ignored) {}
-                            }, 5000);
+                            tempWebView.postDelayed(() -> destroyTempWebView(tempWebView), 5000);
                             WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
                             transport.setWebView(tempWebView);
                             resultMsg.sendToTarget();
@@ -436,6 +446,9 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        for (WebView v : new ArrayList<>(activeTempWebViews)) {
+            destroyTempWebView(v);
+        }
         if (isFinishing()) {
             try {
                 stopService(new Intent(this, KoraKeepAliveService.class));
@@ -487,9 +500,16 @@ public class MainActivity extends BridgeActivity {
         }
 
         // If no stamp exists (pre-fix OTA) or APK was upgraded/reinstalled since OTA was applied,
-        // purge the stale Web OTA override so the newly installed APK assets and kora-rpgmaker-bridge.js take effect immediately.
+        // quarantine the stale Web OTA folder in O(1) via renameTo and delete asynchronously so onCreate stays instant.
         if (!currentStamp.isEmpty() && !currentStamp.equals(storedStamp)) {
-            deleteRecursiveQuietly(otaRoot);
+            final File quarantined = new File(getFilesDir(), "kora_web_ota_stale_" + System.currentTimeMillis());
+            if (otaRoot.renameTo(quarantined)) {
+                Thread cleaner = new Thread(() -> deleteRecursiveQuietly(quarantined), "kora-ota-cleanup");
+                cleaner.setDaemon(true);
+                cleaner.start();
+            } else {
+                deleteRecursiveQuietly(otaRoot);
+            }
             return true;
         }
         return false;

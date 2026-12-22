@@ -93,6 +93,9 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -119,6 +122,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
@@ -132,6 +136,7 @@ import org.json.JSONObject;
 )
 public class KoraOnDevicePlugin extends Plugin {
     private static final ExecutorService IO_EXECUTOR = newBoundedDaemonPool("kora-io-pool-", 24, 256);
+    private static final ExecutorService ENGINE_LIFECYCLE_EXECUTOR = newLifecycleDaemonPool("kora-engine-lifecycle-", 2);
     private static final ExecutorService FILE_SAVE_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Pattern UNIX_PROC_PID_PATTERN = Pattern.compile("\\bpid=(\\d+)");
     private static volatile WeakReference<KoraOnDevicePlugin> sActivePlugin = null;
@@ -141,6 +146,8 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile KoraMlKitGenAiBridge mlKitBridge = null;
     private final AtomicInteger embeddingGemmaActiveOps = new AtomicInteger(0);
     private final AtomicInteger llamaActiveInferenceOps = new AtomicInteger(0);
+    private final AtomicLong latestGallerySearchToken = new AtomicLong(0L);
+    private final AtomicInteger latestGallerySearchReqId = new AtomicInteger(0);
 
     private synchronized KoraMlKitGenAiBridge getMlKitBridge() {
         if (mlKitBridge == null) {
@@ -225,6 +232,24 @@ public class KoraOnDevicePlugin extends Plugin {
             }
         });
         IO_EXECUTOR.execute(this::ensureManagedGameDirsHiddenFromMediaStore);
+    }
+
+    private static ExecutorService newLifecycleDaemonPool(final String namePrefix, int threads) {
+        final AtomicInteger seq = new AtomicInteger(1);
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(
+            threads,
+            threads,
+            60L,
+            TimeUnit.SECONDS,
+            new LinkedBlockingQueue<Runnable>(),
+            r -> {
+                Thread t = new Thread(r, namePrefix + seq.getAndIncrement());
+                t.setDaemon(true);
+                return t;
+            }
+        );
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
     }
 
     private static ExecutorService newBoundedDaemonPool(final String namePrefix, int threads, int queueCapacity) {
@@ -353,7 +378,7 @@ public class KoraOnDevicePlugin extends Plugin {
         // Foreground severe pressure: unload ONLY an idle sd-server (never an active generation / chat engine).
         if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
             if (plugin.sdProcess != null && plugin.sdProcess.isAlive()) {
-                IO_EXECUTOR.execute(() -> {
+                ENGINE_LIFECYCLE_EXECUTOR.execute(() -> {
                     synchronized (plugin.engineSwitchLock) {
                         final boolean stillBusy = plugin.isSdBusyInternal();
                         if (!stillBusy && plugin.stopSdInternal()) {
@@ -368,7 +393,7 @@ public class KoraOnDevicePlugin extends Plugin {
         // ONLY idle local engines while protecting active LiteRT-LM, llama.cpp, EmbeddingGemma 2,
         // and busy sd-server workloads.
         if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
-            IO_EXECUTOR.execute(() -> {
+            ENGINE_LIFECYCLE_EXECUTOR.execute(() -> {
                 final boolean llamaBusy = plugin.isLlamaInferenceActive();
                 final boolean liteRtBusy = plugin.liteRtRuntime.hasActiveConversation();
                 final boolean embeddingBusy = plugin.isEmbeddingGemmaBusy();
@@ -516,7 +541,10 @@ public class KoraOnDevicePlugin extends Plugin {
     private final Deque<String> sdLogFilePending = new ArrayDeque<>();
     private final AtomicBoolean sdLogFileFlushScheduled = new AtomicBoolean(false);
     private volatile long sdLogFileBytesWritten = 0L;
-    private final SimpleDateFormat sdLogTimeFormat = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
+    private static final DateTimeFormatter SD_LOG_TIME_FORMATTER =
+        DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.US).withZone(ZoneId.systemDefault());
+    private static final DateTimeFormatter SD_LOG_HEADER_FORMATTER =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US).withZone(ZoneId.systemDefault());
 
     private void setSdCurrentStage(String nextStage) {
         final String next = nextStage != null ? nextStage : "idle";
@@ -548,10 +576,7 @@ public class KoraOnDevicePlugin extends Plugin {
             sdLogFilePending.clear();
             sdLogFileBytesWritten = 0L;
         }
-        final String stamp;
-        synchronized (sdLogFileQueueLock) {
-            stamp = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new java.util.Date());
-        }
+        final String stamp = SD_LOG_HEADER_FORMATTER.format(Instant.now());
         SD_LOG_EXECUTOR.execute(() -> {
             try {
                 File dir = logFile.getParentFile();
@@ -576,7 +601,7 @@ public class KoraOnDevicePlugin extends Plugin {
         if (line == null || line.isEmpty()) return;
         synchronized (sdLogFileQueueLock) {
             if (sdLogFilePending.size() >= 256) sdLogFilePending.removeFirst();
-            sdLogFilePending.addLast("[" + sdLogTimeFormat.format(new java.util.Date()) + "] " + line);
+            sdLogFilePending.addLast("[" + SD_LOG_TIME_FORMATTER.format(Instant.now()) + "] " + line);
         }
         scheduleSdLastRunLogFlush();
     }
@@ -5343,7 +5368,7 @@ public class KoraOnDevicePlugin extends Plugin {
         final boolean excludeAiCore = safeBool(call, "excludeAiCore", false);
         final boolean excludeSd = safeBool(call, "excludeSd", false);
         final boolean forceMemoryReclaim = safeBool(call, "forceMemoryReclaim", false);
-        IO_EXECUTOR.execute(() -> {
+        ENGINE_LIFECYCLE_EXECUTOR.execute(() -> {
             List<String> unloaded = ensureAllLocalEnginesUnloadedInternal(
                 "plugin.unloadAllLocalEngines",
                 excludeAiCore,
@@ -5421,6 +5446,18 @@ public class KoraOnDevicePlugin extends Plugin {
     ) {
         List<String> unloaded = new ArrayList<>();
         synchronized (engineSwitchLock) {
+            final boolean hasLlama = !excludeLlama && llamaProcess != null && llamaProcess.isAlive();
+            final boolean hasSd = !excludeSd && sdProcess != null && sdProcess.isAlive();
+            final boolean hasLiteRt = !excludeLiteRt && liteRtRuntime.isLoaded();
+            final boolean hasEmbedding = !excludeEmbedding && !isEmbeddingGemmaBusy() && embeddingGemmaEngine.isLoaded();
+            final boolean hasAiCore = !excludeAiCore && aiCoreBridge.isLoaded();
+            final boolean hasMlKit = !excludeAiCore && mlKitBridge != null;
+            if (!hasLlama && !hasSd && !hasLiteRt && !hasEmbedding && !hasAiCore && !hasMlKit) {
+                // Fast-path: no active local engine requires unloading or memory sleep
+                return unloaded;
+            }
+
+            final long preAvailBytes = readRealMemoryStats().availBytes;
             String prevLlamaName = llamaLoadedModel;
             if (!excludeLlama && stopLlamaInternal()) {
                 unloaded.add(prevLlamaName.isEmpty() ? "llama.cpp" : prevLlamaName);
@@ -5448,6 +5485,10 @@ public class KoraOnDevicePlugin extends Plugin {
                 }
             }
 
+            if (unloaded.isEmpty() && !forceMemoryReclaim) {
+                return unloaded;
+            }
+
             if (!unloaded.isEmpty() || forceMemoryReclaim) {
                 try {
                     if (getActivity() instanceof MainActivity) {
@@ -5470,12 +5511,12 @@ public class KoraOnDevicePlugin extends Plugin {
                     sweepNonEssentialBackgroundApps();
                 }
 
-                // Trigger native finalizers + GC and confirm memory reclamation window before loading the next engine
+                // Trigger native finalizers + GC and adaptively poll MemAvailable in 50ms slices
                 System.runFinalization();
                 Runtime.getRuntime().gc();
                 System.gc();
-                long deadline = System.currentTimeMillis() + 650L;
-                while (System.currentTimeMillis() < deadline) {
+                long procDeadline = System.currentTimeMillis() + 500L;
+                while (System.currentTimeMillis() < procDeadline) {
                     Process p = llamaProcess;
                     Process sdp = sdProcess;
                     boolean llamaGone = excludeLlama || (p == null || !p.isAlive());
@@ -5483,18 +5524,39 @@ public class KoraOnDevicePlugin extends Plugin {
                     boolean liteRtGone = excludeLiteRt || !liteRtRuntime.isLoaded();
                     boolean aiCoreGone = excludeAiCore || !aiCoreBridge.isLoaded();
                     if (llamaGone && sdGone && liteRtGone && aiCoreGone) {
-                        try {
-                            Thread.sleep(220L);
-                        } catch (InterruptedException ignored) {
-                            Thread.currentThread().interrupt();
-                        }
                         break;
                     }
                     try {
-                        Thread.sleep(80L);
+                        Thread.sleep(50L);
                     } catch (InterruptedException ignored) {
                         Thread.currentThread().interrupt();
                         break;
+                    }
+                }
+                if (!unloaded.isEmpty()) {
+                    long reclaimDeadline = System.currentTimeMillis() + 350L;
+                    long prevSampleAvail = preAvailBytes;
+                    int stableSamples = 0;
+                    while (System.currentTimeMillis() < reclaimDeadline) {
+                        long curAvail = readRealMemoryStats().availBytes;
+                        if (preAvailBytes > 0L && (curAvail - preAvailBytes) >= (32L * 1024L * 1024L)) {
+                            break;
+                        }
+                        if (curAvail <= prevSampleAvail + (4L * 1024L * 1024L)) {
+                            stableSamples += 1;
+                            if (stableSamples >= 2) {
+                                break;
+                            }
+                        } else {
+                            stableSamples = 0;
+                        }
+                        prevSampleAvail = curAvail;
+                        try {
+                            Thread.sleep(50L);
+                        } catch (InterruptedException ignored) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
                     }
                 }
             }
@@ -9634,6 +9696,13 @@ public class KoraOnDevicePlugin extends Plugin {
         });
     }
 
+    private boolean isGallerySearchSuperseded(final long token, final int requestId) {
+        if (latestGallerySearchToken.get() != token) {
+            return true;
+        }
+        return requestId > 0 && latestGallerySearchReqId.get() > requestId;
+    }
+
     @PluginMethod
     public void searchGalleryWithEmbeddingGemma(PluginCall call) {
         final String query = call.getString("query", "").trim();
@@ -9641,6 +9710,11 @@ public class KoraOnDevicePlugin extends Plugin {
         final int topK = Math.max(1, Math.min(100, safeInt(call, "topK", 24)));
         final String modelPath = call.getString("modelPath", "");
         final String precision = call.getString("precision", "auto");
+        final int requestId = safeInt(call, "requestId", 0);
+        final long searchToken = latestGallerySearchToken.incrementAndGet();
+        if (requestId > 0) {
+            latestGallerySearchReqId.accumulateAndGet(requestId, Math::max);
+        }
 
         if (query.isEmpty()) {
             JSObject empty = new JSObject();
@@ -9658,6 +9732,16 @@ public class KoraOnDevicePlugin extends Plugin {
         }
 
         IO_EXECUTOR.execute(() -> {
+            if (isGallerySearchSuperseded(searchToken, requestId)) {
+                JSObject cancelled = new JSObject();
+                cancelled.put("ok", true);
+                cancelled.put("available", true);
+                cancelled.put("cancelled", true);
+                cancelled.put("hits", new JSArray());
+                cancelled.put("precision", embeddingGemmaEngine.getActivePrecision());
+                call.resolve(cancelled);
+                return;
+            }
             embeddingGemmaActiveOps.incrementAndGet();
             KoraKeepAliveService.acquireTask(getContext(), "embedding_gemma");
             try {
@@ -9683,15 +9767,42 @@ public class KoraOnDevicePlugin extends Plugin {
                         searchItems.add(new KoraEmbeddingGemmaEngine.ImageSearchItem(id, filePath, caption));
                     }
                 }
-                List<KoraEmbeddingGemmaEngine.SearchHit> hits = embeddingGemmaEngine.searchImages(
-                    modelFile,
-                    query,
-                    searchItems,
-                    topK,
-                    precision
-                );
+                final int batchSize = 16;
+                final List<KoraEmbeddingGemmaEngine.SearchHit> mergedHits = new ArrayList<>();
+                boolean abortedEarly = false;
+                for (int start = 0; start < searchItems.size(); start += batchSize) {
+                    if (isGallerySearchSuperseded(searchToken, requestId)) {
+                        abortedEarly = true;
+                        break;
+                    }
+                    int end = Math.min(searchItems.size(), start + batchSize);
+                    List<KoraEmbeddingGemmaEngine.ImageSearchItem> chunk = searchItems.subList(start, end);
+                    List<KoraEmbeddingGemmaEngine.SearchHit> chunkHits = embeddingGemmaEngine.searchImages(
+                        modelFile,
+                        query,
+                        chunk,
+                        topK,
+                        precision
+                    );
+                    if (chunkHits != null && !chunkHits.isEmpty()) {
+                        mergedHits.addAll(chunkHits);
+                    }
+                }
+                if (abortedEarly || isGallerySearchSuperseded(searchToken, requestId)) {
+                    JSObject cancelled = new JSObject();
+                    cancelled.put("ok", true);
+                    cancelled.put("available", true);
+                    cancelled.put("cancelled", true);
+                    cancelled.put("hits", new JSArray());
+                    cancelled.put("precision", embeddingGemmaEngine.getActivePrecision());
+                    call.resolve(cancelled);
+                    return;
+                }
+                mergedHits.sort((a, b) -> Double.compare(b.score, a.score));
                 JSArray hitArr = new JSArray();
-                for (KoraEmbeddingGemmaEngine.SearchHit h : hits) {
+                int limit = Math.min(topK, mergedHits.size());
+                for (int i = 0; i < limit; i++) {
+                    KoraEmbeddingGemmaEngine.SearchHit h = mergedHits.get(i);
                     JSObject ho = new JSObject();
                     ho.put("id", h.id);
                     ho.put("score", h.score);

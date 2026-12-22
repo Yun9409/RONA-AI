@@ -248,8 +248,10 @@ function readFileAsDataUrl(file: File): Promise<string> {
 }
 
 function probeVideoFile(
-  videoUrl: string
+  source: File | string
 ): Promise<{ width: number; height: number; durationSec?: number; thumbnailDataUrl?: string }> {
+  const objectUrl = typeof source === 'string' ? null : URL.createObjectURL(source);
+  const videoUrl = objectUrl ?? (source as string);
   return new Promise((resolve) => {
     const video = document.createElement('video');
     video.preload = 'metadata';
@@ -267,6 +269,13 @@ function probeVideoFile(
       window.clearTimeout(timer);
       video.removeAttribute('src');
       video.load();
+      if (objectUrl) {
+        try {
+          URL.revokeObjectURL(objectUrl);
+        } catch {
+          // Ignore revoke error
+        }
+      }
       resolve(res);
     };
     const timer = window.setTimeout(
@@ -955,9 +964,11 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
 
   const [gemmaScores, setGemmaScores] = useState<Map<string, number>>(() => new Map());
   const [gemmaSearchActive, setGemmaSearchActive] = useState(false);
+  const gemmaSearchReqIdRef = useRef(0);
 
   useEffect(() => {
     const cleanQ = query.trim();
+    const requestId = ++gemmaSearchReqIdRef.current;
     if (!cleanQ || !isNativeAndroidApp()) {
       setGemmaScores(new Map());
       setGemmaSearchActive(false);
@@ -976,9 +987,10 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
         })),
         topK: 48,
         precision: 'auto',
+        requestId,
       })
         .then((res) => {
-          if (cancelled) return;
+          if (cancelled || requestId !== gemmaSearchReqIdRef.current) return;
           if (res.ok && res.available && Array.isArray(res.hits) && res.hits.length > 0) {
             const next = new Map<string, number>();
             for (const h of res.hits) {
@@ -992,7 +1004,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
           }
         })
         .catch(() => {
-          if (!cancelled) {
+          if (!cancelled && requestId === gemmaSearchReqIdRef.current) {
             setGemmaScores(new Map());
             setGemmaSearchActive(false);
           }
@@ -1152,14 +1164,14 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
         file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v)$/i.test(file.name);
       if (!isImage && !isVideo) continue;
       try {
-        const dataUrl = await readFileAsDataUrl(file);
-        const fp = computeDataUrlFingerprint(dataUrl);
-        if (fp && seenFingerprints.has(fp)) {
-          continue;
-        }
-        if (fp) seenFingerprints.add(fp);
         if (isVideo) {
-          const probe = await probeVideoFile(dataUrl);
+          const probe = await probeVideoFile(file);
+          const dataUrl = await readFileAsDataUrl(file);
+          const fp = computeDataUrlFingerprint(dataUrl);
+          if (fp && seenFingerprints.has(fp)) {
+            continue;
+          }
+          if (fp) seenFingerprints.add(fp);
           const item: GeneratedImageItem = {
             id: `import-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             dataUrl,
@@ -1179,11 +1191,18 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
             backend: 'custom_api',
             source: 'import',
             fileName: file.name,
+            fileSize: file.size || undefined,
             createdAt: new Date().toISOString(),
           };
-          await saveGalleryImageToIdb(item, { force: true });
-          imported.push(item);
+          const metaItem = await saveGalleryImageToIdb(item, { force: true });
+          imported.push(metaItem);
         } else {
+          const dataUrl = await readFileAsDataUrl(file);
+          const fp = computeDataUrlFingerprint(dataUrl);
+          if (fp && seenFingerprints.has(fp)) {
+            continue;
+          }
+          if (fp) seenFingerprints.add(fp);
           const dims = await probeImageDimensions(dataUrl);
           const item: GeneratedImageItem = {
             id: `import-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -1202,10 +1221,11 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
             backend: 'custom_api',
             source: 'import',
             fileName: file.name,
+            fileSize: file.size || undefined,
             createdAt: new Date().toISOString(),
           };
-          await saveGalleryImageToIdb(item, { force: true });
-          imported.push(item);
+          const metaItem = await saveGalleryImageToIdb(item, { force: true });
+          imported.push(metaItem);
         }
         added += 1;
       } catch (err) {

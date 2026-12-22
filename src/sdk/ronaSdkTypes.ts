@@ -182,6 +182,8 @@ export interface RonaImageGenerateRequest {
   sampler?: string;
   scheduler?: string;
   clipSkip?: number;
+  flowShift?: number;
+  distilledGuidance?: number;
   vaeTileSize?: number;
   promptPrefixId?: string;
   promptPrefixText?: string;
@@ -440,6 +442,33 @@ export type RonaServerModelCategory =
   | 'text_encoders'
   | 'draft_mtp';
 
+export interface RonaOntologyRecommendedPreset {
+  steps?: number;
+  cfg_scale?: number;
+  cfg_range?: [number, number];
+  sampler?: string;
+  scheduler?: string;
+  flow_shift?: number;
+  distilled_guidance?: number;
+  min_vram_gb?: number;
+}
+
+export interface RonaModelOntologyMatch {
+  domain: string;
+  tier: 'page' | 'snippet';
+  status: 'published' | 'draft';
+  entityClass: 'Architecture' | 'Checkpoint' | 'TextEncoder' | 'Vae' | 'Lora';
+  matched: boolean;
+  architecture?: string;
+  architectureLabel?: string;
+  variant?: 'base' | 'sft';
+  roleTags: string[];
+  requiredAssets?: Array<'Architecture' | 'Checkpoint' | 'TextEncoder' | 'Vae' | 'Lora'>;
+  recommendedPreset?: RonaOntologyRecommendedPreset;
+  isLargeTextEncoder?: boolean;
+  notes?: string;
+}
+
 export interface RonaServerModelItem {
   id: string;
   filename: string;
@@ -448,12 +477,14 @@ export interface RonaServerModelItem {
   relativePath: string;
   sizeBytes: number;
   modifiedAt: number;
+  ontology?: RonaModelOntologyMatch;
 }
 
 export interface RonaServerModelsCatalog {
   scannedAt: number;
   counts: Record<string, number>;
   warnings: string[];
+  ontologyVersion?: string;
   models: RonaServerModelItem[];
 }
 
@@ -478,6 +509,44 @@ export interface RonaImageBackendInfo {
   active: boolean;
   kind: 'local' | 'remote';
   models?: Array<{ id: string; name: string; kind: string }>;
+}
+
+export interface RonaLoraMetadataEntry {
+  triggerWords?: string[];
+  preferredWeight?: number;
+  baseModel?: string;
+  modelVariant?: 'base' | 'sft';
+  displayName?: string;
+  notes?: string;
+  sourceUrl?: string;
+  updatedAt?: string;
+}
+
+export interface RonaEmbeddingStatus {
+  available: boolean;
+  loaded: boolean;
+  loadedModel: string;
+  backend: string;
+  precision: 'bfloat16' | 'float32';
+  allowedPrecisions: Array<'bfloat16' | 'float32'>;
+  float16Forbidden: boolean;
+  models: Array<{ name: string; path: string; sizeBytes: number }>;
+}
+
+export interface RonaGallerySearchHit {
+  item: RonaGalleryItem;
+  score: number;
+  source: 'image' | 'caption' | 'keyword';
+}
+
+export interface RonaMediaSceneHit {
+  itemId: string;
+  trackIndex: number;
+  title: string;
+  timestampMs: number;
+  score: number;
+  source: 'visual' | 'subtitle';
+  snippet: string;
 }
 
 export interface RonaStudioPreset {
@@ -528,13 +597,15 @@ export interface RonaSdStudioSnapshot {
   scheduler: string;
   seed: number;
   clipSkip?: number;
+  flowShift?: number;
+  distilledGuidance?: number;
   vaeTileSize?: number;
   negativePrompt: string;
   denoisingStrength: number;
   activeLoras: RonaLoraInput[];
   models: RonaSdModelSummary[];
   vaultFiles: Array<{ path: string; name: string; sizeBytes: number; category: string; displayName?: string; modelVariant?: 'base' | 'sft' }>;
-  loraMetadata: Record<string, { triggerWords?: string[]; preferredWeight?: number; baseModel?: string; modelVariant?: 'base' | 'sft'; displayName?: string; notes?: string; sourceUrl?: string; updatedAt?: string }>;
+  loraMetadata: Record<string, RonaLoraMetadataEntry>;
   backendAccelerator?: string;
   hexagonDevices?: string;
   detectedHtpDevices?: string[];
@@ -818,6 +889,13 @@ export type RonaSubtitleTranslationEngine =
   | 'remote_api'
   | 'aicore';
 
+export interface RonaMediaStandaloneSubtitleEntry {
+  relPath: string;
+  fileName: string;
+  ext: string;
+  sizeBytes: number;
+}
+
 export interface RonaMediaTrackEntry {
   index: number;
   relPath: string;
@@ -830,6 +908,9 @@ export interface RonaMediaTrackEntry {
   height: number;
   hasKoSrt: boolean;
   koSrtPath?: string;
+  hasExternalSubtitle?: boolean;
+  matchedSubtitlePath?: string;
+  subtitles?: string[];
   embeddedSubCount?: number;
   resumePositionMs?: number;
 }
@@ -844,6 +925,11 @@ export interface RonaMediaVaultItem {
   trackCount: number;
   videoCount: number;
   audioCount: number;
+  subtitleCount?: number;
+  matchedSubtitleCount?: number;
+  standaloneSubtitleCount?: number;
+  hasExternalSubtitle?: boolean;
+  standaloneSubtitles?: RonaMediaStandaloneSubtitleEntry[];
   totalSizeBytes: number;
   durationSec: number;
   width: number;
@@ -860,6 +946,10 @@ export interface RonaMediaVaultItem {
 export interface RonaMediaImportZipResult {
   item: RonaMediaVaultItem;
   extractedCount: number;
+  mediaCount?: number;
+  subtitleCount?: number;
+  matchedSubtitleCount?: number;
+  standaloneSubtitleCount?: number;
   recoveredCharset: string;
   recommendDeleteSourceZip: boolean;
   recommendMessage: string;
@@ -952,6 +1042,7 @@ export interface RonaSdk {
   images: {
     generate: (req: RonaImageGenerateRequest) => Promise<RonaImageGenerateResponse>;
     cancel: () => Promise<void>;
+    getGenerationState: () => Promise<RonaBridgeImageGenerationSnapshot | null>;
     listBackends: () => Promise<RonaImageBackendInfo[]>;
     getStudioState: () => Promise<RonaSdStudioSnapshot>;
     updateStudioState: (patch: Record<string, unknown>) => Promise<RonaSdStudioSnapshot>;
@@ -968,6 +1059,13 @@ export interface RonaSdk {
     save: (input: RonaGallerySaveInput) => Promise<{ id: string; width: number; height: number }>;
     pick: (opts?: { title?: string; subtitle?: string }) => Promise<RonaGalleryItem | null>;
     open: () => Promise<void>;
+    search?: (opts: { query: string; limit?: number }) => Promise<{
+      hits: RonaGallerySearchHit[];
+      usedEmbedding: boolean;
+      precision?: 'bfloat16' | 'float32';
+      message?: string;
+    }>;
+    getEmbeddingStatus?: () => Promise<RonaEmbeddingStatus>;
   };
   memories: {
     list: (opts?: { sessionId?: string; limit?: number }) => Promise<RonaMemoryEntry[]>;
@@ -990,7 +1088,7 @@ export interface RonaSdk {
       models: RonaSdModelSummary[];
       selectedModelId: string;
       vaultFiles: Array<{ path: string; name: string; sizeBytes: number; category: string; displayName?: string; modelVariant?: 'base' | 'sft' }>;
-      loraMetadata: Record<string, { triggerWords?: string[]; preferredWeight?: number; baseModel?: string; modelVariant?: 'base' | 'sft'; displayName?: string; notes?: string; sourceUrl?: string; updatedAt?: string }>;
+      loraMetadata: Record<string, RonaLoraMetadataEntry>;
     }>;
     pickSdFile: (opts?: {
       category?: 'checkpoints' | 'loras' | 'vae' | 'encoders';
@@ -1173,6 +1271,18 @@ export interface RonaSdk {
       itemId: string;
       trackIndex?: number;
     }) => Promise<{ ok: boolean; deletedCount: number }>;
+    searchScenes?: (opts: {
+      itemId?: string;
+      trackIndex?: number;
+      query: string;
+      topK?: number;
+    }) => Promise<{
+      hits: RonaMediaSceneHit[];
+      usedEmbedding: boolean;
+      precision?: 'bfloat16' | 'float32';
+      message?: string;
+    }>;
+    getEmbeddingStatus?: () => Promise<RonaEmbeddingStatus>;
   };
   audio: {
     speak: (
@@ -1313,6 +1423,7 @@ export interface RonaWireAssetRes {
   requestId: string;
   ok: boolean;
   mime?: string;
+  buffer?: ArrayBuffer;
   base64?: string;
   error?: string;
 }

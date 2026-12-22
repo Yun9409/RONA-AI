@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookmarkPlus,
@@ -167,8 +167,12 @@ import { PromptPrefixPresetBar } from './PromptPrefixPresetBar';
 import { normalizeNumericDraftInput, NumericInput } from './NumericInput';
 import { PromptTagAutocompleteDropdown, useTagInputFocus } from './TagAutocompletePanel';
 import { UnifiedGalleryPickerModal } from './UnifiedGalleryPickerModal';
-import { SdModelPickerSheet } from './SdModelPickerSheet';
-import { SdModelConfigModal } from './SdModelConfigModal';
+const SdModelPickerSheet = lazy(() =>
+  import('./SdModelPickerSheet').then((m) => ({ default: m.SdModelPickerSheet }))
+);
+const SdModelConfigModal = lazy(() =>
+  import('./SdModelConfigModal').then((m) => ({ default: m.SdModelConfigModal }))
+);
 import { ModelHubTokenCard } from './ModelHubTokenCard';
 
 export type SettingsSectionTab =
@@ -7576,8 +7580,10 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
             setWallpaperPickerOpen(false);
           }}
         />
-        <SdModelPickerSheet
-          open={sdPickerOpen}
+        {sdPickerOpen && (
+          <Suspense fallback={null}>
+            <SdModelPickerSheet
+              open={sdPickerOpen}
           initialShowAddModal={sdPickerAdd}
           models={sdStudio.models}
           serverModels={fetchedImageModelsByBackend.sd || []}
@@ -7647,8 +7653,12 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           }}
           onOpenModelHub={onOpenModelHub}
         />
-        <SdModelConfigModal
-          open={Boolean(sdEditingModel)}
+          </Suspense>
+        )}
+        {Boolean(sdEditingModel) && (
+          <Suspense fallback={null}>
+            <SdModelConfigModal
+              open={Boolean(sdEditingModel)}
           model={sdEditingModel}
           isNew={sdEditingIsNew}
           sharedPaths={sdStudio.sharedPaths}
@@ -7721,6 +7731,8 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
             }
           }}
         />
+          </Suspense>
+        )}
       </div>
     </div>
   );

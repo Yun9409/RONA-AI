@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import {
   loadActiveKoreanTagDictionary,
   searchKoreanTags,
@@ -505,6 +506,8 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
     scheduler: settings.imgScheduler,
     seed: settings.imgSeed,
     clipSkip: studio.generationOptions?.clipSkip,
+    flowShift: studio.advancedSampling?.flowShift,
+    distilledGuidance: settings.imgDistilledCfg,
     vaeTileSize: studio.vaeTiling?.tileSizeX,
     negativePrompt: settings.imgNegativePrompt,
     denoisingStrength: settings.imgDenoisingStrength,
@@ -913,6 +916,52 @@ export function createRonaHostBridge(
     return next;
   };
 
+  const decodeBase64ToArrayBuffer = (b64: string): ArrayBuffer | null => {
+    try {
+      const bin = atob(b64);
+      const len = bin.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i += 1) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      return bytes.buffer;
+    } catch {
+      return null;
+    }
+  };
+
+  const decodeDataUrlToTransferBuffer = (
+    dataUrl?: string
+  ): { buffer: ArrayBuffer; mime: string } | null => {
+    if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) return null;
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx < 0) return null;
+    const header = dataUrl.slice(5, commaIdx);
+    if (!/;base64$/i.test(header)) return null;
+    const mime = header.replace(/;base64$/i, '') || 'application/octet-stream';
+    const b64 = dataUrl.slice(commaIdx + 1);
+    if (!b64) return null;
+    const buffer = decodeBase64ToArrayBuffer(b64);
+    if (!buffer) return null;
+    return { buffer, mime };
+  };
+
+  const resolveGalleryBridgeDataUrl = (item: {
+    dataUrl?: string;
+    thumbnailDataUrl?: string;
+    nativePath?: string;
+  }): string => {
+    if (isNativeAndroidApp() && item.nativePath) {
+      try {
+        const converted = Capacitor.convertFileSrc(item.nativePath);
+        if (converted) return converted;
+      } catch {
+        // Fallback to stored URL below
+      }
+    }
+    return item.dataUrl || item.thumbnailDataUrl || '';
+  };
+
   const applyStudioWorkFieldsToSettings = (
     base: EngineSettings,
     fields: Record<string, unknown>
@@ -941,6 +990,11 @@ export function createRonaHostBridge(
     }
     if (typeof fields.denoisingStrength === 'number' && Number.isFinite(fields.denoisingStrength)) {
       patch.imgDenoisingStrength = fields.denoisingStrength;
+    }
+    if ('distilledGuidance' in fields) {
+      const dg = fields.distilledGuidance;
+      patch.imgDistilledCfg =
+        typeof dg === 'number' && Number.isFinite(dg) && dg >= 0 ? dg : undefined;
     }
     if (Array.isArray(fields.activeLoras) || Array.isArray(fields.loras)) {
       const rawLoras = Array.isArray(fields.activeLoras) ? fields.activeLoras : (fields.loras as unknown[]);
@@ -984,6 +1038,19 @@ export function createRonaHostBridge(
         generationOptions: {
           ...nextStudio.generationOptions,
           clipSkip: nextClip,
+        },
+      };
+      studioChanged = true;
+    }
+    if ('flowShift' in fields) {
+      const fsVal = fields.flowShift;
+      const nextFlowShift =
+        typeof fsVal === 'number' && Number.isFinite(fsVal) ? fsVal : undefined;
+      nextStudio = {
+        ...nextStudio,
+        advancedSampling: {
+          ...nextStudio.advancedSampling,
+          flowShift: nextFlowShift,
         },
       };
       studioChanged = true;
@@ -1570,15 +1637,52 @@ export function createRonaHostBridge(
             backend: serverRequestedGen ? 'server' : requestedBackend,
             modelName: resolvedModelLabel,
             onChunk: (chunk) => {
-              postToIframe({
-                __ronaStreamChunk: true,
-                requestId: req.requestId,
-                chunk,
-              });
+              const previewUrl =
+                typeof chunk.previewDataUrl === 'string' ? chunk.previewDataUrl : undefined;
+              const decodedPreview = decodeDataUrlToTransferBuffer(previewUrl);
+              if (decodedPreview) {
+                const { previewDataUrl: _omit, ...restChunk } = chunk;
+                postToIframe(
+                  {
+                    __ronaStreamChunk: true,
+                    requestId: req.requestId,
+                    chunk: {
+                      ...restChunk,
+                      __ronaPreviewBuffer: decodedPreview.buffer,
+                      __ronaPreviewMime: decodedPreview.mime,
+                    },
+                  },
+                  [decodedPreview.buffer]
+                );
+              } else {
+                postToIframe({
+                  __ronaStreamChunk: true,
+                  requestId: req.requestId,
+                  chunk,
+                });
+              }
             },
           });
 
-          sendOk(responsePayload);
+          const decodedFinal = decodeDataUrlToTransferBuffer(responsePayload.dataUrl);
+          if (decodedFinal) {
+            postToIframe(
+              {
+                __ronaRpcRes: true,
+                requestId: req.requestId,
+                ok: true,
+                result: {
+                  ...responsePayload,
+                  dataUrl: '',
+                  __ronaDataBuffer: decodedFinal.buffer,
+                  __ronaDataMime: decodedFinal.mime,
+                },
+              },
+              [decodedFinal.buffer]
+            );
+          } else {
+            sendOk(responsePayload);
+          }
           return;
         }
 
@@ -1983,7 +2087,7 @@ export function createRonaHostBridge(
           sendOk(
             page.map((item) => ({
               id: item.id,
-              dataUrl: item.dataUrl || item.thumbnailDataUrl || '',
+              dataUrl: resolveGalleryBridgeDataUrl(item),
               thumbnailDataUrl: item.thumbnailDataUrl,
               mediaType: item.mediaType || 'image',
               prompt: item.prompt,
@@ -2136,7 +2240,7 @@ export function createRonaHostBridge(
           const allItems = await loadRecentGalleryImagesFromIdb(200, 0);
           const toSdkItem = (item: (typeof allItems)[number]) => ({
             id: item.id,
-            dataUrl: item.dataUrl || item.thumbnailDataUrl || '',
+            dataUrl: resolveGalleryBridgeDataUrl(item),
             thumbnailDataUrl: item.thumbnailDataUrl,
             mediaType: item.mediaType || 'image',
             prompt: item.prompt,
@@ -3778,13 +3882,39 @@ export function createRonaHostBridge(
         case 'storage.getBlob': {
           const scope = params.scope === 'shared' ? 'shared' : 'app';
           const key = typeof params.key === 'string' ? params.key : '';
-          sendOk(await ronaStorageGetBlob(options.packId, key, scope));
+          const blobRec = await ronaStorageGetBlob(options.packId, key, scope);
+          if (!blobRec) {
+            sendOk(null);
+            return;
+          }
+          const blobBuffer = blobRec.dataBase64 ? decodeBase64ToArrayBuffer(blobRec.dataBase64) : null;
+          if (blobBuffer) {
+            postToIframe(
+              {
+                __ronaRpcRes: true,
+                requestId: req.requestId,
+                ok: true,
+                result: {
+                  __ronaBlobBuffer: blobBuffer,
+                  mimeType: blobRec.mimeType,
+                },
+              },
+              [blobBuffer]
+            );
+          } else {
+            sendOk(blobRec);
+          }
           return;
         }
         case 'storage.setBlob': {
           const scope = params.scope === 'shared' ? 'shared' : 'app';
           const key = typeof params.key === 'string' ? params.key : '';
-          const dataBase64 = typeof params.dataBase64 === 'string' ? params.dataBase64 : '';
+          const dataBase64 =
+            params.dataBuffer instanceof ArrayBuffer
+              ? bytesToBase64(new Uint8Array(params.dataBuffer))
+              : typeof params.dataBase64 === 'string'
+                ? params.dataBase64
+                : '';
           const mimeType = typeof params.mimeType === 'string' ? params.mimeType : 'application/octet-stream';
           await ronaStorageSetBlob(options.packId, key, dataBase64, mimeType, scope);
           sendOk(null);

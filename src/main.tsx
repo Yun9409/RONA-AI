@@ -1,4 +1,3 @@
-import './adapters/ronaCoreBootstrap';
 import { Capacitor } from '@capacitor/core';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';

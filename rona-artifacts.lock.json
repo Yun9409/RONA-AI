@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-22T13:56:00.000Z",
+  "generatedAt": "2026-12-22T15:35:00.000Z",
   "owner": "Yun9409",
   "releaseBaseline": "v1.0.0",
   "artifacts": {
@@ -317,32 +317,32 @@
       ]
     },
     "rona-core-ai": {
-      "version": "1.0.2",
-      "tag": "v1.0.2",
+      "version": "1.0.3",
+      "tag": "v1.0.3",
       "repo": "Yun9409/rona-core-ai",
       "kind": "npm-tgz",
       "npmName": "@rona/core-ai",
       "assets": [
         {
-          "name": "rona-core-ai-1.0.2.tgz",
-          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.2/rona-core-ai-1.0.2.tgz",
-          "size": 70910,
-          "sha256": "146506350013b5a8fbd3e99f2ab6ce251ccb9352ce9d246acb236eefa011d919"
+          "name": "rona-core-ai-1.0.3.tgz",
+          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.3/rona-core-ai-1.0.3.tgz",
+          "size": 71253,
+          "sha256": "a4f7ce5a82a9eab740fea685ba2c579b05f92fd2354ad2090876be18de2f8410"
         }
       ]
     },
     "rona-core-image-hub": {
-      "version": "1.0.3",
-      "tag": "v1.0.3",
+      "version": "1.0.4",
+      "tag": "v1.0.4",
       "repo": "Yun9409/rona-core-image-hub",
       "kind": "npm-tgz",
       "npmName": "@rona/core-image-hub",
       "assets": [
         {
-          "name": "rona-core-image-hub-1.0.3.tgz",
-          "url": "https://github.com/Yun9409/rona-core-image-hub/releases/download/v1.0.3/rona-core-image-hub-1.0.3.tgz",
-          "size": 150328,
-          "sha256": "d4d12d071d8868087e2cb274cf82891fff717c794eb56d3e5c866db4dd17101b"
+          "name": "rona-core-image-hub-1.0.4.tgz",
+          "url": "https://github.com/Yun9409/rona-core-image-hub/releases/download/v1.0.4/rona-core-image-hub-1.0.4.tgz",
+          "size": 155106,
+          "sha256": "96ff300b3a47d73d016737bcfae32b2bf5673264124db88c94bc41527770ce96"
         }
       ]
     },
@@ -377,17 +377,17 @@
       ]
     },
     "rona-core-i18n": {
-      "version": "1.0.0",
-      "tag": "v1.0.0",
+      "version": "1.0.1",
+      "tag": "v1.0.1",
       "repo": "Yun9409/rona-core-i18n",
       "kind": "npm-tgz",
       "npmName": "@rona/core-i18n",
       "assets": [
         {
           "name": "rona-core-i18n-1.0.0.tgz",
-          "url": "https://github.com/Yun9409/rona-core-i18n/releases/download/v1.0.0/rona-core-i18n-1.0.0.tgz",
-          "size": 73407,
-          "sha256": "531830ec3c213850b915b9e34d34bb444d12e6593ebe14d7aaa7930a5e97cfc9"
+          "url": "https://github.com/Yun9409/rona-core-i18n/releases/download/v1.0.1/rona-core-i18n-1.0.0.tgz",
+          "size": 73801,
+          "sha256": "0f4ed1643b4d19e320b628691df1e396bc7625eb00176babc0fb057e281bcd08"
         }
       ]
     }

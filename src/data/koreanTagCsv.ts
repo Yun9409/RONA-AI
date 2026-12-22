@@ -1,2 +1,2 @@
-import '../adapters/ronaCoreBootstrap';
+import '../adapters/bootstrapKoreanTags';
 export * from '@rona/data-tags-kr';

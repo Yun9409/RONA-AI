@@ -178,6 +178,15 @@ import { parseMultiSelectIndices } from '../utils/risupCodec';
 import { isNativeAndroidApp } from '../utils/nativeBridge';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { RisuMessageView, type RisuCardButtonEvent } from './RisuMessageView';
+import {
+  createTpsChannel,
+  IsolatedChatComposer,
+  type IsolatedChatComposerHandle,
+  MemoizedChatFormattedText,
+  MemoizedRisuMessageView,
+  StreamingElapsedBadge,
+  StreamingTpsBadge,
+} from './ChatPerfPrimitives';
 import { CharacterConfigModal } from './CharacterConfigModal';
 import { ChatFormattedText } from './ChatFormattedText';
 import {
@@ -488,28 +497,54 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   const [isSending, setIsSending] = useState(false);
   const [streamPhase, setStreamPhase] = useState<'preparing' | 'thinking' | 'writing'>('preparing');
-  const [streamTps, setStreamTps] = useState<number | null>(null);
+  const tpsChannelRef = useRef<ReturnType<typeof createTpsChannel> | null>(null);
+  if (!tpsChannelRef.current) {
+    tpsChannelRef.current = createTpsChannel();
+  }
   const lastTpsUpdateAtRef = useRef(0);
   const streamChannelRef = useRef<ReturnType<typeof createStreamingChannel> | null>(null);
   if (!streamChannelRef.current) {
     streamChannelRef.current = createStreamingChannel(40);
   }
   const [expandedThinkingIds, setExpandedThinkingIds] = useState<Record<string, boolean>>({});
-  const [genElapsedSec, setGenElapsedSec] = useState(0);
   const [isSummarizing, setIsSummarizing] = useState(false);
+  const composerRef = useRef<IsolatedChatComposerHandle | null>(null);
+  const composerSyncTimerRef = useRef<number | null>(null);
+  const handleComposerDraftSync = useCallback((val: string) => {
+    if (composerSyncTimerRef.current !== null) {
+      window.clearTimeout(composerSyncTimerRef.current);
+    }
+    composerSyncTimerRef.current = window.setTimeout(() => {
+      composerSyncTimerRef.current = null;
+      setInputText(val);
+    }, 350);
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (composerSyncTimerRef.current !== null) {
+        window.clearTimeout(composerSyncTimerRef.current);
+      }
+    };
+  }, []);
+  const sessionKvAnchorRef = useRef<{ sessionId: string; date: string; time: string }>({
+    sessionId: '',
+    date: new Date().toISOString().slice(0, 10),
+    time: new Date().toTimeString().slice(0, 5),
+  });
+  if (sessionKvAnchorRef.current.sessionId !== (activeSession?.id || '')) {
+    const now = new Date();
+    sessionKvAnchorRef.current = {
+      sessionId: activeSession?.id || '',
+      date: now.toISOString().slice(0, 10),
+      time: now.toTimeString().slice(0, 5),
+    };
+  }
 
   useEffect(() => {
     if (!isSending) {
-      setGenElapsedSec(0);
-      setStreamTps(null);
+      tpsChannelRef.current?.set(null);
       lastTpsUpdateAtRef.current = 0;
-      return;
     }
-    const started = Date.now();
-    const timer = window.setInterval(() => {
-      setGenElapsedSec(Math.floor((Date.now() - started) / 1000));
-    }, 1000);
-    return () => window.clearInterval(timer);
   }, [isSending]);
   const [chatError, setChatError] = useState<string | null>(null);
   const [charDrawerOpen, setCharDrawerOpen] = useState(false);
@@ -550,7 +585,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [generatingSceneMsgId, setGeneratingSceneMsgId] = useState<string | null>(null);
   const [sceneGenStatus, setSceneGenStatus] = useState<string | null>(null);
   const [sceneProgress, setSceneProgress] = useState<ImageGenerationProgress | null>(null);
-  const [sceneElapsedSec, setSceneElapsedSec] = useState(0);
   const [sceneToolMenuOpen, setSceneToolMenuOpen] = useState(false);
   const [previewChatImage, setPreviewChatImage] = useState<{
     msgId: string;
@@ -607,18 +641,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     document.addEventListener('mousedown', onPointerDown);
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [sceneToolMenuOpen, attachMenuOpen]);
-
-  useEffect(() => {
-    if (!generatingSceneMsgId) {
-      setSceneElapsedSec(0);
-      return;
-    }
-    const started = Date.now();
-    const id = window.setInterval(() => {
-      setSceneElapsedSec(Math.floor((Date.now() - started) / 1000));
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [generatingSceneMsgId]);
 
   // Inline message editor state
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
@@ -758,7 +780,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     setLlmStatusMsg(null);
     streamChannelRef.current?.reset();
     setStreamPhase('preparing');
-    setStreamTps(null);
+    tpsChannelRef.current?.set(null);
     lastTpsUpdateAtRef.current = 0;
   }, [activeCharId, activeSession?.id]);
   const charFileInputRef = useRef<HTMLInputElement>(null);
@@ -1027,14 +1049,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             ? activeModelChipLabel
             : settings.llmModelName
           : settings.llmModelName;
-    const evalPromptCbs = (raw: string) =>
-      evaluateRisuCbs(raw, {
+    const isLocalRuntime =
+      settings.activeLlmRuntime === 'llama_native' ||
+      settings.activeLlmRuntime === 'litert_native' ||
+      settings.activeLlmRuntime === 'aicore';
+
+    const stabilizeStaticMacros = (raw: string): string => {
+      if (!isLocalRuntime || !raw) return raw;
+      const anchor = sessionKvAnchorRef.current;
+      return raw
+        .replace(/\{\{\s*(?:time|isotime)\s*\}\}/gi, anchor.time)
+        .replace(/\{\{\s*(?:date|isodate)\s*\}\}/gi, anchor.date)
+        .replace(/\{\{\s*(?:lastmessageid|lastmessage|idle_duration)\s*\}\}/gi, '');
+    };
+
+    const evalPromptCbs = (raw: string, forStaticPrefix = false) =>
+      evaluateRisuCbs(forStaticPrefix ? stabilizeStaticMacros(raw) : raw, {
         charName: effectiveCharName,
         userName: effectiveUserName,
         assets: activeChar.assets,
         vars: cbsVars,
-        messageIndex: Math.max(0, historySource.length - 1),
-        lastMessageId: Math.max(0, historySource.length - 1),
+        messageIndex: forStaticPrefix && isLocalRuntime ? 0 : Math.max(0, historySource.length - 1),
+        lastMessageId: forStaticPrefix && isLocalRuntime ? 0 : Math.max(0, historySource.length - 1),
         firstMsgIndex: greetingIdxForHistory,
         role: 'system',
         card: activeChar,
@@ -1052,7 +1088,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
     const evaluatedBlocks = (activePreset?.promptBlocks || [])
       .filter((b) => b.enabled && b.content.trim())
-      .map((b) => evalPromptCbs(b.content))
+      .map((b) => evalPromptCbs(b.content, true))
       .filter(Boolean);
 
     const activeToggles = (activePreset?.toggles || [])
@@ -1126,13 +1162,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const ltmPromptBlock = formatLtmPromptBlock(resolvedLtmNodes);
 
     const personaDesc = activePersona?.description?.trim()
-      ? evalPromptCbs(activePersona.description)
+      ? evalPromptCbs(activePersona.description, true)
       : '';
     const personaBlock = `[사용자 페르소나]\n이름: ${effectiveUserName}${
       personaDesc ? `\n${personaDesc}` : ''
     }`;
 
-    const sysTemplateEvaluated = evalPromptCbs(activePreset?.systemTemplate || '');
+    const sysTemplateEvaluated = evalPromptCbs(activePreset?.systemTemplate || '', true);
     const blocksJoined = evaluatedBlocks.join('\n\n');
     const presetMainBlock =
       evaluatedBlocks.length > 0
@@ -1149,45 +1185,43 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const blocksIncludeDescription = /\{\{description\}\}/i.test(activeRawBlockText);
     const blocksIncludeGlobalNote = /\{\{(globalnote|jailbreak)\}\}/i.test(activeRawBlockText);
 
-    const isLocalRuntime =
-      settings.activeLlmRuntime === 'llama_native' ||
-      settings.activeLlmRuntime === 'litert_native' ||
-      settings.activeLlmRuntime === 'aicore';
+    const memorySummaryBlock = activeSession?.memorySummary?.trim()
+      ? `[장기기억 · 이전 대화 요약]\n${evalPromptCbs(activeSession.memorySummary)}`
+      : '';
 
     // Keep static character/preset/always-active lore prefix intact so llama.cpp (cache_prompt:true)
     // and LiteRT-LM (cached conversation) reuse KV cache across turns without full re-prefill.
     const staticBlocks = [
       presetMainBlock,
-      evalPromptCbs(activeChar.systemPrompt),
+      evalPromptCbs(activeChar.systemPrompt, true),
       blocksIncludePersona ? '' : personaBlock,
       `[캐릭터 이름] ${effectiveCharName}`,
       activeChar.description && !blocksIncludeDescription
-        ? `[캐릭터 설명]\n${evalPromptCbs(activeChar.description)}`
+        ? `[캐릭터 설명]\n${evalPromptCbs(activeChar.description, true)}`
         : '',
       activeChar.additionalText?.trim()
-        ? `[추가 캐릭터 정보]\n${evalPromptCbs(activeChar.additionalText)}`
+        ? `[추가 캐릭터 정보]\n${evalPromptCbs(activeChar.additionalText, true)}`
         : '',
-      activeChar.personality ? `[성격] ${evalPromptCbs(activeChar.personality)}` : '',
-      activeChar.scenario ? `[시나리오] ${evalPromptCbs(activeChar.scenario)}` : '',
+      activeChar.personality ? `[성격] ${evalPromptCbs(activeChar.personality, true)}` : '',
+      activeChar.scenario ? `[시나리오] ${evalPromptCbs(activeChar.scenario, true)}` : '',
       activeChar.mesExample?.trim()
-        ? `[예시 대화]\n${evalPromptCbs(activeChar.mesExample)}`
+        ? `[예시 대화]\n${evalPromptCbs(activeChar.mesExample, true)}`
         : '',
       activeChar.responseLang && activeChar.responseLang !== '자동 (원문 유지)'
         ? `[응답 언어] ${activeChar.responseLang}`
         : '',
       activeToggles ? `[활성화된 RisuP 설정]\n${activeToggles}` : '',
-      blocksIncludeGlobalNote ? '' : evalPromptCbs(effectiveGlobalNote),
+      blocksIncludeGlobalNote ? '' : evalPromptCbs(effectiveGlobalNote, true),
       activeChar.postHistoryInstructions?.trim()
-        ? `[대화 후 지시문]\n${evalPromptCbs(activeChar.postHistoryInstructions)}`
+        ? `[대화 후 지시문]\n${evalPromptCbs(activeChar.postHistoryInstructions, true)}`
         : '',
-      activeSession?.memorySummary?.trim()
-        ? `[장기기억 · 이전 대화 요약]\n${evalPromptCbs(activeSession.memorySummary)}`
-        : '',
+      !isLocalRuntime ? memorySummaryBlock : '',
       staticLoreSection ? `[핵심 고정 설정 · 로어북]\n${staticLoreSection}` : '',
       ...buildChatStyleRuleBlocks(settings, { compact: isLocalRuntime }),
     ].filter(Boolean);
 
     const dynamicBlocks = [
+      isLocalRuntime ? memorySummaryBlock : '',
       ltmPromptBlock,
       dynamicLoreSection ? `[활성 로어북 · RAG 컨텍스트]\n${dynamicLoreSection}` : '',
     ].filter(Boolean);
@@ -1740,7 +1774,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     setLlmStatusMsg(null);
     streamChannelRef.current?.reset();
     setStreamPhase('preparing');
-    setStreamTps(null);
+    tpsChannelRef.current?.set(null);
     lastTpsUpdateAtRef.current = 0;
     setImportNotice(
       partialContent || partialThinking
@@ -1774,7 +1808,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     }
     streamChannelRef.current?.reset();
     setStreamPhase('preparing');
-    setStreamTps(null);
+    tpsChannelRef.current?.set(null);
     lastTpsUpdateAtRef.current = 0;
     setIsSending(true);
 
@@ -2110,7 +2144,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 const now = performance.now();
                 if (lastTpsUpdateAtRef.current === 0 || now - lastTpsUpdateAtRef.current >= 300) {
                   lastTpsUpdateAtRef.current = now;
-                  setStreamTps(upd.tokensPerSec);
+                  tpsChannelRef.current?.set(upd.tokensPerSec);
                 }
               }
             },
@@ -2365,7 +2399,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         setLlmStatusMsg(null);
         streamChannelRef.current?.reset();
         setStreamPhase('preparing');
-        setStreamTps(null);
+        tpsChannelRef.current?.set(null);
         lastTpsUpdateAtRef.current = 0;
         setIsSending(false);
       }
@@ -2489,9 +2523,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     }
   };
 
-  const handleSend = async () => {
+  const handleSend = async (overrideText?: string) => {
+    const rawDraft = (overrideText !== undefined ? overrideText : composerRef.current?.getText() ?? inputText).trim();
     if (
-      (!inputText.trim() && !pendingChatImage) ||
+      (!rawDraft && !pendingChatImage) ||
       !activeChar ||
       isSending ||
       sendingLockRef.current
@@ -2499,7 +2534,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       return;
     }
     const processedInput = applyRegexScripts(
-      inputText.trim(),
+      rawDraft,
       allRegexScripts,
       'editinput'
     );
@@ -2521,6 +2556,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
     const nextHistory = [...messages, userMsg];
     updateMessagesInActiveSession(nextHistory);
+    composerRef.current?.clear();
     setInputText('');
     setPendingChatImage(null);
     setPendingChatImageMeta(null);
@@ -3938,26 +3974,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           );
                         })()}
                         {useRisuFrame ? (
-                          <RisuMessageView
-                            html={processed.html}
-                            backgroundHTML={processed.backgroundHtml}
-                            theme={settings.theme}
-                            largePortrait={activeChar?.largePortrait}
-                            chatFontSize={settings.chatFontSize ?? 15}
-                            chatLineHeight={settings.chatLineHeight ?? 1.65}
-                            onCardButtonClick={handleCardButtonClick}
-                            onGenerateCodePrompt={
-                              !isUser
-                                ? (code) =>
-                                    void handleGenerateFromDirectPrompt(code, {
-                                      targetMessageId: msg.id,
-                                    })
-                                : undefined
-                            }
-                          />
+                          <div data-no-i18n="true" className="min-w-0 max-w-full">
+                            <MemoizedRisuMessageView
+                              html={processed.html}
+                              backgroundHTML={processed.backgroundHtml}
+                              theme={settings.theme}
+                              largePortrait={activeChar?.largePortrait}
+                              chatFontSize={settings.chatFontSize ?? 15}
+                              chatLineHeight={settings.chatLineHeight ?? 1.65}
+                              onCardButtonClick={handleCardButtonClick}
+                              onGenerateCodePrompt={
+                                !isUser
+                                  ? (code) =>
+                                      void handleGenerateFromDirectPrompt(code, {
+                                        targetMessageId: msg.id,
+                                      })
+                                  : undefined
+                              }
+                            />
+                          </div>
                         ) : (
                           <div data-no-i18n="true" className="min-w-0 max-w-full break-words">
-                            <ChatFormattedText
+                            <MemoizedChatFormattedText
                               text={
                                 isUser
                                   ? msg.content
@@ -4405,11 +4443,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setInputText((prev) =>
+                      const nextVal = (prev: string) =>
                         prev.trim()
                           ? `${prev.trim()}\n[이미지 설명: ${quickImageDescription}]`
-                          : `[이미지 설명: ${quickImageDescription}]`
-                      );
+                          : `[이미지 설명: ${quickImageDescription}]`;
+                      composerRef.current?.setText(nextVal);
+                      setInputText(nextVal);
                       showMlKitToast('입력창에 이미지 설명을 삽입했습니다.');
                     }}
                     className="text-[10.5px] text-sky-600 dark:text-sky-300 hover:underline"
@@ -4450,7 +4489,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           <div className="max-w-3xl mx-auto px-2 pb-1.5 flex items-center justify-between gap-1.5">
             <MlKitTextAssistBar
               value={inputText}
-              onChange={setInputText}
+              onChange={(val) => {
+                composerRef.current?.setText(val);
+                setInputText(val);
+              }}
               settings={settings}
               models={models}
               actions={['stt', 'proofread', 'rewrite']}
@@ -4767,43 +4809,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             ? '응답 입력 중...'
                             : '응답 준비 중...')}
                   </span>
-                  {!generatingSceneMsgId && streamTps !== null && (
-                    <span className="text-[11px] font-mono tabular-nums text-[var(--kora-accent-text)] bg-[var(--kora-accent-soft)] px-1.5 py-0.5 rounded-md shrink-0 whitespace-nowrap">
-                      {streamTps.toFixed(1)} t/s
-                    </span>
-                  )}
+                  <StreamingTpsBadge
+                    channel={tpsChannelRef.current}
+                    visible={!generatingSceneMsgId}
+                  />
                 </div>
-                <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-[#9AA0A6] shrink-0">
-                  {String(
-                    Math.floor((generatingSceneMsgId ? sceneElapsedSec : genElapsedSec) / 60)
-                  ).padStart(2, '0')}
-                  :
-                  {String(
-                    (generatingSceneMsgId ? sceneElapsedSec : genElapsedSec) % 60
-                  ).padStart(2, '0')}
-                </span>
+                <StreamingElapsedBadge
+                  active={Boolean(isSending || generatingSceneMsgId)}
+                  resetKey={generatingSceneMsgId || (isSending ? 'llm' : 'idle')}
+                />
               </div>
             ) : (
-              <textarea
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                onKeyDown={(e) => {
-                  const enterSends = settings.enterToSend !== false;
-                  if (enterSends && e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleSend();
-                  } else if (!enterSends && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                    e.preventDefault();
-                    void handleSend();
-                  }
-                }}
-                rows={1}
+              <IsolatedChatComposer
+                ref={composerRef}
+                enterToSend={settings.enterToSend !== false}
+                hasAttachment={Boolean(pendingChatImage)}
                 placeholder={
                   settings.enterToSend !== false
                     ? `${effectiveCharName}에게 메시지 입력...`
                     : `${effectiveCharName}에게 메시지 입력... (Ctrl+Enter 전송)`
                 }
-                className="flex-1 min-w-0 min-h-[44px] max-h-32 resize-none bg-transparent border-0 focus:outline-none px-2.5 py-2.5 text-sm text-slate-900 dark:text-[#E3E3E3] placeholder:text-slate-400 dark:placeholder:text-[#8E918F]"
+                onSubmit={(text) => void handleSend(text)}
+                onDraftSync={handleComposerDraftSync}
               />
             )}
             {isSending ? (
@@ -4826,18 +4853,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               >
                 <Square className="w-4 h-4 fill-current shrink-0" />
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void handleSend()}
-                disabled={!inputText.trim() && !pendingChatImage}
-                className="kora-btn-primary h-10 w-10 rounded-full flex items-center justify-center disabled:opacity-40 shrink-0"
-                aria-label="전송"
-                title="전송"
-              >
-                <Send className="w-4 h-4 shrink-0" />
-              </button>
-            )}
+            ) : null}
           </div>
         </div>
       </div>

@@ -9,9 +9,8 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // Copies only explicitly whitelisted/referenced src/assets files into dist/
+      // so unreferenced large images are never blindly copied into production bundles.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -21,10 +20,44 @@ export default defineConfig(() => {
           }
           const rootDir = import.meta.dirname;
           const distDir = path.resolve(rootDir, 'dist');
+          const srcDir = path.resolve(rootDir, 'src');
           const srcAssets = path.resolve(rootDir, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          if (!fs.existsSync(distDir) || !fs.existsSync(srcAssets)) {
+            return;
+          }
+          const referencedRelPaths = new Set<string>();
+          const scanSourceForAssetRefs = (dir: string): void => {
+            for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) {
+                if (full === srcAssets) continue;
+                scanSourceForAssetRefs(full);
+              } else if (/\.(ts|tsx|js|jsx|css|html)$/.test(entry.name)) {
+                const content = fs.readFileSync(full, 'utf8');
+                const re = /\/src\/assets\/([A-Za-z0-9._/-]+)/g;
+                let m: RegExpExecArray | null;
+                while ((m = re.exec(content)) !== null) {
+                  const rel = m[1].replace(/^\/+/, '');
+                  if (rel && !rel.includes('..')) {
+                    referencedRelPaths.add(rel);
+                  }
+                }
+              }
+            }
+          };
+          scanSourceForAssetRefs(srcDir);
+          // Exclude oversized legacy sample portraits unless explicitly allowlisted
+          const EXCLUDED_UNBUNDLED_ASSETS = new Set<string>([
+            'images/char_aria_portrait_1795584847344.jpg',
+          ]);
+          for (const rel of referencedRelPaths) {
+            if (EXCLUDED_UNBUNDLED_ASSETS.has(rel)) continue;
+            const srcFile = path.resolve(srcAssets, rel);
+            if (!srcFile.startsWith(srcAssets) || !fs.existsSync(srcFile)) continue;
+            const dstFile = path.resolve(distAssets, rel);
+            fs.mkdirSync(path.dirname(dstFile), {recursive: true});
+            fs.copyFileSync(srcFile, dstFile);
           }
         },
       },
@@ -50,6 +83,24 @@ export default defineConfig(() => {
             }
             if (id.includes('/fflate/')) {
               return 'fflate-vendor';
+            }
+            if (id.includes('/@rona/data-tags-kr/')) {
+              return 'rona-tags-kr';
+            }
+            if (id.includes('/@rona/core-image-hub/')) {
+              return 'rona-core-image-hub';
+            }
+            if (id.includes('/@rona/core-ai/')) {
+              return 'rona-core-ai';
+            }
+            if (id.includes('/@rona/core-rag-ltm/')) {
+              return 'rona-core-rag-ltm';
+            }
+            if (id.includes('/@google/genai/')) {
+              return 'google-genai-vendor';
+            }
+            if (id.includes('/animejs/')) {
+              return 'anime-vendor';
             }
             return undefined;
           },

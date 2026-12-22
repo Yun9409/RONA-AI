@@ -83,6 +83,14 @@ import {
   type LtmTurnInput,
 } from '../utils/ltmEngine';
 import { ChatFormattedText } from './ChatFormattedText';
+import {
+  createTpsChannel,
+  IsolatedChatComposer,
+  type IsolatedChatComposerHandle,
+  MemoizedChatFormattedText,
+  StreamingElapsedBadge,
+  StreamingTpsBadge,
+} from './ChatPerfPrimitives';
 import { UnifiedGalleryPickerModal } from './UnifiedGalleryPickerModal';
 import { RagContextBadge } from './RagContextBadge';
 import { MlKitImageDescribeButton, MlKitTextAssistBar, MlKitTtsButton } from './MlKitAssistWidgets';
@@ -240,14 +248,34 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
   const [speakingCharName, setSpeakingCharName] = useState<string | null>(null);
   const [streamingSpeakerId, setStreamingSpeakerId] = useState<string | null>(null);
   const [streamPhase, setStreamPhase] = useState<'preparing' | 'thinking' | 'writing'>('preparing');
-  const [streamTps, setStreamTps] = useState<number | null>(null);
+  const tpsChannelRef = useRef<ReturnType<typeof createTpsChannel> | null>(null);
+  if (!tpsChannelRef.current) {
+    tpsChannelRef.current = createTpsChannel();
+  }
   const lastTpsUpdateAtRef = useRef(0);
   const streamChannelRef = useRef<ReturnType<typeof createStreamingChannel> | null>(null);
   if (!streamChannelRef.current) {
     streamChannelRef.current = createStreamingChannel(40);
   }
   const [expandedThinkingIds, setExpandedThinkingIds] = useState<Record<string, boolean>>({});
-  const [genElapsedSec, setGenElapsedSec] = useState(0);
+  const composerRef = useRef<IsolatedChatComposerHandle | null>(null);
+  const composerSyncTimerRef = useRef<number | null>(null);
+  const handleComposerDraftSync = useCallback((val: string) => {
+    if (composerSyncTimerRef.current !== null) {
+      window.clearTimeout(composerSyncTimerRef.current);
+    }
+    composerSyncTimerRef.current = window.setTimeout(() => {
+      composerSyncTimerRef.current = null;
+      setInputText(val);
+    }, 350);
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (composerSyncTimerRef.current !== null) {
+        window.clearTimeout(composerSyncTimerRef.current);
+      }
+    };
+  }, []);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [ltmBusy, setLtmBusy] = useState(false);
@@ -268,7 +296,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     syncUnifiedRagIndex(characters, worldviews, ltmMemories);
     const activeMsgs = activeGroup.messages.filter((m) => !m.disabled);
     const latestContent =
-      activeMsgs[activeMsgs.length - 1]?.content || inputText || '';
+      activeMsgs[activeMsgs.length - 1]?.content || '';
     const world = worldviews.find((w) => w.id === activeGroup.worldviewId) || null;
     return getUnifiedRagEngine().search({
       caller: 'group:preview',
@@ -291,7 +319,6 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     characters,
     worldviews,
     ltmMemories,
-    inputText,
     ltmSettings.enabled,
     ltmSettings.maxInjectedMemories,
     settings,
@@ -299,16 +326,9 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
 
   useEffect(() => {
     if (!isSending) {
-      setGenElapsedSec(0);
-      setStreamTps(null);
+      tpsChannelRef.current?.set(null);
       lastTpsUpdateAtRef.current = 0;
-      return;
     }
-    const started = Date.now();
-    const timer = window.setInterval(() => {
-      setGenElapsedSec(Math.floor((Date.now() - started) / 1000));
-    }, 1000);
-    return () => window.clearInterval(timer);
   }, [isSending]);
 
   // Drawers / Panels
@@ -483,7 +503,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     setStreamingSpeakerId(null);
     streamChannelRef.current?.reset();
     setStreamPhase('preparing');
-    setStreamTps(null);
+    tpsChannelRef.current?.set(null);
     lastTpsUpdateAtRef.current = 0;
     setStatusMsg(null);
   }, [activeGroupId]);
@@ -834,37 +854,65 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       settings.activeLlmRuntime === 'litert_native' ||
       settings.activeLlmRuntime === 'aicore';
 
-    // Static prefix blocks FIRST, dynamic LTM & RAG lore blocks LAST for KV prefix cache efficiency
+    // Invariant group prefix: keep world setting and all participating character base sheets
+    // fixed in systemPrompt so local llama.cpp / LiteRT-LM Prefix KV cache stays hot across turns & speakers.
+    const staticRosterSheets = members
+      .map((c) => {
+        const display = c.nickname?.trim() || c.name;
+        const parts = [
+          `### ${display}`,
+          c.description?.trim() ? c.description.trim() : '',
+          c.personality?.trim() ? `성격: ${c.personality.trim()}` : '',
+          c.scenario?.trim() ? `배경: ${c.scenario.trim()}` : '',
+        ].filter(Boolean);
+        return parts.join('\n');
+      })
+      .join('\n\n');
+
+    const staticPresetGuide = buildPresetGuidanceText(activePreset, {
+      charName: members.map((c) => c.name).join(', ') || speakerDisplayName,
+      userName,
+      modelName: settings.llmModelName,
+      maxContext: effectiveRuntimeCtx,
+    });
+
     const systemPrompt = [
-      presetGuide ? `[적용 프리셋]\n${presetGuide}` : '',
-      speaker.systemPrompt?.trim() ? evalGroupCbs(speaker.systemPrompt) : '',
+      staticPresetGuide ? `[적용 프리셋]\n${staticPresetGuide}` : '',
       `[그룹 롤플레잉 규칙]`,
-      `당신은 지금 다중 캐릭터 그룹 채팅에서 오직 "${speaker.name}"의 시점과 말투로만 응답합니다.`,
-      `다른 캐릭터나 ${userName}(사용자)의 대사를 대신 작성하지 마세요. 이름 접두사("${speaker.name}:")를 붙이지 말고 자연스러운 서술과 대사만 출력하세요.`,
-      `상황에 따라 ${userName}에게 답하거나, 방금 말한 다른 캐릭터에게 직접 말을 걸어 자연스러운 캐릭터 간 상호작용을 만들어 주세요.`,
-      `[사용자 페르소나]\n이름: ${userName}${activePersona?.description ? `\n${evalGroupCbs(activePersona.description)}` : ''}`,
+      `다중 캐릭터 그룹 채팅입니다. 매 차례 지정된 발언 캐릭터 1명의 시점과 말투로만 응답하세요.`,
+      `다른 캐릭터나 ${userName}(사용자)의 대사를 대신 작성하지 마세요. 이름 접두사를 붙이지 말고 자연스러운 서술과 대사만 출력하세요.`,
+      `상황에 따라 ${userName}에게 답하거나, 방금 말한 다른 캐릭터에게 직접 말을 걸어 자연스러운 상호작용을 만들어 주세요.`,
+      `[사용자 페르소나]\n이름: ${userName}${activePersona?.description ? `\n${activePersona.description.trim()}` : ''}`,
       world
-        ? `[공유 세계관: ${world.name}]\n${evalGroupCbs(world.description)}${world.scenario ? `\n기본 상황: ${evalGroupCbs(world.scenario)}` : ''}`
+        ? `[공유 세계관: ${world.name}]\n${world.description.trim()}${world.scenario ? `\n기본 상황: ${world.scenario.trim()}` : ''}`
         : '',
       groupSnapshot.customScenario.trim()
-        ? `[현재 그룹 시나리오]\n${evalGroupCbs(groupSnapshot.customScenario)}`
+        ? `[현재 그룹 시나리오]\n${groupSnapshot.customScenario.trim()}`
         : '',
-      `[현재 발언 캐릭터: ${speakerDisplayName}]\n${evalGroupCbs(speaker.description || '')}${
-        speaker.personality ? `\n성격: ${evalGroupCbs(speaker.personality)}` : ''
-      }${speaker.scenario ? `\n배경: ${evalGroupCbs(speaker.scenario)}` : ''}${
-        speaker.additionalText?.trim() ? `\n추가 설정: ${evalGroupCbs(speaker.additionalText)}` : ''
-      }${speaker.mesExample?.trim() ? `\n예시 대화:\n${evalGroupCbs(speaker.mesExample)}` : ''}`,
-      otherCharsSummary ? `[함께 있는 다른 캐릭터들]\n${otherCharsSummary}` : '',
+      staticRosterSheets ? `[참여 캐릭터 기본 시트]\n${staticRosterSheets}` : '',
       groupSnapshot.authorNote.trim()
-        ? `[작가의 노트]\n${evalGroupCbs(groupSnapshot.authorNote)}`
+        ? `[작가의 노트]\n${groupSnapshot.authorNote.trim()}`
         : '',
+      `[응답 언어] ${appLanguageToTargetName(settings.language)}`,
+      ...buildChatStyleRuleBlocks(settings, { compact: isLocalRuntime }),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const turnDynamicBlocks = [
+      `[현재 발언 캐릭터 지시: ${speakerDisplayName}]`,
+      `지금은 오직 "${speaker.name}"의 시점과 말투로만 응답하세요. 이름 접두사("${speaker.name}:")를 붙이지 마세요.`,
+      speaker.systemPrompt?.trim() ? evalGroupCbs(speaker.systemPrompt) : '',
+      speaker.additionalText?.trim() ? `[추가 설정]\n${evalGroupCbs(speaker.additionalText)}` : '',
+      speaker.mesExample?.trim() ? `[예시 대화]\n${evalGroupCbs(speaker.mesExample)}` : '',
       speaker.postHistoryInstructions?.trim() ? evalGroupCbs(speaker.postHistoryInstructions) : '',
       speaker.responseLang && speaker.responseLang !== '자동 (원문 유지)'
-        ? `[응답 언어] ${speaker.responseLang}`
-        : `[응답 언어] ${appLanguageToTargetName(settings.language)}`,
+        ? `[발언자 응답 언어] ${speaker.responseLang}`
+        : '',
+      otherCharsSummary ? `[동석 캐릭터 요약]\n${otherCharsSummary}` : '',
+      presetGuide && presetGuide !== staticPresetGuide ? `[발언자 프리셋 적용]\n${presetGuide}` : '',
       ltmBlock,
       loreBlock ? `[활성 세계관 · 로어북]\n${loreBlock}` : '',
-      ...buildChatStyleRuleBlocks(settings, { compact: isLocalRuntime }),
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -928,13 +976,13 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
 
     apiMessages.push({
       role: 'user',
-      content: `(지금 "${speaker.name}"의 차례입니다. 직전 흐름에 이어 ${speaker.name}답게 자연스럽게 반응해 주세요.)`,
+      content: `${turnDynamicBlocks}\n\n(지금 "${speaker.name}"의 차례입니다. 직전 흐름에 이어 ${speaker.name}답게 자연스럽게 반응해 주세요.)`,
     });
 
     setStreamingSpeakerId(speaker.id);
     streamChannelRef.current?.reset();
     setStreamPhase('preparing');
-    setStreamTps(null);
+    tpsChannelRef.current?.set(null);
     lastTpsUpdateAtRef.current = 0;
 
     const effectiveSettings = applyPresetSampling(settings, activePreset || undefined);
@@ -1104,7 +1152,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
             const now = performance.now();
             if (lastTpsUpdateAtRef.current === 0 || now - lastTpsUpdateAtRef.current >= 300) {
               lastTpsUpdateAtRef.current = now;
-              setStreamTps(upd.tokensPerSec);
+              tpsChannelRef.current?.set(upd.tokensPerSec);
             }
           }
         },
@@ -1289,7 +1337,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
         setStreamingSpeakerId(null);
         streamChannelRef.current?.reset();
         setStreamPhase('preparing');
-        setStreamTps(null);
+        tpsChannelRef.current?.set(null);
         lastTpsUpdateAtRef.current = 0;
         setStatusMsg(null);
       }
@@ -1311,10 +1359,11 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     }
   };
 
-  const handleSendUserMessage = async () => {
-    if (!activeGroup || (!inputText.trim() && !pendingImage) || sendingLockRef.current || isSending) return;
+  const handleSendUserMessage = async (overrideText?: string) => {
+    const rawDraft = (overrideText !== undefined ? overrideText : composerRef.current?.getText() ?? inputText).trim();
+    if (!activeGroup || (!rawDraft && !pendingImage) || sendingLockRef.current || isSending) return;
     abortBackgroundLlm();
-    const rawText = inputText.trim();
+    const rawText = rawDraft;
     const firstMember = activeMembers[0];
     const rxScripts = [
       ...(activePreset?.regexScripts || []),
@@ -1322,6 +1371,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     ];
     const text = applyRegexScripts(rawText, rxScripts, 'editinput');
     const imgData = pendingImage || undefined;
+    composerRef.current?.clear();
     setInputText('');
     setPendingImage(null);
 
@@ -1366,7 +1416,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     setStreamingSpeakerId(null);
     streamChannelRef.current?.reset();
     setStreamPhase('preparing');
-    setStreamTps(null);
+    tpsChannelRef.current?.set(null);
     lastTpsUpdateAtRef.current = 0;
     setStatusMsg(null);
   };
@@ -2019,7 +2069,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                           }}
                           className="min-w-0 max-w-full text-slate-800 dark:text-slate-100 break-words"
                         >
-                          <ChatFormattedText
+                          <MemoizedChatFormattedText
                             text={
                               isUser
                                 ? msg.content
@@ -2193,11 +2243,12 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setInputText((prev) =>
+                        const nextVal = (prev: string) =>
                           prev.trim()
                             ? `${prev.trim()}\n[이미지 설명: ${quickGroupImageDesc}]`
-                            : `[이미지 설명: ${quickGroupImageDesc}]`
-                        );
+                            : `[이미지 설명: ${quickGroupImageDesc}]`;
+                        composerRef.current?.setText(nextVal);
+                        setInputText(nextVal);
                         showMlKitToast('입력창에 이미지 설명을 삽입했습니다.');
                       }}
                       className="text-[10.5px] text-sky-600 dark:text-sky-300 hover:underline"
@@ -2236,7 +2287,10 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
             <div className="px-1 flex items-center justify-between gap-1.5">
               <MlKitTextAssistBar
                 value={inputText}
-                onChange={setInputText}
+                onChange={(val) => {
+                  composerRef.current?.setText(val);
+                  setInputText(val);
+                }}
                 settings={settings}
                 models={models}
                 actions={['stt', 'proofread', 'rewrite']}
@@ -2307,38 +2361,25 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                               ? `${speakingCharName} 응답 준비 중...`
                               : '응답 준비 중...')}
                     </span>
-                    {streamTps !== null && (
-                      <span className="text-[11px] font-mono tabular-nums text-[var(--kora-accent-text)] bg-[var(--kora-accent-soft)] px-1.5 py-0.5 rounded-md shrink-0 whitespace-nowrap">
-                        {streamTps.toFixed(1)} t/s
-                      </span>
-                    )}
+                    <StreamingTpsBadge channel={tpsChannelRef.current} />
                   </div>
-                  <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-[#9AA0A6] shrink-0">
-                    {String(Math.floor(genElapsedSec / 60)).padStart(2, '0')}:
-                    {String(genElapsedSec % 60).padStart(2, '0')}
-                  </span>
+                  <StreamingElapsedBadge
+                    active={isSending}
+                    resetKey={isSending ? streamingSpeakerId || 'sending' : 'idle'}
+                  />
                 </div>
               ) : (
-                <textarea
-                  rows={1}
-                  value={inputText}
-                  onChange={(e) => setInputText(e.target.value)}
-                  onKeyDown={(e) => {
-                    const enterSends = settings.enterToSend !== false;
-                    if (enterSends && e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      void handleSendUserMessage();
-                    } else if (!enterSends && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                      e.preventDefault();
-                      void handleSendUserMessage();
-                    }
-                  }}
+                <IsolatedChatComposer
+                  ref={composerRef}
+                  enterToSend={settings.enterToSend !== false}
+                  hasAttachment={Boolean(pendingImage)}
                   placeholder={
                     settings.enterToSend !== false
                       ? `${activeGroup.name}에 메시지 입력...`
                       : `${activeGroup.name}에 메시지 입력 (Ctrl+Enter 전송)`
                   }
-                  className="flex-1 min-w-0 min-h-[44px] max-h-32 px-2.5 py-2.5 bg-transparent border-0 focus:outline-none text-sm text-slate-900 dark:text-[#E3E3E3] placeholder:text-slate-400 dark:placeholder:text-[#8E918F] resize-none"
+                  onSubmit={(text) => void handleSendUserMessage(text)}
+                  onDraftSync={handleComposerDraftSync}
                 />
               )}
               {isSending ? (
@@ -2351,18 +2392,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                 >
                   <Square className="w-4 h-4 fill-current" />
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void handleSendUserMessage()}
-                  disabled={!inputText.trim() && !pendingImage}
-                  className="kora-btn-primary h-10 w-10 rounded-full flex items-center justify-center shrink-0 disabled:opacity-40"
-                  aria-label="전송"
-                  title="전송"
-                >
-                  <Send className="w-4 h-4" />
-                </button>
-              )}
+              ) : null}
             </div>
           </section>
         )}

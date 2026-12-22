@@ -42,12 +42,115 @@ export function buildRonaBootstrapScript(options: {
   var ipcHandlers = new Map();
   var providerHandlers = new Map();
 
+  var previewObjectUrlByReq = new Map();
+  var generatedBlobCache = new Map();
+  var MAX_CACHED_GENERATED_BLOBS = 20;
+
   function nextId(prefix) {
     return prefix + '-' + Date.now() + '-' + (++seq);
   }
 
-  function postToHost(msg) {
-    window.parent.postMessage(msg, '*');
+  function postToHost(msg, transfer) {
+    if (transfer && transfer.length > 0) {
+      window.parent.postMessage(msg, '*', transfer);
+    } else {
+      window.parent.postMessage(msg, '*');
+    }
+  }
+
+  function arrayBufferToBase64(buf) {
+    var bytes = new Uint8Array(buf);
+    var chunks = [];
+    var step = 0x8000;
+    for (var i = 0; i < bytes.length; i += step) {
+      chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + step)));
+    }
+    return btoa(chunks.join(''));
+  }
+
+  function base64ToArrayBuffer(b64) {
+    try {
+      var bin = atob(b64);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return bytes.buffer;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function registerGeneratedObjectUrl(buf, mime) {
+    var blob = new Blob([buf], { type: mime || 'image/png' });
+    var url = URL.createObjectURL(blob);
+    generatedBlobCache.set(url, blob);
+    if (generatedBlobCache.size > MAX_CACHED_GENERATED_BLOBS) {
+      var oldest = generatedBlobCache.keys().next().value;
+      if (oldest) {
+        generatedBlobCache.delete(oldest);
+        try { URL.revokeObjectURL(oldest); } catch (_) {}
+      }
+    }
+    return url;
+  }
+
+  function blobToDataUrl(blob) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(typeof reader.result === 'string' ? reader.result : ''); };
+      reader.onerror = function () { reject(reader.error || new Error('Blob read failed')); };
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function resolveBridgeMediaUrlToDataUrl(url) {
+    if (typeof url !== 'string' || !url.startsWith('blob:')) return Promise.resolve(url);
+    var cached = generatedBlobCache.get(url);
+    if (cached) return blobToDataUrl(cached);
+    return fetch(url).then(function (r) { return r.blob(); }).then(blobToDataUrl).catch(function () { return url; });
+  }
+
+  function hydrateRpcResult(res) {
+    if (!res || typeof res !== 'object') return res;
+    if (res.__ronaDataBuffer instanceof ArrayBuffer) {
+      var copy = Object.assign({}, res);
+      copy.dataUrl = registerGeneratedObjectUrl(res.__ronaDataBuffer, res.__ronaDataMime || 'image/png');
+      delete copy.__ronaDataBuffer;
+      delete copy.__ronaDataMime;
+      return copy;
+    }
+    if (res.__ronaBlobBuffer instanceof ArrayBuffer) {
+      return {
+        dataBase64: arrayBufferToBase64(res.__ronaBlobBuffer),
+        mimeType: res.mimeType || 'application/octet-stream'
+      };
+    }
+    return res;
+  }
+
+  function hydrateProgressChunk(requestId, chunk) {
+    if (!chunk || typeof chunk !== 'object') return chunk;
+    if (chunk.__ronaPreviewBuffer instanceof ArrayBuffer) {
+      var prevUrl = previewObjectUrlByReq.get(requestId);
+      if (prevUrl) {
+        try { URL.revokeObjectURL(prevUrl); } catch (_) {}
+      }
+      var nextUrl = URL.createObjectURL(new Blob([chunk.__ronaPreviewBuffer], { type: chunk.__ronaPreviewMime || 'image/jpeg' }));
+      previewObjectUrlByReq.set(requestId, nextUrl);
+      var copy = Object.assign({}, chunk);
+      copy.previewDataUrl = nextUrl;
+      delete copy.__ronaPreviewBuffer;
+      delete copy.__ronaPreviewMime;
+      return copy;
+    }
+    return chunk;
+  }
+
+  function cleanupPreviewObjectUrl(requestId) {
+    var prevUrl = previewObjectUrlByReq.get(requestId);
+    if (prevUrl) {
+      previewObjectUrlByReq.delete(requestId);
+      try { URL.revokeObjectURL(prevUrl); } catch (_) {}
+    }
   }
 
   function sendRpc(method, params, signal) {
@@ -215,17 +318,19 @@ export function buildRonaBootstrapScript(options: {
       var p = pendingRpc.get(d.requestId);
       if (!p) return;
       pendingRpc.delete(d.requestId);
-      if (d.ok) p.resolve(d.result);
+      cleanupPreviewObjectUrl(d.requestId);
+      if (d.ok) p.resolve(hydrateRpcResult(d.result));
       else p.reject(new Error(d.error || 'RONA RPC failed'));
       return;
     }
 
     if (d.__ronaStreamChunk === true && d.requestId) {
+      var hydratedChunk = hydrateProgressChunk(d.requestId, d.chunk);
       var st = activeStreams.get(d.requestId);
-      if (st) st.onChunk(d.chunk);
+      if (st) st.onChunk(hydratedChunk);
       var prog = activeProgressHandlers.get(d.requestId);
       if (prog) {
-        try { prog(d.chunk); } catch (_) {}
+        try { prog(hydratedChunk); } catch (_) {}
       }
       return;
     }
@@ -380,15 +485,27 @@ export function buildRonaBootstrapScript(options: {
               reject(err);
             }
           });
-          postToHost({
-            __ronaRpc: true,
-            requestId: requestId,
-            method: 'images.generate',
-            params: clean
-          });
+          var dispatchGenerate = function () {
+            if (sig && sig.aborted) return;
+            postToHost({
+              __ronaRpc: true,
+              requestId: requestId,
+              method: 'images.generate',
+              params: clean
+            });
+          };
+          if (typeof clean.initImageDataUrl === 'string' && clean.initImageDataUrl.startsWith('blob:')) {
+            resolveBridgeMediaUrlToDataUrl(clean.initImageDataUrl).then(function (resolvedUrl) {
+              clean.initImageDataUrl = resolvedUrl;
+              dispatchGenerate();
+            });
+          } else {
+            dispatchGenerate();
+          }
         });
       },
       cancel: function () { return sendRpc('images.cancel'); },
+      getGenerationState: function () { return sendRpc('images.getGenerationState'); },
       listBackends: function () { return sendRpc('images.listBackends'); },
       getStudioState: function () { return sendRpc('images.getStudioState'); },
       updateStudioState: function (patch) { return sendRpc('images.updateStudioState', patch || {}); },
@@ -443,7 +560,16 @@ export function buildRonaBootstrapScript(options: {
     },
     gallery: {
       list: function (opts) { return sendRpc('gallery.list', opts || {}); },
-      save: function (input) { return sendRpc('gallery.save', input || {}); },
+      save: function (input) {
+        var clean = Object.assign({}, input || {});
+        if (typeof clean.dataUrl === 'string' && clean.dataUrl.startsWith('blob:')) {
+          return resolveBridgeMediaUrlToDataUrl(clean.dataUrl).then(function (resolvedUrl) {
+            clean.dataUrl = resolvedUrl;
+            return sendRpc('gallery.save', clean);
+          });
+        }
+        return sendRpc('gallery.save', clean);
+      },
       pick: function (opts) { return sendRpc('gallery.pick', opts || {}); },
       open: function () { return sendRpc('gallery.open'); },
       search: function (opts) { return sendRpc('gallery.search', opts || {}); },
@@ -608,11 +734,33 @@ export function buildRonaBootstrapScript(options: {
       keys: function (opts) { return sendRpc('storage.keys', { scope: (opts && opts.scope) || 'app' }); },
       getBlob: function (key, opts) { return sendRpc('storage.getBlob', { key: key, scope: (opts && opts.scope) || 'app' }); },
       setBlob: function (key, dataBase64, mimeType, opts) {
+        var scope = (opts && opts.scope) || 'app';
+        var resolvedMime = mimeType || 'application/octet-stream';
+        if (typeof dataBase64 === 'string' && dataBase64.length > 0) {
+          var buf = base64ToArrayBuffer(dataBase64);
+          if (buf) {
+            var requestId = nextId('rpc');
+            return new Promise(function (resolve, reject) {
+              pendingRpc.set(requestId, { resolve: resolve, reject: reject });
+              postToHost({
+                __ronaRpc: true,
+                requestId: requestId,
+                method: 'storage.setBlob',
+                params: {
+                  key: key,
+                  dataBuffer: buf,
+                  mimeType: resolvedMime,
+                  scope: scope
+                }
+              }, [buf]);
+            });
+          }
+        }
         return sendRpc('storage.setBlob', {
           key: key,
           dataBase64: dataBase64,
-          mimeType: mimeType || 'application/octet-stream',
-          scope: (opts && opts.scope) || 'app'
+          mimeType: resolvedMime,
+          scope: scope
         });
       }
     },

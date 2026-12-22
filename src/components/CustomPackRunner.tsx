@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ExternalLink, Globe, Images, RefreshCw, Square } from 'lucide-react';
 import {
@@ -55,7 +55,9 @@ import {
   createWebVirtualRunner,
   type WebVirtualRunnerSession,
 } from '../utils/rpgMakerStore';
-import { SdModelConfigModal } from './SdModelConfigModal';
+const SdModelConfigModal = lazy(() =>
+  import('./SdModelConfigModal').then((m) => ({ default: m.SdModelConfigModal }))
+);
 import { UnifiedGalleryPickerModal } from './UnifiedGalleryPickerModal';
 
 export interface SlotOverrideContext {
@@ -866,33 +868,35 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
             }
             settings={settings}
           />
-          <SdModelConfigModal
-            open={Boolean(sdModelConfigReq)}
-            model={sdModelConfigReq?.model ?? null}
-            isNew={Boolean(sdModelConfigReq?.isNew)}
-            sharedPaths={resolveSdStudioSettings(settings.sdStudio).sharedPaths}
-            existingModels={resolveSdStudioSettings(settings.sdStudio).models}
-            localModels={models}
-            vaultFiles={sdModelConfigVaultFiles}
-            onVaultFilesUpdated={() => {
-              if (isNativeAndroidApp()) {
-                void KoraOnDevice.listSdVaultFiles()
-                  .then((res) => {
-                    if (res?.files) setSdModelConfigVaultFiles(res.files);
-                  })
-                  .catch(() => undefined);
-              }
-            }}
-            onOpenModelHub={onOpenModelHub}
-            onClose={() => {
-              setSdModelConfigReq(null);
-              const resolver = sdModelConfigResolveRef.current;
-              sdModelConfigResolveRef.current = null;
-              resolver?.(false);
-            }}
-            onSave={(updated) => {
-              const cur = settingsRef.current;
-              const curStudio = resolveSdStudioSettings(cur.sdStudio);
+          {Boolean(sdModelConfigReq) && (
+            <Suspense fallback={null}>
+              <SdModelConfigModal
+                open={Boolean(sdModelConfigReq)}
+                model={sdModelConfigReq?.model ?? null}
+                isNew={Boolean(sdModelConfigReq?.isNew)}
+                sharedPaths={resolveSdStudioSettings(settings.sdStudio).sharedPaths}
+                existingModels={resolveSdStudioSettings(settings.sdStudio).models}
+                localModels={models}
+                vaultFiles={sdModelConfigVaultFiles}
+                onVaultFilesUpdated={() => {
+                  if (isNativeAndroidApp()) {
+                    void KoraOnDevice.listSdVaultFiles()
+                      .then((res) => {
+                        if (res?.files) setSdModelConfigVaultFiles(res.files);
+                      })
+                      .catch(() => undefined);
+                  }
+                }}
+                onOpenModelHub={onOpenModelHub}
+                onClose={() => {
+                  setSdModelConfigReq(null);
+                  const resolver = sdModelConfigResolveRef.current;
+                  sdModelConfigResolveRef.current = null;
+                  resolver?.(false);
+                }}
+                onSave={(updated) => {
+                  const cur = settingsRef.current;
+                  const curStudio = resolveSdStudioSettings(cur.sdStudio);
               const prevModel = curStudio.models.find((m) => m.id === updated.id);
               const exists = Boolean(prevModel);
               const nextModels = exists
@@ -971,6 +975,8 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
               resolver?.(true);
             }}
           />
+            </Suspense>
+          )}
         </>
       )}
     </div>

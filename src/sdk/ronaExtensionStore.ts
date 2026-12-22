@@ -448,8 +448,11 @@ export function buildRonaSandboxedSrcDoc(
   return out;
 }
 
+let sharedRonaExtensionsDbPromise: Promise<IDBDatabase> | null = null;
+
 function openRonaExtensionsDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (sharedRonaExtensionsDbPromise) return sharedRonaExtensionsDbPromise;
+  const openPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(RONA_EXT_IDB_NAME, RONA_EXT_IDB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -473,23 +476,49 @@ function openRonaExtensionsDb(): Promise<IDBDatabase> {
         s.createIndex('by_module', 'moduleId', { unique: false });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('RONA 확장 저장소를 열 수 없습니다.'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        if (sharedRonaExtensionsDbPromise === openPromise) {
+          sharedRonaExtensionsDbPromise = null;
+        }
+        try {
+          db.close();
+        } catch {
+          // Ignore close error
+        }
+      };
+      db.onclose = () => {
+        if (sharedRonaExtensionsDbPromise === openPromise) {
+          sharedRonaExtensionsDbPromise = null;
+        }
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      if (sharedRonaExtensionsDbPromise === openPromise) {
+        sharedRonaExtensionsDbPromise = null;
+      }
+      reject(req.error || new Error('RONA 확장 저장소를 열 수 없습니다.'));
+    };
+    req.onblocked = () => {
+      if (sharedRonaExtensionsDbPromise === openPromise) {
+        sharedRonaExtensionsDbPromise = null;
+      }
+    };
   });
+  sharedRonaExtensionsDbPromise = openPromise;
+  return openPromise;
 }
 
 export async function saveRonaExtensionToIdb(bundle: RonaExtensionBundle): Promise<void> {
   const db = await openRonaExtensionsDb();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_BUNDLES, 'readwrite');
-      tx.objectStore(STORE_BUNDLES).put(bundle);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error('RONA 확장 저장 실패'));
-    });
-  } finally {
-    db.close();
-  }
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_BUNDLES, 'readwrite');
+    tx.objectStore(STORE_BUNDLES).put(bundle);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('RONA 확장 저장 실패'));
+  });
 }
 
 export async function saveRonaExtensionAssetsToIdb(
@@ -497,55 +526,47 @@ export async function saveRonaExtensionAssetsToIdb(
   assets: RonaExternalAssetEntry[]
 ): Promise<void> {
   const db = await openRonaExtensionsDb();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_ASSETS, 'readwrite');
-      const store = tx.objectStore(STORE_ASSETS);
-      const idx = store.index('by_pack');
-      const cursorReq = idx.openCursor(IDBKeyRange.only(packId));
-      cursorReq.onsuccess = () => {
-        const cur = cursorReq.result;
-        if (cur) {
-          cur.delete();
-          cur.continue();
-          return;
-        }
-        const now = new Date().toISOString();
-        for (const asset of assets) {
-          const normPath = normalizeExtensionRelativePath(asset.path);
-          store.put({
-            key: `${packId}::${normPath}`,
-            packId,
-            path: normPath,
-            mime: asset.mime,
-            bytes: asset.bytes,
-            updatedAt: now,
-          } satisfies RonaAssetRecord);
-        }
-      };
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error('RONA 확장 에셋 저장 실패'));
-    });
-  } finally {
-    db.close();
-  }
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_ASSETS, 'readwrite');
+    const store = tx.objectStore(STORE_ASSETS);
+    const idx = store.index('by_pack');
+    const cursorReq = idx.openCursor(IDBKeyRange.only(packId));
+    cursorReq.onsuccess = () => {
+      const cur = cursorReq.result;
+      if (cur) {
+        cur.delete();
+        cur.continue();
+        return;
+      }
+      const now = new Date().toISOString();
+      for (const asset of assets) {
+        const normPath = normalizeExtensionRelativePath(asset.path);
+        store.put({
+          key: `${packId}::${normPath}`,
+          packId,
+          path: normPath,
+          mime: asset.mime,
+          bytes: asset.bytes,
+          updatedAt: now,
+        } satisfies RonaAssetRecord);
+      }
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('RONA 확장 에셋 저장 실패'));
+  });
 }
 
 export async function loadRonaExtensionFromIdb(
   packId: string
 ): Promise<RonaExtensionBundle | null> {
   const db = await openRonaExtensionsDb();
-  try {
-    const found = await new Promise<RonaExtensionBundle | null>((resolve, reject) => {
-      const tx = db.transaction(STORE_BUNDLES, 'readonly');
-      const req = tx.objectStore(STORE_BUNDLES).get(packId);
-      req.onsuccess = () => resolve((req.result as RonaExtensionBundle) || null);
-      req.onerror = () => reject(req.error || new Error('RONA 확장 읽기 실패'));
-    });
-    if (found) return found;
-  } finally {
-    db.close();
-  }
+  const found = await new Promise<RonaExtensionBundle | null>((resolve, reject) => {
+    const tx = db.transaction(STORE_BUNDLES, 'readonly');
+    const req = tx.objectStore(STORE_BUNDLES).get(packId);
+    req.onsuccess = () => resolve((req.result as RonaExtensionBundle) || null);
+    req.onerror = () => reject(req.error || new Error('RONA 확장 읽기 실패'));
+  });
+  if (found) return found;
 
   // Fallback on Android: hydrate directly from `rona_vault/modules/{moduleId}/{activeVersion}/`
   const rec = getInstalledRonaModules().find((m) => m.packId === packId);
@@ -586,55 +607,47 @@ export async function loadRonaExtensionAssetFromIdb(
   const norm = normalizeExtensionRelativePath(relPath);
   if (!norm) return null;
   const db = await openRonaExtensionsDb();
-  try {
-    return await new Promise<{ mime: string; bytes: Uint8Array } | null>((resolve, reject) => {
-      const tx = db.transaction(STORE_ASSETS, 'readonly');
-      const req = tx.objectStore(STORE_ASSETS).get(`${packId}::${norm}`);
-      req.onsuccess = () => {
-        const rec = req.result as RonaAssetRecord | undefined;
-        resolve(rec ? { mime: rec.mime, bytes: rec.bytes } : null);
-      };
-      req.onerror = () => reject(req.error || new Error('RONA 확장 에셋 읽기 실패'));
-    });
-  } finally {
-    db.close();
-  }
+  return new Promise<{ mime: string; bytes: Uint8Array } | null>((resolve, reject) => {
+    const tx = db.transaction(STORE_ASSETS, 'readonly');
+    const req = tx.objectStore(STORE_ASSETS).get(`${packId}::${norm}`);
+    req.onsuccess = () => {
+      const rec = req.result as RonaAssetRecord | undefined;
+      resolve(rec ? { mime: rec.mime, bytes: rec.bytes } : null);
+    };
+    req.onerror = () => reject(req.error || new Error('RONA 확장 에셋 읽기 실패'));
+  });
 }
 
 export async function deleteRonaExtensionData(packId: string): Promise<void> {
   const db = await openRonaExtensionsDb();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([STORE_BUNDLES, STORE_ASSETS, STORE_KV, STORE_BLOBS], 'readwrite');
-      tx.objectStore(STORE_BUNDLES).delete(packId);
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_BUNDLES, STORE_ASSETS, STORE_KV, STORE_BLOBS], 'readwrite');
+    tx.objectStore(STORE_BUNDLES).delete(packId);
 
-      const assetCursor = tx.objectStore(STORE_ASSETS).index('by_pack').openCursor(IDBKeyRange.only(packId));
-      assetCursor.onsuccess = () => {
-        const cur = assetCursor.result;
+    const assetCursor = tx.objectStore(STORE_ASSETS).index('by_pack').openCursor(IDBKeyRange.only(packId));
+    assetCursor.onsuccess = () => {
+      const cur = assetCursor.result;
+      if (cur) {
+        cur.delete();
+        cur.continue();
+      }
+    };
+
+    const appNs = `app:${packId}`;
+    for (const storeName of [STORE_KV, STORE_BLOBS] as const) {
+      const nsCursor = tx.objectStore(storeName).index('by_ns').openCursor(IDBKeyRange.only(appNs));
+      nsCursor.onsuccess = () => {
+        const cur = nsCursor.result;
         if (cur) {
           cur.delete();
           cur.continue();
         }
       };
+    }
 
-      const appNs = `app:${packId}`;
-      for (const storeName of [STORE_KV, STORE_BLOBS] as const) {
-        const nsCursor = tx.objectStore(storeName).index('by_ns').openCursor(IDBKeyRange.only(appNs));
-        nsCursor.onsuccess = () => {
-          const cur = nsCursor.result;
-          if (cur) {
-            cur.delete();
-            cur.continue();
-          }
-        };
-      }
-
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error('RONA 확장 삭제 실패'));
-    });
-  } finally {
-    db.close();
-  }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('RONA 확장 삭제 실패'));
+  });
 }
 
 async function saveModuleVersionBundleToIdb(
@@ -644,39 +657,35 @@ async function saveModuleVersionBundleToIdb(
   keepVersions: string[]
 ): Promise<void> {
   const db = await openRonaExtensionsDb();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_MODULE_VERSIONS, 'readwrite');
-      const store = tx.objectStore(STORE_MODULE_VERSIONS);
-      store.put({
-        verKey: `${moduleId}::${version}`,
-        moduleId,
-        version,
-        bundle,
-        installedAt: new Date().toISOString(),
-      } satisfies RonaModuleVersionBundleRecord);
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_MODULE_VERSIONS, 'readwrite');
+    const store = tx.objectStore(STORE_MODULE_VERSIONS);
+    store.put({
+      verKey: `${moduleId}::${version}`,
+      moduleId,
+      version,
+      bundle,
+      installedAt: new Date().toISOString(),
+    } satisfies RonaModuleVersionBundleRecord);
 
-      if (keepVersions.length > 0) {
-        const keepSet = new Set(keepVersions);
-        const curReq = store.index('by_module').openCursor(IDBKeyRange.only(moduleId));
-        curReq.onsuccess = () => {
-          const cur = curReq.result;
-          if (cur) {
-            const val = cur.value as RonaModuleVersionBundleRecord;
-            if (!keepSet.has(val.version)) {
-              cur.delete();
-            }
-            cur.continue();
+    if (keepVersions.length > 0) {
+      const keepSet = new Set(keepVersions);
+      const curReq = store.index('by_module').openCursor(IDBKeyRange.only(moduleId));
+      curReq.onsuccess = () => {
+        const cur = curReq.result;
+        if (cur) {
+          const val = cur.value as RonaModuleVersionBundleRecord;
+          if (!keepSet.has(val.version)) {
+            cur.delete();
           }
-        };
-      }
+          cur.continue();
+        }
+      };
+    }
 
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error('모듈 버전 저장 실패'));
-    });
-  } finally {
-    db.close();
-  }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('모듈 버전 저장 실패'));
+  });
 }
 
 async function loadModuleVersionBundleFromIdb(
@@ -684,43 +693,35 @@ async function loadModuleVersionBundleFromIdb(
   version: string
 ): Promise<RonaExtensionBundle | null> {
   const db = await openRonaExtensionsDb();
-  try {
-    return await new Promise<RonaExtensionBundle | null>((resolve, reject) => {
-      const tx = db.transaction(STORE_MODULE_VERSIONS, 'readonly');
-      const req = tx.objectStore(STORE_MODULE_VERSIONS).get(`${moduleId}::${version}`);
-      req.onsuccess = () => {
-        const rec = req.result as RonaModuleVersionBundleRecord | undefined;
-        resolve(rec ? rec.bundle : null);
-      };
-      req.onerror = () => reject(req.error || new Error('모듈 버전 읽기 실패'));
-    });
-  } finally {
-    db.close();
-  }
+  return new Promise<RonaExtensionBundle | null>((resolve, reject) => {
+    const tx = db.transaction(STORE_MODULE_VERSIONS, 'readonly');
+    const req = tx.objectStore(STORE_MODULE_VERSIONS).get(`${moduleId}::${version}`);
+    req.onsuccess = () => {
+      const rec = req.result as RonaModuleVersionBundleRecord | undefined;
+      resolve(rec ? rec.bundle : null);
+    };
+    req.onerror = () => reject(req.error || new Error('모듈 버전 읽기 실패'));
+  });
 }
 
 async function deleteAllModuleVersionBundlesFromIdb(moduleId: string): Promise<void> {
   const db = await openRonaExtensionsDb();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_MODULE_VERSIONS, 'readwrite');
-      const curReq = tx
-        .objectStore(STORE_MODULE_VERSIONS)
-        .index('by_module')
-        .openCursor(IDBKeyRange.only(moduleId));
-      curReq.onsuccess = () => {
-        const cur = curReq.result;
-        if (cur) {
-          cur.delete();
-          cur.continue();
-        }
-      };
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error('모듈 버전 전체 삭제 실패'));
-    });
-  } finally {
-    db.close();
-  }
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_MODULE_VERSIONS, 'readwrite');
+    const curReq = tx
+      .objectStore(STORE_MODULE_VERSIONS)
+      .index('by_module')
+      .openCursor(IDBKeyRange.only(moduleId));
+    curReq.onsuccess = () => {
+      const cur = curReq.result;
+      if (cur) {
+        cur.delete();
+        cur.continue();
+      }
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('모듈 버전 전체 삭제 실패'));
+  });
 }
 
 // ==================== Universal Module Registry & OTA Lifecycle ====================
@@ -1489,19 +1490,15 @@ export async function ronaStorageGet(
 ): Promise<unknown> {
   const ns = resolveStorageNamespace(packId, scope);
   const db = await openRonaExtensionsDb();
-  try {
-    return await new Promise<unknown>((resolve, reject) => {
-      const tx = db.transaction(STORE_KV, 'readonly');
-      const req = tx.objectStore(STORE_KV).get(`${ns}::${key}`);
-      req.onsuccess = () => {
-        const rec = req.result as RonaKvRecord | undefined;
-        resolve(rec ? rec.value : null);
-      };
-      req.onerror = () => reject(req.error || new Error('Storage get failed'));
-    });
-  } finally {
-    db.close();
-  }
+  return new Promise<unknown>((resolve, reject) => {
+    const tx = db.transaction(STORE_KV, 'readonly');
+    const req = tx.objectStore(STORE_KV).get(`${ns}::${key}`);
+    req.onsuccess = () => {
+      const rec = req.result as RonaKvRecord | undefined;
+      resolve(rec ? rec.value : null);
+    };
+    req.onerror = () => reject(req.error || new Error('Storage get failed'));
+  });
 }
 
 export async function ronaStorageSet(
@@ -1512,22 +1509,18 @@ export async function ronaStorageSet(
 ): Promise<void> {
   const ns = resolveStorageNamespace(packId, scope);
   const db = await openRonaExtensionsDb();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_KV, 'readwrite');
-      tx.objectStore(STORE_KV).put({
-        nsKey: `${ns}::${key}`,
-        namespace: ns,
-        key,
-        value,
-        updatedAt: new Date().toISOString(),
-      } satisfies RonaKvRecord);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error('Storage set failed'));
-    });
-  } finally {
-    db.close();
-  }
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_KV, 'readwrite');
+    tx.objectStore(STORE_KV).put({
+      nsKey: `${ns}::${key}`,
+      namespace: ns,
+      key,
+      value,
+      updatedAt: new Date().toISOString(),
+    } satisfies RonaKvRecord);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Storage set failed'));
+  });
 }
 
 export async function ronaStorageRemove(
@@ -1537,16 +1530,12 @@ export async function ronaStorageRemove(
 ): Promise<void> {
   const ns = resolveStorageNamespace(packId, scope);
   const db = await openRonaExtensionsDb();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_KV, 'readwrite');
-      tx.objectStore(STORE_KV).delete(`${ns}::${key}`);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error('Storage remove failed'));
-    });
-  } finally {
-    db.close();
-  }
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_KV, 'readwrite');
+    tx.objectStore(STORE_KV).delete(`${ns}::${key}`);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Storage remove failed'));
+  });
 }
 
 export async function ronaStorageKeys(
@@ -1555,19 +1544,15 @@ export async function ronaStorageKeys(
 ): Promise<string[]> {
   const ns = resolveStorageNamespace(packId, scope);
   const db = await openRonaExtensionsDb();
-  try {
-    return await new Promise<string[]>((resolve, reject) => {
-      const tx = db.transaction(STORE_KV, 'readonly');
-      const req = tx.objectStore(STORE_KV).index('by_ns').getAll(IDBKeyRange.only(ns));
-      req.onsuccess = () => {
-        const list = (req.result as RonaKvRecord[]) || [];
-        resolve(list.map((r) => r.key));
-      };
-      req.onerror = () => reject(req.error || new Error('Storage keys failed'));
-    });
-  } finally {
-    db.close();
-  }
+  return new Promise<string[]>((resolve, reject) => {
+    const tx = db.transaction(STORE_KV, 'readonly');
+    const req = tx.objectStore(STORE_KV).index('by_ns').getAll(IDBKeyRange.only(ns));
+    req.onsuccess = () => {
+      const list = (req.result as RonaKvRecord[]) || [];
+      resolve(list.map((r) => r.key));
+    };
+    req.onerror = () => reject(req.error || new Error('Storage keys failed'));
+  });
 }
 
 export async function ronaStorageGetBlob(
@@ -1577,19 +1562,15 @@ export async function ronaStorageGetBlob(
 ): Promise<{ dataBase64: string; mimeType: string } | null> {
   const ns = resolveStorageNamespace(packId, scope);
   const db = await openRonaExtensionsDb();
-  try {
-    return await new Promise<{ dataBase64: string; mimeType: string } | null>((resolve, reject) => {
-      const tx = db.transaction(STORE_BLOBS, 'readonly');
-      const req = tx.objectStore(STORE_BLOBS).get(`${ns}::${key}`);
-      req.onsuccess = () => {
-        const rec = req.result as RonaBlobRecord | undefined;
-        resolve(rec ? { dataBase64: rec.dataBase64, mimeType: rec.mimeType } : null);
-      };
-      req.onerror = () => reject(req.error || new Error('Storage getBlob failed'));
-    });
-  } finally {
-    db.close();
-  }
+  return new Promise<{ dataBase64: string; mimeType: string } | null>((resolve, reject) => {
+    const tx = db.transaction(STORE_BLOBS, 'readonly');
+    const req = tx.objectStore(STORE_BLOBS).get(`${ns}::${key}`);
+    req.onsuccess = () => {
+      const rec = req.result as RonaBlobRecord | undefined;
+      resolve(rec ? { dataBase64: rec.dataBase64, mimeType: rec.mimeType } : null);
+    };
+    req.onerror = () => reject(req.error || new Error('Storage getBlob failed'));
+  });
 }
 
 export async function ronaStorageSetBlob(
@@ -1601,21 +1582,17 @@ export async function ronaStorageSetBlob(
 ): Promise<void> {
   const ns = resolveStorageNamespace(packId, scope);
   const db = await openRonaExtensionsDb();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_BLOBS, 'readwrite');
-      tx.objectStore(STORE_BLOBS).put({
-        nsKey: `${ns}::${key}`,
-        namespace: ns,
-        key,
-        mimeType,
-        dataBase64,
-        updatedAt: new Date().toISOString(),
-      } satisfies RonaBlobRecord);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error('Storage setBlob failed'));
-    });
-  } finally {
-    db.close();
-  }
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_BLOBS, 'readwrite');
+    tx.objectStore(STORE_BLOBS).put({
+      nsKey: `${ns}::${key}`,
+      namespace: ns,
+      key,
+      mimeType,
+      dataBase64,
+      updatedAt: new Date().toISOString(),
+    } satisfies RonaBlobRecord);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Storage setBlob failed'));
+  });
 }

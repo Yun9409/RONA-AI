@@ -7727,9 +7727,11 @@ public class KoraOnDevicePlugin extends Plugin {
         if (explicitDisableOffload) {
             paramsBackendArg = "resident";
         } else if (useHexagon) {
+            final boolean isHexagonV81OrNewer = sdDetectedHexagonArch >= 81
+                || (sdDetectedHexagonArch == 0 && parseQualcommFlagshipSeries(getDetectedSocUpper()) >= 8840);
             if (explicitForceOffload || isSafeOrCompat) {
                 paramsBackendArg = "all=disk";
-            } else if (sdDetectedHexagonArch >= 81
+            } else if (isHexagonV81OrNewer
                 && ditPlusVaeBytes > 0L
                 && ditPlusVaeBytes <= 5_200_000_000L) {
                 if (totalWeightBytes > 0L
@@ -7771,6 +7773,13 @@ public class KoraOnDevicePlugin extends Plugin {
         if (normLoraApplyMode.isEmpty()) {
             normLoraApplyMode = "auto";
         }
+        // Hexagon HTP0 buffers do not support CPY on quantized tensors (e.g. q4_0), which triggers
+        // ggml-backend.cpp:1099 SIGABRT (134) under --lora-apply-mode immediately.
+        final boolean loraHtpSafeFallback = useHexagon && "immediately".equals(normLoraApplyMode);
+        if (loraHtpSafeFallback) {
+            normLoraApplyMode = "auto";
+        }
+        final String loraApplyModeDiag = loraHtpSafeFallback ? "auto(htp-safe)" : normLoraApplyMode;
         cmd.add("--lora-apply-mode");
         cmd.add(normLoraApplyMode);
 
@@ -8080,12 +8089,7 @@ public class KoraOnDevicePlugin extends Plugin {
         if (useHexagon) {
             sdEnv.remove("LD_LIBRARY_PATH");
             sdEnv.remove("GGML_HEXAGON_ARCH");
-            final String hexPowerMode = !isSafeOrCompat ? "burst" : "default";
-            if (!isSafeOrCompat) {
-                sdEnv.put("GGML_HEXAGON_POWER_MODE", "burst");
-            } else {
-                sdEnv.remove("GGML_HEXAGON_POWER_MODE");
-            }
+            sdEnv.remove("GGML_HEXAGON_POWER_MODE");
             String hexDevicesStr = (activeHtpDevices != null && !activeHtpDevices.isEmpty())
                 ? String.join(",", activeHtpDevices)
                 : "HTP0";
@@ -8099,7 +8103,7 @@ public class KoraOnDevicePlugin extends Plugin {
             sdEnv.put("KORA_OPENCL_DISABLE", "1");
             oclTuningDiag = " | htp(devices=" + hexDevicesStr + ",sessions=" + htpSessionCount
                 + collapseNote
-                + ",power=" + hexPowerMode
+                + ",power=default"
                 + ",hostbuf=0"
                 + ",libhtp=" + (!safeTrimStr(sdEnv.get("GGML_HEXAGON_LIBHTP_DIR")).isEmpty() ? "ok" : "missing") + ")";
         } else if (useOpenCl) {
@@ -8248,7 +8252,7 @@ public class KoraOnDevicePlugin extends Plugin {
             resolvedBackendArg,
             paramsBackendArg,
             effAutoFitArg,
-            normLoraApplyMode,
+            loraApplyModeDiag,
             useMmap ? "on" : "off",
             Math.max(1, threads),
             resolvedAttnArg,

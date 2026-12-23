@@ -1175,7 +1175,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                       const active = (draft.loraApplyMode || 'default') === mode;
                       const modeLabel =
                         mode === 'default'
-                          ? '기본값 (사전 병합 고정)'
+                          ? '기본값 (자동 · 권장)'
                           : mode === 'immediately'
                             ? 'immediately (사전 병합)'
                             : mode === 'at_runtime'

@@ -12,6 +12,7 @@ interface CollapsibleBlockProps {
   headerRight?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
+  compact?: boolean;
 }
 
 export const CollapsibleBlock: React.FC<CollapsibleBlockProps> = ({
@@ -23,6 +24,7 @@ export const CollapsibleBlock: React.FC<CollapsibleBlockProps> = ({
   headerRight,
   children,
   className = '',
+  compact = false,
 }) => {
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const isOpen = open !== undefined ? open : internalOpen;
@@ -36,20 +38,36 @@ export const CollapsibleBlock: React.FC<CollapsibleBlockProps> = ({
   };
 
   return (
-    <section className={`kora-surface rounded-3xl ${isOpen ? 'overflow-visible' : 'overflow-hidden'} ${className}`}>
-      <div className="flex items-center justify-between gap-3 px-5 py-4 min-h-[58px] transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]">
+    <section
+      className={`kora-surface ${compact ? 'rounded-2xl' : 'rounded-3xl'} ${
+        isOpen ? 'overflow-visible' : 'overflow-hidden'
+      } ${className}`}
+    >
+      <div
+        className={`flex items-center justify-between gap-2.5 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02] ${
+          compact ? 'px-3.5 py-2.5 min-h-[48px]' : 'px-5 py-3.5 min-h-[56px]'
+        }`}
+      >
         <button
           type="button"
           onClick={toggle}
           aria-expanded={isOpen}
-          className="flex-1 min-w-0 flex items-center justify-between gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] rounded-xl"
+          className="flex-1 min-w-0 flex items-center justify-between gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] rounded-xl"
         >
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-[#E3E3E3] truncate">
+            <h3
+              className={`${
+                compact ? 'text-xs' : 'text-sm'
+              } font-semibold text-slate-900 dark:text-[#E3E3E3] truncate`}
+            >
               {title}
             </h3>
             {subtitle && (
-              <p className="text-xs text-slate-500 dark:text-[#9AA0A6] truncate mt-0.5">
+              <p
+                className={`${
+                  compact ? 'text-[11px]' : 'text-xs'
+                } text-slate-500 dark:text-[#9AA0A6] truncate mt-0.5`}
+              >
                 {subtitle}
               </p>
             )}
@@ -71,7 +89,7 @@ export const CollapsibleBlock: React.FC<CollapsibleBlockProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            className="px-5 pb-5 pt-1"
+            className={compact ? 'px-3.5 pb-3.5 pt-1' : 'px-5 pb-5 pt-1'}
           >
             {children}
           </motion.div>

@@ -132,6 +132,10 @@ import {
   updatePcServerEngineSettings,
 } from '../utils/pcServerClient';
 import {
+  fetchMobileNodeModels,
+  fetchMobileNodeStatus,
+} from '../utils/mobileNodeClient';
+import {
   cancelActiveLocalVideoJob,
   generateLocalAndroidVideo,
   resolveLocalVideoModelBundle,
@@ -169,6 +173,7 @@ import {
   RONA_SDK_VERSION,
   type RonaBridgeImageGenerationSnapshot,
   type RonaGalleryItem,
+  type RonaServerModelItem,
   type RonaGameEntry,
   type RonaMemoryEntry,
   type RonaNavigationTarget,
@@ -411,6 +416,101 @@ function toSdModelSummary(m: SdModelConfig, assetNameMap?: Record<string, string
   };
 }
 
+function isDesktopMobileNodeImageTarget(settings: EngineSettings): boolean {
+  return (
+    isDesktopApp() &&
+    settings.desktopImageTarget === 'mobile_node' &&
+    hasPcServerConfigured(settings)
+  );
+}
+
+function normalizeMobileNodeCategory(raw: string): RonaServerModelItem['category'] {
+  const clean = (raw || '').trim().toLowerCase();
+  if (clean === 'encoders' || clean === 'text_encoders') return 'text_encoders';
+  if (clean === 'checkpoints' || clean === 'diffusion_models' || clean === 'loras' || clean === 'vae' || clean === 'upscalers' || clean === 'llm') {
+    return clean;
+  }
+  return 'checkpoints';
+}
+
+async function fetchEffectiveServerModels(
+  settings: EngineSettings,
+  rescan = false
+): Promise<RonaServerModelsCatalog> {
+  if (isDesktopMobileNodeImageTarget(settings)) {
+    const res = await fetchMobileNodeModels(settings);
+    const now = Date.now();
+    const counts: Record<string, number> = {};
+    const models: RonaServerModelItem[] = (res.models || []).map((m) => {
+      const cat = normalizeMobileNodeCategory(m.category);
+      counts[cat] = (counts[cat] || 0) + 1;
+      const cleanDisplay = m.name.replace(/\.(safetensors|gguf|ckpt|pt|pth|bin)$/i, '');
+      return {
+        id: m.id,
+        filename: m.name,
+        displayName: cleanDisplay || m.name,
+        category: cat,
+        relativePath: m.name,
+        sizeBytes: m.sizeBytes || 0,
+        modifiedAt: now,
+      };
+    });
+    return {
+      scannedAt: now,
+      counts,
+      warnings: [],
+      models,
+    };
+  }
+  return fetchPcServerModels(settings, rescan);
+}
+
+async function getEffectiveServerStatusSnapshot(
+  settings: EngineSettings
+): Promise<RonaServerStatusSnapshot> {
+  if (isDesktopMobileNodeImageTarget(settings)) {
+    try {
+      const st = await fetchMobileNodeStatus(settings);
+      const ping = st.ping;
+      const reachable = Boolean(ping?.reachable);
+      return {
+        ok: reachable,
+        reachable,
+        baseUrl: ping?.baseUrl || st.config?.baseUrl || resolvePcServerBase(settings),
+        state: reachable ? (ping?.running?.sd ? 'SD_ACTIVE' : 'IDLE') : 'IDLE',
+        stateLabel: reachable
+          ? ping?.running?.sd
+            ? '모바일 노드 실행 중'
+            : '모바일 노드 대기 중'
+          : '모바일 노드 연결 안 됨',
+        gpu: reachable
+          ? {
+              backend: ping?.soc || 'mobile',
+              deviceName: ping?.deviceName || st.config?.label || '모바일 노드',
+              vramTotalMb: 0,
+              vramFreeMb: 0,
+            }
+          : undefined,
+        engine: {
+          llmRunning: Boolean(ping?.running?.llm),
+          sdRunning: Boolean(ping?.running?.sd),
+        },
+        ...(reachable ? {} : { error: ping?.error || '모바일 노드에 연결할 수 없습니다.' }),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        reachable: false,
+        baseUrl: resolvePcServerBase(settings),
+        state: 'IDLE',
+        stateLabel: '모바일 노드 연결 안 됨',
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+  return getPcServerStatusSnapshot(settings);
+}
+
 async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdStudioSnapshot> {
   const studio = resolveSdStudioSettings(settings.sdStudio);
   const selected = getSelectedSdModelConfig(settings);
@@ -484,10 +584,10 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
   }
   let serverModels: RonaServerModelsCatalog | undefined;
   let serverStatus: RonaServerStatusSnapshot | undefined;
-  if (isPcServerImage(settings) && hasPcServerConfigured(settings)) {
+  if ((isPcServerImage(settings) || isDesktopMobileNodeImageTarget(settings)) && hasPcServerConfigured(settings)) {
     [serverModels, serverStatus] = await Promise.all([
-      fetchPcServerModels(settings).catch(() => undefined),
-      getPcServerStatusSnapshot(settings),
+      fetchEffectiveServerModels(settings).catch(() => undefined),
+      getEffectiveServerStatusSnapshot(settings),
     ]);
   }
   const effectiveBackend = getEffectiveImageBackend(settings);
@@ -3118,12 +3218,12 @@ export function createRonaHostBridge(
 
         case 'models.listServerModels': {
           const s = options.getSettings();
-          sendOk(await fetchPcServerModels(s, Boolean(params.rescan)));
+          sendOk(await fetchEffectiveServerModels(s, Boolean(params.rescan)));
           return;
         }
 
         case 'models.getServerStatus': {
-          sendOk(await getPcServerStatusSnapshot(options.getSettings()));
+          sendOk(await getEffectiveServerStatusSnapshot(options.getSettings()));
           return;
         }
 

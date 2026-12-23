@@ -9,7 +9,6 @@ import {
   Mic,
   RefreshCw,
   Save,
-  Smartphone,
   Sparkles,
   Volume2,
 } from 'lucide-react';
@@ -24,15 +23,20 @@ import {
   type MobileNodeStatusResponse,
   type PcAudioStatusResponse,
 } from '../utils/mobileNodeClient';
+import { CollapsibleBlock } from './CollapsibleBlock';
 
 interface MobileNodeSettingsCardProps {
   settings: EngineSettings;
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
+  open?: boolean;
+  onOpenChange?: (next: boolean) => void;
 }
 
 export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
   settings,
   onUpdateSettings,
+  open,
+  onOpenChange,
 }) => {
   const [baseUrl, setBaseUrl] = useState('');
   const [token, setToken] = useState('');
@@ -174,32 +178,49 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
   const llmTarget = settings.desktopLlmTarget || 'pc_cuda';
   const imgTarget = settings.desktopImageTarget || 'pc_cuda';
   const auxTarget = settings.desktopAuxTarget || 'local_cuda';
+  const llmTargetLabel =
+    llmTarget === 'mobile_node' ? '모바일' : llmTarget === 'cloud_api' ? '클라우드' : 'PC CUDA';
+  const imgTargetLabel =
+    imgTarget === 'mobile_node' ? '모바일' : imgTarget === 'remote_sd' ? '원격 SD' : 'PC CUDA';
+  const summarySubtitle = ping?.reachable
+    ? `${ping.deviceName || label} (${ping.latencyMs}ms) · LLM ${llmTargetLabel} · 이미지 ${imgTargetLabel}`
+    : `LLM ${llmTargetLabel} · 이미지 ${imgTargetLabel}`;
 
   return (
-    <section className="kora-glass-panel rounded-2xl border border-slate-200/80 dark:border-white/[0.09] p-4 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-sky-500/15 text-[#3B9EFF] flex items-center justify-center shrink-0">
-            <Smartphone className="w-4.5 h-4.5" />
-          </div>
-          <div className="min-w-0">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              모바일 노드 연결 · 양방향 실행 타깃
-            </h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              연결된 Android 기기의 Hexagon SD · 온디바이스 LLM · AI Core와 PC CUDA 자원을 선택해 실행합니다.
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => void loadAll()}
-          className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
+    <CollapsibleBlock
+      title="모바일 노드 연결 · 양방향 실행 타깃"
+      subtitle={summarySubtitle}
+      defaultOpen={false}
+      open={open}
+      onOpenChange={onOpenChange}
+      headerRight={
+        <span
+          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+            ping?.reachable
+              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              : enabled
+                ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                : 'bg-slate-500/12 text-slate-500 dark:text-[#9AA0A6]'
+          }`}
         >
-          <RefreshCw className="w-3.5 h-3.5" />
-          상태 갱신
-        </button>
-      </div>
+          {ping?.reachable ? '연결됨' : enabled ? '대기 중' : '미연결'}
+        </span>
+      }
+    >
+      <div className="space-y-4 pt-2">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            연결된 Android 기기의 Hexagon SD · 온디바이스 LLM · AI Core와 PC CUDA 자원을 선택해 실행합니다.
+          </p>
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            상태 갱신
+          </button>
+        </div>
 
       {/* 모바일 노드 연결 입력 */}
       <div className="kora-glass-tile rounded-xl p-3 space-y-2.5">
@@ -451,6 +472,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
           </div>
         </div>
       </div>
-    </section>
+      </div>
+    </CollapsibleBlock>
   );
 };

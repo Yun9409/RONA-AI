@@ -8,7 +8,6 @@ import {
   Loader2,
   RefreshCw,
   Shield,
-  Smartphone,
   Wifi,
 } from 'lucide-react';
 import {
@@ -22,8 +21,14 @@ import {
   stopMobileNode,
   type MobileNodeStatusResult,
 } from '../utils/nativeBridge';
+import { CollapsibleBlock } from './CollapsibleBlock';
 
-export const MobileNodeShareCard: React.FC = () => {
+interface MobileNodeShareCardProps {
+  open?: boolean;
+  onOpenChange?: (next: boolean) => void;
+}
+
+export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, onOpenChange }) => {
   const [status, setStatus] = useState<MobileNodeStatusResult | null>(null);
   const [batteryIgnoring, setBatteryIgnoring] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
@@ -110,37 +115,48 @@ export const MobileNodeShareCard: React.FC = () => {
   const urls = status?.urls || [];
   const token = status?.token || '';
   const caps = status?.capabilities;
+  const summarySubtitle = running
+    ? `${primaryUrl || `포트 ${status?.port || 18790}`} · 상단 알림창 대기${batteryIgnoring ? ' · 배터리 제한 없음' : ''}`
+    : `상단 알림창 대기 · ${batteryIgnoring ? '배터리 제한 없음' : '배터리 설정 확인'}`;
 
   return (
-    <section className="kora-glass-panel rounded-2xl border border-slate-200/80 dark:border-white/[0.09] p-4 space-y-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
-            <Smartphone className="w-4.5 h-4.5" />
-          </div>
-          <div className="min-w-0">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              모바일 노드 공유 (PC에서 내 폰 자원 사용)
-            </h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              켜두면 화면을 끄거나 최근 앱을 닫아도 상시 대기합니다. 알림창에서 언제든 대기를 중지할 수 있습니다.
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void handleToggle(!running)}
-          className={`min-h-[36px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 ${
+    <CollapsibleBlock
+      title="모바일 노드 공유"
+      subtitle={summarySubtitle}
+      defaultOpen={false}
+      open={open}
+      onOpenChange={onOpenChange}
+      headerRight={
+        <span
+          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
             running
-              ? 'bg-emerald-500 text-white hover:bg-emerald-600'
-              : 'kora-btn-glass text-slate-700 dark:text-slate-200'
+              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              : 'bg-slate-500/12 text-slate-500 dark:text-[#9AA0A6]'
           }`}
         >
-          {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-          {running ? '공유 실행 중 (끄기)' : '모바일 노드 켜기'}
-        </button>
-      </div>
+          {running ? '대기 중' : '꺼짐'}
+        </span>
+      }
+    >
+      <div className="space-y-3.5 pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 flex-1 min-w-0">
+            켜두면 화면을 끄거나 최근 앱을 닫아도 상단 알림창에서 상시 대기하며, 알림에서 바로 중지할 수 있습니다.
+          </p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleToggle(!running)}
+            className={`min-h-[36px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 shrink-0 ${
+              running
+                ? 'bg-emerald-500 text-white hover:bg-emerald-600'
+                : 'kora-btn-glass text-slate-700 dark:text-slate-200'
+            }`}
+          >
+            {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            {running ? '공유 실행 중 (끄기)' : '모바일 노드 켜기'}
+          </button>
+        </div>
 
       {error && (
         <div className="px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-600 dark:text-rose-300">
@@ -294,6 +310,7 @@ export const MobileNodeShareCard: React.FC = () => {
           </button>
         </div>
       </div>
-    </section>
+      </div>
+    </CollapsibleBlock>
   );
 };

@@ -71,6 +71,8 @@ export function describeRemoteUpdatePhase(
 
 interface PcServerRemoteUpdateCardProps {
   settings: EngineSettings;
+  open?: boolean;
+  onOpenChange?: (next: boolean) => void;
 }
 
 const POLL_INTERVAL_MS = 900;
@@ -78,9 +80,16 @@ const DOWNLOAD_WAIT_TIMEOUT_MS = 12 * 60 * 1000;
 
 export const PcServerRemoteUpdateCard: React.FC<PcServerRemoteUpdateCardProps> = ({
   settings,
+  open: openProp,
+  onOpenChange,
 }) => {
   const configured = hasPcServerConfigured(settings);
-  const [open, setOpen] = useState(true);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isOpen = openProp !== undefined ? openProp : internalOpen;
+  const handleOpenChange = (next: boolean) => {
+    if (openProp === undefined) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
   const [connectedStatus, setConnectedStatus] = useState<PcServerStatus | null>(null);
   const [updateState, setUpdateState] = useState<PcServerUpdateState | null>(null);
   const [phase, setPhase] = useState<RemoteUpdatePhase>('idle');
@@ -375,8 +384,22 @@ export const PcServerRemoteUpdateCard: React.FC<PcServerRemoteUpdateCardProps> =
           ? `v${currentVersion}${connectedStatus?.gpu?.deviceName ? ` · ${connectedStatus.gpu.deviceName}` : ''}`
           : 'PC 서버 연결됨'
       }
-      open={open}
-      onOpenChange={setOpen}
+      defaultOpen={false}
+      open={isOpen}
+      onOpenChange={handleOpenChange}
+      headerRight={
+        <span
+          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap ${
+            phase === 'error'
+              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+              : updateAvailable || flowActive
+                ? 'bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6]'
+                : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+          }`}
+        >
+          {badgeText}
+        </span>
+      }
     >
       <div className="space-y-3.5 pt-2">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/[0.04] dark:bg-white/[0.04] px-3.5 py-2.5 min-w-0">

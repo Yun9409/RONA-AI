@@ -20,14 +20,16 @@ import {
 import type { RonaServerModelItem, RonaServerModelsCatalog } from '../sdk/ronaSdkTypes';
 import type { ActiveLoraItem, EngineSettings } from '../types/studio';
 import { NumericInput } from './NumericInput';
-import { DataSyncSettingsCard } from './DataSyncSettingsCard';
+import { CollapsibleBlock } from './CollapsibleBlock';
 import {
   describePcServerStatus,
   fetchPcServerEngineSettings,
   fetchPcServerModels,
+  fetchPcServerStatus,
   hasPcServerConfigured,
   isPcServerImage,
   isPcServerLlm,
+  resolvePcServerBase,
   setPcServerCtxHint,
   testPcServerConnection,
   unloadPcServerEngine,
@@ -38,12 +40,21 @@ import {
   type PcServerSdEngineSettings,
   type PcServerSdLoraApplyMode,
   type PcServerSdPreset,
+  type PcServerStatus,
 } from '../utils/pcServerClient';
 
 interface PcServerSettingsPanelProps {
   mode: 'llm' | 'image';
   settings: EngineSettings;
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
+  onOpenServerSection?: () => void;
+}
+
+interface PcServerConnectionCardProps {
+  settings: EngineSettings;
+  onUpdateSettings: (patch: Partial<EngineSettings>) => void;
+  open?: boolean;
+  onOpenChange?: (next: boolean) => void;
 }
 
 type FieldKind = 'select' | 'number' | 'float' | 'bool' | 'text' | 'lines' | 'ngl' | 'model';
@@ -737,7 +748,210 @@ const PresetForm: React.FC<PresetFormProps> = ({ sections, values, catalog, rec,
   </div>
 );
 
-export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({ mode, settings, onUpdateSettings }) => {
+export const PcServerConnectionCard: React.FC<PcServerConnectionCardProps> = ({
+  settings,
+  onUpdateSettings,
+  open,
+  onOpenChange,
+}) => {
+  const [showToken, setShowToken] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [liveStatus, setLiveStatus] = useState<PcServerStatus | null>(null);
+  const [probe, setProbe] = useState<{ ok: boolean; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  const configured = hasPcServerConfigured(settings);
+  const hostText = resolvePcServerBase(settings).replace(/^https?:\/\//, '');
+
+  useEffect(() => {
+    if (!configured) {
+      setLiveStatus(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    let active = true;
+    void fetchPcServerStatus(settings, ctrl.signal)
+      .then((st) => {
+        if (active) setLiveStatus(st);
+      })
+      .catch(() => {
+        if (active) setLiveStatus(null);
+      });
+    return () => {
+      active = false;
+      ctrl.abort();
+    };
+  }, [configured, settings.pcServerBaseUrl, settings.pcServerAccessToken]);
+
+  const runAction = async (key: string, fn: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(key);
+    setNotice(null);
+    try {
+      await fn();
+    } catch (err) {
+      setNotice({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleProbe = () =>
+    runAction('probe', async () => {
+      const res = await testPcServerConnection(settings);
+      setProbe({ ok: res.ok, text: res.message });
+      setLiveStatus(res.ok && res.status ? res.status : null);
+    });
+
+  const handleRescan = () =>
+    runAction('rescan', async () => {
+      await fetchPcServerModels(settings, true);
+      const st = await fetchPcServerStatus(settings).catch(() => null);
+      if (st) setLiveStatus(st);
+      setNotice({ kind: 'ok', text: 'PC 서버의 모델 폴더를 다시 읽었습니다.' });
+    });
+
+  const handleUnload = () =>
+    runAction('unload', async () => {
+      await unloadPcServerEngine(settings);
+      setNotice({ kind: 'ok', text: 'PC 서버의 LLM과 이미지 엔진을 모두 종료하고 VRAM을 반환했습니다.' });
+    });
+
+  const connected = Boolean(liveStatus) || Boolean(probe?.ok);
+  const badgeText = !configured ? '미설정' : connected ? '연결됨' : '미연결';
+  const summarySubtitle = !configured
+    ? '주소 미설정 · LAN 또는 Tailscale 주소 입력'
+    : liveStatus
+      ? `${hostText} · ${liveStatus.gpu?.deviceName || 'GPU'} · ${liveStatus.stateLabel}`
+      : `${hostText} · 연결 확인 필요`;
+
+  return (
+    <CollapsibleBlock
+      title="PC 서버 연결"
+      subtitle={summarySubtitle}
+      defaultOpen={false}
+      open={open}
+      onOpenChange={onOpenChange}
+      headerRight={
+        <span
+          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+            connected
+              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              : configured
+                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                : 'bg-slate-500/12 text-slate-500 dark:text-[#9AA0A6]'
+          }`}
+        >
+          {badgeText}
+        </span>
+      }
+    >
+      <div className="space-y-3 pt-2 min-w-0">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="min-w-0 space-y-1">
+            <label className={labelCls}>서버 주소</label>
+            <input
+              type="text"
+              inputMode="url"
+              value={settings.pcServerBaseUrl || ''}
+              onChange={(e) => onUpdateSettings({ pcServerBaseUrl: e.target.value })}
+              placeholder="예: 192.168.0.10:8787"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              className={numCls}
+            />
+          </div>
+          <div className="min-w-0 space-y-1">
+            <label className={labelCls}>API 토큰</label>
+            <div className="flex items-center gap-1.5">
+              <input
+                type={showToken ? 'text' : 'password'}
+                value={settings.pcServerAccessToken || ''}
+                onChange={(e) => onUpdateSettings({ pcServerAccessToken: e.target.value })}
+                placeholder="서버 콘솔에 표시된 토큰"
+                autoComplete="off"
+                spellCheck={false}
+                className={`${numCls} min-w-0 flex-1`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowToken((v) => !v)}
+                className={`${btnCls} w-10 px-0`}
+                aria-label="토큰 표시 전환"
+              >
+                {showToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            disabled={!configured || Boolean(busy)}
+            onClick={() => void handleProbe()}
+            className={btnPrimaryCls}
+          >
+            {busy === 'probe' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+            연결 확인
+          </button>
+          <button
+            type="button"
+            disabled={!configured || Boolean(busy)}
+            onClick={() => void handleRescan()}
+            className={btnCls}
+          >
+            {busy === 'rescan' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            폴더 재스캔
+          </button>
+          <button
+            type="button"
+            disabled={!configured || Boolean(busy)}
+            onClick={() => void handleUnload()}
+            className={`${btnCls} text-rose-500`}
+          >
+            {busy === 'unload' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Power className="w-3.5 h-3.5" />}
+            VRAM 해제
+          </button>
+        </div>
+        {probe && (
+          <div
+            className={`rounded-xl px-3 py-2 text-[11.5px] break-words border ${
+              probe.ok
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300'
+            }`}
+          >
+            {probe.text}
+          </div>
+        )}
+        {notice && (
+          <div
+            role="status"
+            className={`rounded-xl px-3 py-2 text-[11.5px] break-words border flex items-start gap-2 ${
+              notice.kind === 'err'
+                ? 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300'
+                : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+            }`}
+          >
+            {notice.kind === 'err' && <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
+            <span className="min-w-0">{notice.text}</span>
+          </div>
+        )}
+        <p className={hintCls}>
+          LLM·이미지 엔진을 PC 서버 모드로 바꾸지 않아도 상시 연결할 수 있습니다. LAN 또는 Tailscale 주소를 입력하세요.
+        </p>
+      </div>
+    </CollapsibleBlock>
+  );
+};
+
+export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
+  mode,
+  settings,
+  onUpdateSettings,
+  onOpenServerSection,
+}) => {
   const [showToken, setShowToken] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [loadingSettings, setLoadingSettings] = useState(false);
@@ -1008,109 +1222,149 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({ mo
   );
 
   const active = mode === 'llm' ? isPcServerLlm(settings) : isPcServerImage(settings);
-  const selectedSdName = sdModelId ? imageModels.find((m) => m.id === sdModelId)?.displayName || '선택한 모델' : '';
-  const selectedLlmName = llmModelId ? llmModels.find((m) => m.id === llmModelId)?.displayName || '선택한 모델' : '';
+  const selectedSdName = sdModelId ? imageModels.find((m) => m.id === sdModelId)?.displayName || settings.pcServerSdModelLabel || '선택한 모델' : '';
+  const selectedLlmName = llmModelId ? llmModels.find((m) => m.id === llmModelId)?.displayName || settings.pcServerLlmModelLabel || '선택한 모델' : '';
+  const hostText = resolvePcServerBase(settings).replace(/^https?:\/\//, '');
+  const activeLorasList = settings.activeLoras || [];
+  const enabledLoraCount = activeLorasList.filter((l) => l.enabled !== false).length;
+  const extraEncoderCount = [
+    settings.pcServerSdClipLId,
+    settings.pcServerSdClipGId,
+    settings.pcServerSdT5xxlId,
+    settings.pcServerSdLlmEncoderId,
+  ].filter(Boolean).length;
+  const imageModelSummary = [
+    selectedSdName || '모델 미선택',
+    settings.pcServerSdVaeId ? '외부 VAE' : null,
+    extraEncoderCount > 0 ? `인코더 ${extraEncoderCount}개` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const nestedCardCls = 'border border-slate-200/75 dark:border-white/[0.08]';
 
   return (
-    <div className="space-y-3 min-w-0">
-      {/* PC 서버 연결 */}
-      <div className={tileCls}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <Server className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
-            <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">PC 서버 연결</span>
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${
-                active ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              {active ? '사용 중' : '대기'}
-            </span>
-          </div>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div className="min-w-0 space-y-1">
-            <label className={labelCls}>서버 주소</label>
-            <input
-              type="text"
-              inputMode="url"
-              value={settings.pcServerBaseUrl || ''}
-              onChange={(e) => onUpdateSettings({ pcServerBaseUrl: e.target.value })}
-              placeholder="예: 192.168.0.10:8787"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              className={numCls}
-            />
-          </div>
-          <div className="min-w-0 space-y-1">
-            <label className={labelCls}>API 토큰</label>
-            <div className="flex items-center gap-1.5">
+    <div className="space-y-2.5 min-w-0">
+      {/* PC 서버 연결 (기본 접힘 아코디언) */}
+      <CollapsibleBlock
+        title="PC 서버 연결"
+        subtitle={
+          configured
+            ? probe
+              ? `${hostText} · ${probe.ok ? '연결됨' : '연결 실패'}`
+              : hostText
+            : '주소 미설정 · 클릭하여 서버 주소 입력'
+        }
+        defaultOpen={false}
+        compact
+        className={nestedCardCls}
+        headerRight={
+          <span
+            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${
+              active
+                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {active ? '사용 중' : '대기'}
+          </span>
+        }
+      >
+        <div className="space-y-2.5 pt-1 min-w-0">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="min-w-0 space-y-1">
+              <label className={labelCls}>서버 주소</label>
               <input
-                type={showToken ? 'text' : 'password'}
-                value={settings.pcServerAccessToken || ''}
-                onChange={(e) => onUpdateSettings({ pcServerAccessToken: e.target.value })}
-                placeholder="서버 콘솔에 표시된 토큰"
-                autoComplete="off"
+                type="text"
+                inputMode="url"
+                value={settings.pcServerBaseUrl || ''}
+                onChange={(e) => onUpdateSettings({ pcServerBaseUrl: e.target.value })}
+                placeholder="예: 192.168.0.10:8787"
+                autoCapitalize="none"
+                autoCorrect="off"
                 spellCheck={false}
-                className={`${numCls} min-w-0 flex-1`}
+                className={numCls}
               />
-              <button type="button" onClick={() => setShowToken((v) => !v)} className={`${btnCls} w-10 px-0`} aria-label="토큰 표시 전환">
-                {showToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              </button>
+            </div>
+            <div className="min-w-0 space-y-1">
+              <label className={labelCls}>API 토큰</label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type={showToken ? 'text' : 'password'}
+                  value={settings.pcServerAccessToken || ''}
+                  onChange={(e) => onUpdateSettings({ pcServerAccessToken: e.target.value })}
+                  placeholder="서버 콘솔에 표시된 토큰"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className={`${numCls} min-w-0 flex-1`}
+                />
+                <button type="button" onClick={() => setShowToken((v) => !v)} className={`${btnCls} w-10 px-0`} aria-label="토큰 표시 전환">
+                  {showToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-        <div className="grid grid-cols-3 gap-1.5">
-          <button type="button" disabled={!configured || Boolean(busy)} onClick={() => void handleProbe()} className={btnPrimaryCls}>
-            {busy === 'probe' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-            연결 확인
-          </button>
-          <button type="button" disabled={!configured || Boolean(busy)} onClick={() => void handleRescan()} className={btnCls}>
-            {busy === 'rescan' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-            폴더 재스캔
-          </button>
-          <button type="button" disabled={!configured || Boolean(busy)} onClick={() => void handleUnload()} className={`${btnCls} text-rose-500`}>
-            {busy === 'unload' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Power className="w-3.5 h-3.5" />}
-            VRAM 해제
-          </button>
-        </div>
-        {probe && (
-          <div
-            className={`rounded-xl px-3 py-2 text-[11.5px] break-words border ${
-              probe.ok
-                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-                : 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300'
-            }`}
-          >
-            {probe.text}
+          <div className="grid grid-cols-3 gap-1.5">
+            <button type="button" disabled={!configured || Boolean(busy)} onClick={() => void handleProbe()} className={btnPrimaryCls}>
+              {busy === 'probe' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+              연결 확인
+            </button>
+            <button type="button" disabled={!configured || Boolean(busy)} onClick={() => void handleRescan()} className={btnCls}>
+              {busy === 'rescan' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              폴더 재스캔
+            </button>
+            <button type="button" disabled={!configured || Boolean(busy)} onClick={() => void handleUnload()} className={`${btnCls} text-rose-500`}>
+              {busy === 'unload' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Power className="w-3.5 h-3.5" />}
+              VRAM 해제
+            </button>
           </div>
-        )}
-        {notice && (
-          <div
-            role="status"
-            className={`rounded-xl px-3 py-2 text-[11.5px] break-words border flex items-start gap-2 ${
-              notice.kind === 'err'
-                ? 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300'
-                : notice.kind === 'warn'
-                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
-                  : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-            }`}
-          >
-            {notice.kind === 'err' && <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
-            <span className="min-w-0">{notice.text}</span>
-          </div>
-        )}
-        <p className={hintCls}>
-          LAN 또는 Tailscale 주소를 입력하세요. PC 서버 모드에서는 이 기기의 온디바이스 엔진 설정을 건드리지 않습니다.
-        </p>
-      </div>
+          {probe && (
+            <div
+              className={`rounded-xl px-3 py-2 text-[11.5px] break-words border ${
+                probe.ok
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300'
+              }`}
+            >
+              {probe.text}
+            </div>
+          )}
+          {notice && (
+            <div
+              role="status"
+              className={`rounded-xl px-3 py-2 text-[11.5px] break-words border flex items-start gap-2 ${
+                notice.kind === 'err'
+                  ? 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300'
+                  : notice.kind === 'warn'
+                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              {notice.kind === 'err' && <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
+              <span className="min-w-0">{notice.text}</span>
+            </div>
+          )}
+          <p className={hintCls}>
+            LAN 또는 Tailscale 주소를 입력하세요. PC 서버 모드에서는 이 기기의 온디바이스 엔진 설정을 건드리지 않습니다.
+          </p>
+        </div>
+      </CollapsibleBlock>
 
-      {/* 현재 모드 모델 선택 */}
+      {/* 현재 모드 모델 선택 (기본 접힘 아코디언) */}
       {mode === 'llm' && (
-        <div className={tileCls}>
-          <div className="space-y-1 min-w-0">
-            <label className={labelCls}>PC 서버 LLM 모델</label>
+        <CollapsibleBlock
+          title="PC 서버 LLM 모델"
+          subtitle={selectedLlmName || (llmModels.length ? '서버 기본 모델' : '모델 미선택')}
+          defaultOpen={false}
+          compact
+          className={nestedCardCls}
+          headerRight={
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-500/12 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+              {llmModels.length > 0 ? `${llmModels.length}개` : '대기'}
+            </span>
+          }
+        >
+          <div className="space-y-1.5 pt-1 min-w-0">
+            <label className={labelCls}>LLM 모델 선택</label>
             {modelSelect(
               llmModelId,
               llmModels,
@@ -1119,125 +1373,179 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({ mo
             )}
             <p className={hintCls}>채팅 요청이 오면 서버가 모델을 자동으로 불러오고, 미사용 시간이 지나면 메모리를 반환합니다.</p>
           </div>
-        </div>
+        </CollapsibleBlock>
       )}
 
       {mode === 'image' && (
         <>
-          <div className={tileCls}>
-            <div className="space-y-1 min-w-0">
-              <label className={labelCls}>이미지 모델</label>
-              {modelSelect(
-                sdModelId,
-                imageModels,
-                (m) => onUpdateSettings({ pcServerSdModelId: m?.id || '', pcServerSdModelLabel: m?.displayName || '' }),
-                imageModels.length ? '모델을 선택해 주세요' : '연결 확인 후 모델 목록이 표시됩니다'
-              )}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <CollapsibleBlock
+            title="모델 · VAE · 텍스트 인코더"
+            subtitle={imageModelSummary}
+            defaultOpen={false}
+            compact
+            className={nestedCardCls}
+            headerRight={
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${
+                  sdModelId
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {sdModelId ? '선택됨' : '미선택'}
+              </span>
+            }
+          >
+            <div className="space-y-2.5 pt-1 min-w-0">
               <div className="space-y-1 min-w-0">
-                <label className={labelCls}>VAE</label>
-                {modelSelect(settings.pcServerSdVaeId || '', byCat(['vae']), (m) => onUpdateSettings({ pcServerSdVaeId: m?.id || '' }), '모델 내장 VAE')}
-              </div>
-              <div className="space-y-1 min-w-0">
-                <label className={labelCls}>텍스트 인코더 CLIP-L</label>
-                {modelSelect(settings.pcServerSdClipLId || '', byCat(['text_encoders']), (m) => onUpdateSettings({ pcServerSdClipLId: m?.id || '' }), '사용 안 함')}
-              </div>
-              <div className="space-y-1 min-w-0">
-                <label className={labelCls}>텍스트 인코더 CLIP-G</label>
-                {modelSelect(settings.pcServerSdClipGId || '', byCat(['text_encoders']), (m) => onUpdateSettings({ pcServerSdClipGId: m?.id || '' }), '사용 안 함')}
-              </div>
-              <div className="space-y-1 min-w-0">
-                <label className={labelCls}>텍스트 인코더 T5-XXL</label>
-                {modelSelect(settings.pcServerSdT5xxlId || '', byCat(['text_encoders']), (m) => onUpdateSettings({ pcServerSdT5xxlId: m?.id || '' }), '사용 안 함')}
-              </div>
-              <div className="space-y-1 min-w-0 sm:col-span-2">
-                <label className={labelCls}>텍스트 인코더 LLM</label>
+                <label className={labelCls}>이미지 모델</label>
                 {modelSelect(
-                  settings.pcServerSdLlmEncoderId || '',
-                  byCat(['text_encoders', 'llm']),
-                  (m) => onUpdateSettings({ pcServerSdLlmEncoderId: m?.id || '' }),
-                  '사용 안 함'
+                  sdModelId,
+                  imageModels,
+                  (m) => onUpdateSettings({ pcServerSdModelId: m?.id || '', pcServerSdModelLabel: m?.displayName || '' }),
+                  imageModels.length ? '모델을 선택해 주세요' : '연결 확인 후 모델 목록이 표시됩니다'
                 )}
               </div>
-            </div>
-          </div>
-
-          <div className={tileCls}>
-            <label className={labelCls}>LoRA</label>
-            <div className="flex items-center gap-1.5">
-              <div className="min-w-0 flex-1">
-                {modelSelect(loraPick, byCat(['loras']), (m) => setLoraPick(m?.id || ''), 'LoRA를 선택해 추가')}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="space-y-1 min-w-0">
+                  <label className={labelCls}>VAE</label>
+                  {modelSelect(settings.pcServerSdVaeId || '', byCat(['vae']), (m) => onUpdateSettings({ pcServerSdVaeId: m?.id || '' }), '모델 내장 VAE')}
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <label className={labelCls}>텍스트 인코더 CLIP-L</label>
+                  {modelSelect(settings.pcServerSdClipLId || '', byCat(['text_encoders']), (m) => onUpdateSettings({ pcServerSdClipLId: m?.id || '' }), '사용 안 함')}
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <label className={labelCls}>텍스트 인코더 CLIP-G</label>
+                  {modelSelect(settings.pcServerSdClipGId || '', byCat(['text_encoders']), (m) => onUpdateSettings({ pcServerSdClipGId: m?.id || '' }), '사용 안 함')}
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <label className={labelCls}>텍스트 인코더 T5-XXL</label>
+                  {modelSelect(settings.pcServerSdT5xxlId || '', byCat(['text_encoders']), (m) => onUpdateSettings({ pcServerSdT5xxlId: m?.id || '' }), '사용 안 함')}
+                </div>
+                <div className="space-y-1 min-w-0 sm:col-span-2">
+                  <label className={labelCls}>텍스트 인코더 LLM</label>
+                  {modelSelect(
+                    settings.pcServerSdLlmEncoderId || '',
+                    byCat(['text_encoders', 'llm']),
+                    (m) => onUpdateSettings({ pcServerSdLlmEncoderId: m?.id || '' }),
+                    '사용 안 함'
+                  )}
+                </div>
               </div>
-              <button type="button" disabled={!loraPick} onClick={() => addLora(loraPick)} className={`${btnCls} w-10 px-0`} aria-label="LoRA 추가">
-                <Plus className="w-3.5 h-3.5" />
-              </button>
             </div>
-            {(settings.activeLoras || []).length > 0 && (
-              <div className="space-y-1.5">
-                {(settings.activeLoras || []).map((l) => (
-                  <div key={l.id} className="kora-glass-tile flex items-center gap-2 px-2.5 py-1.5 rounded-xl min-w-0">
-                    <input
-                      type="checkbox"
-                      checked={l.enabled !== false}
-                      onChange={(e) =>
-                        onUpdateSettings({
-                          activeLoras: (settings.activeLoras || []).map((x) => (x.id === l.id ? { ...x, enabled: e.target.checked } : x)),
-                        })
-                      }
-                      className="accent-[#3B9EFF] w-4 h-4 shrink-0"
-                    />
-                    <span className="min-w-0 flex-1 truncate text-xs text-slate-800 dark:text-slate-100">{l.name}</span>
-                    <div className="w-20 shrink-0">
-                      <NumericInput
-                        value={l.weight}
-                        min={-2}
-                        max={2}
-                        allowFloat
-                        allowNegative
-                        ariaLabel={`${l.name} 가중치`}
-                        onChange={(n) =>
+          </CollapsibleBlock>
+
+          <CollapsibleBlock
+            title="LoRA"
+            subtitle={
+              activeLorasList.length > 0
+                ? `활성 ${enabledLoraCount}개 · 등록 ${activeLorasList.length}개`
+                : '선택된 LoRA 없음'
+            }
+            defaultOpen={false}
+            compact
+            className={nestedCardCls}
+            headerRight={
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-500/12 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                {enabledLoraCount}개
+              </span>
+            }
+          >
+            <div className="space-y-2.5 pt-1 min-w-0">
+              <div className="flex items-center gap-1.5">
+                <div className="min-w-0 flex-1">
+                  {modelSelect(loraPick, byCat(['loras']), (m) => setLoraPick(m?.id || ''), 'LoRA를 선택해 추가')}
+                </div>
+                <button type="button" disabled={!loraPick} onClick={() => addLora(loraPick)} className={`${btnCls} w-10 px-0`} aria-label="LoRA 추가">
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {activeLorasList.length > 0 && (
+                <div className="space-y-1.5">
+                  {activeLorasList.map((l) => (
+                    <div key={l.id} className="kora-glass-tile flex items-center gap-2 px-2.5 py-1.5 rounded-xl min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={l.enabled !== false}
+                        onChange={(e) =>
                           onUpdateSettings({
-                            activeLoras: (settings.activeLoras || []).map((x) => (x.id === l.id ? { ...x, weight: n } : x)),
+                            activeLoras: activeLorasList.map((x) => (x.id === l.id ? { ...x, enabled: e.target.checked } : x)),
                           })
                         }
-                        className={`${numCls} h-8`}
+                        className="accent-[#3B9EFF] w-4 h-4 shrink-0"
                       />
+                      <span className="min-w-0 flex-1 truncate text-xs text-slate-800 dark:text-slate-100">{l.name}</span>
+                      <div className="w-20 shrink-0">
+                        <NumericInput
+                          value={l.weight}
+                          min={-2}
+                          max={2}
+                          allowFloat
+                          allowNegative
+                          ariaLabel={`${l.name} 가중치`}
+                          onChange={(n) =>
+                            onUpdateSettings({
+                              activeLoras: activeLorasList.map((x) => (x.id === l.id ? { ...x, weight: n } : x)),
+                            })
+                          }
+                          className={`${numCls} h-8`}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateSettings({ activeLoras: activeLorasList.filter((x) => x.id !== l.id) })}
+                        className="shrink-0 text-slate-400 hover:text-rose-500"
+                        aria-label="LoRA 제거"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateSettings({ activeLoras: (settings.activeLoras || []).filter((x) => x.id !== l.id) })}
-                      className="shrink-0 text-slate-400 hover:text-rose-500"
-                      aria-label="LoRA 제거"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </CollapsibleBlock>
         </>
       )}
 
-      {/* PC 엔진 설정 (이미지 / LLM 통합 원격 관리) */}
+      {/* PC 엔진 상세 설정 (기본 접힘 아코디언) */}
       {configured && (
-        <div className={tileCls}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-900 dark:text-white">PC 엔진 설정</p>
-              <p className={hintCls}>변경한 값은 PC에 즉시 저장되며 안드로이드 온디바이스 설정과 분리됩니다.</p>
-            </div>
-            <button
-              type="button"
-              disabled={loadingSettings || Boolean(busy)}
-              onClick={() => void loadAll().catch(() => undefined)}
-              className={`${btnCls} min-h-[32px] px-2.5 text-[11px]`}
+        <CollapsibleBlock
+          title="PC 엔진 상세 설정"
+          subtitle={
+            mode === 'image'
+              ? `이미지 · ${sdScope === 'model' && selectedSdName ? selectedSdName : '전체 기본'}`
+              : `LLM · ${llmScope === 'model' && selectedLlmName ? selectedLlmName : '전체 기본'}`
+          }
+          defaultOpen={false}
+          compact
+          className={nestedCardCls}
+          headerRight={
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${
+                engineData
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
+              }`}
             >
-              {loadingSettings ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-              다시 불러오기
-            </button>
-          </div>
+              {engineData ? '준비됨' : loadingSettings ? '불러오는 중' : '대기'}
+            </span>
+          }
+        >
+          <div className="space-y-3 pt-1 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className={hintCls}>변경한 값은 PC에 즉시 저장되며 안드로이드 온디바이스 설정과 분리됩니다.</p>
+              <button
+                type="button"
+                disabled={loadingSettings || Boolean(busy)}
+                onClick={() => void loadAll().catch(() => undefined)}
+                className={`${btnCls} min-h-[32px] px-2.5 text-[11px]`}
+              >
+                {loadingSettings ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                다시 불러오기
+              </button>
+            </div>
 
           {loadingSettings && !engineData && (
             <div className="flex items-center gap-2 rounded-xl px-3 py-3 text-xs text-slate-600 dark:text-slate-300 bg-slate-500/8">
@@ -1501,11 +1809,28 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({ mo
               )}
             </>
           )}
-          <div className="pt-1">
-            <DataSyncSettingsCard settings={settings} />
           </div>
-        </div>
+        </CollapsibleBlock>
       )}
+
+      {/* 데이터 동기화 · 기기 연동 바로가기 */}
+      <div className="rounded-xl border border-slate-200/75 dark:border-white/[0.08] bg-slate-900/[0.025] dark:bg-white/[0.025] px-3 py-2.5 flex items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <Server className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
+          <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+            데이터 동기화 · 모바일 노드 · 원격 업데이트는 서버 · 기기 연동 탭에서 관리합니다.
+          </span>
+        </div>
+        {onOpenServerSection && (
+          <button
+            type="button"
+            onClick={onOpenServerSection}
+            className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-semibold text-[var(--kora-accent-text)] shrink-0 whitespace-nowrap"
+          >
+            서버 · 기기 연동
+          </button>
+        )}
+      </div>
     </div>
   );
 };

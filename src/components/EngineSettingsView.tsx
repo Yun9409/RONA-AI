@@ -45,9 +45,10 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { animate } from 'animejs';
-import { PcServerSettingsPanel } from './PcServerSettingsPanel';
+import { PcServerConnectionCard, PcServerSettingsPanel } from './PcServerSettingsPanel';
 import { PcServerRemoteUpdateCard } from './PcServerRemoteUpdateCard';
 import { DesktopSettingsCard } from './DesktopSettingsCard';
+import { DataSyncSettingsCard } from './DataSyncSettingsCard';
 import { MobileNodeShareCard } from './MobileNodeShareCard';
 import { MobileNodeSettingsCard } from './MobileNodeSettingsCard';
 import { HexagonMoeSettingsModule } from './HexagonMoeSettingsModule';
@@ -181,6 +182,7 @@ import { ModelHubTokenCard } from './ModelHubTokenCard';
 
 export type SettingsSectionTab =
   | 'general'
+  | 'server'
   | 'ai_engine'
   | 'image'
   | 'memory_rag'
@@ -347,7 +349,13 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     auxRouting: true,
     api: true,
     imageApi: true,
-    pcServer: true,
+    pcServer: false,
+    serverDesktop: false,
+    serverMobileNode: false,
+    serverPcConn: false,
+    serverSync: false,
+    serverMobileShare: false,
+    serverRemoteUpdate: false,
     updates: true,
     systemPrefs: true,
     chatDisplay: false,
@@ -626,9 +634,13 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     return () => window.clearTimeout(timer);
   }, [focusHubTokens]);
 
+  const isDesktop = isDesktopApp();
   const sectionBlockKeys: Record<SettingsSectionTab, Array<keyof typeof openBlocks>> = {
     general: ['systemPrefs', 'chatDisplay', 'personas', 'chatColors', 'updates'],
-    ai_engine: ['hubTokens', 'api', 'auxRouting', 'loader', 'template', 'samplingBasic', 'samplingAdv', 'streamDiag'],
+    server: isDesktop
+      ? ['serverDesktop', 'serverMobileNode', 'serverSync', 'serverRemoteUpdate']
+      : ['serverPcConn', 'serverSync', 'serverMobileShare', 'serverRemoteUpdate'],
+    ai_engine: ['hubTokens', 'pcServer', 'api', 'auxRouting', 'loader', 'template', 'samplingBasic', 'samplingAdv', 'streamDiag'],
     image: ['imageApi'],
     memory_rag: ['ltmSettings', 'ragSettings'],
     data_backup: ['backup'],
@@ -1403,19 +1415,50 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           </button>
         </div>
 
-        {/* Modern 5-Category Segmented Tab Switcher */}
+        {/* Settings Hub — 6-Tile Section Switcher (with dedicated Server & Device Sync tile) */}
         <div
           role="tablist"
           aria-label="설정 섹션"
-          className="kora-surface p-1 rounded-2xl grid grid-cols-5 items-center gap-1 w-full overflow-hidden"
+          className="kora-surface p-1.5 rounded-2xl grid grid-cols-2 sm:grid-cols-3 items-stretch gap-1.5 w-full"
         >
           {(
             [
-              { id: 'general', label: t('settings.tab.general'), icon: Settings },
-              { id: 'ai_engine', label: t('settings.tab.ai_engine'), icon: Cpu },
-              { id: 'image', label: t('settings.tab.image'), icon: ImageIcon },
-              { id: 'memory_rag', label: t('settings.tab.memory_rag'), icon: Brain },
-              { id: 'data_backup', label: t('settings.tab.data_backup'), icon: Database },
+              {
+                id: 'general',
+                label: t('settings.tab.general'),
+                desc: '테마 · 언어 · 화면 · 페르소나',
+                icon: Settings,
+              },
+              {
+                id: 'server',
+                label: '서버 · 기기 연동',
+                desc: 'PC 서버 · 모바일 노드 · 데이터 동기화',
+                icon: Server,
+              },
+              {
+                id: 'ai_engine',
+                label: t('settings.tab.ai_engine'),
+                desc: 'LLM · API · 모델 허브',
+                icon: Cpu,
+              },
+              {
+                id: 'image',
+                label: t('settings.tab.image'),
+                desc: '이미지 백엔드 · 프롬프트',
+                icon: ImageIcon,
+              },
+              {
+                id: 'memory_rag',
+                label: t('settings.tab.memory_rag'),
+                desc: '장기기억 · 지식 검색',
+                icon: Brain,
+              },
+              {
+                id: 'data_backup',
+                label: t('settings.tab.data_backup'),
+                desc: '백업 · 복원 · 캐시',
+                icon: Database,
+              },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -1427,10 +1470,10 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 role="tab"
                 aria-selected={selected}
                 onClick={() => setActiveSection(item.id)}
-                className={`relative min-w-0 w-full h-10 px-0.5 sm:px-2.5 rounded-xl text-[10px] sm:text-xs font-semibold leading-none tracking-tight sm:tracking-normal flex items-center justify-center whitespace-nowrap overflow-hidden transition-colors ${
+                className={`relative min-w-0 w-full min-h-[54px] px-2.5 py-2 rounded-xl text-left flex items-center gap-2 overflow-hidden transition-colors ${
                   selected
                     ? 'text-[var(--kora-accent-text)]'
-                    : 'text-slate-500 dark:text-[#9AA0A6] hover:text-slate-800 dark:hover:text-[#E3E3E3]'
+                    : 'text-slate-600 dark:text-[#9AA0A6] hover:text-slate-900 dark:hover:text-[#E3E3E3]'
                 }`}
               >
                 {selected && (
@@ -1440,9 +1483,22 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     className="kora-glass-pill absolute inset-0 rounded-xl z-0"
                   />
                 )}
-                <span className="relative z-10 inline-flex items-center justify-center gap-1 min-w-0 max-w-full">
-                  <Icon className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
-                  <span className="truncate">{item.label}</span>
+                <span
+                  className={`relative z-10 w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                    selected
+                      ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                      : 'bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                </span>
+                <span className="relative z-10 min-w-0 flex-1">
+                  <span className="block text-xs font-semibold leading-tight truncate">
+                    {item.label}
+                  </span>
+                  <span className="block text-[10px] text-slate-500 dark:text-[#9AA0A6] leading-tight truncate mt-0.5">
+                    {item.desc}
+                  </span>
                 </span>
               </button>
             );
@@ -1893,20 +1949,58 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           </CollapsibleBlock>
         )}
 
-        {/* SYSTEM TAB — Conditional Desktop App Settings Card (Electron only) */}
-        {activeSection === 'general' && <DesktopSettingsCard settings={settings} />}
-
-        {/* SYSTEM TAB — Conditional Desktop Mobile Node Connection Card (Electron only) */}
-        {activeSection === 'general' && (
-          <MobileNodeSettingsCard settings={settings} onUpdateSettings={onUpdateSettings} />
-        )}
-
-        {/* SYSTEM TAB — Conditional Android Mobile Node Share Card (Android only) */}
-        {activeSection === 'general' && <MobileNodeShareCard />}
-
-        {/* SYSTEM TAB — Conditional Remote PC Server Update Card (only when PC server is connected) */}
-        {activeSection === 'general' && (
-          <PcServerRemoteUpdateCard settings={settings} />
+        {/* SERVER & DEVICE SYNC TAB — Dedicated Compact Accordion Stack */}
+        {activeSection === 'server' && (
+          <div className="space-y-3">
+            {isDesktop ? (
+              <>
+                <DesktopSettingsCard
+                  settings={settings}
+                  open={openBlocks.serverDesktop}
+                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverDesktop: v }))}
+                />
+                <MobileNodeSettingsCard
+                  settings={settings}
+                  onUpdateSettings={onUpdateSettings}
+                  open={openBlocks.serverMobileNode}
+                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverMobileNode: v }))}
+                />
+                <DataSyncSettingsCard
+                  settings={settings}
+                  open={openBlocks.serverSync}
+                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverSync: v }))}
+                />
+                <PcServerRemoteUpdateCard
+                  settings={settings}
+                  open={openBlocks.serverRemoteUpdate}
+                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverRemoteUpdate: v }))}
+                />
+              </>
+            ) : (
+              <>
+                <PcServerConnectionCard
+                  settings={settings}
+                  onUpdateSettings={onUpdateSettings}
+                  open={openBlocks.serverPcConn}
+                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverPcConn: v }))}
+                />
+                <DataSyncSettingsCard
+                  settings={settings}
+                  open={openBlocks.serverSync}
+                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverSync: v }))}
+                />
+                <MobileNodeShareCard
+                  open={openBlocks.serverMobileShare}
+                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverMobileShare: v }))}
+                />
+                <PcServerRemoteUpdateCard
+                  settings={settings}
+                  open={openBlocks.serverRemoteUpdate}
+                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverRemoteUpdate: v }))}
+                />
+              </>
+            )}
+          </div>
         )}
 
         {/* SYSTEM TAB — Core App, Theme (System/Light/Dark) & Language Preferences */}
@@ -3068,6 +3162,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               mode="llm"
               settings={settings}
               onUpdateSettings={onUpdateSettings}
+              onOpenServerSection={() => setActiveSection('server')}
             />
           </CollapsibleBlock>
         )}
@@ -3619,6 +3714,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 mode="image"
                 settings={settings}
                 onUpdateSettings={onUpdateSettings}
+                onOpenServerSection={() => setActiveSection('server')}
               />
             )}
 

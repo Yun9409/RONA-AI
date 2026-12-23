@@ -459,6 +459,7 @@ export type RonaServerModelCategory =
   | 'loras'
   | 'vae'
   | 'text_encoders'
+  | 'upscalers'
   | 'draft_mtp';
 
 export interface RonaOntologyRecommendedPreset {

@@ -425,30 +425,30 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                   <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                     캐릭터 아바타 이미지
                   </p>
-                  <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className={`grid ${card.avatar ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5`}>
                     <button
                       type="button"
                       onClick={() => setGalleryPickerOpen(true)}
-                      className="h-8 px-2.5 rounded-lg border border-[#3B9EFF]/45 bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] hover:bg-[#3B9EFF]/20 text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
+                      className="h-8 w-full px-2 rounded-lg border border-[#3B9EFF]/45 bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] hover:bg-[#3B9EFF]/20 text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 transition-colors"
                     >
-                      <Images className="w-3.5 h-3.5" />
-                      KORA 갤러리에서 선택
+                      <Images className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">갤러리</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => avatarFileInputRef.current?.click()}
-                      className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap"
+                      className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                     >
-                      <Upload className="w-3 h-3" />
-                      기기 파일
+                      <Upload className="w-3 h-3 shrink-0" />
+                      <span className="truncate">기기 파일</span>
                     </button>
                     {card.avatar && (
                       <button
                         type="button"
                         onClick={() => onUpdateCharacter({ ...card, avatar: '' })}
-                        className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] text-slate-500 hover:text-rose-500 whitespace-nowrap"
+                        className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[11px] text-slate-500 hover:text-rose-500 flex items-center justify-center whitespace-nowrap min-w-0"
                       >
-                        제거
+                        <span className="truncate">제거</span>
                       </button>
                     )}
                   </div>

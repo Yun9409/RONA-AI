@@ -207,36 +207,40 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div
+          className={`grid ${
+            cleanSavedHf || hfDraft.trim() ? 'grid-cols-3' : 'grid-cols-2'
+          } gap-1.5`}
+        >
           <button
             type="button"
             onClick={handleSaveHf}
-            className="kora-btn-primary h-8 px-3 rounded-xl text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+            className="kora-btn-primary h-8 w-full px-2 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
           >
-            <Check className="w-3.5 h-3.5" />
-            저장
+            <Check className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">저장</span>
           </button>
           <button
             type="button"
             disabled={verifyingHf}
             onClick={() => void handleVerifyHf()}
-            className="kora-btn-glass h-8 px-3 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+            className="kora-btn-glass h-8 w-full px-2 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-50"
           >
             {verifyingHf ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3B9EFF]" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3B9EFF] shrink-0" />
             ) : (
-              <ShieldCheck className="w-3.5 h-3.5 text-[#3B9EFF]" />
+              <ShieldCheck className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
             )}
-            {verifyingHf ? '검증 중…' : '토큰 검증'}
+            <span className="truncate">{verifyingHf ? '검증 중…' : '토큰 검증'}</span>
           </button>
           {(cleanSavedHf || hfDraft.trim()) && (
             <button
               type="button"
               onClick={handleDeleteHf}
-              className="h-8 px-2.5 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-300 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap ml-auto"
+              className="h-8 w-full px-2 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-300 text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
-              <Trash2 className="w-3 h-3" />
-              삭제
+              <Trash2 className="w-3 h-3 shrink-0" />
+              <span className="truncate">삭제</span>
             </button>
           )}
         </div>
@@ -305,36 +309,40 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div
+          className={`grid ${
+            cleanSavedCivitai || civitaiDraft.trim() ? 'grid-cols-3' : 'grid-cols-2'
+          } gap-1.5`}
+        >
           <button
             type="button"
             onClick={handleSaveCivitai}
-            className="kora-btn-primary h-8 px-3 rounded-xl text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+            className="kora-btn-primary h-8 w-full px-2 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
           >
-            <Check className="w-3.5 h-3.5" />
-            저장
+            <Check className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">저장</span>
           </button>
           <button
             type="button"
             disabled={verifyingCivitai}
             onClick={() => void handleVerifyCivitai()}
-            className="kora-btn-glass h-8 px-3 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+            className="kora-btn-glass h-8 w-full px-2 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-50"
           >
             {verifyingCivitai ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3B9EFF]" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3B9EFF] shrink-0" />
             ) : (
-              <ShieldCheck className="w-3.5 h-3.5 text-[#3B9EFF]" />
+              <ShieldCheck className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
             )}
-            {verifyingCivitai ? '검증 중…' : '키 검증'}
+            <span className="truncate">{verifyingCivitai ? '검증 중…' : '키 검증'}</span>
           </button>
           {(cleanSavedCivitai || civitaiDraft.trim()) && (
             <button
               type="button"
               onClick={handleDeleteCivitai}
-              className="h-8 px-2.5 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-300 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap ml-auto"
+              className="h-8 w-full px-2 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-300 text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
-              <Trash2 className="w-3 h-3" />
-              삭제
+              <Trash2 className="w-3 h-3 shrink-0" />
+              <span className="truncate">삭제</span>
             </button>
           )}
         </div>

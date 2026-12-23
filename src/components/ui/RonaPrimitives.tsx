@@ -32,15 +32,31 @@ export function SegmentedControl<T extends string>({
   className = '',
   fullWidth = false,
 }: SegmentedControlProps<T>) {
-  const heightCls = size === 'sm' ? 'h-8 text-[11px] px-2.5' : 'h-9 text-xs px-3';
+  const denseFullWidth = fullWidth && options.length >= 4;
+  const heightCls = fullWidth
+    ? size === 'sm'
+      ? `h-8 ${denseFullWidth ? 'text-[10.5px] sm:text-[11px] px-1 sm:px-2' : 'text-[11px] px-1.5 sm:px-2.5'}`
+      : `h-9 ${denseFullWidth ? 'text-[10.5px] sm:text-xs px-1 sm:px-2' : 'text-xs px-1.5 sm:px-2.5'}`
+    : size === 'sm'
+      ? 'h-8 text-[11px] px-2.5'
+      : 'h-9 text-xs px-3';
 
   return (
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className={`kora-segmented-track inline-flex items-center gap-1 p-1 rounded-xl overflow-x-auto no-scrollbar max-w-full ${
-        fullWidth ? 'w-full' : ''
-      } ${className}`}
+      style={
+        fullWidth
+          ? {
+              gridTemplateColumns: `repeat(${Math.max(1, options.length)}, minmax(0, 1fr))`,
+            }
+          : undefined
+      }
+      className={`kora-segmented-track ${
+        fullWidth
+          ? 'grid w-full overflow-hidden'
+          : 'inline-flex overflow-x-auto no-scrollbar'
+      } items-center gap-1 p-1 rounded-xl max-w-full ${className}`}
     >
       {options.map((opt) => {
         const active = value === opt.value;
@@ -52,8 +68,10 @@ export function SegmentedControl<T extends string>({
             aria-selected={active}
             disabled={opt.disabled}
             onClick={() => onChange(opt.value)}
-            className={`relative z-0 ${heightCls} rounded-[8px] font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] disabled:opacity-45 ${
-              fullWidth ? 'flex-1' : ''
+            className={`relative z-0 ${heightCls} rounded-[8px] font-medium inline-flex items-center justify-center ${
+              denseFullWidth ? 'gap-0.5 sm:gap-1.5' : 'gap-1.5'
+            } whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] disabled:opacity-45 ${
+              fullWidth ? 'min-w-0 w-full' : 'shrink-0'
             } ${
               active
                 ? 'text-[var(--kora-text)] font-semibold'
@@ -67,11 +85,21 @@ export function SegmentedControl<T extends string>({
                 className="kora-segmented-thumb absolute inset-0 rounded-[8px] -z-10"
               />
             )}
-            {opt.icon && <span className="shrink-0 flex items-center">{opt.icon}</span>}
-            <span>{opt.label}</span>
+            {opt.icon && (
+              <span
+                className={`shrink-0 items-center ${
+                  denseFullWidth ? 'hidden sm:flex' : 'flex'
+                }`}
+              >
+                {opt.icon}
+              </span>
+            )}
+            <span className={fullWidth ? 'truncate' : undefined}>{opt.label}</span>
             {typeof opt.count === 'number' && (
               <span
-                className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums leading-none ${
+                className={`${
+                  denseFullWidth ? 'px-1 py-0.5 text-[9.5px] sm:text-[10px]' : 'px-1.5 py-0.5 text-[10px]'
+                } rounded-md font-mono tabular-nums leading-none shrink-0 ${
                   active
                     ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                     : 'bg-black/[0.06] dark:bg-white/[0.07] text-[var(--kora-text-muted)]'

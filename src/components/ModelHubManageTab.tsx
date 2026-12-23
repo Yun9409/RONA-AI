@@ -1445,7 +1445,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
 
       {/* Top Storage Summary & Primary Registration Bar */}
       <div className="kora-surface rounded-[22px] p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="space-y-0.5 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <HardDrive className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" strokeWidth={1.75} />
@@ -2023,19 +2023,19 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                     placeholder="예: Illustrious, NoobAI, Pony, SDXL 1.0, Flux.1 D"
                     className="kora-input w-full h-9 px-3 rounded-xl text-xs font-mono text-slate-900 dark:text-white focus:outline-none"
                   />
-                  <div className="flex flex-wrap gap-1 pt-0.5">
+                  <div className="grid grid-cols-3 gap-1.5 pt-0.5">
                     {LORA_BASE_MODEL_PRESETS.map((bm) => (
                       <button
                         key={bm}
                         type="button"
                         onClick={() => setRenameBaseModelInput(bm)}
-                        className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition-colors ${
+                        className={`h-8 w-full px-1.5 rounded-lg text-[10.5px] font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                           renameBaseModelInput.trim().toLowerCase() === bm.toLowerCase()
                             ? 'bg-violet-500 border-violet-500 text-white'
                             : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                         }`}
                       >
-                        {bm}
+                        <span className="truncate">{bm}</span>
                       </button>
                     ))}
                   </div>

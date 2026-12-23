@@ -638,8 +638,8 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
     <div className="space-y-3">
       {/* Context Strip */}
       <section className="kora-surface rounded-3xl p-3.5 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 bg-[var(--kora-surface-2)] p-1 rounded-full">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="grid grid-cols-2 gap-1 bg-[var(--kora-surface-2)] p-1 rounded-full w-full sm:w-auto">
             <button
               type="button"
               onClick={() => {
@@ -647,13 +647,13 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                 setCopilotMode('update');
               }}
               disabled={!activeChar}
-              className={`h-8 px-3 rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`h-8 w-full px-3 rounded-full text-xs font-semibold flex items-center justify-center transition-colors whitespace-nowrap min-w-0 ${
                 copilotMode === 'update'
                   ? 'kora-btn-primary'
                   : 'text-slate-600 dark:text-[#C4C7C5]'
               }`}
             >
-              현재 캐릭터 보완
+              <span className="truncate">현재 캐릭터 보완</span>
             </button>
             <button
               type="button"
@@ -661,13 +661,13 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                 userTouchedRef.current = true;
                 setCopilotMode('create');
               }}
-              className={`h-8 px-3 rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`h-8 w-full px-3 rounded-full text-xs font-semibold flex items-center justify-center transition-colors whitespace-nowrap min-w-0 ${
                 copilotMode === 'create'
                   ? 'kora-btn-primary'
                   : 'text-slate-600 dark:text-[#C4C7C5]'
               }`}
             >
-              새 캐릭터 기획
+              <span className="truncate">새 캐릭터 기획</span>
             </button>
           </div>
 
@@ -755,20 +755,20 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
       </section>
 
       {!hasLlmReady && (
-        <section className="kora-surface rounded-3xl p-4 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-600 dark:text-amber-300">
+        <section className="kora-surface rounded-3xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-600 dark:text-amber-300">
           <span>상담을 시작하려면 로컬 LLM 또는 API 모델을 먼저 연결해 주세요.</span>
-          <div className="flex items-center gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto shrink-0">
             <button
               type="button"
               onClick={onOpenModels}
-              className="kora-btn-tonal h-8 px-3 rounded-full text-xs font-semibold"
+              className="kora-btn-tonal h-8 w-full px-3 rounded-full text-xs font-semibold flex items-center justify-center whitespace-nowrap"
             >
               로컬 모델
             </button>
             <button
               type="button"
               onClick={onOpenSettings}
-              className="kora-btn-glass h-8 px-3 rounded-full text-xs font-semibold"
+              className="kora-btn-glass h-8 w-full px-3 rounded-full text-xs font-semibold flex items-center justify-center whitespace-nowrap"
             >
               API 설정
             </button>
@@ -934,7 +934,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                 {/* Structured Review Proposal Card */}
                 {prop && (
                   <div className="kora-surface rounded-3xl p-4 space-y-3 ring-1 ring-[var(--kora-accent)]/30">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <div className="min-w-0">
                         <p className="text-[11px] font-semibold text-[var(--kora-accent-text)]">
                           검토 카드
@@ -944,7 +944,11 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                         </h3>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                      <div
+                        className={`grid ${
+                          prop.character ? 'grid-cols-2' : 'grid-cols-1'
+                        } gap-1.5 w-full sm:w-auto shrink-0`}
+                      >
                         {prop.character && (
                           <button
                             type="button"
@@ -952,10 +956,10 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                               onApplyFullProposal(prop, 'create');
                               markAllApplied(msg.id, prop);
                             }}
-                            className="kora-btn-glass h-8 px-3 rounded-full text-[11px] font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center gap-1 whitespace-nowrap"
+                            className="kora-btn-glass h-8 w-full px-3 rounded-full text-[11px] font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                           >
-                            <UserPlus className="w-3.5 h-3.5 text-[var(--kora-accent-text)]" />
-                            <span>새 캐릭터로 추가</span>
+                            <UserPlus className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
+                            <span className="truncate">새 캐릭터로 추가</span>
                           </button>
                         )}
                         <button
@@ -964,10 +968,10 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                             onApplyFullProposal(prop);
                             markAllApplied(msg.id, prop);
                           }}
-                          className="kora-btn-primary h-8 px-3.5 rounded-full text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+                          className="kora-btn-primary h-8 w-full px-3.5 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                         >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>전체 적용</span>
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">전체 적용</span>
                         </button>
                       </div>
                     </div>

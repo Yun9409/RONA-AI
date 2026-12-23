@@ -1429,23 +1429,27 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             </button>
           </div>
           {combinedError.isGated && (
-            <div className="flex flex-wrap items-center gap-2 pl-6">
+            <div
+              className={`grid ${
+                onOpenTokenSettingsInApp ? 'grid-cols-2' : 'grid-cols-1'
+              } gap-2 pl-6`}
+            >
               <button
                 type="button"
                 onClick={() => setTokenModalOpen(true)}
-                className="kora-btn-primary h-8 px-3.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1.5"
+                className="kora-btn-primary h-8 w-full px-3 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
               >
-                <KeyRound className="w-3.5 h-3.5" />
-                토큰 설정 열기
+                <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">토큰 설정 열기</span>
               </button>
               {onOpenTokenSettingsInApp && (
                 <button
                   type="button"
                   onClick={onOpenTokenSettingsInApp}
-                  className="kora-btn-glass h-8 px-3 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1"
+                  className="kora-btn-glass h-8 w-full px-3 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                 >
-                  <ExternalLink className="w-3 h-3" />
-                  설정 화면에서 관리
+                  <ExternalLink className="w-3 h-3 shrink-0" />
+                  <span className="truncate">설정 화면에서 관리</span>
                 </button>
               )}
             </div>
@@ -1459,7 +1463,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
       {primaryTab === 'huggingface' && (
         <div className="space-y-3.5">
           <div className="kora-surface rounded-2xl p-3.5 space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2">
               <input
                 type="text"
                 value={hfQuery}
@@ -1473,15 +1477,15 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                     : 'HuggingFace 모델 검색 (예: qwen3, gemma, flux, Neo_Dragon, wan2.2)...'
                 }
                 aria-label="HuggingFace 모델 검색"
-                className="kora-input flex-1 min-w-[180px] h-10 px-3 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none"
+                className="kora-input flex-1 min-w-0 h-10 px-3 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none"
               />
               <button
                 type="button"
                 disabled={hfSearching}
                 onClick={() => void runHuggingFaceSearch()}
-                className="kora-btn-primary min-h-[40px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="kora-btn-primary h-10 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
               >
-                <Search className={`w-3.5 h-3.5 ${hfSearching ? 'animate-spin' : ''}`} />
+                <Search className={`w-3.5 h-3.5 shrink-0 ${hfSearching ? 'animate-spin' : ''}`} />
                 검색
               </button>
             </div>
@@ -2386,7 +2390,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         <div className="space-y-3.5">
           <div className="kora-surface rounded-2xl p-3.5 space-y-3">
             {/* Search Row + NSFW Toggle */}
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <input
                 type="text"
                 value={civitaiQuery}
@@ -2396,15 +2400,15 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 }}
                 placeholder="Civitai 모델 검색 (예: illustrious, noobai, anime style, flux, detailer)..."
                 aria-label="Civitai 모델 검색"
-                className="kora-input flex-1 min-w-[180px] h-10 px-3 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none"
+                className="kora-input flex-1 min-w-0 h-10 px-3 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none"
               />
               <button
                 type="button"
                 disabled={civitaiSearching}
                 onClick={() => void runCivitaiSearch()}
-                className="kora-btn-primary min-h-[40px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="kora-btn-primary h-10 px-3.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
               >
-                <Search className={`w-3.5 h-3.5 ${civitaiSearching ? 'animate-spin' : ''}`} />
+                <Search className={`w-3.5 h-3.5 shrink-0 ${civitaiSearching ? 'animate-spin' : ''}`} />
                 검색
               </button>
               <button
@@ -2415,7 +2419,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                   saveModelHubPrefs({ civitaiNsfw: next });
                   void runCivitaiSearch({ nsfw: next });
                 }}
-                className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                className={`h-10 px-2.5 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                   civitaiNsfw
                     ? 'bg-rose-500/18 border-rose-500/55 text-rose-600 dark:text-rose-300'
                     : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -2615,7 +2619,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 <span className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 px-0.5">
                   LoRA 세부 카테고리
                 </span>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
                   {CIVITAI_LORA_TAG_OPTIONS.map((opt) => {
                     const active = civitaiTag === opt.value;
                     return (
@@ -2627,13 +2631,13 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           saveModelHubPrefs({ civitaiTag: opt.value });
                           void runCivitaiSearch({ tag: opt.value });
                         }}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                        className={`h-8 w-full px-2 rounded-lg text-[11px] font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                           active
                             ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                             : 'border-slate-200/80 dark:border-white/[0.1] bg-white/60 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'
                         }`}
                       >
-                        {opt.label}
+                        <span className="truncate">{opt.label}</span>
                       </button>
                     );
                   })}
@@ -2647,7 +2651,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 <span className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 px-0.5">
                   Checkpoint 유형
                 </span>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="grid grid-cols-4 gap-1.5">
                   {CIVITAI_CHECKPOINT_TYPE_OPTIONS.map((opt) => {
                     const active = civitaiCheckpointType === opt.value;
                     return (
@@ -2659,13 +2663,13 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           saveModelHubPrefs({ civitaiCheckpointType: opt.value });
                           void runCivitaiSearch({ checkpointType: opt.value });
                         }}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                        className={`h-8 w-full px-2 rounded-lg text-[11px] font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                           active
                             ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                             : 'border-slate-200/80 dark:border-white/[0.1] bg-white/60 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'
                         }`}
                       >
-                        {opt.label}
+                        <span className="truncate">{opt.label}</span>
                       </button>
                     );
                   })}

@@ -1400,7 +1400,11 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         </div>
 
         {/* Modern 5-Category Segmented Tab Switcher */}
-        <div className="kora-surface p-1 rounded-2xl flex items-center gap-1 overflow-x-auto no-scrollbar">
+        <div
+          role="tablist"
+          aria-label="설정 섹션"
+          className="kora-surface p-1 rounded-2xl grid grid-cols-5 items-center gap-1 w-full overflow-hidden"
+        >
           {(
             [
               { id: 'general', label: t('settings.tab.general'), icon: Settings },
@@ -1416,8 +1420,10 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               <button
                 key={item.id}
                 type="button"
+                role="tab"
+                aria-selected={selected}
                 onClick={() => setActiveSection(item.id)}
-                className={`relative flex-1 min-w-[74px] min-h-[40px] px-2.5 sm:px-3 rounded-xl text-[11.5px] sm:text-xs font-semibold leading-none flex items-center justify-center whitespace-nowrap transition-colors ${
+                className={`relative min-w-0 w-full h-10 px-0.5 sm:px-2.5 rounded-xl text-[10px] sm:text-xs font-semibold leading-none tracking-tight sm:tracking-normal flex items-center justify-center whitespace-nowrap overflow-hidden transition-colors ${
                   selected
                     ? 'text-[var(--kora-accent-text)]'
                     : 'text-slate-500 dark:text-[#9AA0A6] hover:text-slate-800 dark:hover:text-[#E3E3E3]'
@@ -1430,9 +1436,9 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     className="kora-glass-pill absolute inset-0 rounded-xl z-0"
                   />
                 )}
-                <span className="relative z-10 inline-flex items-center justify-center gap-1.5">
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{item.label}</span>
+                <span className="relative z-10 inline-flex items-center justify-center gap-1 min-w-0 max-w-full">
+                  <Icon className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
+                  <span className="truncate">{item.label}</span>
                 </span>
               </button>
             );
@@ -2057,30 +2063,34 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:flex flex-wrap items-center justify-end gap-1.5 w-full sm:w-auto shrink-0">
+                    <div
+                      className={`grid ${
+                        wallpaperDataUrl ? 'grid-cols-3' : 'grid-cols-2'
+                      } gap-1.5 w-full sm:w-auto shrink-0`}
+                    >
                       <button
                         type="button"
                         onClick={() => setWallpaperPickerOpen(true)}
-                        className="kora-btn-glass h-9 px-2.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-100 flex items-center justify-center gap-1 whitespace-nowrap"
+                        className="kora-btn-glass h-9 w-full px-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-100 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                       >
                         <Images className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
-                        KORA 갤러리에서 선택
+                        <span className="truncate">KORA 갤러리</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => wallpaperInputRef.current?.click()}
-                        className="kora-btn-glass h-9 px-2.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-100 flex items-center justify-center gap-1 whitespace-nowrap"
+                        className="kora-btn-glass h-9 w-full px-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-100 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                       >
                         <Upload className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
-                        기기 갤러리
+                        <span className="truncate">기기 갤러리</span>
                       </button>
                       {wallpaperDataUrl && (
                         <button
                           type="button"
                           onClick={() => onChangeWallpaper('')}
-                          className="col-span-2 sm:col-span-1 h-9 px-2.5 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-300 text-xs font-semibold flex items-center justify-center whitespace-nowrap"
+                          className="h-9 w-full px-2 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-300 text-xs font-semibold flex items-center justify-center whitespace-nowrap min-w-0"
                         >
-                          초기화
+                          <span className="truncate">초기화</span>
                         </button>
                       )}
                     </div>
@@ -3145,7 +3155,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               </label>
             )}
 
-            <div className="flex flex-wrap gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
               {API_PRESETS.map((preset) => {
                 const normalizedCurrent = settings.llmBaseUrl.trim().replace(/\/+$/, '');
                 const isKnownPreset = API_PRESETS.some(
@@ -3166,15 +3176,15 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                         setTimeout(() => baseUrlInputRef.current?.focus(), 0);
                       }
                     }}
-                    className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                    className={`h-9 w-full min-w-0 px-2.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap overflow-hidden inline-flex items-center justify-center gap-1.5 ${
                       isSelected
                         ? 'border border-[#3B9EFF]/55 bg-[#3B9EFF]/14 text-[#1A7FE8] dark:text-[#7CC4FF]'
                         : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                     }`}
                   >
-                    <span>{preset.label}</span>
+                    <span className="truncate">{preset.label}</span>
                     {isSelected && isRemoteApiActive && (
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 text-[10px] font-semibold">
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 text-[10px] font-semibold shrink-0">
                         사용 중
                       </span>
                     )}
@@ -3184,11 +3194,11 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
             </div>
 
             {(settings.customLlmApiPresets || []).length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                 {settings.customLlmApiPresets.map((cp) => (
                   <div
                     key={cp.id}
-                    className="inline-flex items-center rounded-lg border border-[#3B9EFF]/45 bg-[#3B9EFF]/12 overflow-hidden"
+                    className="inline-flex w-full min-w-0 items-center justify-between rounded-lg border border-[#3B9EFF]/45 bg-[#3B9EFF]/12 overflow-hidden"
                   >
                     <button
                       type="button"
@@ -3200,7 +3210,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                           activeLlmRuntime: 'api',
                         })
                       }
-                      className="min-h-[32px] px-2.5 text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] whitespace-nowrap"
+                      className="h-8 flex-1 min-w-0 px-2.5 text-left text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] truncate"
                     >
                       {cp.name}
                     </button>
@@ -3213,7 +3223,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                           ).filter((x) => x.id !== cp.id),
                         })
                       }
-                      className="min-h-[32px] px-1.5 text-slate-400 hover:text-rose-500"
+                      className="h-8 px-1.5 text-slate-400 hover:text-rose-500 shrink-0"
                       aria-label="커스텀 API 프리셋 삭제"
                     >
                       <X className="w-3 h-3" />
@@ -3616,11 +3626,11 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                       : '사용자 주소 연결'}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className={`grid ${onOpenSdStudio ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5 w-full sm:w-auto`}>
                   <button
                     type="button"
                     onClick={() => setShowSdServerAdvanced((v) => !v)}
-                    className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                    className="kora-btn-glass h-8 w-full px-2.5 rounded-lg text-[11px] font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-center whitespace-nowrap"
                   >
                     {showSdServerAdvanced ? '주소 접기' : '연결 설정'}
                   </button>
@@ -3628,10 +3638,10 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     <button
                       type="button"
                       onClick={onOpenSdStudio}
-                      className="kora-btn-primary h-7 px-2.5 rounded-lg text-[11px] font-semibold flex items-center gap-1"
+                      className="kora-btn-primary h-8 w-full px-2.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap"
                     >
-                      <Sparkles className="w-3 h-3" />
-                      Lana (이미지 생성) 열기
+                      <Sparkles className="w-3 h-3 shrink-0" />
+                      <span className="truncate">Lana 열기</span>
                     </button>
                   )}
                 </div>
@@ -4433,13 +4443,13 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               </div>
 
               {(settings.comfySavedWorkflows || []).length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                   {(settings.comfySavedWorkflows || []).map((wf) => {
                     const isSelected = settings.comfySelectedWorkflowId === wf.id;
                     return (
                       <div
                         key={wf.id}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] ${
+                        className={`inline-flex w-full min-w-0 items-center justify-between gap-1 rounded-lg border px-2 h-8 text-[11px] ${
                           isSelected
                             ? 'border-[#3B9EFF]/60 bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] font-semibold'
                             : 'border-slate-300/60 dark:border-white/10 text-slate-600 dark:text-slate-300'
@@ -4453,6 +4463,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                               comfyCustomWorkflowJson: wf.workflowJson,
                             })
                           }
+                          className="min-w-0 flex-1 truncate text-left"
                         >
                           {wf.name}
                         </button>
@@ -4468,7 +4479,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                             });
                             setComfyWfMsg(`"${wf.name}" 워크플로우를 삭제했습니다.`);
                           }}
-                          className="text-slate-400 hover:text-rose-500 ml-0.5"
+                          className="text-slate-400 hover:text-rose-500 ml-0.5 shrink-0"
                           aria-label={`${wf.name} 삭제`}
                         >
                           <X className="w-3 h-3" />
@@ -4479,45 +4490,45 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                <input
-                  ref={comfyWfFileRef}
-                  type="file"
-                  accept=".json,application/json"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    e.target.value = '';
-                    if (!f) return;
-                    const text = await f.text();
-                    const parsed = parseComfyWorkflowJson(text);
-                    if (parsed.format !== 'api' || !parsed.apiGraph) {
-                      setComfyWfMsg(
-                        parsed.error ||
-                          'ComfyUI API 포맷 JSON만 지원합니다. (개발자 메뉴 -> Save (API Format))'
-                      );
-                      return;
-                    }
-                    const pretty = JSON.stringify(parsed.apiGraph, null, 2);
-                    onUpdateSettings({
-                      comfyCustomWorkflowJson: pretty,
-                      comfySelectedWorkflowId: '__custom__',
-                    });
-                    if (!comfyWfNameDraft.trim()) {
-                      setComfyWfNameDraft(f.name.replace(/\.json$/i, ''));
-                    }
+              <input
+                ref={comfyWfFileRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!f) return;
+                  const text = await f.text();
+                  const parsed = parseComfyWorkflowJson(text);
+                  if (parsed.format !== 'api' || !parsed.apiGraph) {
                     setComfyWfMsg(
-                      `노드 ${Object.keys(parsed.apiGraph).length}개 API 워크플로우를 불러왔습니다.`
+                      parsed.error ||
+                        'ComfyUI API 포맷 JSON만 지원합니다. 개발자 메뉴의 Save API Format으로 내보내 주세요.'
                     );
-                  }}
-                />
+                    return;
+                  }
+                  const pretty = JSON.stringify(parsed.apiGraph, null, 2);
+                  onUpdateSettings({
+                    comfyCustomWorkflowJson: pretty,
+                    comfySelectedWorkflowId: '__custom__',
+                  });
+                  if (!comfyWfNameDraft.trim()) {
+                    setComfyWfNameDraft(f.name.replace(/\.json$/i, ''));
+                  }
+                  setComfyWfMsg(
+                    `노드 ${Object.keys(parsed.apiGraph).length}개 API 워크플로우를 불러왔습니다.`
+                  );
+                }}
+              />
+              <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
                   onClick={() => comfyWfFileRef.current?.click()}
-                  className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                  className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                 >
-                  <Upload className="w-3 h-3 text-[#3B9EFF]" />
-                  JSON 파일 열기
+                  <Upload className="w-3 h-3 text-[#3B9EFF] shrink-0" />
+                  <span className="truncate">JSON 열기</span>
                 </button>
                 <button
                   type="button"
@@ -4537,9 +4548,9 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     });
                     setComfyWfMsg('SDXL 기본 API 템플릿을 불러왔습니다.');
                   }}
-                  className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200"
+                  className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center whitespace-nowrap min-w-0"
                 >
-                  SDXL 템플릿
+                  <span className="truncate">SDXL 템플릿</span>
                 </button>
                 <button
                   type="button"
@@ -4562,9 +4573,9 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     });
                     setComfyWfMsg('DiT/Flux 기본 API 템플릿을 불러왔습니다.');
                   }}
-                  className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200"
+                  className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center whitespace-nowrap min-w-0"
                 >
-                  DiT/Flux 템플릿
+                  <span className="truncate">DiT/Flux 템플릿</span>
                 </button>
               </div>
 
@@ -4979,7 +4990,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   기타 커스텀 이미지 API (OpenAI · Together · Gemini REST · 사설 서버)
                 </span>
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                 {CUSTOM_IMAGE_API_TEMPLATES.map((tpl) => (
                   <button
                     key={tpl.label}
@@ -4991,9 +5002,11 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                         ...(tpl.sampleModel ? { customImageApiModel: tpl.sampleModel } : {}),
                       })
                     }
-                    className="kora-btn-glass min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                    className="kora-btn-glass h-8 w-full min-w-0 px-2 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center whitespace-nowrap overflow-hidden"
                   >
-                    {tpl.label}
+                    <span className="truncate">
+                      {tpl.label.replace(/완전\s*/g, '')}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -5404,13 +5417,13 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="grid grid-cols-5 gap-1.5">
                       {[4096, 8192, 16384, 32768, 65536].map((v) => (
                         <button
                           key={v}
                           type="button"
                           onClick={() => onUpdateSettings({ liteRtContextSize: v })}
-                          className={`min-h-[32px] px-2.5 rounded-lg text-xs font-mono tabular-nums whitespace-nowrap transition-colors ${
+                          className={`h-8 w-full px-1 rounded-lg text-[11px] sm:text-xs font-mono tabular-nums flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                             requestedLiteRtCtx === v
                               ? 'border border-[#3B9EFF]/55 bg-[#3B9EFF]/14 text-[#1A7FE8] dark:text-[#7CC4FF] font-semibold'
                               : 'kora-btn-glass text-slate-700 dark:text-slate-200'
@@ -5444,13 +5457,13 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   예상 KV 캐시 점유: 약 {estimatedKvMB} MB
                 </span>
               </div>
-              <div className="flex flex-wrap gap-1.5 pb-1">
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pb-1">
                 {[2048, 4096, 8192, 16384, 32768, 65536].map((v) => (
                   <button
                     key={v}
                     type="button"
                     onClick={() => onUpdateSettings({ contextSize: v })}
-                    className={`min-h-[32px] px-2.5 rounded-lg text-xs font-mono tabular-nums whitespace-nowrap transition-colors ${
+                    className={`h-8 w-full px-1.5 rounded-lg text-xs font-mono tabular-nums flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                       settings.contextSize === v
                         ? 'border border-[#3B9EFF]/55 bg-[#3B9EFF]/14 text-[#1A7FE8] dark:text-[#7CC4FF] font-semibold'
                         : 'kora-btn-glass text-slate-700 dark:text-slate-200'
@@ -5501,13 +5514,13 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                             : `최근 ${settings.contextMaxHistoryMessages ?? 20}개 (${Math.round((settings.contextMaxHistoryMessages ?? 20) / 2)}왕복)`}
                         </span>
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="grid grid-cols-5 gap-1.5">
                         {[
-                          { v: 10, label: '10 (5왕복)' },
-                          { v: 16, label: '16 (8왕복)' },
-                          { v: 20, label: '20 (10왕복·기본)' },
-                          { v: 30, label: '30 (15왕복)' },
-                          { v: -1, label: '전체(-1)' },
+                          { v: 10, label: '10' },
+                          { v: 16, label: '16' },
+                          { v: 20, label: '20·기본' },
+                          { v: 30, label: '30' },
+                          { v: -1, label: '전체' },
                         ].map((chip) => (
                           <button
                             key={chip.v}
@@ -5515,13 +5528,13 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                             onClick={() =>
                               onUpdateSettings({ contextMaxHistoryMessages: chip.v })
                             }
-                            className={`min-h-[30px] px-2.5 rounded-lg text-xs font-mono tabular-nums transition-colors ${
+                            className={`h-8 w-full px-1 rounded-lg text-[11px] font-mono tabular-nums flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                               (settings.contextMaxHistoryMessages ?? 20) === chip.v
                                 ? 'border border-[#3B9EFF]/55 bg-[#3B9EFF]/14 text-[#1A7FE8] dark:text-[#7CC4FF] font-semibold'
                                 : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                             }`}
                           >
-                            {chip.label}
+                            <span className="truncate">{chip.label}</span>
                           </button>
                         ))}
                       </div>
@@ -5546,13 +5559,13 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                       <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
                         응답 예약 토큰 (출력 잘림 방지)
                       </label>
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="grid grid-cols-4 gap-1.5">
                         {[512, 1024, 2048, 4096].map((rv) => (
                           <button
                             key={rv}
                             type="button"
                             onClick={() => onUpdateSettings({ contextReserveTokens: rv })}
-                            className={`min-h-[30px] px-2.5 rounded-lg text-xs font-mono tabular-nums transition-colors ${
+                            className={`h-8 w-full px-1.5 rounded-lg text-xs font-mono tabular-nums flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                               (settings.contextReserveTokens ?? 1024) === rv
                                 ? 'border border-[#3B9EFF]/55 bg-[#3B9EFF]/14 text-[#1A7FE8] dark:text-[#7CC4FF] font-semibold'
                                 : 'kora-btn-glass text-slate-700 dark:text-slate-200'
@@ -6004,10 +6017,10 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                         manageCategory: 'llm',
                       })
                     }
-                    className="kora-btn-glass h-9 px-2 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-100 flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-50"
+                    className="kora-btn-glass h-9 w-full min-w-0 px-2 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-100 flex items-center justify-center gap-1 whitespace-nowrap overflow-hidden disabled:opacity-50"
                   >
                     <Layers className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
-                    <span>모델 허브 · 모델 관리 열기</span>
+                    <span className="truncate">모델 허브 · 관리</span>
                   </button>
 
                   <button
@@ -6482,9 +6495,9 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 칸의 숫자를 모두 지우고 원하는 값을 자유롭게 입력할 수 있습니다. -1을 입력하면 출력 길이 제한을 두지 않습니다.
               </p>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="grid grid-cols-5 gap-1.5">
                 {[
-                  { v: -1, label: '-1 (제한없음)' },
+                  { v: -1, label: '제한없음' },
                   { v: 1024, label: '1024' },
                   { v: 2048, label: '2048' },
                   { v: 4096, label: '4096' },
@@ -6494,13 +6507,13 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     key={chip.v}
                     type="button"
                     onClick={() => onUpdateSettings({ maxTokens: chip.v })}
-                    className={`min-h-[32px] px-2.5 rounded-lg text-xs font-mono tabular-nums whitespace-nowrap transition-colors ${
+                    className={`h-8 w-full px-1 rounded-lg text-[11px] sm:text-xs font-mono tabular-nums flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                       settings.maxTokens === chip.v
                         ? 'border border-[#3B9EFF]/55 bg-[#3B9EFF]/14 text-[#1A7FE8] dark:text-[#7CC4FF] font-semibold'
                         : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                     }`}
                   >
-                    {chip.label}
+                    <span className="truncate">{chip.label}</span>
                   </button>
                 ))}
               </div>

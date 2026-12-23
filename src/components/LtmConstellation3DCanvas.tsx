@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Orbit, Pause, RotateCcw, Sparkles, ZoomIn, ZoomOut } from 'lucide-react';
-import type { CharacterCard, LtmMemoryNode } from '../types/studio';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { Sparkles } from 'lucide-react';
+import type { CharacterCard, LtmMemoryNode, LtmRelationType } from '../types/studio';
 import { inferLtmCategory, LTM_CATEGORY_META, RELATION_META } from '../utils/ltmEngine';
 
 interface LtmConstellation3DCanvasProps {
@@ -11,6 +11,10 @@ interface LtmConstellation3DCanvasProps {
   focusedAnchorId: string | null;
   turnInterval: number;
   smoothMotionEnabled: boolean;
+  showAllLabels?: boolean;
+  autoOrbit?: boolean;
+  resetSignal?: number;
+  fullscreen?: boolean;
   onSelectMemory: (memoryId: string) => void;
   onToggleAnchor: (anchorId: string | null) => void;
 }
@@ -20,8 +24,8 @@ interface Node3D {
   kind: 'anchor' | 'memory';
   isUser?: boolean;
   label: string;
-  shortLabel: string;
   color: string;
+  haloTint: string;
   radius: number;
   importance: number;
   pinned: boolean;
@@ -39,7 +43,10 @@ interface Edge3D {
   fromId: string;
   toId: string;
   color: string;
+  dashed: boolean;
   kind: 'anchor_link' | 'char_bridge' | 'timeline' | 'semantic';
+  relationType?: LtmRelationType;
+  relationLabel?: string;
   memoryId?: string;
   curveSign: number;
   pulseSpeed: number;
@@ -69,6 +76,15 @@ interface ProjectedItem {
   isFocusedAnchor: boolean;
 }
 
+interface MidpointBadgeCandidate {
+  x: number;
+  y: number;
+  label: string;
+  color: string;
+  priority: number;
+  alpha: number;
+}
+
 function hashSeed(input: string): number {
   let h = 2166136261;
   for (let i = 0; i < input.length; i += 1) {
@@ -78,8 +94,8 @@ function hashSeed(input: string): number {
   return (h >>> 0) / 4294967295;
 }
 
-function hexToRgba(hex: string, alpha: number): string {
-  const clean = (hex || '#818CF8').replace('#', '').trim();
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = (hex || '#93C5FD').replace('#', '').trim();
   const full =
     clean.length === 3
       ? clean
@@ -88,11 +104,21 @@ function hexToRgba(hex: string, alpha: number): string {
           .join('')
       : clean.padEnd(6, '8').slice(0, 6);
   const num = parseInt(full, 16);
-  if (!Number.isFinite(num)) return `rgba(129, 140, 248, ${alpha})`;
-  const r = (num >> 16) & 255;
-  const g = (num >> 8) & 255;
-  const b = num & 255;
+  if (!Number.isFinite(num)) return [147, 197, 253];
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const [r, g, b] = hexToRgb(hex);
   return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha)).toFixed(3)})`;
+}
+
+function softenToPastelHex(hex: string, mixWhite = 0.28): string {
+  const [r, g, b] = hexToRgb(hex);
+  const nr = Math.round(r + (255 - r) * mixWhite);
+  const ng = Math.round(g + (255 - g) * mixWhite);
+  const nb = Math.round(b + (255 - b) * mixWhite);
+  return `#${nr.toString(16).padStart(2, '0')}${ng.toString(16).padStart(2, '0')}${nb.toString(16).padStart(2, '0')}`;
 }
 
 function normalizeAngleDiff(target: number, current: number): number {
@@ -102,16 +128,33 @@ function normalizeAngleDiff(target: number, current: number): number {
   return diff;
 }
 
-const ANCHOR_PALETTE = [
-  '#38BDF8',
-  '#A78BFA',
-  '#F472B6',
-  '#34D399',
-  '#FBBF24',
-  '#FB7185',
-  '#60A5FA',
-  '#2DD4BF',
+const ANCHOR_PASTEL_PALETTE = [
+  '#93C5FD', // Ice Blue
+  '#C4B5FD', // Soft Lavender
+  '#FDA4AF', // Soft Rose
+  '#FCD34D', // Warm Amber
+  '#6EE7B7', // Soft Mint
+  '#A5B4FC', // Periwinkle
+  '#F9A8D4', // Rose Petal
+  '#7DD3FC', // Sky Ice
 ];
+
+const CATEGORY_PASTEL_TINT: Record<string, string> = {
+  event: '#93C5FD',
+  emotion: '#FDA4AF',
+  relationship: '#C4B5FD',
+  fact: '#FCD34D',
+};
+
+const RELATION_PASTEL_TINT: Partial<Record<LtmRelationType, string>> = {
+  trust: '#93C5FD',
+  affection: '#FDA4AF',
+  promise: '#FCD34D',
+  secret: '#C4B5FD',
+  conflict: '#FCA5A5',
+  event: '#7DD3FC',
+  neutral: '#CBD5E1',
+};
 
 function build3DConstellation(
   memories: LtmMemoryNode[],
@@ -161,7 +204,7 @@ function build3DConstellation(
   }
 
   const entityList = Array.from(entityMap.values());
-  const anchorRadius = entityList.length <= 2 ? 92 : 120;
+  const anchorRadius = entityList.length <= 2 ? 96 : 124;
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
 
   entityList.forEach((ent, idx) => {
@@ -185,14 +228,15 @@ function build3DConstellation(
       z = anchorRadius * Math.sin(phi) * Math.sin(theta);
     }
     const isUser = ent.kind === 'user';
+    const tint = isUser ? '#93C5FD' : ANCHOR_PASTEL_PALETTE[(idx + 1) % ANCHOR_PASTEL_PALETTE.length];
     const node: Node3D = {
       id: `anchor:${ent.id}`,
       kind: 'anchor',
       isUser,
-      label: isUser ? `${ent.name} (나)` : ent.name,
-      shortLabel: ent.name.slice(0, 2),
-      color: isUser ? '#38BDF8' : ANCHOR_PALETTE[(idx + 1) % ANCHOR_PALETTE.length],
-      radius: isUser ? 14 : 12,
+      label: isUser ? `${ent.name} · 나` : ent.name,
+      color: tint,
+      haloTint: tint,
+      radius: isUser ? 6.4 : 5.8,
       importance: 5,
       pinned: true,
       hasCharToChar: false,
@@ -200,13 +244,13 @@ function build3DConstellation(
       y,
       z,
       phase: hashSeed(ent.id) * Math.PI * 2,
-      twinkleSpeed: 1.1,
+      twinkleSpeed: 0.9,
     };
     nodes.push(node);
     nodeMap.set(node.id, node);
   });
 
-  // 2. Seed memory star nodes on 3D spherical nebula shell biased toward connected anchors
+  // 2. Seed memory point-light nodes on 3D spherical shell biased toward connected anchors
   const memCount = memories.length;
   memories.forEach((mem, idx) => {
     const cat = inferLtmCategory(mem);
@@ -227,7 +271,6 @@ function build3DConstellation(
       linkedAnchorIds.add(`anchor:${mem.primaryCharId}`);
     }
 
-    // Initial Fibonacci sphere position blended with anchor centroid
     const t = (idx + 0.5) / Math.max(1, memCount);
     const phi = Math.acos(1 - 2 * t);
     const theta = goldenAngle * idx + s1 * 1.4;
@@ -257,16 +300,20 @@ function build3DConstellation(
     const imp = mem.importance || 3;
     const hasCharToChar = (mem.interactions || []).some((l) => l.isCharToChar);
     const primaryRel = mem.interactions?.[0]?.relationType;
-    const color =
-      (primaryRel && RELATION_META[primaryRel]?.color) || catMeta?.color || '#818CF8';
+    const rawColor =
+      (primaryRel && RELATION_META[primaryRel]?.color) || catMeta?.color || '#93C5FD';
+    const haloTint =
+      (primaryRel && RELATION_PASTEL_TINT[primaryRel]) ||
+      CATEGORY_PASTEL_TINT[cat] ||
+      softenToPastelHex(rawColor, 0.34);
 
     const node: Node3D = {
       id: `mem:${mem.id}`,
       kind: 'memory',
       label: mem.title || '기억',
-      shortLabel: (mem.title || '기억').slice(0, 12),
-      color,
-      radius: 4.8 + imp * 1.15 + (mem.pinned ? 1.4 : 0),
+      color: rawColor,
+      haloTint,
+      radius: 3.5 + imp * 0.45 + (mem.pinned ? 0.5 : 0),
       importance: imp,
       pinned: Boolean(mem.pinned),
       hasCharToChar,
@@ -274,7 +321,7 @@ function build3DConstellation(
       y,
       z,
       phase: s3 * Math.PI * 2,
-      twinkleSpeed: 1.5 + s1 * 1.8,
+      twinkleSpeed: 1.15 + s1 * 1.1,
       memory: mem,
     };
     nodes.push(node);
@@ -284,7 +331,10 @@ function build3DConstellation(
       fromId: string,
       toId: string,
       edgeColor: string,
+      dashed: boolean,
       kind: Edge3D['kind'],
+      relationType?: LtmRelationType,
+      relationLabel?: string,
       memoryId?: string
     ) => {
       if (fromId === toId) return;
@@ -297,16 +347,44 @@ function build3DConstellation(
         fromId,
         toId,
         color: edgeColor,
+        dashed,
         kind,
+        relationType,
+        relationLabel,
         memoryId,
         curveSign: h > 0.5 ? 1 : -1,
-        pulseSpeed: 0.16 + h * 0.18,
+        pulseSpeed: 0.14 + h * 0.14,
         pulseOffset: h,
       });
     };
 
     for (const aid of linkedAnchorIds) {
-      addEdge(aid, node.id, color, hasCharToChar ? 'char_bridge' : 'anchor_link', mem.id);
+      const rawEntityId = aid.replace(/^anchor:/, '');
+      const matchedInter = (mem.interactions || []).find(
+        (l) => l.fromId === rawEntityId || l.toId === rawEntityId
+      );
+      const relType = matchedInter?.relationType || primaryRel;
+      const isPromise = relType === 'promise';
+      const relLabel = relType ? RELATION_META[relType]?.label : catMeta?.label;
+      const lineColor = isPromise
+        ? '#FCD34D'
+        : relType === 'affection'
+          ? '#FDA4AF'
+          : relType === 'conflict'
+            ? '#FCA5A5'
+            : relType === 'secret'
+              ? '#C4B5FD'
+              : '#93C5FD';
+      addEdge(
+        aid,
+        node.id,
+        lineColor,
+        isPromise,
+        hasCharToChar ? 'char_bridge' : 'anchor_link',
+        relType,
+        relLabel,
+        mem.id
+      );
     }
 
     for (const inter of mem.interactions || []) {
@@ -314,14 +392,26 @@ function build3DConstellation(
         const a1 = `anchor:${inter.fromId}`;
         const a2 = `anchor:${inter.toId}`;
         if (nodeMap.has(a1) && nodeMap.has(a2)) {
-          const rc = RELATION_META[inter.relationType]?.color || '#2DD4BF';
-          addEdge(a1, a2, rc, 'char_bridge', mem.id);
+          const isPromise = inter.relationType === 'promise';
+          const rc = isPromise
+            ? '#FCD34D'
+            : RELATION_PASTEL_TINT[inter.relationType] || '#93C5FD';
+          addEdge(
+            a1,
+            a2,
+            rc,
+            isPromise,
+            'char_bridge',
+            inter.relationType,
+            RELATION_META[inter.relationType]?.label,
+            mem.id
+          );
         }
       }
     }
   });
 
-  // 3. Connect timeline & shared-keyword synapses between memory nodes
+  // 3. Connect timeline (warm amber dashed) & shared-keyword (silver-blue solid) links
   const bySession = new Map<string, LtmMemoryNode[]>();
   for (const m of memories) {
     const list = bySession.get(m.sessionId) || [];
@@ -340,28 +430,31 @@ function build3DConstellation(
           id: key,
           fromId: `mem:${a.id}`,
           toId: `mem:${b.id}`,
-          color: '#6366F1',
+          color: '#FCD34D',
+          dashed: true,
           kind: 'timeline',
+          relationLabel: '시간순',
           memoryId: a.id,
           curveSign: h > 0.5 ? 1 : -1,
-          pulseSpeed: 0.14 + h * 0.12,
+          pulseSpeed: 0.12 + h * 0.1,
           pulseOffset: h,
         });
       }
     }
   }
 
-  // Shared keyword semantic links (capped for crispness)
   const kwLimit = Math.min(memories.length, 60);
   for (let i = 0; i < kwLimit; i += 1) {
     const a = memories[i];
-    const kwA = new Set((a.keywords || []).map((k) => k.trim().toLowerCase()).filter((k) => k.length >= 2));
+    const kwA = new Set(
+      (a.keywords || []).map((k) => k.trim().toLowerCase()).filter((k) => k.length >= 2)
+    );
     if (kwA.size === 0) continue;
     let addedForA = 0;
     for (let j = i + 1; j < kwLimit && addedForA < 2; j += 1) {
       const b = memories[j];
-      const shared = (b.keywords || []).some((k) => kwA.has(k.trim().toLowerCase()));
-      if (!shared) continue;
+      const sharedKw = (b.keywords || []).find((k) => kwA.has(k.trim().toLowerCase()));
+      if (!sharedKw) continue;
       const key = `mem:${a.id}::mem:${b.id}::semantic`;
       if (edgeKeys.has(key)) continue;
       edgeKeys.add(key);
@@ -370,18 +463,20 @@ function build3DConstellation(
         id: key,
         fromId: `mem:${a.id}`,
         toId: `mem:${b.id}`,
-        color: '#818CF8',
+        color: '#CBD5E1',
+        dashed: false,
         kind: 'semantic',
+        relationLabel: sharedKw.slice(0, 10),
         memoryId: a.id,
         curveSign: h > 0.5 ? 1 : -1,
-        pulseSpeed: 0.19 + h * 0.15,
+        pulseSpeed: 0.15 + h * 0.12,
         pulseOffset: h,
       });
       addedForA += 1;
     }
   }
 
-  // 4. Lightweight 3D Force-Directed relaxation (44 iterations)
+  // 4. Lightweight 3D Force-Directed relaxation
   const iterations = nodes.length > 80 ? 28 : 44;
   const vx = new Float64Array(nodes.length);
   const vy = new Float64Array(nodes.length);
@@ -391,7 +486,6 @@ function build3DConstellation(
 
   for (let iter = 0; iter < iterations; iter += 1) {
     const cooling = 1 - iter / iterations;
-    // Repulsion
     for (let i = 0; i < nodes.length; i += 1) {
       const ni = nodes[i];
       for (let j = i + 1; j < nodes.length; j += 1) {
@@ -414,7 +508,6 @@ function build3DConstellation(
       }
     }
 
-    // Spring attraction along synapses
     for (const e of edges) {
       const i = idxById.get(e.fromId);
       const j = idxById.get(e.toId);
@@ -425,7 +518,7 @@ function build3DConstellation(
       const dy = nj.y - ni.y;
       const dz = nj.z - ni.z;
       const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
-      const targetLen = e.kind === 'anchor_link' ? 112 : e.kind === 'char_bridge' ? 132 : 96;
+      const targetLen = e.kind === 'anchor_link' ? 114 : e.kind === 'char_bridge' ? 136 : 98;
       const k = e.kind === 'anchor_link' ? 0.024 : 0.014;
       const force = (dist - targetLen) * k;
       const fx = (dx / dist) * force;
@@ -439,7 +532,6 @@ function build3DConstellation(
       vz[j] -= fz;
     }
 
-    // Spherical nebula boundary gravity + apply velocity
     for (let i = 0; i < nodes.length; i += 1) {
       const n = nodes[i];
       const r = Math.sqrt(n.x * n.x + n.y * n.y + n.z * n.z) || 1;
@@ -458,21 +550,22 @@ function build3DConstellation(
   return { nodes, edges };
 }
 
-const BACKGROUND_DUST: DustStar[] = Array.from({ length: 130 }, (_, i) => {
+// Restrained, ultra-faint distant dust so primary point lights dominate the pitch-black void
+const BACKGROUND_DUST: DustStar[] = Array.from({ length: 56 }, (_, i) => {
   const s1 = hashSeed(`dust-x-${i}`);
   const s2 = hashSeed(`dust-y-${i}`);
   const s3 = hashSeed(`dust-z-${i}`);
   const theta = s1 * Math.PI * 2;
   const phi = Math.acos(1 - 2 * s2);
-  const rad = 320 + s3 * 240;
+  const rad = 340 + s3 * 240;
   return {
     x: rad * Math.sin(phi) * Math.cos(theta),
     y: rad * Math.cos(phi),
     z: rad * Math.sin(phi) * Math.sin(theta),
-    r: 0.55 + (i % 4 === 0 ? 0.95 : i % 2 === 0 ? 0.45 : 0.2),
-    alpha: 0.16 + s3 * 0.44,
+    r: 0.4 + (i % 5 === 0 ? 0.45 : 0.2),
+    alpha: 0.045 + s3 * 0.095,
     phase: s1 * Math.PI * 2,
-    tint: i % 5 === 0 ? '#BAE6FD' : i % 7 === 0 ? '#DDD6FE' : '#E2E8F0',
+    tint: i % 4 === 0 ? '#CBD5E1' : '#E2E8F0',
   };
 });
 
@@ -484,6 +577,10 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
   focusedAnchorId,
   turnInterval,
   smoothMotionEnabled,
+  showAllLabels = false,
+  autoOrbit = true,
+  resetSignal = 0,
+  fullscreen = false,
   onSelectMemory,
   onToggleAnchor,
 }) => {
@@ -492,16 +589,18 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [autoOrbit, setAutoOrbit] = useState(true);
-  const autoOrbitRef = useRef(true);
+
+  const autoOrbitRef = useRef(autoOrbit);
   autoOrbitRef.current = autoOrbit;
+  const showAllLabelsRef = useRef(showAllLabels);
+  showAllLabelsRef.current = showAllLabels;
 
   const graph3D = useMemo(
     () => build3DConstellation(memories, characters, userName),
     [memories, characters, userName]
   );
 
-  // Camera state stored in ref for 60fps butter-smooth rendering without React re-renders
+  // Camera state stored in ref for 60fps rendering without React re-renders
   const camRef = useRef({
     yaw: 0.35,
     pitch: 0.22,
@@ -521,19 +620,8 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
   smoothMotionRef.current = smoothMotionEnabled;
   const projectedRef = useRef<ProjectedItem[]>([]);
 
-  // Pointer & pinch tracking
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const gestureRef = useRef<{
-    dragging: boolean;
-    pinching: boolean;
-    downX: number;
-    downY: number;
-    lastX: number;
-    lastY: number;
-    totalMove: number;
-    startPinchDist: number;
-    startZoom: number;
-  }>({
+  const gestureRef = useRef({
     dragging: false,
     pinching: false,
     downX: 0,
@@ -547,7 +635,6 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
 
   const focusNode3D = (node: Node3D | undefined) => {
     if (!node) return;
-    // Rotate camera so `node` faces front (+Z after rotation)
     const targetYaw = Math.atan2(-node.x, node.z);
     const horiz = Math.hypot(node.x, node.z);
     const targetPitch = Math.max(-1.05, Math.min(1.05, Math.atan2(node.y, horiz || 1)));
@@ -557,28 +644,23 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
     camRef.current.velPitch = 0;
   };
 
-  // Focus camera smoothly whenever selectedMemoryId changes externally (e.g. clicking list card)
   useEffect(() => {
     if (!selectedMemoryId) return;
     const node = graph3D.nodes.find((n) => n.id === `mem:${selectedMemoryId}`);
     if (node) focusNode3D(node);
   }, [selectedMemoryId, graph3D.nodes]);
 
-  const handleZoomBy = (delta: number) => {
-    const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, camRef.current.zoom + delta));
-    camRef.current.targetZoom = next;
-  };
-
-  const handleResetView = () => {
+  // Reset camera angle & zoom when parent triggers resetSignal
+  useEffect(() => {
+    if (resetSignal <= 0) return;
     camRef.current.targetYaw = 0.35;
     camRef.current.targetPitch = 0.22;
     camRef.current.targetZoom = 1;
     camRef.current.velYaw = 0;
     camRef.current.velPitch = 0;
-    onToggleAnchor(null);
-  };
+  }, [resetSignal]);
 
-  // Wheel zoom listener (non-passive so we prevent page scroll while zooming graph)
+  // Non-passive wheel zoom listener
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -592,7 +674,7 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
     return () => canvas.removeEventListener('wheel', onWheel);
   }, [memories.length]);
 
-  // Main 3D HTML5 Canvas render loop with ResizeObserver + visibility pause
+  // Main 3D HTML5 Canvas render loop
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -618,9 +700,6 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
 
     const ro = new ResizeObserver(syncSize);
     ro.observe(container);
-
-    const nodeById = new Map<string, Node3D>();
-    for (const n of graph3D.nodes) nodeById.set(n.id, n);
 
     let rafId = 0;
     let lastTime = performance.now();
@@ -652,7 +731,7 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
           cam.yaw += cam.velYaw;
           cam.velYaw *= Math.pow(0.04, dt);
         } else if (autoOrbitRef.current && motionOn) {
-          cam.yaw += dt * 0.11;
+          cam.yaw += dt * 0.1;
         }
       }
 
@@ -680,6 +759,7 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
       }
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
       ctx.clearRect(0, 0, width, height);
 
       const cx = width * 0.5;
@@ -688,46 +768,19 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
       const focal = 620;
       const camDist = 560 / cam.zoom;
 
-      // 1. Deep space cosmic nebula backdrop
+      // 1. Deep, pure pitch-black dark void backdrop (#050508 ~ #08090E)
       const bgGrad = ctx.createRadialGradient(
-        cx + Math.sin(cam.yaw) * 32,
-        cy - Math.sin(cam.pitch) * 24,
-        10,
         cx,
         cy,
-        Math.max(width, height) * 0.78
+        0,
+        cx,
+        cy,
+        Math.max(width, height) * 0.72
       );
-      bgGrad.addColorStop(0, '#0F1733');
-      bgGrad.addColorStop(0.42, '#080D1F');
-      bgGrad.addColorStop(1, '#03050D');
+      bgGrad.addColorStop(0, '#08090E');
+      bgGrad.addColorStop(0.55, '#06070B');
+      bgGrad.addColorStop(1, '#050508');
       ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, width, height);
-
-      // Soft dual nebula cloud tints
-      const neb1 = ctx.createRadialGradient(
-        cx - width * 0.18 + Math.cos(cam.yaw) * 24,
-        cy - height * 0.14,
-        0,
-        cx - width * 0.18,
-        cy - height * 0.14,
-        width * 0.45
-      );
-      neb1.addColorStop(0, 'rgba(99, 102, 241, 0.14)');
-      neb1.addColorStop(1, 'rgba(99, 102, 241, 0)');
-      ctx.fillStyle = neb1;
-      ctx.fillRect(0, 0, width, height);
-
-      const neb2 = ctx.createRadialGradient(
-        cx + width * 0.22 - Math.sin(cam.yaw) * 26,
-        cy + height * 0.18,
-        0,
-        cx + width * 0.22,
-        cy + height * 0.18,
-        width * 0.42
-      );
-      neb2.addColorStop(0, 'rgba(56, 189, 248, 0.11)');
-      neb2.addColorStop(1, 'rgba(56, 189, 248, 0)');
-      ctx.fillStyle = neb2;
       ctx.fillRect(0, 0, width, height);
 
       const cosY = Math.cos(cam.yaw);
@@ -736,10 +789,8 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
       const sinP = Math.sin(cam.pitch);
 
       const projectPoint = (px: number, py: number, pz: number) => {
-        // Yaw around Y
         const x1 = px * cosY + pz * sinY;
         const z1 = -px * sinY + pz * cosY;
-        // Pitch around X
         const y2 = py * cosP - z1 * sinP;
         const z2 = py * sinP + z1 * cosP;
         const denom = Math.max(90, camDist - z2);
@@ -752,18 +803,18 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
         };
       };
 
-      // 2. Parallax 3D Stardust Field
+      // 2. Ultra-faint distant dust (subdued so primary point lights carry all contrast)
       for (const dust of BACKGROUND_DUST) {
         const p = projectPoint(dust.x, dust.y, dust.z);
-        if (p.sx < -8 || p.sx > width + 8 || p.sy < -8 || p.sy > height + 8) continue;
-        const twinkle = motionOn ? 0.65 + 0.35 * Math.sin(tSec * 1.4 + dust.phase) : 0.85;
+        if (p.sx < -4 || p.sx > width + 4 || p.sy < -4 || p.sy > height + 4) continue;
+        const twinkle = motionOn ? 0.75 + 0.25 * Math.sin(tSec * 1.1 + dust.phase) : 0.85;
         ctx.fillStyle = hexToRgba(dust.tint, dust.alpha * twinkle);
         ctx.beginPath();
-        ctx.arc(p.sx, p.sy, Math.max(0.5, dust.r * Math.min(1.4, p.scale * 0.9)), 0, Math.PI * 2);
+        ctx.arc(p.sx, p.sy, Math.max(0.4, dust.r * Math.min(1.15, p.scale * 0.8)), 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // 3. Project all nodes
+      // 3. Project all 3D nodes
       const selMemId = selectedMemoryIdRef.current;
       const focAncId = focusedAnchorIdRef.current;
       const projMap = new Map<string, ProjectedItem>();
@@ -772,7 +823,7 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
       for (const node of graph3D.nodes) {
         const p = projectPoint(node.x, node.y, node.z);
         const depthNorm = Math.max(0, Math.min(1, (p.rz + 260) / 520));
-        const depthAlpha = 0.28 + depthNorm * 0.72;
+        const depthAlpha = 0.32 + depthNorm * 0.68;
         const isSelected = Boolean(selMemId && node.id === `mem:${selMemId}`);
         const isFocusedAnchor = Boolean(focAncId && node.id === `anchor:${focAncId}`);
         let linkedToFocus = true;
@@ -788,7 +839,7 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
           sy: p.sy,
           rz: p.rz,
           scale: p.scale,
-          radiusPx: Math.max(2.6, node.radius * Math.min(1.9, p.scale)),
+          radiusPx: Math.max(3.2, node.radius * Math.min(1.55, Math.max(0.75, p.scale))),
           depthAlpha,
           linkedToFocus,
           isSelected,
@@ -798,16 +849,17 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
         projectedList.push(item);
       }
 
-      // 4. Draw Curved Neural Synapse Pathways + Flowing Signal Pulse Particles
+      // 4. Delicate 0.9~1.2px Optical-Fiber Filaments (solid ice-blue/silver & dashed amber/gold)
       const selectedNodeKey = selMemId ? `mem:${selMemId}` : null;
       const focusedAnchorKey = focAncId ? `anchor:${focAncId}` : null;
+      const badgeCandidates: MidpointBadgeCandidate[] = [];
 
       for (const edge of graph3D.edges) {
         const a = projMap.get(edge.fromId);
         const b = projMap.get(edge.toId);
         if (!a || !b) continue;
 
-        const isActiveSynapse =
+        const isActiveLink =
           (selectedNodeKey &&
             (edge.fromId === selectedNodeKey ||
               edge.toId === selectedNodeKey ||
@@ -816,186 +868,188 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
             (edge.fromId === focusedAnchorKey || edge.toId === focusedAnchorKey));
 
         const avgDepth = (a.depthAlpha + b.depthAlpha) * 0.5;
-        const baseAlpha = isActiveSynapse
-          ? Math.min(0.95, 0.55 + avgDepth * 0.42)
+        const lineAlpha = isActiveLink
+          ? Math.min(0.82, 0.44 + avgDepth * 0.38)
           : selectedNodeKey
-            ? avgDepth * 0.2
-            : edge.kind === 'char_bridge'
-              ? avgDepth * 0.52
-              : edge.kind === 'timeline'
-                ? avgDepth * 0.34
-                : avgDepth * 0.42;
+            ? avgDepth * 0.14
+            : edge.dashed
+              ? avgDepth * 0.3
+              : avgDepth * 0.34;
 
-        // Curved quadratic Bezier control point (organic neural dendrite curve)
         const mx = (a.sx + b.sx) * 0.5;
         const my = (a.sy + b.sy) * 0.5;
         const dx = b.sx - a.sx;
         const dy = b.sy - a.sy;
         const len = Math.hypot(dx, dy) || 1;
-        const bend = Math.min(28, len * 0.14) * edge.curveSign;
+        // Subtle refined filament curvature
+        const bend = Math.min(14, len * 0.065) * edge.curveSign;
         const cpx = mx - (dy / len) * bend;
         const cpy = my + (dx / len) * bend;
 
         ctx.save();
-        if (edge.kind === 'timeline' && !isActiveSynapse) {
-          ctx.setLineDash([4, 5]);
-        } else if (edge.kind === 'char_bridge' && !isActiveSynapse) {
-          ctx.setLineDash([6, 4]);
+        if (edge.dashed) {
+          ctx.setLineDash([4, 4]);
         }
         ctx.beginPath();
         ctx.moveTo(a.sx, a.sy);
         ctx.quadraticCurveTo(cpx, cpy, b.sx, b.sy);
-        ctx.strokeStyle = hexToRgba(edge.color, baseAlpha);
-        ctx.lineWidth = isActiveSynapse ? 2.1 : edge.kind === 'char_bridge' ? 1.35 : 0.95;
+        ctx.strokeStyle = hexToRgba(edge.color, lineAlpha);
+        ctx.lineWidth = isActiveLink ? 1.18 : 0.92;
         ctx.stroke();
-
-        // Active synapse firing outer glow
-        if (isActiveSynapse) {
-          ctx.strokeStyle = hexToRgba(edge.color, 0.24);
-          ctx.lineWidth = 5.2;
-          ctx.stroke();
-        }
         ctx.restore();
 
-        // Flowing Neural Pulse Particles along synapse
-        if (motionOn && (isActiveSynapse || avgDepth > 0.48)) {
-          const speed = isActiveSynapse ? edge.pulseSpeed * 2.1 : edge.pulseSpeed;
-          const pulseCount = isActiveSynapse ? 2 : 1;
-          for (let pi = 0; pi < pulseCount; pi += 1) {
-            const u = (tSec * speed + edge.pulseOffset + pi * 0.5) % 1;
-            const inv = 1 - u;
-            const px = inv * inv * a.sx + 2 * inv * u * cpx + u * u * b.sx;
-            const py = inv * inv * a.sy + 2 * inv * u * cpy + u * u * b.sy;
-            const pr = isActiveSynapse ? 2.5 : 1.55;
-            const pGlow = ctx.createRadialGradient(px, py, 0, px, py, pr * 3.4);
-            pGlow.addColorStop(0, '#FFFFFF');
-            pGlow.addColorStop(0.35, hexToRgba(edge.color, isActiveSynapse ? 0.9 : 0.65));
-            pGlow.addColorStop(1, hexToRgba(edge.color, 0));
-            ctx.fillStyle = pGlow;
-            ctx.beginPath();
-            ctx.arc(px, py, pr * 3.4, 0, Math.PI * 2);
-            ctx.fill();
-          }
+        // Restrained micro photon travel along active links only
+        if (motionOn && isActiveLink && len > 42) {
+          const u = (tSec * edge.pulseSpeed * 1.5 + edge.pulseOffset) % 1;
+          const inv = 1 - u;
+          const px = inv * inv * a.sx + 2 * inv * u * cpx + u * u * b.sx;
+          const py = inv * inv * a.sy + 2 * inv * u * cpy + u * u * b.sy;
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          const pGlow = ctx.createRadialGradient(px, py, 0, px, py, 5.5);
+          pGlow.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
+          pGlow.addColorStop(0.45, hexToRgba(edge.color, 0.28));
+          pGlow.addColorStop(1, hexToRgba(edge.color, 0));
+          ctx.fillStyle = pGlow;
+          ctx.beginPath();
+          ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Collect midpoint capsule badge candidates for selected links & zoomed-in front links
+        const wantsBadge =
+          Boolean(edge.relationLabel) &&
+          len >= 50 &&
+          (isActiveLink || (cam.zoom >= 1.25 && avgDepth >= 0.62 && edge.kind !== 'semantic'));
+        if (wantsBadge && edge.relationLabel) {
+          const midX = 0.25 * a.sx + 0.5 * cpx + 0.25 * b.sx;
+          const midY = 0.25 * a.sy + 0.5 * cpy + 0.25 * b.sy;
+          const relBoost =
+            edge.kind === 'anchor_link' || edge.kind === 'char_bridge' ? 70 : 0;
+          badgeCandidates.push({
+            x: midX,
+            y: midY,
+            label: edge.relationLabel,
+            color: edge.color,
+            priority:
+              (isActiveLink ? 200 : 80) + relBoost + avgDepth * 40 + Math.min(30, len * 0.1),
+            alpha: isActiveLink ? 0.96 : Math.min(0.84, avgDepth),
+          });
         }
       }
 
-      // 5. Sort back-to-front by rotated z for proper 3D painter order
+      // 5. Sort back-to-front by rotated Z
       projectedList.sort((a, b) => a.rz - b.rz);
       projectedRef.current = projectedList;
 
-      // 6. Render Nodes (Entity Hubs + Sparkling Memory Stars)
+      // 6. Additive Screen-Blend Radial Point-Light Bloom (Zero spikes, zero rings, zero badges)
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
       for (const item of projectedList) {
-        const { node, sx, sy, radiusPx, depthAlpha, linkedToFocus, isSelected, isFocusedAnchor } =
+        const { node, sx, sy, scale, depthAlpha, linkedToFocus, isSelected, isFocusedAnchor } =
           item;
-        const alpha = linkedToFocus ? depthAlpha : depthAlpha * 0.24;
+        const baseAlpha = linkedToFocus ? depthAlpha : depthAlpha * 0.22;
+        const isAnchor = node.kind === 'anchor';
+        const isHighlighted = isSelected || isFocusedAnchor;
 
-        if (node.kind === 'anchor') {
-          // Entity Hub Node
-          const auraR = radiusPx * (isFocusedAnchor ? 3.2 : 2.3);
-          const aura = ctx.createRadialGradient(sx, sy, radiusPx * 0.4, sx, sy, auraR);
-          aura.addColorStop(0, hexToRgba(node.color, (isFocusedAnchor ? 0.42 : 0.24) * alpha));
-          aura.addColorStop(1, hexToRgba(node.color, 0));
-          ctx.fillStyle = aura;
-          ctx.beginPath();
-          ctx.arc(sx, sy, auraR, 0, Math.PI * 2);
-          ctx.fill();
+        const breath = motionOn
+          ? 0.92 + 0.08 * Math.sin(tSec * node.twinkleSpeed + node.phase)
+          : 0.96;
 
-          // Orbit ring
-          ctx.beginPath();
-          ctx.arc(sx, sy, radiusPx + 3.5, 0, Math.PI * 2);
-          ctx.strokeStyle = hexToRgba(node.color, (isFocusedAnchor ? 0.9 : 0.42) * alpha);
-          ctx.lineWidth = isFocusedAnchor ? 1.8 : 1;
-          ctx.stroke();
+        const scaleClamp = Math.max(0.76, Math.min(1.42, scale));
+        const importanceFactor = isAnchor
+          ? 1.24
+          : 0.78 + (node.importance - 1) * 0.11 + (node.pinned ? 0.08 : 0);
+        const highlightBoost = isHighlighted ? 1.24 : 1;
 
-          // Core disc
-          ctx.beginPath();
-          ctx.arc(sx, sy, radiusPx, 0, Math.PI * 2);
-          ctx.fillStyle = node.isUser ? 'rgba(15, 23, 42, 0.94)' : 'rgba(12, 18, 34, 0.92)';
-          ctx.fill();
-          ctx.strokeStyle = hexToRgba(node.color, Math.min(1, alpha + 0.2));
-          ctx.lineWidth = isFocusedAnchor ? 2.4 : 1.6;
-          ctx.stroke();
-
-          // Short initials inside hub
-          ctx.fillStyle = `rgba(248, 250, 252, ${Math.min(1, alpha + 0.15)})`;
-          ctx.font = `700 ${Math.max(8, Math.round(radiusPx * 0.72))}px system-ui, -apple-system, sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(node.shortLabel, sx, sy + 0.5);
-          continue;
-        }
-
-        // Memory Star Node: Twinkle + Nebula Corona + 4-Point Diffraction Flare + White Stellar Core
-        const twinkle = motionOn
-          ? 0.84 + 0.16 * Math.sin(tSec * node.twinkleSpeed + node.phase)
-          : 0.95;
-
-        const coronaR = radiusPx * (isSelected ? 4.2 : node.importance >= 4 || node.pinned ? 3.2 : 2.5);
-        const corona = ctx.createRadialGradient(sx, sy, 0, sx, sy, coronaR);
-        corona.addColorStop(0, hexToRgba('#FFFFFF', 0.95 * alpha * twinkle));
-        corona.addColorStop(0.28, hexToRgba(node.color, 0.62 * alpha * twinkle));
-        corona.addColorStop(0.62, hexToRgba(node.color, 0.16 * alpha * twinkle));
-        corona.addColorStop(1, hexToRgba(node.color, 0));
-        ctx.fillStyle = corona;
+        // Layer A: Wide Atmospheric Halo (28~52px for memories, brighter & wider primary star for anchors)
+        const wideHaloR = Math.max(
+          26,
+          Math.min(
+            isAnchor ? 64 : 56,
+            (isAnchor ? 46 : 34) * importanceFactor * scaleClamp * highlightBoost * breath
+          )
+        );
+        const haloIntensity = Math.min(1.18, baseAlpha * (isHighlighted ? 1.2 : isAnchor ? 1.1 : 1));
+        const wideGrad = ctx.createRadialGradient(sx, sy, 0, sx, sy, wideHaloR);
+        wideGrad.addColorStop(0, hexToRgba(node.haloTint, 0.22 * haloIntensity));
+        wideGrad.addColorStop(0.35, hexToRgba(node.haloTint, 0.09 * haloIntensity));
+        wideGrad.addColorStop(0.7, hexToRgba(node.haloTint, 0.025 * haloIntensity));
+        wideGrad.addColorStop(1, hexToRgba(node.haloTint, 0));
+        ctx.fillStyle = wideGrad;
         ctx.beginPath();
-        ctx.arc(sx, sy, coronaR, 0, Math.PI * 2);
+        ctx.arc(sx, sy, wideHaloR, 0, Math.PI * 2);
         ctx.fill();
 
-        // 4-point diffraction star spikes for ★4~5, pinned, or selected stars
-        if (isSelected || node.pinned || node.importance >= 4) {
-          const spikeLen = radiusPx * (isSelected ? 3.3 : 2.45) * twinkle;
-          const spikeWidth = Math.max(1.1, radiusPx * 0.24);
-          ctx.save();
-          ctx.translate(sx, sy);
-          ctx.fillStyle = hexToRgba('#FFFFFF', (isSelected ? 0.92 : 0.68) * alpha);
-          ctx.beginPath();
-          ctx.moveTo(0, -spikeLen);
-          ctx.lineTo(spikeWidth, -spikeWidth);
-          ctx.lineTo(spikeLen, 0);
-          ctx.lineTo(spikeWidth, spikeWidth);
-          ctx.lineTo(0, spikeLen);
-          ctx.lineTo(-spikeWidth, spikeWidth);
-          ctx.lineTo(-spikeLen, 0);
-          ctx.lineTo(-spikeWidth, -spikeWidth);
-          ctx.closePath();
-          ctx.fill();
-          ctx.restore();
-        }
-
-        // Luminous star body
+        // Layer B: Mid Optical Glow (12~20px for memories, 18~24px for anchors)
+        const midGlowR = Math.max(
+          11,
+          Math.min(
+            isAnchor ? 26 : 22,
+            (isAnchor ? 19.5 : 14.5) * importanceFactor * scaleClamp * highlightBoost * breath
+          )
+        );
+        const midGrad = ctx.createRadialGradient(sx, sy, 0, sx, sy, midGlowR);
+        midGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.58 * haloIntensity).toFixed(3)})`);
+        midGrad.addColorStop(0.38, hexToRgba(node.haloTint, 0.26 * haloIntensity));
+        midGrad.addColorStop(0.72, hexToRgba(node.haloTint, 0.06 * haloIntensity));
+        midGrad.addColorStop(1, hexToRgba(node.haloTint, 0));
+        ctx.fillStyle = midGrad;
         ctx.beginPath();
-        ctx.arc(sx, sy, radiusPx * 0.78, 0, Math.PI * 2);
-        ctx.fillStyle = hexToRgba(node.color, Math.min(1, alpha + 0.15));
+        ctx.arc(sx, sy, midGlowR, 0, Math.PI * 2);
         ctx.fill();
 
-        // Pure white stellar core
+        // Layer C: Incandescent Pure White Point-Light Core (3.5~6px, borderless radial falloff)
+        const coreR = Math.max(
+          3.4,
+          Math.min(
+            isAnchor ? 7.2 : 6.2,
+            (isAnchor ? 5.6 : 4.1) *
+              (0.86 + (node.importance - 1) * 0.06) *
+              Math.min(1.25, scaleClamp) *
+              (isHighlighted ? 1.18 : 1)
+          )
+        );
+        const coreAlpha = Math.min(1, (baseAlpha + 0.16) * (isHighlighted ? 1.15 : 1));
+        const coreGrad = ctx.createRadialGradient(sx, sy, 0, sx, sy, coreR);
+        coreGrad.addColorStop(0, `rgba(255, 255, 255, ${coreAlpha.toFixed(3)})`);
+        coreGrad.addColorStop(0.36, `rgba(255, 255, 255, ${(0.9 * coreAlpha).toFixed(3)})`);
+        coreGrad.addColorStop(0.72, hexToRgba(node.haloTint, 0.26 * coreAlpha));
+        coreGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = coreGrad;
         ctx.beginPath();
-        ctx.arc(sx, sy, Math.max(1.6, radiusPx * 0.42), 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, (alpha + 0.2) * twinkle)})`;
+        ctx.arc(sx, sy, coreR, 0, Math.PI * 2);
         ctx.fill();
+      }
+      ctx.restore();
 
-        // Animated dashed selection ring
-        if (isSelected) {
-          ctx.save();
-          ctx.translate(sx, sy);
-          ctx.rotate(motionOn ? tSec * 0.6 : 0);
-          ctx.setLineDash([4, 4]);
-          ctx.beginPath();
-          ctx.arc(0, 0, radiusPx + 8, 0, Math.PI * 2);
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-          ctx.restore();
-        }
+      // 7. Zero-Overlap AABB Collision Culling for Frameless Labels + Midpoint Relation Badges
+      const placedBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+      const collidesWithPlaced = (box: { x1: number; y1: number; x2: number; y2: number }) =>
+        placedBoxes.some(
+          (b) => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2)
+        );
+
+      // Reserve tiny keep-out rects around incandescent point-light cores so text never covers cores
+      for (const it of projectedList) {
+        if (it.depthAlpha < 0.45 && !it.isSelected && !it.isFocusedAnchor) continue;
+        const kr = it.node.kind === 'anchor' ? 7.5 : 5.5;
+        placedBoxes.push({
+          x1: it.sx - kr,
+          y1: it.sy - kr,
+          x2: it.sx + kr,
+          y2: it.sy + kr,
+        });
       }
 
-      // 7. Zero-Overlap Smart Depth & AABB Collision Culling for Labels
+      const showAll = showAllLabelsRef.current;
       const labelCandidates = projectedList
         .filter((it) => {
-          if (it.sx < -40 || it.sx > width + 40 || it.sy < -20 || it.sy > height + 20) return false;
+          if (it.sx < -36 || it.sx > width + 36 || it.sy < -18 || it.sy > height + 18) return false;
           if (it.isSelected || it.isFocusedAnchor || it.node.kind === 'anchor') return true;
           if (!it.linkedToFocus) return false;
-          // Reveal progressively more labels as zoom increases or star is closer to viewer
+          if (showAll) return it.depthAlpha >= 0.28;
           if (it.node.pinned || it.node.importance >= 4) return it.depthAlpha >= 0.42;
           if (cam.zoom >= 1.55) return it.depthAlpha >= 0.48;
           if (cam.zoom >= 1.15) return it.depthAlpha >= 0.62;
@@ -1012,67 +1066,92 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
         })
         .sort((a, b) => b.priority - a.priority);
 
-      const placedBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
+      // 7a. Frameless Floating Silver-White Typography (zero box background)
       for (const { it } of labelCandidates) {
         const text =
           it.node.kind === 'anchor'
             ? it.node.label
-            : it.node.label.length > 13
-              ? `${it.node.label.slice(0, 13)}…`
+            : it.node.label.length > 14
+              ? `${it.node.label.slice(0, 14)}…`
               : it.node.label;
-        const fontSize =
-          it.isSelected || it.node.kind === 'anchor'
-            ? 11
-            : Math.max(9.5, Math.min(11, 9.5 + it.depthAlpha * 1.4));
-        ctx.font = `${it.isSelected || it.node.kind === 'anchor' ? 700 : 500} ${fontSize}px system-ui, -apple-system, sans-serif`;
+        const isPrimary = it.isSelected || it.isFocusedAnchor || it.node.kind === 'anchor';
+        const fontSize = isPrimary
+          ? 11
+          : Math.max(9.5, Math.min(10.8, 9.5 + it.depthAlpha * 1.2));
+        ctx.font = `${isPrimary ? 600 : 500} ${fontSize}px system-ui, -apple-system, sans-serif`;
         const metrics = ctx.measureText(text);
-        const padX = 6;
-        const boxW = metrics.width + padX * 2;
-        const boxH = fontSize + 7;
+        const boxW = metrics.width + 8;
+        const boxH = fontSize + 5;
+        const offset = it.node.kind === 'anchor' ? 14 : 11;
         const ly =
           it.node.kind === 'anchor'
-            ? it.sy - it.radiusPx - boxH * 0.5 - 6
-            : it.sy + it.radiusPx + boxH * 0.5 + 6;
+            ? it.sy - offset - boxH * 0.5
+            : it.sy + offset + boxH * 0.5;
         const box = {
           x1: it.sx - boxW * 0.5 - 3,
           y1: ly - boxH * 0.5 - 2,
           x2: it.sx + boxW * 0.5 + 3,
           y2: ly + boxH * 0.5 + 2,
         };
-        if (box.x1 < 4 || box.x2 > width - 4 || box.y1 < 4 || box.y2 > height - 4) continue;
-        const collides = placedBoxes.some(
-          (b) => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2)
-        );
-        if (collides) continue;
+        if (box.x1 < 6 || box.x2 > width - 6 || box.y1 < 6 || box.y2 > height - 6) continue;
+        if (collidesWithPlaced(box)) continue;
         placedBoxes.push(box);
 
-        const labelAlpha =
-          it.isSelected || it.isFocusedAnchor
-            ? 0.98
-            : Math.min(0.94, 0.35 + it.depthAlpha * 0.65);
+        const labelAlpha = isPrimary
+          ? 0.94
+          : Math.min(0.84, 0.36 + it.depthAlpha * 0.48);
 
-        // Subtle dark pill backing for legibility over dense synapses
-        ctx.fillStyle = `rgba(4, 8, 22, ${(0.58 * labelAlpha).toFixed(3)})`;
+        ctx.save();
+        ctx.shadowColor = 'rgba(3, 5, 10, 0.96)';
+        ctx.shadowBlur = 7;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 1;
+        ctx.fillStyle = isPrimary
+          ? `rgba(248, 250, 252, ${labelAlpha.toFixed(3)})`
+          : `rgba(226, 232, 240, ${labelAlpha.toFixed(3)})`;
+        ctx.fillText(text, it.sx, ly);
+        ctx.restore();
+      }
+
+      // 7b. Midpoint Translucent Relation Capsule Badges (1px hairline border + rgba(10,12,18,0.88))
+      badgeCandidates.sort((a, b) => b.priority - a.priority);
+      let drawnBadges = 0;
+      const maxBadges = cam.zoom >= 1.35 ? 6 : 4;
+      for (const badge of badgeCandidates) {
+        if (drawnBadges >= maxBadges) break;
+        ctx.font = '500 9.5px system-ui, -apple-system, sans-serif';
+        const textW = ctx.measureText(badge.label).width;
+        const padX = 7;
+        const pillW = textW + padX * 2;
+        const pillH = 17;
+        const box = {
+          x1: badge.x - pillW * 0.5 - 2,
+          y1: badge.y - pillH * 0.5 - 2,
+          x2: badge.x + pillW * 0.5 + 2,
+          y2: badge.y + pillH * 0.5 + 2,
+        };
+        if (box.x1 < 8 || box.x2 > width - 8 || box.y1 < 8 || box.y2 > height - 8) continue;
+        if (collidesWithPlaced(box)) continue;
+        placedBoxes.push(box);
+        drawnBadges += 1;
+
+        const rx = badge.x - pillW * 0.5;
+        const ry = badge.y - pillH * 0.5;
+        ctx.save();
         ctx.beginPath();
-        const rx = it.sx - boxW * 0.5;
-        const ry = ly - boxH * 0.5;
-        ctx.roundRect(rx, ry, boxW, boxH, 6);
+        ctx.roundRect(rx, ry, pillW, pillH, pillH * 0.5);
+        ctx.fillStyle = `rgba(10, 12, 18, ${(0.88 * badge.alpha).toFixed(3)})`;
         ctx.fill();
+        ctx.strokeStyle = hexToRgba(badge.color, 0.58 * badge.alpha);
+        ctx.lineWidth = 1;
+        ctx.stroke();
 
-        if (it.isSelected || it.isFocusedAnchor) {
-          ctx.strokeStyle = hexToRgba(it.node.color, 0.65);
-          ctx.lineWidth = 1;
-          ctx.stroke();
-        }
-
-        ctx.fillStyle =
-          it.isSelected || it.node.kind === 'anchor'
-            ? `rgba(255, 255, 255, ${labelAlpha.toFixed(3)})`
-            : `rgba(226, 232, 240, ${labelAlpha.toFixed(3)})`;
-        ctx.fillText(text, it.sx, ly + 0.5);
+        ctx.fillStyle = hexToRgba(softenToPastelHex(badge.color, 0.45), badge.alpha);
+        ctx.fillText(badge.label, badge.x, badge.y + 0.5);
+        ctx.restore();
       }
     };
 
@@ -1177,18 +1256,17 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
       const rect = canvasRef.current.getBoundingClientRect();
       const tapX = e.clientX - rect.left;
       const tapY = e.clientY - rect.top;
-      // Search front-most projected nodes first
       const list = projectedRef.current;
       let bestHit: ProjectedItem | null = null;
       let bestDist = Infinity;
       for (let i = list.length - 1; i >= 0; i -= 1) {
         const it = list[i];
-        const hitR = Math.max(22, it.radiusPx + 12);
+        const hitR = Math.max(24, it.radiusPx + 14);
         const d = Math.hypot(tapX - it.sx, tapY - it.sy);
         if (d <= hitR && d < bestDist) {
           bestDist = d;
           bestHit = it;
-          if (d <= it.radiusPx + 4) break;
+          if (d <= it.radiusPx + 6) break;
         }
       }
       if (bestHit) {
@@ -1206,73 +1284,29 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
   return (
     <div
       ref={containerRef}
-      className="relative flex-1 min-h-[360px] sm:min-h-[450px] bg-[#040713] select-none overflow-hidden"
+      className={`relative flex-1 bg-[#050508] select-none overflow-hidden ${
+        fullscreen ? 'h-full min-h-0' : 'min-h-[360px] sm:min-h-[450px]'
+      }`}
     >
       {memories.length === 0 ? (
         <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center space-y-2.5">
-          <Sparkles className="w-7 h-7 text-indigo-400/75" />
+          <Sparkles className="w-7 h-7 text-indigo-300/70" />
           <p className="text-sm font-semibold text-slate-100">
-            아직 기록된 별자리 기억이 없습니다
+            아직 기록된 장기기억이 없습니다
           </p>
           <p className="text-xs text-slate-400 max-w-sm">
             {turnInterval}턴마다 자동 요약되거나 상단에서 직접 추가할 수 있습니다.
           </p>
         </div>
       ) : (
-        <>
-          <canvas
-            ref={canvasRef}
-            className="block w-full h-full touch-none cursor-grab active:cursor-grabbing"
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-          />
-
-          {/* Top-right floating 3D viewport controls */}
-          <div className="absolute top-3 right-3 z-10 flex items-center gap-1 rounded-xl bg-slate-950/65 backdrop-blur-md border border-white/12 p-1">
-            <button
-              type="button"
-              onClick={() => handleZoomBy(0.28)}
-              className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-200 hover:bg-white/12 transition-colors"
-              aria-label="확대"
-              title="확대"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => handleZoomBy(-0.28)}
-              className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-200 hover:bg-white/12 transition-colors"
-              aria-label="축소"
-              title="축소"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setAutoOrbit((v) => !v)}
-              className={`h-8 w-8 rounded-lg flex items-center justify-center transition-colors ${
-                autoOrbit
-                  ? 'bg-[var(--kora-accent)] text-white'
-                  : 'text-slate-300 hover:bg-white/12'
-              }`}
-              aria-label={autoOrbit ? '자동 공전 정지' : '자동 공전 켜기'}
-              title={autoOrbit ? '자동 공전 정지' : '자동 공전 켜기'}
-            >
-              {autoOrbit ? <Pause className="w-3.5 h-3.5" /> : <Orbit className="w-3.5 h-3.5" />}
-            </button>
-            <button
-              type="button"
-              onClick={handleResetView}
-              className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-200 hover:bg-white/12 transition-colors"
-              aria-label="시점 초기화"
-              title="시점 초기화"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </>
+        <canvas
+          ref={canvasRef}
+          className="block w-full h-full touch-none cursor-grab active:cursor-grabbing"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+        />
       )}
     </div>
   );

@@ -557,7 +557,6 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
               layoutId="agent-hub-tab"
               size="sm"
               fullWidth
-              className="sm:w-auto"
               ariaLabel="에이전트 허브 탭"
               onChange={setActiveTab}
               options={[
@@ -584,16 +583,16 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
         {/* ==================== TAB 1: AGENTS ==================== */}
         {activeTab === 'agents' && (
           <div className="space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <p className="text-xs text-[var(--kora-text-muted)]">
                 등록한 에이전트는 아래에서 즉시 테스트하거나 1:1 채팅 · 캐릭터 공방에서 선택해 실행할 수 있습니다.
               </p>
               <button
                 type="button"
                 onClick={openNewAgentForm}
-                className="kora-btn-primary kora-press h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+                className="kora-btn-primary kora-press h-9 w-full sm:w-auto px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
               >
-                <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                 <span>새 에이전트 만들기</span>
               </button>
             </div>
@@ -957,7 +956,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
                       </div>
 
                       {/* Quick Action Row */}
-                      <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-black/[0.06] dark:border-white/[0.08]">
+                      <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-black/[0.06] dark:border-white/[0.08]">
                         <button
                           type="button"
                           onClick={() => {
@@ -965,10 +964,10 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
                             setTestOutput('');
                             setTestLogs([]);
                           }}
-                          className="kora-btn-primary min-h-[36px] px-3 rounded-xl text-xs font-semibold leading-none whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5"
+                          className="kora-btn-primary h-9 w-full px-2 rounded-xl text-xs font-semibold leading-none whitespace-nowrap min-w-0 inline-flex items-center justify-center gap-1"
                         >
                           <Play className="w-3.5 h-3.5 shrink-0" />
-                          <span>{isTesting ? '테스트 닫기' : '테스트 실행'}</span>
+                          <span className="truncate">{isTesting ? '닫기' : '테스트'}</span>
                         </button>
 
                         <button
@@ -983,14 +982,14 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
                             );
                             if (nextId && onOpenChat) onOpenChat();
                           }}
-                          className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold leading-none whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 ${
+                          className={`h-9 w-full px-2 rounded-xl text-xs font-semibold leading-none whitespace-nowrap min-w-0 inline-flex items-center justify-center gap-1 ${
                             isChatActive
                               ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35'
                               : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                           }`}
                         >
                           <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                          <span>{isChatActive ? '1:1 채팅 연결됨' : '1:1 채팅에 적용'}</span>
+                          <span className="truncate">{isChatActive ? '1:1 연결됨' : '1:1 적용'}</span>
                         </button>
 
                         <button
@@ -1005,14 +1004,14 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
                             );
                             if (nextId && onOpenWorkshop) onOpenWorkshop();
                           }}
-                          className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold leading-none whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 ${
+                          className={`h-9 w-full px-2 rounded-xl text-xs font-semibold leading-none whitespace-nowrap min-w-0 inline-flex items-center justify-center gap-1 ${
                             isWorkshopActive
                               ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/35'
                               : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                           }`}
                         >
                           <Wand2 className="w-3.5 h-3.5 shrink-0" />
-                          <span>{isWorkshopActive ? '공방 연결됨' : '캐릭터 공방에 적용'}</span>
+                          <span className="truncate">{isWorkshopActive ? '공방 연결됨' : '공방 적용'}</span>
                         </button>
                       </div>
 
@@ -1069,18 +1068,18 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
         {/* ==================== TAB 2: SKILLS ==================== */}
         {activeTab === 'skills' && (
           <div className="space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 스킬을 등록·ON/OFF하거나 <span className="font-mono">.md / SKILL.md</span> 파일을 가져와 원하는 에이전트에 장착할 수 있습니다.
               </p>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto shrink-0">
                 <button
                   type="button"
                   onClick={() => skillFileInputRef.current?.click()}
-                  className="kora-btn-glass min-h-[36px] px-3 rounded-xl text-xs font-semibold leading-none whitespace-nowrap shrink-0 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5"
+                  className="kora-btn-glass h-9 w-full px-2.5 rounded-xl text-xs font-semibold leading-none whitespace-nowrap min-w-0 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5"
                 >
                   <FileUp className="w-3.5 h-3.5 shrink-0" />
-                  <span>.md / SKILL.md 가져오기</span>
+                  <span className="truncate">파일 가져오기</span>
                 </button>
                 <input
                   ref={skillFileInputRef}
@@ -1092,10 +1091,10 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
                 <button
                   type="button"
                   onClick={openNewSkillForm}
-                  className="kora-btn-primary min-h-[36px] px-3.5 rounded-xl text-xs font-semibold leading-none whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5"
+                  className="kora-btn-primary h-9 w-full px-2.5 rounded-xl text-xs font-semibold leading-none whitespace-nowrap min-w-0 inline-flex items-center justify-center gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
-                  <span>새 스킬 등록</span>
+                  <span className="truncate">새 스킬 등록</span>
                 </button>
               </div>
             </div>

@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   Download,
   Edit3,
+  Maximize2,
+  Minimize2,
   Pin,
   Plus,
+  RotateCcw,
   Search,
   Trash2,
   Upload,
@@ -86,6 +90,11 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
   );
   const [focusedAnchorId, setFocusedAnchorId] = useState<string | null>(null);
   const [showSourceExcerpt, setShowSourceExcerpt] = useState(false);
+  const [showAllLabels, setShowAllLabels] = useState(false);
+  const [autoOrbit, setAutoOrbit] = useState(true);
+  const [canvasResetSignal, setCanvasResetSignal] = useState(0);
+  const [fullscreenGraphOpen, setFullscreenGraphOpen] = useState(false);
+  useOverlayBackHandler(fullscreenGraphOpen, () => setFullscreenGraphOpen(false));
 
   // Edit & Manual Add states
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -295,6 +304,110 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
     setShowSourceExcerpt(false);
   };
 
+  const handleResetAndToggleOrbit = () => {
+    setFocusedAnchorId(null);
+    setCanvasResetSignal((n) => n + 1);
+    setAutoOrbit((v) => !v);
+  };
+
+  const renderCategoryPillBar = (darkSurface = false) => (
+    <div
+      className={`grid grid-cols-5 gap-1.5 w-full ${
+        darkSurface
+          ? 'px-3 py-2 bg-[#07080D] border-t border-white/[0.07]'
+          : ''
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => setCategoryFilter('all')}
+        className={`h-8 w-full px-1.5 rounded-full text-[11px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
+          categoryFilter === 'all'
+            ? darkSurface
+              ? 'bg-white/[0.14] border border-white/25 text-white'
+              : 'kora-btn-primary'
+            : darkSurface
+              ? 'bg-white/[0.04] border border-white/[0.08] text-slate-300 hover:bg-white/[0.08]'
+              : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
+        }`}
+      >
+        <span className="truncate">전체</span>
+      </button>
+      {(Object.keys(LTM_CATEGORY_META) as LtmCategory[]).map((cat) => {
+        const meta = LTM_CATEGORY_META[cat];
+        const active = categoryFilter === cat;
+        return (
+          <button
+            key={cat}
+            type="button"
+            onClick={() => setCategoryFilter((prev) => (prev === cat ? 'all' : cat))}
+            className={`h-8 w-full px-1 rounded-full text-[10.5px] sm:text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 transition-colors ${
+              active
+                ? darkSurface
+                  ? 'bg-white/[0.14] border border-white/30 text-white'
+                  : 'bg-[var(--kora-accent-soft)] border border-[var(--kora-accent)] text-[var(--kora-accent-text)]'
+                : darkSurface
+                  ? 'bg-white/[0.04] border border-white/[0.08] text-slate-300 hover:bg-white/[0.08]'
+                  : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
+            }`}
+          >
+            <span
+              className="w-1.5 h-1.5 rounded-full shrink-0"
+              style={{ backgroundColor: meta.color }}
+            />
+            <span className="truncate">{meta.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const renderGraphHeaderControls = (isFullscreen: boolean) => (
+    <div className="flex items-center gap-1.5 shrink-0">
+      <button
+        type="button"
+        onClick={() => setShowAllLabels((v) => !v)}
+        aria-pressed={showAllLabels}
+        aria-label={showAllLabels ? '스마트 라벨 요약' : '라벨 전체 표시'}
+        title={showAllLabels ? '라벨 전체 표시 켜짐' : '라벨 전체 표시'}
+        className={`w-8 h-8 rounded-full border text-xs font-semibold flex items-center justify-center transition-colors ${
+          showAllLabels
+            ? 'border-white/35 bg-white/[0.16] text-white'
+            : 'border-white/12 bg-white/[0.04] text-slate-300 hover:bg-white/[0.1]'
+        }`}
+      >
+        T
+      </button>
+      <button
+        type="button"
+        onClick={handleResetAndToggleOrbit}
+        aria-pressed={autoOrbit}
+        aria-label={autoOrbit ? '시점 초기화 및 공전 정지' : '시점 초기화 및 공전 켜기'}
+        title={autoOrbit ? '시점 초기화 · 자동 공전 켜짐' : '시점 초기화 · 자동 공전 꺼짐'}
+        className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
+          autoOrbit
+            ? 'border-white/25 bg-white/[0.12] text-white'
+            : 'border-white/12 bg-white/[0.04] text-slate-300 hover:bg-white/[0.1]'
+        }`}
+      >
+        <RotateCcw className="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
+        onClick={() => setFullscreenGraphOpen(!isFullscreen)}
+        aria-label={isFullscreen ? '전체화면 닫기' : '전체화면 확대'}
+        title={isFullscreen ? '전체화면 닫기' : '전체화면 확대'}
+        className="w-8 h-8 rounded-full border border-white/12 bg-white/[0.04] text-slate-200 hover:bg-white/[0.1] flex items-center justify-center transition-colors"
+      >
+        {isFullscreen ? (
+          <Minimize2 className="w-3.5 h-3.5" />
+        ) : (
+          <Maximize2 className="w-3.5 h-3.5" />
+        )}
+      </button>
+    </div>
+  );
+
   return (
     <div className="kora-studio-canvas flex-1 overflow-y-auto overscroll-contain">
       <input
@@ -308,7 +421,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
       <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-4 pb-[max(2rem,var(--safe-bottom))] space-y-4">
         {/* Top LTM Settings & Navigation Bar */}
         <section className="kora-surface rounded-2xl p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="min-w-0">
               <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight">
                 기억
@@ -318,39 +431,39 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
               </p>
             </div>
 
-            <div className="grid grid-cols-3 sm:flex items-center gap-1.5 w-full sm:w-auto">
+            <div className="grid grid-cols-3 gap-1.5 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={onOpenGroupChat}
-                className="kora-btn-glass min-h-[38px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-100 flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="kora-btn-glass h-9 w-full px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-100 flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
               >
                 <Users className="w-3.5 h-3.5 text-teal-500 shrink-0" />
-                그룹
+                <span className="truncate">그룹</span>
               </button>
               <button
                 type="button"
                 onClick={onOpenSoloChat}
-                className="kora-btn-glass min-h-[38px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-100 flex items-center justify-center whitespace-nowrap"
+                className="kora-btn-glass h-9 w-full px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-100 flex items-center justify-center whitespace-nowrap min-w-0"
               >
-                1:1 채팅
+                <span className="truncate">1:1 채팅</span>
               </button>
               <button
                 type="button"
                 onClick={() => setAddModalOpen((v) => !v)}
-                className="kora-btn-primary min-h-[38px] px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="kora-btn-primary h-9 w-full px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
               >
                 <Plus className="w-3.5 h-3.5 shrink-0" />
-                기억 추가
+                <span className="truncate">기억 추가</span>
               </button>
             </div>
           </div>
 
           {/* LTM Engine Controls */}
-          <div className="pt-2.5 border-t border-slate-200/70 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center gap-1.5">
-                <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                  요약 엔진
+          <div className="pt-2.5 border-t border-slate-200/70 dark:border-white/[0.08] space-y-2.5 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                  요약
                 </span>
                 <select
                   value={ltmSettings.summarizerEngine ?? 'auto'}
@@ -360,25 +473,47 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                     })
                   }
                   aria-label="LTM 요약 엔진"
-                  className="kora-input h-7 px-1.5 rounded-lg text-[11px] text-slate-800 dark:text-slate-100"
+                  className="kora-input h-8 flex-1 min-w-0 px-2 rounded-lg text-[11px] text-slate-800 dark:text-slate-100"
                 >
-                  <option value="auto">자동 (보조/메인)</option>
-                  <option value="mlkit_summarization">ML Kit 요약 전용 API</option>
+                  <option value="auto">자동</option>
+                  <option value="mlkit_summarization">ML Kit 요약</option>
                   <option value="llm">기존 LLM</option>
                 </select>
               </div>
 
-              <label className="flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-200 whitespace-nowrap">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                  주입 수
+                </span>
+                <select
+                  value={ltmSettings.maxInjectedMemories}
+                  onChange={(e) =>
+                    onUpdateLtmSettings({
+                      maxInjectedMemories: Math.max(1, Math.min(8, Number(e.target.value) || 4)),
+                    })
+                  }
+                  aria-label="주입 LTM 기억 수"
+                  className="kora-input h-8 flex-1 min-w-0 px-2 rounded-lg text-[11px] font-mono text-slate-800 dark:text-slate-100"
+                >
+                  {[2, 3, 4, 5, 6, 8].map((n) => (
+                    <option key={n} value={n}>
+                      최대 {n}개
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <label className="flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-200 whitespace-nowrap min-h-[32px]">
                 <input
                   type="checkbox"
                   checked={ltmSettings.enabled}
                   onChange={(e) => onUpdateLtmSettings({ enabled: e.target.checked })}
                   className="accent-[#6366F1]"
                 />
-                대화에 LTM 기억 주입
+                <span className="truncate">대화 기억 주입</span>
               </label>
 
-              <label className="flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-200 whitespace-nowrap">
+              <label className="flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-200 whitespace-nowrap min-h-[32px]">
                 <input
                   type="checkbox"
                   checked={ltmSettings.autoSummarize}
@@ -387,20 +522,22 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                   }
                   className="accent-[#6366F1]"
                 />
-                자동 추출
+                <span className="truncate">자동 추출</span>
               </label>
+            </div>
 
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
                   추출 주기
                 </span>
-                <div className="kora-surface inline-flex items-center p-0.5 rounded-lg">
+                <div className="kora-surface grid grid-cols-6 gap-0.5 p-0.5 rounded-lg flex-1 min-w-0 max-w-xs">
                   {([2, 3, 4, 5, 8, 10] as const).map((n) => (
                     <button
                       key={n}
                       type="button"
                       onClick={() => onUpdateLtmSettings({ turnInterval: n })}
-                      className={`px-2 py-1 rounded-md text-[11px] font-semibold tabular-nums transition-colors ${
+                      className={`h-7 px-1 rounded-md text-[11px] font-semibold tabular-nums flex items-center justify-center transition-colors ${
                         ltmSettings.turnInterval === n
                           ? 'kora-glass-pill text-slate-900 dark:text-white'
                           : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -421,63 +558,43 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                     })
                   }
                   aria-label="LTM 추출 턴 간격 직접 입력"
-                  className="kora-input w-14 h-7 px-1.5 rounded-lg text-[11px] font-mono text-center text-slate-800 dark:text-slate-100"
+                  className="kora-input w-12 h-8 px-1.5 rounded-lg text-[11px] font-mono text-center text-slate-800 dark:text-slate-100 shrink-0"
                 />
               </div>
 
-              <div className="flex items-center gap-1.5">
-                <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                  주입 기억 수
-                </span>
-                <select
-                  value={ltmSettings.maxInjectedMemories}
-                  onChange={(e) =>
-                    onUpdateLtmSettings({
-                      maxInjectedMemories: Math.max(1, Math.min(8, Number(e.target.value) || 4)),
-                    })
-                  }
-                  aria-label="주입 LTM 기억 수"
-                  className="kora-input h-7 px-1.5 rounded-lg text-[11px] font-mono text-slate-800 dark:text-slate-100"
-                >
-                  {[2, 3, 4, 5, 6, 8].map((n) => (
-                    <option key={n} value={n}>
-                      최대 {n}개
-                    </option>
-                  ))}
-                </select>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <label className="flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={ltmSettings.includeCharToCharInSolo}
+                    onChange={(e) =>
+                      onUpdateLtmSettings({ includeCharToCharInSolo: e.target.checked })
+                    }
+                    className="accent-[#6366F1]"
+                  />
+                  1:1에 캐릭터간 기억 포함
+                </label>
+
+                <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => importInputRef.current?.click()}
+                    className="kora-btn-glass h-8 w-full px-2.5 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap"
+                  >
+                    <Upload className="w-3 h-3 shrink-0" />
+                    불러오기
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportJson}
+                    disabled={memories.length === 0}
+                    className="kora-btn-glass h-8 w-full px-2.5 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-40"
+                  >
+                    <Download className="w-3 h-3 shrink-0" />
+                    내보내기
+                  </button>
+                </div>
               </div>
-
-              <label className="flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                <input
-                  type="checkbox"
-                  checked={ltmSettings.includeCharToCharInSolo}
-                  onChange={(e) =>
-                    onUpdateLtmSettings({ includeCharToCharInSolo: e.target.checked })
-                  }
-                  className="accent-[#6366F1]"
-                />
-                1:1에 캐릭터간 기억 포함
-              </label>
-            </div>
-
-            <div className="grid grid-cols-2 sm:flex items-center gap-1.5 w-full sm:w-auto">
-              <button
-                type="button"
-                onClick={() => importInputRef.current?.click()}
-                className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap"
-              >
-                <Upload className="w-3 h-3 shrink-0" />
-                불러오기
-              </button>
-              <button
-                type="button"
-                onClick={handleExportJson}
-                disabled={memories.length === 0}
-                className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-40"
-              >
-                <Download className="w-3 h-3 shrink-0" />
-                내보내기
-              </button>
             </div>
           </div>
         </section>
@@ -686,87 +803,52 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
           </div>
         </div>
 
-        {/* Category & Importance Unified Theme Token Filter Chips */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center justify-start gap-1.5 overflow-x-auto no-scrollbar px-0.5 pb-0.5">
+        {/* Importance Symmetric 5-Column Filter Bar */}
+        <div className="grid grid-cols-5 gap-1.5 w-full">
+          {(
+            [
+              { id: 'all', label: '전체' },
+              { id: '3plus', label: '★3+' },
+              { id: '4plus', label: '★4+' },
+              { id: '5', label: '★5' },
+              { id: 'pinned', label: '고정' },
+            ] as const
+          ).map((opt) => (
             <button
+              key={opt.id}
               type="button"
-              onClick={() => setCategoryFilter('all')}
-              className={`h-8 px-3 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                categoryFilter === 'all'
-                  ? 'kora-btn-primary'
+              onClick={() =>
+                setImportanceFilter((prev) => (prev === opt.id ? 'all' : opt.id))
+              }
+              className={`h-8 w-full px-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
+                importanceFilter === opt.id
+                  ? 'bg-[var(--kora-accent-soft)] border border-[var(--kora-accent)] text-[var(--kora-accent-text)]'
                   : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
               }`}
             >
-              전체
+              <span className="truncate">{opt.label}</span>
             </button>
-            {(Object.keys(LTM_CATEGORY_META) as LtmCategory[]).map((cat) => {
-              const meta = LTM_CATEGORY_META[cat];
-              const active = categoryFilter === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategoryFilter((prev) => (prev === cat ? 'all' : cat))}
-                  className={`h-8 px-3 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
-                    active
-                      ? 'bg-[var(--kora-accent-soft)] border border-[var(--kora-accent)] text-[var(--kora-accent-text)]'
-                      : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
-                  }`}
-                >
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: meta.color }}
-                  />
-                  <span>{meta.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center justify-start gap-1 overflow-x-auto no-scrollbar px-0.5 pb-0.5 shrink-0">
-            {(
-              [
-                { id: 'all', label: '중요도 전체' },
-                { id: '3plus', label: '★3+' },
-                { id: '4plus', label: '★4+' },
-                { id: '5', label: '★5' },
-                { id: 'pinned', label: '고정됨' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() =>
-                  setImportanceFilter((prev) => (prev === opt.id ? 'all' : opt.id))
-                }
-                className={`h-7 px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                  importanceFilter === opt.id
-                    ? 'bg-[var(--kora-accent-soft)] border border-[var(--kora-accent)] text-[var(--kora-accent-text)]'
-                    : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          ))}
         </div>
 
-        {/* MAIN 3D CONSTELLATION & NEURAL SYNAPSE VIEWPORT + SELECTED DETAIL INSPECTOR */}
+        {/* MAIN 3D POINT-LIGHT GRAPH VIEWPORT + SELECTED DETAIL INSPECTOR */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-          <section className="lg:col-span-8 kora-surface rounded-2xl overflow-hidden flex flex-col">
-            <div className="px-4 py-2.5 border-b border-slate-200/60 dark:border-white/[0.08] flex items-center justify-between gap-2">
+          <section className="lg:col-span-8 bg-[#06070B] border border-slate-200/20 dark:border-white/[0.08] rounded-2xl overflow-hidden flex flex-col">
+            <div className="px-4 py-2.5 border-b border-white/[0.08] bg-[#07080D] flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
-                  3D 별자리 · 뉴런 기억 네트워크
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  한 손가락 드래그로 360° 회전 · 두 손가락 핀치 줌 · 별을 탭하면 연결 시냅스가 점화됩니다
+                <div className="flex items-center gap-2 min-w-0">
+                  <p className="text-xs font-semibold text-slate-100 truncate">
+                    3D 기억 네트워크
+                  </p>
+                  <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+                    {filteredMemories.length}개
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 truncate">
+                  드래그 회전 · 핀치 줌 · 광원 탭으로 연결 관계 확인
                 </p>
               </div>
-              <span className="text-[11px] font-mono tabular-nums text-[var(--kora-text-muted)] shrink-0">
-                {filteredMemories.length}개 별
-              </span>
+              {renderGraphHeaderControls(false)}
             </div>
 
             <LtmConstellation3DCanvas
@@ -777,6 +859,9 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
               focusedAnchorId={focusedAnchorId}
               turnInterval={ltmSettings.turnInterval}
               smoothMotionEnabled={smoothMotionEnabled}
+              showAllLabels={showAllLabels}
+              autoOrbit={autoOrbit}
+              resetSignal={canvasResetSignal}
               onSelectMemory={(memId) => {
                 setSelectedMemoryId(memId);
                 setEditingId(null);
@@ -785,18 +870,8 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
               onToggleAnchor={(anchorId) => setFocusedAnchorId(anchorId)}
             />
 
-            {/* Clean Unboxed Relation Legend Footer */}
-            <div className="px-4 py-2 border-t border-slate-200/60 dark:border-white/[0.08] flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
-              {(Object.keys(RELATION_META) as LtmRelationType[]).map((key) => (
-                <span key={key} className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: RELATION_META[key].color }}
-                  />
-                  {RELATION_META[key].label}
-                </span>
-              ))}
-            </div>
+            {/* Integrated Category Filter Pills */}
+            {renderCategoryPillBar(true)}
           </section>
 
           {/* Right Detail Panel for Clicked Star */}
@@ -1233,6 +1308,60 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
           )}
         </section>
       </div>
+      {fullscreenGraphOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="장기기억 3D 그래프 전체화면"
+            className="fixed inset-0 z-[100] bg-[#050508] flex flex-col"
+          >
+            <div className="px-4 pt-[max(0.75rem,var(--safe-top))] pb-2.5 border-b border-white/[0.08] bg-[#07080D] flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <p className="text-sm font-semibold text-slate-100 truncate">
+                    3D 기억 네트워크
+                  </p>
+                  <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+                    {filteredMemories.length}개
+                  </span>
+                </div>
+                {selectedMemory && (
+                  <p className="text-[11px] text-slate-400 truncate">
+                    선택: {selectedMemory.title}
+                  </p>
+                )}
+              </div>
+              {renderGraphHeaderControls(true)}
+            </div>
+
+            <LtmConstellation3DCanvas
+              memories={filteredMemories}
+              characters={characters}
+              userName={userName}
+              selectedMemoryId={selectedMemoryId}
+              focusedAnchorId={focusedAnchorId}
+              turnInterval={ltmSettings.turnInterval}
+              smoothMotionEnabled={smoothMotionEnabled}
+              showAllLabels={showAllLabels}
+              autoOrbit={autoOrbit}
+              resetSignal={canvasResetSignal}
+              fullscreen
+              onSelectMemory={(memId) => {
+                setSelectedMemoryId(memId);
+                setEditingId(null);
+                setShowSourceExcerpt(false);
+              }}
+              onToggleAnchor={(anchorId) => setFocusedAnchorId(anchorId)}
+            />
+
+            <div className="pb-[max(0.5rem,var(--safe-bottom))] bg-[#07080D] shrink-0">
+              {renderCategoryPillBar(true)}
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

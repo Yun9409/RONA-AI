@@ -667,14 +667,14 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
           </div>
 
           {showTagDrawer && allAvailableTags.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 pt-1">
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 pt-1">
               {selectedTag && (
                 <button
                   type="button"
                   onClick={() => setSelectedTag('')}
-                  className="px-2.5 py-1 rounded-full text-[10.5px] font-semibold bg-slate-900/10 dark:bg-white/10 text-slate-600 dark:text-slate-300"
+                  className="h-8 w-full px-2 rounded-full text-[10.5px] font-semibold bg-slate-900/10 dark:bg-white/10 text-slate-600 dark:text-slate-300 flex items-center justify-center whitespace-nowrap min-w-0"
                 >
-                  태그 초기화
+                  <span className="truncate">태그 초기화</span>
                 </button>
               )}
               {allAvailableTags.map((tag) => {
@@ -688,13 +688,13 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                         prev.toLowerCase() === tag.toLowerCase() ? '' : tag
                       )
                     }
-                    className={`px-2.5 py-1 rounded-full text-[10.5px] font-mono transition-colors ${
+                    className={`h-8 w-full px-2 rounded-full text-[10.5px] font-mono flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                       active
                         ? 'kora-btn-primary'
                         : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    {tag}
+                    <span className="truncate">{tag}</span>
                   </button>
                 );
               })}
@@ -1250,12 +1250,12 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                       {effectiveApiPresets.map((preset) => {
                         const active = addApiPresetId === preset.id;
                         const isCustom = !DEFAULT_SD_API_BODY_TEMPLATES.some((d) => d.id === preset.id);
                         return (
-                          <div key={preset.id} className="inline-flex items-center gap-0.5">
+                          <div key={preset.id} className="flex items-center gap-1 min-w-0">
                             <button
                               type="button"
                               onClick={() => {
@@ -1263,19 +1263,19 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                                 setAddApiBodyTemplate(preset.templateJson);
                                 setApiTemplateError(null);
                               }}
-                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                              className={`h-8 flex-1 min-w-0 px-2.5 rounded-full text-[11px] font-semibold border flex items-center justify-center whitespace-nowrap transition-colors ${
                                 active
                                   ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
                                   : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                               }`}
                             >
-                              {preset.name}
+                              <span className="truncate">{preset.name}</span>
                             </button>
                             {isCustom && (
                               <button
                                 type="button"
                                 onClick={() => handleDeleteApiPreset(preset.id)}
-                                className="p-1 text-slate-400 hover:text-rose-500"
+                                className="h-8 w-7 shrink-0 flex items-center justify-center text-slate-400 hover:text-rose-500"
                                 aria-label={`${preset.name} 프리셋 삭제`}
                               >
                                 <Trash2 className="w-3 h-3" />
@@ -1327,11 +1327,11 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                     저장·아키텍처·장치 자동 반영
                   </span>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="grid grid-cols-3 gap-1.5">
                   {autoTagPreviewBadges.map((tag) => (
                     <span
                       key={tag}
-                      className="px-2 py-0.5 rounded-md bg-white/80 dark:bg-white/[0.08] border border-slate-200/70 dark:border-white/[0.1] text-[10.5px] font-mono text-slate-700 dark:text-slate-200"
+                      className="px-2 py-1 rounded-md bg-white/80 dark:bg-white/[0.08] border border-slate-200/70 dark:border-white/[0.1] text-[10.5px] font-mono text-slate-700 dark:text-slate-200 text-center truncate"
                     >
                       {tag}
                     </span>

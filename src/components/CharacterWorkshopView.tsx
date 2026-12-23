@@ -3172,47 +3172,47 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
       <div className="max-w-5xl mx-auto px-3 sm:px-6 pt-3 pb-[max(5rem,var(--safe-bottom))] space-y-4">
         {/* Compact Top Context Bar */}
         <section className="kora-surface rounded-3xl p-3 space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
             <select
               value={activeChar.id}
               onChange={(e) => onSelectChar(e.target.value)}
               aria-label="편집할 캐릭터 선택"
-              className="kora-input flex-1 min-w-[150px] min-h-[42px] px-3.5 rounded-2xl text-sm font-semibold text-slate-900 dark:text-[#E3E3E3]"
+              className="kora-input w-full sm:flex-1 sm:min-w-[150px] h-10 px-3.5 rounded-2xl text-sm font-semibold text-slate-900 dark:text-[#E3E3E3]"
             >
               {characters.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name} (로어북 {c.lorebook.length})
+                  {c.name} · 로어북 {c.lorebook.length}
                 </option>
               ))}
             </select>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="grid grid-cols-3 sm:flex items-center gap-1.5 w-full sm:w-auto shrink-0">
               <button
                 type="button"
                 onClick={handleCreateNewChar}
-                className="kora-btn-glass min-h-[42px] px-3 rounded-full text-xs font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="kora-btn-glass h-10 w-full sm:w-auto px-2.5 sm:px-3 rounded-full text-xs font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
               >
-                <UserPlus className="w-3.5 h-3.5 text-[var(--kora-accent-text)]" />
-                <span>+ 새 캐릭터</span>
+                <UserPlus className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
+                <span className="truncate">새 캐릭터</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setManageMenuOpen(true)}
-                className="kora-btn-glass min-h-[42px] px-3 rounded-full text-xs font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="kora-btn-glass h-10 w-full sm:w-auto px-2.5 sm:px-3 rounded-full text-xs font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                 title="가져오기 · 내보내기 · 번역 · 프리셋 · RAG 관리"
               >
-                <MoreVertical className="w-3.5 h-3.5" />
-                <span>관리</span>
+                <MoreVertical className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">관리</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenChat}
-                className="kora-btn-primary min-h-[42px] px-3.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="kora-btn-primary h-10 w-full sm:w-auto px-2.5 sm:px-3.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
               >
                 <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                <span>채팅 열기</span>
+                <span className="truncate">채팅 열기</span>
               </button>
             </div>
           </div>
@@ -3378,39 +3378,39 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                 onNotice={(m) => setNotice(m)}
               />
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   disabled={Boolean(aiBusyKey)}
                   onClick={() => void handleAiWholeCard('generate')}
-                  className="kora-btn-primary min-h-[42px] px-1.5 sm:px-2.5 rounded-xl text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 disabled:opacity-45 whitespace-nowrap"
+                  className="kora-btn-primary h-10 w-full min-w-0 px-1.5 sm:px-2.5 rounded-xl text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 disabled:opacity-45 whitespace-nowrap overflow-hidden"
                 >
                   <Sparkles
                     className={`w-3.5 h-3.5 shrink-0 ${aiBusyKey === 'whole-generate' ? 'animate-spin' : ''}`}
                   />
-                  <span>전체내용 생성</span>
+                  <span className="truncate">전체 생성</span>
                 </button>
                 <button
                   type="button"
                   disabled={Boolean(aiBusyKey)}
                   onClick={() => void handleAiWholeCard('edit')}
-                  className="min-h-[42px] px-1.5 sm:px-2.5 rounded-xl border border-[#3B9EFF]/55 bg-[#3B9EFF]/14 hover:bg-[#3B9EFF]/24 text-[#1A7FE8] dark:text-[#7CC4FF] text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 disabled:opacity-45 whitespace-nowrap transition-colors"
+                  className="h-10 w-full min-w-0 px-1.5 sm:px-2.5 rounded-xl border border-[#3B9EFF]/55 bg-[#3B9EFF]/14 hover:bg-[#3B9EFF]/24 text-[#1A7FE8] dark:text-[#7CC4FF] text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 disabled:opacity-45 whitespace-nowrap overflow-hidden transition-colors"
                 >
                   <Wand2
                     className={`w-3.5 h-3.5 shrink-0 ${aiBusyKey === 'whole-edit' ? 'animate-spin' : ''}`}
                   />
-                  <span>전체내용 수정</span>
+                  <span className="truncate">전체 수정</span>
                 </button>
                 <button
                   type="button"
                   disabled={Boolean(aiBusyKey)}
                   onClick={() => void handleAiWholeCard('regenerate')}
-                  className="kora-btn-glass min-h-[42px] px-1.5 sm:px-2.5 rounded-xl text-slate-800 dark:text-slate-100 hover:text-[#3B9EFF] text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 disabled:opacity-45 whitespace-nowrap transition-colors"
+                  className="kora-btn-glass h-10 w-full min-w-0 px-1.5 sm:px-2.5 rounded-xl text-slate-800 dark:text-slate-100 hover:text-[#3B9EFF] text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 disabled:opacity-45 whitespace-nowrap overflow-hidden transition-colors"
                 >
                   <RefreshCw
                     className={`w-3.5 h-3.5 shrink-0 ${aiBusyKey === 'whole-regenerate' ? 'animate-spin' : ''}`}
                   />
-                  <span>전체내용 재생성</span>
+                  <span className="truncate">전체 재생성</span>
                 </button>
               </div>
             </section>
@@ -4205,37 +4205,37 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   />
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className={`grid ${generatingWorkshopImg ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}>
                   <button
                     type="button"
                     disabled={generatingWorkshopImg}
                     onClick={() => handleComposeWorkshopPrompt()}
-                    className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5 disabled:opacity-45"
+                    className="kora-btn-glass h-9 w-full px-2.5 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 disabled:opacity-45"
                   >
-                    <Database className="w-3.5 h-3.5 text-[#3B9EFF]" />
-                    RAG 프롬프트 조합
+                    <Database className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                    <span className="truncate">RAG 프롬프트</span>
                   </button>
                   <button
                     type="button"
                     disabled={generatingWorkshopImg}
                     onClick={() => void handleGenerateWorkshopImage()}
-                    className="kora-btn-primary h-9 px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 disabled:opacity-45"
+                    className="kora-btn-primary h-9 w-full px-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 disabled:opacity-45"
                   >
                     {generatingWorkshopImg ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                     ) : (
-                      <Sparkles className="w-3.5 h-3.5" />
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
                     )}
-                    이미지 / 시트 생성
+                    <span className="truncate">이미지 생성</span>
                   </button>
                   {generatingWorkshopImg && (
                     <button
                       type="button"
                       onClick={handleCancelWorkshopImage}
-                      className="h-9 px-3 rounded-xl border border-rose-500/40 bg-rose-500/15 text-rose-500 text-xs font-semibold flex items-center gap-1"
+                      className="h-9 w-full px-2.5 rounded-xl border border-rose-500/40 bg-rose-500/15 text-rose-500 text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                     >
-                      <Square className="w-3 h-3 fill-current" />
-                      중단
+                      <Square className="w-3 h-3 fill-current shrink-0" />
+                      <span className="truncate">중단</span>
                     </button>
                   )}
                 </div>
@@ -4573,29 +4573,29 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
 
             {/* Worldview Selector & Quick Actions */}
             <section className="kora-surface rounded-3xl p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2 min-w-0">
                   <Globe2 className="w-4 h-4 text-[#14B8A6] shrink-0" />
                   <h2 className="text-sm font-bold text-slate-900 dark:text-[#E3E3E3]">
                     공유 세계관
                   </h2>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={handleCreateNewWorldview}
-                    className="kora-btn-glass min-h-[36px] px-3 rounded-full text-xs font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center justify-center gap-1.5 whitespace-nowrap"
+                    className="kora-btn-glass h-9 w-full px-3 rounded-full text-xs font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
                   >
-                    <Plus className="w-3.5 h-3.5 text-[#14B8A6]" />
-                    새 세계관
+                    <Plus className="w-3.5 h-3.5 text-[#14B8A6] shrink-0" />
+                    <span className="truncate">새 세계관</span>
                   </button>
                   <button
                     type="button"
                     onClick={onOpenGroupChat}
-                    className="kora-btn-primary min-h-[36px] px-3.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                    className="kora-btn-primary h-9 w-full px-3 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
                   >
-                    <Users className="w-3.5 h-3.5" />
-                    그룹 채팅 열기
+                    <Users className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">그룹 채팅 열기</span>
                   </button>
                 </div>
               </div>
@@ -4748,24 +4748,24 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     ))}
                   </select>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     disabled={Boolean(aiBusyKey)}
                     onClick={() => void handleGenerateWorldviewWithAi('full')}
-                    className="kora-btn-primary min-h-[38px] px-3.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    className="kora-btn-primary h-9 w-full min-w-0 px-2.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-50"
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    세계관 + 로어북 전체 생성
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">세계관·로어북 생성</span>
                   </button>
                   <button
                     type="button"
                     disabled={Boolean(aiBusyKey)}
                     onClick={() => void handleGenerateWorldviewWithAi('lore_only')}
-                    className="kora-btn-glass min-h-[38px] px-3.5 rounded-full text-xs font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    className="kora-btn-glass h-9 w-full min-w-0 px-2.5 rounded-full text-xs font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-50"
                   >
-                    <BookOpen className="w-3.5 h-3.5 text-[#14B8A6]" />
-                    공유 로어북만 추가 생성
+                    <BookOpen className="w-3.5 h-3.5 text-[#14B8A6] shrink-0" />
+                    <span className="truncate">공유 로어북 추가</span>
                   </button>
                 </div>
               </section>
@@ -5356,45 +5356,45 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   <button
                     type="button"
                     onClick={handleToggleGlobalRag}
-                    className={`h-8 px-3 rounded-full text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap ${
+                    className={`h-8 w-full px-2.5 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 ${
                       ragEnabled
                         ? 'kora-btn-primary'
                         : 'kora-btn-glass text-slate-600 dark:text-[#C4C7C5]'
                     }`}
                   >
                     <Database className="w-3.5 h-3.5 shrink-0" />
-                    {ragEnabled ? '전역 RAG ON' : '전역 RAG OFF'}
+                    <span className="truncate">{ragEnabled ? '전역 RAG ON' : '전역 RAG OFF'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleBatchApplyGlobalRag}
-                    className="kora-btn-tonal h-8 px-3 rounded-full text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+                    className="kora-btn-tonal h-8 w-full px-2.5 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                   >
                     <RefreshCw className="w-3 h-3 shrink-0" />
-                    일괄 적용
+                    <span className="truncate">일괄 적용</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleResetGlobalRag}
-                    className="kora-btn-glass h-8 px-3 rounded-full text-[11px] text-slate-600 dark:text-[#C4C7C5] flex items-center gap-1 whitespace-nowrap"
+                    className="kora-btn-glass h-8 w-full px-2.5 rounded-full text-[11px] text-slate-600 dark:text-[#C4C7C5] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                   >
                     <RotateCcw className="w-3 h-3 shrink-0" />
-                    초기화
+                    <span className="truncate">초기화</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setRagDebugOpen((prev) => !prev)}
-                    className="kora-btn-glass h-8 px-3 rounded-full text-[11px] font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center gap-1 whitespace-nowrap"
+                    className="kora-btn-glass h-8 w-full px-2.5 rounded-full text-[11px] font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                   >
-                    로그 ({unifiedRagLogs.length + ragLogs.length})
+                    <span className="truncate">로그 {unifiedRagLogs.length + ragLogs.length}</span>
                     {ragDebugOpen ? (
-                      <ChevronUp className="w-3.5 h-3.5" />
+                      <ChevronUp className="w-3.5 h-3.5 shrink-0" />
                     ) : (
-                      <ChevronDown className="w-3.5 h-3.5" />
+                      <ChevronDown className="w-3.5 h-3.5 shrink-0" />
                     )}
                   </button>
                 </div>

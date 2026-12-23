@@ -3883,16 +3883,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           onChange={(e) => setEditingMsgDraft(e.target.value)}
                           className="kora-input w-full rounded-xl p-3 text-xs sm:text-sm font-mono text-slate-900 dark:text-slate-100 leading-relaxed"
                         />
-                        <div className="flex flex-wrap items-center justify-end gap-2">
+                        <div className={`grid ${isUser ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5 w-full`}>
                           <button
                             type="button"
                             onClick={() => {
                               setEditingMsgId(null);
                               setEditingMsgDraft('');
                             }}
-                            className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0"
+                            className="kora-btn-glass h-9 w-full px-2 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center whitespace-nowrap min-w-0"
                           >
-                            취소
+                            <span className="truncate">취소</span>
                           </button>
                           {isUser && (
                             <button
@@ -3900,9 +3900,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               onClick={() =>
                                 void handleSaveEditedMessage(msg.id, true)
                               }
-                              className="h-9 px-3 rounded-xl border border-[#3B9EFF]/55 bg-[#3B9EFF]/14 text-xs font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:bg-[#3B9EFF]/20 whitespace-nowrap shrink-0"
+                              className="h-9 w-full px-2 rounded-xl border border-[#3B9EFF]/55 bg-[#3B9EFF]/14 text-xs font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:bg-[#3B9EFF]/20 flex items-center justify-center whitespace-nowrap min-w-0"
                             >
-                              저장 후 다시 답변받기
+                              <span className="truncate">저장 후 재응답</span>
                             </button>
                           )}
                           <button
@@ -3910,9 +3910,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             onClick={() =>
                               void handleSaveEditedMessage(msg.id, false)
                             }
-                            className="kora-btn-primary h-9 px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0"
+                            className="kora-btn-primary h-9 w-full px-2 rounded-xl text-xs font-semibold flex items-center justify-center whitespace-nowrap min-w-0"
                           >
-                            수정 저장
+                            <span className="truncate">수정 저장</span>
                           </button>
                         </div>
                       </div>
@@ -4993,69 +4993,79 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </div>
 
             <div className="shrink-0 px-5 py-4 space-y-3 border-b border-slate-200/60 dark:border-white/[0.08] bg-white/30 dark:bg-white/[0.02]">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 w-14 shrink-0">
-                  프리셋
-                </span>
-                <select
-                  value={activePreset?.id || ''}
-                  onChange={(e) => onSelectPreset(e.target.value)}
-                  className="kora-input flex-1 min-w-0 w-full sm:w-auto sm:min-w-[180px] h-10 px-3 rounded-xl text-sm text-slate-900 dark:text-slate-100"
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div className="flex items-center gap-2 flex-1 min-w-0">
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 w-12 shrink-0">
+                    프리셋
+                  </span>
+                  <select
+                    value={activePreset?.id || ''}
+                    onChange={(e) => onSelectPreset(e.target.value)}
+                    className="kora-input flex-1 min-w-0 h-10 px-3 rounded-xl text-sm text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="">프리셋 사용 안 함 · 컨텍스트 절약</option>
+                    {presets.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div
+                  className={`grid ${
+                    presets.length > 0 && activePreset ? 'grid-cols-2' : 'grid-cols-1'
+                  } gap-1.5 w-full sm:w-auto shrink-0`}
                 >
-                  <option value="">프리셋 사용 안 함 (끄기 · 컨텍스트 절약)</option>
-                  {presets.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => presetFileInputRef.current?.click()}
-                  className="kora-btn-primary h-10 px-3.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5 shrink-0" />
-                  .risup 가져오기
-                </button>
-                {presets.length > 0 && activePreset && (
                   <button
                     type="button"
-                    onClick={() => onDeletePreset(activePreset.id)}
-                    className="h-10 px-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-semibold hover:bg-rose-500/20 whitespace-nowrap shrink-0"
+                    onClick={() => presetFileInputRef.current?.click()}
+                    className="kora-btn-primary h-10 w-full px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
                   >
-                    삭제
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">가져오기</span>
                   </button>
-                )}
+                  {presets.length > 0 && activePreset && (
+                    <button
+                      type="button"
+                      onClick={() => onDeletePreset(activePreset.id)}
+                      className="h-10 w-full px-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-semibold hover:bg-rose-500/20 flex items-center justify-center whitespace-nowrap min-w-0"
+                    >
+                      <span className="truncate">삭제</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 w-14 shrink-0">
-                  CharX
-                </span>
-                <div className="kora-glass-tile flex-1 min-w-0 w-full sm:w-auto sm:min-w-[180px] h-10 px-3 rounded-xl flex items-center justify-between text-xs text-slate-700 dark:text-slate-200">
-                  <span className="truncate">
-                    {activeChar?.name} 모듈 (로어북 {activeChar?.lorebook.length ?? 0} · 정규식{' '}
-                    {activeChar?.regexScripts.length ?? 0})
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div className="flex items-center gap-2 flex-1 min-w-0">
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 w-12 shrink-0">
+                    CharX
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setCharxEnabled((v) => !v)}
-                    className={`ml-2 px-2 py-0.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                      charxEnabled
-                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                        : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    {charxEnabled ? 'ON' : 'OFF'}
-                  </button>
+                  <div className="kora-glass-tile flex-1 min-w-0 h-10 px-3 rounded-xl flex items-center justify-between text-xs text-slate-700 dark:text-slate-200">
+                    <span className="truncate">
+                      {activeChar?.name} 모듈 · 로어북 {activeChar?.lorebook.length ?? 0} · 정규식{' '}
+                      {activeChar?.regexScripts.length ?? 0}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCharxEnabled((v) => !v)}
+                      className={`ml-2 px-2 py-0.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                        charxEnabled
+                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                          : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {charxEnabled ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => charxFileInputRef.current?.click()}
-                  className="kora-btn-glass h-10 px-3.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="kora-btn-glass h-10 w-full sm:w-auto px-3.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
-                  .risum/.charx 병합
+                  <span>.risum/.charx 병합</span>
                 </button>
               </div>
             </div>

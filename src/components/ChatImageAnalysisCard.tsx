@@ -418,33 +418,37 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
         )}
 
         {/* One-tap Actions */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+        <div
+          className={`grid ${
+            meta.negativePrompt || paramSummaryParts.length > 0 ? 'grid-cols-2' : 'grid-cols-3'
+          } gap-1.5 pt-0.5`}
+        >
           <button
             type="button"
             disabled={!meta.positivePrompt}
             onClick={() => void handleCopy('positive', meta.positivePrompt)}
-            className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 disabled:opacity-40"
+            className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-40"
           >
             {copiedMode === 'positive' ? (
-              <Check className="w-3 h-3 text-emerald-500" />
+              <Check className="w-3 h-3 text-emerald-500 shrink-0" />
             ) : (
-              <Copy className="w-3 h-3 text-[#3B9EFF]" />
+              <Copy className="w-3 h-3 text-[#3B9EFF] shrink-0" />
             )}
-            {copiedMode === 'positive' ? '복사됨' : '프롬프트 복사'}
+            <span className="truncate">{copiedMode === 'positive' ? '복사됨' : '프롬프트 복사'}</span>
           </button>
 
           {(meta.negativePrompt || paramSummaryParts.length > 0) && (
             <button
               type="button"
               onClick={() => void handleCopy('all', buildFullCopyText(meta))}
-              className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+              className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
               {copiedMode === 'all' ? (
-                <Check className="w-3 h-3 text-emerald-500" />
+                <Check className="w-3 h-3 text-emerald-500 shrink-0" />
               ) : (
-                <Copy className="w-3 h-3 text-slate-400" />
+                <Copy className="w-3 h-3 text-slate-400 shrink-0" />
               )}
-              {copiedMode === 'all' ? '전체 복사됨' : '전체 복사'}
+              <span className="truncate">{copiedMode === 'all' ? '전체 복사됨' : '전체 복사'}</span>
             </button>
           )}
 
@@ -452,9 +456,10 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
             type="button"
             disabled={isGeneratingImage}
             onClick={() => onOpenMetaGenerate(meta)}
-            className="kora-btn-primary h-8 px-2.5 rounded-lg text-[11px] font-semibold flex items-center gap-1 disabled:opacity-45"
+            className="kora-btn-primary h-8 w-full px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-45"
           >
-            <Wand2 className="w-3 h-3" />이 설정으로 생성
+            <Wand2 className="w-3 h-3 shrink-0" />
+            <span className="truncate">이 설정으로 생성</span>
           </button>
 
           <button
@@ -466,7 +471,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
                 meta,
               })
             }
-            className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 disabled:opacity-40"
+            className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-40"
           >
             <UserCheck className="w-3 h-3 text-pink-500" />
             캐릭터 설정에 반영
@@ -584,14 +589,14 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
           <p className="text-[11px] text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
             {mlKitDesc}
           </p>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
               onClick={() => void handleCopy('positive', mlKitDesc)}
-              className="kora-btn-glass h-7 px-2 rounded-md text-[10.5px] font-medium flex items-center gap-1"
+              className="kora-btn-glass h-8 w-full px-1.5 rounded-md text-[10.5px] font-medium flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
-              <Copy className="w-3 h-3 text-[#3B9EFF]" />
-              묘사 복사
+              <Copy className="w-3 h-3 text-[#3B9EFF] shrink-0" />
+              <span className="truncate">묘사 복사</span>
             </button>
             <button
               type="button"
@@ -615,18 +620,18 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
                 setDraftAnalysis(nextAnalysis);
                 onVisionAnalyzed(nextAnalysis);
               }}
-              className="kora-btn-glass h-7 px-2 rounded-md text-[10.5px] font-medium flex items-center gap-1"
+              className="kora-btn-glass h-8 w-full px-1.5 rounded-md text-[10.5px] font-medium flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
-              <Wand2 className="w-3 h-3 text-sky-500" />
-              생성 프롬프트로 채우기
+              <Wand2 className="w-3 h-3 text-sky-500 shrink-0" />
+              <span className="truncate">프롬프트 채우기</span>
             </button>
             <button
               type="button"
               onClick={() => onApplyToCharacter({ positivePrompt: mlKitDesc })}
-              className="kora-btn-glass h-7 px-2 rounded-md text-[10.5px] font-medium flex items-center gap-1"
+              className="kora-btn-glass h-8 w-full px-1.5 rounded-md text-[10.5px] font-medium flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
-              <UserCheck className="w-3 h-3 text-pink-500" />
-              캐릭터 외형에 반영
+              <UserCheck className="w-3 h-3 text-pink-500 shrink-0" />
+              <span className="truncate">외형 반영</span>
             </button>
           </div>
         </div>
@@ -760,7 +765,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
               disabled={isGeneratingImage || !draftAnalysis.positivePrompt.trim()}
@@ -768,33 +773,35 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
                 onVisionAnalyzed(draftAnalysis);
                 onGenerateFromVision(draftAnalysis);
               }}
-              className="kora-btn-primary h-8 px-3 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 disabled:opacity-45"
+              className="kora-btn-primary h-8 w-full px-2.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-45"
             >
-              <Wand2 className="w-3.5 h-3.5" />
-              비슷하게 생성 ({draftAnalysis.suggestedWidth}×{draftAnalysis.suggestedHeight})
+              <Wand2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                비슷하게 생성 {draftAnalysis.suggestedWidth}×{draftAnalysis.suggestedHeight}
+              </span>
             </button>
 
             <button
               type="button"
               disabled={analyzing || isGeneratingImage}
               onClick={() => void handleRunVisionAnalyze()}
-              className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 disabled:opacity-45"
+              className="kora-btn-glass h-8 w-full px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-45"
             >
-              <RefreshCw className="w-3 h-3" />
-              다시 분석
+              <RefreshCw className="w-3 h-3 shrink-0" />
+              <span className="truncate">다시 분석</span>
             </button>
 
             <button
               type="button"
               onClick={() => void handleCopy('positive', draftAnalysis.positivePrompt)}
-              className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+              className="kora-btn-glass h-8 w-full px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
               {copiedMode === 'positive' ? (
-                <Check className="w-3 h-3 text-emerald-500" />
+                <Check className="w-3 h-3 text-emerald-500 shrink-0" />
               ) : (
-                <Copy className="w-3 h-3 text-[#3B9EFF]" />
+                <Copy className="w-3 h-3 text-[#3B9EFF] shrink-0" />
               )}
-              {copiedMode === 'positive' ? '복사됨' : '프롬프트 복사'}
+              <span className="truncate">{copiedMode === 'positive' ? '복사됨' : '프롬프트 복사'}</span>
             </button>
 
             <button
@@ -804,10 +811,10 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
                   positivePrompt: draftAnalysis.positivePrompt,
                 })
               }
-              className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+              className="kora-btn-glass h-8 w-full px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
-              <UserCheck className="w-3 h-3 text-pink-500" />
-              캐릭터 외형에 반영
+              <UserCheck className="w-3 h-3 text-pink-500 shrink-0" />
+              <span className="truncate">캐릭터 외형 반영</span>
             </button>
           </div>
         </div>

@@ -1495,7 +1495,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                     );
                   })}
                   <div className="space-y-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className={`grid ${onOpenModelHub ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5`}>
                       {onOpenModelHub && (
                         <button
                           type="button"
@@ -1506,19 +1506,19 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                               manageCategory: 'lora',
                             });
                           }}
-                          className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center gap-1 whitespace-nowrap"
+                          className="kora-btn-glass h-8 w-full px-2.5 rounded-xl text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                         >
-                          <Layers className="w-3.5 h-3.5" />
-                          모델 허브
+                          <Layers className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">모델 허브</span>
                         </button>
                       )}
                       <button
                         type="button"
                         onClick={() => setPinnedPickerOpen((v) => !v)}
-                        className="kora-btn-primary h-8 px-3 rounded-xl text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+                        className="kora-btn-primary h-8 w-full px-3 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        + 추가
+                        <Plus className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">추가</span>
                       </button>
                     </div>
 
@@ -1775,29 +1775,29 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                   <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
                     Backend
                   </label>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                     {SD_RUNTIME_BACKEND_PILLS.map((b) => {
                       const active = (draft.backend || 'default') === b;
                       const backendLabel =
                         b === 'default'
-                          ? '자동 (Hexagon NPU / OpenCL)'
+                          ? '자동 · NPU/OpenCL'
                           : b === 'hexagon'
-                            ? 'hexagon (NPU 우선)'
+                            ? 'hexagon · NPU'
                             : b === 'opencl'
-                              ? 'opencl (Adreno 권장)'
+                              ? 'opencl · Adreno'
                               : b;
                       return (
                         <button
                           key={b}
                           type="button"
                           onClick={() => patchDraft({ backend: b })}
-                          className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors ${
+                          className={`h-8 w-full px-2 rounded-xl text-[11px] font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                             active
                               ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                           }`}
                         >
-                          {backendLabel}
+                          <span className="truncate">{backendLabel}</span>
                         </button>
                       );
                     })}
@@ -1875,7 +1875,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                       </span>
                     )}
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="grid grid-cols-4 sm:grid-cols-5 gap-1.5">
                     {SD_WEIGHT_TYPE_PILLS.map((wt) => {
                       const active = normalizeSdWeightType(draft.weightType) === wt;
                       return (
@@ -1883,13 +1883,13 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           key={wt}
                           type="button"
                           onClick={() => patchDraft({ weightType: wt })}
-                          className={`px-2.5 py-1 rounded-xl text-[11px] font-mono font-semibold border transition-colors ${
+                          className={`h-8 w-full px-1.5 rounded-xl text-[11px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                             active
                               ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                           }`}
                         >
-                          {wt === 'default' ? '기본값' : wt}
+                          <span className="truncate">{wt === 'default' ? '기본값' : wt}</span>
                         </button>
                       );
                     })}
@@ -1901,17 +1901,17 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                     draft.kind !== 'api' &&
                     primaryModelPath &&
                     isSdModelConvertibleToGguf(primaryModelPath) && (
-                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <div className="mt-2 flex flex-col sm:flex-row sm:items-center gap-2">
                         <button
                           type="button"
                           disabled={convertingModel}
                           onClick={() => { void handleConvertNow(); }}
-                          className="kora-btn-glass h-8 px-3 rounded-xl text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center gap-1.5 disabled:opacity-45"
+                          className="kora-btn-glass h-8 w-full sm:w-auto px-3 rounded-xl text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center justify-center gap-1.5 disabled:opacity-45"
                         >
                           {convertingModel ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                           ) : (
-                            <Cpu className="w-3.5 h-3.5" />
+                            <Cpu className="w-3.5 h-3.5 shrink-0" />
                           )}
                           {convertingModel
                             ? 'GGUF 변환 중…'
@@ -1934,7 +1934,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                   <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
                     Prediction
                   </label>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="grid grid-cols-4 gap-1.5">
                     {SD_PREDICTION_PILLS.map((pred) => {
                       const active = (draft.prediction || 'default') === pred;
                       return (
@@ -1942,13 +1942,13 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           key={pred}
                           type="button"
                           onClick={() => patchDraft({ prediction: pred })}
-                          className={`px-2.5 py-1 rounded-xl text-[11px] font-mono font-semibold border transition-colors ${
+                          className={`h-8 w-full px-1.5 rounded-xl text-[11px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                             active
                               ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                           }`}
                         >
-                          {pred === 'default' ? '기본값' : pred}
+                          <span className="truncate">{pred === 'default' ? '기본값' : pred}</span>
                         </button>
                       );
                     })}
@@ -1959,7 +1959,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                   <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
                     VAE format
                   </label>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="grid grid-cols-5 gap-1.5">
                     {SD_VAE_FORMAT_PILLS.map((vf) => {
                       const active = (draft.vaeFormat || 'default') === vf;
                       return (
@@ -1967,13 +1967,13 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           key={vf}
                           type="button"
                           onClick={() => patchDraft({ vaeFormat: vf })}
-                          className={`px-2.5 py-1 rounded-xl text-[11px] font-mono font-semibold border transition-colors ${
+                          className={`h-8 w-full px-1.5 rounded-xl text-[11px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                             active
                               ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                           }`}
                         >
-                          {vf === 'default' ? '기본값' : vf}
+                          <span className="truncate">{vf === 'default' ? '기본값' : vf}</span>
                         </button>
                       );
                     })}

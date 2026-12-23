@@ -1801,7 +1801,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                 <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                   초기 참여 캐릭터 선택 (대화 중 언제든 추가·제거 가능)
                 </p>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                   {characters.map((c) => {
                     const checked = newRoomMembers.includes(c.id);
                     return (
@@ -1815,14 +1815,14 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                               : [...prev, c.id]
                           )
                         }
-                        className={`min-h-[36px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                        className={`h-9 w-full px-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-colors ${
                           checked
                             ? 'border-teal-500/60 bg-teal-500/15 text-teal-700 dark:text-teal-200'
                             : 'border-white/45 dark:border-white/[0.10] bg-white/20 dark:bg-white/[0.03] text-slate-600 dark:text-slate-300'
                         }`}
                       >
-                        {checked && <Check className="w-3 h-3" />}
-                        {c.name}
+                        {checked && <Check className="w-3 h-3 shrink-0" />}
+                        <span className="truncate">{c.name}</span>
                       </button>
                     );
                   })}
@@ -2172,7 +2172,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
               </div>
             )}
             {pendingImage && (
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-1 px-1">
+              <div className="flex items-center justify-between gap-2 pb-1 px-1">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="relative shrink-0">
                     <img

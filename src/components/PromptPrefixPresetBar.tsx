@@ -43,15 +43,15 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
+      <div className="flex items-center justify-between gap-2">
         <label
-          className={`block font-semibold text-slate-700 dark:text-slate-300 ${
+          className={`block font-semibold text-slate-700 dark:text-slate-300 truncate ${
             compact ? 'text-[11px]' : 'text-xs'
           }`}
         >
           프롬프트 접두사
         </label>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() =>
@@ -61,9 +61,9 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
                 prefix: prefix || '',
               })
             }
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] hover:brightness-105 transition-colors"
+            className="h-7 inline-flex items-center justify-center gap-1 px-2.5 rounded-lg text-[11px] font-medium bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] hover:brightness-105 transition-colors whitespace-nowrap"
           >
-            <Plus className="w-3 h-3" />
+            <Plus className="w-3 h-3 shrink-0" />
             프리셋 추가
           </button>
           {presets && (
@@ -71,9 +71,9 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
               type="button"
               onClick={() => onChangePresets(DEFAULT_IMAGE_PREFIX_PRESETS)}
               title="기본 프리셋으로 복원"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-500/10 transition-colors"
+              className="h-7 inline-flex items-center justify-center gap-1 px-2 rounded-lg text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-500/10 transition-colors whitespace-nowrap"
             >
-              <RotateCcw className="w-3 h-3" />
+              <RotateCcw className="w-3 h-3 shrink-0" />
               기본값
             </button>
           )}
@@ -81,13 +81,13 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
       </div>
 
       {/* Preset chips */}
-      <div className="flex flex-wrap gap-1.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
         {effectivePresets.map((preset) => {
           const isSelected = (prefix || '').trim() === preset.prefix.trim();
           return (
             <div
               key={preset.id}
-              className={`inline-flex items-center rounded-lg border text-[11px] transition-colors ${
+              className={`inline-flex w-full min-w-0 items-center justify-between rounded-lg border text-[11px] transition-colors ${
                 isSelected
                   ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
                   : 'border-slate-300/60 dark:border-white/[0.1] bg-white/50 dark:bg-white/[0.04] text-slate-700 dark:text-slate-300'
@@ -96,7 +96,7 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
               <button
                 type="button"
                 onClick={() => onChangePrefix(preset.prefix)}
-                className="px-2.5 py-1 rounded-l-lg hover:opacity-85 transition-opacity"
+                className="h-8 flex-1 min-w-0 px-2.5 rounded-l-lg text-left truncate hover:opacity-85 transition-opacity"
               >
                 {preset.label}
               </button>
@@ -111,7 +111,7 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
                     prefix: preset.prefix,
                   })
                 }
-                className="p-1 text-slate-500 dark:text-slate-400 hover:text-[var(--kora-accent)] transition-colors"
+                className="h-8 w-6 shrink-0 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-[var(--kora-accent)] transition-colors"
               >
                 <Edit3 className="w-3 h-3" />
               </button>
@@ -126,7 +126,7 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
                       setEditor(null);
                     }
                   }}
-                  className="p-1 pr-1.5 text-slate-500 dark:text-slate-400 hover:text-rose-500 transition-colors"
+                  className="h-8 w-6 shrink-0 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-rose-500 transition-colors"
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>

@@ -1790,7 +1790,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
               className="kora-btn-glass h-9 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-semibold text-sky-600 dark:text-sky-300 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
               <Globe className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">원격 WebUI</span>
+              <span className="truncate">WebUI</span>
             </button>
             <button
               type="button"

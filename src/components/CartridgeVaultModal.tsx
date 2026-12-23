@@ -654,19 +654,20 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
             </div>
 
             {/* Sliding Segmented Control Tab Strip */}
-            <div className="px-5 py-2.5 border-b border-[var(--kora-border)] shrink-0">
+            <div className="px-4 sm:px-5 py-2.5 border-b border-[var(--kora-border)] shrink-0">
               <SegmentedControl<VaultTab>
                 value={tab}
                 layoutId="vault-tab-indicator"
                 ariaLabel="앱 관리 탭"
+                fullWidth
                 onChange={(nextTab) => {
                   setTab(nextTab);
                   if (nextTab !== 'create') setEditingPackId(null);
                   setErrorMsg(null);
                 }}
                 options={[
-                  { value: 'shelf', label: '설치된 앱' },
-                  { value: 'ota', label: '모듈 · 데이터' },
+                  { value: 'shelf', label: '설치됨' },
+                  { value: 'ota', label: '모듈' },
                   {
                     value: 'updates',
                     label: '업데이트',
@@ -783,67 +784,91 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                               </div>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                              {(catalog?.downloadUrl || catalog?.repo) && (!installed || hasUpdate) && (
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => void handleInstallOrUpdateOtaModule(catalog)}
-                                  className="kora-btn-primary kora-press min-h-[36px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
-                                >
-                                  {isBusy ? (
-                                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                                  ) : (
-                                    <CloudDownload className="w-3.5 h-3.5" />
+                            {(() => {
+                              const showInstallBtn = Boolean(
+                                (catalog?.downloadUrl || catalog?.repo) && (!installed || hasUpdate)
+                              );
+                              const showToggleBtn = Boolean(installed);
+                              const showRollbackBtn = Boolean(installed && prevVersion);
+                              const showRemoveBtn = Boolean(installed);
+                              const actionCount = [
+                                showInstallBtn,
+                                showToggleBtn,
+                                showRollbackBtn,
+                                showRemoveBtn,
+                              ].filter(Boolean).length;
+                              const gridCols =
+                                actionCount <= 1
+                                  ? 'grid-cols-1'
+                                  : actionCount === 2
+                                    ? 'grid-cols-2'
+                                    : actionCount === 3
+                                      ? 'grid-cols-3'
+                                      : 'grid-cols-2 sm:grid-cols-4';
+                              return (
+                                <div className={`grid ${gridCols} gap-1.5 pt-0.5`}>
+                                  {showInstallBtn && catalog && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => void handleInstallOrUpdateOtaModule(catalog)}
+                                      className="kora-btn-primary kora-press h-9 w-full px-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 disabled:opacity-50"
+                                    >
+                                      {isBusy ? (
+                                        <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                                      ) : (
+                                        <CloudDownload className="w-3.5 h-3.5 shrink-0" />
+                                      )}
+                                      <span className="truncate">
+                                        {installed ? `업데이트 v${latestVer}` : `설치 v${latestVer}`}
+                                      </span>
+                                    </button>
                                   )}
-                                  <span>
-                                    {installed ? `업데이트 v${latestVer}` : `설치 v${latestVer}`}
-                                  </span>
-                                </button>
-                              )}
 
-                              {installed && (
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => {
-                                    handleToggleModuleEnabled(installed, !installed.enabled);
-                                    if (mode === 'workspace-tile') {
-                                      onToggleMount(installed.packId);
-                                    }
-                                  }}
-                                  className="kora-btn-glass kora-press min-h-[36px] px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
-                                >
-                                  <Check className="w-3.5 h-3.5" />
-                                  <span>{installed.enabled ? '사용 중' : '다시 켜기'}</span>
-                                </button>
-                              )}
+                                  {showToggleBtn && installed && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => {
+                                        handleToggleModuleEnabled(installed, !installed.enabled);
+                                        if (mode === 'workspace-tile') {
+                                          onToggleMount(installed.packId);
+                                        }
+                                      }}
+                                      className="kora-btn-glass kora-press h-9 w-full px-2.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
+                                    >
+                                      <Check className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="truncate">{installed.enabled ? '사용 중' : '다시 켜기'}</span>
+                                    </button>
+                                  )}
 
-                              {installed && prevVersion && (
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => void handleRollbackModule(installed, prevVersion)}
-                                  className="kora-btn-glass kora-press min-h-[36px] px-3 rounded-xl text-xs font-semibold text-sky-700 dark:text-sky-300 flex items-center gap-1.5 disabled:opacity-50"
-                                >
-                                  <RotateCcw className="w-3.5 h-3.5" />
-                                  <span>이전 버전 v{prevVersion}</span>
-                                </button>
-                              )}
+                                  {showRollbackBtn && installed && prevVersion && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => void handleRollbackModule(installed, prevVersion)}
+                                      className="kora-btn-glass kora-press h-9 w-full px-2.5 rounded-xl text-xs font-semibold text-sky-700 dark:text-sky-300 flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 disabled:opacity-50"
+                                    >
+                                      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="truncate">v{prevVersion} 복원</span>
+                                    </button>
+                                  )}
 
-                              {installed && (
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => void handleRemoveModule(installed)}
-                                  className="kora-btn-glass kora-press min-h-[36px] px-2.5 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-300 flex items-center gap-1 disabled:opacity-50"
-                                  title="설치된 모듈 제거"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>제거</span>
-                                </button>
-                              )}
-                            </div>
+                                  {showRemoveBtn && installed && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => void handleRemoveModule(installed)}
+                                      className="kora-btn-glass kora-press h-9 w-full px-2.5 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-300 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-50"
+                                      title="설치된 모듈 제거"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="truncate">제거</span>
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </div>
                         );
                       })}
@@ -875,38 +900,49 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                           {remoteTagData ? ` · 최신 v${remoteTagData.version}` : ''}
                         </p>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {(!installedTagData || hasTagDataPackageUpdate(installedTagData, remoteTagData)) && (
-                          <button
-                            type="button"
-                            disabled={tagDataBusy}
-                            onClick={() => void handleInstallOrUpdateTagData()}
-                            className="kora-btn-primary kora-press min-h-[36px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                      {(() => {
+                        const showTagInstall =
+                          !installedTagData || hasTagDataPackageUpdate(installedTagData, remoteTagData);
+                        const showTagRemove = Boolean(installedTagData);
+                        return (
+                          <div
+                            className={`grid ${
+                              showTagInstall && showTagRemove ? 'grid-cols-2' : 'grid-cols-1'
+                            } gap-1.5`}
                           >
-                            {tagDataBusy ? (
-                              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <CloudDownload className="w-3.5 h-3.5" />
+                            {showTagInstall && (
+                              <button
+                                type="button"
+                                disabled={tagDataBusy}
+                                onClick={() => void handleInstallOrUpdateTagData()}
+                                className="kora-btn-primary kora-press h-9 w-full px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 disabled:opacity-50"
+                              >
+                                {tagDataBusy ? (
+                                  <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                                ) : (
+                                  <CloudDownload className="w-3.5 h-3.5 shrink-0" />
+                                )}
+                                <span className="truncate">
+                                  {installedTagData
+                                    ? `업데이트 v${remoteTagData?.version || '최신'}`
+                                    : `설치 v${remoteTagData?.version || '1.0.0'}`}
+                                </span>
+                              </button>
                             )}
-                            <span>
-                              {installedTagData
-                                ? `업데이트 (v${remoteTagData?.version || '최신'})`
-                                : `설치 (v${remoteTagData?.version || '1.0.0'})`}
-                            </span>
-                          </button>
-                        )}
-                        {installedTagData && (
-                          <button
-                            type="button"
-                            disabled={tagDataBusy}
-                            onClick={handleRemoveTagData}
-                            className="kora-btn-glass kora-press min-h-[36px] px-2.5 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-300 flex items-center gap-1 disabled:opacity-50"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>제거</span>
-                          </button>
-                        )}
-                      </div>
+                            {showTagRemove && (
+                              <button
+                                type="button"
+                                disabled={tagDataBusy}
+                                onClick={handleRemoveTagData}
+                                className="kora-btn-glass kora-press h-9 w-full px-2.5 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-300 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">제거</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
 
@@ -936,7 +972,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                             : '미설치'}
                         </p>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className={`grid ${hwAccelMod.installed ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5`}>
                         {!hwAccelMod.installed && (
                           <button
                             type="button"
@@ -945,9 +981,9 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                               setHwAccelMod(installHwAccelModule());
                               setNotice('Hexagon 가속 · MoE 설정 모듈을 설치했습니다.');
                             }}
-                            className="kora-btn-primary kora-press min-h-[36px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5"
+                            className="kora-btn-primary kora-press h-9 w-full px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5"
                           >
-                            <CloudDownload className="w-3.5 h-3.5" />
+                            <CloudDownload className="w-3.5 h-3.5 shrink-0" />
                             <span>설치</span>
                           </button>
                         )}
@@ -965,9 +1001,9 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                                     : 'Hexagon 가속 · MoE 설정 모듈을 일시 중지했습니다.'
                                 );
                               }}
-                              className="kora-btn-glass kora-press min-h-[36px] px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
+                              className="kora-btn-glass kora-press h-9 w-full px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5"
                             >
-                              <Check className="w-3.5 h-3.5" />
+                              <Check className="w-3.5 h-3.5 shrink-0" />
                               <span>{hwAccelMod.enabled ? '사용 중' : '다시 켜기'}</span>
                             </button>
                             <button
@@ -977,9 +1013,9 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                                 setHwAccelMod(uninstallHwAccelModule());
                                 setNotice('Hexagon 가속 · MoE 설정 모듈을 제거했습니다.');
                               }}
-                              className="kora-btn-glass kora-press min-h-[36px] px-2.5 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-300 flex items-center gap-1"
+                              className="kora-btn-glass kora-press h-9 w-full px-2.5 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-300 flex items-center justify-center gap-1"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="w-3.5 h-3.5 shrink-0" />
                               <span>제거</span>
                             </button>
                           </>
@@ -1301,20 +1337,18 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                       )}
 
                       {isAndroid ? (
-                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <div className="grid grid-cols-3 gap-1.5 pt-0.5">
                           {!pcRuntime?.installed ? (
                             <>
                               <button
                                 type="button"
                                 disabled={pcDownloading}
                                 onClick={() => void handleInstallPcRuntime()}
-                                className="kora-btn-primary kora-press min-h-[38px] px-3.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                                className="kora-btn-primary kora-press h-9 w-full px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-50"
                               >
                                 <Download className="w-3.5 h-3.5 shrink-0" />
-                                <span>
-                                  {pcDownloading
-                                    ? 'GameNative 다운로드 중...'
-                                    : `GameNative 설치 (~${pcRuntime?.approxSizeMb || 120} MB)`}
+                                <span className="truncate">
+                                  {pcDownloading ? '다운로드 중' : '설치'}
                                 </span>
                               </button>
                               <button
@@ -1327,10 +1361,10 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                                     'noopener,noreferrer'
                                   )
                                 }
-                                className="kora-btn-glass kora-press min-h-[38px] px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5"
+                                className="kora-btn-glass kora-press h-9 w-full px-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                               >
                                 <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                                <span>GitHub 릴리스</span>
+                                <span className="truncate">릴리스</span>
                               </button>
                             </>
                           ) : (
@@ -1345,10 +1379,10 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                                     setErrorMsg(e instanceof Error ? e.message : String(e))
                                   )
                                 }
-                                className="kora-btn-primary kora-press min-h-[38px] px-3.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5"
+                                className="kora-btn-primary kora-press h-9 w-full px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                               >
                                 <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                                <span>GameNative 열기</span>
+                                <span className="truncate">열기</span>
                               </button>
                               <button
                                 type="button"
@@ -1357,17 +1391,17 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                                     packageName: pcRuntime.packageName,
                                   })
                                     .then(() => {
-                                      setNotice('제거 확인 후 [상태 새로고침]을 눌러 주세요.');
+                                      setNotice('제거 확인 후 상태 새로고침을 눌러 주세요.');
                                       window.setTimeout(() => void refreshPcRuntime(), 2500);
                                     })
                                     .catch((e) =>
                                       setErrorMsg(e instanceof Error ? e.message : String(e))
                                     )
                                 }
-                                className="kora-btn-glass kora-press min-h-[38px] px-3 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-300 flex items-center justify-center gap-1.5"
+                                className="kora-btn-glass kora-press h-9 w-full px-2 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-300 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                               >
                                 <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                                <span>제거 (용량 회수)</span>
+                                <span className="truncate">제거</span>
                               </button>
                             </>
                           )}
@@ -1375,10 +1409,10 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                             type="button"
                             disabled={pcRuntimeLoading}
                             onClick={() => void refreshPcRuntime()}
-                            className="kora-btn-glass kora-press min-h-[38px] px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                            className="kora-btn-glass kora-press h-9 w-full px-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-50"
                           >
                             <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${pcRuntimeLoading ? 'animate-spin' : ''}`} />
-                            <span>상태 새로고침</span>
+                            <span className="truncate">새로고침</span>
                           </button>
                         </div>
                       ) : (
@@ -1445,13 +1479,13 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                       <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                         아이콘
                       </span>
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="grid grid-cols-4 gap-1.5">
                         {ICON_OPTIONS.map((opt) => (
                           <button
                             key={opt.key}
                             type="button"
                             onClick={() => setIcon(opt.key)}
-                            className={`kora-press min-h-[38px] min-w-[38px] rounded-xl border flex items-center justify-center ${
+                            className={`kora-press h-10 w-full rounded-xl border flex items-center justify-center ${
                               icon === opt.key
                                 ? 'border-[#3B9EFF] bg-[#3B9EFF]/15 text-[#3B9EFF]'
                                 : 'border-slate-200 dark:border-white/[0.09] text-slate-500 dark:text-slate-400'
@@ -1469,7 +1503,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                       <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                         슬롯 색상
                       </span>
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <div className="grid grid-cols-5 gap-2 pt-1 place-items-center">
                         {ACCENT_SWATCHES.map((hex) => (
                           <button
                             key={hex}

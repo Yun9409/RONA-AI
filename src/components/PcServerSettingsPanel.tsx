@@ -683,37 +683,48 @@ const PresetForm: React.FC<PresetFormProps> = ({ sections, values, catalog, rec,
                 <div key={f.key} className="space-y-1 min-w-0">
                   <label className={labelCls}>{f.label}</label>
                   {control}
-                  {(chips.length > 0 || (f.recKey && rec)) && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {chips.map(([text, val]) => (
-                        <button
-                          key={text}
-                          type="button"
-                          className={chipCls}
-                          onClick={() => {
-                            if (f.kind === 'lines') {
-                              const arr = Array.isArray(cur) ? [...(cur as string[])] : [];
-                              if (!arr.includes(String(val))) arr.push(String(val));
-                              onChange(f.key, arr);
-                            } else {
-                              onChange(f.key, val);
-                            }
-                          }}
-                        >
-                          {text}
-                        </button>
-                      ))}
-                      {f.recKey && rec && (
-                        <button
-                          type="button"
-                          className={chipCls}
-                          onClick={() => onChange(f.key, f.recKey === 'threads' ? rec.recommendedThreads : rec.recommendedThreadsBatch)}
-                        >
-                          이 PC 권장 {f.recKey === 'threads' ? rec.recommendedThreads : rec.recommendedThreadsBatch}
-                        </button>
-                      )}
-                    </div>
-                  )}
+                  {(chips.length > 0 || (f.recKey && rec)) && (() => {
+                    const totalChips = chips.length + (f.recKey && rec ? 1 : 0);
+                    const chipGridCls =
+                      totalChips <= 1
+                        ? 'grid-cols-1'
+                        : totalChips === 2
+                          ? 'grid-cols-2'
+                          : totalChips === 4
+                            ? 'grid-cols-2 sm:grid-cols-4'
+                            : 'grid-cols-3';
+                    return (
+                      <div className={`grid ${chipGridCls} gap-1.5`}>
+                        {chips.map(([text, val]) => (
+                          <button
+                            key={text}
+                            type="button"
+                            className={`${chipCls} h-8 w-full justify-center truncate`}
+                            onClick={() => {
+                              if (f.kind === 'lines') {
+                                const arr = Array.isArray(cur) ? [...(cur as string[])] : [];
+                                if (!arr.includes(String(val))) arr.push(String(val));
+                                onChange(f.key, arr);
+                              } else {
+                                onChange(f.key, val);
+                              }
+                            }}
+                          >
+                            {text}
+                          </button>
+                        ))}
+                        {f.recKey && rec && (
+                          <button
+                            type="button"
+                            className={`${chipCls} h-8 w-full justify-center truncate`}
+                            onClick={() => onChange(f.key, f.recKey === 'threads' ? rec.recommendedThreads : rec.recommendedThreadsBatch)}
+                          >
+                            이 PC 권장 {f.recKey === 'threads' ? rec.recommendedThreads : rec.recommendedThreadsBatch}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
                   {f.hint && <p className={hintCls}>{f.hint}</p>}
                 </div>
               );
@@ -1282,51 +1293,55 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({ mo
               {/* PC 이미지 엔진 설정 */}
               {engineTab === 'image' && sdDraft && sdFormValues && (
                 <div className="space-y-3 pt-1 min-w-0">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="min-w-0">
                       <span className="text-xs font-semibold text-slate-900 dark:text-white break-words">
                         적용 대상 · {sdScope === 'model' && selectedSdName ? selectedSdName : '전체 기본 설정'}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {sdModelId && (
-                        <div className="inline-flex rounded-lg bg-slate-900/[0.05] dark:bg-white/[0.06] p-0.5">
-                          <button
-                            type="button"
-                            onClick={() => setSdScope('default')}
-                            className={`px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap ${
-                              sdScope === 'default'
-                                ? 'bg-white dark:bg-slate-800 text-[var(--kora-accent-text)]'
-                                : 'text-slate-500 dark:text-slate-400'
-                            }`}
-                          >
-                            전체 기본
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setSdScope('model')}
-                            className={`px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap ${
-                              sdScope === 'model'
-                                ? 'bg-white dark:bg-slate-800 text-[var(--kora-accent-text)]'
-                                : 'text-slate-500 dark:text-slate-400'
-                            }`}
-                          >
-                            선택 모델 전용
-                          </button>
-                        </div>
-                      )}
-                      {sdScope === 'model' && sdModelId && engineData.sd_models?.[sdModelId] && (
+                    {sdModelId && (
+                      <div
+                        className={`grid ${
+                          sdScope === 'model' && engineData.sd_models?.[sdModelId]
+                            ? 'grid-cols-3'
+                            : 'grid-cols-2'
+                        } gap-1.5 w-full sm:w-auto shrink-0`}
+                      >
                         <button
                           type="button"
-                          disabled={Boolean(busy)}
-                          onClick={() => void resetSdModelOverride()}
-                          className={`${btnCls} min-h-[32px] px-2.5 text-[11px] text-rose-500`}
+                          onClick={() => setSdScope('default')}
+                          className={`h-8 w-full px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
+                            sdScope === 'default'
+                              ? 'kora-btn-primary'
+                              : 'kora-btn-glass text-slate-600 dark:text-slate-300'
+                          }`}
                         >
-                          <X className="w-3 h-3" />
-                          전용 설정 삭제
+                          <span className="truncate">전체 기본</span>
                         </button>
-                      )}
-                    </div>
+                        <button
+                          type="button"
+                          onClick={() => setSdScope('model')}
+                          className={`h-8 w-full px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
+                            sdScope === 'model'
+                              ? 'kora-btn-primary'
+                              : 'kora-btn-glass text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          <span className="truncate">선택 모델 전용</span>
+                        </button>
+                        {sdScope === 'model' && engineData.sd_models?.[sdModelId] && (
+                          <button
+                            type="button"
+                            disabled={Boolean(busy)}
+                            onClick={() => void resetSdModelOverride()}
+                            className={`${btnCls} h-8 w-full px-2 text-[11px] text-rose-500 justify-center whitespace-nowrap min-w-0`}
+                          >
+                            <X className="w-3 h-3 shrink-0" />
+                            <span className="truncate">전용 삭제</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <PresetForm
@@ -1384,7 +1399,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({ mo
               {/* PC LLM 엔진 설정 */}
               {engineTab === 'llm' && llmDraft && (
                 <div className="space-y-3 pt-1 min-w-0">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="min-w-0">
                       <span className="text-xs font-semibold text-slate-900 dark:text-white break-words">
                         적용 대상 · {llmScope === 'model' && selectedLlmName ? selectedLlmName : '전체 기본 설정'}
@@ -1395,45 +1410,49 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({ mo
                         </p>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {llmModelId && (
-                        <div className="inline-flex rounded-lg bg-slate-900/[0.05] dark:bg-white/[0.06] p-0.5">
-                          <button
-                            type="button"
-                            onClick={() => setLlmScope('default')}
-                            className={`px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap ${
-                              llmScope === 'default'
-                                ? 'bg-white dark:bg-slate-800 text-[var(--kora-accent-text)]'
-                                : 'text-slate-500 dark:text-slate-400'
-                            }`}
-                          >
-                            전체 기본
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setLlmScope('model')}
-                            className={`px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap ${
-                              llmScope === 'model'
-                                ? 'bg-white dark:bg-slate-800 text-[var(--kora-accent-text)]'
-                                : 'text-slate-500 dark:text-slate-400'
-                            }`}
-                          >
-                            선택 모델 전용
-                          </button>
-                        </div>
-                      )}
-                      {llmScope === 'model' && llmModelId && engineData.llm_models?.[llmModelId] && (
+                    {llmModelId && (
+                      <div
+                        className={`grid ${
+                          llmScope === 'model' && engineData.llm_models?.[llmModelId]
+                            ? 'grid-cols-3'
+                            : 'grid-cols-2'
+                        } gap-1.5 w-full sm:w-auto shrink-0`}
+                      >
                         <button
                           type="button"
-                          disabled={Boolean(busy)}
-                          onClick={() => void resetLlmModelOverride()}
-                          className={`${btnCls} min-h-[32px] px-2.5 text-[11px] text-rose-500`}
+                          onClick={() => setLlmScope('default')}
+                          className={`h-8 w-full px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
+                            llmScope === 'default'
+                              ? 'kora-btn-primary'
+                              : 'kora-btn-glass text-slate-600 dark:text-slate-300'
+                          }`}
                         >
-                          <X className="w-3 h-3" />
-                          전용 설정 삭제
+                          <span className="truncate">전체 기본</span>
                         </button>
-                      )}
-                    </div>
+                        <button
+                          type="button"
+                          onClick={() => setLlmScope('model')}
+                          className={`h-8 w-full px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
+                            llmScope === 'model'
+                              ? 'kora-btn-primary'
+                              : 'kora-btn-glass text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          <span className="truncate">선택 모델 전용</span>
+                        </button>
+                        {llmScope === 'model' && engineData.llm_models?.[llmModelId] && (
+                          <button
+                            type="button"
+                            disabled={Boolean(busy)}
+                            onClick={() => void resetLlmModelOverride()}
+                            className={`${btnCls} h-8 w-full px-2 text-[11px] text-rose-500 justify-center whitespace-nowrap min-w-0`}
+                          >
+                            <X className="w-3 h-3 shrink-0" />
+                            <span className="truncate">전용 삭제</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {guardNotes.map((n) => (

@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Download,
   FileText,
@@ -24,7 +25,7 @@ import { parseRisuPresetFile } from '../utils/fileParsers';
 import { downloadBlobCrossPlatform } from '../utils/nativeFileDownload';
 import { resolveActivePreset } from '../utils/presetUtils';
 import { NumericInput } from './NumericInput';
-import { SegmentedControl } from './ui/RonaPrimitives';
+import { BottomSheetSelect, SegmentedControl } from './ui/RonaPrimitives';
 import { formatSamplingSummary, PresetSamplingEditor } from './PresetSamplingEditor';
 import {
   PresetRegexControlList,
@@ -55,6 +56,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
   onUpdateSettings,
 }) => {
   const [activeTab, setActiveTab] = useState<PresetManagerTab>('sampling');
+  const [presetSheetOpen, setPresetSheetOpen] = useState(false);
   const [filterQuery, setFilterQuery] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -321,62 +323,83 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
 
           {/* Selector + CRUD toolbar */}
           <div className="space-y-2.5">
-            <select
+            <button
+              type="button"
+              onClick={() => setPresetSheetOpen(true)}
+              aria-label="활성 프리셋 선택"
+              className="kora-input w-full h-11 px-3.5 rounded-xl text-sm text-left text-[var(--kora-text)] flex items-center justify-between gap-2 transition-colors hover:border-[var(--kora-border-strong)]"
+            >
+              <span className="truncate font-medium">
+                {activePreset
+                  ? `${activePreset.name} · ${activePreset.sourceFormat}`
+                  : '프리셋 사용 안 함 · 컨텍스트 절약'}
+              </span>
+              <ChevronDown className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
+            </button>
+
+            <BottomSheetSelect<string>
+              open={presetSheetOpen}
+              title="활성 프리셋 선택"
+              subtitle={`보유 프리셋 ${presets.length}개`}
               value={activePreset?.id || ''}
-              onChange={(e) => {
-                const nextId = e.target.value;
+              onSelect={(nextId) => {
                 onSelectPreset(nextId);
                 showNotice(
                   nextId
                     ? '활성 프리셋을 변경했습니다.'
-                    : '프리셋 적용을 해제했습니다 (컨텍스트 절약).'
+                    : '프리셋 적용을 해제했습니다.'
                 );
               }}
-              aria-label="활성 프리셋 선택"
-              className="kora-input w-full h-11 px-3 rounded-xl text-sm text-slate-900 dark:text-slate-100"
-            >
-              <option value="">프리셋 사용 안 함 (끄기 · 컨텍스트 절약)</option>
-              {presets.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.sourceFormat})
-                </option>
-              ))}
-            </select>
+              onClose={() => setPresetSheetOpen(false)}
+              options={[
+                {
+                  value: '',
+                  label: '프리셋 사용 안 함',
+                  description: '컨텍스트 절약을 위해 프리셋 적용을 끕니다',
+                },
+                ...presets.map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                  meta: p.sourceFormat,
+                  description: `블록 ${(p.promptBlocks || []).length}개 · 정규식 ${(p.regexScripts || []).length}개`,
+                })),
+              ]}
+            />
 
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className={`grid ${activePreset ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="kora-btn-primary h-9 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5"
+                className="kora-btn-primary h-9 w-full px-1.5 sm:px-2.5 rounded-xl text-[11.5px] sm:text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
               >
-                <Upload className="w-3.5 h-3.5" />
-                .risup / JSON 가져오기
+                <Upload className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">가져오기</span>
               </button>
               <button
                 type="button"
                 onClick={handleCreatePreset}
-                className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                className="kora-btn-glass h-9 w-full px-1.5 sm:px-2.5 rounded-xl text-[11.5px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
               >
-                <Plus className="w-3.5 h-3.5 text-[#3B9EFF]" />
-                새로 만들기
+                <Plus className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                <span className="truncate">새로 만들기</span>
               </button>
               {activePreset && (
                 <>
                   <button
                     type="button"
                     onClick={handleDuplicatePreset}
-                    className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                    className="kora-btn-glass h-9 w-full px-1.5 sm:px-2.5 rounded-xl text-[11.5px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                   >
-                    <Copy className="w-3.5 h-3.5" />
-                    복제
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">복제</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleExportPresetJson}
-                    className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                    className="kora-btn-glass h-9 w-full px-1.5 sm:px-2.5 rounded-xl text-[11.5px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    JSON 내보내기
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">내보내기</span>
                   </button>
                   <button
                     type="button"
@@ -384,9 +407,9 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                       onSelectPreset('');
                       showNotice('프리셋 적용을 껐습니다.');
                     }}
-                    className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-amber-600 dark:text-amber-300"
+                    className="kora-btn-glass h-9 w-full px-1.5 sm:px-2.5 rounded-xl text-[11.5px] sm:text-xs font-semibold text-amber-600 dark:text-amber-300 flex items-center justify-center whitespace-nowrap min-w-0"
                   >
-                    끄기
+                    <span className="truncate">끄기</span>
                   </button>
                   <button
                     type="button"
@@ -394,10 +417,10 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                       onDeletePreset(activePreset.id);
                       showNotice(`"${activePreset.name}" 프리셋을 삭제했습니다.`);
                     }}
-                    className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-rose-500 flex items-center gap-1"
+                    className="kora-btn-glass h-9 w-full px-1.5 sm:px-2.5 rounded-xl text-[11.5px] sm:text-xs font-semibold text-rose-500 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    삭제
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">삭제</span>
                   </button>
                 </>
               )}
@@ -419,8 +442,8 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
 
         {/* Global Context & Sampling Card (Always accessible even when preset is off) */}
         <section className="kora-surface rounded-[22px] p-4 sm:p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="min-w-0">
               <h2 className="text-sm font-semibold text-[var(--kora-text)]">
                 컨텍스트 한도 · 전역 출력 길이
               </h2>
@@ -433,10 +456,10 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
               <button
                 type="button"
                 onClick={handleApplySamplingGlobally}
-                className="kora-btn-tonal kora-press h-9 px-3 rounded-xl text-xs font-medium flex items-center gap-1.5"
+                className="kora-btn-tonal kora-press h-9 w-full sm:w-auto px-3 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 shrink-0"
               >
-                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
-                프리셋 샘플링 전역 반영
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                <span>프리셋 샘플링 전역 반영</span>
               </button>
             )}
           </div>
@@ -536,7 +559,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                     },
                     {
                       value: 'blocks',
-                      label: '프롬프트 블록',
+                      label: '블록',
                       count: (activePreset.promptBlocks || []).length,
                       icon: <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />,
                     },
@@ -548,12 +571,13 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                     },
                     {
                       value: 'regex',
-                      label: `정규식 ${activeRegexCount}/${(activePreset.regexScripts || []).length}`,
+                      label: '정규식',
+                      count: activeRegexCount,
                       icon: <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />,
                     },
                     {
                       value: 'rules',
-                      label: '템플릿 · 출력 규칙',
+                      label: '출력 규칙',
                       icon: <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.75} />,
                     },
                   ]}

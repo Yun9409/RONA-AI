@@ -225,7 +225,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
           <p className="text-[13px] sm:text-sm text-[var(--kora-text-secondary)] leading-relaxed max-w-xl">
             온디바이스 AI 모델과 창작 도구를 한곳에서 바로 실행합니다.
           </p>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className={`grid ${onOpenModelHub ? 'grid-cols-2' : 'grid-cols-1'} sm:inline-grid gap-2 w-full sm:w-auto`}>
             <button
               type="button"
               onClick={(e) =>
@@ -238,7 +238,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                     : '#29B6F6'
                 )
               }
-              className="kora-glass-pill kora-press h-9 inline-flex items-center gap-2 max-w-full px-3 rounded-xl text-xs font-medium text-[var(--kora-accent-text)]"
+              className="kora-glass-pill kora-press h-9 w-full inline-flex items-center justify-center gap-1.5 min-w-0 px-2.5 rounded-xl text-xs font-medium text-[var(--kora-accent-text)] whitespace-nowrap"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0 opacity-85" />
               <span className="truncate">현재 모델: {currentModelLabel}</span>
@@ -252,10 +252,10 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                     getClickOrigin(e)
                   )
                 }
-                className="kora-btn-glass kora-press h-9 inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-medium text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]"
+                className="kora-btn-glass kora-press h-9 w-full inline-flex items-center justify-center gap-1.5 min-w-0 px-2.5 rounded-xl text-xs font-medium text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] whitespace-nowrap"
               >
-                <Download className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" strokeWidth={1.75} />
-                <span>모델 허브에서 찾기</span>
+                <Download className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" strokeWidth={1.75} />
+                <span className="truncate">모델 허브에서 찾기</span>
               </button>
             )}
           </div>

@@ -954,7 +954,7 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
 
           {/* Capability Tags */}
           {isAndroid && capSnap?.checked && (
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="grid grid-cols-3 gap-1.5">
               <MetricBadge tone={capSnap.supportsSystemPrompt ? 'positive' : 'neutral'}>
                 시스템 지시문
               </MetricBadge>
@@ -1315,25 +1315,25 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                           </label>
                         </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <div className="grid grid-cols-2 gap-2 pt-0.5">
                           <button
                             type="button"
                             onClick={() => updateMlKit({ preferredTtsRate: 1.0, preferredTtsPitch: 1.0 })}
-                            className="kora-btn-glass min-h-[34px] px-3 rounded-xl text-[11px] font-medium leading-none whitespace-nowrap shrink-0 text-slate-600 dark:text-slate-300 inline-flex items-center justify-center"
+                            className="kora-btn-glass h-9 w-full px-2.5 rounded-xl text-[11px] font-medium leading-none whitespace-nowrap min-w-0 text-slate-600 dark:text-slate-300 inline-flex items-center justify-center"
                           >
-                            속도/피치 초기화
+                            <span className="truncate">속도·피치 초기화</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => void handlePreviewSelectedTtsVoice()}
-                            className="kora-btn-primary kora-press min-h-[34px] px-3.5 rounded-xl text-xs font-semibold leading-none whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5"
+                            className="kora-btn-primary kora-press h-9 w-full px-2.5 rounded-xl text-xs font-semibold leading-none whitespace-nowrap min-w-0 inline-flex items-center justify-center gap-1.5"
                           >
                             {ttsState.speaking && ttsState.activeItemId === 'aicore-tts-card-preview' ? (
                               <Square className="w-3.5 h-3.5 fill-current shrink-0" />
                             ) : (
                               <Play className="w-3.5 h-3.5 shrink-0" />
                             )}
-                            <span>
+                            <span className="truncate">
                               {ttsState.speaking && ttsState.activeItemId === 'aicore-tts-card-preview'
                                 ? '미리듣기 중지'
                                 : '음성 미리듣기'}
@@ -1583,7 +1583,7 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
             {(
               [
                 { id: 'prompt', label: 'Prompt', icon: Bot },
@@ -1599,14 +1599,14 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setPlaygroundTab(tab.id)}
-                  className={`kora-press min-h-[36px] px-3 rounded-xl text-xs font-semibold leading-none whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 transition ${
+                  className={`kora-press h-9 w-full px-2 rounded-xl text-xs font-semibold leading-none whitespace-nowrap min-w-0 inline-flex items-center justify-center gap-1.5 transition ${
                     active
                       ? 'kora-btn-primary'
                       : 'kora-btn-glass text-slate-700 dark:text-[#C4C7C5]'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{tab.label}</span>
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{tab.label}</span>
                 </button>
               );
             })}
@@ -1656,21 +1656,21 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                 placeholder="교정 · 다시 작성 · 요약할 문장을 입력하세요..."
                 className="kora-input w-full rounded-2xl p-3 text-xs sm:text-sm text-slate-900 dark:text-[#E3E3E3]"
               />
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <button
                   type="button"
                   onClick={() => void runPlaygroundText('proofread')}
                   disabled={textBusy !== null || !textInput.trim()}
-                  className="kora-btn-glass kora-press min-h-[36px] px-3 rounded-xl text-xs font-semibold text-slate-800 dark:text-[#E3E3E3] inline-flex items-center gap-1.5 disabled:opacity-45"
+                  className="kora-btn-glass kora-press h-9 w-full px-2.5 rounded-xl text-xs font-semibold text-slate-800 dark:text-[#E3E3E3] inline-flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 disabled:opacity-45"
                 >
-                  {textBusy === 'proofread' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>맞춤법 교정</span>
+                  {textBusy === 'proofread' && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}
+                  <span className="truncate">맞춤법 교정</span>
                 </button>
 
                 <select
                   value={rewriteTone}
                   onChange={(e) => setRewriteTone(e.target.value as MlKitRewriteTone)}
-                  className="kora-input h-9 px-2.5 rounded-xl text-xs font-medium text-slate-800 dark:text-[#E3E3E3]"
+                  className="kora-input h-9 w-full min-w-0 px-2.5 rounded-xl text-xs font-medium text-slate-800 dark:text-[#E3E3E3]"
                 >
                   {REWRITE_TONES.map((t) => (
                     <option key={t.value} value={t.value}>
@@ -1683,24 +1683,24 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                   type="button"
                   onClick={() => void runPlaygroundText('rewrite')}
                   disabled={textBusy !== null || !textInput.trim()}
-                  className="kora-btn-glass kora-press min-h-[36px] px-3 rounded-xl text-xs font-semibold text-slate-800 dark:text-[#E3E3E3] inline-flex items-center gap-1.5 disabled:opacity-45"
+                  className="kora-btn-glass kora-press h-9 w-full px-2.5 rounded-xl text-xs font-semibold text-slate-800 dark:text-[#E3E3E3] inline-flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 disabled:opacity-45"
                 >
-                  {textBusy === 'rewrite' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>다시 작성</span>
+                  {textBusy === 'rewrite' && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}
+                  <span className="truncate">다시 작성</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => void runPlaygroundText('summarize')}
                   disabled={textBusy !== null || !textInput.trim()}
-                  className="kora-btn-glass kora-press min-h-[36px] px-3 rounded-xl text-xs font-semibold text-slate-800 dark:text-[#E3E3E3] inline-flex items-center gap-1.5 disabled:opacity-45"
+                  className="kora-btn-glass kora-press h-9 w-full px-2.5 rounded-xl text-xs font-semibold text-slate-800 dark:text-[#E3E3E3] inline-flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 disabled:opacity-45"
                 >
                   {textBusy === 'summarize' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                   ) : (
-                    <FileText className="w-3.5 h-3.5" />
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
                   )}
-                  <span>요약</span>
+                  <span className="truncate">요약</span>
                 </button>
               </div>
               {textOutput && (
@@ -1720,45 +1720,45 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                 placeholder="음성 인식 결과 또는 TTS로 읽을 문장을 입력하세요..."
                 className="kora-input w-full rounded-2xl p-3 text-xs sm:text-sm text-slate-900 dark:text-[#E3E3E3]"
               />
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
                   onClick={() => void togglePlaygroundStt()}
-                  className={`kora-press min-h-[38px] px-3.5 rounded-xl text-xs font-semibold leading-none whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 ${
+                  className={`kora-press h-9 w-full px-2 rounded-xl text-xs font-semibold leading-none whitespace-nowrap min-w-0 inline-flex items-center justify-center gap-1 ${
                     sttActive
                       ? 'bg-rose-500/20 text-rose-600 dark:text-rose-300 border border-rose-500/35'
                       : 'kora-btn-glass text-slate-800 dark:text-[#E3E3E3]'
                   }`}
                 >
                   {sttActive ? <MicOff className="w-3.5 h-3.5 shrink-0" /> : <Mic className="w-3.5 h-3.5 shrink-0" />}
-                  <span>{sttActive ? '음성 입력 중지' : 'STT 테스트'}</span>
+                  <span className="truncate">{sttActive ? '입력 중지' : 'STT'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void togglePlaygroundSpeechTranslate()}
-                  className={`kora-press min-h-[38px] px-3.5 rounded-xl text-xs font-semibold leading-none whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 ${
+                  className={`kora-press h-9 w-full px-2 rounded-xl text-xs font-semibold leading-none whitespace-nowrap min-w-0 inline-flex items-center justify-center gap-1 ${
                     speechTranslateActive
                       ? 'bg-sky-500/20 text-sky-600 dark:text-sky-300 border border-sky-500/35'
                       : 'kora-btn-glass text-slate-800 dark:text-[#E3E3E3]'
                   }`}
                 >
                   <Languages className="w-3.5 h-3.5 shrink-0" />
-                  <span>{speechTranslateActive ? '음성 번역 중지' : '음성 번역 테스트'}</span>
+                  <span className="truncate">{speechTranslateActive ? '번역 중지' : '음성 번역'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void togglePlaygroundTts()}
-                  className="kora-btn-primary kora-press min-h-[38px] px-3.5 rounded-xl text-xs font-semibold leading-none whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5"
+                  className="kora-btn-primary kora-press h-9 w-full px-2 rounded-xl text-xs font-semibold leading-none whitespace-nowrap min-w-0 inline-flex items-center justify-center gap-1"
                 >
                   {ttsState.speaking && ttsState.activeItemId === 'aicore-hub-tts-test' ? (
                     <Square className="w-3.5 h-3.5 fill-current shrink-0" />
                   ) : (
                     <Volume2 className="w-3.5 h-3.5 shrink-0" />
                   )}
-                  <span>
+                  <span className="truncate">
                     {ttsState.speaking && ttsState.activeItemId === 'aicore-hub-tts-test'
                       ? 'TTS 중지'
-                      : 'TTS 테스트'}
+                      : 'TTS'}
                   </span>
                 </button>
               </div>

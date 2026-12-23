@@ -25,6 +25,7 @@ import {
 } from '../utils/i18n';
 import {
   cancelSdStudioGeneration,
+  fetchSdBackendCatalog,
   generateStudioImage,
   testImageBackendConnection,
 } from '../utils/imageBackends';
@@ -53,7 +54,9 @@ import {
   stopMlKitTts,
 } from '../utils/mlKitGenAiService';
 import {
+  buildRecommendedUpscalerDownloadItem,
   parseModelHubLaunchParams,
+  RECOMMENDED_UPSCALER_SPECS,
   type ModelHubLaunchContext,
 } from '../utils/modelHubAndComfy';
 import {
@@ -486,6 +489,36 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
       getPcServerStatusSnapshot(settings),
     ]);
   }
+  const effectiveBackend = getEffectiveImageBackend(settings);
+  let remoteUpscalers: string[] | undefined;
+  if (effectiveBackend === 'forge' || (effectiveBackend === 'custom_api' && settings.customImageApiProtocol === 'sdapi')) {
+    const remoteTarget =
+      effectiveBackend === 'forge'
+        ? settings.forgeBaseUrl
+        : settings.customImageApiUrl;
+    if (remoteTarget && remoteTarget.trim()) {
+      const cat = await fetchSdBackendCatalog({
+        ...settings,
+        sdBaseUrl: remoteTarget.trim(),
+      }).catch(() => null);
+      if (cat?.upscalers && cat.upscalers.length > 0) {
+        remoteUpscalers = cat.upscalers;
+      }
+    }
+  } else if (effectiveBackend === 'sd' && settings.sdBaseUrl && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(settings.sdBaseUrl.trim())) {
+    const cat = await fetchSdBackendCatalog(settings).catch(() => null);
+    if (cat?.upscalers && cat.upscalers.length > 0) {
+      remoteUpscalers = cat.upscalers;
+    }
+  } else if (effectiveBackend === 'server' && serverModels?.models) {
+    const serverUpscalers = serverModels.models
+      .filter((m) => String(m.category || '').toLowerCase().includes('upscal'))
+      .map((m) => m.displayName || m.filename || m.id)
+      .filter(Boolean);
+    if (serverUpscalers.length > 0) {
+      remoteUpscalers = serverUpscalers;
+    }
+  }
   const isServerImg = isPcServerImage(settings);
   const activeModelId =
     isServerImg && settings.pcServerSdModelId
@@ -493,7 +526,7 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
       : studio.selectedModelId || selected?.id || '';
   const activeWork = activeModelId ? studio.sdPerModelSettings?.[activeModelId] : undefined;
   return {
-    imageBackend: getEffectiveImageBackend(settings),
+    imageBackend: effectiveBackend,
     selectedModelId: studio.selectedModelId || selected?.id || '',
     sdModelName: selected ? resolveSdModelDisplayName(selected, assetNameMap) : settings.sdModelName || '',
     prompt: settings.imgPositivePrompt || '',
@@ -510,6 +543,16 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
     flowShift: studio.advancedSampling?.flowShift,
     distilledGuidance: settings.imgDistilledCfg,
     vaeTileSize: studio.vaeTiling?.tileSizeX,
+    autoUpscale: Boolean(studio.autoUpscale),
+    autoUpscaleScale: studio.autoUpscaleScale === 4 ? 4 : 2,
+    hiresUpscalerModel: studio.hiresFix?.upscalerModel || '',
+    hiresTileSize:
+      typeof studio.hiresFix?.tileSize === 'number' &&
+      Number.isFinite(studio.hiresFix.tileSize) &&
+      studio.hiresFix.tileSize >= 32
+        ? Math.round(studio.hiresFix.tileSize)
+        : 128,
+    ...(remoteUpscalers && remoteUpscalers.length > 0 ? { remoteUpscalers } : {}),
     negativePrompt: settings.imgNegativePrompt,
     denoisingStrength: settings.imgDenoisingStrength,
     activeLoras: (settings.activeLoras || []).map((l) => ({
@@ -1273,6 +1316,58 @@ export function createRonaHostBridge(
         vaeTiling: {
           ...nextStudio.vaeTiling,
           tileSizeX: nextTile,
+        },
+      };
+      studioChanged = true;
+    }
+    if (typeof fields.autoUpscale === 'boolean') {
+      nextStudio = {
+        ...nextStudio,
+        autoUpscale: fields.autoUpscale,
+      };
+      studioChanged = true;
+    }
+    if (typeof fields.autoUpscaleScale === 'number' && Number.isFinite(fields.autoUpscaleScale)) {
+      nextStudio = {
+        ...nextStudio,
+        autoUpscaleScale: fields.autoUpscaleScale === 4 ? 4 : 2,
+      };
+      studioChanged = true;
+    }
+    const rawHiresObj =
+      fields.hiresFix && typeof fields.hiresFix === 'object'
+        ? (fields.hiresFix as Record<string, unknown>)
+        : null;
+    if (
+      typeof fields.hiresUpscalerModel === 'string' ||
+      (rawHiresObj && typeof rawHiresObj.upscalerModel === 'string')
+    ) {
+      const nextUpscalerModel =
+        typeof fields.hiresUpscalerModel === 'string'
+          ? fields.hiresUpscalerModel.trim()
+          : String(rawHiresObj?.upscalerModel || '').trim();
+      nextStudio = {
+        ...nextStudio,
+        hiresFix: {
+          ...nextStudio.hiresFix,
+          upscalerModel: nextUpscalerModel,
+        },
+      };
+      studioChanged = true;
+    }
+    const rawTileSize =
+      typeof fields.hiresTileSize === 'number'
+        ? fields.hiresTileSize
+        : rawHiresObj && typeof rawHiresObj.tileSize === 'number'
+          ? rawHiresObj.tileSize
+          : undefined;
+    if (typeof rawTileSize === 'number' && Number.isFinite(rawTileSize)) {
+      const normTile = rawTileSize >= 32 ? Math.min(1024, Math.round(rawTileSize)) : 128;
+      nextStudio = {
+        ...nextStudio,
+        hiresFix: {
+          ...nextStudio.hiresFix,
+          tileSize: normTile,
         },
       };
       studioChanged = true;
@@ -2792,7 +2887,7 @@ export function createRonaHostBridge(
           }
           const rawCat = typeof params.category === 'string' ? params.category : 'checkpoints';
           const category: SdVaultCategory =
-            rawCat === 'loras' || rawCat === 'vae' || rawCat === 'encoders'
+            rawCat === 'loras' || rawCat === 'vae' || rawCat === 'encoders' || rawCat === 'upscalers'
               ? rawCat
               : 'checkpoints';
           const res = await KoraOnDevice.pickSdModelFile({
@@ -3114,6 +3209,43 @@ export function createRonaHostBridge(
             options.onNavigate?.('model_hub');
           }
           sendOk(null);
+          return;
+        }
+
+        case 'models.downloadUpscaler': {
+          const specId = typeof params.id === 'string' ? params.id.trim() : '';
+          const spec = RECOMMENDED_UPSCALER_SPECS.find((s) => s.id === specId);
+          if (!spec) {
+            sendOk({
+              ok: false,
+              message: '지원하는 추천 업스케일러를 찾지 못했습니다.',
+            });
+            return;
+          }
+          if (isNativeAndroidApp()) {
+            const vaultRes = await KoraOnDevice.listSdVaultFiles().catch(() => null);
+            const already = (vaultRes?.files || []).some(
+              (f) =>
+                f.category === 'upscalers' &&
+                f.name.trim().toLowerCase() === spec.fileName.toLowerCase()
+            );
+            if (already) {
+              sendOk({
+                ok: true,
+                alreadyInstalled: true,
+                fileName: spec.fileName,
+                message: `${spec.name} 업스케일러가 이미 설치되어 있습니다.`,
+              });
+              return;
+            }
+          }
+          await enqueueOrStartHubDownload(buildRecommendedUpscalerDownloadItem(spec));
+          sendOk({
+            ok: true,
+            alreadyInstalled: false,
+            fileName: spec.fileName,
+            message: `${spec.name} (${spec.sizeLabel}) 다운로드를 시작했습니다.`,
+          });
           return;
         }
 

@@ -79,7 +79,8 @@ export type ModelManageCategory =
   | 'image'
   | 'lora'
   | 'vae'
-  | 'encoder';
+  | 'encoder'
+  | 'upscaler';
 
 interface ModelHubManageTabProps {
   settings: EngineSettings;
@@ -133,6 +134,7 @@ const CATEGORY_TABS: Array<{ id: ModelManageCategory; label: string }> = [
   { id: 'lora', label: 'LoRA' },
   { id: 'vae', label: 'VAE' },
   { id: 'encoder', label: '인코더' },
+  { id: 'upscaler', label: '업스케일러' },
 ];
 
 function formatCompactVaultPath(
@@ -476,14 +478,38 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
       }
     }
 
-    // 5 & 6. VAE, Encoders, and Tokenizers from vaultFiles + referenced external accessories
+    // 5, 6 & 7. VAE, Encoders, Tokenizers, and Upscalers from vaultFiles + referenced external accessories
     const seenAccessoryPaths = new Set<string>();
     for (const m of models) {
       if (m.filePath?.trim()) {
         seenAccessoryPaths.add(m.filePath.trim().replace(/\\/g, '/').toLowerCase());
       }
     }
+    const activeUpscalerKey = (sdStudio.hiresFix?.upscalerModel || '').trim().toLowerCase();
     for (const vf of vaultFiles) {
+      if (vf.category === 'upscalers') {
+        seenAccessoryPaths.add(vf.path.trim().replace(/\\/g, '/').toLowerCase());
+        const fallback = stripModelFileExtension(vf.name);
+        const displayName = getVaultAssetDisplayName(vf.path, fallback, assetNameMap);
+        const isActiveUpscaler = Boolean(
+          activeUpscalerKey &&
+            (vf.name.toLowerCase() === activeUpscalerKey ||
+              fallback.toLowerCase() === activeUpscalerKey ||
+              vf.path.trim().toLowerCase() === activeUpscalerKey)
+        );
+        out.push({
+          key: `upscalers:${vf.path}`,
+          category: 'upscaler',
+          displayName,
+          fileName: vf.name,
+          filePath: vf.path,
+          sizeBytes: vf.sizeBytes || 0,
+          isolation: getVaultIsolationStatus(vf.path),
+          subtitle: '업스케일러 (ESRGAN)',
+          isActive: isActiveUpscaler,
+        });
+        continue;
+      }
       if (vf.category !== 'vae' && vf.category !== 'encoders') continue;
       seenAccessoryPaths.add(vf.path.trim().replace(/\\/g, '/').toLowerCase());
       const fallback = stripModelFileExtension(vf.name);
@@ -559,6 +585,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
     engineStatus,
     loraMetaMap,
     models,
+    sdStudio.hiresFix?.upscalerModel,
     sdStudio.models,
     sdStudio.sdPerModelSettings,
     sdStudio.selectedModelId,
@@ -578,6 +605,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
       lora: 0,
       vae: 0,
       encoder: 0,
+      upscaler: 0,
     };
     for (const item of unifiedItems) {
       counts[item.category] += 1;
@@ -702,7 +730,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
   );
 
   const handleRegisterByCategory = async (
-    target: 'llm' | 'mmproj' | 'image' | 'lora' | 'vae' | 'encoder' | 'tokenizer'
+    target: 'llm' | 'mmproj' | 'image' | 'lora' | 'vae' | 'encoder' | 'tokenizer' | 'upscaler'
   ) => {
     setError(null);
     setNotice(null);
@@ -879,6 +907,32 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
       return;
     }
 
+    if (target === 'upscaler') {
+      setBusyKey('register:upscaler');
+      try {
+        const pickedList = await pickSdFilesWithVaultFallback('upscalers');
+        if (pickedList.length === 0) return;
+        const validPicked = pickedList.filter((p) =>
+          /\.(pth|safetensors|gguf)$/i.test(p.name || p.path)
+        );
+        if (validPicked.length === 0) {
+          setError('업스케일러는 .pth, .safetensors, .gguf 파일만 등록할 수 있습니다.');
+          return;
+        }
+        window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
+        await refreshAll();
+        setCategoryFilter('upscaler');
+        setNotice(
+          `업스케일러 ${validPicked.length}개를 앱 내부 보관함(rona_vault/sd_models/upscalers/)에 등록했습니다.`
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '업스케일러 파일 가져오기에 실패했습니다.');
+      } finally {
+        setBusyKey(null);
+      }
+      return;
+    }
+
     // VAE, Encoder, or Tokenizer
     const vaultCat = target === 'vae' ? 'vae' : 'encoders';
     setBusyKey(`register:${target}`);
@@ -956,7 +1010,9 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             ? 'vae'
             : item.category === 'encoder'
               ? 'encoders'
-              : 'checkpoints';
+              : item.category === 'upscaler'
+                ? 'upscalers'
+                : 'checkpoints';
       const res = await KoraOnDevice.importFileToVault({
         sourcePath: item.filePath,
         targetVault: isLlmSide ? 'llm_vault' : 'sd_vault',
@@ -1191,7 +1247,11 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         setVaultAssetDisplayName(targetPath, trimmedName);
         setAssetNameMap(loadVaultAssetDisplayNames());
       }
-    } else if (renameTarget.category === 'vae' || renameTarget.category === 'encoder') {
+    } else if (
+      renameTarget.category === 'vae' ||
+      renameTarget.category === 'encoder' ||
+      renameTarget.category === 'upscaler'
+    ) {
       setVaultAssetDisplayName(renameTarget.filePath, trimmedName);
       setAssetNameMap(loadVaultAssetDisplayNames());
     }
@@ -1348,6 +1408,38 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         syncSdModelsRegistry(nextModels, nextActive);
         window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
         setNotice(`"${target.displayName}" LoRA 파일과 메타데이터를 삭제했습니다.`);
+      } else if (target.category === 'upscaler') {
+        if (isNative) {
+          await KoraOnDevice.stopSdServer().catch(() => undefined);
+          if (target.filePath) {
+            await KoraOnDevice.deleteSdVaultFile({ filePath: target.filePath }).catch(
+              () => undefined
+            );
+          }
+        }
+        const targetLower = target.filePath.trim().toLowerCase();
+        const targetNameLower = target.fileName.trim().toLowerCase();
+        const targetStemLower = stripModelFileExtension(target.fileName).toLowerCase();
+        const curUpscaler = (curStudio.hiresFix?.upscalerModel || '').trim().toLowerCase();
+        if (
+          curUpscaler &&
+          (curUpscaler === targetLower ||
+            curUpscaler === targetNameLower ||
+            curUpscaler === targetStemLower)
+        ) {
+          onUpdateSettings({
+            sdStudio: {
+              ...curStudio,
+              hiresFix: {
+                ...curStudio.hiresFix,
+                upscalerModel: '',
+              },
+            },
+          });
+        }
+        deleteVaultAssetDisplayName(target.filePath);
+        window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
+        setNotice(`"${target.displayName}" 업스케일러 파일을 삭제했습니다.`);
       } else if (target.category === 'vae' || target.category === 'encoder') {
         if (isNative) {
           await KoraOnDevice.stopSdServer().catch(() => undefined);
@@ -1430,6 +1522,8 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         return 'VAE';
       case 'encoder':
         return '인코더';
+      case 'upscaler':
+        return '업스케일러';
     }
   };
 
@@ -1918,6 +2012,11 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                     id: 'tokenizer',
                     title: 'Tokenizer (tokenizer.json)',
                     desc: '토크나이저 .json → rona_vault/sd_models/encoders/',
+                  },
+                  {
+                    id: 'upscaler',
+                    title: '업스케일러 (ESRGAN)',
+                    desc: '.pth, .safetensors, .gguf → rona_vault/sd_models/upscalers/',
                   },
                 ] as const
               ).map((opt) => (

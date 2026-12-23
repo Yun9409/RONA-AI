@@ -27,6 +27,7 @@ import type { EngineSettings, LocalModel } from '../types/studio';
 import { BottomSheetSelect, SegmentedControl, SkeletonTile } from './ui/RonaPrimitives';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import {
+  buildRecommendedUpscalerDownloadItem,
   CIVITAI_CHECKPOINT_TYPE_OPTIONS,
   CIVITAI_LORA_TAG_OPTIONS,
   CIVITAI_MODEL_TYPE_OPTIONS,
@@ -46,6 +47,7 @@ import {
   isGatedAccessErrorMessage,
   isNeodragonLiteRtRepo,
   loadMergedCivitaiBaseModels,
+  RECOMMENDED_UPSCALER_SPECS,
   RECOMMENDED_VIDEO_MODELS,
   sanitizeModelHubHtml,
   searchCivitaiModelsPage,
@@ -163,6 +165,7 @@ const VALID_HF_FILTERS = new Set<HuggingFaceSearchFilter>([
   'lora',
   'vae',
   'encoder',
+  'upscaler',
   'onnx_tflite',
 ]);
 const VALID_HF_SORTS = new Set<HuggingFaceSortOption>(['downloads', 'likes', 'lastModified']);
@@ -1501,6 +1504,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                   { id: 'lora', label: 'LoRA' },
                   { id: 'vae', label: 'VAE' },
                   { id: 'encoder', label: '텍스트 인코더' },
+                  { id: 'upscaler', label: '업스케일러' },
                 ] as const
               ).map((chip) => {
                 const active = hfFilter === chip.id;
@@ -1731,6 +1735,71 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           <span className="truncate">저장소 찾기</span>
                         </button>
                       </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Recommended ESRGAN Upscalers Quick Install */}
+          {hfFilter === 'upscaler' && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 px-0.5 min-w-0">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 min-w-0 truncate">
+                  <Sparkles className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                  <span className="truncate">추천 ESRGAN 업스케일러</span>
+                </span>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0 whitespace-nowrap">
+                  sd_models/upscalers 자동 배치
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {RECOMMENDED_UPSCALER_SPECS.map((spec) => {
+                  const installed = isFileInstalled(spec.fileName, 'sd_vault', 'sd_upscaler');
+                  return (
+                    <div
+                      key={spec.id}
+                      className="kora-surface rounded-2xl p-3 flex flex-col justify-between gap-2 min-w-0"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                            {spec.name}
+                          </p>
+                          <span className="px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-700 dark:text-violet-300 text-[10px] font-mono font-semibold shrink-0">
+                            {spec.scale}× · {spec.sizeLabel}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 break-words">
+                          {spec.summary}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={installed}
+                        onClick={() => {
+                          void enqueueOrStartHubDownload(buildRecommendedUpscalerDownloadItem(spec));
+                          setLocalNotice(`${spec.name} 업스케일러를 다운로드 대기열에 추가했습니다.`);
+                        }}
+                        className={`h-9 px-3 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 ${
+                          installed
+                            ? 'border border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                            : 'kora-btn-primary'
+                        }`}
+                      >
+                        {installed ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 shrink-0" />
+                            <span>보유 중</span>
+                          </>
+                        ) : (
+                          <>
+                            <Download className="w-3.5 h-3.5 shrink-0" />
+                            <span>원탭 설치 ({spec.sizeLabel})</span>
+                          </>
+                        )}
+                      </button>
                     </div>
                   );
                 })}
@@ -2180,17 +2249,19 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                             f.targetRole
                           );
                           const cat: HubDownloadItem['category'] =
-                            f.targetRole === 'sd_lora'
-                              ? 'lora'
-                              : f.targetRole === 'sd_vae'
-                                ? 'vae'
-                                : f.targetRole === 'sd_checkpoint' ||
-                                    f.targetRole === 'sd_dit'
-                                  ? 'image'
-                                  : f.targetRole === 'mmproj' ||
-                                      f.targetRole === 'sd_encoder'
-                                    ? 'encoder'
-                                    : 'llm';
+                            f.targetRole === 'sd_upscaler'
+                              ? 'upscaler'
+                              : f.targetRole === 'sd_lora'
+                                ? 'lora'
+                                : f.targetRole === 'sd_vae'
+                                  ? 'vae'
+                                  : f.targetRole === 'sd_checkpoint' ||
+                                      f.targetRole === 'sd_dit'
+                                    ? 'image'
+                                    : f.targetRole === 'mmproj' ||
+                                        f.targetRole === 'sd_encoder'
+                                      ? 'encoder'
+                                      : 'llm';
 
                           const isDraftCandidateFile =
                             draftModeActive &&

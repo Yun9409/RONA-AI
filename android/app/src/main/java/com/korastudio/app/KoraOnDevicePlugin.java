@@ -2892,7 +2892,10 @@ public class KoraOnDevicePlugin extends Plugin {
             return;
         }
         final String rawCat = call.getString("category", "checkpoints");
-        final String safeCategory = ("loras".equals(rawCat) || "vae".equals(rawCat) || "encoders".equals(rawCat))
+        final String safeCategory = ("loras".equals(rawCat)
+            || "vae".equals(rawCat)
+            || "encoders".equals(rawCat)
+            || "upscalers".equals(rawCat))
             ? rawCat
             : "checkpoints";
 
@@ -3168,7 +3171,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 File[] roots = new File[] { sdVaultRoot, legacySdVaultRoot };
                 Set<String> seenPaths = new HashSet<>();
                 JSArray arr = new JSArray();
-                String[] cats = new String[] { "checkpoints", "loras", "vae", "encoders", "neodragon" };
+                String[] cats = new String[] { "checkpoints", "loras", "vae", "encoders", "upscalers", "neodragon" };
                 for (File root : roots) {
                     if (root == null || !root.isDirectory()) continue;
                     for (String cat : cats) {
@@ -3182,6 +3185,10 @@ public class KoraOnDevicePlugin extends Plugin {
                             String name = f.getName();
                             String lower = name.toLowerCase(Locale.ROOT);
                             if (name.startsWith(".") || lower.endsWith(".part") || lower.endsWith(".tmp") || lower.contains(".tmp.")) continue;
+                            if ("upscalers".equals(cat)
+                                && !(lower.endsWith(".pth") || lower.endsWith(".safetensors") || lower.endsWith(".gguf"))) {
+                                continue;
+                            }
                             String canonPath = canonicalPathOrAbs(f);
                             if (!seenPaths.add(canonPath)) continue;
                             JSObject obj = new JSObject();
@@ -3209,7 +3216,8 @@ public class KoraOnDevicePlugin extends Plugin {
         final String rawSdCategory = safeTrimStr(call.getString("sdCategory", "checkpoints"));
         final String safeCategory = ("loras".equals(rawSdCategory)
             || "vae".equals(rawSdCategory)
-            || "encoders".equals(rawSdCategory))
+            || "encoders".equals(rawSdCategory)
+            || "upscalers".equals(rawSdCategory))
             ? rawSdCategory
             : "checkpoints";
         if (rawSourcePath.isEmpty()) {
@@ -3463,7 +3471,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 }
 
                 File[] sdRoots = new File[] { sdDir, legacySdDir };
-                String[] sdCats = new String[] { "checkpoints", "loras", "vae", "encoders" };
+                String[] sdCats = new String[] { "checkpoints", "loras", "vae", "encoders", "upscalers" };
                 for (File root : sdRoots) {
                     if (root == null || !root.isDirectory()) continue;
                     for (String cat : sdCats) {
@@ -7005,6 +7013,12 @@ public class KoraOnDevicePlugin extends Plugin {
                             lorasSub.mkdirs();
                         }
                         ensureNoMediaFile(lorasSub, false);
+                        File upscalersSub = new File(sdVaultRoot, "upscalers");
+                        if (!upscalersSub.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            upscalersSub.mkdirs();
+                        }
+                        ensureNoMediaFile(upscalersSub, false);
                     }
 
                     String rawEffModelDir = !customModelDir.isEmpty()
@@ -7532,6 +7546,19 @@ public class KoraOnDevicePlugin extends Plugin {
         if (!loraDir.isEmpty() && new File(loraDir).isDirectory()) {
             cmd.add("--lora-model-dir");
             cmd.add(loraDir);
+        }
+        File sdVaultForUpscalers = getKoraVaultSdModelsDir(getContext());
+        if (sdVaultForUpscalers != null) {
+            ensureNoMediaFile(getKoraVaultRoot(getContext()), false);
+            ensureNoMediaFile(sdVaultForUpscalers, false);
+            File upscalersDir = new File(sdVaultForUpscalers, "upscalers");
+            if (!upscalersDir.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                upscalersDir.mkdirs();
+            }
+            ensureNoMediaFile(upscalersDir, false);
+            cmd.add("--hires-upscalers-dir");
+            cmd.add(canonicalPathOrAbs(upscalersDir));
         }
         if (!checkpointPath.isEmpty()) {
             cmd.add("--model");
@@ -9214,7 +9241,8 @@ public class KoraOnDevicePlugin extends Plugin {
             File sdVaultRoot = getKoraVaultSdModelsDir(ctx);
             String safeCat = ("loras".equals(rawSdCategory)
                 || "vae".equals(rawSdCategory)
-                || "encoders".equals(rawSdCategory))
+                || "encoders".equals(rawSdCategory)
+                || "upscalers".equals(rawSdCategory))
                 ? rawSdCategory
                 : "checkpoints";
             if (sdVaultRoot != null) {
@@ -14305,7 +14333,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     File vaultSdModels = getKoraVaultSdModelsDir(ctx);
                     if (vaultSdModels != null) {
                         ensureNoMediaFile(vaultSdModels, false);
-                        for (String sdSub : new String[] { "checkpoints", "loras", "vae", "encoders" }) {
+                        for (String sdSub : new String[] { "checkpoints", "loras", "vae", "encoders", "upscalers" }) {
                             File subDir = new File(vaultSdModels, sdSub);
                             if (!subDir.exists()) {
                                 //noinspection ResultOfMethodCallIgnored

@@ -158,7 +158,7 @@ export interface PickedLocalFile {
   copied?: boolean;
 }
 
-export type SdVaultCategory = 'checkpoints' | 'loras' | 'vae' | 'encoders';
+export type SdVaultCategory = 'checkpoints' | 'loras' | 'vae' | 'encoders' | 'upscalers';
 
 export interface PickedSdVaultFile {
   path: string;

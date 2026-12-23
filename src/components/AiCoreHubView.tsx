@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_MLKIT_GENAI_SETTINGS } from '../data/defaults';
+import { TactileSwitch } from './ui/RonaPrimitives';
 import type {
   EngineSettings,
   LocalModel,
@@ -883,68 +884,72 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
     >
       <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-4 pb-12 space-y-5">
         {/* Hero Overview Card */}
-        <section className="kora-liquid-t1 rounded-3xl p-4 sm:p-5 space-y-4">
+        <section className="kora-surface kora-liquid-t1 rounded-[22px] p-4 sm:p-5 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3 min-w-0">
               <div
-                className="w-11 h-11 rounded-2xl flex items-center justify-center text-white shrink-0"
-                style={{ backgroundColor: '#0284C7' }}
+                className="w-11 h-11 rounded-[14px] flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: 'color-mix(in srgb, #0284C7 13%, transparent)',
+                  border: '1px solid color-mix(in srgb, #0284C7 24%, transparent)',
+                  color: '#0284C7',
+                }}
               >
-                <Cpu className="w-5 h-5" />
+                <Cpu className="w-5 h-5" strokeWidth={1.75} />
               </div>
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <h2 className="text-[17px] font-semibold tracking-tight text-slate-900 dark:text-[#E3E3E3]">
+                  <h2 className="text-[17px] font-semibold tracking-tight text-[var(--kora-text)]">
                     AI Core 온디바이스 허브
                   </h2>
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${sysBadge.cls}`}
+                    className={`px-2 py-0.5 rounded-lg text-[11px] font-medium ${sysBadge.cls}`}
                   >
                     {sysBadge.label}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-[#9AA0A6] leading-relaxed">
+                <p className="text-xs text-[var(--kora-text-secondary)] leading-relaxed">
                   Android AICore · ML Kit GenAI 10종 기능과 에이전트 도구를 단일 설정으로 관리하고 즉시 테스트합니다.
                 </p>
               </div>
             </div>
 
-            <label className="inline-flex items-center gap-1.5 min-h-[32px] shrink-0 cursor-pointer whitespace-nowrap">
-              <input
-                type="checkbox"
+            <div className="inline-flex items-center gap-2 min-h-[36px] shrink-0 whitespace-nowrap">
+              <TactileSwitch
+                size="sm"
                 checked={cfg.enabled !== false}
-                onChange={(e) => updateMlKit({ enabled: e.target.checked })}
-                className="w-4 h-4 accent-[#0284C7] rounded shrink-0"
+                onChange={(next) => updateMlKit({ enabled: next })}
+                ariaLabel="AI Core 사용 전환"
               />
-              <span className="text-xs font-semibold leading-none text-slate-800 dark:text-[#E3E3E3]">
+              <span className="text-xs font-medium leading-none text-[var(--kora-text-secondary)]">
                 {cfg.enabled !== false ? '켜짐' : '꺼짐'}
               </span>
-            </label>
+            </div>
           </div>
 
           {/* Model Specs & Summary Metrics */}
           <div className="grid grid-cols-3 gap-2">
-            <div className="kora-glass-tile rounded-2xl px-3 py-2.5 min-w-0">
-              <p className="text-[10px] font-medium text-slate-500 dark:text-[#9AA0A6]">
+            <div className="kora-glass-tile rounded-[14px] px-3 py-2.5 min-w-0">
+              <p className="text-[11px] font-medium text-[var(--kora-text-muted)]">
                 베이스 모델
               </p>
-              <p className="text-xs font-semibold text-slate-900 dark:text-[#E3E3E3] truncate mt-0.5">
+              <p className="text-xs font-semibold text-[var(--kora-text)] truncate mt-0.5">
                 {baseModelDisplay}
               </p>
             </div>
-            <div className="kora-glass-tile rounded-2xl px-3 py-2.5 min-w-0">
-              <p className="text-[10px] font-medium text-slate-500 dark:text-[#9AA0A6]">
+            <div className="kora-glass-tile rounded-[14px] px-3 py-2.5 min-w-0">
+              <p className="text-[11px] font-medium text-[var(--kora-text-muted)]">
                 토큰 한도
               </p>
-              <p className="text-xs font-semibold text-slate-900 dark:text-[#E3E3E3] tabular-nums truncate mt-0.5">
+              <p className="text-xs font-semibold text-[var(--kora-text)] font-mono tabular-nums truncate mt-0.5">
                 {tokenLimitDisplay ? tokenLimitDisplay.toLocaleString() : '시스템 자동'}
               </p>
             </div>
-            <div className="kora-glass-tile rounded-2xl px-3 py-2.5 min-w-0">
-              <p className="text-[10px] font-medium text-slate-500 dark:text-[#9AA0A6]">
+            <div className="kora-glass-tile rounded-[14px] px-3 py-2.5 min-w-0">
+              <p className="text-[11px] font-medium text-[var(--kora-text-muted)]">
                 활성 · 준비
               </p>
-              <p className="text-xs font-semibold text-slate-900 dark:text-[#E3E3E3] tabular-nums truncate mt-0.5">
+              <p className="text-xs font-semibold text-[var(--kora-text)] font-mono tabular-nums truncate mt-0.5">
                 {summaryCounts.enabledCount}/{summaryCounts.total} · {summaryCounts.readyCount}개
               </p>
             </div>
@@ -1073,7 +1078,7 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
 
         {/* Feature Groups */}
         {FEATURE_GROUPS.map((group) => (
-          <section key={group.id} className="kora-surface-card rounded-3xl p-4 sm:p-5 space-y-3">
+          <section key={group.id} className="kora-surface-card rounded-[22px] p-4 sm:p-5 space-y-3">
             <div className="space-y-0.5">
               <h3 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-[#E3E3E3]">
                 {group.title}
@@ -1113,7 +1118,7 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                   <div
                     key={item.id}
                     data-testid={`aicore-feature-card-${item.id}`}
-                    className="kora-glass-tile rounded-2xl px-3.5 py-3 space-y-2.5"
+                    className="kora-glass-tile rounded-[14px] px-3.5 py-3 space-y-2.5"
                   >
                     <div className="flex items-start justify-between gap-2.5">
                       <div className="min-w-0 flex-1 space-y-1">
@@ -1465,7 +1470,7 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
         ))}
 
         {/* Slim AI Core Local Models & Compact Recommendations */}
-        <section className="kora-surface-card rounded-3xl p-4 sm:p-5 space-y-3.5">
+        <section className="kora-surface-card rounded-[22px] p-4 sm:p-5 space-y-3.5">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0 space-y-0.5">
               <h3 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-[#E3E3E3] flex items-center gap-1.5">
@@ -1578,7 +1583,7 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
         </section>
 
         {/* Interactive Playground */}
-        <section className="kora-surface-card rounded-3xl p-4 sm:p-5 space-y-3.5">
+        <section className="kora-surface-card rounded-[22px] p-4 sm:p-5 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-[#E3E3E3] flex items-center gap-1.5">

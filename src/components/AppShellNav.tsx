@@ -190,16 +190,16 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
               initial={{ x: '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
-              transition={{ type: 'spring', stiffness: 420, damping: 38 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
               onClick={(e) => e.stopPropagation()}
               aria-label="전체 메뉴"
               className="kora-drawer w-[312px] max-w-[86vw] h-full flex flex-col pt-[var(--safe-top)] pb-[max(1.25rem,var(--safe-bottom))]"
             >
               {/* Drawer Header */}
-              <div className="h-[56px] px-4 flex items-center justify-between shrink-0">
+              <div className="h-14 px-4 border-b border-[var(--kora-border)] flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <KoraLogo size={26} variant="badge" className="shrink-0" />
-                  <span className="text-[15px] font-semibold tracking-tight text-slate-900 dark:text-[#E3E3E3]">
+                  <span className="text-[15px] font-semibold tracking-tight text-[var(--kora-text)]">
                     {t('brand')}
                   </span>
                 </div>
@@ -207,35 +207,39 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                   type="button"
                   onClick={onClose}
                   aria-label="메뉴 닫기"
-                  className="kora-press touch-target -mr-1.5 rounded-full flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-[#C4C7C5] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/[0.06]"
+                  className="kora-press h-9 w-9 rounded-xl flex items-center justify-center text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] hover:bg-black/5 dark:hover:bg-white/[0.06]"
                 >
-                  <X className="w-5 h-5" />
+                  <X className="w-4 h-4" strokeWidth={1.75} />
                 </button>
               </div>
 
               {/* Scrollable Content */}
-              <div className="no-scrollbar flex-1 overflow-y-auto overscroll-contain px-4 pb-4 space-y-5">
-                {/* 2-Column Utility Tiles (Edge Gallery Drawer Style) */}
-                <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <div className="no-scrollbar flex-1 overflow-y-auto overscroll-contain px-4 pt-3 pb-4 space-y-5">
+                {/* 2-Column Utility Tiles */}
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => {
                       onClose();
                       onOpenSettings('general');
                     }}
-                    className="kora-press kora-glass-tile rounded-2xl p-3 text-left flex flex-col gap-2.5 transition-colors"
+                    className="kora-press kora-glass-tile rounded-[18px] p-3 text-left flex flex-col gap-2.5 transition-colors hover:border-[var(--kora-border-strong)]"
                   >
                     <span
-                      className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
-                      style={{ backgroundColor: '#4285F4' }}
+                      className="w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: 'color-mix(in srgb, #4285F4 13%, transparent)',
+                        border: '1px solid color-mix(in srgb, #4285F4 24%, transparent)',
+                        color: '#4285F4',
+                      }}
                     >
-                      <Settings className="w-[18px] h-[18px]" />
+                      <Settings className="w-4 h-4" strokeWidth={1.75} />
                     </span>
                     <div className="min-w-0 space-y-0.5">
-                      <p className="text-[13px] font-semibold text-slate-900 dark:text-[#E3E3E3] truncate">
+                      <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
                         {t('nav.settings')}
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] line-clamp-2 leading-snug">
+                      <p className="text-[11px] text-[var(--kora-text-muted)] line-clamp-2 leading-snug">
                         앱 환경 및 API 관리
                       </p>
                     </div>
@@ -247,19 +251,23 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                       onClose();
                       onOpenSettings('ai_engine');
                     }}
-                    className="kora-press kora-glass-tile rounded-2xl p-3 text-left flex flex-col gap-2.5 transition-colors"
+                    className="kora-press kora-glass-tile rounded-[18px] p-3 text-left flex flex-col gap-2.5 transition-colors hover:border-[var(--kora-border-strong)]"
                   >
                     <span
-                      className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
-                      style={{ backgroundColor: '#1E8E3E' }}
+                      className="w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: 'color-mix(in srgb, #1E8E3E 13%, transparent)',
+                        border: '1px solid color-mix(in srgb, #1E8E3E 24%, transparent)',
+                        color: '#1E8E3E',
+                      }}
                     >
-                      <Cpu className="w-[18px] h-[18px]" />
+                      <Cpu className="w-4 h-4" strokeWidth={1.75} />
                     </span>
                     <div className="min-w-0 space-y-0.5">
-                      <p className="text-[13px] font-semibold text-slate-900 dark:text-[#E3E3E3] truncate">
+                      <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
                         모델
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] line-clamp-2 leading-snug">
+                      <p className="text-[11px] text-[var(--kora-text-muted)] line-clamp-2 leading-snug">
                         로컬 모델 및 허브 관리
                       </p>
                     </div>
@@ -271,19 +279,23 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                       onClose();
                       onOpenVault();
                     }}
-                    className="kora-press kora-glass-tile rounded-2xl p-3 text-left flex flex-col gap-2.5 transition-colors"
+                    className="kora-press kora-glass-tile rounded-[18px] p-3 text-left flex flex-col gap-2.5 transition-colors hover:border-[var(--kora-border-strong)]"
                   >
                     <span
-                      className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
-                      style={{ backgroundColor: '#EA4335' }}
+                      className="w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: 'color-mix(in srgb, #EA4335 13%, transparent)',
+                        border: '1px solid color-mix(in srgb, #EA4335 24%, transparent)',
+                        color: '#EA4335',
+                      }}
                     >
-                      <PackagePlus className="w-[18px] h-[18px]" />
+                      <PackagePlus className="w-4 h-4" strokeWidth={1.75} />
                     </span>
                     <div className="min-w-0 space-y-0.5">
-                      <p className="text-[13px] font-semibold text-slate-900 dark:text-[#E3E3E3] truncate">
+                      <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
                         {t('nav.apps')}
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] line-clamp-2 leading-snug">
+                      <p className="text-[11px] text-[var(--kora-text-muted)] line-clamp-2 leading-snug">
                         워크스페이스 추가·관리
                       </p>
                     </div>
@@ -292,25 +304,29 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                   <button
                     type="button"
                     onClick={onCycleTheme}
-                    className="kora-press kora-glass-tile rounded-2xl p-3 text-left flex flex-col gap-2.5 transition-colors"
+                    className="kora-press kora-glass-tile rounded-[18px] p-3 text-left flex flex-col gap-2.5 transition-colors hover:border-[var(--kora-border-strong)]"
                   >
                     <span
-                      className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
-                      style={{ backgroundColor: '#E5A00D' }}
+                      className="w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: 'color-mix(in srgb, #E5A00D 13%, transparent)',
+                        border: '1px solid color-mix(in srgb, #E5A00D 24%, transparent)',
+                        color: '#E5A00D',
+                      }}
                     >
                       {theme === 'system' ? (
-                        <Monitor className="w-[18px] h-[18px]" />
+                        <Monitor className="w-4 h-4" strokeWidth={1.75} />
                       ) : theme === 'light' ? (
-                        <Sun className="w-[18px] h-[18px]" />
+                        <Sun className="w-4 h-4" strokeWidth={1.75} />
                       ) : (
-                        <Moon className="w-[18px] h-[18px]" />
+                        <Moon className="w-4 h-4" strokeWidth={1.75} />
                       )}
                     </span>
                     <div className="min-w-0 space-y-0.5">
-                      <p className="text-[13px] font-semibold text-slate-900 dark:text-[#E3E3E3] truncate">
+                      <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
                         테마
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] truncate">
+                      <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
                         {themeLabel}
                       </p>
                     </div>
@@ -318,8 +334,8 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                 </div>
 
                 {/* All Workspaces */}
-                <div className="space-y-1.5">
-                  <p className="px-2 text-[11px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
+                <div className="space-y-1">
+                  <p className="px-2 pb-1 text-xs font-medium text-[var(--kora-text-muted)]">
                     {t('nav.workspace')}
                   </p>
 
@@ -330,21 +346,25 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                       onSelectHome();
                     }}
                     aria-current={activeTab === 'home' ? 'page' : undefined}
-                    className={`kora-press w-full min-h-[48px] px-3 py-2 rounded-2xl flex items-center gap-3 text-left transition-colors ${
+                    className={`kora-press w-full min-h-[48px] px-2.5 py-2 rounded-[14px] flex items-center gap-3 text-left transition-colors ${
                       activeTab === 'home'
-                        ? 'kora-glass-pill bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
-                        : 'text-slate-800 dark:text-[#E3E3E3] hover:bg-[var(--kora-surface-1)]'
+                        ? 'kora-glass-pill text-[var(--kora-accent-text)] font-semibold'
+                        : 'text-[var(--kora-text)] hover:bg-[var(--kora-surface-2)]'
                     }`}
                   >
                     <span
-                      className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
-                      style={{ backgroundColor: '#5F6368' }}
+                      className="w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: 'color-mix(in srgb, #64748B 13%, transparent)',
+                        border: '1px solid color-mix(in srgb, #64748B 24%, transparent)',
+                        color: '#64748B',
+                      }}
                     >
-                      <Home className="w-[18px] h-[18px]" />
+                      <Home className="w-4 h-4" strokeWidth={1.75} />
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="text-[13px] font-semibold truncate">{t('nav.home')}</p>
-                      <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] truncate">
+                      <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
                         전체 워크스페이스 보기
                       </p>
                     </div>
@@ -362,21 +382,25 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                           onLaunchCartridge(pack);
                         }}
                         aria-current={active ? 'page' : undefined}
-                        className={`kora-press w-full min-h-[48px] px-3 py-2 rounded-2xl flex items-center gap-3 text-left transition-colors ${
+                        className={`kora-press w-full min-h-[48px] px-2.5 py-2 rounded-[14px] flex items-center gap-3 text-left transition-colors ${
                           active
-                            ? 'kora-glass-pill bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
-                            : 'text-slate-800 dark:text-[#E3E3E3] hover:bg-[var(--kora-surface-1)]'
+                            ? 'kora-glass-pill text-[var(--kora-accent-text)] font-semibold'
+                            : 'text-[var(--kora-text)] hover:bg-[var(--kora-surface-2)]'
                         }`}
                       >
                         <span
-                          className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
-                          style={{ backgroundColor: badge.bg }}
+                          className="w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: `color-mix(in srgb, ${badge.bg} 13%, transparent)`,
+                            border: `1px solid color-mix(in srgb, ${badge.bg} 24%, transparent)`,
+                            color: badge.bg,
+                          }}
                         >
-                          <CartridgeIcon icon={pack.icon} className="w-[18px] h-[18px]" />
+                          <CartridgeIcon icon={pack.icon} className="w-4 h-4" />
                         </span>
                         <div className="min-w-0 flex-1">
                           <p className="text-[13px] font-semibold truncate">{pack.name}</p>
-                          <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] truncate tabular-nums">
+                          <p className="text-[11px] text-[var(--kora-text-muted)] truncate tabular-nums">
                             {pack.kind === 'builtin_aicore'
                               ? aiCoreDrawerSubtitle
                               : pack.kind === 'builtin_presets' && presetSummary

@@ -23,6 +23,7 @@ import type {
   LocalModel,
   MlKitAgentToolId,
 } from '../types/studio';
+import { SegmentedControl } from './ui/RonaPrimitives';
 import {
   composeAgentSystemPrompt,
   hydrateAgentHubFromIdb,
@@ -527,61 +528,50 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
     <div className="h-full overflow-y-auto px-3.5 sm:px-6 pt-3 pb-24">
       <div className="max-w-3xl mx-auto space-y-4">
         {/* Header Card */}
-        <section className="kora-surface-card rounded-3xl p-4 sm:p-5 space-y-3">
+        <section className="kora-surface-card rounded-[22px] p-4 sm:p-5 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div
-                className="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 text-white shadow-sm"
+                className="w-11 h-11 rounded-[14px] flex items-center justify-center shrink-0"
                 style={{
-                  background: 'linear-gradient(135deg, #7C3AED 0%, #5B21B6 100%)',
+                  backgroundColor: 'color-mix(in srgb, #7C3AED 13%, transparent)',
+                  border: '1px solid color-mix(in srgb, #7C3AED 24%, transparent)',
+                  color: '#7C3AED',
                 }}
               >
-                <Bot className="w-5 h-5" />
+                <Bot className="w-5 h-5" strokeWidth={1.75} />
               </div>
               <div className="min-w-0">
-                <h2 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-[#E3E3E3]">
+                <h2 className="text-base sm:text-lg font-semibold tracking-tight text-[var(--kora-text)]">
                   커스텀 에이전트 · 스킬 허브
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-[#9AA0A6]">
+                <p className="text-xs text-[var(--kora-text-muted)] tabular-nums">
                   에이전트 {agents.length}개 · 활성 스킬{' '}
                   {skills.filter((s) => s.enabled).length}/{skills.length}개 · 1:1 채팅 및 공방 연동
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 p-1 rounded-2xl kora-surface shrink-0">
-              <button
-                type="button"
-                onClick={() => setActiveTab('agents')}
-                className={`min-h-[34px] px-3 rounded-xl text-xs font-semibold leading-none inline-flex items-center justify-center whitespace-nowrap shrink-0 transition ${
-                  activeTab === 'agents'
-                    ? 'bg-[#7C3AED] text-white'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                에이전트 ({agents.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('skills')}
-                className={`min-h-[34px] px-3 rounded-xl text-xs font-semibold leading-none inline-flex items-center justify-center whitespace-nowrap shrink-0 transition ${
-                  activeTab === 'skills'
-                    ? 'bg-[#7C3AED] text-white'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                스킬 관리 ({skills.length})
-              </button>
-            </div>
+            <SegmentedControl<'agents' | 'skills'>
+              value={activeTab}
+              layoutId="agent-hub-tab"
+              size="sm"
+              ariaLabel="에이전트 허브 탭"
+              onChange={setActiveTab}
+              options={[
+                { value: 'agents', label: '에이전트', count: agents.length },
+                { value: 'skills', label: '스킬 관리', count: skills.length },
+              ]}
+            />
           </div>
 
           {notice && (
-            <div className="rounded-2xl border border-violet-500/30 bg-violet-500/10 px-3.5 py-2 text-xs text-violet-800 dark:text-violet-200 flex items-center justify-between gap-2">
+            <div className="rounded-xl border border-[var(--kora-border-strong)] bg-[var(--kora-accent-soft)] px-3.5 py-2 text-xs text-[var(--kora-accent-text)] flex items-center justify-between gap-2">
               <span className="min-w-0 flex-1">{notice}</span>
               <button
                 type="button"
                 onClick={() => setNotice(null)}
-                className="text-[11px] font-semibold opacity-75 hover:opacity-100 shrink-0"
+                className="text-[11px] font-medium opacity-75 hover:opacity-100 shrink-0"
               >
                 닫기
               </button>
@@ -593,22 +583,22 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
         {activeTab === 'agents' && (
           <div className="space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-[var(--kora-text-muted)]">
                 등록한 에이전트는 아래에서 즉시 테스트하거나 1:1 채팅 · 캐릭터 공방에서 선택해 실행할 수 있습니다.
               </p>
               <button
                 type="button"
                 onClick={openNewAgentForm}
-                className="kora-btn-primary kora-press min-h-[38px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+                className="kora-btn-primary kora-press h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>새 에이전트 만들기</span>
               </button>
             </div>
 
             {/* Agent Create/Edit Form */}
             {showAgentForm && (
-              <section className="kora-surface-card rounded-3xl p-4 sm:p-5 space-y-3.5 border border-violet-500/30">
+              <section className="kora-surface-card rounded-[22px] p-4 sm:p-5 space-y-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                     {editingAgentId ? '에이전트 편집' : '새 커스텀 에이전트 등록'}
@@ -854,12 +844,12 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
 
             {/* Registered Agents List */}
             {agents.length === 0 ? (
-              <div className="kora-surface-card rounded-3xl p-8 text-center space-y-2">
-                <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+              <div className="kora-surface-card rounded-[22px] p-8 text-center space-y-2">
+                <p className="text-sm font-semibold text-[var(--kora-text)]">
                   등록된 커스텀 에이전트가 없습니다.
                 </p>
-                <p className="text-xs text-slate-500">
-                  [새 에이전트 만들기]로 나만의 시스템 프롬프트, 모델, 도구, 스킬 조합을 만들어 보세요.
+                <p className="text-xs text-[var(--kora-text-muted)]">
+                  새 에이전트 만들기로 시스템 프롬프트, 모델, 도구, 스킬 조합을 구성하세요.
                 </p>
               </div>
             ) : (
@@ -875,34 +865,40 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
                   return (
                     <div
                       key={agent.id}
-                      className="kora-surface-card rounded-3xl p-4 space-y-3"
+                      className="kora-surface-card rounded-[22px] p-4 space-y-3"
                     >
                       <div className="flex items-start justify-between gap-2.5">
                         <div className="flex items-start gap-2.5 min-w-0">
-                          <div className="w-10 h-10 rounded-2xl bg-violet-500/15 flex items-center justify-center text-lg shrink-0">
-                            {agent.icon || '🤖'}
+                          <div
+                            className="w-10 h-10 rounded-[12px] flex items-center justify-center text-base shrink-0"
+                            style={{
+                              backgroundColor: 'color-mix(in srgb, #7C3AED 13%, transparent)',
+                              border: '1px solid color-mix(in srgb, #7C3AED 24%, transparent)',
+                            }}
+                          >
+                            {agent.icon || <Bot className="w-4 h-4 text-[#7C3AED]" strokeWidth={1.75} />}
                           </div>
                           <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                              <h3 className="text-sm font-semibold text-[var(--kora-text)]">
                                 {agent.name}
                               </h3>
-                              <span className="inline-flex items-center text-[10px] font-semibold leading-none whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                              <span className="inline-flex items-center text-[10.5px] font-medium leading-none whitespace-nowrap shrink-0 px-2 py-0.5 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]">
                                 {ENGINE_LABELS[agent.engineMode].label}
                               </span>
                               {isChatActive && (
-                                <span className="inline-flex items-center text-[10px] font-semibold leading-none whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                                <span className="inline-flex items-center text-[10.5px] font-medium leading-none whitespace-nowrap shrink-0 px-2 py-0.5 rounded-lg bg-emerald-500/14 text-emerald-700 dark:text-emerald-300">
                                   1:1 채팅 활성
                                 </span>
                               )}
                               {isWorkshopActive && (
-                                <span className="inline-flex items-center text-[10px] font-semibold leading-none whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                                <span className="inline-flex items-center text-[10.5px] font-medium leading-none whitespace-nowrap shrink-0 px-2 py-0.5 rounded-lg bg-amber-500/14 text-amber-700 dark:text-amber-300">
                                   공방 활성
                                 </span>
                               )}
                             </div>
                             {agent.description && (
-                              <p className="text-xs text-slate-600 dark:text-slate-300">
+                              <p className="text-xs text-[var(--kora-text-secondary)]">
                                 {agent.description}
                               </p>
                             )}
@@ -910,21 +906,23 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
                               {agent.toolIds.map((tid) => (
                                 <span
                                   key={tid}
-                                  className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 text-slate-600 dark:text-slate-300"
+                                  className="inline-flex items-center gap-1 text-[10.5px] font-mono px-1.5 py-0.5 rounded-md bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]"
                                 >
-                                  🔧 {tid}
+                                  <Wrench className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                                  {tid}
                                 </span>
                               ))}
                               {attachedSkills.map((sk) => (
                                 <span
                                   key={sk.id}
-                                  className={`text-[10px] px-1.5 py-0.5 rounded ${
+                                  className={`inline-flex items-center gap-1 text-[10.5px] px-1.5 py-0.5 rounded-md ${
                                     sk.enabled
-                                      ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300'
-                                      : 'bg-slate-500/15 text-slate-500 line-through'
+                                      ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                                      : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-muted)] line-through'
                                   }`}
                                 >
-                                  ✨ {sk.name}
+                                  <Sparkles className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                                  {sk.name}
                                 </span>
                               ))}
                             </div>
@@ -1104,7 +1102,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
             </div>
 
             {showSkillForm && (
-              <section className="kora-surface-card rounded-3xl p-4 sm:p-5 space-y-3 border border-violet-500/30">
+              <section className="kora-surface-card rounded-[22px] p-4 sm:p-5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                     {editingSkillId ? '스킬 편집' : '새 스킬 등록'}
@@ -1211,7 +1209,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
                 return (
                   <div
                     key={skill.id}
-                    className={`kora-surface-card rounded-3xl p-4 space-y-2 ${
+                    className={`kora-surface-card rounded-[22px] p-4 space-y-2 ${
                       !skill.enabled ? 'opacity-65' : ''
                     }`}
                   >

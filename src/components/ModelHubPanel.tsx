@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import type { EngineSettings, LocalModel } from '../types/studio';
+import { SegmentedControl } from './ui/RonaPrimitives';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import {
   CIVITAI_CHECKPOINT_TYPE_OPTIONS,
@@ -1189,61 +1190,37 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
 
   const content = (
     <div className="space-y-4">
-      {/* Top Bar: HuggingFace | Civitai Tabs + [모델 관리] + Token Shortcut + Download Queue Badge */}
+      {/* Top Bar: HuggingFace | Civitai | 모델 관리 Segmented Tabs + Token Shortcut + Download Queue */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="kora-surface flex items-center gap-1 p-1 rounded-2xl">
-            {(
-              [
-                { id: 'huggingface', label: 'HuggingFace' },
-                { id: 'civitai', label: 'Civitai' },
-              ] as const
-            ).map((tab) => {
-              const active = primaryTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => handleSwitchPrimaryTab(tab.id)}
-                  className={`min-h-[38px] px-4 rounded-xl text-xs font-bold whitespace-nowrap transition-colors ${
-                    active
-                      ? 'bg-[#3B9EFF] text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => handleSwitchPrimaryTab('manage')}
-            className={`min-h-[40px] px-3.5 rounded-2xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors ${
-              primaryTab === 'manage'
-                ? 'bg-[#3B9EFF] text-white shadow-sm'
-                : 'kora-surface text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5 shrink-0" />
-            <span>모델 관리</span>
-          </button>
-        </div>
+        <SegmentedControl<'huggingface' | 'civitai' | 'manage'>
+          value={primaryTab}
+          layoutId="model-hub-primary-tab"
+          ariaLabel="모델 허브 탭"
+          onChange={handleSwitchPrimaryTab}
+          options={[
+            { value: 'huggingface', label: 'HuggingFace' },
+            { value: 'civitai', label: 'Civitai' },
+            {
+              value: 'manage',
+              label: '모델 관리',
+              icon: <Layers className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />,
+            },
+          ]}
+        />
 
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setTokenModalOpen(true)}
-            className="kora-btn-glass min-h-[36px] px-3 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="kora-btn-glass kora-press h-9 px-3 rounded-xl text-xs font-medium text-[var(--kora-text)] inline-flex items-center gap-1.5 whitespace-nowrap"
           >
-            <KeyRound className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <KeyRound className="w-3.5 h-3.5 text-amber-500 shrink-0" strokeWidth={1.75} />
             <span>토큰 설정</span>
             <span
-              className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
+              className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium ${
                 hasHfToken || hasCivitaiToken
-                  ? 'bg-emerald-500/18 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-slate-500/12 text-[var(--kora-text-muted)]'
               }`}
             >
               {tokenBadgeLabel}
@@ -1253,19 +1230,20 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           <button
             type="button"
             onClick={() => setQueueDrawerOpen((v) => !v)}
-            className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+            className={`kora-press h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
               totalQueueCount > 0
-                ? 'bg-[#3B9EFF]/18 border border-[#3B9EFF]/45 text-[#1A7FE8] dark:text-[#7CC4FF]'
-                : 'kora-btn-glass text-slate-700 dark:text-slate-200'
+                ? 'kora-glass-pill text-[var(--kora-accent-text)]'
+                : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
             }`}
           >
             <Download
               className={`w-3.5 h-3.5 shrink-0 ${
-                activeDownloading ? 'animate-bounce text-[#3B9EFF]' : ''
+                activeDownloading ? 'text-[var(--kora-accent)]' : ''
               }`}
+              strokeWidth={1.75}
             />
             <span>다운로드 큐</span>
-            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-black/10 dark:bg-white/10">
+            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold tabular-nums bg-black/8 dark:bg-white/10">
               {totalQueueCount}
             </span>
           </button>
@@ -1379,7 +1357,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           </div>
           <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-[#1E2430] overflow-hidden">
             <div
-              className="h-full bg-[#3B9EFF] transition-all"
+              className="h-full bg-[var(--kora-accent)] transition-[width] duration-200"
               style={{ width: `${Math.max(3, dlSnap.nativeStatus?.percent ?? 3)}%` }}
             />
           </div>
@@ -2766,7 +2744,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 ) : (
                   filteredBaseGroups.map((grp) => (
                     <div key={grp.group} className="mt-0.5 first:mt-0">
-                      <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-100/95 dark:bg-[#1D2230] sticky top-0 z-10">
+                      <div className="px-3 py-1.5 text-[11px] font-medium text-[var(--kora-text-muted)] bg-[var(--kora-surface-2)] sticky top-0 z-10">
                         {grp.group}
                       </div>
                       {grp.models.map((bm) => {
@@ -2864,7 +2842,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                 src={poster}
                                 alt={item.name}
                                 loading="lazy"
-                                className="w-full h-full object-contain transition-transform duration-200 group-hover:scale-[1.02]"
+                                className="w-full h-full object-contain transition-opacity duration-150 group-hover:opacity-95"
                               />
                             </button>
                           </>
@@ -3211,7 +3189,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           onClick={() => setTokenModalOpen(false)}
         >
           <div
-            className="bg-white dark:bg-[#11151E] w-full sm:max-w-lg max-h-[88vh] rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-white/[0.12] flex flex-col overflow-hidden shadow-2xl"
+            className="kora-glass-modal w-full sm:max-w-lg max-h-[88vh] rounded-t-[24px] sm:rounded-[24px] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3.5 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">

@@ -192,32 +192,18 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
     const root = canvasRef.current;
     if (!root || !shouldRunSmoothMotion(settings.smoothMotionEnabled)) return;
     const cards = root.querySelectorAll<HTMLElement>('.kora-home-stagger-card');
-    const sweeps = root.querySelectorAll<HTMLElement>('.kora-glass-sweep');
     const staggerAnim =
       cards.length > 0
         ? animate(cards, {
             opacity: [0, 1],
-            translateY: [14, 0],
-            duration: 380,
-            delay: stagger(42),
+            translateY: [10, 0],
+            duration: 320,
+            delay: stagger(36),
             ease: 'outCubic',
-          })
-        : null;
-    const sweepAnim =
-      sweeps.length > 0
-        ? animate(sweeps, {
-            translateX: ['-140%', '260%'],
-            opacity: [0, 0.45, 0],
-            duration: 1800,
-            delay: stagger(600, { start: 900 }),
-            loopDelay: 4200,
-            loop: true,
-            ease: 'inOutSine',
           })
         : null;
     return () => {
       stopAnime(staggerAnim);
-      stopAnime(sweepAnim);
     };
   }, [otherMountedCartridges.length, settings.smoothMotionEnabled]);
 
@@ -227,17 +213,17 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
       className="kora-studio-canvas flex-1 overflow-y-auto overscroll-contain"
       data-launching={isLaunching ? 'true' : undefined}
     >
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-4 pb-10 sm:py-7 space-y-6 sm:space-y-7">
-        {/* Hero Intro (Google AI Edge Gallery Style) */}
-        <section className="px-0.5 space-y-2.5">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-5 pb-12 sm:py-7 space-y-6">
+        {/* Hero Intro */}
+        <section className="px-0.5 space-y-3">
           <div className="flex items-baseline justify-between gap-2">
-            <h1 className="text-[26px] sm:text-[32px] font-semibold tracking-tight leading-tight text-[#1E293B] dark:text-[#F1F5F9]">
+            <h1 className="text-[28px] sm:text-[32px] font-semibold tracking-tight leading-tight text-[var(--kora-text)]">
               Rona{' '}
-              <span className="text-[#29B6F6] dark:text-[#F472B6]">AI</span>
+              <span className="text-[var(--kora-accent)]">AI</span>
             </h1>
           </div>
-          <p className="text-[13px] sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
-            온디바이스 AI 모델과 창작 도구를 한곳에서 바로 실행해 보세요.
+          <p className="text-[13px] sm:text-sm text-[var(--kora-text-secondary)] leading-relaxed max-w-xl">
+            온디바이스 AI 모델과 창작 도구를 한곳에서 바로 실행합니다.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -252,7 +238,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                     : '#29B6F6'
                 )
               }
-              className="kora-glass-pill kora-press inline-flex items-center gap-2 max-w-full px-3 py-1.5 rounded-full text-xs font-medium text-[var(--kora-accent-text)]"
+              className="kora-glass-pill kora-press h-9 inline-flex items-center gap-2 max-w-full px-3 rounded-xl text-xs font-medium text-[var(--kora-accent-text)]"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0 opacity-85" />
               <span className="truncate">현재 모델: {currentModelLabel}</span>
@@ -266,9 +252,9 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                     getClickOrigin(e)
                   )
                 }
-                className="kora-glass-pill kora-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-slate-700 dark:text-slate-200"
+                className="kora-btn-glass kora-press h-9 inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-medium text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]"
               >
-                <Download className="w-3.5 h-3.5 text-[#EC4899] shrink-0" />
+                <Download className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" strokeWidth={1.75} />
                 <span>모델 허브에서 찾기</span>
               </button>
             )}
@@ -278,12 +264,12 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
         {/* Section 1: Featured 2 Wide Horizontal Cards */}
         {featuredCards.length > 0 && (
           <section className="space-y-3">
-            <div className="px-1 space-y-0.5">
-              <h2 className="text-lg font-medium tracking-tight text-slate-900 dark:text-[#E3E3E3]">
+            <div className="px-0.5 space-y-1">
+              <h2 className="text-base sm:text-[17px] font-semibold tracking-tight text-[var(--kora-text)]">
                 주요 워크스페이스
               </h2>
-              <p className="text-xs text-slate-500 dark:text-[#9AA0A6]">
-                가장 자주 사용하는 핵심 대화 기능을 바로 시작하세요.
+              <p className="text-xs text-[var(--kora-text-muted)]">
+                자주 사용하는 핵심 대화 워크스페이스를 바로 엽니다.
               </p>
             </div>
 
@@ -295,28 +281,31 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                     key={pack.id}
                     type="button"
                     whileTap={{ scale: 0.985 }}
-                    transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+                    transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
                     onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
-                    className="kora-surface-interactive kora-liquid-t1 rounded-3xl p-4 sm:p-5 flex items-center gap-4 text-left"
+                    className="kora-surface-interactive kora-liquid-t1 rounded-[22px] p-4 flex items-center gap-4 text-left"
                   >
-                    <span aria-hidden="true" className="kora-glass-sweep" />
                     <div
-                      className="w-12 h-12 rounded-2xl bg-transparent border-2 flex items-center justify-center shrink-0"
-                      style={{ borderColor: badge.bg, color: badge.bg }}
+                      className="w-12 h-12 rounded-[14px] flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: `color-mix(in srgb, ${badge.bg} 13%, transparent)`,
+                        border: `1px solid color-mix(in srgb, ${badge.bg} 24%, transparent)`,
+                        color: badge.bg,
+                      }}
                     >
-                      <CartridgeIcon icon={pack.icon} className="w-6 h-6" />
+                      <CartridgeIcon icon={pack.icon} className="w-5 h-5" />
                     </div>
 
                     <div className="min-w-0 flex-1 space-y-0.5">
-                      <h3 className="text-[15px] font-semibold tracking-tight text-slate-900 dark:text-[#E3E3E3] truncate">
+                      <h3 className="text-[15px] font-semibold tracking-tight text-[var(--kora-text)] truncate">
                         {pack.name}
                       </h3>
-                      <p className="text-xs text-slate-500 dark:text-[#9AA0A6] truncate">
+                      <p className="text-xs text-[var(--kora-text-muted)] truncate">
                         {pack.subtitle}
                       </p>
                     </div>
 
-                    <span className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--kora-badge-new-bg)] text-[var(--kora-badge-new-text)] shrink-0">
+                    <span className="px-2.5 py-1 rounded-lg text-[11px] font-medium tabular-nums bg-[var(--kora-badge-new-bg)] text-[var(--kora-badge-new-text)] shrink-0">
                       {badgeText}
                     </span>
                   </motion.button>
@@ -327,33 +316,33 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
         )}
 
         {/* Section 2: 2-Column Workspace Grid */}
-        <section className="space-y-3.5">
-          <div className="flex items-center justify-between gap-2 px-1">
-            <h2 className="text-lg font-medium tracking-tight text-slate-900 dark:text-[#E3E3E3]">
-              다른 워크스페이스 살펴보기
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <h2 className="text-base sm:text-[17px] font-semibold tracking-tight text-[var(--kora-text)]">
+              다른 워크스페이스
             </h2>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               {otherMountedCartridges.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setEditMode((v) => !v)}
-                  className={`kora-press min-h-[36px] px-3 rounded-full text-xs font-medium flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                  className={`kora-press h-9 px-3 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 whitespace-nowrap ${
                     editMode
                       ? 'kora-btn-primary'
-                      : 'kora-btn-glass text-slate-700 dark:text-[#C4C7C5]'
+                      : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
                   }`}
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} />
                   {editMode ? t('home.done') : t('home.edit')}
                 </button>
               )}
               <button
                 type="button"
                 onClick={onOpenVault}
-                className="kora-btn-tonal kora-press min-h-[36px] px-3.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="kora-btn-tonal kora-press h-9 px-3.5 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
-                <PackagePlus className="w-3.5 h-3.5" />
+                <PackagePlus className="w-4 h-4" strokeWidth={1.75} />
                 {t('home.packVault')}
               </button>
             </div>
@@ -363,18 +352,18 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
             <button
               type="button"
               onClick={onOpenVault}
-              className="kora-surface-interactive w-full rounded-3xl p-8 text-center space-y-2"
+              className="kora-surface-interactive w-full rounded-[22px] p-8 text-center space-y-2"
             >
-              <PackagePlus className="w-7 h-7 mx-auto text-slate-400 dark:text-[#9AA0A6]" />
-              <p className="text-sm font-semibold text-slate-800 dark:text-[#E3E3E3]">
+              <PackagePlus className="w-6 h-6 mx-auto text-[var(--kora-text-muted)]" strokeWidth={1.75} />
+              <p className="text-sm font-semibold text-[var(--kora-text)]">
                 표시할 앱이 없습니다
               </p>
-              <p className="text-xs text-slate-500 dark:text-[#9AA0A6]">
+              <p className="text-xs text-[var(--kora-text-muted)]">
                 앱 관리에서 원하는 기능을 추가하세요
               </p>
             </button>
           ) : (
-            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-3.5">
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
               {otherMountedCartridges.map((pack, idx) => {
                 const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
                 const isLanaTile =
@@ -396,17 +385,17 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                     key={pack.id}
                     layout
                     transition={{
-                      layout: { duration: 0.22, ease: [0.23, 1, 0.32, 1] },
+                      layout: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
                     }}
                     data-testid={`home-tile-${pack.id}`}
-                    className="kora-cartridge rounded-3xl flex flex-col"
+                    className="kora-cartridge rounded-[22px] flex flex-col"
                   >
                     <div className="kora-home-stagger-card flex-1 flex flex-col">
                     <button
                       type="button"
                       disabled={editMode}
                       onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
-                      className="flex-1 text-left p-4 sm:p-5 flex flex-col justify-between min-h-[152px] sm:min-h-[168px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)] disabled:cursor-default"
+                      className="flex-1 text-left p-4 flex flex-col justify-between min-h-[148px] sm:min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)] disabled:cursor-default"
                     >
                       {isLanaTile && !pack.iconDataUrl ? (
                         <div className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 flex items-center justify-center bg-transparent">
@@ -419,8 +408,12 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                         </div>
                       ) : (
                         <div
-                          className="w-10 h-10 sm:w-11 sm:h-11 rounded-[13px] sm:rounded-[14px] bg-transparent border-2 flex items-center justify-center shrink-0 overflow-hidden"
-                          style={{ borderColor: badge.bg, color: badge.bg }}
+                          className="w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] sm:rounded-[14px] flex items-center justify-center shrink-0 overflow-hidden"
+                          style={{
+                            backgroundColor: `color-mix(in srgb, ${badge.bg} 13%, transparent)`,
+                            border: `1px solid color-mix(in srgb, ${badge.bg} 24%, transparent)`,
+                            color: badge.bg,
+                          }}
                         >
                           {pack.iconDataUrl ? (
                             <img
@@ -429,19 +422,19 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                               className="w-full h-full object-cover"
                             />
                           ) : (
-                            <CartridgeIcon icon={pack.icon} className="w-5 h-5 sm:w-[22px] sm:h-[22px]" />
+                            <CartridgeIcon icon={pack.icon} className="w-5 h-5" />
                           )}
                         </div>
                       )}
 
-                      <div className="mt-3.5 sm:mt-4 space-y-1 min-w-0">
-                        <p className="text-[11px] font-medium text-slate-500 dark:text-[#9AA0A6] truncate tabular-nums">
+                      <div className="mt-4 space-y-1 min-w-0">
+                        <p className="text-[11px] font-medium text-[var(--kora-text-muted)] truncate tabular-nums">
                           {metaLabel}
                         </p>
-                        <h3 className="text-[14.5px] sm:text-[15px] font-semibold tracking-tight text-slate-900 dark:text-[#E3E3E3] truncate">
+                        <h3 className="text-[14.5px] sm:text-[15px] font-semibold tracking-tight text-[var(--kora-text)] truncate">
                           {pack.name}
                         </h3>
-                        <p className="text-[11.5px] sm:text-xs text-slate-500 dark:text-[#9AA0A6] leading-snug line-clamp-2">
+                        <p className="text-xs text-[var(--kora-text-secondary)] leading-snug line-clamp-2">
                           {pack.subtitle}
                         </p>
                       </div>
@@ -454,35 +447,35 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                           initial={{ opacity: 0, y: -4 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -4 }}
-                          transition={{ duration: 0.15 }}
-                          className="px-4 pb-3.5 pt-2 flex items-center justify-between gap-1"
+                          transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+                          className="px-4 pb-4 pt-2 border-t border-[var(--kora-border)] flex items-center justify-between gap-1"
                         >
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
                               disabled={idx === 0}
                               onClick={() => onMoveCartridge(pack.id, -1)}
-                              className="kora-btn-glass h-9 w-9 rounded-full text-slate-600 dark:text-[#C4C7C5] flex items-center justify-center disabled:opacity-30"
+                              className="kora-btn-glass h-8 w-8 rounded-lg text-[var(--kora-text-secondary)] flex items-center justify-center disabled:opacity-30"
                               aria-label="앞으로 이동"
                             >
-                              <ArrowLeft className="w-3.5 h-3.5" />
+                              <ArrowLeft className="w-4 h-4" strokeWidth={1.75} />
                             </button>
                             <button
                               type="button"
                               disabled={idx === otherMountedCartridges.length - 1}
                               onClick={() => onMoveCartridge(pack.id, 1)}
-                              className="kora-btn-glass h-9 w-9 rounded-full text-slate-600 dark:text-[#C4C7C5] flex items-center justify-center disabled:opacity-30"
+                              className="kora-btn-glass h-8 w-8 rounded-lg text-[var(--kora-text-secondary)] flex items-center justify-center disabled:opacity-30"
                               aria-label="뒤로 이동"
                             >
-                              <ArrowRight className="w-3.5 h-3.5" />
+                              <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
                             </button>
                           </div>
                           <button
                             type="button"
                             onClick={() => onEjectCartridge(pack.id)}
-                            className="kora-press h-9 px-3 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-300 text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap"
+                            className="kora-press h-8 px-2.5 rounded-lg bg-rose-500/12 border border-rose-500/20 text-rose-600 dark:text-rose-300 text-[11px] font-medium flex items-center justify-center gap-1 whitespace-nowrap"
                           >
-                            <X className="w-3 h-3" />
+                            <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                             해제
                           </button>
                         </motion.div>

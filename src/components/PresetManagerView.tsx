@@ -24,6 +24,7 @@ import { parseRisuPresetFile } from '../utils/fileParsers';
 import { downloadBlobCrossPlatform } from '../utils/nativeFileDownload';
 import { resolveActivePreset } from '../utils/presetUtils';
 import { NumericInput } from './NumericInput';
+import { SegmentedControl } from './ui/RonaPrimitives';
 import { formatSamplingSummary, PresetSamplingEditor } from './PresetSamplingEditor';
 import {
   PresetRegexControlList,
@@ -273,25 +274,29 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
     <div className="kora-studio-canvas flex-1 overflow-y-auto overscroll-contain">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-4 pb-12 space-y-5">
         {/* Header Card */}
-        <section className="kora-surface rounded-3xl p-4 sm:p-5 space-y-4">
+        <section className="kora-surface rounded-[22px] p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-start gap-3 min-w-0">
               <div
-                className="w-11 h-11 rounded-2xl flex items-center justify-center text-white shrink-0"
-                style={{ backgroundColor: '#0D9488' }}
+                className="w-11 h-11 rounded-[14px] flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: 'color-mix(in srgb, #0D9488 13%, transparent)',
+                  border: '1px solid color-mix(in srgb, #0D9488 24%, transparent)',
+                  color: '#0D9488',
+                }}
               >
-                <SlidersHorizontal className="w-5 h-5" />
+                <SlidersHorizontal className="w-5 h-5" strokeWidth={1.75} />
               </div>
               <div className="min-w-0 space-y-0.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                  <h1 className="text-base sm:text-lg font-semibold text-[var(--kora-text)]">
                     프리셋 스튜디오
                   </h1>
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                    className={`px-2 py-0.5 rounded-lg text-[11px] font-medium tabular-nums ${
                       activePreset
-                        ? 'bg-teal-500/15 text-teal-600 dark:text-teal-300'
-                        : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                        ? 'bg-teal-500/14 text-teal-700 dark:text-teal-300'
+                        : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-muted)]'
                     }`}
                   >
                     {activePreset
@@ -299,8 +304,8 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                       : `사용 안 함 · 보유 ${presets.length}개`}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  1:1 채팅 · 그룹 채팅 · 캐릭터 공방에 공용 적용되는 프롬프트 블록, 샘플링, 정규식, 출력 규칙을 통합 관리합니다.
+                <p className="text-xs text-[var(--kora-text-secondary)]">
+                  1:1 채팅 · 그룹 채팅 · 캐릭터 공방에 공용 적용되는 프롬프트 블록, 샘플링, 정규식, 출력 규칙을 관리합니다.
                 </p>
               </div>
             </div>
@@ -413,13 +418,13 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
         </section>
 
         {/* Global Context & Sampling Card (Always accessible even when preset is off) */}
-        <section className="kora-surface rounded-3xl p-4 sm:p-5 space-y-3">
+        <section className="kora-surface rounded-[22px] p-4 sm:p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              <h2 className="text-sm font-semibold text-[var(--kora-text)]">
                 컨텍스트 한도 · 전역 출력 길이
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-[var(--kora-text-muted)] tabular-nums">
                 현재 컨텍스트 {settings.contextSize.toLocaleString()} 토큰 · 최대 출력{' '}
                 {settings.maxTokens.toLocaleString()} 토큰
               </p>
@@ -428,21 +433,21 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
               <button
                 type="button"
                 onClick={handleApplySamplingGlobally}
-                className="kora-btn-glass h-9 px-3 rounded-xl border-[#3B9EFF]/40 text-[#1A7FE8] dark:text-[#7CC4FF] text-xs font-semibold flex items-center gap-1.5"
+                className="kora-btn-tonal kora-press h-9 px-3 rounded-xl text-xs font-medium flex items-center gap-1.5"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
                 프리셋 샘플링 전역 반영
               </button>
             )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="kora-glass-tile rounded-xl p-3 flex items-center justify-between gap-2">
+            <div className="kora-glass-tile rounded-[14px] p-3 flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                <p className="text-xs font-semibold text-[var(--kora-text)]">
                   컨텍스트 한도
                 </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-[11px] text-[var(--kora-text-muted)] tabular-nums">
                   1024 ~ 131072 토큰
                 </p>
               </div>
@@ -451,16 +456,16 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                 min={1024}
                 max={131072}
                 onChange={(val) => onUpdateSettings({ contextSize: val })}
-                className="kora-input w-24 h-9 px-2.5 rounded-lg text-xs font-mono text-right text-slate-900 dark:text-white"
+                className="kora-input w-24 h-9 px-2.5 rounded-xl text-xs font-mono tabular-nums text-right text-[var(--kora-text)]"
               />
             </div>
 
-            <div className="kora-glass-tile rounded-xl p-3 flex items-center justify-between gap-2">
+            <div className="kora-glass-tile rounded-[14px] p-3 flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                <p className="text-xs font-semibold text-[var(--kora-text)]">
                   기본 최대 출력 토큰
                 </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-[11px] text-[var(--kora-text-muted)] tabular-nums">
                   64 ~ 32768 토큰
                 </p>
               </div>
@@ -469,7 +474,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                 min={64}
                 max={32768}
                 onChange={(val) => onUpdateSettings({ maxTokens: val })}
-                className="kora-input w-24 h-9 px-2.5 rounded-lg text-xs font-mono text-right text-slate-900 dark:text-white"
+                className="kora-input w-24 h-9 px-2.5 rounded-xl text-xs font-mono tabular-nums text-right text-[var(--kora-text)]"
               />
             </div>
           </div>
@@ -477,22 +482,22 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
 
         {/* Active Preset Detail Workspace */}
         {!activePreset ? (
-          <section className="kora-surface rounded-3xl p-6 text-center space-y-2">
-            <Sliders className="w-7 h-7 mx-auto text-slate-400" />
-            <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+          <section className="kora-surface rounded-[22px] p-6 text-center space-y-2">
+            <Sliders className="w-6 h-6 mx-auto text-[var(--kora-text-muted)]" strokeWidth={1.75} />
+            <p className="text-sm font-semibold text-[var(--kora-text)]">
               선택된 활성 프리셋이 없습니다
             </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              위 드롭다운에서 프리셋을 고르거나 `.risup` / JSON 파일을 가져와 세부 편집을 시작하세요.
+            <p className="text-xs text-[var(--kora-text-muted)]">
+              위 드롭다운에서 프리셋을 고르거나 .risup / JSON 파일을 가져와 세부 편집을 시작하세요.
             </p>
           </section>
         ) : (
-          <section className="kora-surface rounded-3xl overflow-hidden">
+          <section className="kora-surface rounded-[22px] overflow-hidden">
             {/* Preset Title + Subtabs */}
-            <div className="p-4 sm:p-5 space-y-3 border-b border-slate-200/70 dark:border-white/[0.08]">
+            <div className="p-4 sm:p-5 space-y-3 border-b border-[var(--kora-border)]">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-[var(--kora-text-secondary)] mb-1">
                     프리셋 이름
                   </label>
                   <input
@@ -501,14 +506,14 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                     onChange={(e) =>
                       onUpdatePreset({ ...activePreset, name: e.target.value })
                     }
-                    className="kora-input w-full h-10 px-3 rounded-xl text-sm text-slate-900 dark:text-white"
+                    className="kora-input w-full h-10 px-3 rounded-xl text-sm text-[var(--kora-text)]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-[var(--kora-text-secondary)] mb-1">
                     요약 정보
                   </label>
-                  <div className="kora-glass-tile h-10 px-3 rounded-xl flex items-center text-[11.5px] font-mono text-slate-600 dark:text-slate-300 truncate">
+                  <div className="kora-glass-tile h-10 px-3 rounded-xl flex items-center text-[11.5px] font-mono tabular-nums text-[var(--kora-text-secondary)] truncate">
                     {activePreset.samplingOverrides
                       ? formatSamplingSummary(activePreset.samplingOverrides)
                       : `블록 ${(activePreset.promptBlocks || []).length}개 · 토글 ${interactiveToggleCount}개 · 정규식 ${activeRegexCount}개`}
@@ -516,46 +521,42 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pt-1">
-                {(
-                  [
-                    { id: 'sampling', label: '샘플링', icon: Sliders },
+              <div className="pt-1">
+                <SegmentedControl<typeof activeTab>
+                  value={activeTab}
+                  layoutId="preset-studio-subtab"
+                  ariaLabel="프리셋 편집 탭"
+                  onChange={setActiveTab}
+                  options={[
                     {
-                      id: 'blocks',
-                      label: `프롬프트 블록 (${(activePreset.promptBlocks || []).length})`,
-                      icon: Layers,
+                      value: 'sampling',
+                      label: '샘플링',
+                      icon: <Sliders className="w-3.5 h-3.5" strokeWidth={1.75} />,
                     },
                     {
-                      id: 'toggles',
-                      label: `토글 (${interactiveToggleCount})`,
-                      icon: CheckCircle2,
+                      value: 'blocks',
+                      label: '프롬프트 블록',
+                      count: (activePreset.promptBlocks || []).length,
+                      icon: <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />,
                     },
                     {
-                      id: 'regex',
-                      label: `정규식 (${activeRegexCount}/${(activePreset.regexScripts || []).length})`,
-                      icon: FileText,
+                      value: 'toggles',
+                      label: '토글',
+                      count: interactiveToggleCount,
+                      icon: <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />,
                     },
-                    { id: 'rules', label: '템플릿 · 출력 규칙', icon: ShieldCheck },
-                  ] as const
-                ).map((tab) => {
-                  const Icon = tab.icon;
-                  const selected = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`h-9 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-                        selected
-                          ? 'bg-[#3B9EFF]/18 text-[#1A7FE8] dark:text-[#7CC4FF] border border-[#3B9EFF]/40'
-                          : 'kora-btn-glass text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5 shrink-0" />
-                      {tab.label}
-                    </button>
-                  );
-                })}
+                    {
+                      value: 'regex',
+                      label: `정규식 ${activeRegexCount}/${(activePreset.regexScripts || []).length}`,
+                      icon: <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />,
+                    },
+                    {
+                      value: 'rules',
+                      label: '템플릿 · 출력 규칙',
+                      icon: <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.75} />,
+                    },
+                  ]}
+                />
               </div>
             </div>
 

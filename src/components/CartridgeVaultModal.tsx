@@ -68,6 +68,7 @@ import {
   type PcRuntimeStatus,
 } from '../utils/nativeBridge';
 import { CartridgeIcon } from './CartridgeIcon';
+import { SegmentedControl, TactileSwitch } from './ui/RonaPrimitives';
 import {
   getHwAccelModuleState,
   installHwAccelModule,
@@ -620,11 +621,11 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
         >
           <motion.div
             key="vault-sheet"
-            initial={{ opacity: 0, y: 24, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 18, scale: 0.98 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="kora-glass-modal w-full sm:max-w-xl max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-2xl overflow-hidden"
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="kora-glass-modal w-full sm:max-w-xl max-h-[88dvh] flex flex-col rounded-t-[24px] sm:rounded-[24px] overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Mobile grab handle */}
@@ -633,69 +634,51 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
             </div>
 
             {/* Header */}
-            <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-200/80 dark:border-white/[0.07] shrink-0">
+            <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[var(--kora-border)] shrink-0">
               <div className="min-w-0">
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                <h2 className="text-base font-semibold text-[var(--kora-text)]">
                   앱 관리
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                <p className="text-xs text-[var(--kora-text-muted)] mt-0.5 tabular-nums">
                   {mountedCount}/{cartridges.length} 사용 중 · 독립 모듈 {installedModules.length}개 설치됨
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onClose}
-                className="kora-press min-h-[44px] min-w-[44px] -mr-2 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                className="kora-btn-glass kora-press h-9 w-9 rounded-xl flex items-center justify-center text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]"
                 aria-label="닫기"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" strokeWidth={1.75} />
               </button>
             </div>
 
-            {/* Single-line Liquid Glass Tab Strip */}
-            <div className="flex items-center gap-1 px-5 py-2.5 border-b border-slate-200/70 dark:border-white/[0.07] shrink-0 overflow-x-auto">
-              {(
-                [
-                  { id: 'shelf', label: '설치된 앱' },
-                  { id: 'ota', label: '모듈 · 데이터' },
+            {/* Sliding Segmented Control Tab Strip */}
+            <div className="px-5 py-2.5 border-b border-[var(--kora-border)] shrink-0">
+              <SegmentedControl<VaultTab>
+                value={tab}
+                layoutId="vault-tab-indicator"
+                ariaLabel="앱 관리 탭"
+                onChange={(nextTab) => {
+                  setTab(nextTab);
+                  if (nextTab !== 'create') setEditingPackId(null);
+                  setErrorMsg(null);
+                }}
+                options={[
+                  { value: 'shelf', label: '설치된 앱' },
+                  { value: 'ota', label: '모듈 · 데이터' },
                   {
-                    id: 'updates',
-                    label:
-                      availableUpdateCount > 0
-                        ? `업데이트 확인 (${availableUpdateCount})`
-                        : '업데이트 확인',
+                    value: 'updates',
+                    label: '업데이트',
+                    count: availableUpdateCount > 0 ? availableUpdateCount : undefined,
                   },
-                  { id: 'create', label: '웹 추가' },
-                  { id: 'import', label: '파일 가져오기' },
-                ] as const
-              ).map((item) => {
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setTab(item.id);
-                      if (item.id !== 'create') setEditingPackId(null);
-                      setErrorMsg(null);
-                    }}
-                    className={`relative z-0 min-h-[36px] px-3.5 rounded-xl text-xs font-semibold flex items-center justify-center whitespace-nowrap transition-colors ${
-                      active
-                        ? 'text-slate-900 dark:text-white'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                    }`}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="vault-tab-indicator"
-                        transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                        className="kora-glass-pill absolute inset-0 rounded-xl -z-10"
-                      />
-                    )}
-                    {item.id === 'create' && editingPackId ? '팩 수정' : item.label}
-                  </button>
-                );
-              })}
+                  {
+                    value: 'create',
+                    label: editingPackId ? '팩 수정' : '웹 추가',
+                  },
+                  { value: 'import', label: '가져오기' },
+                ]}
+              />
             </div>
 
             {/* Body */}
@@ -782,7 +765,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                                   <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
                                     {title}
                                   </span>
-                                  <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#3B9EFF]/12 text-[#2563EB] dark:text-[#78C2FF] shrink-0">
+                                  <span className="px-2 py-0.5 rounded-lg text-[11px] font-medium bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] shrink-0">
                                     {modeBadge}
                                   </span>
                                 </div>
@@ -814,7 +797,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                                     <CloudDownload className="w-3.5 h-3.5" />
                                   )}
                                   <span>
-                                    {installed ? `업데이트 (v${latestVer})` : `설치 (v${latestVer})`}
+                                    {installed ? `업데이트 v${latestVer}` : `설치 v${latestVer}`}
                                   </span>
                                 </button>
                               )}
@@ -844,7 +827,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                                   className="kora-btn-glass kora-press min-h-[36px] px-3 rounded-xl text-xs font-semibold text-sky-700 dark:text-sky-300 flex items-center gap-1.5 disabled:opacity-50"
                                 >
                                   <RotateCcw className="w-3.5 h-3.5" />
-                                  <span>이전 버전 (v{prevVersion})</span>
+                                  <span>이전 버전 v{prevVersion}</span>
                                 </button>
                               )}
 
@@ -1310,7 +1293,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                           </div>
                           <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                             <div
-                              className="h-full bg-[#3B9EFF] transition-all duration-300"
+                              className="h-full bg-[var(--kora-accent)] transition-[width] duration-300"
                               style={{ width: `${Math.min(100, Math.max(2, pcProgress.percent || 0))}%` }}
                             />
                           </div>
@@ -1505,25 +1488,25 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-slate-600 dark:text-slate-300">
-                    <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
-                      <input
-                        type="checkbox"
+                  <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-[var(--kora-text-secondary)]">
+                    <div className="flex items-center gap-2.5 min-h-[36px]">
+                      <TactileSwitch
+                        size="sm"
                         checked={openInNativeBrowser}
-                        onChange={(e) => setOpenInNativeBrowser(e.target.checked)}
-                        className="accent-[#3B9EFF]"
+                        onChange={setOpenInNativeBrowser}
+                        ariaLabel="전용 브라우저로 열기"
                       />
-                      전용 브라우저로 열기 (원본 자동저장)
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
-                      <input
-                        type="checkbox"
+                      <span>전용 브라우저로 열기</span>
+                    </div>
+                    <div className="flex items-center gap-2.5 min-h-[36px]">
+                      <TactileSwitch
+                        size="sm"
                         checked={desktopMode}
-                        onChange={(e) => setDesktopMode(e.target.checked)}
-                        className="accent-[#3B9EFF]"
+                        onChange={setDesktopMode}
+                        ariaLabel="PC 화면 비율"
                       />
-                      PC 화면 비율
-                    </label>
+                      <span>PC 화면 비율</span>
+                    </div>
                   </div>
 
                   <button
@@ -1538,9 +1521,9 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
 
               {tab === 'import' && (
                 <div className="space-y-4">
-                  <div className="kora-glass-tile rounded-2xl !border-dashed p-6 text-center space-y-3">
-                    <div className="w-12 h-12 mx-auto rounded-2xl bg-[#3B9EFF]/15 border border-[#3B9EFF]/25 text-[#3B9EFF] flex items-center justify-center">
-                      <Package className="w-6 h-6" />
+                  <div className="kora-glass-tile rounded-[18px] !border-dashed p-6 text-center space-y-3">
+                    <div className="w-12 h-12 mx-auto rounded-[14px] bg-[var(--kora-accent-soft)] border border-[color-mix(in_srgb,var(--kora-accent)_24%,transparent)] text-[var(--kora-accent-text)] flex items-center justify-center">
+                      <Package className="w-5 h-5" strokeWidth={1.75} />
                     </div>
                     <div className="space-y-1">
                       <p className="text-sm font-semibold text-slate-900 dark:text-white">

@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { SegmentedControl } from './ui/RonaPrimitives';
 import type {
   CharacterCard,
   EngineSettings,
@@ -1812,32 +1813,24 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
         {/* Source Filters & Search */}
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1">
-              {filterChips.map((chip) => {
-                const active = sourceFilter === chip.id;
-                return (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    onClick={() => setSourceFilter(chip.id)}
-                    className={`h-8 px-3 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 ${
-                      active
-                        ? 'kora-btn-primary bg-[#3B9EFF] text-white shadow-sm'
-                        : 'kora-btn-glass text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    <span>{chip.label}</span>
-                    <span className={`text-[10px] ${active ? 'text-white/85' : 'text-slate-400'}`}>
-                      {counts[chip.id]}
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar min-w-0 flex-1">
+              <SegmentedControl<typeof sourceFilter>
+                value={sourceFilter}
+                layoutId="gallery-source-tab"
+                size="sm"
+                ariaLabel="갤러리 소스 필터"
+                onChange={setSourceFilter}
+                options={filterChips.map((chip) => ({
+                  value: chip.id,
+                  label: chip.label,
+                  count: counts[chip.id],
+                }))}
+              />
               {videoCount > 0 && (
-                <div className="flex items-center gap-1 pl-1.5 ml-0.5 border-l border-slate-200/70 dark:border-white/[0.08] shrink-0">
+                <div className="flex items-center gap-1 pl-2 border-l border-[var(--kora-border)] shrink-0">
                   {(
                     [
-                      { id: 'all', label: '모든 미디어' },
+                      { id: 'all', label: '전체' },
                       { id: 'image', label: '이미지' },
                       { id: 'video', label: `영상 ${videoCount}` },
                     ] as const
@@ -1848,13 +1841,13 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                         key={m.id}
                         type="button"
                         onClick={() => setMediaFilter(m.id)}
-                        className={`h-8 px-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center justify-center gap-1 ${
+                        className={`h-8 px-2.5 rounded-xl text-xs font-medium tabular-nums transition-colors whitespace-nowrap shrink-0 flex items-center justify-center gap-1 ${
                           active
-                            ? 'kora-glass-pill bg-indigo-500 text-white shadow-sm'
-                            : 'kora-btn-glass text-slate-600 dark:text-slate-300'
+                            ? 'kora-btn-primary font-semibold'
+                            : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
                         }`}
                       >
-                        {m.id === 'video' && <Film className="w-3 h-3 shrink-0" />}
+                        {m.id === 'video' && <Film className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />}
                         {m.label}
                       </button>
                     );
@@ -1903,7 +1896,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="내용 · 프롬프트 · 파일명 검색"
-                className="kora-input w-full min-w-0 h-8 pl-8 pr-2.5 rounded-xl text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
+                className="kora-input w-full min-w-0 h-9 pl-8 pr-3 rounded-xl text-xs text-[var(--kora-text)] placeholder:text-[var(--kora-text-muted)] focus:outline-none"
               />
             </div>
             {shouldShowMlKitFeatureButton('embedding', settings) && (() => {
@@ -1943,13 +1936,13 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                       ? '의미 검색 켜기/끄기'
                       : embCap.reason || '의미 검색 상태 확인'
                   }
-                  className={`h-8 px-2.5 rounded-xl text-[11px] font-semibold border flex items-center gap-1 whitespace-nowrap shrink-0 transition ${
+                  className={`h-9 px-3 rounded-xl text-xs font-medium border flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                     activeChip
-                      ? 'bg-sky-500/18 border-sky-500/40 text-sky-700 dark:text-sky-300'
-                      : 'kora-btn-glass text-slate-600 dark:text-slate-300'
+                      ? 'kora-glass-pill text-[var(--kora-accent-text)]'
+                      : 'kora-btn-glass text-[var(--kora-text-secondary)]'
                   }`}
                 >
-                  <Sparkles className="w-3 h-3 text-sky-500 shrink-0" />
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" strokeWidth={1.75} />
                   <span>의미 검색</span>
                   {!embReady && (
                     <span
@@ -1957,7 +1950,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                         embCap.status === 'downloadable'
                           ? 'bg-amber-400'
                           : embCap.status === 'downloading'
-                            ? 'bg-sky-400 animate-pulse'
+                            ? 'bg-sky-400'
                             : 'bg-slate-400'
                       }`}
                     />
@@ -2137,15 +2130,15 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                     }
                     setSelectedId(item.id);
                   }}
-                  className={`group relative block w-full break-inside-avoid mb-2.5 sm:mb-3 min-h-[72px] rounded-2xl overflow-hidden bg-slate-900/20 border transition-all text-left select-none ${
+                  className={`group relative block w-full break-inside-avoid mb-3 min-h-[72px] rounded-[16px] overflow-hidden bg-slate-900/20 border transition-[border-color,opacity,transform] duration-150 text-left select-none ${
                     isSelected
-                      ? 'border-[#3B9EFF] ring-2 ring-[#3B9EFF] scale-[0.97]'
-                      : 'border-slate-200/70 dark:border-white/[0.08] hover:border-[#3B9EFF]/60'
+                      ? 'border-[var(--kora-accent)] ring-2 ring-[var(--kora-accent)] scale-[0.98]'
+                      : 'border-[var(--kora-border)] hover:border-[var(--kora-border-strong)]'
                   }`}
                 >
                   {isBroken ? (
                     <div className="aspect-[4/3] w-full flex flex-col items-center justify-center gap-1 bg-slate-900/60 text-slate-400 p-2 text-center">
-                      <Images className="w-5 h-5 opacity-60" />
+                      <Images className="w-5 h-5 opacity-60" strokeWidth={1.75} />
                       <span className="text-[10px] leading-tight">미디어를 불러올 수 없습니다</span>
                     </div>
                   ) : isVideo && !posterUrl ? (
@@ -2155,7 +2148,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                       playsInline
                       preload="metadata"
                       onError={() => markMediaBroken(item.id)}
-                      className="block w-full h-auto object-contain group-hover:scale-[1.03] transition-transform duration-200"
+                      className="block w-full h-auto object-contain transition-opacity duration-150 group-hover:opacity-95"
                     />
                   ) : (
                     <img
@@ -2164,7 +2157,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                       loading="lazy"
                       draggable={false}
                       onError={() => markMediaBroken(item.id)}
-                      className="block w-full h-auto object-contain group-hover:scale-[1.03] transition-transform duration-200"
+                      className="block w-full h-auto object-contain transition-opacity duration-150 group-hover:opacity-95"
                     />
                   )}
                   {isVideo && (
@@ -2670,7 +2663,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                         {typeof remixProgress?.percent === 'number' && (
                           <div className="w-full h-1.5 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
                             <div
-                              className="h-full bg-[#3B9EFF] transition-all duration-200"
+                              className="h-full bg-[var(--kora-accent)] transition-[width] duration-200"
                               style={{
                                 width: `${Math.min(100, Math.max(0, remixProgress.percent))}%`,
                               }}

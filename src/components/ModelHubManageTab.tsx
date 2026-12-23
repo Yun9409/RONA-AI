@@ -1430,24 +1430,24 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
       />
 
       {/* Top Storage Summary & Primary Registration Bar */}
-      <div className="kora-surface rounded-2xl p-4 space-y-3">
+      <div className="kora-surface rounded-[22px] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="space-y-0.5 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <HardDrive className="w-4 h-4 text-[#3B9EFF] shrink-0" />
-              <span className="text-xs font-bold text-slate-900 dark:text-white">
+              <HardDrive className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" strokeWidth={1.75} />
+              <span className="text-xs font-semibold text-[var(--kora-text)]">
                 RONA 통합 모델 보관함
               </span>
-              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-mono font-semibold bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF]">
+              <span className="px-2 py-0.5 rounded-lg text-[11px] font-mono font-medium tabular-nums bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]">
                 사용 중 {formatHubBytesLabel(totalUsedBytes)}
               </span>
               {engineStatus && (
-                <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                <span className="text-[11px] font-mono tabular-nums text-[var(--kora-text-muted)]">
                   기기 여유 {engineStatus.freeStorageGB} GB
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-[11px] text-[var(--kora-text-muted)]">
               직접 등록한 모델·LoRA·VAE·인코더는 모두 앱 내부 보관함에 저장되며, 여기에서 삭제하면 기기 파일도 함께 제거됩니다.
             </p>
           </div>
@@ -1525,16 +1525,16 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                   key={cat.id}
                   type="button"
                   onClick={() => setCategoryFilter(cat.id)}
-                  className={`min-h-[32px] px-3 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
+                  className={`h-8 px-3 rounded-xl text-[11px] font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
                     active
-                      ? 'bg-[#3B9EFF] text-white shadow-sm'
-                      : 'kora-btn-glass text-slate-600 dark:text-slate-300'
+                      ? 'kora-btn-primary font-semibold'
+                      : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
                   }`}
                 >
                   <span>{cat.label}</span>
                   <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
-                      active ? 'bg-white/20 text-white' : 'bg-black/10 dark:bg-white/10'
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums leading-none ${
+                      active ? 'bg-black/15 text-current' : 'bg-black/8 dark:bg-white/10'
                     }`}
                   >
                     {categoryCounts[cat.id]}
@@ -1593,10 +1593,10 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             return (
               <div
                 key={item.key}
-                className={`kora-surface rounded-2xl p-4 flex flex-col justify-between gap-3 border ${
+                className={`kora-surface rounded-[22px] p-4 flex flex-col justify-between gap-3 ${
                   item.isRunning || item.isActive
-                    ? 'border-[#3B9EFF]/60 ring-1 ring-[#3B9EFF]/35'
-                    : 'border-slate-200/75 dark:border-white/[0.08]'
+                    ? 'border-[var(--kora-accent)] ring-1 ring-[color-mix(in_srgb,var(--kora-accent)_28%,transparent)]'
+                    : ''
                 }`}
               >
                 <div className="space-y-1.5 min-w-0">
@@ -1616,10 +1616,10 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                         )}
                         {item.category === 'image' && item.modelVariant && (
                           <span
-                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase shrink-0 border ${
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold shrink-0 border ${
                               item.modelVariant === 'sft'
-                                ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300 border-amber-500/35'
-                                : 'bg-sky-500/18 text-sky-700 dark:text-sky-300 border-sky-500/35'
+                                ? 'bg-amber-500/14 text-amber-700 dark:text-amber-300 border-amber-500/25'
+                                : 'bg-sky-500/14 text-sky-700 dark:text-sky-300 border-sky-500/25'
                             }`}
                           >
                             {item.modelVariant}
@@ -1646,10 +1646,10 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                           </span>
                           {item.modelVariant && (
                             <span
-                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase border ${
+                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border ${
                                 item.modelVariant === 'sft'
-                                  ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300 border-amber-500/35'
-                                  : 'bg-sky-500/18 text-sky-700 dark:text-sky-300 border-sky-500/35'
+                                  ? 'bg-amber-500/14 text-amber-700 dark:text-amber-300 border-amber-500/25'
+                                  : 'bg-sky-500/14 text-sky-700 dark:text-sky-300 border-sky-500/25'
                               }`}
                             >
                               {item.modelVariant}
@@ -1821,7 +1821,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           onClick={() => setRegisterModalOpen(false)}
         >
           <div
-            className="bg-white dark:bg-[#11151E] w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-white/[0.12] p-4 sm:p-5 space-y-3 shadow-2xl"
+            className="kora-glass-modal w-full sm:max-w-md rounded-t-[24px] sm:rounded-[24px] p-4 sm:p-5 space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
@@ -1910,7 +1910,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           onClick={() => setRenameTarget(null)}
         >
           <div
-            className="bg-white dark:bg-[#11151E] w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-white/[0.12] p-4 sm:p-5 space-y-3.5 shadow-2xl"
+            className="kora-glass-modal w-full sm:max-w-md rounded-t-[24px] sm:rounded-[24px] p-4 sm:p-5 space-y-3.5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
@@ -2036,7 +2036,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           }}
         >
           <div
-            className="bg-white dark:bg-[#11151E] w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl border border-rose-500/35 p-4 sm:p-5 space-y-3.5 shadow-2xl"
+            className="kora-glass-modal w-full sm:max-w-md rounded-t-[24px] sm:rounded-[24px] border-rose-500/35 p-4 sm:p-5 space-y-3.5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start gap-2.5">
@@ -2094,7 +2094,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           }}
         >
           <div
-            className="bg-white dark:bg-[#11151E] w-full sm:max-w-lg max-h-[82vh] rounded-t-3xl sm:rounded-3xl border border-amber-500/35 flex flex-col overflow-hidden shadow-2xl"
+            className="kora-glass-modal w-full sm:max-w-lg max-h-[82vh] rounded-t-[24px] sm:rounded-[24px] border-amber-500/35 flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3.5 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between gap-2">

@@ -49,6 +49,8 @@
     color-scheme: light;
     accent-color: #29B6F6;
     --kora-text: #1E293B;
+    --kora-text-secondary: #475569;
+    --kora-text-muted: #64748B;
     --kora-bg: #FFFFFF;
     --kora-surface-1: #F4F9FD;
     --kora-surface-2: #E6F2FA;
@@ -60,8 +62,10 @@
     --kora-surface-subtle: rgba(30, 41, 59, 0.04);
 
     --kora-border: rgba(30, 41, 59, 0.08);
-    --kora-border-strong: rgba(30, 41, 59, 0.16);
+    --kora-border-strong: rgba(30, 41, 59, 0.14);
     --kora-border-hover: rgba(41, 182, 246, 0.42);
+    --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+    --kora-matte-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 
     --kora-accent: #29B6F6;
     --kora-accent-hover: #38BDF8;
@@ -82,7 +86,7 @@
     --kora-glass-btn-hover: var(--kora-surface-3);
     --kora-glass-pill: var(--kora-accent-soft);
 
-    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
     --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   }
@@ -101,6 +105,8 @@
     color-scheme: dark;
     accent-color: #F472B6;
     --kora-text: #F1F5F9;
+    --kora-text-secondary: #A1A9B8;
+    --kora-text-muted: #7C8596;
     --kora-bg: #0F1117;
     --kora-surface-1: #181B24;
     --kora-surface-2: #202431;
@@ -111,9 +117,11 @@
     --kora-surface-modal: #181B24;
     --kora-surface-subtle: rgba(241, 245, 249, 0.04);
 
-    --kora-border: rgba(241, 245, 249, 0.07);
+    --kora-border: rgba(241, 245, 249, 0.08);
     --kora-border-strong: rgba(241, 245, 249, 0.14);
     --kora-border-hover: rgba(244, 114, 182, 0.38);
+    --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --kora-matte-shadow: none;
 
     --kora-accent: #F472B6;
     --kora-accent-hover: #FB7185;
@@ -134,7 +142,7 @@
     --kora-glass-btn-hover: var(--kora-surface-3);
     --kora-glass-pill: var(--kora-accent-soft);
 
-    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
     --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   }
@@ -314,7 +322,7 @@
     height: 100%;
     padding: 0;
     font-family: var(--font-sans);
-    letter-spacing: -0.01em;
+    letter-spacing: 0;
     word-break: keep-all;
     overflow-wrap: break-word;
     overflow: hidden;
@@ -370,47 +378,59 @@
   background: transparent;
 }
 
-/* Seamless Top Header (no heavy border divider) */
+/* Top Header with subtle hairline divider */
 .kora-header {
   position: relative;
   background-color: var(--kora-header);
-  border-bottom: none;
+  border-bottom: 1px solid var(--kora-border);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
 
-/* Surface-First Card (contrast via surface elevation, no 1px border clutter) */
+/* Surface-First Card with 1px hairline border & subtle top inset highlight */
 .kora-surface,
 .kora-surface-card,
 .kora-glass-card {
   position: relative;
   background-color: var(--kora-surface);
-  border: none;
-  box-shadow: none;
+  border: 1px solid var(--kora-border);
+  box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
   transition:
-    background-color 160ms var(--ease-out);
+    background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out);
 }
 
 /* Elevated Modal & Sheet Surface */
 .kora-glass-modal,
 .kora-sheet {
   background-color: var(--kora-surface-modal);
-  border: none;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  border: 1px solid var(--kora-border-strong);
+  box-shadow: var(--kora-hairline-highlight), 0 24px 64px rgba(0, 0, 0, 0.36);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
+}
+
+.dark .kora-glass-modal,
+.dark .kora-sheet {
+  box-shadow: var(--kora-hairline-highlight), 0 24px 64px rgba(0, 0, 0, 0.58);
 }
 
 /* Slide-Over Navigation Drawer */
 .kora-drawer {
   background-color: var(--kora-drawer);
-  box-shadow: 16px 0 48px rgba(0, 0, 0, 0.55);
+  border-right: 1px solid var(--kora-border);
+  box-shadow: 16px 0 48px rgba(0, 0, 0, 0.28);
+}
+
+.dark .kora-drawer {
+  box-shadow: 16px 0 48px rgba(0, 0, 0, 0.56);
 }
 
 /* Nested Surface Tile */
 .kora-glass-tile {
   background-color: var(--kora-surface-2);
-  border: none;
+  border: 1px solid var(--kora-border);
+  box-shadow: var(--kora-hairline-highlight);
 }
 
 /* Sub-Toolbar / Composer Bar */
@@ -442,10 +462,11 @@
   position: relative;
   overflow: hidden;
   background-color: var(--kora-surface);
-  border: none;
-  box-shadow: none;
+  border: 1px solid var(--kora-border);
+  box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
   transition:
     background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out),
     transform 140ms var(--ease-out);
 }
 
@@ -453,12 +474,13 @@
   .kora-surface-interactive:hover,
   .kora-cartridge:hover {
     background-color: var(--kora-surface-2);
+    border-color: var(--kora-border-strong);
   }
 }
 
 .kora-surface-interactive:active,
 .kora-cartridge:active {
-  transform: scale(0.975);
+  transform: scale(0.98);
 }
 
 .kora-bottom-light-bar {
@@ -475,7 +497,24 @@
 /* Active Tonal Pill */
 .kora-glass-pill {
   background-color: var(--kora-accent-soft);
-  border: none;
+  border: 1px solid color-mix(in srgb, var(--kora-accent) 22%, transparent);
+}
+
+/* Sliding Segmented Control Primitives */
+.kora-segmented-track {
+  background-color: var(--kora-surface-2);
+  border: 1px solid var(--kora-border);
+}
+
+.kora-segmented-thumb {
+  background-color: var(--kora-surface-modal);
+  border: 1px solid var(--kora-border-strong);
+  box-shadow: var(--kora-hairline-highlight), 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.dark .kora-segmented-thumb {
+  background-color: var(--kora-surface-3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 /* Material 3 Primary Accent Pill Button */
@@ -520,19 +559,21 @@
   transform: scale(0.97);
 }
 
-/* Material 3 Neutral Surface Button */
+/* Neutral Surface Button */
 .kora-btn-glass {
   background-color: var(--kora-glass-btn);
-  border: none;
+  border: 1px solid var(--kora-border);
   transition:
     transform 120ms var(--ease-out),
     background-color 140ms var(--ease-out),
+    border-color 140ms var(--ease-out),
     color 140ms var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .kora-btn-glass:hover:not(:disabled) {
     background-color: var(--kora-glass-btn-hover);
+    border-color: var(--kora-border-strong);
   }
 }
 
@@ -838,23 +879,6 @@
     var(--lg-shadow-t1);
   backdrop-filter: blur(16px) saturate(195%);
   -webkit-backdrop-filter: blur(16px) saturate(195%);
-}
-
-.kora-glass-sweep {
-  pointer-events: none;
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 45%;
-  background: linear-gradient(
-    105deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.22) 50%,
-    transparent 100%
-  );
-  transform: translate3d(-140%, 0, 0);
-  opacity: 0;
 }
 
 @media (hover: hover) and (pointer: fine) {

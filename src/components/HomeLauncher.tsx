@@ -321,9 +321,6 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
               <span className="text-[var(--kora-accent)]">AI</span>
             </h1>
           </div>
-          <p className="text-[13px] sm:text-sm text-[var(--kora-text-secondary)] leading-relaxed max-w-xl">
-            온디바이스 AI 모델과 창작 도구를 한곳에서 바로 실행합니다.
-          </p>
           <div className={`grid ${onOpenModelHub ? 'grid-cols-2' : 'grid-cols-1'} sm:inline-grid gap-2 w-full sm:w-auto`}>
             <button
               type="button"

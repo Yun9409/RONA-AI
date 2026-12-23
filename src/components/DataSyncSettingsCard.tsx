@@ -22,10 +22,10 @@ interface DataSyncSettingsCardProps {
 }
 
 const NAMESPACE_ITEMS: Array<{ id: SyncNamespace; label: string }> = [
-  { id: 'characters', label: '캐릭터' },
+  { id: 'characters', label: '캐릭터 · 페르소나' },
   { id: 'chats', label: '채팅' },
   { id: 'ltm', label: '장기기억' },
-  { id: 'presets', label: '프리셋' },
+  { id: 'presets', label: '프리셋 · 에이전트' },
   { id: 'galleryMeta', label: '갤러리 이미지' },
 ];
 
@@ -96,7 +96,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
   };
 
   const handleSyncNow = async () => {
-    await runRonaSyncNow(effectiveSettings, { forceFullPull: true });
+    await runRonaSyncNow(effectiveSettings, { forceFullPull: true, forcePersonaSync: true });
   };
 
   const totalCount =

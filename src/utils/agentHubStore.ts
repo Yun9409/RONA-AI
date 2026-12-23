@@ -13,6 +13,18 @@ const AGENTS_LS_KEY = 'kora_custom_agents_v1';
 const SKILLS_LS_KEY = 'kora_custom_skills_v1';
 const ACTIVE_CHAT_AGENT_LS_KEY = 'kora_active_chat_agent_id_v1';
 const ACTIVE_WORKSHOP_AGENT_LS_KEY = 'kora_active_workshop_agent_id_v1';
+const SYNC_TOMBSTONES_LS_KEY = 'rona_sync_tombstones_v1';
+
+function isAgentOrSkillTombstoned(key: string): boolean {
+  try {
+    const raw = localStorage.getItem(SYNC_TOMBSTONES_LS_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Record<string, { deleted?: boolean }>;
+    return Boolean(parsed?.[key]?.deleted);
+  } catch {
+    return false;
+  }
+}
 
 export const DEFAULT_CUSTOM_SKILLS: KoraCustomSkill[] = [
   {
@@ -74,14 +86,20 @@ export function subscribeAgentHub(listener: AgentHubListener): () => void {
 }
 
 export function loadCustomAgents(): KoraCustomAgent[] {
+  const defaultList = () =>
+    DEFAULT_CUSTOM_AGENTS.filter((a) => !isAgentOrSkillTombstoned(`presets:agent:${a.id}`)).map((a) => ({
+      ...a,
+      toolIds: [...a.toolIds],
+      skillIds: [...a.skillIds],
+    }));
   try {
     const raw = localStorage.getItem(AGENTS_LS_KEY);
-    if (!raw) return DEFAULT_CUSTOM_AGENTS.map((a) => ({ ...a, toolIds: [...a.toolIds], skillIds: [...a.skillIds] }));
+    if (!raw) return defaultList();
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return DEFAULT_CUSTOM_AGENTS.map((a) => ({ ...a }));
-    return parsed as KoraCustomAgent[];
+    if (!Array.isArray(parsed)) return defaultList();
+    return (parsed as KoraCustomAgent[]).filter((a) => !isAgentOrSkillTombstoned(`presets:agent:${a.id}`));
   } catch {
-    return DEFAULT_CUSTOM_AGENTS.map((a) => ({ ...a }));
+    return defaultList();
   }
 }
 
@@ -96,14 +114,16 @@ export function saveCustomAgents(agents: KoraCustomAgent[]): void {
 }
 
 export function loadCustomSkills(): KoraCustomSkill[] {
+  const defaultList = () =>
+    DEFAULT_CUSTOM_SKILLS.filter((s) => !isAgentOrSkillTombstoned(`presets:skill:${s.id}`)).map((s) => ({ ...s }));
   try {
     const raw = localStorage.getItem(SKILLS_LS_KEY);
-    if (!raw) return DEFAULT_CUSTOM_SKILLS.map((s) => ({ ...s }));
+    if (!raw) return defaultList();
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return DEFAULT_CUSTOM_SKILLS.map((s) => ({ ...s }));
-    return parsed as KoraCustomSkill[];
+    if (!Array.isArray(parsed)) return defaultList();
+    return (parsed as KoraCustomSkill[]).filter((s) => !isAgentOrSkillTombstoned(`presets:skill:${s.id}`));
   } catch {
-    return DEFAULT_CUSTOM_SKILLS.map((s) => ({ ...s }));
+    return defaultList();
   }
 }
 

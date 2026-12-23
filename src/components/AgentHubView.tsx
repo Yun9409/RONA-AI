@@ -38,6 +38,7 @@ import {
   saveCustomSkills,
   subscribeAgentHub,
 } from '../utils/agentHubStore';
+import { recordSyncDeletion } from '../utils/ronaSyncClient';
 import {
   formatMlKitError,
   MLKIT_AGENT_TOOLS,
@@ -232,6 +233,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
     const next = agents.filter((a) => a.id !== agent.id);
     setAgents(next);
     saveCustomAgents(next);
+    recordSyncDeletion('presets', `agent:${agent.id}`);
     if (activeChatAgentId === agent.id) saveActiveChatAgentId('');
     if (activeWorkshopAgentId === agent.id) saveActiveWorkshopAgentId('');
     if (testingAgentId === agent.id) setTestingAgentId(null);
@@ -326,6 +328,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
     const nextSkills = skills.filter((s) => s.id !== skill.id);
     setSkills(nextSkills);
     saveCustomSkills(nextSkills);
+    recordSyncDeletion('presets', `skill:${skill.id}`);
     // Clean dangling references from agents
     const nextAgents = agents.map((a) => ({
       ...a,

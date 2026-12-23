@@ -8,10 +8,13 @@ import type {
   GeneratedImageItem,
   GroupChatSession,
   GroupWorldview,
+  KoraCustomAgent,
+  KoraCustomSkill,
   LtmMemoryNode,
   RisuPreset,
   UserPersona,
 } from '../types/studio';
+import { DEFAULT_CUSTOM_AGENTS, DEFAULT_CUSTOM_SKILLS } from './agentHubStore';
 import { isDesktopApp } from './desktopBridgeAdapter';
 import { loadGalleryImagesFromIdb, saveGalleryImageToIdb } from './imageGalleryIdb';
 import { resolvePcServerBase } from './pcServerClient';
@@ -37,6 +40,7 @@ export interface SyncRecord {
   id: string;
   namespace: SyncNamespace;
   updatedAt: number;
+  deleted?: boolean;
   deletedAt?: number;
   deviceId: string;
   cursor: number;
@@ -47,6 +51,7 @@ export interface SyncPushChange {
   id: string;
   namespace: SyncNamespace;
   updatedAt: number;
+  deleted?: boolean;
   deletedAt?: number;
   payload?: unknown;
 }
@@ -72,6 +77,10 @@ export interface RonaLocalSyncSnapshot {
   groupSessions: GroupChatSession[];
   ltmMemories: LtmMemoryNode[];
   presets: RisuPreset[];
+  customAgents: KoraCustomAgent[];
+  customSkills: KoraCustomSkill[];
+  activeChatAgentId: string;
+  activeWorkshopAgentId: string;
 }
 
 export interface RonaPulledMergePatch {
@@ -84,6 +93,10 @@ export interface RonaPulledMergePatch {
   groupSessions?: GroupChatSession[];
   ltmMemories?: LtmMemoryNode[];
   presets?: RisuPreset[];
+  customAgents?: KoraCustomAgent[];
+  customSkills?: KoraCustomSkill[];
+  activeChatAgentId?: string;
+  activeWorkshopAgentId?: string;
 }
 
 type PcConnSettings = Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken'>;
@@ -93,11 +106,104 @@ const DEVICE_ID_KEY = 'rona_sync_device_id_v1';
 const CURSOR_KEY = 'rona_sync_cursor_v1';
 const LAST_SYNCED_KEY = 'rona_sync_last_synced_v1';
 const SYNCED_HASHES_KEY = 'rona_sync_pushed_hashes_v1';
+const TOMBSTONES_KEY = 'rona_sync_tombstones_v1';
 const PENDING_QUEUE_IDB_KEY = 'rona_sync_pending_queue_v1';
 
 interface SyncedHashEntry {
   hash: string;
   updatedAt: number;
+  permanentlySkipped?: boolean;
+}
+
+export interface SyncTombstoneEntry {
+  deleted: true;
+  deletedAt: number;
+}
+
+export function loadSyncTombstones(): Record<string, SyncTombstoneEntry> {
+  try {
+    const raw = localStorage.getItem(TOMBSTONES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, SyncTombstoneEntry> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v === 'object') {
+        const dt = Number((v as { deletedAt?: unknown }).deletedAt) || 0;
+        if (dt > 0) out[k] = { deleted: true, deletedAt: dt };
+      } else if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+        out[k] = { deleted: true, deletedAt: v };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveSyncTombstones(map: Record<string, SyncTombstoneEntry>): void {
+  try {
+    localStorage.setItem(TOMBSTONES_KEY, JSON.stringify(map));
+  } catch {
+    /* 저장 공간 제한 시 무시 */
+  }
+}
+
+export function isSyncTombstoned(namespace: SyncNamespace, id: string): boolean {
+  const map = loadSyncTombstones();
+  return Boolean(map[`${namespace}:${id}`]?.deleted);
+}
+
+export function clearSyncTombstone(namespace: SyncNamespace, id: string): void {
+  const key = `${namespace}:${id}`;
+  const map = loadSyncTombstones();
+  if (key in map) {
+    delete map[key];
+    saveSyncTombstones(map);
+  }
+}
+
+export function recordSyncDeletions(
+  items: Array<{ namespace: SyncNamespace; id: string }>
+): void {
+  if (!Array.isArray(items) || items.length === 0) return;
+  const now = Date.now();
+  const tombs = loadSyncTombstones();
+  const hashes = loadSyncedHashes();
+  const changes: SyncPushChange[] = [];
+
+  for (const item of items) {
+    if (!item?.id) continue;
+    const key = `${item.namespace}:${item.id}`;
+    tombs[key] = { deleted: true, deletedAt: now };
+    delete hashes[key];
+    changes.push({
+      id: item.id,
+      namespace: item.namespace,
+      updatedAt: now,
+      deletedAt: now,
+      deleted: true,
+    });
+  }
+
+  saveSyncTombstones(tombs);
+  saveSyncedHashes(hashes);
+  if (changes.length > 0) {
+    void enqueuePendingChanges(changes).then(() => {
+      scheduleAutoSyncPush(true);
+    });
+  }
+}
+
+export function recordSyncDeletion(namespace: SyncNamespace, id: string): void {
+  recordSyncDeletions([{ namespace, id }]);
+}
+
+function isPermanentMissingBlobReason(reason?: string | null): boolean {
+  if (!reason) return false;
+  return /HTTP\s*404|파일\s*미존재|ENOENT|not\s*found|빈\s*이미지\s*파일\(0B\)|이미지\s*경로\s*없음/i.test(
+    reason
+  );
 }
 
 function loadSyncedHashes(): Record<string, SyncedHashEntry> {
@@ -109,12 +215,14 @@ function loadSyncedHashes(): Record<string, SyncedHashEntry> {
     const out: Record<string, SyncedHashEntry> = {};
     for (const [k, v] of Object.entries(parsed)) {
       if (v && typeof v === 'object' && typeof (v as SyncedHashEntry).hash === 'string') {
+        const entry = v as SyncedHashEntry;
         out[k] = {
-          hash: (v as SyncedHashEntry).hash,
+          hash: entry.hash,
           updatedAt:
-            typeof (v as SyncedHashEntry).updatedAt === 'number' && Number.isFinite((v as SyncedHashEntry).updatedAt)
-              ? (v as SyncedHashEntry).updatedAt
+            typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)
+              ? entry.updatedAt
               : 0,
+          ...(entry.permanentlySkipped ? { permanentlySkipped: true } : {}),
         };
       }
     }
@@ -668,7 +776,10 @@ function countLocalEntitiesByNamespace(snap: RonaLocalSyncSnapshot): Record<Sync
       (snap.groupWorldviews || []).length,
     chats: chatCount,
     ltm: (snap.ltmMemories || []).length,
-    presets: (snap.presets || []).length,
+    presets:
+      (snap.presets || []).length +
+      (snap.customAgents || []).length +
+      (snap.customSkills || []).length,
     galleryMeta: 0,
   };
 }
@@ -770,6 +881,51 @@ function readEntityTimestampMs(item: unknown, fallback: number): number {
   return fallback;
 }
 
+function isGreetingLikeMessage(m: ChatMessage | Record<string, unknown>): boolean {
+  if (!m || typeof m !== 'object') return false;
+  const obj = m as Record<string, unknown>;
+  if (obj.role !== 'assistant') return false;
+  const id = typeof obj.id === 'string' ? obj.id : '';
+  const createdAt = typeof obj.createdAt === 'string' ? obj.createdAt.trim() : '';
+  return (
+    id.startsWith('init-') ||
+    createdAt === '시작' ||
+    (typeof obj.greetingIndex === 'number' && Number.isFinite(obj.greetingIndex))
+  );
+}
+
+/**
+ * 시작(첫인사) 말풍선의 동일 내용 중복 증식을 차단하고 이미 중복된 시작 메시지도 정리합니다.
+ */
+export function dedupeGreetingMessages<T extends ChatMessage>(messages: T[]): T[] {
+  if (!Array.isArray(messages) || messages.length <= 1) return messages || [];
+  const out: T[] = [];
+  const seenGreetingContents = new Set<string>();
+  for (const m of messages) {
+    if (!m) continue;
+    const normContent = typeof m.content === 'string' ? m.content.trim() : '';
+    const greetingLike = isGreetingLikeMessage(m);
+    if (greetingLike && normContent) {
+      if (seenGreetingContents.has(normContent)) continue;
+      seenGreetingContents.add(normContent);
+    }
+    const prev = out[out.length - 1];
+    if (
+      prev &&
+      m.role === 'assistant' &&
+      prev.role === 'assistant' &&
+      normContent &&
+      typeof prev.content === 'string' &&
+      prev.content.trim() === normContent &&
+      (greetingLike || isGreetingLikeMessage(prev))
+    ) {
+      continue;
+    }
+    out.push(m);
+  }
+  return out;
+}
+
 function mergeMessagesUnion(localMsgs: ChatMessage[], remoteMsgs: ChatMessage[]): ChatMessage[] {
   const byId = new Map<string, { msg: ChatMessage; order: number }>();
   let order = 0;
@@ -790,13 +946,15 @@ function mergeMessagesUnion(localMsgs: ChatMessage[], remoteMsgs: ChatMessage[])
   };
   ingest(localMsgs);
   ingest(remoteMsgs);
-  return Array.from(byId.values())
-    .sort((a, b) => {
-      const ta = readEntityTimestampMs(a.msg, a.order);
-      const tb = readEntityTimestampMs(b.msg, b.order);
-      return ta !== tb ? ta - tb : a.order - b.order;
-    })
-    .map((x) => x.msg);
+  return dedupeGreetingMessages(
+    Array.from(byId.values())
+      .sort((a, b) => {
+        const ta = readEntityTimestampMs(a.msg, a.order);
+        const tb = readEntityTimestampMs(b.msg, b.order);
+        return ta !== tb ? ta - tb : a.order - b.order;
+      })
+      .map((x) => x.msg)
+  );
 }
 
 interface BuiltLocalChange {
@@ -804,17 +962,21 @@ interface BuiltLocalChange {
   hash: string;
 }
 
+function isSampleOrDefaultCharacter(charId: string, name?: string | null): boolean {
+  if (charId === 'char-aria-01') return true;
+  const cleanName = (name || '').trim();
+  return cleanName === '아리아 (샘플 캐릭터)' || cleanName === '새 캐릭터';
+}
+
 function isUnmodifiedDefaultPersona(p?: UserPersona | null): boolean {
   if (!p) return false;
   const name = (p.name || '').trim();
   const memo = (p.memo || '').trim();
   const desc = (p.description || '').trim();
-  return (
-    (p.id === 'persona-default' || p.id === 'default') &&
-    (name === '' || name === '사용자' || name === 'User') &&
-    !memo &&
-    !desc
-  );
+  const isDefaultId = p.id === 'persona-default' || p.id === 'default';
+  const isDefaultName = name === '' || name === '사용자' || name === 'User';
+  const isDefaultMemo = memo === '' || memo === '기본 프로필' || memo === 'Default Profile';
+  return isDefaultId && isDefaultName && isDefaultMemo && !desc;
 }
 
 function isUnmodifiedDefaultUserName(name?: string | null): boolean {
@@ -833,11 +995,39 @@ function isUnmodifiedDefaultUserProfile(
   return personas.every((p) => isUnmodifiedDefaultPersona(p));
 }
 
+function isUnmodifiedDefaultAgent(a?: KoraCustomAgent | null): boolean {
+  if (!a) return false;
+  const def = DEFAULT_CUSTOM_AGENTS.find((d) => d.id === a.id);
+  if (!def) return false;
+  return (
+    a.name === def.name &&
+    a.description === def.description &&
+    a.systemPrompt === def.systemPrompt &&
+    a.engineMode === def.engineMode &&
+    JSON.stringify(a.toolIds || []) === JSON.stringify(def.toolIds || []) &&
+    JSON.stringify(a.skillIds || []) === JSON.stringify(def.skillIds || [])
+  );
+}
+
+function isUnmodifiedDefaultSkill(s?: KoraCustomSkill | null): boolean {
+  if (!s) return false;
+  const def = DEFAULT_CUSTOM_SKILLS.find((d) => d.id === s.id);
+  if (!def) return false;
+  return (
+    s.name === def.name &&
+    s.description === def.description &&
+    s.trigger === def.trigger &&
+    s.instructions === def.instructions &&
+    s.enabled === def.enabled
+  );
+}
+
 function buildLocalChangesFromSnapshot(
   snap: RonaLocalSyncSnapshot,
   prefs: RonaSyncPrefs,
   now: number,
-  syncedHashes: Record<string, SyncedHashEntry>
+  syncedHashes: Record<string, SyncedHashEntry>,
+  tombstones: Record<string, SyncTombstoneEntry>
 ): BuiltLocalChange[] {
   const built: BuiltLocalChange[] = [];
   const nsSet = new Set(prefs.namespaces);
@@ -850,6 +1040,8 @@ function buildLocalChangesFromSnapshot(
     forceMinTimestamp = false
   ) => {
     const key = `${namespace}:${id}`;
+    // 삭제 툼스톤이 영구 기록된 항목은 절대 다시 밀어 올리지 않습니다.
+    if (tombstones[key]?.deleted) return;
     const hash = hashSyncPayload(payload);
     const prev = syncedHashes[key];
     const explicitTs = readEntityTimestampMs(sourceObj, 0);
@@ -910,13 +1102,14 @@ function buildLocalChangesFromSnapshot(
 
   if (nsSet.has('chats')) {
     for (const [charId, sessions] of Object.entries(snap.sessionsByChar || {})) {
+      if (tombstones[`characters:char:${charId}`]?.deleted) continue;
       for (const s of sessions || []) {
         if (!s?.id) continue;
         pushEntity('chats', `solo:${charId}:${s.id}`, s, {
           kind: 'solo',
           charId,
           session: { ...s, messages: undefined },
-          messages: s.messages || [],
+          messages: dedupeGreetingMessages(s.messages || []),
         });
       }
     }
@@ -925,7 +1118,7 @@ function buildLocalChangesFromSnapshot(
       pushEntity('chats', `group:${gs.id}`, gs, {
         kind: 'group',
         session: { ...gs, messages: undefined },
-        messages: gs.messages || [],
+        messages: dedupeGreetingMessages((gs.messages || []) as unknown as ChatMessage[]),
       });
     }
   }
@@ -942,6 +1135,38 @@ function buildLocalChangesFromSnapshot(
       if (!pr?.id) continue;
       pushEntity('presets', pr.id, pr, pr);
     }
+    for (const agent of snap.customAgents || []) {
+      if (!agent?.id) continue;
+      pushEntity(
+        'presets',
+        `agent:${agent.id}`,
+        agent,
+        { kind: 'customAgent', data: agent },
+        isUnmodifiedDefaultAgent(agent)
+      );
+    }
+    for (const skill of snap.customSkills || []) {
+      if (!skill?.id) continue;
+      pushEntity(
+        'presets',
+        `skill:${skill.id}`,
+        skill,
+        { kind: 'customSkill', data: skill },
+        isUnmodifiedDefaultSkill(skill)
+      );
+    }
+    const hasAgentBindings = Boolean(snap.activeChatAgentId || snap.activeWorkshopAgentId);
+    pushEntity(
+      'presets',
+      'agent-bindings:active',
+      null,
+      {
+        kind: 'agentBindings',
+        activeChatAgentId: snap.activeChatAgentId || '',
+        activeWorkshopAgentId: snap.activeWorkshopAgentId || '',
+      },
+      !hasAgentBindings
+    );
   }
 
   return built;
@@ -951,10 +1176,14 @@ async function applyPulledRecordsToLocal(
   settings: PcConnSettings,
   records: SyncRecord[],
   snap: RonaLocalSyncSnapshot,
-  prefs: RonaSyncPrefs
-): Promise<RonaPulledMergePatch> {
+  prefs: RonaSyncPrefs,
+  tombstones: Record<string, SyncTombstoneEntry>,
+  syncedHashes: Record<string, SyncedHashEntry>
+): Promise<{ patch: RonaPulledMergePatch; reassertTombstones: SyncPushChange[]; tombstonesMutated: boolean }> {
   const patch: RonaPulledMergePatch = {};
-  if (records.length === 0) return patch;
+  const reassertTombstones: SyncPushChange[] = [];
+  let tombstonesMutated = false;
+  if (records.length === 0) return { patch, reassertTombstones, tombstonesMutated };
 
   const charMap = new Map(snap.characters.map((c) => [c.id, c]));
   const personaMap = new Map(snap.personas.map((p) => [p.id, p]));
@@ -966,6 +1195,8 @@ async function applyPulledRecordsToLocal(
   const groupMap = new Map((snap.groupSessions || []).map((g) => [g.id, g]));
   const ltmMap = new Map((snap.ltmMemories || []).map((n) => [n.id, n]));
   const presetMap = new Map((snap.presets || []).map((p) => [p.id, p]));
+  const agentMap = new Map((snap.customAgents || []).map((a) => [a.id, a]));
+  const skillMap = new Map((snap.customSkills || []).map((s) => [s.id, s]));
 
   let charDirty = false;
   let personaDirty = false;
@@ -974,8 +1205,12 @@ async function applyPulledRecordsToLocal(
   let groupDirty = false;
   let ltmDirty = false;
   let presetDirty = false;
+  let agentDirty = false;
+  let skillDirty = false;
   let pulledActivePersonaId: string | undefined;
   let pulledUserName: string | undefined;
+  let pulledActiveChatAgentId: string | undefined;
+  let pulledActiveWorkshopAgentId: string | undefined;
 
   const localProfileIsPlaceholder = isUnmodifiedDefaultUserProfile(
     snap.activePersonaId || '',
@@ -985,26 +1220,106 @@ async function applyPulledRecordsToLocal(
   const localOnlyHasDefaultPersona =
     (snap.personas || []).length > 0 &&
     (snap.personas || []).every((p) => isUnmodifiedDefaultPersona(p));
+  const localOnlyHasDefaultAgents =
+    (snap.customAgents || []).every((a) => isUnmodifiedDefaultAgent(a));
+  const localOnlyHasDefaultSkills =
+    (snap.customSkills || []).every((s) => isUnmodifiedDefaultSkill(s));
+
+  const recordRemoteTombstone = (ns: SyncNamespace, id: string, deletedAt: number) => {
+    const key = `${ns}:${id}`;
+    const prev = tombstones[key];
+    if (!prev || deletedAt > prev.deletedAt) {
+      tombstones[key] = { deleted: true, deletedAt };
+      tombstonesMutated = true;
+    }
+    delete syncedHashes[key];
+  };
 
   for (const rawRec of records) {
-    const rec: SyncRecord =
-      !rawRec.deletedAt &&
-      (rawRec.namespace === 'characters' || rawRec.namespace === 'chats') &&
-      rawRec.payload
-        ? { ...rawRec, payload: await restoreInlineBlobsInValue(settings, rawRec.payload) }
-        : rawRec;
-    if (rec.namespace === 'characters') {
-      if (rec.deletedAt) {
-        if (rec.id.startsWith('char:')) {
-          const cid = rec.id.slice(5);
+    const isDeleted = rawRec.deleted === true || (typeof rawRec.deletedAt === 'number' && rawRec.deletedAt > 0);
+    const deletedTs =
+      typeof rawRec.deletedAt === 'number' && rawRec.deletedAt > 0
+        ? rawRec.deletedAt
+        : rawRec.updatedAt || Date.now();
+    const recKey = `${rawRec.namespace}:${rawRec.id}`;
+
+    if (isDeleted) {
+      recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
+      if (rawRec.namespace === 'characters') {
+        if (rawRec.id.startsWith('char:')) {
+          const cid = rawRec.id.slice(5);
           if (charMap.delete(cid)) charDirty = true;
-        } else if (rec.id.startsWith('persona:')) {
-          if (personaMap.delete(rec.id.slice(8))) personaDirty = true;
-        } else if (rec.id.startsWith('worldview:')) {
-          if (worldMap.delete(rec.id.slice(10))) worldDirty = true;
+          if (cid in sessionsByChar) {
+            delete sessionsByChar[cid];
+            soloDirty = true;
+          }
+        } else if (rawRec.id.startsWith('persona:')) {
+          if (personaMap.delete(rawRec.id.slice(8))) personaDirty = true;
+        } else if (rawRec.id.startsWith('worldview:')) {
+          if (worldMap.delete(rawRec.id.slice(10))) worldDirty = true;
         }
+      } else if (rawRec.namespace === 'chats') {
+        if (rawRec.id.startsWith('solo:')) {
+          const rest = rawRec.id.slice(5);
+          const sepIdx = rest.indexOf(':');
+          if (sepIdx > 0) {
+            const cid = rest.slice(0, sepIdx);
+            const sid = rest.slice(sepIdx + 1);
+            const list = sessionsByChar[cid];
+            if (list) {
+              const filtered = list.filter((s) => s.id !== sid);
+              if (filtered.length !== list.length) {
+                sessionsByChar[cid] = filtered;
+                soloDirty = true;
+              }
+            }
+          }
+        } else if (rawRec.id.startsWith('group:')) {
+          if (groupMap.delete(rawRec.id.slice(6))) groupDirty = true;
+        }
+      } else if (rawRec.namespace === 'ltm') {
+        if (ltmMap.delete(rawRec.id)) ltmDirty = true;
+      } else if (rawRec.namespace === 'presets') {
+        if (rawRec.id.startsWith('agent:')) {
+          const aid = rawRec.id.slice(6);
+          if (agentMap.delete(aid)) agentDirty = true;
+          if (snap.activeChatAgentId === aid) pulledActiveChatAgentId = '';
+          if (snap.activeWorkshopAgentId === aid) pulledActiveWorkshopAgentId = '';
+        } else if (rawRec.id.startsWith('skill:')) {
+          if (skillMap.delete(rawRec.id.slice(6))) skillDirty = true;
+        } else if (presetMap.delete(rawRec.id)) {
+          presetDirty = true;
+        }
+      }
+      continue;
+    }
+
+    // 로컬에 영구 삭제 툼스톤이 기록된 항목은 좀비 부활을 차단하고 툼스톤을 재전파합니다.
+    const localTomb = tombstones[recKey];
+    if (localTomb?.deleted) {
+      const payloadData = (rawRec.payload as { data?: { id?: string; name?: string } } | null)?.data;
+      const isSampleChar =
+        rawRec.namespace === 'characters' &&
+        rawRec.id.startsWith('char:') &&
+        isSampleOrDefaultCharacter(rawRec.id.slice(5), payloadData?.name);
+      if (isSampleChar || localTomb.deletedAt >= (rawRec.updatedAt || 0)) {
+        reassertTombstones.push({
+          id: rawRec.id,
+          namespace: rawRec.namespace,
+          updatedAt: Math.max(localTomb.deletedAt, (rawRec.updatedAt || 0) + 1),
+          deletedAt: Math.max(localTomb.deletedAt, (rawRec.updatedAt || 0) + 1),
+          deleted: true,
+        });
         continue;
       }
+    }
+
+    const rec: SyncRecord =
+      (rawRec.namespace === 'characters' || rawRec.namespace === 'chats') && rawRec.payload
+        ? { ...rawRec, payload: await restoreInlineBlobsInValue(settings, rawRec.payload) }
+        : rawRec;
+
+    if (rec.namespace === 'characters') {
       const p = rec.payload as {
         kind?: string;
         data?: Record<string, unknown>;
@@ -1025,7 +1340,7 @@ async function applyPulledRecordsToLocal(
         const incomingIsPlaceholder = isUnmodifiedDefaultPersona(incomingPersona) || rec.updatedAt <= 1;
         const localHasCustomized =
           (existingPersona && !isUnmodifiedDefaultPersona(existingPersona)) || !localOnlyHasDefaultPersona;
-        // 새 기기의 미수정 기본 플레이스홀더("사용자")가 커스텀 페르소나를 덮어쓰지 못하도록 보호합니다.
+        // 커스텀된 실제 페르소나가 미수정 기본 플레이스홀더("사용자")를 타임스탬프와 무관하게 항상 이기도록 보호합니다.
         if (incomingIsPlaceholder && localHasCustomized) {
           continue;
         }
@@ -1042,7 +1357,11 @@ async function applyPulledRecordsToLocal(
           continue;
         }
         if (inActiveId) pulledActivePersonaId = inActiveId;
-        if (inUserName) pulledUserName = inUserName;
+        if (inUserName && !isUnmodifiedDefaultUserName(inUserName)) {
+          pulledUserName = inUserName;
+        } else if (inUserName && localProfileIsPlaceholder) {
+          pulledUserName = inUserName;
+        }
       } else if (p?.kind === 'worldview' && p.data && typeof p.data.id === 'string') {
         worldMap.set(p.data.id, p.data as unknown as GroupWorldview);
         worldDirty = true;
@@ -1054,11 +1373,11 @@ async function applyPulledRecordsToLocal(
         session?: Record<string, unknown>;
         messages?: ChatMessage[];
       } | null;
-      if (rec.deletedAt) continue;
       if (p?.kind === 'solo' && p.charId && p.session && typeof p.session.id === 'string') {
+        if (tombstones[`characters:char:${p.charId}`]?.deleted) continue;
         const list = sessionsByChar[p.charId] ? [...sessionsByChar[p.charId]] : [];
         const idx = list.findIndex((s) => s.id === p.session!.id);
-        const incomingMsgs = Array.isArray(p.messages) ? p.messages : [];
+        const incomingMsgs = dedupeGreetingMessages(Array.isArray(p.messages) ? p.messages : []);
         if (idx >= 0) {
           const mergedMsgs = mergeMessagesUnion(list[idx].messages || [], incomingMsgs);
           const mergedTs = Math.max(readEntityTimestampMs(list[idx], 0), rec.updatedAt);
@@ -1079,7 +1398,7 @@ async function applyPulledRecordsToLocal(
         soloDirty = true;
       } else if (p?.kind === 'group' && p.session && typeof p.session.id === 'string') {
         const existing = groupMap.get(p.session.id);
-        const incomingMsgs = Array.isArray(p.messages) ? p.messages : [];
+        const incomingMsgs = dedupeGreetingMessages(Array.isArray(p.messages) ? p.messages : []);
         if (existing) {
           const mergedTs = Math.max(readEntityTimestampMs(existing, 0), rec.updatedAt);
           groupMap.set(existing.id, {
@@ -1098,9 +1417,7 @@ async function applyPulledRecordsToLocal(
         groupDirty = true;
       }
     } else if (rec.namespace === 'ltm') {
-      if (rec.deletedAt) {
-        if (ltmMap.delete(rec.id)) ltmDirty = true;
-      } else if (rec.payload && typeof rec.payload === 'object') {
+      if (rec.payload && typeof rec.payload === 'object') {
         const node = rec.payload as LtmMemoryNode;
         if (node.id) {
           ltmMap.set(node.id, node);
@@ -1108,16 +1425,54 @@ async function applyPulledRecordsToLocal(
         }
       }
     } else if (rec.namespace === 'presets') {
-      if (rec.deletedAt) {
-        if (presetMap.delete(rec.id)) presetDirty = true;
-      } else if (rec.payload && typeof rec.payload === 'object') {
-        const pr = rec.payload as RisuPreset;
-        if (pr.id) {
-          presetMap.set(pr.id, pr);
-          presetDirty = true;
+      if (rec.payload && typeof rec.payload === 'object') {
+        const obj = rec.payload as {
+          kind?: string;
+          data?: Record<string, unknown>;
+          activeChatAgentId?: string;
+          activeWorkshopAgentId?: string;
+        };
+        if (obj.kind === 'customAgent' && obj.data && typeof obj.data.id === 'string') {
+          const incomingAgent = obj.data as unknown as KoraCustomAgent;
+          const existingAgent = agentMap.get(incomingAgent.id);
+          const incomingIsDef = isUnmodifiedDefaultAgent(incomingAgent) || rec.updatedAt <= 1;
+          if (incomingIsDef && existingAgent && !isUnmodifiedDefaultAgent(existingAgent)) {
+            continue;
+          }
+          if (incomingIsDef && !localOnlyHasDefaultAgents && !existingAgent) {
+            continue;
+          }
+          agentMap.set(incomingAgent.id, incomingAgent);
+          agentDirty = true;
+        } else if (obj.kind === 'customSkill' && obj.data && typeof obj.data.id === 'string') {
+          const incomingSkill = obj.data as unknown as KoraCustomSkill;
+          const existingSkill = skillMap.get(incomingSkill.id);
+          const incomingIsDef = isUnmodifiedDefaultSkill(incomingSkill) || rec.updatedAt <= 1;
+          if (incomingIsDef && existingSkill && !isUnmodifiedDefaultSkill(existingSkill)) {
+            continue;
+          }
+          if (incomingIsDef && !localOnlyHasDefaultSkills && !existingSkill) {
+            continue;
+          }
+          skillMap.set(incomingSkill.id, incomingSkill);
+          skillDirty = true;
+        } else if (obj.kind === 'agentBindings') {
+          const inChat = typeof obj.activeChatAgentId === 'string' ? obj.activeChatAgentId.trim() : '';
+          const inWorkshop =
+            typeof obj.activeWorkshopAgentId === 'string' ? obj.activeWorkshopAgentId.trim() : '';
+          if (rec.updatedAt > 1 || (!snap.activeChatAgentId && !snap.activeWorkshopAgentId)) {
+            pulledActiveChatAgentId = inChat;
+            pulledActiveWorkshopAgentId = inWorkshop;
+          }
+        } else {
+          const pr = rec.payload as RisuPreset;
+          if (pr.id) {
+            presetMap.set(pr.id, pr);
+            presetDirty = true;
+          }
         }
       }
-    } else if (rec.namespace === 'galleryMeta' && !rec.deletedAt && rec.payload && typeof rec.payload === 'object') {
+    } else if (rec.namespace === 'galleryMeta' && rec.payload && typeof rec.payload === 'object') {
       const meta = rec.payload as Partial<GeneratedImageItem> & { blobSha256?: string; blobMimeType?: string };
       if (meta.id && prefs.syncGalleryBlobs && meta.blobSha256) {
         const dataUrl = await downloadBlobAsDataUrl(settings, meta.blobSha256, meta.blobMimeType || 'image/png');
@@ -1136,17 +1491,20 @@ async function applyPulledRecordsToLocal(
   if (personaDirty) {
     const allPersonas = Array.from(personaMap.values());
     const customized = allPersonas.filter((p) => !isUnmodifiedDefaultPersona(p));
-    // 새 기기의 미수정 기본 "사용자" 플레이스홀더만 있던 상태에서 커스텀 페르소나를 받으면 플레이스홀더를 정리합니다.
-    const nextPersonas =
-      localOnlyHasDefaultPersona && customized.length > 0 ? customized : allPersonas;
+    // 커스텀 페르소나가 하나라도 있으면 미수정 기본 "사용자" 플레이스홀더를 정리합니다.
+    const nextPersonas = customized.length > 0 ? customized : allPersonas;
     patch.personas = nextPersonas;
-    if (!pulledActivePersonaId && localProfileIsPlaceholder && customized.length > 0) {
-      pulledActivePersonaId = customized[0].id;
-    }
-    if (!pulledUserName && localProfileIsPlaceholder && customized.length > 0) {
-      const activeHit =
-        customized.find((p) => p.id === pulledActivePersonaId) || customized[0];
-      if (activeHit?.name?.trim()) pulledUserName = activeHit.name.trim();
+    if (customized.length > 0) {
+      const resolvedActive =
+        (pulledActivePersonaId && customized.find((p) => p.id === pulledActivePersonaId)) ||
+        customized.find((p) => p.id === snap.activePersonaId) ||
+        customized[0];
+      if (!pulledActivePersonaId || !customized.some((p) => p.id === pulledActivePersonaId)) {
+        pulledActivePersonaId = resolvedActive.id;
+      }
+      if (!pulledUserName || isUnmodifiedDefaultUserName(pulledUserName)) {
+        if (resolvedActive?.name?.trim()) pulledUserName = resolvedActive.name.trim();
+      }
     }
   }
   if (pulledActivePersonaId) patch.activePersonaId = pulledActivePersonaId;
@@ -1156,12 +1514,18 @@ async function applyPulledRecordsToLocal(
   if (groupDirty) patch.groupSessions = Array.from(groupMap.values());
   if (ltmDirty) patch.ltmMemories = Array.from(ltmMap.values());
   if (presetDirty) patch.presets = Array.from(presetMap.values());
-  return patch;
+  if (agentDirty) patch.customAgents = Array.from(agentMap.values());
+  if (skillDirty) patch.customSkills = Array.from(skillMap.values());
+  if (pulledActiveChatAgentId !== undefined) patch.activeChatAgentId = pulledActiveChatAgentId;
+  if (pulledActiveWorkshopAgentId !== undefined) {
+    patch.activeWorkshopAgentId = pulledActiveWorkshopAgentId;
+  }
+  return { patch, reassertTombstones, tombstonesMutated };
 }
 
 export async function runRonaSyncNow(
   explicitSettings?: PcConnSettings,
-  opts?: { forceFullPull?: boolean }
+  opts?: { forceFullPull?: boolean; forcePersonaSync?: boolean }
 ): Promise<boolean> {
   if (syncInFlight) return syncInFlight;
   const settings = explicitSettings ?? activeSettingsProvider?.();
@@ -1182,12 +1546,31 @@ export async function runRonaSyncNow(
       prefs.namespaces.filter((ns) => ns !== 'galleryMeta')
     );
     const syncedHashes = loadSyncedHashes();
+    const tombstones = loadSyncTombstones();
+    const forcePersonaAndAgents = Boolean(opts?.forceFullPull || opts?.forcePersonaSync);
+    if (forcePersonaAndAgents) {
+      // [지금 동기화] 실행 시 페르소나·활성 프로필·에이전트·스킬 캐시를 무시하고 강제 양방향 병합·반영합니다.
+      for (const k of Object.keys(syncedHashes)) {
+        if (
+          k.startsWith('characters:persona:') ||
+          k === 'characters:user-profile:active' ||
+          k.startsWith('presets:agent:') ||
+          k.startsWith('presets:skill:') ||
+          k === 'presets:agent-bindings:active'
+        ) {
+          delete syncedHashes[k];
+        }
+      }
+      saveSyncedHashes(syncedHashes);
+    }
+
     const queued = await loadPendingQueue();
     const pushedKeys = new Set<string>();
     let pulledCursor = runtimeState.cursor;
     let galleryWarning: string | null = null;
     let deltaEntityChanges: SyncPushChange[] = [];
     const hashByKey = new Map<string, { hash: string; updatedAt: number }>();
+    let reassertedTombstones: SyncPushChange[] = [];
 
     try {
       // 0) Pre-check server status counts to detect cursor skew / missing items
@@ -1233,7 +1616,19 @@ export async function runRonaSyncNow(
       const snapForMerge = activeSnapshotProvider?.() ?? initialSnap;
 
       if (snapForMerge && Array.isArray(pullJson.records) && pullJson.records.length > 0) {
-        const patch = await applyPulledRecordsToLocal(settings, pullJson.records, snapForMerge, prefs);
+        const appliedResult = await applyPulledRecordsToLocal(
+          settings,
+          pullJson.records,
+          snapForMerge,
+          prefs,
+          tombstones,
+          syncedHashes
+        );
+        const patch = appliedResult.patch;
+        reassertedTombstones = appliedResult.reassertTombstones;
+        if (appliedResult.tombstonesMutated) {
+          saveSyncTombstones(tombstones);
+        }
         if (Object.keys(patch).length > 0 && activeApplyCallback) {
           applyingRemoteDelta = true;
           try {
@@ -1255,12 +1650,22 @@ export async function runRonaSyncNow(
           groupSessions: patch.groupSessions ?? snapForMerge.groupSessions,
           ltmMemories: patch.ltmMemories ?? snapForMerge.ltmMemories,
           presets: patch.presets ?? snapForMerge.presets,
+          customAgents: patch.customAgents ?? snapForMerge.customAgents,
+          customSkills: patch.customSkills ?? snapForMerge.customSkills,
+          activeChatAgentId: patch.activeChatAgentId ?? snapForMerge.activeChatAgentId,
+          activeWorkshopAgentId: patch.activeWorkshopAgentId ?? snapForMerge.activeWorkshopAgentId,
         };
         const pulledIdSet = new Set(pullJson.records.map((r) => `${r.namespace}:${r.id}`));
-        const postPullBuilt = buildLocalChangesFromSnapshot(mergedSnap, prefs, now, syncedHashes);
+        const postPullBuilt = buildLocalChangesFromSnapshot(mergedSnap, prefs, now, syncedHashes, tombstones);
         for (const item of postPullBuilt) {
           const key = `${item.change.namespace}:${item.change.id}`;
           if (pulledIdSet.has(key)) {
+            if (
+              forcePersonaAndAgents &&
+              (key.startsWith('characters:persona:') || key === 'characters:user-profile:active')
+            ) {
+              continue;
+            }
             syncedHashes[key] = { hash: item.hash, updatedAt: item.change.updatedAt };
           }
         }
@@ -1276,7 +1681,7 @@ export async function runRonaSyncNow(
       // 2) Delta-only push: only send new, modified, or explicitly queued tombstone items
       const snapForPush = activeSnapshotProvider?.() ?? initialSnap;
       const builtLocal = snapForPush
-        ? buildLocalChangesFromSnapshot(snapForPush, prefs, now, syncedHashes)
+        ? buildLocalChangesFromSnapshot(snapForPush, prefs, now, syncedHashes, tombstones)
         : [];
       const changedSnapshotItems: SyncPushChange[] = [];
       for (const item of builtLocal) {
@@ -1288,24 +1693,35 @@ export async function runRonaSyncNow(
           continue;
         }
         if (syncedHashes[key]?.hash !== item.hash) {
-          changedSnapshotItems.push(item.change);
+          const isForcePersonaKey =
+            forcePersonaAndAgents &&
+            (key.startsWith('characters:persona:') || key === 'characters:user-profile:active');
+          changedSnapshotItems.push(
+            isForcePersonaKey
+              ? { ...item.change, updatedAt: Math.max(item.change.updatedAt, now) }
+              : item.change
+          );
         }
       }
       // Keep only still-needed queued items (tombstones or items whose hash still differs)
-      const relevantQueued = queued.filter((q) => {
-        if (!entityNsSet.has(q.namespace)) return false;
-        if (q.deletedAt) return true;
-        const key = `${q.namespace}:${q.id}`;
-        const qHash = hashSyncPayload(q.payload);
-        return syncedHashes[key]?.hash !== qHash;
-      });
+      const relevantQueued = [
+        ...reassertedTombstones,
+        ...queued.filter((q) => {
+          if (!entityNsSet.has(q.namespace)) return false;
+          if (q.deletedAt || q.deleted) return true;
+          const key = `${q.namespace}:${q.id}`;
+          if (tombstones[key]?.deleted) return false;
+          const qHash = hashSyncPayload(q.payload);
+          return syncedHashes[key]?.hash !== qHash;
+        }),
+      ];
       const rawDeltaChanges = deduplicateSyncChanges(relevantQueued, changedSnapshotItems, entityNsSet);
 
       // Offload large inline data:image/... (>= 128KB) into /api/sync/blobs/:sha256 before chunking
       deltaEntityChanges = [];
       for (let i = 0; i < rawDeltaChanges.length; i += 1) {
         const item = rawDeltaChanges[i];
-        if (!item.deletedAt && (item.namespace === 'characters' || item.namespace === 'chats') && item.payload) {
+        if (!item.deletedAt && !item.deleted && (item.namespace === 'characters' || item.namespace === 'chats') && item.payload) {
           const offloadedPayload = await offloadInlineBlobsInValue(
             settings,
             item.payload,
@@ -1342,7 +1758,7 @@ export async function runRonaSyncNow(
         for (const item of chunk) {
           const key = `${item.namespace}:${item.id}`;
           pushedKeys.add(key);
-          if (item.deletedAt) {
+          if (item.deletedAt || item.deleted) {
             delete syncedHashes[key];
           } else {
             const origHash = hashByKey.get(key);
@@ -1371,13 +1787,16 @@ export async function runRonaSyncNow(
             .filter((item) => Boolean(item?.id && (item.dataUrl || item.nativePath)))
             .slice(0, 60);
           const galleryMetaChanges: SyncPushChange[] = [];
+          const permanentlySkippedGalleryKeys = new Set<string>();
           let failedBlobs = 0;
           const failedReasons: string[] = [];
 
           for (let i = 0; i < targetGallery.length; i += 1) {
             const item = targetGallery[i];
             const gKey = `galleryMeta:${item.id}`;
-            if (syncedHashes[gKey]?.hash === hashSyncPayload({ id: item.id, createdAt: item.createdAt, prompt: item.prompt })) {
+            const gItemHash = hashSyncPayload({ id: item.id, createdAt: item.createdAt, prompt: item.prompt });
+            const prevEntry = syncedHashes[gKey];
+            if (prevEntry?.permanentlySkipped || prevEntry?.hash === gItemHash) {
               continue;
             }
             emitState({
@@ -1391,6 +1810,17 @@ export async function runRonaSyncNow(
                 item
               );
               if (!uploaded.ok) {
+                if (isPermanentMissingBlobReason(uploaded.reason)) {
+                  // 기기에서 이미 파일이 삭제된 고아 갤러리 항목(HTTP 404 / ENOENT / 파일 미존재)은 영구 스킵 기록 후 재시도 중단
+                  syncedHashes[gKey] = {
+                    hash: gItemHash,
+                    updatedAt: now,
+                    permanentlySkipped: true,
+                  };
+                  permanentlySkippedGalleryKeys.add(gKey);
+                  saveSyncedHashes(syncedHashes);
+                  continue;
+                }
                 failedBlobs += 1;
                 if (uploaded.reason && !failedReasons.includes(uploaded.reason) && failedReasons.length < 3) {
                   failedReasons.push(uploaded.reason);
@@ -1410,8 +1840,18 @@ export async function runRonaSyncNow(
                 },
               });
             } catch (blobErr) {
-              failedBlobs += 1;
               const reason = blobErr instanceof Error ? blobErr.message : String(blobErr);
+              if (isPermanentMissingBlobReason(reason)) {
+                syncedHashes[gKey] = {
+                  hash: gItemHash,
+                  updatedAt: now,
+                  permanentlySkipped: true,
+                };
+                permanentlySkippedGalleryKeys.add(gKey);
+                saveSyncedHashes(syncedHashes);
+                continue;
+              }
+              failedBlobs += 1;
               console.warn(`[RONA Sync] 갤러리 이미지 ${item.id} 처리 실패:`, reason);
               if (reason && !failedReasons.includes(reason) && failedReasons.length < 3) {
                 failedReasons.push(reason);
@@ -1419,7 +1859,25 @@ export async function runRonaSyncNow(
             }
           }
 
-          const queuedGallery = queued.filter((q) => q.namespace === 'galleryMeta');
+          // 영구 미존재 고아 갤러리 항목은 pendingQueue에서도 즉시 제거합니다.
+          if (permanentlySkippedGalleryKeys.size > 0) {
+            const currentQueue = await loadPendingQueue();
+            const cleanedQueue = currentQueue.filter(
+              (q) => !permanentlySkippedGalleryKeys.has(`${q.namespace}:${q.id}`)
+            );
+            if (cleanedQueue.length !== currentQueue.length) {
+              await savePendingQueue(cleanedQueue);
+            }
+          }
+
+          const queuedGallery = queued.filter((q) => {
+            if (q.namespace !== 'galleryMeta') return false;
+            const gKey = `galleryMeta:${q.id}`;
+            if (permanentlySkippedGalleryKeys.has(gKey) || syncedHashes[gKey]?.permanentlySkipped) {
+              return false;
+            }
+            return true;
+          });
           const dedupedGallery = deduplicateSyncChanges(
             queuedGallery,
             galleryMetaChanges,
@@ -1454,8 +1912,12 @@ export async function runRonaSyncNow(
             }
           }
 
-          if (failedBlobs === 0 && queuedGallery.length > 0) {
-            await savePendingQueue([]);
+          if (failedBlobs === 0 && (queuedGallery.length > 0 || permanentlySkippedGalleryKeys.size > 0)) {
+            const latestQueue = await loadPendingQueue();
+            const nextQueue = latestQueue.filter((q) => q.namespace !== 'galleryMeta');
+            if (nextQueue.length !== latestQueue.length) {
+              await savePendingQueue(nextQueue);
+            }
           }
           if (failedBlobs > 0) {
             const reasonSuffix = failedReasons.length > 0 ? ` (${failedReasons.join(', ')})` : '';
@@ -1509,7 +1971,7 @@ export async function runRonaSyncNow(
   return task;
 }
 
-export function scheduleAutoSyncPush(): void {
+export function scheduleAutoSyncPush(immediate = false): void {
   if (applyingRemoteDelta) return;
   const prefs = loadRonaSyncPrefs();
   if (!prefs.enabled) return;
@@ -1518,7 +1980,7 @@ export function scheduleAutoSyncPush(): void {
   autoPushTimer = window.setTimeout(() => {
     autoPushTimer = null;
     void runRonaSyncNow();
-  }, 1500);
+  }, immediate ? 250 : 1500);
 }
 
 function stopSyncEventStream(): void {

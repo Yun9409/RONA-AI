@@ -141,6 +141,27 @@ export interface DesktopUpdateInstallResult {
   error?: string;
 }
 
+export interface DesktopHttpFetchRequest {
+  url: string;
+  method?: 'GET' | 'HEAD' | 'POST';
+  headers?: Record<string, string>;
+  body?: string;
+  timeoutMs?: number;
+  expectBinary?: boolean;
+}
+
+export interface DesktopHttpFetchResponse {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  contentType: string;
+  headers: Record<string, string>;
+  text?: string;
+  base64?: string;
+  isBinary: boolean;
+  error?: string;
+}
+
 export interface RonaDesktopBridge {
   readonly isDesktop: true;
   readonly platform: string;
@@ -156,6 +177,7 @@ export interface RonaDesktopBridge {
   rescanModels: () => Promise<DesktopServerInfo['models']>;
   copyServerAddress: () => Promise<{ ok: boolean; url: string }>;
   openExternal: (url: string) => Promise<{ ok: boolean }>;
+  httpFetch?: (req: DesktopHttpFetchRequest) => Promise<DesktopHttpFetchResponse>;
   checkDesktopUpdate?: () => Promise<DesktopUpdateCheckResult>;
   downloadAndInstallUpdate?: (opts?: {
     downloadUrl?: string;

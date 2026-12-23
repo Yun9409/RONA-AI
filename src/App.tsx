@@ -143,7 +143,26 @@ import {
 import { normalizeUrl } from './utils/localBackends';
 import { isDesktopApp, isNativeAndroidApp, KoraOnDevice } from './utils/nativeBridge';
 import { bootstrapDesktopApp } from './utils/desktopBridgeAdapter';
-import { attachRonaSyncHost, scheduleAutoSyncPush } from './utils/ronaSyncClient';
+import {
+  attachRonaSyncHost,
+  clearSyncTombstone,
+  dedupeGreetingMessages,
+  isSyncTombstoned,
+  recordSyncDeletion,
+  recordSyncDeletions,
+  scheduleAutoSyncPush,
+} from './utils/ronaSyncClient';
+import {
+  loadActiveChatAgentId,
+  loadActiveWorkshopAgentId,
+  loadCustomAgents,
+  loadCustomSkills,
+  saveActiveChatAgentId,
+  saveActiveWorkshopAgentId,
+  saveCustomAgents,
+  saveCustomSkills,
+  subscribeAgentHub,
+} from './utils/agentHubStore';
 import { downloadBlobCrossPlatform } from './utils/nativeFileDownload';
 import { syncUnifiedGalleryFromNative } from './utils/imageGalleryIdb';
 import {
@@ -361,10 +380,10 @@ function createInitialSessionForChar(
 ): ChatSession {
   const msgs: ChatMessage[] =
     existingMessages && existingMessages.length > 0
-      ? existingMessages
+      ? dedupeGreetingMessages(existingMessages)
       : [
           {
-            id: `init-${card.id}-${Date.now()}`,
+            id: `init-${card.id}`,
             role: 'assistant',
             content: card.firstMessage,
             createdAt: '시작',
@@ -995,13 +1014,18 @@ export default function App() {
   }, [stepBackNavigation]);
 
   const [characters, setCharacters] = useState<CharacterCard[]>(() =>
-    loadSavedState('characters', INITIAL_CHARACTERS)
+    loadSavedState('characters', INITIAL_CHARACTERS).filter(
+      (c) => !isSyncTombstoned('characters', `char:${c.id}`)
+    )
   );
   const charactersRef = useRef<CharacterCard[]>(characters);
   charactersRef.current = characters;
-  const [activeCharId, setActiveCharId] = useState<string>(() =>
-    loadSavedState('activeCharId', INITIAL_CHARACTERS[0].id)
-  );
+  const [activeCharId, setActiveCharId] = useState<string>(() => {
+    const saved = loadSavedState('activeCharId', INITIAL_CHARACTERS[0].id);
+    if (saved && !isSyncTombstoned('characters', `char:${saved}`)) return saved;
+    const firstValid = INITIAL_CHARACTERS.find((c) => !isSyncTombstoned('characters', `char:${c.id}`));
+    return firstValid?.id || '';
+  });
   activeCharIdRef.current = activeCharId;
   const [presets, setPresets] = useState<RisuPreset[]>(() =>
     normalizePresetList(loadSavedState('presets', INITIAL_PRESETS), {
@@ -1014,7 +1038,9 @@ export default function App() {
 
   // Multi-session state per character (seamlessly migrates legacy `messagesByChar` on upgrade)
   const [sessionsByChar, setSessionsByChar] = useState<Record<string, ChatSession[]>>(() => {
-    const savedChars = loadSavedState('characters', INITIAL_CHARACTERS);
+    const savedChars = loadSavedState('characters', INITIAL_CHARACTERS).filter(
+      (c) => !isSyncTombstoned('characters', `char:${c.id}`)
+    );
     const legacyMsgs = loadSavedState<Record<string, ChatMessage[]> | undefined>(
       'messagesByChar',
       undefined
@@ -1024,7 +1050,13 @@ export default function App() {
       undefined
     );
     if (savedSessions && Object.keys(savedSessions).length > 0) {
-      const merged: Record<string, ChatSession[]> = { ...savedSessions };
+      const merged: Record<string, ChatSession[]> = {};
+      for (const [cid, list] of Object.entries(savedSessions)) {
+        if (isSyncTombstoned('characters', `char:${cid}`)) continue;
+        merged[cid] = (list || [])
+          .filter((s) => s && !isSyncTombstoned('chats', `solo:${cid}:${s.id}`))
+          .map((s) => ({ ...s, messages: dedupeGreetingMessages(s.messages || []) }));
+      }
       for (const c of savedChars) {
         if (!merged[c.id] || merged[c.id].length === 0) {
           merged[c.id] = [createInitialSessionForChar(c, legacyMsgs?.[c.id])];
@@ -1298,9 +1330,14 @@ export default function App() {
 
         if (core) {
           if (Array.isArray(core.characters)) {
-            setCharacters(mergeAvatars(core.characters));
+            const visibleChars = core.characters.filter(
+              (c) => !isSyncTombstoned('characters', `char:${c.id}`)
+            );
+            setCharacters(mergeAvatars(visibleChars));
           } else if (Object.keys(storedAvatarMap).length > 0) {
-            setCharacters((prev) => mergeAvatars(prev));
+            setCharacters((prev) =>
+              mergeAvatars(prev.filter((c) => !isSyncTombstoned('characters', `char:${c.id}`)))
+            );
           }
           if (typeof core.activeCharId === 'string') {
             setActiveCharId(core.activeCharId);
@@ -1320,7 +1357,14 @@ export default function App() {
             setActivePersonaId(core.activePersonaId);
           }
           if (core.sessionsByChar && typeof core.sessionsByChar === 'object') {
-            setSessionsByChar(core.sessionsByChar);
+            const cleanedSessions: Record<string, ChatSession[]> = {};
+            for (const [cid, list] of Object.entries(core.sessionsByChar)) {
+              if (isSyncTombstoned('characters', `char:${cid}`)) continue;
+              cleanedSessions[cid] = (list || [])
+                .filter((s) => s && !isSyncTombstoned('chats', `solo:${cid}:${s.id}`))
+                .map((s) => ({ ...s, messages: dedupeGreetingMessages(s.messages || []) }));
+            }
+            setSessionsByChar(cleanedSessions);
           }
           if (
             core.activeSessionByChar &&
@@ -1381,7 +1425,16 @@ export default function App() {
         }
         const savedGroupSessions = idbValues[PERSIST_KEYS.GROUP_SESSIONS];
         if (Array.isArray(savedGroupSessions)) {
-          setGroupSessions(savedGroupSessions as GroupChatSession[]);
+          setGroupSessions(
+            (savedGroupSessions as GroupChatSession[])
+              .filter((g) => g && !isSyncTombstoned('chats', `group:${g.id}`))
+              .map((g) => ({
+                ...g,
+                messages: dedupeGreetingMessages(
+                  (g.messages || []) as unknown as ChatMessage[]
+                ) as unknown as GroupChatSession['messages'],
+              }))
+          );
         }
         const savedLtm = idbValues[PERSIST_KEYS.LTM_MEMORIES];
         if (Array.isArray(savedLtm)) {
@@ -1884,9 +1937,18 @@ export default function App() {
 
   useEffect(() => {
     if (!storageHydrated || !settings.pcServerBaseUrl) return;
-    return attachRonaSyncHost({
+    const unsubAgentHub = subscribeAgentHub(() => {
+      scheduleAutoSyncPush();
+    });
+    const detachSync = attachRonaSyncHost({
       getSettings: () => latestSettingsRef.current,
-      getSnapshot: () => syncSnapshotRef.current,
+      getSnapshot: () => ({
+        ...syncSnapshotRef.current,
+        customAgents: loadCustomAgents(),
+        customSkills: loadCustomSkills(),
+        activeChatAgentId: loadActiveChatAgentId(),
+        activeWorkshopAgentId: loadActiveWorkshopAgentId(),
+      }),
       onApplyPulled: (patch) => {
         if (patch.characters) {
           setCharacters(patch.characters);
@@ -1895,11 +1957,11 @@ export default function App() {
               void updateCharAvatarInIdb(card.id, card.avatar);
             }
           }
-          if (patch.characters.length > 0) {
-            setActiveCharId((prevId) =>
-              patch.characters!.some((c) => c.id === prevId) ? prevId : patch.characters![0].id
-            );
-          }
+          setActiveCharId((prevId) =>
+            patch.characters!.some((c) => c.id === prevId)
+              ? prevId
+              : patch.characters![0]?.id || ''
+          );
         }
         if (patch.personas) {
           setPersonas(patch.personas);
@@ -1926,10 +1988,17 @@ export default function App() {
           schedulePersistedWrite(PERSIST_KEYS.GROUP_WORLDVIEWS, patch.groupWorldviews);
         }
         if (patch.sessionsByChar) {
-          setSessionsByChar(patch.sessionsByChar);
+          const cleaned: Record<string, ChatSession[]> = {};
+          for (const [cid, list] of Object.entries(patch.sessionsByChar)) {
+            cleaned[cid] = (list || []).map((s) => ({
+              ...s,
+              messages: dedupeGreetingMessages(s.messages || []),
+            }));
+          }
+          setSessionsByChar(cleaned);
           setActiveSessionByChar((prev) => {
             const next = { ...prev };
-            for (const [cid, list] of Object.entries(patch.sessionsByChar!)) {
+            for (const [cid, list] of Object.entries(cleaned)) {
               if (list.length > 0 && (!next[cid] || !list.some((s) => s.id === next[cid]))) {
                 next[cid] = list[0].id;
               }
@@ -1938,8 +2007,14 @@ export default function App() {
           });
         }
         if (patch.groupSessions) {
-          setGroupSessions(patch.groupSessions);
-          schedulePersistedWrite(PERSIST_KEYS.GROUP_SESSIONS, patch.groupSessions);
+          const cleanedGroups = patch.groupSessions.map((g) => ({
+            ...g,
+            messages: dedupeGreetingMessages(
+              (g.messages || []) as unknown as ChatMessage[]
+            ) as unknown as GroupChatSession['messages'],
+          }));
+          setGroupSessions(cleanedGroups);
+          schedulePersistedWrite(PERSIST_KEYS.GROUP_SESSIONS, cleanedGroups);
         }
         if (patch.ltmMemories) {
           setLtmMemories(patch.ltmMemories);
@@ -1948,11 +2023,27 @@ export default function App() {
         if (patch.presets) {
           setPresets(patch.presets);
         }
+        if (patch.customAgents) {
+          saveCustomAgents(patch.customAgents);
+        }
+        if (patch.customSkills) {
+          saveCustomSkills(patch.customSkills);
+        }
+        if (typeof patch.activeChatAgentId === 'string') {
+          saveActiveChatAgentId(patch.activeChatAgentId);
+        }
+        if (typeof patch.activeWorkshopAgentId === 'string') {
+          saveActiveWorkshopAgentId(patch.activeWorkshopAgentId);
+        }
         window.setTimeout(() => {
           flushAllPendingPersistedWrites();
         }, 180);
       },
     });
+    return () => {
+      unsubAgentHub();
+      detachSync();
+    };
   }, [storageHydrated, settings.pcServerBaseUrl, settings.pcServerAccessToken]);
 
   useEffect(() => {
@@ -2452,6 +2543,7 @@ export default function App() {
   const handleDeleteModuleLtm = useCallback((ids: string[]) => {
     const idSet = new Set(ids);
     setLtmMemories((prev) => prev.filter((m) => !idSet.has(m.id)));
+    recordSyncDeletions(ids.map((id) => ({ namespace: 'ltm' as const, id })));
   }, []);
 
   const handleOpenMiniAppById = useCallback(
@@ -2473,6 +2565,7 @@ export default function App() {
   );
 
   const handleAddCharacter = (card: CharacterCard) => {
+    clearSyncTombstone('characters', `char:${card.id}`);
     setCharacters((prev) => [card, ...prev]);
     if (card.assets.length > 0 || card.avatar.length > 50_000) {
       void saveCharAssetsToIdb(card.id, card.assets, card.avatar).then(() => {
@@ -2505,6 +2598,7 @@ export default function App() {
 
   const handleDeletePersona = useCallback(
     (id: string) => {
+      recordSyncDeletion('characters', `persona:${id}`);
       const remaining = personas.filter((x) => x.id !== id);
       if (remaining.length === 0) {
         const fallback: UserPersona = {
@@ -2798,6 +2892,11 @@ export default function App() {
         hydratedAssetCharIdRef.current = null;
       }
       void deleteCharAssetsFromIdb(id);
+      const charSessions = syncSnapshotRef.current.sessionsByChar[id] || [];
+      recordSyncDeletions([
+        { namespace: 'characters', id: `char:${id}` },
+        ...charSessions.map((s) => ({ namespace: 'chats' as const, id: `solo:${id}:${s.id}` })),
+      ]);
       const remaining = characters.filter((c) => c.id !== id);
       setCharacters(remaining);
       if (activeCharId === id) {
@@ -3159,6 +3258,7 @@ export default function App() {
                 onAddPreset={handleAddPreset}
                 onUpdatePreset={handleUpdatePreset}
                 onDeletePreset={(id) => {
+                  recordSyncDeletion('presets', id);
                   setPresets((prev) => {
                     const next = prev.filter((x) => x.id !== id);
                     if (activePresetId === id) setActivePresetId(next[0]?.id || '');
@@ -3171,6 +3271,14 @@ export default function App() {
                   setActiveSessionByChar((prev) => ({ ...prev, [charId]: sessionId }))
                 }
                 onUpdateSessions={(charId, nextSessions, nextActiveId) => {
+                  const prevList = syncSnapshotRef.current.sessionsByChar[charId] || [];
+                  const nextIds = new Set(nextSessions.map((s) => s.id));
+                  const removed = prevList.filter((s) => !nextIds.has(s.id));
+                  if (removed.length > 0) {
+                    recordSyncDeletions(
+                      removed.map((s) => ({ namespace: 'chats' as const, id: `solo:${charId}:${s.id}` }))
+                    );
+                  }
                   setSessionsByChar((prev) => ({ ...prev, [charId]: nextSessions }));
                   if (nextActiveId) {
                     setActiveSessionByChar((prev) => ({
@@ -3184,6 +3292,7 @@ export default function App() {
                 activePersonaId={activePersonaId}
                 onSelectPersona={setActivePersonaId}
                 onAddPersona={(p) => {
+                  clearSyncTombstone('characters', `persona:${p.id}`);
                   setPersonas((prev) => [p, ...prev]);
                   setActivePersonaId(p.id);
                 }}
@@ -3243,6 +3352,7 @@ export default function App() {
                   )
                 }
                 onDeleteGroup={(id) => {
+                  recordSyncDeletion('chats', `group:${id}`);
                   setGroupSessions((prev) => {
                     const next = prev.filter((g) => g.id !== id);
                     if (activeGroupId === id) setActiveGroupId(next[0]?.id || '');
@@ -3298,9 +3408,10 @@ export default function App() {
                     prev.map((m) => (m.id === node.id ? node : m))
                   )
                 }
-                onDeleteMemory={(id) =>
-                  setLtmMemories((prev) => prev.filter((m) => m.id !== id))
-                }
+                onDeleteMemory={(id) => {
+                  recordSyncDeletion('ltm', id);
+                  setLtmMemories((prev) => prev.filter((m) => m.id !== id));
+                }}
                 onImportMemories={(nodes) =>
                   setLtmMemories((prev) => {
                     const existing = new Set(prev.map((m) => m.id));
@@ -3466,6 +3577,7 @@ export default function App() {
                   setGroupWorldviews((prev) => {
                     const next = prev.filter((x) => x.id !== id);
                     if (next.length === 0) return prev;
+                    recordSyncDeletion('characters', `worldview:${id}`);
                     if (activeWorldviewId === id && next[0]) {
                       setActiveWorldviewId(next[0].id);
                     }
@@ -3762,6 +3874,7 @@ export default function App() {
                 onAddPreset={handleAddPreset}
                 onUpdatePreset={handleUpdatePreset}
                 onDeletePreset={(id) => {
+                  recordSyncDeletion('presets', id);
                   setPresets((prev) => {
                     const next = prev.filter((x) => x.id !== id);
                     if (activePresetId === id) setActivePresetId(next[0]?.id || '');
@@ -3847,6 +3960,7 @@ export default function App() {
                 activePersonaId={activePersonaId}
                 onSelectPersona={setActivePersonaId}
                 onAddPersona={(p) => {
+                  clearSyncTombstone('characters', `persona:${p.id}`);
                   setPersonas((prev) => [p, ...prev]);
                   setActivePersonaId(p.id);
                 }}

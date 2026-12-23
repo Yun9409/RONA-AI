@@ -435,13 +435,27 @@ export async function bootstrapDesktopApp(
       (m) => m.category === 'checkpoints' || m.category === 'diffusion_models'
     );
 
+    const hasExistingBackendChoice = Boolean(
+      current.pcServerBaseUrl ||
+        typeof current.pcServerImageActive === 'boolean' ||
+        typeof current.pcServerLlmActive === 'boolean' ||
+        (typeof window !== 'undefined' && Boolean(window.localStorage.getItem('kora_studio_settings_fast_v1')))
+    );
+    const isLoopbackOrEmpty =
+      !current.pcServerBaseUrl ||
+      /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(current.pcServerBaseUrl.trim());
+
     const patch: Partial<EngineSettings> = {
-      pcServerBaseUrl: info.baseUrl,
-      pcServerAccessToken: info.authToken || current.pcServerAccessToken,
-      pcServerLlmActive: true,
-      pcServerImageActive: true,
-      activeLlmRuntime: 'api',
-      imageBackend: 'custom_api',
+      ...(isLoopbackOrEmpty ? { pcServerBaseUrl: info.baseUrl } : {}),
+      ...(info.authToken && isLoopbackOrEmpty ? { pcServerAccessToken: info.authToken } : {}),
+      ...(!hasExistingBackendChoice
+        ? {
+            pcServerLlmActive: true,
+            pcServerImageActive: true,
+            activeLlmRuntime: 'api' as const,
+            imageBackend: 'custom_api' as const,
+          }
+        : {}),
     };
 
     if (!current.pcServerLlmModelId && llmModels.length > 0) {
@@ -453,7 +467,9 @@ export async function bootstrapDesktopApp(
       patch.pcServerSdModelLabel = sdModels[0].displayName;
     }
 
-    updateSettings(patch);
+    if (Object.keys(patch).length > 0) {
+      updateSettings(patch);
+    }
   } catch (err) {
     console.warn('[RONA Desktop] 내장 PC 서버 자동 연결 실패:', err);
   }

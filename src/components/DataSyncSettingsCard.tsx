@@ -109,13 +109,13 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
   const badgeText = !prefs.enabled
     ? '끔'
     : state.syncing
-      ? '동기화 중'
+      ? state.progressText || '동기화 중'
       : `켬 · ${prefs.namespaces.length}개`;
 
   const subtitleText = !prefs.enabled
     ? '꺼짐 · PC 로컬 허브 양방향 병합'
     : state.syncing
-      ? '기기 간 데이터 병합 중...'
+      ? state.progressText || '기기 간 데이터 병합 중...'
       : `${state.connected ? '연결됨' : '대기 중'} · 총 ${totalCount}개 항목 · ${formatLastSynced(state.lastSyncedAt)}`;
 
   return (
@@ -163,7 +163,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
               ) : (
                 <CloudOff className="w-3 h-3" />
               )}
-              {state.syncing ? '동기화 중' : state.connected ? '연결됨' : '대기 중'}
+              {state.syncing ? state.progressText || '동기화 중' : state.connected ? '연결됨' : '대기 중'}
             </span>
             <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
               <input

@@ -646,7 +646,9 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
     vaeTileSize: studio.vaeTiling?.tileSizeX,
     autoUpscale: Boolean(studio.autoUpscale),
     autoUpscaleScale: studio.autoUpscaleScale === 4 ? 4 : 2,
-    hiresUpscalerModel: studio.hiresFix?.upscalerModel || '',
+    hiresUpscalerModel: isServerImg
+      ? settings.pcServerSdUpscalerModel || ''
+      : studio.hiresFix?.upscalerModel || '',
     hiresTileSize:
       typeof studio.hiresFix?.tileSize === 'number' &&
       Number.isFinite(studio.hiresFix.tileSize) &&
@@ -1439,6 +1441,9 @@ export function createRonaHostBridge(
       fields.hiresFix && typeof fields.hiresFix === 'object'
         ? (fields.hiresFix as Record<string, unknown>)
         : null;
+    const serverTargetForUpscaler =
+      fields.imageBackend === 'server' ||
+      (fields.imageBackend === undefined && isPcServerImage(base));
     if (
       typeof fields.hiresUpscalerModel === 'string' ||
       (rawHiresObj && typeof rawHiresObj.upscalerModel === 'string')
@@ -1447,14 +1452,18 @@ export function createRonaHostBridge(
         typeof fields.hiresUpscalerModel === 'string'
           ? fields.hiresUpscalerModel.trim()
           : String(rawHiresObj?.upscalerModel || '').trim();
-      nextStudio = {
-        ...nextStudio,
-        hiresFix: {
-          ...nextStudio.hiresFix,
-          upscalerModel: nextUpscalerModel,
-        },
-      };
-      studioChanged = true;
+      if (serverTargetForUpscaler) {
+        patch.pcServerSdUpscalerModel = nextUpscalerModel;
+      } else {
+        nextStudio = {
+          ...nextStudio,
+          hiresFix: {
+            ...nextStudio.hiresFix,
+            upscalerModel: nextUpscalerModel,
+          },
+        };
+        studioChanged = true;
+      }
     }
     const rawTileSize =
       typeof fields.hiresTileSize === 'number'
@@ -1496,10 +1505,11 @@ export function createRonaHostBridge(
       sdStudio: mergedStudio,
     };
     const isServerImg = isPcServerImage(mergedSettings);
-    const activeId =
-      isServerImg && mergedSettings.pcServerSdModelId
+    const activeId = isServerImg
+      ? mergedSettings.pcServerSdModelId
         ? `server:${mergedSettings.pcServerSdModelId}`
-        : mergedStudio.selectedModelId || getSelectedSdModelConfig(mergedSettings)?.id || '';
+        : 'server:__default__'
+      : mergedStudio.selectedModelId || getSelectedSdModelConfig(mergedSettings)?.id || 'local:__default__';
     if (!activeId) return patch;
     const extracted = extractSdModelWorkStateFromSettings(mergedSettings);
     const resolvedPrefixId =
@@ -1891,10 +1901,50 @@ export function createRonaHostBridge(
             };
           }
 
+          const prevServerActive = isPcServerImage(base);
           const prevServerModelId = (base.pcServerSdModelId || '').trim();
           const nextServerModelId =
-            typeof params.serverSelectedModelId === 'string' ? params.serverSelectedModelId.trim() : '';
-          if (
+            typeof params.serverSelectedModelId === 'string'
+              ? params.serverSelectedModelId.trim()
+              : prevServerModelId;
+          const prevLocalModelId = studio.selectedModelId || getSelectedSdModelConfig(base)?.id || '';
+
+          // Persist previous mode's work state & restore target mode's work state when toggling 로컬 <-> 서버
+          if (params.imageBackend !== undefined && prevServerActive !== serverWillBeActive) {
+            const curStudio = patch.sdStudio ? resolveSdStudioSettings(patch.sdStudio) : studio;
+            const nextPerModel = { ...(curStudio.sdPerModelSettings || {}) };
+            const prevModeKey = prevServerActive
+              ? prevServerModelId
+                ? `server:${prevServerModelId}`
+                : 'server:__default__'
+              : prevLocalModelId || 'local:__default__';
+            const targetModeKey = serverWillBeActive
+              ? nextServerModelId
+                ? `server:${nextServerModelId}`
+                : 'server:__default__'
+              : prevLocalModelId || 'local:__default__';
+            nextPerModel[prevModeKey] = extractSdModelWorkStateFromSettings(base);
+            const targetState = nextPerModel[targetModeKey];
+            if (targetState) {
+              if (params.promptPrefixText === undefined) patch.imgPromptPrefix = targetState.promptPrefixText;
+              if (params.negativePrompt === undefined) patch.imgNegativePrompt = targetState.negativePrompt;
+              if (params.width === undefined) patch.imgWidth = targetState.width;
+              if (params.height === undefined) patch.imgHeight = targetState.height;
+              if (params.steps === undefined) patch.imgSteps = targetState.steps;
+              if (params.cfgScale === undefined) patch.imgCfgScale = targetState.cfgScale;
+              if (params.sampler === undefined) patch.imgSampler = targetState.sampler;
+              if (params.scheduler === undefined) patch.imgScheduler = targetState.scheduler;
+              if (params.activeLoras === undefined) {
+                patch.activeLoras = targetState.loras.map((l) => ({ ...l }));
+              }
+            } else if (params.activeLoras === undefined) {
+              patch.activeLoras = [];
+            }
+            patch.sdStudio = {
+              ...curStudio,
+              sdPerModelSettings: nextPerModel,
+            };
+          } else if (
             serverWillBeActive &&
             typeof params.serverSelectedModelId === 'string' &&
             prevServerModelId &&

@@ -193,10 +193,64 @@ declare global {
 }
 
 const STORAGE_KEY = 'kora_studio_state_v1';
+const FAST_SETTINGS_STORAGE_KEY = 'kora_studio_settings_fast_v1';
 const GROUP_WORLDVIEWS_KEY = 'kora_group_worldviews_v1';
 const GROUP_SESSIONS_KEY = 'kora_group_sessions_v1';
 const LTM_MEMORIES_KEY = 'kora_ltm_memories_v1';
 const LTM_SETTINGS_KEY = 'kora_ltm_settings_v1';
+
+interface FastSettingsEnvelope {
+  savedAt: number;
+  settings: Partial<EngineSettings>;
+}
+
+function loadFastSettingsMirror(): FastSettingsEnvelope | null {
+  try {
+    const raw = localStorage.getItem(FAST_SETTINGS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<FastSettingsEnvelope>;
+    if (parsed && parsed.settings && typeof parsed.settings === 'object') {
+      return {
+        savedAt: typeof parsed.savedAt === 'number' && Number.isFinite(parsed.savedAt) ? parsed.savedAt : 0,
+        settings: parsed.settings,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function stripSensitiveTokensFromSettings(s: EngineSettings): EngineSettings {
+  return {
+    ...s,
+    llmAccessToken: '',
+    sdAccessToken: '',
+    imageAccessToken: '',
+    novelAiAccessToken: '',
+    forgeAccessToken: '',
+    comfyAccessToken: '',
+    customImageAccessToken: '',
+    hfToken: '',
+    civitaiToken: '',
+  };
+}
+
+function saveFastSettingsMirror(s: EngineSettings): number {
+  const savedAt = Date.now();
+  try {
+    localStorage.setItem(
+      FAST_SETTINGS_STORAGE_KEY,
+      JSON.stringify({
+        savedAt,
+        settings: stripSensitiveTokensFromSettings(s),
+      } satisfies FastSettingsEnvelope)
+    );
+  } catch {
+    // Ignore storage restriction
+  }
+  return savedAt;
+}
 function migrateLegacyImageSettings(saved: Partial<EngineSettings>): Partial<EngineSettings> {
   const patched: Partial<EngineSettings> = { ...saved };
   const rawBackend = String(patched.imageBackend || '');
@@ -1117,7 +1171,11 @@ export default function App() {
   }, [activeWorldviewId, activeGroupId, storageHydrated]);
 
   const [settings, setSettings] = useState<EngineSettings>(() => {
-    const saved = loadSavedState<Partial<EngineSettings>>('settings', {});
+    const savedBase = loadSavedState<Partial<EngineSettings>>('settings', {});
+    const fastMirror = loadFastSettingsMirror();
+    const saved: Partial<EngineSettings> = fastMirror
+      ? { ...savedBase, ...fastMirror.settings }
+      : savedBase;
     const remember = saved.rememberTokens ?? DEFAULT_ENGINE_SETTINGS.rememberTokens;
     const syncTokens = remember ? loadTokensSyncFallback() : null;
 
@@ -1160,6 +1218,8 @@ export default function App() {
     );
   });
   const [vaultReady, setVaultReady] = useState(false);
+  const settingsDirtySinceBootRef = useRef(false);
+  const lastSettingsSavedAtRef = useRef<number>(loadFastSettingsMirror()?.savedAt || 0);
 
   // Hydrate unlimited App Data & full-resolution CharX/PNG/.risum assets from IndexedDB on startup
   useEffect(() => {
@@ -1275,15 +1335,27 @@ export default function App() {
             setModels(hydratedModels);
           }
           if (core.settings && typeof core.settings === 'object') {
-            const savedSettings = migrateLegacyImageSettings(core.settings);
-            setSettings((prev) =>
-              sanitizeMmprojSettings(
+            const coreSavedAt =
+              typeof (core as { settingsSavedAt?: number }).settingsSavedAt === 'number'
+                ? (core as { settingsSavedAt?: number }).settingsSavedAt!
+                : 0;
+            const fastMirror = loadFastSettingsMirror();
+            const fastNewer = Boolean(fastMirror && fastMirror.savedAt > coreSavedAt);
+            const mergedCoreSettings: Partial<EngineSettings> = fastNewer
+              ? { ...core.settings, ...fastMirror!.settings }
+              : core.settings;
+            const savedSettings = migrateLegacyImageSettings(mergedCoreSettings);
+            setSettings((prev) => {
+              // If user already modified settings before IDB hydration resolved, keep live state on top
+              const baseSettings = settingsDirtySinceBootRef.current
+                ? { ...DEFAULT_ENGINE_SETTINGS, ...savedSettings, ...prev }
+                : { ...DEFAULT_ENGINE_SETTINGS, ...savedSettings };
+              return sanitizeMmprojSettings(
                 {
-                  ...DEFAULT_ENGINE_SETTINGS,
-                  ...savedSettings,
+                  ...baseSettings,
                   chatTextColors: {
                     ...DEFAULT_ENGINE_SETTINGS.chatTextColors,
-                    ...(savedSettings.chatTextColors || {}),
+                    ...(baseSettings.chatTextColors || {}),
                   },
                   llmAccessToken: prev.llmAccessToken,
                   sdAccessToken: prev.sdAccessToken,
@@ -1296,8 +1368,8 @@ export default function App() {
                   civitaiToken: prev.civitaiToken,
                 },
                 hydratedModels
-              )
-            );
+              );
+            });
           }
         } else if (Object.keys(storedAvatarMap).length > 0) {
           setCharacters((prev) => mergeAvatars(prev));
@@ -1732,18 +1804,9 @@ export default function App() {
   // Auto-save FULL unstripped App Data to unlimited IndexedDB + debounced fast-boot localStorage mirror
   useEffect(() => {
     if (!storageHydrated) return;
-    const sanitizedSettings: EngineSettings = {
-      ...settings,
-      llmAccessToken: '',
-      sdAccessToken: '',
-      imageAccessToken: '',
-      novelAiAccessToken: '',
-      forgeAccessToken: '',
-      comfyAccessToken: '',
-      customImageAccessToken: '',
-      hfToken: '',
-      civitaiToken: '',
-    };
+    const sanitizedSettings: EngineSettings = stripSensitiveTokensFromSettings(settings);
+    const savedAt = saveFastSettingsMirror(sanitizedSettings);
+    lastSettingsSavedAtRef.current = savedAt;
 
     // 1. Primary unlimited persistence in IndexedDB (character media assets live in kora_studio_assets_v1
     //    to avoid duplicating 100MB+ base64 arrays in STUDIO_CORE & keeping boot RAM lightweight)
@@ -1761,6 +1824,7 @@ export default function App() {
       activeSessionByChar,
       models,
       settings: sanitizedSettings,
+      settingsSavedAt: savedAt,
     };
     schedulePersistedWrite(PERSIST_KEYS.STUDIO_CORE, fullPayload);
 
@@ -1890,9 +1954,13 @@ export default function App() {
   }, [activeTab, settings.smoothMotionEnabled]);
 
   const updateSettings = useCallback((rawPatch: Partial<EngineSettings>) => {
-    // Server 모드(PC 서버)는 core 호환 값('api' / 'custom_api') + 플래그로 표현하므로 패치를 한 곳에서 정규화합니다.
+    // Server 모드(PC 서버)는 core 값('api' / 'custom_api') + 플래그로 표현하므로 패치를 한 곳에서 정규화합니다.
     const patch = normalizePcServerSettingsPatch(rawPatch);
     const prev = latestSettingsRef.current;
+    const next = { ...prev, ...patch };
+    latestSettingsRef.current = next;
+    settingsDirtySinceBootRef.current = true;
+    lastSettingsSavedAtRef.current = saveFastSettingsMirror(next);
     const nextRuntime = patch.activeLlmRuntime ?? prev.activeLlmRuntime;
     const unloadEnabled =
       (patch.unloadLocalOnApiSwitch ?? prev.unloadLocalOnApiSwitch) !== false;
@@ -1901,7 +1969,31 @@ export default function App() {
         handleRemoteApiSwitchMemoryCleanup(prev.activeLlmRuntime, 'api', unloadEnabled);
       });
     }
-    setSettings((cur) => ({ ...cur, ...patch }));
+    setSettings((cur) => {
+      const merged = { ...cur, ...patch };
+      latestSettingsRef.current = merged;
+      lastSettingsSavedAtRef.current = saveFastSettingsMirror(merged);
+      return merged;
+    });
+    const isCriticalStudioPatch =
+      'imageBackend' in patch ||
+      'pcServerImageActive' in patch ||
+      'pcServerLlmActive' in patch ||
+      'pcServerBaseUrl' in patch ||
+      'pcServerSdModelId' in patch ||
+      'pcServerSdVaeId' in patch ||
+      'pcServerSdClipLId' in patch ||
+      'pcServerSdClipGId' in patch ||
+      'pcServerSdT5xxlId' in patch ||
+      'pcServerSdLlmEncoderId' in patch ||
+      'pcServerSdUpscalerModel' in patch ||
+      'sdStudio' in patch ||
+      'activeLoras' in patch;
+    if (isCriticalStudioPatch) {
+      window.setTimeout(() => {
+        flushAllPendingPersistedWrites();
+      }, 120);
+    }
   }, []);
 
   const openModelHubWithContext = useCallback(

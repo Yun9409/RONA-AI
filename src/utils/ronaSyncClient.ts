@@ -53,6 +53,7 @@ export interface SyncPushChange {
 export interface RonaSyncRuntimeState {
   connected: boolean;
   syncing: boolean;
+  progressText: string | null;
   cursor: number;
   lastSyncedAt: number | null;
   lastError: string | null;
@@ -100,6 +101,7 @@ const DEFAULT_COUNTS: RonaSyncRuntimeState['counts'] = {
 let runtimeState: RonaSyncRuntimeState = {
   connected: false,
   syncing: false,
+  progressText: null,
   cursor: loadSavedCursor(),
   lastSyncedAt: loadSavedLastSyncedAt(),
   lastError: null,
@@ -273,10 +275,14 @@ async function enqueuePendingChanges(changes: SyncPushChange[]): Promise<void> {
   await savePendingQueue(Array.from(byKey.values()));
 }
 
+const DEFAULT_SYNC_TIMEOUT_MS = 90_000;
+const MAX_PUSH_CHUNK_ITEMS = 5;
+const MAX_PUSH_CHUNK_BYTES = 1_500_000;
+
 async function syncFetch(
   settings: PcConnSettings,
   path: string,
-  init: RequestInit & { timeoutMs?: number } = {}
+  init: RequestInit & { timeoutMs?: number; stageLabel?: string } = {}
 ): Promise<Response> {
   const base = resolvePcServerBase(settings);
   if (!base) throw new Error('PC 서버 주소가 설정되어 있지 않습니다.');
@@ -288,15 +294,33 @@ async function syncFetch(
     headers.set('Content-Type', 'application/json');
   }
   const ctrl = new AbortController();
-  const timer = init.timeoutMs === 0 ? null : window.setTimeout(() => ctrl.abort(), init.timeoutMs ?? 25_000);
+  const timeoutMs = init.timeoutMs === 0 ? 0 : (init.timeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS);
+  let timedOut = false;
+  const timer =
+    timeoutMs === 0
+      ? null
+      : window.setTimeout(() => {
+          timedOut = true;
+          ctrl.abort();
+        }, timeoutMs);
   const outer = init.signal;
   const onOuterAbort = () => ctrl.abort();
   if (outer) {
     if (outer.aborted) ctrl.abort();
     else outer.addEventListener('abort', onOuterAbort, { once: true });
   }
+  const { timeoutMs: _tm, stageLabel, ...fetchInit } = init;
   try {
-    return await doFetch(`${base}${path}`, { ...init, headers, signal: ctrl.signal });
+    return await doFetch(`${base}${path}`, { ...fetchInit, headers, signal: ctrl.signal });
+  } catch (err) {
+    if (timedOut) {
+      throw new Error(`동기화 시간 초과 (${stageLabel || path})`);
+    }
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    if (/aborted without reason|AbortError/i.test(rawMsg)) {
+      throw new Error(`동기화 요청 중단 (${stageLabel || path})`);
+    }
+    throw err;
   } finally {
     if (timer !== null) window.clearTimeout(timer);
     outer?.removeEventListener('abort', onOuterAbort);
@@ -324,14 +348,15 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`.repeat(4);
 }
 
-function dataUrlToBytes(dataUrl: string): { bytes: Uint8Array; mimeType: string } | null {
+function dataUrlToBytes(dataUrl: string): { bytes: Uint8Array; base64: string; mimeType: string } | null {
   const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
   if (!m) return null;
   try {
-    const bin = atob(m[2]);
+    const cleanBase64 = m[2].replace(/\s+/g, '');
+    const bin = atob(cleanBase64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-    return { bytes, mimeType: m[1] || 'image/png' };
+    return { bytes, base64: cleanBase64, mimeType: m[1] || 'image/png' };
   } catch {
     return null;
   }
@@ -348,23 +373,98 @@ function bytesToDataUrl(bytes: Uint8Array, mimeType: string): string {
 
 async function ensureBlobUploaded(
   settings: PcConnSettings,
-  dataUrl: string
+  dataUrl: string,
+  stageLabel = '/api/sync/blobs'
 ): Promise<{ sha256: string; mimeType: string } | null> {
   const parsed = dataUrlToBytes(dataUrl);
   if (!parsed) return null;
   const sha = await sha256Hex(parsed.bytes);
-  const head = await syncFetch(settings, `/api/sync/blobs/${sha}`, { method: 'HEAD', timeoutMs: 8000 }).catch(() => null);
+  const head = await syncFetch(settings, `/api/sync/blobs/${sha}`, {
+    method: 'HEAD',
+    timeoutMs: 12_000,
+    stageLabel: `${stageLabel} 확인`,
+  }).catch(() => null);
   if (head && head.ok) {
     return { sha256: sha, mimeType: parsed.mimeType };
   }
   const putRes = await syncFetch(settings, `/api/sync/blobs/${sha}`, {
     method: 'PUT',
-    headers: { 'Content-Type': parsed.mimeType },
-    body: parsed.bytes as unknown as BodyInit,
-    timeoutMs: 60_000,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ base64: parsed.base64, mimeType: parsed.mimeType }),
+    timeoutMs: DEFAULT_SYNC_TIMEOUT_MS,
+    stageLabel: `${stageLabel} 업로드`,
   });
   if (!putRes.ok) return null;
   return { sha256: sha, mimeType: parsed.mimeType };
+}
+
+function deduplicateSyncChanges(
+  queued: SyncPushChange[],
+  snapshotChanges: SyncPushChange[],
+  allowedNamespaces: Set<SyncNamespace>
+): SyncPushChange[] {
+  const byKey = new Map<string, SyncPushChange>();
+  const ingest = (list: SyncPushChange[]) => {
+    for (const item of list) {
+      if (!item || !item.id || !allowedNamespaces.has(item.namespace)) continue;
+      const key = `${item.namespace}:${item.id}`;
+      const prev = byKey.get(key);
+      if (!prev) {
+        byKey.set(key, item);
+        continue;
+      }
+      const prevTs = Number(prev.updatedAt) || 0;
+      const nextTs = Number(item.updatedAt) || 0;
+      if (nextTs >= prevTs) {
+        byKey.set(key, item);
+      }
+    }
+  };
+  ingest(queued);
+  ingest(snapshotChanges);
+  return Array.from(byKey.values());
+}
+
+function estimateSerializedBytes(item: SyncPushChange): number {
+  try {
+    return new TextEncoder().encode(JSON.stringify(item)).byteLength;
+  } catch {
+    return JSON.stringify(item).length * 2;
+  }
+}
+
+function splitPushChangesIntoChunks(changes: SyncPushChange[]): SyncPushChange[][] {
+  const chunks: SyncPushChange[][] = [];
+  let current: SyncPushChange[] = [];
+  let currentBytes = 0;
+
+  for (const item of changes) {
+    const itemBytes = estimateSerializedBytes(item);
+    if (itemBytes > MAX_PUSH_CHUNK_BYTES) {
+      if (current.length > 0) {
+        chunks.push(current);
+        current = [];
+        currentBytes = 0;
+      }
+      chunks.push([item]);
+      continue;
+    }
+    if (
+      current.length >= MAX_PUSH_CHUNK_ITEMS ||
+      (current.length > 0 && currentBytes + itemBytes > MAX_PUSH_CHUNK_BYTES)
+    ) {
+      chunks.push(current);
+      current = [item];
+      currentBytes = itemBytes;
+    } else {
+      current.push(item);
+      currentBytes += itemBytes;
+    }
+  }
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+  return chunks;
 }
 
 async function downloadBlobAsDataUrl(settings: PcConnSettings, sha256: string, fallbackMime = 'image/png'): Promise<string | null> {
@@ -684,24 +784,42 @@ export async function runRonaSyncNow(explicitSettings?: PcConnSettings): Promise
   if (!prefs.enabled) return false;
 
   const task = (async () => {
-    emitState({ syncing: true, lastError: null });
+    emitState({ syncing: true, progressText: '변경 사항 조회 중...', lastError: null });
     const deviceId = getRonaSyncDeviceId();
     const snap = activeSnapshotProvider?.();
     const now = Date.now();
+    const nsSet = new Set(prefs.namespaces);
+    const entityNsSet = new Set<SyncNamespace>(
+      prefs.namespaces.filter((ns) => ns !== 'galleryMeta')
+    );
+    const queued = await loadPendingQueue();
+    const snapshotChanges = snap ? buildLocalChangesFromSnapshot(snap, prefs, now) : [];
+    const entityChanges = deduplicateSyncChanges(queued, snapshotChanges, entityNsSet);
+    const pushedKeys = new Set<string>();
+    let nextCursor = runtimeState.cursor;
+    let galleryWarning: string | null = null;
+
     try {
       // 1) Pull remote delta first (empty device safely receives all existing data)
       const pullRes = await syncFetch(settings, '/api/sync/pull', {
         method: 'POST',
+        stageLabel: '/api/sync/pull',
         body: JSON.stringify({
           sinceCursor: runtimeState.cursor,
           namespaces: prefs.namespaces,
         }),
       });
       if (!pullRes.ok) {
-        throw new Error(pullRes.status === 401 ? 'PC 서버 인증 토큰을 확인해 주세요.' : `동기화 조회 실패 (HTTP ${pullRes.status})`);
+        throw new Error(
+          pullRes.status === 401
+            ? 'PC 서버 인증 토큰을 확인해 주세요.'
+            : `동기화 조회 실패 (HTTP ${pullRes.status})`
+        );
       }
       const pullJson = (await pullRes.json()) as { cursor: number; records: SyncRecord[] };
-      let nextCursor = typeof pullJson.cursor === 'number' ? pullJson.cursor : runtimeState.cursor;
+      if (typeof pullJson.cursor === 'number' && pullJson.cursor > nextCursor) {
+        nextCursor = pullJson.cursor;
+      }
 
       if (snap && Array.isArray(pullJson.records) && pullJson.records.length > 0) {
         const patch = await applyPulledRecordsToLocal(settings, pullJson.records, snap, prefs);
@@ -717,57 +835,134 @@ export async function runRonaSyncNow(explicitSettings?: PcConnSettings): Promise
         }
       }
 
-      // 2) Build local push batch + flush offline queue
-      const queued = await loadPendingQueue();
-      const localChanges: SyncPushChange[] = [...queued];
-      if (snap) {
-        localChanges.push(...buildLocalChangesFromSnapshot(snap, prefs, now));
-      }
-
-      // Optional gallery metadata + SHA-256 blob deduplicated upload
-      if (prefs.namespaces.includes('galleryMeta') && prefs.syncGalleryBlobs) {
-        const galleryItems = await loadGalleryImagesFromIdb().catch(() => []);
-        for (const item of galleryItems.slice(0, 60)) {
-          if (!item?.id || !item.dataUrl) continue;
-          const uploaded = await ensureBlobUploaded(settings, item.dataUrl);
-          if (!uploaded) continue;
-          localChanges.push({
-            id: item.id,
-            namespace: 'galleryMeta',
-            updatedAt: Date.parse(item.createdAt || '') || now,
-            payload: {
-              ...item,
-              dataUrl: '',
-              thumbnailDataUrl: '',
-              blobSha256: uploaded.sha256,
-              blobMimeType: uploaded.mimeType,
-            },
-          });
-        }
-      }
-
-      if (localChanges.length > 0) {
+      // 2) Push text & entity records first in byte-bounded chunks (max 5 items or ~1.5MB)
+      const entityChunks = splitPushChangesIntoChunks(entityChanges);
+      const totalChunks = entityChunks.length;
+      for (let idx = 0; idx < totalChunks; idx += 1) {
+        const chunk = entityChunks[idx];
+        const stepNo = idx + 1;
+        emitState({
+          progressText: `동기화 중 (${stepNo}/${totalChunks})...`,
+        });
         const pushRes = await syncFetch(settings, '/api/sync/push', {
           method: 'POST',
-          body: JSON.stringify({ deviceId, changes: localChanges }),
+          stageLabel: `/api/sync/push ${stepNo}/${totalChunks} 청크`,
+          body: JSON.stringify({ deviceId, changes: chunk }),
         });
         if (!pushRes.ok) {
-          throw new Error(`동기화 전송 실패 (HTTP ${pushRes.status})`);
+          throw new Error(
+            `동기화 전송 실패 (/api/sync/push ${stepNo}/${totalChunks} 청크 · HTTP ${pushRes.status})`
+          );
         }
         const pushJson = (await pushRes.json()) as { cursor?: number };
         if (typeof pushJson.cursor === 'number' && pushJson.cursor > nextCursor) {
           nextCursor = pushJson.cursor;
+          saveCursor(nextCursor);
         }
-        if (queued.length > 0) {
-          await savePendingQueue([]);
+        for (const item of chunk) {
+          pushedKeys.add(`${item.namespace}:${item.id}`);
         }
       }
 
-      // 3) Refresh status counts
-      const statusRes = await syncFetch(settings, '/api/sync/status', { timeoutMs: 8000 }).catch(() => null);
+      // Entities succeeded: clear sent items from pending queue (retain only non-entity queued items if any)
+      if (queued.length > 0) {
+        const remainingQueued = queued.filter(
+          (q) => q.namespace === 'galleryMeta' && nsSet.has('galleryMeta') && !pushedKeys.has(`${q.namespace}:${q.id}`)
+        );
+        await savePendingQueue(remainingQueued);
+      }
+
+      // 3) Isolated gallery image sync (failures here NEVER cancel or roll back entity sync)
+      if (nsSet.has('galleryMeta') && prefs.syncGalleryBlobs) {
+        try {
+          const galleryItems = await loadGalleryImagesFromIdb().catch(() => []);
+          const targetGallery = galleryItems.filter((item) => Boolean(item?.id && item.dataUrl)).slice(0, 60);
+          const galleryMetaChanges: SyncPushChange[] = [];
+          let failedBlobs = 0;
+
+          for (let i = 0; i < targetGallery.length; i += 1) {
+            const item = targetGallery[i];
+            emitState({
+              progressText: `갤러리 동기화 (${i + 1}/${targetGallery.length})...`,
+            });
+            try {
+              const uploaded = await ensureBlobUploaded(
+                settings,
+                item.dataUrl,
+                `갤러리 이미지 ${i + 1}/${targetGallery.length}`
+              );
+              if (!uploaded) {
+                failedBlobs += 1;
+                continue;
+              }
+              galleryMetaChanges.push({
+                id: item.id,
+                namespace: 'galleryMeta',
+                updatedAt: Date.parse(item.createdAt || '') || now,
+                payload: {
+                  ...item,
+                  dataUrl: '',
+                  thumbnailDataUrl: '',
+                  blobSha256: uploaded.sha256,
+                  blobMimeType: uploaded.mimeType,
+                },
+              });
+            } catch {
+              failedBlobs += 1;
+            }
+          }
+
+          const queuedGallery = queued.filter((q) => q.namespace === 'galleryMeta');
+          const dedupedGallery = deduplicateSyncChanges(
+            queuedGallery,
+            galleryMetaChanges,
+            new Set<SyncNamespace>(['galleryMeta'])
+          );
+          const galleryChunks = splitPushChangesIntoChunks(dedupedGallery);
+          for (let gIdx = 0; gIdx < galleryChunks.length; gIdx += 1) {
+            const gStep = gIdx + 1;
+            emitState({
+              progressText: `갤러리 메타 전송 (${gStep}/${galleryChunks.length})...`,
+            });
+            const gRes = await syncFetch(settings, '/api/sync/push', {
+              method: 'POST',
+              stageLabel: `/api/sync/push 갤러리 ${gStep}/${galleryChunks.length} 청크`,
+              body: JSON.stringify({ deviceId, changes: galleryChunks[gIdx] }),
+            });
+            if (gRes.ok) {
+              const gJson = (await gRes.json()) as { cursor?: number };
+              if (typeof gJson.cursor === 'number' && gJson.cursor > nextCursor) {
+                nextCursor = gJson.cursor;
+                saveCursor(nextCursor);
+              }
+            } else {
+              failedBlobs += galleryChunks[gIdx].length;
+            }
+          }
+
+          if (failedBlobs === 0 && queuedGallery.length > 0) {
+            await savePendingQueue([]);
+          }
+          if (failedBlobs > 0) {
+            galleryWarning = `텍스트 데이터 동기화 완료 · 갤러리 이미지 ${failedBlobs}건 전송 보류`;
+          }
+        } catch (galleryErr) {
+          const gMsg = galleryErr instanceof Error ? galleryErr.message : String(galleryErr);
+          galleryWarning = `텍스트 데이터 동기화 완료 · 갤러리 동기화 일부 실패 (${gMsg})`;
+        }
+      }
+
+      // 4) Refresh status counts
+      const statusRes = await syncFetch(settings, '/api/sync/status', {
+        timeoutMs: 12_000,
+        stageLabel: '/api/sync/status',
+      }).catch(() => null);
       let counts = runtimeState.counts;
       if (statusRes && statusRes.ok) {
-        const stJson = (await statusRes.json()) as { cursor?: number; counts?: RonaSyncRuntimeState['counts'] };
+        const stJson = (await statusRes.json()) as {
+          cursor?: number;
+          counts?: RonaSyncRuntimeState['counts'];
+        };
         if (typeof stJson.cursor === 'number' && stJson.cursor > nextCursor) nextCursor = stJson.cursor;
         if (stJson.counts) counts = stJson.counts;
       }
@@ -777,18 +972,22 @@ export async function runRonaSyncNow(explicitSettings?: PcConnSettings): Promise
       emitState({
         connected: true,
         syncing: false,
+        progressText: null,
         cursor: nextCursor,
         lastSyncedAt: now,
-        lastError: null,
+        lastError: galleryWarning,
         counts,
       });
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (snap) {
-        await enqueuePendingChanges(buildLocalChangesFromSnapshot(snap, prefs, now).slice(0, 200));
+      const unsent = entityChanges.filter((item) => !pushedKeys.has(`${item.namespace}:${item.id}`));
+      if (unsent.length > 0) {
+        await savePendingQueue(unsent.slice(0, 200));
+      } else if (snap && pushedKeys.size === 0) {
+        await enqueuePendingChanges(entityChanges.slice(0, 200));
       }
-      emitState({ connected: false, syncing: false, lastError: msg });
+      emitState({ connected: false, syncing: false, progressText: null, lastError: msg });
       return false;
     } finally {
       syncInFlight = null;

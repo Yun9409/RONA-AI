@@ -997,6 +997,7 @@ export interface EngineSettings {
   pcServerSdClipGId?: string;
   pcServerSdT5xxlId?: string;
   pcServerSdLlmEncoderId?: string;
+  pcServerSdUpscalerModel?: string;
 
   // RONA Desktop 양방향 실행 타깃 (PC CUDA · 모바일 노드 · 외부 API)
   desktopLlmTarget?: 'pc_cuda' | 'mobile_node' | 'cloud_api';

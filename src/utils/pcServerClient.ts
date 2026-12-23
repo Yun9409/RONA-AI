@@ -412,8 +412,97 @@ async function pcJson<T>(
   return (await res.json()) as T;
 }
 
+export interface PcServerConfigPayload {
+  host: string;
+  port: number;
+  auth_enabled: boolean;
+  auth_token: string;
+  allow_localhost_without_auth: boolean;
+  llm_idle_timeout_sec: number;
+  sd_unload_grace_sec: number;
+  ontologyAdviceEnabled?: boolean;
+  comfyui_models_root: string;
+  llm_dirs: string[];
+  checkpoint_dirs: string[];
+  diffusion_dirs: string[];
+  lora_dirs: string[];
+  vae_dirs: string[];
+  text_encoder_dirs: string[];
+  draft_mtp_dirs: string[];
+  upscaler_dirs?: string[];
+  outputs_dir: string;
+  runtime_dir: string;
+  llama_binary_path: string;
+  sd_binary_path: string;
+}
+
+export interface PcServerConfigUpdateResponse {
+  config: PcServerConfigPayload;
+  restartRequired: boolean;
+  models?: Record<string, number>;
+}
+
+export interface PcServerRuntimeResponse {
+  runtime: {
+    backend: string;
+    runtimeDir: string;
+    cuda: {
+      source: 'system' | 'bundled' | 'none';
+      path: string;
+      version: string;
+      dlls: string[];
+      notes: string[];
+    };
+    llamaServerPath: string;
+    sdServerPath: string;
+    notes: string[];
+  };
+  install: {
+    running: boolean;
+    step: string;
+    percent: number;
+    message: string;
+    error: string | null;
+    finishedAt: number | null;
+  };
+}
+
 export function fetchPcServerStatus(settings: PcSettings, signal?: AbortSignal): Promise<PcServerStatus> {
   return pcJson<PcServerStatus>(settings, '/api/status', { signal });
+}
+
+export function fetchPcServerConfig(settings: PcSettings, signal?: AbortSignal): Promise<PcServerConfigPayload> {
+  return pcJson<PcServerConfigPayload>(settings, '/api/config', { signal });
+}
+
+export function updatePcServerConfig(
+  settings: PcSettings,
+  patch: Partial<PcServerConfigPayload>
+): Promise<PcServerConfigUpdateResponse> {
+  return pcJson<PcServerConfigUpdateResponse>(settings, '/api/config', {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+    timeoutMs: 30000,
+  });
+}
+
+export function fetchPcServerRuntime(settings: PcSettings, signal?: AbortSignal): Promise<PcServerRuntimeResponse> {
+  return pcJson<PcServerRuntimeResponse>(settings, '/api/runtime', { signal });
+}
+
+export function ensurePcServerRuntime(
+  settings: PcSettings,
+  force = false
+): Promise<{ ok: boolean; install: PcServerRuntimeResponse['install'] }> {
+  return pcJson<{ ok: boolean; install: PcServerRuntimeResponse['install'] }>(
+    settings,
+    '/api/runtime/ensure',
+    {
+      method: 'POST',
+      body: JSON.stringify({ force }),
+      timeoutMs: 30000,
+    }
+  );
 }
 
 export async function fetchPcServerModels(settings: PcSettings, rescan = false): Promise<RonaServerModelsCatalog> {

@@ -3,7 +3,6 @@ import {
   Check,
   Copy,
   Cpu,
-  ExternalLink,
   HardDrive,
   Power,
   RefreshCw,
@@ -212,14 +211,6 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
                 >
                   {copiedUrl ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
                   {copiedUrl ? '복사됨' : '폰 연동 주소 복사'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void bridge.openExternal(`${serverInfo.baseUrl}/settings`)}
-                  className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 text-slate-700 dark:text-slate-200"
-                >
-                  <ExternalLink className="w-3 h-3" />
-                  서버 설정
                 </button>
               </div>
             </div>

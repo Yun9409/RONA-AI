@@ -48,6 +48,8 @@ interface PcServerSettingsPanelProps {
   settings: EngineSettings;
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
   onOpenServerSection?: () => void;
+  hideConnectionBlock?: boolean;
+  hideServerHubShortcut?: boolean;
 }
 
 interface PcServerConnectionCardProps {
@@ -951,6 +953,8 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
   settings,
   onUpdateSettings,
   onOpenServerSection,
+  hideConnectionBlock = false,
+  hideServerHubShortcut = false,
 }) => {
   const [showToken, setShowToken] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -1245,6 +1249,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
   return (
     <div className="space-y-2.5 min-w-0">
       {/* PC 서버 연결 (기본 접힘 아코디언) */}
+      {!hideConnectionBlock && (
       <CollapsibleBlock
         title="PC 서버 연결"
         subtitle={
@@ -1348,6 +1353,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
           </p>
         </div>
       </CollapsibleBlock>
+      )}
 
       {/* 현재 모드 모델 선택 (기본 접힘 아코디언) */}
       {mode === 'llm' && (
@@ -1423,7 +1429,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                   <label className={labelCls}>텍스트 인코더 T5-XXL</label>
                   {modelSelect(settings.pcServerSdT5xxlId || '', byCat(['text_encoders']), (m) => onUpdateSettings({ pcServerSdT5xxlId: m?.id || '' }), '사용 안 함')}
                 </div>
-                <div className="space-y-1 min-w-0 sm:col-span-2">
+                <div className="space-y-1 min-w-0">
                   <label className={labelCls}>텍스트 인코더 LLM</label>
                   {modelSelect(
                     settings.pcServerSdLlmEncoderId || '',
@@ -1431,6 +1437,24 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                     (m) => onUpdateSettings({ pcServerSdLlmEncoderId: m?.id || '' }),
                     '사용 안 함'
                   )}
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <label className={labelCls}>업스케일러</label>
+                  <select
+                    value={settings.pcServerSdUpscalerModel || ''}
+                    onChange={(e) => onUpdateSettings({ pcServerSdUpscalerModel: e.target.value })}
+                    className={numCls}
+                  >
+                    <option value="">자동 / 기본값</option>
+                    {byCat(['upscalers']).map((m) => {
+                      const val = m.displayName || m.filename || m.id;
+                      return (
+                        <option key={m.id} value={val}>
+                          {val}
+                        </option>
+                      );
+                    })}
+                  </select>
                 </div>
               </div>
             </div>
@@ -1814,6 +1838,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
       )}
 
       {/* 데이터 동기화 · 기기 연동 바로가기 */}
+      {!hideServerHubShortcut && (
       <div className="rounded-xl border border-slate-200/75 dark:border-white/[0.08] bg-slate-900/[0.025] dark:bg-white/[0.025] px-3 py-2.5 flex items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <Server className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
@@ -1831,6 +1856,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
           </button>
         )}
       </div>
+      )}
     </div>
   );
 };

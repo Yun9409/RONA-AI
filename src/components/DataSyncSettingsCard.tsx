@@ -96,7 +96,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
   };
 
   const handleSyncNow = async () => {
-    await runRonaSyncNow(effectiveSettings);
+    await runRonaSyncNow(effectiveSettings, { forceFullPull: true });
   };
 
   const totalCount =

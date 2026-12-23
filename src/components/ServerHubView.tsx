@@ -2,12 +2,19 @@ import React, { useState } from 'react';
 import { ChevronsDownUp, ChevronsUpDown, Server } from 'lucide-react';
 import type { EngineSettings } from '../types/studio';
 import { isDesktopApp } from '../utils/desktopBridgeAdapter';
+import { hasPcServerConfigured } from '../utils/pcServerClient';
+import { CollapsibleBlock } from './CollapsibleBlock';
 import { DesktopSettingsCard } from './DesktopSettingsCard';
 import { MobileNodeSettingsCard } from './MobileNodeSettingsCard';
 import { DataSyncSettingsCard } from './DataSyncSettingsCard';
 import { PcServerRemoteUpdateCard } from './PcServerRemoteUpdateCard';
-import { PcServerConnectionCard } from './PcServerSettingsPanel';
+import { PcServerConnectionCard, PcServerSettingsPanel } from './PcServerSettingsPanel';
 import { MobileNodeShareCard } from './MobileNodeShareCard';
+import {
+  PcServerModelDirsCard,
+  PcServerNetworkCard,
+  PcServerRuntimeCard,
+} from './PcServerAdminCards';
 
 interface ServerHubViewProps {
   settings: EngineSettings;
@@ -19,18 +26,28 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
   onUpdateSettings,
 }) => {
   const isDesktop = isDesktopApp();
+  const showEmbeddedServerSettings = isDesktop || hasPcServerConfigured(settings);
   const [openBlocks, setOpenBlocks] = useState({
     desktop: false,
     mobileNode: false,
     pcConn: false,
     sync: false,
     mobileShare: false,
+    modelDirs: false,
+    runtime: false,
+    llmEngine: false,
+    sdEngine: false,
+    network: false,
     remoteUpdate: false,
   });
 
-  const activeKeys: Array<keyof typeof openBlocks> = isDesktop
-    ? ['desktop', 'mobileNode', 'sync', 'remoteUpdate']
-    : ['pcConn', 'sync', 'mobileShare', 'remoteUpdate'];
+  const activeKeys: Array<keyof typeof openBlocks> = [
+    ...(isDesktop ? (['desktop', 'mobileNode', 'sync'] as const) : (['pcConn', 'sync', 'mobileShare'] as const)),
+    ...(showEmbeddedServerSettings
+      ? (['modelDirs', 'runtime', 'llmEngine', 'sdEngine', 'network'] as const)
+      : []),
+    'remoteUpdate',
+  ];
 
   const allOpen = activeKeys.every((k) => openBlocks[k]);
 
@@ -44,6 +61,15 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
       return updated;
     });
   };
+
+  const llmModelSummary =
+    settings.pcServerLlmModelLabel || settings.pcServerLlmModelId || '기본 LLM · MoE · 컨텍스트 · 프리셋';
+  const sdModelSummary = [
+    settings.pcServerSdModelLabel || settings.pcServerSdModelId || '기본 SD 체크포인트',
+    settings.pcServerSdUpscalerModel ? `업스케일러 ${settings.pcServerSdUpscalerModel}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <div className="kora-studio-canvas flex-1 overflow-y-auto overscroll-contain">
@@ -66,8 +92,8 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
               </h1>
               <p className="text-xs text-[var(--kora-text-muted)] truncate">
                 {isDesktop
-                  ? '내장 CUDA · 모바일 노드 · 동기화'
-                  : 'PC 서버 · 노드 공유 · 동기화'}
+                  ? '내장 CUDA · 모바일 노드 · 동기화 · 서버 전체 설정'
+                  : 'PC 서버 · 노드 공유 · 동기화 · 원격 서버 관리'}
               </p>
             </div>
           </div>
@@ -110,11 +136,6 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
                 open={openBlocks.sync}
                 onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, sync: v }))}
               />
-              <PcServerRemoteUpdateCard
-                settings={settings}
-                open={openBlocks.remoteUpdate}
-                onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, remoteUpdate: v }))}
-              />
             </>
           ) : (
             <>
@@ -133,13 +154,93 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
                 open={openBlocks.mobileShare}
                 onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, mobileShare: v }))}
               />
-              <PcServerRemoteUpdateCard
-                settings={settings}
-                open={openBlocks.remoteUpdate}
-                onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, remoteUpdate: v }))}
-              />
             </>
           )}
+
+          {/* 내장 PC 서버 전체 설정 (기존 Web UI 설정 통합) */}
+          {showEmbeddedServerSettings && (
+            <div className="pt-2 space-y-3" data-testid="server-hub-admin-section">
+              <div className="px-1 flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold tracking-wide text-[var(--kora-text-muted)]">
+                  PC 서버 상세 설정
+                </p>
+                <span className="text-[11px] text-[var(--kora-text-muted)]">
+                  경로 · 런타임 · LLM/MoE · SD · 보안
+                </span>
+              </div>
+
+              <PcServerModelDirsCard
+                settings={settings}
+                open={openBlocks.modelDirs}
+                onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, modelDirs: v }))}
+              />
+
+              <PcServerRuntimeCard
+                settings={settings}
+                open={openBlocks.runtime}
+                onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, runtime: v }))}
+              />
+
+              <CollapsibleBlock
+                title="PC LLM · MoE 엔진 설정"
+                subtitle={llmModelSummary}
+                defaultOpen={false}
+                open={openBlocks.llmEngine}
+                onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, llmEngine: v }))}
+                headerRight={
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-500/12 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                    LLM · MoE
+                  </span>
+                }
+              >
+                <div className="pt-2" data-testid="pc-server-llm-moe-card">
+                  <PcServerSettingsPanel
+                    mode="llm"
+                    settings={settings}
+                    onUpdateSettings={onUpdateSettings}
+                    hideConnectionBlock
+                    hideServerHubShortcut
+                  />
+                </div>
+              </CollapsibleBlock>
+
+              <CollapsibleBlock
+                title="PC 이미지(SD) · 업스케일러 엔진 설정"
+                subtitle={sdModelSummary}
+                defaultOpen={false}
+                open={openBlocks.sdEngine}
+                onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, sdEngine: v }))}
+                headerRight={
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-500/12 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                    SD · 업스케일러
+                  </span>
+                }
+              >
+                <div className="pt-2" data-testid="pc-server-sd-upscaler-card">
+                  <PcServerSettingsPanel
+                    mode="image"
+                    settings={settings}
+                    onUpdateSettings={onUpdateSettings}
+                    hideConnectionBlock
+                    hideServerHubShortcut
+                  />
+                </div>
+              </CollapsibleBlock>
+
+              <PcServerNetworkCard
+                settings={settings}
+                onUpdateSettings={onUpdateSettings}
+                open={openBlocks.network}
+                onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, network: v }))}
+              />
+            </div>
+          )}
+
+          <PcServerRemoteUpdateCard
+            settings={settings}
+            open={openBlocks.remoteUpdate}
+            onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, remoteUpdate: v }))}
+          />
         </div>
       </div>
     </div>

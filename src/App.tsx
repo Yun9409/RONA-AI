@@ -1884,13 +1884,57 @@ export default function App() {
       getSettings: () => latestSettingsRef.current,
       getSnapshot: () => syncSnapshotRef.current,
       onApplyPulled: (patch) => {
-        if (patch.characters) setCharacters(patch.characters);
-        if (patch.personas) setPersonas(patch.personas);
-        if (patch.groupWorldviews) setGroupWorldviews(patch.groupWorldviews);
-        if (patch.sessionsByChar) setSessionsByChar(patch.sessionsByChar);
-        if (patch.groupSessions) setGroupSessions(patch.groupSessions);
-        if (patch.ltmMemories) setLtmMemories(patch.ltmMemories);
-        if (patch.presets) setPresets(patch.presets);
+        if (patch.characters) {
+          setCharacters(patch.characters);
+          for (const card of patch.characters) {
+            if (card.avatar) {
+              void updateCharAvatarInIdb(card.id, card.avatar);
+            }
+          }
+          if (patch.characters.length > 0) {
+            setActiveCharId((prevId) =>
+              patch.characters!.some((c) => c.id === prevId) ? prevId : patch.characters![0].id
+            );
+          }
+        }
+        if (patch.personas) {
+          setPersonas(patch.personas);
+          if (patch.personas.length > 0) {
+            setActivePersonaId((prevId) =>
+              patch.personas!.some((p) => p.id === prevId) ? prevId : patch.personas![0].id
+            );
+          }
+        }
+        if (patch.groupWorldviews) {
+          setGroupWorldviews(patch.groupWorldviews);
+          schedulePersistedWrite(PERSIST_KEYS.GROUP_WORLDVIEWS, patch.groupWorldviews);
+        }
+        if (patch.sessionsByChar) {
+          setSessionsByChar(patch.sessionsByChar);
+          setActiveSessionByChar((prev) => {
+            const next = { ...prev };
+            for (const [cid, list] of Object.entries(patch.sessionsByChar!)) {
+              if (list.length > 0 && (!next[cid] || !list.some((s) => s.id === next[cid]))) {
+                next[cid] = list[0].id;
+              }
+            }
+            return next;
+          });
+        }
+        if (patch.groupSessions) {
+          setGroupSessions(patch.groupSessions);
+          schedulePersistedWrite(PERSIST_KEYS.GROUP_SESSIONS, patch.groupSessions);
+        }
+        if (patch.ltmMemories) {
+          setLtmMemories(patch.ltmMemories);
+          schedulePersistedWrite(PERSIST_KEYS.LTM_MEMORIES, patch.ltmMemories);
+        }
+        if (patch.presets) {
+          setPresets(patch.presets);
+        }
+        window.setTimeout(() => {
+          flushAllPendingPersistedWrites();
+        }, 180);
       },
     });
   }, [storageHydrated, settings.pcServerBaseUrl, settings.pcServerAccessToken]);

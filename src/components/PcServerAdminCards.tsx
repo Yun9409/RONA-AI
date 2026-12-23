@@ -1,0 +1,975 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  Cpu,
+  Download,
+  Eye,
+  EyeOff,
+  FolderOpen,
+  KeyRound,
+  Loader2,
+  Plus,
+  Power,
+  RefreshCw,
+  Save,
+  Trash2,
+} from 'lucide-react';
+import type { EngineSettings } from '../types/studio';
+import { getDesktopBridge, isDesktopApp } from '../utils/desktopBridgeAdapter';
+import {
+  ensurePcServerRuntime,
+  fetchPcServerConfig,
+  fetchPcServerModels,
+  fetchPcServerRuntime,
+  fetchPcServerStatus,
+  hasPcServerConfigured,
+  unloadPcServerEngine,
+  updatePcServerConfig,
+  type PcServerConfigPayload,
+  type PcServerRuntimeResponse,
+  type PcServerStatus,
+} from '../utils/pcServerClient';
+import { CollapsibleBlock } from './CollapsibleBlock';
+
+type DirFieldKey =
+  | 'llm_dirs'
+  | 'checkpoint_dirs'
+  | 'diffusion_dirs'
+  | 'lora_dirs'
+  | 'vae_dirs'
+  | 'text_encoder_dirs'
+  | 'upscaler_dirs';
+
+const DIR_CATEGORIES: Array<{ key: DirFieldKey; label: string; countKey: string; placeholder: string }> = [
+  { key: 'llm_dirs', label: 'LLM (.gguf)', countKey: 'llm', placeholder: '예: D:\\AI\\models\\llm' },
+  { key: 'checkpoint_dirs', label: 'SD 체크포인트', countKey: 'checkpoints', placeholder: '예: D:\\AI\\models\\checkpoints' },
+  { key: 'diffusion_dirs', label: 'SD 확산 모델 (DiT)', countKey: 'diffusion_models', placeholder: '예: D:\\AI\\models\\diffusion_models' },
+  { key: 'lora_dirs', label: 'LoRA', countKey: 'loras', placeholder: '예: D:\\AI\\models\\loras' },
+  { key: 'vae_dirs', label: 'VAE', countKey: 'vae', placeholder: '예: D:\\AI\\models\\vae' },
+  { key: 'text_encoder_dirs', label: '텍스트 인코더', countKey: 'text_encoders', placeholder: '예: D:\\AI\\models\\text_encoders' },
+  { key: 'upscaler_dirs', label: '업스케일러', countKey: 'upscalers', placeholder: '예: D:\\AI\\models\\upscale_models' },
+];
+
+const inputCls =
+  'kora-input w-full h-9 px-3 rounded-xl text-xs font-mono text-slate-800 dark:text-slate-100';
+const btnCls =
+  'kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50';
+const btnPrimaryCls =
+  'kora-btn-primary h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50';
+
+interface AdminCardProps {
+  settings: EngineSettings;
+  onUpdateSettings?: (patch: Partial<EngineSettings>) => void;
+  open?: boolean;
+  onOpenChange?: (next: boolean) => void;
+}
+
+// ───────────── 1. 모델 폴더 경로 & 스캔 ─────────────
+
+export const PcServerModelDirsCard: React.FC<AdminCardProps> = ({
+  settings,
+  open,
+  onOpenChange,
+}) => {
+  const isDesktop = isDesktopApp();
+  const configured = hasPcServerConfigured(settings);
+  const [config, setConfig] = useState<PcServerConfigPayload | null>(null);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [rootDraft, setRootDraft] = useState('');
+  const [dirsDraft, setDirsDraft] = useState<Record<DirFieldKey, string[]>>({
+    llm_dirs: [],
+    checkpoint_dirs: [],
+    diffusion_dirs: [],
+    lora_dirs: [],
+    vae_dirs: [],
+    text_encoder_dirs: [],
+    upscaler_dirs: [],
+  });
+  const [newPathByCat, setNewPathByCat] = useState<Partial<Record<DirFieldKey, string>>>({});
+  const [busy, setBusy] = useState<'load' | 'save' | 'rescan' | null>(null);
+  const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  const loadConfig = useCallback(async () => {
+    if (!configured) return;
+    setBusy('load');
+    setNotice(null);
+    try {
+      const [cfg, cat] = await Promise.all([
+        fetchPcServerConfig(settings),
+        fetchPcServerModels(settings, false).catch(() => null),
+      ]);
+      setConfig(cfg);
+      setRootDraft(cfg.comfyui_models_root || '');
+      setDirsDraft({
+        llm_dirs: [...(cfg.llm_dirs || [])],
+        checkpoint_dirs: [...(cfg.checkpoint_dirs || [])],
+        diffusion_dirs: [...(cfg.diffusion_dirs || [])],
+        lora_dirs: [...(cfg.lora_dirs || [])],
+        vae_dirs: [...(cfg.vae_dirs || [])],
+        text_encoder_dirs: [...(cfg.text_encoder_dirs || [])],
+        upscaler_dirs: [...(cfg.upscaler_dirs || [])],
+      });
+      if (cat?.counts) setCounts(cat.counts);
+    } catch (err) {
+      setNotice({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(null);
+    }
+  }, [configured, settings.pcServerBaseUrl, settings.pcServerAccessToken]);
+
+  useEffect(() => {
+    if (open && configured && !config) {
+      void loadConfig();
+    }
+  }, [open, configured, config, loadConfig]);
+
+  const handlePickRootDir = async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    const picked = await bridge.pickDirectory({ title: '통합 모델 루트 폴더 선택', defaultPath: rootDraft || undefined });
+    if (!picked.cancelled && picked.path) {
+      setRootDraft(picked.path);
+    }
+  };
+
+  const handlePickCategoryDir = async (cat: DirFieldKey) => {
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    const picked = await bridge.pickDirectory({ title: '모델 폴더 추가' });
+    if (!picked.cancelled && picked.path) {
+      setDirsDraft((prev) => ({
+        ...prev,
+        [cat]: prev[cat].includes(picked.path) ? prev[cat] : [...prev[cat], picked.path],
+      }));
+    }
+  };
+
+  const handleAddCategoryDir = (cat: DirFieldKey) => {
+    const val = (newPathByCat[cat] || '').trim();
+    if (!val) return;
+    setDirsDraft((prev) => ({
+      ...prev,
+      [cat]: prev[cat].includes(val) ? prev[cat] : [...prev[cat], val],
+    }));
+    setNewPathByCat((prev) => ({ ...prev, [cat]: '' }));
+  };
+
+  const handleRemoveCategoryDir = (cat: DirFieldKey, idx: number) => {
+    setDirsDraft((prev) => ({
+      ...prev,
+      [cat]: prev[cat].filter((_, i) => i !== idx),
+    }));
+  };
+
+  const handleSave = async () => {
+    if (!configured) return;
+    setBusy('save');
+    setNotice(null);
+    try {
+      const res = await updatePcServerConfig(settings, {
+        comfyui_models_root: rootDraft.trim(),
+        ...dirsDraft,
+      });
+      setConfig(res.config);
+      if (res.models) setCounts(res.models);
+      setNotice({ kind: 'ok', text: '모델 폴더 경로를 저장하고 목록을 다시 스캔했습니다.' });
+    } catch (err) {
+      setNotice({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleRescan = async () => {
+    if (!configured) return;
+    setBusy('rescan');
+    setNotice(null);
+    try {
+      const cat = await fetchPcServerModels(settings, true);
+      if (cat?.counts) setCounts(cat.counts);
+      const total = cat?.models?.length ?? 0;
+      setNotice({ kind: 'ok', text: `폴더 재스캔 완료 · 총 ${total}개 모델을 인식했습니다.` });
+    } catch (err) {
+      setNotice({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const totalModels = Object.values(counts).reduce((sum, n) => sum + (Number(n) || 0), 0);
+  const subtitle = !configured
+    ? 'PC 서버 주소를 먼저 연결해 주세요'
+    : totalModels > 0
+      ? `인식된 모델 ${totalModels}개 · 통합 루트 및 카테고리별 경로`
+      : '통합 모델 루트 · 카테고리별 폴더 등록 및 재스캔';
+
+  return (
+    <CollapsibleBlock
+      title="모델 폴더 경로 & 스캔"
+      subtitle={subtitle}
+      defaultOpen={false}
+      open={open}
+      onOpenChange={onOpenChange}
+      headerRight={
+        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-500/12 text-slate-600 dark:text-slate-300 whitespace-nowrap tabular-nums">
+          {totalModels > 0 ? `${totalModels}개` : '경로 설정'}
+        </span>
+      }
+    >
+      <div className="space-y-3.5 pt-2 min-w-0" data-testid="pc-server-model-dirs-card">
+        {!configured ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            PC 서버 연결을 먼저 설정하면 모델 폴더와 스캔을 관리할 수 있습니다.
+          </p>
+        ) : (
+          <>
+            {/* 인식된 모델 카운트 요약 */}
+            {Object.keys(counts).length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {DIR_CATEGORIES.map((c) => {
+                  const n = counts[c.countKey] || 0;
+                  return (
+                    <span
+                      key={c.key}
+                      className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold tabular-nums ${
+                        n > 0
+                          ? 'bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF]'
+                          : 'bg-slate-500/10 text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {c.label} {n}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* 통합 모델 루트 폴더 */}
+            <div className="kora-glass-tile rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  통합 모델 폴더 (ComfyUI models 루트)
+                </label>
+                <button
+                  type="button"
+                  disabled={Boolean(busy)}
+                  onClick={() => void loadConfig()}
+                  className="text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1"
+                >
+                  <RefreshCw className={`w-3 h-3 ${busy === 'load' ? 'animate-spin' : ''}`} />
+                  불러오기
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={rootDraft}
+                  onChange={(e) => setRootDraft(e.target.value)}
+                  placeholder="예: D:\ComfyUI\models (하위 폴더 자동 분류)"
+                  spellCheck={false}
+                  className={`${inputCls} min-w-0 flex-1`}
+                />
+                {isDesktop && (
+                  <button
+                    type="button"
+                    onClick={() => void handlePickRootDir()}
+                    className={btnCls}
+                    title="폴더 선택"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    찾아보기
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                `llm`, `checkpoints`, `diffusion_models`, `loras`, `vae`, `text_encoders`, `upscale_models` 하위 폴더를 자동으로 탐색합니다.
+              </p>
+            </div>
+
+            {/* 카테고리별 개별 폴더 */}
+            <div className="space-y-2">
+              {DIR_CATEGORIES.map((cat) => {
+                const list = dirsDraft[cat.key];
+                return (
+                  <div key={cat.key} className="kora-glass-tile rounded-xl p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                        {cat.label}
+                      </span>
+                      <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                        {list.length}개 경로
+                      </span>
+                    </div>
+                    {list.length > 0 && (
+                      <div className="space-y-1.5">
+                        {list.map((dirPath, idx) => (
+                          <div
+                            key={`${cat.key}-${idx}`}
+                            className="flex items-center gap-1.5 min-w-0"
+                          >
+                            <input
+                              type="text"
+                              value={dirPath}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setDirsDraft((prev) => ({
+                                  ...prev,
+                                  [cat.key]: prev[cat.key].map((x, i) => (i === idx ? v : x)),
+                                }));
+                              }}
+                              spellCheck={false}
+                              className={`${inputCls} min-w-0 flex-1`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveCategoryDir(cat.key, idx)}
+                              aria-label="경로 삭제"
+                              className="kora-btn-glass h-9 w-9 rounded-xl text-rose-500 flex items-center justify-center shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={newPathByCat[cat.key] || ''}
+                        onChange={(e) =>
+                          setNewPathByCat((prev) => ({ ...prev, [cat.key]: e.target.value }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddCategoryDir(cat.key);
+                          }
+                        }}
+                        placeholder={cat.placeholder}
+                        spellCheck={false}
+                        className={`${inputCls} min-w-0 flex-1`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleAddCategoryDir(cat.key)}
+                        className={btnCls}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        추가
+                      </button>
+                      {isDesktop && (
+                        <button
+                          type="button"
+                          onClick={() => void handlePickCategoryDir(cat.key)}
+                          className={btnCls}
+                          aria-label={`${cat.label} 폴더 선택`}
+                        >
+                          <FolderOpen className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {notice && (
+              <div
+                className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-2 ${
+                  notice.kind === 'err'
+                    ? 'bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-300'
+                    : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                {notice.kind === 'err' ? (
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="break-words">{notice.text}</span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => void handleRescan()}
+                className={btnCls}
+              >
+                {busy === 'rescan' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                폴더 재스캔
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => void handleSave()}
+                className={btnPrimaryCls}
+              >
+                {busy === 'save' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                경로 저장 · 재스캔
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </CollapsibleBlock>
+  );
+};
+
+// ───────────── 2. CUDA 런타임 · 엔진 바이너리 관리 ─────────────
+
+export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
+  settings,
+  open,
+  onOpenChange,
+}) => {
+  const configured = hasPcServerConfigured(settings);
+  const [rtData, setRtData] = useState<PcServerRuntimeResponse | null>(null);
+  const [statusData, setStatusData] = useState<PcServerStatus | null>(null);
+  const [busy, setBusy] = useState<'load' | 'ensure' | 'unload' | null>(null);
+  const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const pollRef = useRef<number | null>(null);
+
+  const stopPoll = useCallback(() => {
+    if (pollRef.current !== null) {
+      window.clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  }, []);
+
+  const refresh = useCallback(async () => {
+    if (!configured) return;
+    try {
+      const [rt, st] = await Promise.all([
+        fetchPcServerRuntime(settings),
+        fetchPcServerStatus(settings).catch(() => null),
+      ]);
+      setRtData(rt);
+      if (st) setStatusData(st);
+      if (!rt.install.running) {
+        stopPoll();
+      }
+    } catch (err) {
+      setNotice({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+      stopPoll();
+    }
+  }, [configured, settings.pcServerBaseUrl, settings.pcServerAccessToken, stopPoll]);
+
+  useEffect(() => {
+    if (open && configured && !rtData) {
+      setBusy('load');
+      void refresh().finally(() => setBusy(null));
+    }
+  }, [open, configured, rtData, refresh]);
+
+  useEffect(() => () => stopPoll(), [stopPoll]);
+
+  const handleEnsureRuntime = async (force = false) => {
+    if (!configured) return;
+    setBusy('ensure');
+    setNotice(null);
+    try {
+      const res = await ensurePcServerRuntime(settings, force);
+      setRtData((prev) => (prev ? { ...prev, install: res.install } : prev));
+      setNotice({ kind: 'ok', text: 'CUDA 런타임 및 엔진 바이너리 자동 준비를 시작했습니다.' });
+      stopPoll();
+      pollRef.current = window.setInterval(() => {
+        void refresh();
+      }, 1500);
+    } catch (err) {
+      setNotice({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleUnloadVram = async () => {
+    if (!configured) return;
+    setBusy('unload');
+    setNotice(null);
+    try {
+      await unloadPcServerEngine(settings);
+      await refresh();
+      setNotice({ kind: 'ok', text: '실행 중인 LLM·이미지 엔진을 내려 VRAM을 즉시 해제했습니다.' });
+    } catch (err) {
+      setNotice({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const rt = rtData?.runtime;
+  const install = rtData?.install;
+  const llamaReady = Boolean(rt?.llamaServerPath);
+  const sdReady = Boolean(rt?.sdServerPath);
+  const subtitle = !configured
+    ? 'PC 서버 주소를 먼저 연결해 주세요'
+    : rt
+      ? `${(rt.backend || 'cuda').toUpperCase()}${rt.cuda?.version ? ` ${rt.cuda.version}` : ''} · llama ${llamaReady ? '준비됨' : '미설치'} · sd ${sdReady ? '준비됨' : '미설치'}`
+      : 'GPU/CUDA 감지 · llama-server · sd-server 준비 및 VRAM 해제';
+
+  return (
+    <CollapsibleBlock
+      title="CUDA 런타임 · 엔진 바이너리 관리"
+      subtitle={subtitle}
+      defaultOpen={false}
+      open={open}
+      onOpenChange={onOpenChange}
+      headerRight={
+        <span
+          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+            install?.running
+              ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+              : llamaReady && sdReady
+                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                : 'bg-slate-500/12 text-slate-600 dark:text-slate-300'
+          }`}
+        >
+          {install?.running
+            ? `준비 중 ${install.percent}%`
+            : llamaReady && sdReady
+              ? '준비됨'
+              : '확인 필요'}
+        </span>
+      }
+    >
+      <div className="space-y-3 pt-2 min-w-0" data-testid="pc-server-runtime-card">
+        {!configured ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            PC 서버 연결을 먼저 설정하면 런타임 상태를 확인하고 자동 준비할 수 있습니다.
+          </p>
+        ) : (
+          <>
+            <div className="kora-glass-tile rounded-xl p-3 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Cpu className="w-4 h-4 text-[#3B9EFF] shrink-0" />
+                  <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                    {statusData?.gpu?.deviceName || `${(rt?.backend || 'CUDA').toUpperCase()} 런타임`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy === 'load'}
+                  onClick={() => {
+                    setBusy('load');
+                    void refresh().finally(() => setBusy(null));
+                  }}
+                  className="text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1"
+                >
+                  <RefreshCw className={`w-3 h-3 ${busy === 'load' ? 'animate-spin' : ''}`} />
+                  새로고침
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 font-mono">
+                <div className="truncate">
+                  CUDA: {rt?.cuda?.source === 'system' ? '시스템' : rt?.cuda?.source === 'bundled' ? '내장 번들' : '미감지'}
+                  {rt?.cuda?.version ? ` (v${rt.cuda.version})` : ''}
+                </div>
+                <div className="truncate">
+                  VRAM:{' '}
+                  {statusData?.gpu?.vramTotalMb
+                    ? `${(statusData.gpu.vramUsedMb / 1024).toFixed(1)} / ${(statusData.gpu.vramTotalMb / 1024).toFixed(1)} GB`
+                    : '조회 전'}
+                </div>
+              </div>
+              <div className="space-y-1 pt-1.5 border-t border-slate-200/70 dark:border-white/[0.06] text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">llama-server</span>
+                  <span className={llamaReady ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 dark:text-amber-300 font-semibold'}>
+                    {llamaReady ? '준비됨' : '미설치'}
+                  </span>
+                </div>
+                {rt?.llamaServerPath && (
+                  <p className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                    {rt.llamaServerPath}
+                  </p>
+                )}
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">sd-server</span>
+                  <span className={sdReady ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 dark:text-amber-300 font-semibold'}>
+                    {sdReady ? '준비됨' : '미설치'}
+                  </span>
+                </div>
+                {rt?.sdServerPath && (
+                  <p className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                    {rt.sdServerPath}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {install?.running && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+                  <span className="truncate">{install.message || install.step || '런타임 준비 중...'}</span>
+                  <span className="font-mono font-semibold text-[#3B9EFF]">{install.percent}%</span>
+                </div>
+                <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-[#3B9EFF] transition-all duration-300"
+                    style={{ width: `${Math.min(100, Math.max(0, install.percent))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {install?.error && (
+              <div className="px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span className="break-words">{install.error}</span>
+              </div>
+            )}
+
+            {notice && (
+              <div
+                className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-2 ${
+                  notice.kind === 'err'
+                    ? 'bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-300'
+                    : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                {notice.kind === 'err' ? (
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="break-words">{notice.text}</span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={Boolean(busy) || Boolean(install?.running)}
+                onClick={() => void handleEnsureRuntime(false)}
+                className={`${btnPrimaryCls} flex-1 min-w-[160px]`}
+              >
+                {busy === 'ensure' || install?.running ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                {install?.running ? '런타임 준비 중...' : '원클릭 런타임 자동 준비'}
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => void handleUnloadVram()}
+                className="h-9 px-3 rounded-xl text-xs font-semibold bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/25 text-rose-600 dark:text-rose-300 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+              >
+                {busy === 'unload' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Power className="w-3.5 h-3.5" />
+                )}
+                VRAM 즉시 해제
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </CollapsibleBlock>
+  );
+};
+
+// ───────────── 3. 서버 네트워크 · 포트 · 보안 토큰 ─────────────
+
+export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
+  settings,
+  onUpdateSettings,
+  open,
+  onOpenChange,
+}) => {
+  const configured = hasPcServerConfigured(settings);
+  const [host, setHost] = useState('0.0.0.0');
+  const [port, setPort] = useState('8787');
+  const [authToken, setAuthToken] = useState('');
+  const [authEnabled, setAuthEnabled] = useState(true);
+  const [allowLocalhost, setAllowLocalhost] = useState(true);
+  const [showToken, setShowToken] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState<'load' | 'save' | null>(null);
+  const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  const loadConfig = useCallback(async () => {
+    if (!configured) return;
+    setBusy('load');
+    setNotice(null);
+    try {
+      const cfg = await fetchPcServerConfig(settings);
+      setHost(cfg.host || '0.0.0.0');
+      setPort(String(cfg.port || 8787));
+      setAuthToken(cfg.auth_token || '');
+      setAuthEnabled(cfg.auth_enabled !== false);
+      setAllowLocalhost(cfg.allow_localhost_without_auth !== false);
+      setLoaded(true);
+    } catch (err) {
+      setNotice({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(null);
+    }
+  }, [configured, settings.pcServerBaseUrl, settings.pcServerAccessToken]);
+
+  useEffect(() => {
+    if (open && configured && !loaded) {
+      void loadConfig();
+    }
+  }, [open, configured, loaded, loadConfig]);
+
+  const handleCopyToken = async () => {
+    if (!authToken) return;
+    try {
+      await navigator.clipboard.writeText(authToken);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      /* 무시 */
+    }
+  };
+
+  const handleGenerateToken = () => {
+    const bytes = new Uint8Array(18);
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    const hex = Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    setAuthToken(`rona_${hex}`);
+  };
+
+  const handleSave = async () => {
+    if (!configured) return;
+    const portNum = Math.max(1024, Math.min(65535, Math.round(Number(port) || 8787)));
+    setBusy('save');
+    setNotice(null);
+    try {
+      const res = await updatePcServerConfig(settings, {
+        host: host.trim() || '0.0.0.0',
+        port: portNum,
+        auth_enabled: authEnabled,
+        auth_token: authToken.trim(),
+        allow_localhost_without_auth: allowLocalhost,
+      });
+      setHost(res.config.host);
+      setPort(String(res.config.port));
+      setAuthToken(res.config.auth_token);
+      setAuthEnabled(res.config.auth_enabled);
+      setAllowLocalhost(res.config.allow_localhost_without_auth);
+      if (onUpdateSettings && res.config.auth_token && res.config.auth_token !== settings.pcServerAccessToken) {
+        onUpdateSettings({ pcServerAccessToken: res.config.auth_token });
+      }
+      setNotice({
+        kind: 'ok',
+        text: res.restartRequired
+          ? '저장 완료 · 포트 또는 바인드 주소 변경은 서버 재시작 후 적용됩니다.'
+          : '네트워크 · 보안 토큰 설정을 저장했습니다.',
+      });
+    } catch (err) {
+      setNotice({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const subtitle = !configured
+    ? 'PC 서버 주소를 먼저 연결해 주세요'
+    : loaded
+      ? `${host}:${port} · 인증 ${authEnabled ? '켜짐' : '꺼짐'}`
+      : '포트 · 바인드 주소 · API 인증 토큰 관리';
+
+  return (
+    <CollapsibleBlock
+      title="서버 네트워크 · 포트 · 보안 토큰"
+      subtitle={subtitle}
+      defaultOpen={false}
+      open={open}
+      onOpenChange={onOpenChange}
+      headerRight={
+        <span
+          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+            authEnabled
+              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+          }`}
+        >
+          {authEnabled ? '토큰 보호' : '인증 끔'}
+        </span>
+      }
+    >
+      <div className="space-y-3 pt-2 min-w-0" data-testid="pc-server-network-card">
+        {!configured ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            PC 서버 연결을 먼저 설정하면 네트워크 및 토큰 설정을 관리할 수 있습니다.
+          </p>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="space-y-1 min-w-0">
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  바인드 주소 (host)
+                </label>
+                <input
+                  type="text"
+                  value={host}
+                  onChange={(e) => setHost(e.target.value)}
+                  placeholder="0.0.0.0"
+                  spellCheck={false}
+                  className={inputCls}
+                />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  포트 (port)
+                </label>
+                <input
+                  type="number"
+                  min={1024}
+                  max={65535}
+                  value={port}
+                  onChange={(e) => setPort(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  API 보안 토큰
+                </label>
+                <button
+                  type="button"
+                  onClick={handleGenerateToken}
+                  className="text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1"
+                >
+                  <KeyRound className="w-3 h-3" />
+                  새 토큰 생성
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type={showToken ? 'text' : 'password'}
+                  value={authToken}
+                  onChange={(e) => setAuthToken(e.target.value)}
+                  placeholder="Bearer API 토큰"
+                  spellCheck={false}
+                  className={`${inputCls} min-w-0 flex-1`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowToken((v) => !v)}
+                  className="kora-btn-glass h-9 w-9 rounded-xl flex items-center justify-center shrink-0 text-slate-600 dark:text-slate-300"
+                  aria-label="토큰 표시 전환"
+                >
+                  {showToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyToken()}
+                  className={btnCls}
+                >
+                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied ? '복사됨' : '복사'}
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="kora-glass-tile flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl cursor-pointer">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    외부 접속 API 토큰 인증 사용
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    LAN/Tailscale 원격 기기 접속 시 Bearer 토큰을 검증합니다.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={authEnabled}
+                  onChange={(e) => setAuthEnabled(e.target.checked)}
+                  className="accent-[#3B9EFF] w-4 h-4 shrink-0"
+                />
+              </label>
+
+              <label className="kora-glass-tile flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl cursor-pointer">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    로컬호스트(127.0.0.1) 무인증 허용
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    같은 PC에서 접속하는 요청은 토큰 없이 허용합니다.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={allowLocalhost}
+                  onChange={(e) => setAllowLocalhost(e.target.checked)}
+                  className="accent-[#3B9EFF] w-4 h-4 shrink-0"
+                />
+              </label>
+            </div>
+
+            {notice && (
+              <div
+                className={`px-3 py-2 rounded-xl border text-xs flex items-center gap-2 ${
+                  notice.kind === 'err'
+                    ? 'bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-300'
+                    : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                {notice.kind === 'err' ? (
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="break-words">{notice.text}</span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => void loadConfig()}
+                className={btnCls}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${busy === 'load' ? 'animate-spin' : ''}`} />
+                다시 불러오기
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => void handleSave()}
+                className={btnPrimaryCls}
+              >
+                {busy === 'save' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                네트워크 설정 저장
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </CollapsibleBlock>
+  );
+};

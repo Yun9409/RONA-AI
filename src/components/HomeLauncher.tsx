@@ -4,8 +4,10 @@ import {
   ArrowRight,
   Download,
   PackagePlus,
+  Server,
   SlidersHorizontal,
   X,
+  Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { animate, stagger } from 'animejs';
@@ -13,10 +15,25 @@ import { shouldRunSmoothMotion, stopAnime } from '../utils/animeMotion';
 import type { KoraCartridge } from '../types/cartridge';
 import type { AppTab, EngineSettings, LocalModel } from '../types/studio';
 import {
+  isDesktopApp,
   isNativeAndroidApp,
   KoraOnDevice,
   type OnDeviceEngineStatus,
 } from '../utils/nativeBridge';
+import {
+  getHwAccelModuleState,
+  subscribeHwAccelModule,
+  type HwAccelModuleState,
+} from '../utils/hwAccelModuleStore';
+import {
+  getRonaSyncState,
+  loadRonaSyncPrefs,
+  subscribeRonaSyncPrefs,
+  subscribeRonaSyncState,
+  type RonaSyncPrefs,
+  type RonaSyncRuntimeState,
+} from '../utils/ronaSyncClient';
+import { hasPcServerConfigured } from '../utils/pcServerClient';
 import { isMmprojModelFile } from '../utils/onDeviceLifecycle';
 import { isSdVaultModelPath } from '../utils/sdStudioHelpers';
 import {
@@ -80,14 +97,95 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
   const { t } = useI18n();
   const hubDl = useHubDownloadManager();
   const isNative = isNativeAndroidApp();
+  const isDesktop = isDesktopApp();
   const [engineStatus, setEngineStatus] = useState<OnDeviceEngineStatus | null>(null);
   const [mlKitSnap, setMlKitSnap] = useState<MlKitCapabilitiesSnapshot | null>(null);
+  const [hwAccelMod, setHwAccelMod] = useState<HwAccelModuleState>(() =>
+    getHwAccelModuleState()
+  );
+  const [syncState, setSyncState] = useState<RonaSyncRuntimeState>(() =>
+    getRonaSyncState()
+  );
+  const [syncPrefs, setSyncPrefs] = useState<RonaSyncPrefs>(() =>
+    loadRonaSyncPrefs()
+  );
   const [editMode, setEditMode] = useState(false);
 
   useEffect(() => {
     ensureMlKitCapabilitiesChecked();
-    return subscribeMlKitCapabilities(setMlKitSnap);
+    const unsubMl = subscribeMlKitCapabilities(setMlKitSnap);
+    const unsubHw = subscribeHwAccelModule(setHwAccelMod);
+    const unsubSync = subscribeRonaSyncState(setSyncState);
+    const unsubPrefs = subscribeRonaSyncPrefs(setSyncPrefs);
+    return () => {
+      unsubMl();
+      unsubHw();
+      unsubSync();
+      unsubPrefs();
+    };
   }, []);
+
+  const showHwAccelTile = !isDesktop && hwAccelMod.installed;
+  const pcConfigured = hasPcServerConfigured(settings);
+
+  const serverHubTagline = isDesktop
+    ? '내장 CUDA · 모바일 노드 · 동기화'
+    : 'PC 서버 · 노드 공유 · 동기화';
+
+  const serverHubBadge = useMemo(() => {
+    if (syncState.syncing) {
+      return {
+        label: '동기화 중',
+        tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+      };
+    }
+    if (isDesktop) {
+      return syncPrefs.enabled && syncState.connected
+        ? {
+            label: 'CUDA · 동기화',
+            tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+          }
+        : {
+            label: 'CUDA 실행',
+            tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+          };
+    }
+    if (syncPrefs.enabled && syncState.connected) {
+      return {
+        label: '연결 · 동기화',
+        tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+      };
+    }
+    if (pcConfigured) {
+      return {
+        label: 'PC 설정됨',
+        tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+      };
+    }
+    return {
+      label: '미연결',
+      tone: 'bg-slate-500/12 text-slate-600 dark:text-[#9AA0A6]',
+    };
+  }, [isDesktop, pcConfigured, syncPrefs.enabled, syncState.connected, syncState.syncing]);
+
+  const hwAccelBadge = useMemo(() => {
+    if (!hwAccelMod.enabled) {
+      return {
+        label: '일시 중지',
+        tone: 'bg-slate-500/12 text-slate-600 dark:text-[#9AA0A6]',
+      };
+    }
+    if (settings.llamaAccelerator === 'hexagon') {
+      return {
+        label: 'NPU 우선',
+        tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+      };
+    }
+    return {
+      label: '활성',
+      tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+    };
+  }, [hwAccelMod.enabled, settings.llamaAccelerator]);
 
   const mountedCartridges = useMemo(
     () => cartridges.filter((c) => c.mounted),
@@ -128,7 +226,14 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
   }, [isNative]);
 
   const currentModelLabel = useMemo(() => {
-    if (settings.activeLlmRuntime === 'aicore') {
+    if (settings.pcServerLlmActive && hasPcServerConfigured(settings)) {
+      return (
+        settings.pcServerLlmModelLabel ||
+        settings.pcServerLlmModelId ||
+        (isDesktop ? '내장 CUDA 서버' : 'PC 서버')
+      );
+    }
+    if (!isDesktop && settings.activeLlmRuntime === 'aicore') {
       return mlKitSnap?.baseModelName
         ? `Gemini Nano (${mlKitSnap.baseModelName})`
         : 'Gemini Nano (AICore)';
@@ -342,23 +447,102 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
             </div>
           </div>
 
-          {otherMountedCartridges.length === 0 ? (
-            <button
-              type="button"
-              onClick={onOpenVault}
-              className="kora-surface-interactive w-full rounded-[22px] p-8 text-center space-y-2"
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+            {/* Dedicated Module Tile: 서버 · 기기 연동 */}
+            <motion.div
+              layout
+              transition={{
+                layout: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+              }}
+              data-testid="home-tile-server-hub"
+              className="kora-cartridge rounded-[22px] flex flex-col"
             >
-              <PackagePlus className="w-6 h-6 mx-auto text-[var(--kora-text-muted)]" strokeWidth={1.75} />
-              <p className="text-sm font-semibold text-[var(--kora-text)]">
-                표시할 앱이 없습니다
-              </p>
-              <p className="text-xs text-[var(--kora-text-muted)]">
-                앱 관리에서 원하는 기능을 추가하세요
-              </p>
-            </button>
-          ) : (
-            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-              {otherMountedCartridges.map((pack, idx) => {
+              <button
+                type="button"
+                onClick={(e) => onOpenApp('server_hub', getClickOrigin(e), '#0284C7')}
+                className="flex-1 text-left p-3.5 sm:p-4 flex flex-col justify-between min-h-[148px] sm:min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)]"
+              >
+                <div className="flex items-start justify-between gap-2 w-full">
+                  <div
+                    className="w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] sm:rounded-[14px] flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: 'color-mix(in srgb, #0284C7 13%, transparent)',
+                      border: '1px solid color-mix(in srgb, #0284C7 24%, transparent)',
+                      color: '#0284C7',
+                    }}
+                  >
+                    <Server className="w-5 h-5" strokeWidth={1.75} />
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold leading-tight whitespace-nowrap shrink-0 max-w-[96px] truncate ${serverHubBadge.tone}`}
+                  >
+                    {serverHubBadge.label}
+                  </span>
+                </div>
+
+                <div className="mt-4 space-y-1 min-w-0 w-full">
+                  <p className="text-[11px] font-medium text-[var(--kora-text-muted)] truncate">
+                    {isDesktop ? '데스크톱 허브' : '기기 연동'}
+                  </p>
+                  <h3 className="text-[14.5px] sm:text-[15px] font-semibold tracking-tight text-[var(--kora-text)] truncate">
+                    서버 · 기기 연동
+                  </h3>
+                  <p className="text-[11px] sm:text-xs tracking-[-0.02em] text-[var(--kora-text-secondary)] leading-snug truncate">
+                    {serverHubTagline}
+                  </p>
+                </div>
+              </button>
+            </motion.div>
+
+            {/* Dedicated Module Tile: Hexagon · MoE (Android installed only) */}
+            {showHwAccelTile && (
+              <motion.div
+                layout
+                transition={{
+                  layout: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+                }}
+                data-testid="home-tile-hw-accel"
+                className="kora-cartridge rounded-[22px] flex flex-col"
+              >
+                <button
+                  type="button"
+                  onClick={(e) => onOpenApp('hw_accel', getClickOrigin(e), '#3B9EFF')}
+                  className="flex-1 text-left p-3.5 sm:p-4 flex flex-col justify-between min-h-[148px] sm:min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)]"
+                >
+                  <div className="flex items-start justify-between gap-2 w-full">
+                    <div
+                      className="w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] sm:rounded-[14px] flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: 'color-mix(in srgb, #3B9EFF 13%, transparent)',
+                        border: '1px solid color-mix(in srgb, #3B9EFF 24%, transparent)',
+                        color: '#3B9EFF',
+                      }}
+                    >
+                      <Zap className="w-5 h-5" strokeWidth={1.75} />
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold leading-tight whitespace-nowrap shrink-0 max-w-[96px] truncate ${hwAccelBadge.tone}`}
+                    >
+                      {hwAccelBadge.label}
+                    </span>
+                  </div>
+
+                  <div className="mt-4 space-y-1 min-w-0 w-full">
+                    <p className="text-[11px] font-medium text-[var(--kora-text-muted)] truncate">
+                      하드웨어 가속
+                    </p>
+                    <h3 className="text-[14.5px] sm:text-[15px] font-semibold tracking-tight text-[var(--kora-text)] truncate">
+                      Hexagon · MoE
+                    </h3>
+                    <p className="text-[11px] sm:text-xs tracking-[-0.02em] text-[var(--kora-text-secondary)] leading-snug truncate">
+                      Hexagon NPU · MoE 오프로드
+                    </p>
+                  </div>
+                </button>
+              </motion.div>
+            )}
+
+            {otherMountedCartridges.map((pack, idx) => {
                 const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
                 const isLanaTile =
                   pack.kind === 'builtin_sd_studio' || pack.id === 'pack-sd-studio';
@@ -389,7 +573,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                       type="button"
                       disabled={editMode}
                       onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
-                      className="flex-1 text-left p-3.5 sm:p-4 flex flex-col justify-between min-h-[144px] sm:min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)] disabled:cursor-default"
+                      className="flex-1 text-left p-3.5 sm:p-4 flex flex-col justify-between min-h-[148px] sm:min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)] disabled:cursor-default"
                     >
                       {isLanaTile && !pack.iconDataUrl ? (
                         <div className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 flex items-center justify-center bg-transparent">
@@ -421,14 +605,14 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                         </div>
                       )}
 
-                      <div className="mt-4 space-y-1 min-w-0">
+                      <div className="mt-4 space-y-1 min-w-0 w-full">
                         <p className="text-[11px] font-medium text-[var(--kora-text-muted)] truncate tabular-nums">
                           {metaLabel}
                         </p>
                         <h3 className="text-[14.5px] sm:text-[15px] font-semibold tracking-tight text-[var(--kora-text)] truncate">
                           {pack.name}
                         </h3>
-                        <p className="text-[11px] sm:text-xs tracking-[-0.02em] text-[var(--kora-text-secondary)] leading-snug break-keep line-clamp-2">
+                        <p className="text-[11px] sm:text-xs tracking-[-0.02em] text-[var(--kora-text-secondary)] leading-snug truncate">
                           {pack.subtitle}
                         </p>
                       </div>
@@ -479,8 +663,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                   </motion.div>
                 );
               })}
-            </div>
-          )}
+          </div>
         </section>
       </div>
     </div>

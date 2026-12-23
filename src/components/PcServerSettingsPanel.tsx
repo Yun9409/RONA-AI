@@ -1818,7 +1818,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <Server className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
           <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-            데이터 동기화 · 모바일 노드 · 원격 업데이트는 서버 · 기기 연동 탭에서 관리합니다.
+            데이터 동기화 · 모바일 노드 · 원격 업데이트는 홈 &gt; 서버 · 기기 연동에서 관리합니다.
           </span>
         </div>
         {onOpenServerSection && (
@@ -1827,7 +1827,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
             onClick={onOpenServerSection}
             className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-semibold text-[var(--kora-accent-text)] shrink-0 whitespace-nowrap"
           >
-            서버 · 기기 연동
+            홈 &gt; 서버 · 기기 연동 열기
           </button>
         )}
       </div>

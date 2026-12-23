@@ -16,6 +16,8 @@ export type AppTab =
   | 'aicore'
   | 'presets'
   | 'agents'
+  | 'server_hub'
+  | 'hw_accel'
   | 'settings'
   | 'pack';
 

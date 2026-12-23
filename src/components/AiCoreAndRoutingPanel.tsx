@@ -19,6 +19,7 @@ import type {
 } from '../types/studio';
 import { DEFAULT_AUXILIARY_MODEL_ROUTING } from '../data/defaults';
 import {
+  isDesktopApp,
   isNativeAndroidApp,
   KoraOnDevice,
   type ScannedLocalFile,
@@ -354,11 +355,18 @@ const LTM_ENGINE_CHOICE_OPTIONS: Array<{ value: AuxiliaryEngineChoice; label: st
   { value: 'mlkit_summarization', label: 'ML Kit 요약 전용 API (Summarization)' },
 ];
 
+const DESKTOP_ENGINE_CHOICE_OPTIONS: Array<{ value: AuxiliaryEngineChoice; label: string }> = [
+  { value: 'main', label: '메인 엔진 그대로' },
+  { value: 'local_model', label: '지정 로컬 모델 (GGUF)' },
+  { value: 'api', label: '원격 API' },
+];
+
 export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCardProps> = ({
   settings,
   models,
   onUpdateRouting,
 }) => {
+  const isDesktop = isDesktopApp();
   const routing: AuxiliaryModelRouting =
     settings.auxiliaryModelRouting ?? DEFAULT_AUXILIARY_MODEL_ROUTING;
   const localLlms = models.filter((m) => m.category === 'llm' && Boolean(m.filePath));
@@ -407,7 +415,12 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
             }
             className="text-[12px] font-medium rounded-xl px-2.5 py-1.5 bg-white/80 dark:bg-zinc-800/90 border border-black/[0.08] dark:border-white/[0.1] text-zinc-900 dark:text-zinc-100 outline-none"
           >
-            {(key === 'ltm' ? LTM_ENGINE_CHOICE_OPTIONS : ENGINE_CHOICE_OPTIONS).map((opt) => (
+            {(isDesktop
+              ? DESKTOP_ENGINE_CHOICE_OPTIONS
+              : key === 'ltm'
+                ? LTM_ENGINE_CHOICE_OPTIONS
+                : ENGINE_CHOICE_OPTIONS
+            ).map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
               </option>
@@ -454,7 +467,9 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
             용도별 보조 모델 &amp; RAM 자동 전환
           </h4>
           <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
-            LTM 요약·이미지 장면 프롬프트·번역 등 보조 작업에 가벼운 모델(Gemini Nano 등)을 배정합니다. 모바일 RAM 부족 시 메인 모델을 안전하게 내린 뒤 보조 작업을 실행하고 자동 복귀합니다.
+            {isDesktop
+              ? 'LTM 요약·이미지 장면 프롬프트·번역 등 보조 작업에 경량 모델을 배정합니다. 메모리 부족 시 메인 모델을 안전하게 내린 뒤 보조 작업을 실행하고 자동 복귀합니다.'
+              : 'LTM 요약·이미지 장면 프롬프트·번역 등 보조 작업에 가벼운 모델(Gemini Nano 등)을 배정합니다. 모바일 RAM 부족 시 메인 모델을 안전하게 내린 뒤 보조 작업을 실행하고 자동 복귀합니다.'}
           </p>
         </div>
       </div>
@@ -489,6 +504,7 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
           />
         </label>
 
+        {!isDesktop && (
         <label className="flex items-center justify-between gap-3 cursor-pointer">
           <div>
             <div className="text-[12px] font-medium text-zinc-800 dark:text-zinc-200">
@@ -510,6 +526,7 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
             className="w-4 h-4 accent-indigo-500 rounded shrink-0"
           />
         </label>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
           <div className="flex items-center justify-between gap-2 rounded-xl bg-black/[0.025] dark:bg-white/[0.03] px-3 py-2">

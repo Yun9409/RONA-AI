@@ -91,7 +91,22 @@ export function uninstallHwAccelModule(): HwAccelModuleState {
 
 export function subscribeHwAccelModule(listener: Listener): () => void {
   listeners.add(listener);
+  const onStorage = (ev: StorageEvent) => {
+    if (ev.key === STORAGE_KEY || ev.key === null) {
+      try {
+        listener(getHwAccelModuleState());
+      } catch {
+        // ignore listener error
+      }
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', onStorage);
+  }
   return () => {
     listeners.delete(listener);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', onStorage);
+    }
   };
 }

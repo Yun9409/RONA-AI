@@ -14,6 +14,7 @@ import {
   Database,
   Download,
   Edit3,
+  ExternalLink,
   Eye,
   EyeOff,
   Globe,
@@ -45,13 +46,13 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { animate } from 'animejs';
-import { PcServerConnectionCard, PcServerSettingsPanel } from './PcServerSettingsPanel';
-import { PcServerRemoteUpdateCard } from './PcServerRemoteUpdateCard';
-import { DesktopSettingsCard } from './DesktopSettingsCard';
-import { DataSyncSettingsCard } from './DataSyncSettingsCard';
-import { MobileNodeShareCard } from './MobileNodeShareCard';
-import { MobileNodeSettingsCard } from './MobileNodeSettingsCard';
+import { PcServerSettingsPanel } from './PcServerSettingsPanel';
 import { HexagonMoeSettingsModule } from './HexagonMoeSettingsModule';
+import {
+  getDesktopBridge,
+  type DesktopUpdateCheckResult,
+  type DesktopUpdateProgress,
+} from '../utils/desktopBridgeAdapter';
 import {
   getHwAccelModuleState,
   installHwAccelModule,
@@ -182,7 +183,6 @@ import { ModelHubTokenCard } from './ModelHubTokenCard';
 
 export type SettingsSectionTab =
   | 'general'
-  | 'server'
   | 'ai_engine'
   | 'image'
   | 'memory_rag'
@@ -208,6 +208,7 @@ interface EngineSettingsViewProps {
   onOpenChat: () => void;
   onOpenImageStudio: () => void;
   onOpenSdStudio?: () => void;
+  onOpenServerHub?: () => void;
   onOpenModelHub?: (ctx: ModelHubLaunchContext) => void;
   focusHubTokens?: boolean;
   wallpaperDataUrl?: string;
@@ -282,6 +283,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   onClearSavedTokens,
   onOpenChat,
   onOpenSdStudio,
+  onOpenServerHub,
   onOpenModelHub,
   focusHubTokens = false,
   wallpaperDataUrl = '',
@@ -350,12 +352,6 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     api: true,
     imageApi: true,
     pcServer: false,
-    serverDesktop: false,
-    serverMobileNode: false,
-    serverPcConn: false,
-    serverSync: false,
-    serverMobileShare: false,
-    serverRemoteUpdate: false,
     updates: true,
     systemPrefs: true,
     chatDisplay: false,
@@ -465,6 +461,12 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   const [installedVersionClean, setInstalledVersionClean] = useState<string>('');
   const [showManifestEditor, setShowManifestEditor] = useState(false);
   const [installingApk, setInstallingApk] = useState(false);
+  const [desktopVersion, setDesktopVersion] = useState<string>('');
+  const [desktopUpdateInfo, setDesktopUpdateInfo] = useState<DesktopUpdateCheckResult | null>(null);
+  const [desktopCheckingUpdate, setDesktopCheckingUpdate] = useState(false);
+  const [desktopInstallingUpdate, setDesktopInstallingUpdate] = useState(false);
+  const [desktopUpdateProgress, setDesktopUpdateProgress] = useState<DesktopUpdateProgress | null>(null);
+  const [desktopUpdateError, setDesktopUpdateError] = useState<string | null>(null);
   const [engineStatus, setEngineStatus] = useState<OnDeviceEngineStatus | null>(null);
   const [liteRtInfo, setLiteRtInfo] = useState<ActiveLiteRtRuntimeInfo | null>(() =>
     getActiveLiteRtRuntimeInfo()
@@ -635,11 +637,96 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   }, [focusHubTokens]);
 
   const isDesktop = isDesktopApp();
+
+  useEffect(() => {
+    if (!isDesktop) return;
+    const bridge = getDesktopBridge();
+    if (!bridge) return;
+    let active = true;
+    void bridge
+      .getServerInfo()
+      .then((info) => {
+        if (active && info?.version) {
+          setDesktopVersion(info.version.replace(/^v/i, ''));
+        }
+      })
+      .catch(() => undefined);
+    const unsubProgress = bridge.onDesktopUpdateProgress?.((prog) => {
+      if (!active) return;
+      setDesktopUpdateProgress(prog);
+      if (prog.stage === 'error') {
+        setDesktopUpdateError(prog.message || '업데이트 다운로드 중 오류가 발생했습니다.');
+        setDesktopInstallingUpdate(false);
+      }
+    });
+    return () => {
+      active = false;
+      unsubProgress?.();
+    };
+  }, [isDesktop]);
+
+  const handleCheckDesktopUpdate = async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge?.checkDesktopUpdate || desktopCheckingUpdate || desktopInstallingUpdate) return;
+    setDesktopCheckingUpdate(true);
+    setDesktopUpdateError(null);
+    setDesktopUpdateProgress(null);
+    try {
+      const res = await bridge.checkDesktopUpdate();
+      setDesktopUpdateInfo(res);
+      if (res.currentVersion) {
+        setDesktopVersion(res.currentVersion.replace(/^v/i, ''));
+      }
+      if (!res.ok) {
+        setDesktopUpdateError(res.error || '최신 릴리스 정보를 조회하지 못했습니다.');
+      }
+    } catch (err) {
+      setDesktopUpdateError(
+        err instanceof Error ? err.message : '업데이트 확인 중 오류가 발생했습니다.'
+      );
+    } finally {
+      setDesktopCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallDesktopUpdate = async () => {
+    const bridge = getDesktopBridge();
+    if (
+      !bridge?.downloadAndInstallUpdate ||
+      desktopInstallingUpdate ||
+      !desktopUpdateInfo?.downloadUrl
+    ) {
+      return;
+    }
+    setDesktopInstallingUpdate(true);
+    setDesktopUpdateError(null);
+    setDesktopUpdateProgress({
+      stage: 'downloading',
+      receivedBytes: 0,
+      totalBytes: desktopUpdateInfo.assetSize || 0,
+      percent: 0,
+      message: 'Windows 설치 파일 다운로드 준비 중...',
+    });
+    try {
+      const res = await bridge.downloadAndInstallUpdate({
+        downloadUrl: desktopUpdateInfo.downloadUrl,
+        assetName: desktopUpdateInfo.assetName,
+        expectedSha256: desktopUpdateInfo.expectedSha256,
+      });
+      if (!res.ok) {
+        setDesktopUpdateError(res.error || '업데이트 설치를 시작하지 못했습니다.');
+        setDesktopInstallingUpdate(false);
+      }
+    } catch (err) {
+      setDesktopUpdateError(
+        err instanceof Error ? err.message : '업데이트 설치 실행에 실패했습니다.'
+      );
+      setDesktopInstallingUpdate(false);
+    }
+  };
+
   const sectionBlockKeys: Record<SettingsSectionTab, Array<keyof typeof openBlocks>> = {
     general: ['systemPrefs', 'chatDisplay', 'personas', 'chatColors', 'updates'],
-    server: isDesktop
-      ? ['serverDesktop', 'serverMobileNode', 'serverSync', 'serverRemoteUpdate']
-      : ['serverPcConn', 'serverSync', 'serverMobileShare', 'serverRemoteUpdate'],
     ai_engine: ['hubTokens', 'pcServer', 'api', 'auxRouting', 'loader', 'template', 'samplingBasic', 'samplingAdv', 'streamDiag'],
     image: ['imageApi'],
     memory_rag: ['ltmSettings', 'ragSettings'],
@@ -1415,50 +1502,19 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           </button>
         </div>
 
-        {/* Settings Hub — 6-Tile Section Switcher (with dedicated Server & Device Sync tile) */}
+        {/* Modern 5-Category Segmented Tab Switcher */}
         <div
           role="tablist"
           aria-label="설정 섹션"
-          className="kora-surface p-1.5 rounded-2xl grid grid-cols-2 sm:grid-cols-3 items-stretch gap-1.5 w-full"
+          className="kora-surface p-1 rounded-2xl grid grid-cols-5 items-center gap-1 w-full overflow-hidden"
         >
           {(
             [
-              {
-                id: 'general',
-                label: t('settings.tab.general'),
-                desc: '테마 · 언어 · 화면 · 페르소나',
-                icon: Settings,
-              },
-              {
-                id: 'server',
-                label: '서버 · 기기 연동',
-                desc: 'PC 서버 · 모바일 노드 · 데이터 동기화',
-                icon: Server,
-              },
-              {
-                id: 'ai_engine',
-                label: t('settings.tab.ai_engine'),
-                desc: 'LLM · API · 모델 허브',
-                icon: Cpu,
-              },
-              {
-                id: 'image',
-                label: t('settings.tab.image'),
-                desc: '이미지 백엔드 · 프롬프트',
-                icon: ImageIcon,
-              },
-              {
-                id: 'memory_rag',
-                label: t('settings.tab.memory_rag'),
-                desc: '장기기억 · 지식 검색',
-                icon: Brain,
-              },
-              {
-                id: 'data_backup',
-                label: t('settings.tab.data_backup'),
-                desc: '백업 · 복원 · 캐시',
-                icon: Database,
-              },
+              { id: 'general', label: t('settings.tab.general'), icon: Settings },
+              { id: 'ai_engine', label: t('settings.tab.ai_engine'), icon: Cpu },
+              { id: 'image', label: t('settings.tab.image'), icon: ImageIcon },
+              { id: 'memory_rag', label: t('settings.tab.memory_rag'), icon: Brain },
+              { id: 'data_backup', label: t('settings.tab.data_backup'), icon: Database },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -1470,10 +1526,10 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 role="tab"
                 aria-selected={selected}
                 onClick={() => setActiveSection(item.id)}
-                className={`relative min-w-0 w-full min-h-[54px] px-2.5 py-2 rounded-xl text-left flex items-center gap-2 overflow-hidden transition-colors ${
+                className={`relative min-w-0 w-full h-10 px-0.5 sm:px-2.5 rounded-xl text-[10px] sm:text-xs font-semibold leading-none tracking-tight sm:tracking-normal flex items-center justify-center whitespace-nowrap overflow-hidden transition-colors ${
                   selected
                     ? 'text-[var(--kora-accent-text)]'
-                    : 'text-slate-600 dark:text-[#9AA0A6] hover:text-slate-900 dark:hover:text-[#E3E3E3]'
+                    : 'text-slate-500 dark:text-[#9AA0A6] hover:text-slate-800 dark:hover:text-[#E3E3E3]'
                 }`}
               >
                 {selected && (
@@ -1483,22 +1539,9 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     className="kora-glass-pill absolute inset-0 rounded-xl z-0"
                   />
                 )}
-                <span
-                  className={`relative z-10 w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                    selected
-                      ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
-                      : 'bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                </span>
-                <span className="relative z-10 min-w-0 flex-1">
-                  <span className="block text-xs font-semibold leading-tight truncate">
-                    {item.label}
-                  </span>
-                  <span className="block text-[10px] text-slate-500 dark:text-[#9AA0A6] leading-tight truncate mt-0.5">
-                    {item.desc}
-                  </span>
+                <span className="relative z-10 inline-flex items-center justify-center gap-1 min-w-0 max-w-full">
+                  <Icon className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
+                  <span className="truncate">{item.label}</span>
                 </span>
               </button>
             );
@@ -1607,8 +1650,8 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               )}
             </div>
 
-            {/* 4-Way Segmented Switcher: 원격 API | Server | 로컬 모델 | AICore */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-2xl bg-slate-900/[0.06] dark:bg-white/[0.05] border border-slate-200/70 dark:border-white/[0.08]">
+            {/* Segmented Engine Switcher: Desktop 3-way (API | Server | Local) / Mobile 4-way (+ AICore) */}
+            <div className={`grid ${isDesktop ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'} gap-1.5 p-1 rounded-2xl bg-slate-900/[0.06] dark:bg-white/[0.05] border border-slate-200/70 dark:border-white/[0.08]`}>
               <button
                 type="button"
                 disabled={Boolean(switchingRuntime)}
@@ -1660,23 +1703,25 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 )}
                 <span>로컬 모델</span>
               </button>
-              <button
-                type="button"
-                disabled={Boolean(switchingRuntime)}
-                onClick={() => void handleActivateAiCore()}
-                className={`min-h-[38px] px-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap disabled:opacity-60 ${
-                  activeEngineTab === 'aicore'
-                    ? 'bg-violet-500 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {switchingRuntime === 'aicore' ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                ) : (
-                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span>AICore</span>
-              </button>
+              {!isDesktop && (
+                <button
+                  type="button"
+                  disabled={Boolean(switchingRuntime)}
+                  onClick={() => void handleActivateAiCore()}
+                  className={`min-h-[38px] px-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap disabled:opacity-60 ${
+                    activeEngineTab === 'aicore'
+                      ? 'bg-violet-500 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {switchingRuntime === 'aicore' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>AICore</span>
+                </button>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
@@ -1807,200 +1852,278 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           </CollapsibleBlock>
         )}
 
-        {/* SYSTEM TAB — APK Update Check Only */}
+        {/* SYSTEM TAB — App Version & Update (Desktop .exe / Android APK) */}
         {activeSection === 'general' && (
           <CollapsibleBlock
             title="앱 버전 · 업데이트"
-            subtitle={installedOverview}
+            subtitle={
+              isDesktop
+                ? desktopVersion
+                  ? `RONA Desktop v${desktopVersion}`
+                  : 'RONA Desktop'
+                : installedOverview
+            }
             open={openBlocks.updates}
             onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, updates: v }))}
           >
-            <div className="space-y-3.5 pt-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/[0.04] dark:bg-white/[0.04] px-3.5 py-2.5">
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
-                    Rona AI {installedVersionClean || '버전 확인 중'}
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    앱 본체(APK) 업데이트만 확인합니다. 모듈과 데이터는 홈의 앱 관리에서 갱신할 수 있습니다.
-                  </p>
-                </div>
-                <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0">
-                  {updateSummary?.apkUpdateAvailable
-                    ? '업데이트 가능'
-                    : updateSummary
-                      ? '최신'
-                      : '확인 전'}
-                </span>
-              </div>
-
-              <div className="flex flex-col sm:flex-row gap-2">
-                <button
-                  type="button"
-                  disabled={updatingComponents}
-                  onClick={() => void handleOneClickComponentUpdate()}
-                  className="kora-btn-primary flex-1 min-h-[44px] px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
-                >
-                  {updatingComponents ? (
-                    <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
-                  ) : (
-                    <CloudDownload className="w-4 h-4 shrink-0" />
-                  )}
-                  <span>
-                    {updatingComponents
-                      ? updateStepText || '최신 APK 확인 중...'
-                      : 'APK 업데이트 확인'}
+            {isDesktop ? (
+              <div className="space-y-3.5 pt-2" data-testid="desktop-update-panel">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/[0.04] dark:bg-white/[0.04] px-3.5 py-2.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                      RONA Desktop {desktopVersion ? `v${desktopVersion}` : '버전 확인 중'}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Windows 설치 파일(.exe) 최신 릴리스를 확인하고 SHA-256 검증 후 바로 설치합니다.
+                    </p>
+                    {desktopUpdateInfo?.currentBuiltAt && (
+                      <p className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                        현재 빌드: {new Date(desktopUpdateInfo.currentBuiltAt).toLocaleString('ko-KR')}
+                      </p>
+                    )}
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 ${
+                      desktopUpdateInfo?.hasUpdate
+                        ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                        : desktopUpdateInfo?.ok
+                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                          : 'bg-slate-500/12 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {desktopUpdateInfo?.hasUpdate
+                      ? '업데이트 가능'
+                      : desktopUpdateInfo?.ok
+                        ? '최신'
+                        : '확인 전'}
                   </span>
-                </button>
+                </div>
 
-                {isNative && updateSummary?.apkUpdateAvailable && updateSummary.apkUrl && (
+                <div className="flex flex-col sm:flex-row gap-2">
                   <button
                     type="button"
-                    disabled={installingApk}
-                    onClick={() => void handleInstallApkUpdate()}
-                    className="min-h-[44px] px-4 rounded-xl border border-[#3B9EFF]/50 bg-[#3B9EFF]/10 text-[#2563EB] dark:text-[#60A5FA] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                    disabled={desktopCheckingUpdate || desktopInstallingUpdate}
+                    onClick={() => void handleCheckDesktopUpdate()}
+                    className="kora-btn-primary flex-1 min-h-[44px] px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
                   >
-                    {installingApk ? (
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    {desktopCheckingUpdate ? (
+                      <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
                     ) : (
-                      <CloudDownload className="w-3.5 h-3.5" />
+                      <CloudDownload className="w-4 h-4 shrink-0" />
                     )}
-                    {installingApk
-                      ? 'APK 다운로드 중...'
-                      : `APK 설치 (v${updateSummary.apkVersion || '최신'})`}
+                    <span>
+                      {desktopCheckingUpdate
+                        ? '최신 Windows 앱(.exe) 확인 중...'
+                        : 'Windows 앱(.exe) 업데이트 확인'}
+                    </span>
                   </button>
+
+                  {desktopUpdateInfo?.ok &&
+                    desktopUpdateInfo.hasUpdate &&
+                    desktopUpdateInfo.downloadUrl && (
+                      <button
+                        type="button"
+                        disabled={desktopInstallingUpdate}
+                        onClick={() => void handleInstallDesktopUpdate()}
+                        className="min-h-[44px] px-4 rounded-xl border border-[#3B9EFF]/50 bg-[#3B9EFF]/10 text-[#2563EB] dark:text-[#60A5FA] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                      >
+                        {desktopInstallingUpdate ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        {desktopInstallingUpdate
+                          ? '다운로드 · 설치 중...'
+                          : '지금 다운로드 · 설치'}
+                      </button>
+                    )}
+                </div>
+
+                {(desktopInstallingUpdate || desktopUpdateProgress) && desktopUpdateProgress && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      <span className="truncate">{desktopUpdateProgress.message}</span>
+                      <span className="font-mono font-semibold text-[#3B9EFF]">
+                        {Math.min(100, Math.max(0, Math.round(desktopUpdateProgress.percent)))}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-white/[0.08] overflow-hidden">
+                      <div
+                        className="h-full bg-[#3B9EFF] transition-all duration-200"
+                        style={{
+                          width: `${Math.min(100, Math.max(0, Math.round(desktopUpdateProgress.percent)))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {desktopUpdateInfo?.ok && (
+                  <div className="px-3.5 py-2.5 rounded-xl border bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span className="break-words">
+                        {desktopUpdateInfo.hasUpdate
+                          ? `새 Windows 릴리스(${desktopUpdateInfo.assetName || `v${desktopUpdateInfo.latestVersion}`})를 설치할 수 있습니다.`
+                          : `현재 최신 RONA Desktop(v${desktopUpdateInfo.currentVersion})을 사용 중입니다.`}
+                      </span>
+                    </div>
+                    {desktopUpdateInfo.releaseUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void getDesktopBridge()?.openExternal(desktopUpdateInfo.releaseUrl)
+                        }
+                        className="text-[11px] font-semibold inline-flex items-center gap-1 underline shrink-0"
+                      >
+                        릴리스 보기
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {desktopUpdateError && (
+                  <div className="px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span className="break-words">{desktopUpdateError}</span>
+                  </div>
                 )}
               </div>
-
-              {(updatingComponents || installingApk) && updateProgressPct !== null && (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    <span className="truncate">{updateStepText || '다운로드 중...'}</span>
-                    <span className="font-mono font-semibold text-[#3B9EFF]">
-                      {updateProgressPct}%
-                    </span>
+            ) : (
+              <div className="space-y-3.5 pt-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/[0.04] dark:bg-white/[0.04] px-3.5 py-2.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                      Rona AI {installedVersionClean || '버전 확인 중'}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      앱 본체(APK) 업데이트만 확인합니다. 모듈과 데이터는 홈의 앱 관리에서 갱신할 수 있습니다.
+                    </p>
                   </div>
-                  <div className="h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-white/[0.08] overflow-hidden">
-                    <div
-                      className="h-full bg-[#3B9EFF] transition-all duration-200"
-                      style={{ width: `${Math.min(100, Math.max(0, updateProgressPct))}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {updateSummary?.notice && (
-                <div
-                  className={`px-3.5 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
-                    updateSummary.rows.some((r) => r.state === 'error')
-                      ? 'bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-300'
-                      : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    {updateSummary.rows.some((r) => r.state === 'error') ? (
-                      <AlertCircle className="w-4 h-4 shrink-0" />
-                    ) : (
-                      <Check className="w-4 h-4 shrink-0" />
-                    )}
-                    <span className="break-words">{updateSummary.notice}</span>
-                  </div>
-                  <span className="text-[11px] opacity-75 font-mono tabular-nums shrink-0">
-                    {updateSummary.checkedAt}
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0">
+                    {updateSummary?.apkUpdateAvailable
+                      ? '업데이트 가능'
+                      : updateSummary
+                        ? '최신'
+                        : '확인 전'}
                   </span>
                 </div>
-              )}
 
-              {updateError && (
-                <div className="px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{updateError}</span>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    disabled={updatingComponents}
+                    onClick={() => void handleOneClickComponentUpdate()}
+                    className="kora-btn-primary flex-1 min-h-[44px] px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
+                  >
+                    {updatingComponents ? (
+                      <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+                    ) : (
+                      <CloudDownload className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>
+                      {updatingComponents
+                        ? updateStepText || '최신 APK 확인 중...'
+                        : 'APK 업데이트 확인'}
+                    </span>
+                  </button>
+
+                  {isNative && updateSummary?.apkUpdateAvailable && updateSummary.apkUrl && (
+                    <button
+                      type="button"
+                      disabled={installingApk}
+                      onClick={() => void handleInstallApkUpdate()}
+                      className="min-h-[44px] px-4 rounded-xl border border-[#3B9EFF]/50 bg-[#3B9EFF]/10 text-[#2563EB] dark:text-[#60A5FA] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                    >
+                      {installingApk ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <CloudDownload className="w-3.5 h-3.5" />
+                      )}
+                      {installingApk
+                        ? 'APK 다운로드 중...'
+                        : `APK 설치 (v${updateSummary.apkVersion || '최신'})`}
+                    </button>
+                  )}
                 </div>
-              )}
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setShowManifestEditor((v) => !v)}
-                  className="text-slate-500 dark:text-slate-400 hover:text-[#3B9EFF] font-medium"
-                >
-                  {showManifestEditor ? '업데이트 주소 설정 닫기' : '업데이트 주소 설정'}
-                </button>
+                {(updatingComponents || installingApk) && updateProgressPct !== null && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      <span className="truncate">{updateStepText || '다운로드 중...'}</span>
+                      <span className="font-mono font-semibold text-[#3B9EFF]">
+                        {updateProgressPct}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-white/[0.08] overflow-hidden">
+                      <div
+                        className="h-full bg-[#3B9EFF] transition-all duration-200"
+                        style={{ width: `${Math.min(100, Math.max(0, updateProgressPct))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {updateSummary?.notice && (
+                  <div
+                    className={`px-3.5 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                      updateSummary.rows.some((r) => r.state === 'error')
+                        ? 'bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-300'
+                        : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {updateSummary.rows.some((r) => r.state === 'error') ? (
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <Check className="w-4 h-4 shrink-0" />
+                      )}
+                      <span className="break-words">{updateSummary.notice}</span>
+                    </div>
+                    <span className="text-[11px] opacity-75 font-mono tabular-nums shrink-0">
+                      {updateSummary.checkedAt}
+                    </span>
+                  </div>
+                )}
+
+                {updateError && (
+                  <div className="px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{updateError}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setShowManifestEditor((v) => !v)}
+                    className="text-slate-500 dark:text-slate-400 hover:text-[#3B9EFF] font-medium"
+                  >
+                    {showManifestEditor ? '업데이트 주소 설정 닫기' : '업데이트 주소 설정'}
+                  </button>
+                </div>
+
+                {showManifestEditor && (
+                  <div className="kora-glass-tile space-y-2 p-3 rounded-xl">
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      APK 업데이트 주소
+                    </label>
+                    <input
+                      type="text"
+                      value={settings.componentManifestUrl || ''}
+                      onChange={(e) =>
+                        onUpdateSettings({ componentManifestUrl: e.target.value })
+                      }
+                      placeholder={DEFAULT_COMPONENT_MANIFEST_URL}
+                      spellCheck={false}
+                      className="kora-input w-full h-10 px-3 rounded-xl text-xs font-mono text-slate-800 dark:text-slate-100"
+                    />
+                  </div>
+                )}
               </div>
-
-              {showManifestEditor && (
-                <div className="kora-glass-tile space-y-2 p-3 rounded-xl">
-                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                    APK 업데이트 주소
-                  </label>
-                  <input
-                    type="text"
-                    value={settings.componentManifestUrl || ''}
-                    onChange={(e) =>
-                      onUpdateSettings({ componentManifestUrl: e.target.value })
-                    }
-                    placeholder={DEFAULT_COMPONENT_MANIFEST_URL}
-                    spellCheck={false}
-                    className="kora-input w-full h-10 px-3 rounded-xl text-xs font-mono text-slate-800 dark:text-slate-100"
-                  />
-                </div>
-              )}
-            </div>
-          </CollapsibleBlock>
-        )}
-
-        {/* SERVER & DEVICE SYNC TAB — Dedicated Compact Accordion Stack */}
-        {activeSection === 'server' && (
-          <div className="space-y-3">
-            {isDesktop ? (
-              <>
-                <DesktopSettingsCard
-                  settings={settings}
-                  open={openBlocks.serverDesktop}
-                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverDesktop: v }))}
-                />
-                <MobileNodeSettingsCard
-                  settings={settings}
-                  onUpdateSettings={onUpdateSettings}
-                  open={openBlocks.serverMobileNode}
-                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverMobileNode: v }))}
-                />
-                <DataSyncSettingsCard
-                  settings={settings}
-                  open={openBlocks.serverSync}
-                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverSync: v }))}
-                />
-                <PcServerRemoteUpdateCard
-                  settings={settings}
-                  open={openBlocks.serverRemoteUpdate}
-                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverRemoteUpdate: v }))}
-                />
-              </>
-            ) : (
-              <>
-                <PcServerConnectionCard
-                  settings={settings}
-                  onUpdateSettings={onUpdateSettings}
-                  open={openBlocks.serverPcConn}
-                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverPcConn: v }))}
-                />
-                <DataSyncSettingsCard
-                  settings={settings}
-                  open={openBlocks.serverSync}
-                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverSync: v }))}
-                />
-                <MobileNodeShareCard
-                  open={openBlocks.serverMobileShare}
-                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverMobileShare: v }))}
-                />
-                <PcServerRemoteUpdateCard
-                  settings={settings}
-                  open={openBlocks.serverRemoteUpdate}
-                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, serverRemoteUpdate: v }))}
-                />
-              </>
             )}
-          </div>
+          </CollapsibleBlock>
         )}
 
         {/* SYSTEM TAB — Core App, Theme (System/Light/Dark) & Language Preferences */}
@@ -3162,7 +3285,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               mode="llm"
               settings={settings}
               onUpdateSettings={onUpdateSettings}
-              onOpenServerSection={() => setActiveSection('server')}
+              onOpenServerSection={onOpenServerHub}
             />
           </CollapsibleBlock>
         )}
@@ -3714,7 +3837,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 mode="image"
                 settings={settings}
                 onUpdateSettings={onUpdateSettings}
-                onOpenServerSection={() => setActiveSection('server')}
+                onOpenServerSection={onOpenServerHub}
               />
             )}
 
@@ -5383,7 +5506,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 현재 기기의 가용 메모리와 가속기를 런타임 감지해 자동 선택합니다.
               </p>
 
-              {hwAccelModActive ? (
+              {!isDesktop && (hwAccelModActive ? (
                 <HexagonMoeSettingsModule
                   settings={settings}
                   engineStatus={engineStatus}
@@ -5446,10 +5569,11 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     설정 모듈 설치
                   </button>
                 </div>
-              )}
+              ))}
             </div>
 
-            {/* LiteRT-LM Accelerator & Context Window */}
+            {/* LiteRT-LM Accelerator & Context Window (Mobile only) */}
+            {!isDesktop && (
             <div className="space-y-2.5">
               <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 LiteRT-LM (.litertlm / .task) 가속기 백엔드
@@ -5569,6 +5693,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 );
               })()}
             </div>
+            )}
 
             {/* Context Length */}
             <div className="space-y-1.5">
@@ -7084,6 +7209,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 />
               </label>
 
+              {!isDesktop && (
               <label className="kora-glass-tile flex items-center justify-between gap-3 p-3 rounded-xl cursor-pointer">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
@@ -7102,6 +7228,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   className="w-4 h-4 accent-[#3B9EFF] shrink-0"
                 />
               </label>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -7553,7 +7680,9 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   <span>캐시 (임시 파일 · 캐시 삭제 시 정리)</span>
                 </div>
                 <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
-                  HTTP 응답/이미지 디스크 캐시 · 웹 Cache Storage · 세션 임시 데이터 · 설치 완료된 업데이트 APK 임시 파일
+                  {isDesktop
+                    ? 'HTTP 응답/이미지 디스크 캐시 · 웹 Cache Storage · 세션 임시 데이터'
+                    : 'HTTP 응답/이미지 디스크 캐시 · 웹 Cache Storage · 세션 임시 데이터 · 설치 완료된 업데이트 APK 임시 파일'}
                 </p>
               </div>
             </div>

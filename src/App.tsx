@@ -110,6 +110,12 @@ const AgentHubView = lazy(() =>
 const ModelHubView = lazy(() =>
   import('./components/ModelHubPanel').then((m) => ({ default: m.ModelHubView }))
 );
+const ServerHubView = lazy(() =>
+  import('./components/ServerHubView').then((m) => ({ default: m.ServerHubView }))
+);
+const HwAccelHubView = lazy(() =>
+  import('./components/HwAccelHubView').then((m) => ({ default: m.HwAccelHubView }))
+);
 import {
   buildCartridgeFromRonaModule,
   deleteWebAppBundleFromIdb,
@@ -353,6 +359,8 @@ const APP_TITLES: Record<Exclude<AppTab, 'pack'>, string> = {
   aicore: 'AI Core',
   presets: '프리셋',
   agents: '에이전트',
+  server_hub: '서버 · 기기 연동',
+  hw_accel: 'Hexagon · MoE',
   settings: '설정',
 };
 
@@ -2749,6 +2757,8 @@ export default function App() {
     aicore: 'AI Core',
     presets: t('app.presets'),
     agents: '에이전트',
+    server_hub: '서버 · 기기 연동',
+    hw_accel: 'Hexagon · MoE',
     settings: t('app.settings'),
   };
 
@@ -3621,6 +3631,25 @@ export default function App() {
           </KeepAliveTabLayer>
         )}
 
+        {mountedTabSet.has('server_hub') && (
+          <KeepAliveTabLayer active={activeTab === 'server_hub'}>
+              <ServerHubView
+                settings={settings}
+                onUpdateSettings={updateSettings}
+              />
+          </KeepAliveTabLayer>
+        )}
+
+        {mountedTabSet.has('hw_accel') && (
+          <KeepAliveTabLayer active={activeTab === 'hw_accel'}>
+              <HwAccelHubView
+                settings={settings}
+                onUpdateSettings={updateSettings}
+                onUninstalled={() => navigateToTab('home')}
+              />
+          </KeepAliveTabLayer>
+        )}
+
         {mountedTabSet.has('pack') && activeCustomPack && (
           <KeepAliveTabLayer active={activeTab === 'pack'}>
               <CustomPackRunner
@@ -3712,6 +3741,7 @@ export default function App() {
                 onOpenChat={() => navigateToTab('chat')}
                 onOpenImageStudio={() => navigateToTab('image')}
                 onOpenSdStudio={() => navigateToTab('sd_studio')}
+                onOpenServerHub={() => navigateToTab('server_hub')}
                 onOpenModelHub={openModelHubWithContext}
                 focusHubTokens={settingsFocusHubTokens}
                 wallpaperDataUrl={wallpaper.dataUrl}

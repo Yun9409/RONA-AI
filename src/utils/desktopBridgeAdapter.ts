@@ -111,6 +111,36 @@ export interface DesktopServerInfo {
   };
 }
 
+export interface DesktopUpdateCheckResult {
+  ok: boolean;
+  hasUpdate: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  currentBuiltAt: string;
+  latestPublishedAt: string;
+  assetName: string;
+  assetSize: number;
+  downloadUrl: string;
+  expectedSha256: string;
+  releaseUrl: string;
+  reason?: 'version' | 'timestamp' | 'up_to_date';
+  error?: string;
+}
+
+export interface DesktopUpdateProgress {
+  stage: 'downloading' | 'verifying' | 'launching' | 'error';
+  receivedBytes: number;
+  totalBytes: number;
+  percent: number;
+  message: string;
+}
+
+export interface DesktopUpdateInstallResult {
+  ok: boolean;
+  installerPath?: string;
+  error?: string;
+}
+
 export interface RonaDesktopBridge {
   readonly isDesktop: true;
   readonly platform: string;
@@ -126,6 +156,13 @@ export interface RonaDesktopBridge {
   rescanModels: () => Promise<DesktopServerInfo['models']>;
   copyServerAddress: () => Promise<{ ok: boolean; url: string }>;
   openExternal: (url: string) => Promise<{ ok: boolean }>;
+  checkDesktopUpdate?: () => Promise<DesktopUpdateCheckResult>;
+  downloadAndInstallUpdate?: (opts?: {
+    downloadUrl?: string;
+    assetName?: string;
+    expectedSha256?: string;
+  }) => Promise<DesktopUpdateInstallResult>;
+  onDesktopUpdateProgress?: (listener: (progress: DesktopUpdateProgress) => void) => () => void;
 }
 
 declare global {

@@ -62,6 +62,7 @@ import {
 } from '../utils/componentUpdater';
 import { normalizeUrl } from '../utils/localBackends';
 import {
+  isDesktopApp,
   isNativeAndroidApp,
   KoraOnDevice,
   type ComponentUpdateProgress,
@@ -946,7 +947,8 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Optional Hardware Acceleration & MoE Settings Module */}
+                  {/* Optional Hardware Acceleration & MoE Settings Module (Mobile only) */}
+                  {!isDesktopApp() && (
                   <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.07] space-y-2">
                     <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
                       선택 설정 모듈
@@ -1023,6 +1025,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                       </div>
                     </div>
                   </div>
+                  )}
                 </div>
               )}
 

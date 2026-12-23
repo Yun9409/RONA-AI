@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { getDesktopKoraOnDeviceMethod, isDesktopApp } from './desktopBridgeAdapter';
 import type {
   EngineSettings,
   MlKitFeatureAvailabilityStatus,
@@ -1610,6 +1611,10 @@ function isSlotOtaModuleInstalled(slot: string): boolean {
 // Guard native engine entrypoints so embedded engines never load when their UI module is uninstalled.
 export const KoraOnDevice: KoraOnDevicePlugin = new Proxy(RawKoraOnDevice, {
   get(target, prop, receiver) {
+    if (typeof prop === 'string' && !isNativeAndroidApp() && isDesktopApp()) {
+      const desktopImpl = getDesktopKoraOnDeviceMethod(prop);
+      if (desktopImpl) return desktopImpl;
+    }
     const val = Reflect.get(target, prop, receiver);
     if (typeof prop === 'string' && typeof val === 'function') {
       const guard = NATIVE_ENGINE_SLOT_GUARDS[prop];
@@ -1627,6 +1632,8 @@ export const KoraOnDevice: KoraOnDevicePlugin = new Proxy(RawKoraOnDevice, {
     return val;
   },
 });
+
+export { isDesktopApp };
 
 export function isNativeAndroidApp(): boolean {
   try {

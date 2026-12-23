@@ -135,7 +135,8 @@ import {
   schedulePersistedWrite,
 } from './utils/studioPersistenceIdb';
 import { normalizeUrl } from './utils/localBackends';
-import { isNativeAndroidApp, KoraOnDevice } from './utils/nativeBridge';
+import { isDesktopApp, isNativeAndroidApp, KoraOnDevice } from './utils/nativeBridge';
+import { bootstrapDesktopApp } from './utils/desktopBridgeAdapter';
 import { downloadBlobCrossPlatform } from './utils/nativeFileDownload';
 import { syncUnifiedGalleryFromNative } from './utils/imageGalleryIdb';
 import {
@@ -522,6 +523,9 @@ export default function App() {
     if (isNativeAndroidApp()) {
       document.documentElement.dataset.nativeAndroid = 'true';
       void syncRonaModulesFromNativeVault();
+    } else if (isDesktopApp()) {
+      document.documentElement.dataset.ronaDesktop = 'true';
+      void bootstrapDesktopApp(() => latestSettingsRef.current, updateSettings);
     }
     return subscribeRonaModules((nextMods) => {
       setInstalledRonaModules(nextMods);

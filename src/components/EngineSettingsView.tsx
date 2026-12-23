@@ -47,6 +47,7 @@ import { motion } from 'motion/react';
 import { animate } from 'animejs';
 import { PcServerSettingsPanel } from './PcServerSettingsPanel';
 import { PcServerRemoteUpdateCard } from './PcServerRemoteUpdateCard';
+import { DesktopSettingsCard } from './DesktopSettingsCard';
 import { HexagonMoeSettingsModule } from './HexagonMoeSettingsModule';
 import {
   getHwAccelModuleState,
@@ -99,6 +100,7 @@ import {
   type ModelHubLaunchContext,
 } from '../utils/modelHubAndComfy';
 import {
+  isDesktopApp,
   isNativeAndroidApp,
   KoraOnDevice,
   type OnDeviceEngineStatus,
@@ -1888,6 +1890,9 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
             </div>
           </CollapsibleBlock>
         )}
+
+        {/* SYSTEM TAB — Conditional Desktop App Settings Card (Electron only) */}
+        {activeSection === 'general' && <DesktopSettingsCard />}
 
         {/* SYSTEM TAB — Conditional Remote PC Server Update Card (only when PC server is connected) */}
         {activeSection === 'general' && (
@@ -3765,20 +3770,26 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                           </span>
                           <div className="flex flex-wrap gap-1">
                             {(
-                              (hwAccelModActive
+                              isDesktopApp()
                                 ? ([
-                                    ['default', '자동'],
-                                    ['hexagon', 'Hexagon NPU'],
-                                    ['opencl', 'OpenCL'],
+                                    ['default', 'CUDA (자동)'],
                                     ['vulkan', 'Vulkan'],
                                     ['cpu', 'CPU'],
                                   ] as const)
-                                : ([
-                                    ['default', '자동'],
-                                    ['opencl', 'OpenCL'],
-                                    ['vulkan', 'Vulkan'],
-                                    ['cpu', 'CPU'],
-                                  ] as const))
+                                : hwAccelModActive
+                                  ? ([
+                                      ['default', '자동'],
+                                      ['hexagon', 'Hexagon NPU'],
+                                      ['opencl', 'OpenCL'],
+                                      ['vulkan', 'Vulkan'],
+                                      ['cpu', 'CPU'],
+                                    ] as const)
+                                  : ([
+                                      ['default', '자동'],
+                                      ['opencl', 'OpenCL'],
+                                      ['vulkan', 'Vulkan'],
+                                      ['cpu', 'CPU'],
+                                    ] as const)
                             ).map(([bKey, bLabel]) => {
                               const isBackendActive = (selectedSdModel.backend || 'default') === bKey;
                               return (
@@ -5215,22 +5226,28 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   </div>
                 )}
               </div>
-              <div className={`grid grid-cols-2 ${hwAccelModActive ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-2`}>
+              <div className={`grid grid-cols-2 ${!isDesktopApp() && hwAccelModActive ? 'sm:grid-cols-5' : isDesktopApp() ? 'sm:grid-cols-3' : 'sm:grid-cols-4'} gap-2`}>
                 {(
-                  (hwAccelModActive
+                  isDesktopApp()
                     ? ([
-                        { id: 'auto', label: '자동' },
+                        { id: 'auto', label: 'CUDA (자동)' },
                         { id: 'vulkan', label: 'Vulkan GPU' },
-                        { id: 'opencl', label: 'OpenCL' },
-                        { id: 'hexagon', label: 'Hexagon NPU' },
                         { id: 'cpu', label: 'CPU 전용' },
                       ] as const)
-                    : ([
-                        { id: 'auto', label: '자동' },
-                        { id: 'vulkan', label: 'Vulkan GPU' },
-                        { id: 'opencl', label: 'OpenCL' },
-                        { id: 'cpu', label: 'CPU 전용' },
-                      ] as const))
+                    : hwAccelModActive
+                      ? ([
+                          { id: 'auto', label: '자동' },
+                          { id: 'vulkan', label: 'Vulkan GPU' },
+                          { id: 'opencl', label: 'OpenCL' },
+                          { id: 'hexagon', label: 'Hexagon NPU' },
+                          { id: 'cpu', label: 'CPU 전용' },
+                        ] as const)
+                      : ([
+                          { id: 'auto', label: '자동' },
+                          { id: 'vulkan', label: 'Vulkan GPU' },
+                          { id: 'opencl', label: 'OpenCL' },
+                          { id: 'cpu', label: 'CPU 전용' },
+                        ] as const)
                 ).map((acc) => {
                   const active = (settings.llamaAccelerator || 'auto') === acc.id;
                   return (

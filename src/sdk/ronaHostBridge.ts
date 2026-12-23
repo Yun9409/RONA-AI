@@ -71,6 +71,7 @@ import {
 } from '../utils/recommendedModelBundles';
 import { enqueueOrStartHubDownload } from '../utils/modelHubDownloader';
 import {
+  isDesktopApp,
   isNativeAndroidApp,
   KoraOnDevice,
   type RpgMakerNativeGame,
@@ -2882,8 +2883,8 @@ export function createRonaHostBridge(
         }
 
         case 'models.pickSdFile': {
-          if (!isNativeAndroidApp()) {
-            throw new Error('로컬 SD/LoRA 파일 선택은 Android 앱 환경에서 지원됩니다.');
+          if (!isNativeAndroidApp() && !isDesktopApp()) {
+            throw new Error('로컬 SD/LoRA 파일 선택은 Android 또는 PC 데스크톱 앱 환경에서 지원됩니다.');
           }
           const rawCat = typeof params.category === 'string' ? params.category : 'checkpoints';
           const category: SdVaultCategory =
@@ -3711,8 +3712,8 @@ export function createRonaHostBridge(
         }
 
         case 'media.pickFiles': {
-          if (!isNativeAndroidApp()) {
-            throw new Error('미디어 파일 가져오기는 Android 앱 환경에서 지원됩니다.');
+          if (!isNativeAndroidApp() && !isDesktopApp()) {
+            throw new Error('미디어 파일 가져오기는 Android 또는 PC 데스크톱 앱 환경에서 지원됩니다.');
           }
           const res = await KoraOnDevice.pickMediaVaultFiles({
             multiple: params.multiple !== false,

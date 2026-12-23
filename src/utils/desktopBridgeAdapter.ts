@@ -1,0 +1,423 @@
+import type { EngineSettings } from '../types/studio';
+import type {
+  DeviceHardwareMetrics,
+  OnDeviceEngineStatus,
+  PickedLocalFile,
+  PickedSdVaultFile,
+  SdVaultCategory,
+  SdVaultFileEntry,
+} from './nativeBridge';
+
+export interface DesktopWindowBounds {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+  maximized?: boolean;
+}
+
+export interface DesktopSettings {
+  closeToTray: boolean;
+  startMinimizedToTray: boolean;
+  launchAtLogin: boolean;
+  trayNoticeShown?: boolean;
+  windowBounds?: DesktopWindowBounds;
+}
+
+export interface DesktopPickFileFilter {
+  name: string;
+  extensions: string[];
+}
+
+export interface DesktopPickFileOptions {
+  title?: string;
+  defaultPath?: string;
+  multiple?: boolean;
+  filters?: DesktopPickFileFilter[];
+  category?: 'checkpoints' | 'loras' | 'vae' | 'encoders' | 'upscalers' | 'llm' | 'media' | 'any';
+}
+
+export interface DesktopPickedFileEntry {
+  path: string;
+  name: string;
+  sizeBytes: number;
+}
+
+export interface DesktopPickFileResult {
+  cancelled: boolean;
+  files: DesktopPickedFileEntry[];
+}
+
+export interface DesktopPickDirectoryOptions {
+  title?: string;
+  defaultPath?: string;
+}
+
+export interface DesktopPickDirectoryResult {
+  cancelled: boolean;
+  path: string;
+}
+
+export interface DesktopServerInfo {
+  ok: boolean;
+  version: string;
+  baseUrl: string;
+  lanUrl: string;
+  port: number;
+  authEnabled: boolean;
+  authToken: string;
+  state: string;
+  stateLabel: string;
+  gpu: {
+    backend: string;
+    deviceName: string;
+    vramTotalMb: number;
+    vramFreeMb: number;
+    vramUsedMb: number;
+    driverVersion: string;
+    computeCap: string;
+    smArch: string;
+  };
+  cpu: {
+    model: string;
+    logicalCores: number;
+    totalRamMb: number;
+  };
+  runtime: {
+    llamaReady: boolean;
+    sdReady: boolean;
+    llamaServer: string;
+    sdServer: string;
+    cudaSource: string;
+    cudaVersion: string;
+  };
+  engine: {
+    llmRunning: boolean;
+    llmModelName: string;
+    sdRunning: boolean;
+    sdModelName: string;
+  };
+  models: {
+    counts: Record<string, number>;
+    total: number;
+    items: Array<{
+      id: string;
+      filename: string;
+      displayName: string;
+      category: string;
+      relativePath: string;
+      sizeBytes: number;
+    }>;
+  };
+}
+
+export interface RonaDesktopBridge {
+  readonly isDesktop: true;
+  readonly platform: string;
+  getDesktopSettings: () => Promise<DesktopSettings>;
+  updateDesktopSettings: (patch: Partial<DesktopSettings>) => Promise<DesktopSettings>;
+  onDesktopSettingsChanged: (listener: (settings: DesktopSettings) => void) => () => void;
+  hideToTray: () => Promise<void>;
+  showWindow: () => Promise<void>;
+  quitApp: () => Promise<void>;
+  pickFile: (options?: DesktopPickFileOptions) => Promise<DesktopPickFileResult>;
+  pickDirectory: (options?: DesktopPickDirectoryOptions) => Promise<DesktopPickDirectoryResult>;
+  getServerInfo: () => Promise<DesktopServerInfo>;
+  rescanModels: () => Promise<DesktopServerInfo['models']>;
+  copyServerAddress: () => Promise<{ ok: boolean; url: string }>;
+  openExternal: (url: string) => Promise<{ ok: boolean }>;
+}
+
+declare global {
+  interface Window {
+    ronaDesktop?: RonaDesktopBridge;
+  }
+}
+
+export function isDesktopApp(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.ronaDesktop?.isDesktop);
+}
+
+export function getDesktopBridge(): RonaDesktopBridge | null {
+  if (!isDesktopApp()) return null;
+  return window.ronaDesktop ?? null;
+}
+
+function mapServerCategoryToVaultCategory(cat: string): SdVaultCategory | null {
+  switch (cat) {
+    case 'checkpoints':
+    case 'diffusion_models':
+      return 'checkpoints';
+    case 'loras':
+      return 'loras';
+    case 'vae':
+      return 'vae';
+    case 'text_encoders':
+      return 'encoders';
+    case 'upscalers':
+      return 'upscalers';
+    default:
+      return null;
+  }
+}
+
+async function desktopGetEngineStatus(): Promise<OnDeviceEngineStatus> {
+  const bridge = getDesktopBridge();
+  if (!bridge) throw new Error('데스크톱 브릿지를 사용할 수 없습니다.');
+  const info = await bridge.getServerInfo();
+  const totalRamGB = Math.round((info.cpu.totalRamMb / 1024) * 10) / 10;
+  const backendLabel = `${info.gpu.backend.toUpperCase()} · ${info.gpu.deviceName}`;
+  return {
+    hasLlamaBinary: info.runtime.llamaReady,
+    hasLiteRtEngine: false,
+    llamaBinaryPath: info.runtime.llamaServer || '',
+    nativeLibDir: '',
+    hasAllFilesAccess: true,
+    llamaRunning: info.engine.llmRunning,
+    llamaLoadedModel: info.engine.llmModelName || '',
+    llamaLoadedPath: '',
+    llamaHasHexagon: false,
+    llamaActiveBackend: backendLabel,
+    llamaBackendKind: info.gpu.backend,
+    llamaBaseUrl: info.baseUrl,
+    liteRtLoaded: false,
+    liteRtLoadedModel: '',
+    liteRtLoadedPath: '',
+    liteRtBackend: 'none',
+    localApiToken: info.authToken,
+    sdHasHexagon: false,
+    hasSdBinary: info.runtime.sdReady,
+    sdBinaryPath: info.runtime.sdServer || '',
+    sdRunning: info.engine.sdRunning,
+    sdLoadedModel: info.engine.sdModelName || '',
+    sdBaseUrl: info.baseUrl,
+    sdActiveBackend: backendLabel,
+    sdStage: info.stateLabel,
+    localSdApiToken: info.authToken,
+    freeStorageGB: 0,
+    totalStorageGB: 0,
+    freeRamGB: totalRamGB,
+    totalRamGB,
+    cpuCores: info.cpu.logicalCores || 4,
+  };
+}
+
+async function desktopGetHardwareMetrics(): Promise<DeviceHardwareMetrics> {
+  const bridge = getDesktopBridge();
+  if (!bridge) throw new Error('데스크톱 브릿지를 사용할 수 없습니다.');
+  const info = await bridge.getServerInfo();
+  const totalRamGB = Math.round((info.cpu.totalRamMb / 1024) * 10) / 10;
+  const vramUsedPercent =
+    info.gpu.vramTotalMb > 0 ? Math.round((info.gpu.vramUsedMb / info.gpu.vramTotalMb) * 100) : 0;
+  return {
+    totalRamGB,
+    usedRamGB: 0,
+    freeRamGB: totalRamGB,
+    ramUsagePercent: vramUsedPercent,
+    cpuCores: info.cpu.logicalCores || 4,
+    primaryTempC: 0,
+    primaryTempLabel: info.gpu.deviceName,
+    primaryTempSource: 'none',
+    chipTempC: 0,
+    batteryTempC: 0,
+    thermalStatus: 0,
+    thermalHeadroom: 1,
+    thermalSensors: [],
+    llamaRunning: info.engine.llmRunning,
+    llamaLoadedModel: info.engine.llmModelName,
+    liteRtLoaded: false,
+    liteRtLoadedModel: '',
+  };
+}
+
+async function desktopPickSdModelFile(options?: {
+  category?: SdVaultCategory;
+  multiple?: boolean;
+}): Promise<PickedSdVaultFile & { files?: PickedSdVaultFile[] }> {
+  const bridge = getDesktopBridge();
+  if (!bridge) throw new Error('데스크톱 브릿지를 사용할 수 없습니다.');
+  const category: SdVaultCategory = options?.category ?? 'checkpoints';
+  const res = await bridge.pickFile({
+    category,
+    multiple: Boolean(options?.multiple),
+    title: '로컬 모델 파일 선택',
+  });
+  if (res.cancelled || res.files.length === 0) {
+    throw new Error('파일 선택이 취소되었습니다.');
+  }
+  const mapped: PickedSdVaultFile[] = res.files.map((f) => ({
+    path: f.path,
+    name: f.name,
+    sizeBytes: f.sizeBytes,
+    category,
+    copied: false,
+    inVault: false,
+  }));
+  return { ...mapped[0], files: mapped };
+}
+
+async function desktopPickModelFile(options?: {
+  strictModelExt?: boolean;
+  ggufOnly?: boolean;
+}): Promise<PickedLocalFile> {
+  const bridge = getDesktopBridge();
+  if (!bridge) throw new Error('데스크톱 브릿지를 사용할 수 없습니다.');
+  const res = await bridge.pickFile({
+    category: options?.ggufOnly ? 'llm' : 'any',
+    multiple: false,
+    title: '로컬 LLM 모델 파일 선택',
+  });
+  if (res.cancelled || res.files.length === 0) {
+    throw new Error('파일 선택이 취소되었습니다.');
+  }
+  const f = res.files[0];
+  return { path: f.path, name: f.name, sizeBytes: f.sizeBytes, copied: false };
+}
+
+async function desktopPickMediaVaultFiles(options?: {
+  multiple?: boolean;
+  title?: string;
+}): Promise<{ cancelled: boolean; files?: DesktopPickedFileEntry[] }> {
+  const bridge = getDesktopBridge();
+  if (!bridge) throw new Error('데스크톱 브릿지를 사용할 수 없습니다.');
+  const res = await bridge.pickFile({
+    category: 'media',
+    multiple: options?.multiple !== false,
+    title: options?.title || '미디어 파일 선택',
+  });
+  return { cancelled: res.cancelled, files: res.files };
+}
+
+async function desktopListSdVaultFiles(): Promise<{ files: SdVaultFileEntry[] }> {
+  const bridge = getDesktopBridge();
+  if (!bridge) return { files: [] };
+  const info = await bridge.getServerInfo();
+  const files: SdVaultFileEntry[] = [];
+  for (const item of info.models.items) {
+    const category = mapServerCategoryToVaultCategory(item.category);
+    if (!category) continue;
+    files.push({
+      path: item.id,
+      name: item.displayName || item.filename,
+      sizeBytes: item.sizeBytes,
+      category,
+    });
+  }
+  return { files };
+}
+
+/**
+ * Electron 데스크톱 환경에서만 KoraOnDevice 메서드를 PC 네이티브/CUDA 서버로 매핑합니다.
+ * 모바일 Android 환경에서는 절대 호출되지 않습니다.
+ */
+export function getDesktopKoraOnDeviceMethod(prop: string): ((...args: any[]) => Promise<any>) | undefined {
+  switch (prop) {
+    case 'getEngineStatus':
+      return desktopGetEngineStatus;
+    case 'getHardwareMetrics':
+      return desktopGetHardwareMetrics;
+    case 'pickSdModelFile':
+      return desktopPickSdModelFile;
+    case 'pickModelFile':
+      return desktopPickModelFile;
+    case 'pickMediaVaultFiles':
+      return desktopPickMediaVaultFiles;
+    case 'listSdVaultFiles':
+      return desktopListSdVaultFiles;
+    default:
+      return undefined;
+  }
+}
+
+interface BundledDesktopModuleCatalog {
+  schemaVersion: number;
+  syncedAt?: string;
+  modules: Array<{
+    id: string;
+    name: string;
+    version: string;
+    slot?: string;
+    zipPath: string;
+  }>;
+}
+
+let desktopBootstrapStarted = false;
+
+async function syncDesktopBundledMiniApps(): Promise<void> {
+  try {
+    const res = await fetch('/desktop-modules/catalog.json', { cache: 'no-store' });
+    if (!res.ok) return;
+    const catalog = (await res.json()) as BundledDesktopModuleCatalog;
+    if (!catalog || !Array.isArray(catalog.modules) || catalog.modules.length === 0) return;
+
+    const { compareSemver, getInstalledRonaModules, installRonaModuleFromZipBytes } = await import(
+      '../sdk/ronaExtensionStore'
+    );
+    const installed = getInstalledRonaModules();
+
+    for (const mod of catalog.modules) {
+      if (!mod?.id || !mod?.zipPath) continue;
+      const existing = installed.find((m) => m.moduleId === mod.id);
+      if (existing && compareSemver(existing.activeVersion, mod.version) >= 0) {
+        continue;
+      }
+      try {
+        const zipRes = await fetch(mod.zipPath, { cache: 'no-store' });
+        if (!zipRes.ok) continue;
+        const zipBytes = new Uint8Array(await zipRes.arrayBuffer());
+        await installRonaModuleFromZipBytes(zipBytes, `${mod.id}.zip`);
+      } catch (err) {
+        console.warn(`[RONA Desktop] 번들 미니앱(${mod.id}) 설치 건너뜀:`, err);
+      }
+    }
+  } catch (err) {
+    console.warn('[RONA Desktop] 미니앱 카탈로그 동기화 건너뜀:', err);
+  }
+}
+
+/**
+ * RONA Desktop(Electron) 부팅 시 내장 CUDA PC 서버 자동 연결 및 4대 미니앱 번들을 동기화합니다.
+ */
+export async function bootstrapDesktopApp(
+  getCurrentSettings: () => EngineSettings,
+  updateSettings: (patch: Partial<EngineSettings>) => void
+): Promise<void> {
+  const bridge = getDesktopBridge();
+  if (!bridge || desktopBootstrapStarted) return;
+  desktopBootstrapStarted = true;
+
+  void syncDesktopBundledMiniApps();
+
+  try {
+    const info = await bridge.getServerInfo();
+    if (!info?.ok || !info.baseUrl) return;
+    const current = getCurrentSettings();
+
+    const llmModels = info.models.items.filter((m) => m.category === 'llm');
+    const sdModels = info.models.items.filter(
+      (m) => m.category === 'checkpoints' || m.category === 'diffusion_models'
+    );
+
+    const patch: Partial<EngineSettings> = {
+      pcServerBaseUrl: info.baseUrl,
+      pcServerAccessToken: info.authToken || current.pcServerAccessToken,
+      pcServerLlmActive: true,
+      pcServerImageActive: true,
+      activeLlmRuntime: 'api',
+      imageBackend: 'custom_api',
+    };
+
+    if (!current.pcServerLlmModelId && llmModels.length > 0) {
+      patch.pcServerLlmModelId = llmModels[0].id;
+      patch.pcServerLlmModelLabel = llmModels[0].displayName;
+    }
+    if (!current.pcServerSdModelId && sdModels.length > 0) {
+      patch.pcServerSdModelId = sdModels[0].id;
+      patch.pcServerSdModelLabel = sdModels[0].displayName;
+    }
+
+    updateSettings(patch);
+  } catch (err) {
+    console.warn('[RONA Desktop] 내장 PC 서버 자동 연결 실패:', err);
+  }
+}

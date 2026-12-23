@@ -18836,19 +18836,25 @@ public class KoraOnDevicePlugin extends Plugin {
                 double topP = Math.max(0.1, Math.min(0.98, body.optDouble("top_p", 0.95)));
                 int topK = Math.max(1, Math.min(128, body.optInt("top_k", 40)));
                 int seed = body.optInt("seed", -1);
-                KoraLiteRtEngine.ChatResult res = liteRtRuntime.chat(
-                    systemInstruction,
-                    messagesArr,
-                    temperature,
-                    topP,
-                    topK,
-                    seed,
-                    1.10,
-                    0.0,
-                    0.0,
-                    128,
-                    "mobile-node-" + System.currentTimeMillis()
-                );
+                final KoraLiteRtEngine.ChatResult res;
+                try {
+                    res = liteRtRuntime.chat(
+                        systemInstruction,
+                        messagesArr,
+                        temperature,
+                        topP,
+                        topK,
+                        seed,
+                        1.10,
+                        0.0,
+                        0.0,
+                        128,
+                        "mobile-node-" + System.currentTimeMillis()
+                    );
+                } catch (Throwable t) {
+                    if (t instanceof Exception) throw (Exception) t;
+                    throw new Exception(t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName(), t);
+                }
                 JSONObject out = new JSONObject();
                 out.put("ok", true);
                 out.put("text", res.text);

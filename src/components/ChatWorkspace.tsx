@@ -267,7 +267,7 @@ function isAudioAsset(asset: CharxAsset): boolean {
 }
 
 function nowTimeStamp(): string {
-  return new Date().toISOString().slice(0, 16).replace('T', ' ');
+  return new Date().toISOString();
 }
 
 export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
@@ -3292,7 +3292,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const handleSavePersonaForm = () => {
     const trimmedName = personaFormName.trim();
     if (!trimmedName) return;
-    const nowLabel = new Date().toISOString().slice(0, 10);
+    const nowLabel = new Date().toISOString();
     if (editingPersonaId === '__new__') {
       const created: UserPersona = {
         id: `persona-${Date.now()}`,

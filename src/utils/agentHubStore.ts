@@ -13,7 +13,9 @@ const AGENTS_LS_KEY = 'kora_custom_agents_v1';
 const SKILLS_LS_KEY = 'kora_custom_skills_v1';
 const ACTIVE_CHAT_AGENT_LS_KEY = 'kora_active_chat_agent_id_v1';
 const ACTIVE_WORKSHOP_AGENT_LS_KEY = 'kora_active_workshop_agent_id_v1';
+const AGENT_BINDINGS_UPDATED_AT_LS_KEY = 'kora_agent_bindings_updated_at_v1';
 const SYNC_TOMBSTONES_LS_KEY = 'rona_sync_tombstones_v1';
+const DEFAULT_SEED_UPDATED_AT = '1970-01-01T00:00:00.000Z';
 
 function isAgentOrSkillTombstoned(key: string): boolean {
   try {
@@ -35,7 +37,7 @@ export const DEFAULT_CUSTOM_SKILLS: KoraCustomSkill[] = [
     instructions:
       '- 응답 작성 전 로어북과 장기 기억(LTM)에 기록된 인물 관계, 호칭, 장소 설정을 우선 확인하세요.\n- 기존 설정과 충돌하는 사실을 임의로 만들지 말고 자연스럽게 이어가세요.',
     enabled: true,
-    updatedAt: new Date().toISOString().slice(0, 10),
+    updatedAt: DEFAULT_SEED_UPDATED_AT,
   },
   {
     id: 'skill-scene-director',
@@ -45,7 +47,7 @@ export const DEFAULT_CUSTOM_SKILLS: KoraCustomSkill[] = [
     instructions:
       '- 오감 묘사를 과하지 않게 1~2문장 섞어 현장감을 높이세요.\n- 이미지 태그 요청 시 영어 단부루/자연어 태그를 간결하게 정리하세요.',
     enabled: true,
-    updatedAt: new Date().toISOString().slice(0, 10),
+    updatedAt: DEFAULT_SEED_UPDATED_AT,
   },
 ];
 
@@ -61,7 +63,7 @@ export const DEFAULT_CUSTOM_AGENTS: KoraCustomAgent[] = [
     toolIds: ['search_lorebook', 'search_ltm', 'prepare_scene_prompt', 'search_worldview_lore'],
     skillIds: ['skill-lore-keeper'],
     temperature: 0.7,
-    updatedAt: new Date().toISOString().slice(0, 10),
+    updatedAt: DEFAULT_SEED_UPDATED_AT,
   },
 ];
 
@@ -103,14 +105,19 @@ export function loadCustomAgents(): KoraCustomAgent[] {
   }
 }
 
-export function saveCustomAgents(agents: KoraCustomAgent[]): void {
+export function saveCustomAgents(
+  agents: KoraCustomAgent[],
+  opts?: { silent?: boolean }
+): void {
   try {
     localStorage.setItem(AGENTS_LS_KEY, JSON.stringify(agents));
   } catch {
     // ignore quota error
   }
   schedulePersistedWrite(PERSIST_KEYS.CUSTOM_AGENTS, agents, 150);
-  emitAgentHubChange();
+  if (!opts?.silent) {
+    emitAgentHubChange();
+  }
 }
 
 export function loadCustomSkills(): KoraCustomSkill[] {
@@ -127,14 +134,19 @@ export function loadCustomSkills(): KoraCustomSkill[] {
   }
 }
 
-export function saveCustomSkills(skills: KoraCustomSkill[]): void {
+export function saveCustomSkills(
+  skills: KoraCustomSkill[],
+  opts?: { silent?: boolean }
+): void {
   try {
     localStorage.setItem(SKILLS_LS_KEY, JSON.stringify(skills));
   } catch {
     // ignore quota error
   }
   schedulePersistedWrite(PERSIST_KEYS.CUSTOM_SKILLS, skills, 150);
-  emitAgentHubChange();
+  if (!opts?.silent) {
+    emitAgentHubChange();
+  }
 }
 
 export async function hydrateAgentHubFromIdb(): Promise<{
@@ -157,6 +169,25 @@ export async function hydrateAgentHubFromIdb(): Promise<{
   return { agents, skills };
 }
 
+export function loadAgentBindingsUpdatedAt(): number {
+  try {
+    const n = Number(localStorage.getItem(AGENT_BINDINGS_UPDATED_AT_LS_KEY) || '0');
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveAgentBindingsUpdatedAt(ts: number): void {
+  try {
+    if (Number.isFinite(ts) && ts > 0) {
+      localStorage.setItem(AGENT_BINDINGS_UPDATED_AT_LS_KEY, String(Math.round(ts)));
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export function loadActiveChatAgentId(): string {
   try {
     return localStorage.getItem(ACTIVE_CHAT_AGENT_LS_KEY) || '';
@@ -165,14 +196,24 @@ export function loadActiveChatAgentId(): string {
   }
 }
 
-export function saveActiveChatAgentId(agentId: string): void {
+export function saveActiveChatAgentId(
+  agentId: string,
+  opts?: { silent?: boolean; updatedAt?: number }
+): void {
   try {
     if (agentId) localStorage.setItem(ACTIVE_CHAT_AGENT_LS_KEY, agentId);
     else localStorage.removeItem(ACTIVE_CHAT_AGENT_LS_KEY);
+    if (typeof opts?.updatedAt === 'number' && opts.updatedAt > 0) {
+      saveAgentBindingsUpdatedAt(opts.updatedAt);
+    } else if (!opts?.silent) {
+      saveAgentBindingsUpdatedAt(Date.now());
+    }
   } catch {
     // ignore
   }
-  emitAgentHubChange();
+  if (!opts?.silent) {
+    emitAgentHubChange();
+  }
 }
 
 export function loadActiveWorkshopAgentId(): string {
@@ -183,14 +224,24 @@ export function loadActiveWorkshopAgentId(): string {
   }
 }
 
-export function saveActiveWorkshopAgentId(agentId: string): void {
+export function saveActiveWorkshopAgentId(
+  agentId: string,
+  opts?: { silent?: boolean; updatedAt?: number }
+): void {
   try {
     if (agentId) localStorage.setItem(ACTIVE_WORKSHOP_AGENT_LS_KEY, agentId);
     else localStorage.removeItem(ACTIVE_WORKSHOP_AGENT_LS_KEY);
+    if (typeof opts?.updatedAt === 'number' && opts.updatedAt > 0) {
+      saveAgentBindingsUpdatedAt(opts.updatedAt);
+    } else if (!opts?.silent) {
+      saveAgentBindingsUpdatedAt(Date.now());
+    }
   } catch {
     // ignore
   }
-  emitAgentHubChange();
+  if (!opts?.silent) {
+    emitAgentHubChange();
+  }
 }
 
 /**

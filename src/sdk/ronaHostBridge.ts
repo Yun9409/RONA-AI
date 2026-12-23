@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { DEFAULT_IMAGE_PREFIX_PRESETS } from '../data/defaults';
 import {
   loadActiveKoreanTagDictionary,
   searchKoreanTags,
@@ -627,18 +628,28 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
     }
   }
   const isServerImg = isPcServerImage(settings);
-  const activeModelId =
-    isServerImg && settings.pcServerSdModelId
+  const activeModelId = isServerImg
+    ? settings.pcServerSdModelId
       ? `server:${settings.pcServerSdModelId}`
-      : studio.selectedModelId || selected?.id || '';
+      : 'server:__default__'
+    : studio.selectedModelId || selected?.id || 'local:__default__';
   const activeWork = activeModelId ? studio.sdPerModelSettings?.[activeModelId] : undefined;
+  const effectivePrefixPresets =
+    Array.isArray(settings.imgPromptPrefixPresets) && settings.imgPromptPrefixPresets.length > 0
+      ? settings.imgPromptPrefixPresets
+      : DEFAULT_IMAGE_PREFIX_PRESETS;
   return {
     imageBackend: effectiveBackend,
     selectedModelId: studio.selectedModelId || selected?.id || '',
     sdModelName: selected ? resolveSdModelDisplayName(selected, assetNameMap) : settings.sdModelName || '',
-    prompt: settings.imgPositivePrompt || '',
+    prompt: activeWork ? activeWork.prompt : settings.imgPositivePrompt || '',
     promptPrefixId: activeWork?.promptPrefixId || '',
-    promptPrefixText: settings.imgPromptPrefix || '',
+    promptPrefixText: activeWork ? activeWork.promptPrefixText : settings.imgPromptPrefix || '',
+    promptPrefixPresets: effectivePrefixPresets.map((p) => ({
+      id: p.id,
+      label: p.label,
+      prefix: p.prefix,
+    })),
     width: settings.imgWidth,
     height: settings.imgHeight,
     steps: settings.imgSteps,
@@ -1342,6 +1353,19 @@ export function createRonaHostBridge(
     if (typeof fields.prompt === 'string') patch.imgPositivePrompt = fields.prompt;
     if (typeof fields.negativePrompt === 'string') patch.imgNegativePrompt = fields.negativePrompt;
     if (typeof fields.promptPrefixText === 'string') patch.imgPromptPrefix = fields.promptPrefixText;
+    if (Array.isArray(fields.promptPrefixPresets)) {
+      const normalized = fields.promptPrefixPresets
+        .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+        .map((p, idx) => ({
+          id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : `prefix-${Date.now()}-${idx}`,
+          label: typeof p.label === 'string' ? p.label.trim() : '',
+          prefix: typeof p.prefix === 'string' ? p.prefix : '',
+        }))
+        .filter((p) => p.label.length > 0);
+      if (normalized.length > 0) {
+        patch.imgPromptPrefixPresets = normalized;
+      }
+    }
     if (typeof fields.width === 'number' && Number.isFinite(fields.width) && fields.width >= 64) {
       patch.imgWidth = Math.min(4096, Math.max(64, Math.round(fields.width)));
     }
@@ -1953,6 +1977,8 @@ export function createRonaHostBridge(
               : prevServerModelId;
           const prevLocalModelId = studio.selectedModelId || getSelectedSdModelConfig(base)?.id || '';
 
+          let effectivePrefixIdOverride = promptPrefixIdOverride;
+
           // Persist previous mode's work state & restore target mode's work state when toggling 로컬 <-> 서버
           if (params.imageBackend !== undefined && prevServerActive !== serverWillBeActive) {
             const curStudio = patch.sdStudio ? resolveSdStudioSettings(patch.sdStudio) : studio;
@@ -1967,10 +1993,19 @@ export function createRonaHostBridge(
                 ? `server:${nextServerModelId}`
                 : 'server:__default__'
               : prevLocalModelId || 'local:__default__';
-            nextPerModel[prevModeKey] = extractSdModelWorkStateFromSettings(base);
+            const prevExisting = nextPerModel[prevModeKey];
+            const prevExtracted = extractSdModelWorkStateFromSettings(base);
+            nextPerModel[prevModeKey] = {
+              ...prevExtracted,
+              promptPrefixId: prevExtracted.promptPrefixId || prevExisting?.promptPrefixId || '',
+            };
             const targetState = nextPerModel[targetModeKey];
             if (targetState) {
+              if (params.prompt === undefined) patch.imgPositivePrompt = targetState.prompt;
               if (params.promptPrefixText === undefined) patch.imgPromptPrefix = targetState.promptPrefixText;
+              if (effectivePrefixIdOverride === undefined && typeof targetState.promptPrefixId === 'string') {
+                effectivePrefixIdOverride = targetState.promptPrefixId;
+              }
               if (params.negativePrompt === undefined) patch.imgNegativePrompt = targetState.negativePrompt;
               if (params.width === undefined) patch.imgWidth = targetState.width;
               if (params.height === undefined) patch.imgHeight = targetState.height;
@@ -1996,10 +2031,20 @@ export function createRonaHostBridge(
           ) {
             const curStudio = patch.sdStudio ? resolveSdStudioSettings(patch.sdStudio) : studio;
             const nextPerModel = { ...(curStudio.sdPerModelSettings || {}) };
-            nextPerModel[`server:${prevServerModelId}`] = extractSdModelWorkStateFromSettings(base);
+            const prevKey = `server:${prevServerModelId}`;
+            const prevExisting = nextPerModel[prevKey];
+            const prevExtracted = extractSdModelWorkStateFromSettings(base);
+            nextPerModel[prevKey] = {
+              ...prevExtracted,
+              promptPrefixId: prevExtracted.promptPrefixId || prevExisting?.promptPrefixId || '',
+            };
             const targetServerState = nextServerModelId ? nextPerModel[`server:${nextServerModelId}`] : undefined;
             if (targetServerState) {
+              if (params.prompt === undefined) patch.imgPositivePrompt = targetServerState.prompt;
               if (params.promptPrefixText === undefined) patch.imgPromptPrefix = targetServerState.promptPrefixText;
+              if (effectivePrefixIdOverride === undefined && typeof targetServerState.promptPrefixId === 'string') {
+                effectivePrefixIdOverride = targetServerState.promptPrefixId;
+              }
               if (params.negativePrompt === undefined) patch.imgNegativePrompt = targetServerState.negativePrompt;
               if (params.width === undefined) patch.imgWidth = targetServerState.width;
               if (params.height === undefined) patch.imgHeight = targetServerState.height;
@@ -2016,7 +2061,7 @@ export function createRonaHostBridge(
               sdPerModelSettings: nextPerModel,
             };
           }
-          const finalPatch = syncActivePerModelWorkState(base, patch, promptPrefixIdOverride);
+          const finalPatch = syncActivePerModelWorkState(base, patch, effectivePrefixIdOverride);
           const updated = applySettingsPatch(finalPatch);
           sendOk(await buildSdStudioSnapshot(updated));
           return;

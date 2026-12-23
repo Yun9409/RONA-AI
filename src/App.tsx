@@ -147,14 +147,18 @@ import {
   attachRonaSyncHost,
   clearSyncTombstone,
   dedupeGreetingMessages,
+  isEchoSuppressed,
   isSyncTombstoned,
+  loadUserProfileUpdatedAt,
   recordSyncDeletion,
   recordSyncDeletions,
   scheduleAutoSyncPush,
+  touchUserProfileUpdatedAt,
 } from './utils/ronaSyncClient';
 import {
   loadActiveChatAgentId,
   loadActiveWorkshopAgentId,
+  loadAgentBindingsUpdatedAt,
   loadCustomAgents,
   loadCustomSkills,
   saveActiveChatAgentId,
@@ -1181,7 +1185,8 @@ export default function App() {
   }, [characters, groupWorldviews, ltmMemories, storageHydrated]);
 
   const handleAddAutoLtmMemory = useCallback((node: LtmMemoryNode) => {
-    setLtmMemories((prev) => mergeOrInsertLtmNode(prev, node).memories);
+    const stamped: LtmMemoryNode = { ...node, updatedAt: new Date().toISOString() };
+    setLtmMemories((prev) => mergeOrInsertLtmNode(prev, stamped).memories);
   }, []);
 
   useEffect(() => {
@@ -1935,19 +1940,25 @@ export default function App() {
     presets,
   };
 
+  const syncAutoPushPrimedRef = useRef(false);
+
   useEffect(() => {
     if (!storageHydrated || !settings.pcServerBaseUrl) return;
     const unsubAgentHub = subscribeAgentHub(() => {
-      scheduleAutoSyncPush();
+      if (!isEchoSuppressed()) {
+        scheduleAutoSyncPush();
+      }
     });
     const detachSync = attachRonaSyncHost({
       getSettings: () => latestSettingsRef.current,
       getSnapshot: () => ({
         ...syncSnapshotRef.current,
+        userProfileUpdatedAt: loadUserProfileUpdatedAt(),
         customAgents: loadCustomAgents(),
         customSkills: loadCustomSkills(),
         activeChatAgentId: loadActiveChatAgentId(),
         activeWorkshopAgentId: loadActiveWorkshopAgentId(),
+        agentBindingsUpdatedAt: loadAgentBindingsUpdatedAt(),
       }),
       onApplyPulled: (patch) => {
         if (patch.characters) {
@@ -2024,16 +2035,16 @@ export default function App() {
           setPresets(patch.presets);
         }
         if (patch.customAgents) {
-          saveCustomAgents(patch.customAgents);
+          saveCustomAgents(patch.customAgents, { silent: true });
         }
         if (patch.customSkills) {
-          saveCustomSkills(patch.customSkills);
+          saveCustomSkills(patch.customSkills, { silent: true });
         }
         if (typeof patch.activeChatAgentId === 'string') {
-          saveActiveChatAgentId(patch.activeChatAgentId);
+          saveActiveChatAgentId(patch.activeChatAgentId, { silent: true });
         }
         if (typeof patch.activeWorkshopAgentId === 'string') {
-          saveActiveWorkshopAgentId(patch.activeWorkshopAgentId);
+          saveActiveWorkshopAgentId(patch.activeWorkshopAgentId, { silent: true });
         }
         window.setTimeout(() => {
           flushAllPendingPersistedWrites();
@@ -2048,6 +2059,12 @@ export default function App() {
 
   useEffect(() => {
     if (!storageHydrated || !settings.pcServerBaseUrl) return;
+    // 초기 앱 기동/하이드레이션 완료 시점의 첫 실행은 자동 Push를 건너뛰고 실제 사용자 수정만 디바운스 전송합니다.
+    if (!syncAutoPushPrimedRef.current) {
+      syncAutoPushPrimedRef.current = true;
+      return;
+    }
+    if (isEchoSuppressed()) return;
     scheduleAutoSyncPush();
   }, [
     storageHydrated,
@@ -2110,6 +2127,13 @@ export default function App() {
     // Server 모드(PC 서버)는 core 값('api' / 'custom_api') + 플래그로 표현하므로 패치를 한 곳에서 정규화합니다.
     const patch = normalizePcServerSettingsPatch(rawPatch);
     const prev = latestSettingsRef.current;
+    if (
+      typeof patch.userPersonaName === 'string' &&
+      patch.userPersonaName !== prev.userPersonaName &&
+      !isEchoSuppressed()
+    ) {
+      touchUserProfileUpdatedAt();
+    }
     const next = { ...prev, ...patch };
     latestSettingsRef.current = next;
     settingsDirtySinceBootRef.current = true;
@@ -2533,9 +2557,10 @@ export default function App() {
   ]);
 
   const handleUpsertModuleLtm = useCallback((nodes: LtmMemoryNode[]) => {
+    const nowIso = new Date().toISOString();
     setLtmMemories((prev) => {
       const byId = new Map(prev.map((m) => [m.id, m]));
-      for (const n of nodes) byId.set(n.id, n);
+      for (const n of nodes) byId.set(n.id, { ...n, updatedAt: nowIso });
       return Array.from(byId.values());
     });
   }, []);
@@ -2566,34 +2591,65 @@ export default function App() {
 
   const handleAddCharacter = (card: CharacterCard) => {
     clearSyncTombstone('characters', `char:${card.id}`);
-    setCharacters((prev) => [card, ...prev]);
-    if (card.assets.length > 0 || card.avatar.length > 50_000) {
-      void saveCharAssetsToIdb(card.id, card.assets, card.avatar).then(() => {
+    const stampedCard: CharacterCard = { ...card, updatedAt: new Date().toISOString() };
+    setCharacters((prev) => [stampedCard, ...prev]);
+    if (stampedCard.assets.length > 0 || stampedCard.avatar.length > 50_000) {
+      void saveCharAssetsToIdb(stampedCard.id, stampedCard.assets, stampedCard.avatar).then(() => {
         if (
           (activeTabRef.current === 'chat' || activeTabRef.current === 'workshop') &&
-          activeCharIdRef.current === card.id
+          activeCharIdRef.current === stampedCard.id
         ) {
-          hydratedAssetCharIdRef.current = card.id;
+          hydratedAssetCharIdRef.current = stampedCard.id;
         }
       });
     }
-    const initSession = createInitialSessionForChar(card);
+    const initSession = createInitialSessionForChar(stampedCard);
     setSessionsByChar((prev) => ({
       ...prev,
-      [card.id]: [initSession],
+      [stampedCard.id]: [initSession],
     }));
     setActiveSessionByChar((prev) => ({
       ...prev,
-      [card.id]: initSession.id,
+      [stampedCard.id]: initSession.id,
     }));
   };
 
   const handleAddPreset = useCallback((p: RisuPreset) => {
-    setPresets((prev) => [normalizePreset(p, { captureOriginalIfMissing: true }), ...prev]);
+    const stamped = {
+      ...normalizePreset(p, { captureOriginalIfMissing: true }),
+      updatedAt: new Date().toISOString(),
+    };
+    setPresets((prev) => [stamped, ...prev]);
   }, []);
 
   const handleUpdatePreset = useCallback((p: RisuPreset) => {
-    setPresets((prev) => prev.map((x) => (x.id === p.id ? normalizePreset(p) : x)));
+    const stamped = {
+      ...normalizePreset(p),
+      updatedAt: new Date().toISOString(),
+    };
+    setPresets((prev) => prev.map((x) => (x.id === p.id ? stamped : x)));
+  }, []);
+
+  const handleSelectPersona = useCallback((id: string) => {
+    setActivePersonaId(id);
+    if (!isEchoSuppressed()) {
+      touchUserProfileUpdatedAt();
+    }
+  }, []);
+
+  const handleAddPersona = useCallback((p: UserPersona) => {
+    clearSyncTombstone('characters', `persona:${p.id}`);
+    const stamped: UserPersona = { ...p, updatedAt: new Date().toISOString() };
+    setPersonas((prev) => [stamped, ...prev]);
+    setActivePersonaId(stamped.id);
+    touchUserProfileUpdatedAt();
+  }, []);
+
+  const handleUpdatePersona = useCallback((p: UserPersona) => {
+    clearSyncTombstone('characters', `persona:${p.id}`);
+    const stamped: UserPersona = { ...p, updatedAt: new Date().toISOString() };
+    setPersonas((prev) => prev.map((x) => (x.id === stamped.id ? stamped : x)));
+    touchUserProfileUpdatedAt();
   }, []);
 
   const handleDeletePersona = useCallback(
@@ -2617,6 +2673,7 @@ export default function App() {
       if (activePersonaId === id) {
         setActivePersonaId(remaining[0].id);
         updateSettings({ userPersonaName: remaining[0].name });
+        touchUserProfileUpdatedAt();
       }
     },
     [personas, activePersonaId, updateSettings]
@@ -2878,7 +2935,8 @@ export default function App() {
         const nextList = list.map((s) => {
           if (s.id !== sessionId) return s;
           changed = true;
-          return updater(s);
+          const updated = updater(s);
+          return { ...updated, updatedAt: new Date().toISOString() };
         });
         return changed ? { ...prev, [charId]: nextList } : prev;
       });
@@ -2918,7 +2976,8 @@ export default function App() {
     [characters, activeCharId]
   );
 
-  const persistCharacterUpdate = useCallback((card: CharacterCard) => {
+  const persistCharacterUpdate = useCallback((rawCard: CharacterCard) => {
+    const card: CharacterCard = { ...rawCard, updatedAt: new Date().toISOString() };
     const isHydrated = hydratedAssetCharIdRef.current === card.id;
     if (isHydrated) {
       setCharacters((prev) =>
@@ -3290,15 +3349,9 @@ export default function App() {
                 onPatchSession={handlePatchSession}
                 personas={personas}
                 activePersonaId={activePersonaId}
-                onSelectPersona={setActivePersonaId}
-                onAddPersona={(p) => {
-                  clearSyncTombstone('characters', `persona:${p.id}`);
-                  setPersonas((prev) => [p, ...prev]);
-                  setActivePersonaId(p.id);
-                }}
-                onUpdatePersona={(p) =>
-                  setPersonas((prev) => prev.map((x) => (x.id === p.id ? p : x)))
-                }
+                onSelectPersona={handleSelectPersona}
+                onAddPersona={handleAddPersona}
+                onUpdatePersona={handleUpdatePersona}
                 onDeletePersona={handleDeletePersona}
                 models={models}
                 settings={settings}
@@ -3338,17 +3391,23 @@ export default function App() {
                 activeGroupId={activeGroupId}
                 onSelectGroup={setActiveGroupId}
                 onAddGroup={(session) => {
-                  setGroupSessions((prev) => [session, ...prev]);
-                  setActiveGroupId(session.id);
+                  const stamped = { ...session, updatedAt: new Date().toISOString() };
+                  setGroupSessions((prev) => [stamped, ...prev]);
+                  setActiveGroupId(stamped.id);
                 }}
-                onUpdateGroup={(session) =>
+                onUpdateGroup={(session) => {
+                  const stamped = { ...session, updatedAt: new Date().toISOString() };
                   setGroupSessions((prev) =>
-                    prev.map((g) => (g.id === session.id ? session : g))
-                  )
-                }
+                    prev.map((g) => (g.id === stamped.id ? stamped : g))
+                  );
+                }}
                 onPatchGroup={(groupId, updater) =>
                   setGroupSessions((prev) =>
-                    prev.map((g) => (g.id === groupId ? updater(g) : g))
+                    prev.map((g) =>
+                      g.id === groupId
+                        ? { ...updater(g), updatedAt: new Date().toISOString() }
+                        : g
+                    )
                   )
                 }
                 onDeleteGroup={(id) => {
@@ -3402,10 +3461,19 @@ export default function App() {
                 onUpdateLtmSettings={(patch) =>
                   setLtmSettings((prev) => ({ ...prev, ...patch }))
                 }
-                onAddMemory={(node) => setLtmMemories((prev) => [node, ...prev])}
+                onAddMemory={(node) =>
+                  setLtmMemories((prev) => [
+                    { ...node, updatedAt: new Date().toISOString() },
+                    ...prev,
+                  ])
+                }
                 onUpdateMemory={(node) =>
                   setLtmMemories((prev) =>
-                    prev.map((m) => (m.id === node.id ? node : m))
+                    prev.map((m) =>
+                      m.id === node.id
+                        ? { ...node, updatedAt: new Date().toISOString() }
+                        : m
+                    )
                   )
                 }
                 onDeleteMemory={(id) => {
@@ -3433,8 +3501,9 @@ export default function App() {
                 characters={characters}
                 activeCharId={activeCharId}
                 onSetCharacterAvatar={(charId, dataUrl) => {
+                  const nowIso = new Date().toISOString();
                   setCharacters((prev) =>
-                    prev.map((c) => (c.id === charId ? { ...c, avatar: dataUrl } : c))
+                    prev.map((c) => (c.id === charId ? { ...c, avatar: dataUrl, updatedAt: nowIso } : c))
                   );
                   void updateCharAvatarInIdb(charId, dataUrl);
                 }}
@@ -3567,10 +3636,17 @@ export default function App() {
                 worldviews={groupWorldviews}
                 activeWorldviewId={activeWorldviewId}
                 onSelectWorldview={setActiveWorldviewId}
-                onAddWorldview={(w) => setGroupWorldviews((prev) => [w, ...prev])}
+                onAddWorldview={(w) =>
+                  setGroupWorldviews((prev) => [
+                    { ...w, updatedAt: new Date().toISOString() },
+                    ...prev,
+                  ])
+                }
                 onUpdateWorldview={(w) =>
                   setGroupWorldviews((prev) =>
-                    prev.map((x) => (x.id === w.id ? w : x))
+                    prev.map((x) =>
+                      x.id === w.id ? { ...w, updatedAt: new Date().toISOString() } : x
+                    )
                   )
                 }
                 onDeleteWorldview={(id) => {
@@ -3958,15 +4034,9 @@ export default function App() {
                 }
                 personas={personas}
                 activePersonaId={activePersonaId}
-                onSelectPersona={setActivePersonaId}
-                onAddPersona={(p) => {
-                  clearSyncTombstone('characters', `persona:${p.id}`);
-                  setPersonas((prev) => [p, ...prev]);
-                  setActivePersonaId(p.id);
-                }}
-                onUpdatePersona={(p) =>
-                  setPersonas((prev) => prev.map((x) => (x.id === p.id ? p : x)))
-                }
+                onSelectPersona={handleSelectPersona}
+                onAddPersona={handleAddPersona}
+                onUpdatePersona={handleUpdatePersona}
                 onDeletePersona={handleDeletePersona}
                 onUpdateSettings={updateSettings}
                 onExportBackup={handleExportBackup}

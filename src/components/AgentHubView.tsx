@@ -189,7 +189,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
       setNotice('에이전트 이름을 입력해 주세요.');
       return;
     }
-    const now = new Date().toISOString().slice(0, 10);
+    const now = new Date().toISOString();
     let next: KoraCustomAgent[];
     if (editingAgentId) {
       next = agents.map((a) =>
@@ -221,7 +221,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
       name: `${agent.name} (복사본)`,
       toolIds: [...agent.toolIds],
       skillIds: [...agent.skillIds],
-      updatedAt: new Date().toISOString().slice(0, 10),
+      updatedAt: new Date().toISOString(),
     };
     const next = [copy, ...agents];
     setAgents(next);
@@ -291,7 +291,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
       setNotice('스킬 이름을 입력해 주세요.');
       return;
     }
-    const now = new Date().toISOString().slice(0, 10);
+    const now = new Date().toISOString();
     let next: KoraCustomSkill[];
     if (editingSkillId) {
       next = skills.map((s) =>
@@ -317,8 +317,9 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
   };
 
   const handleToggleSkill = (skillId: string) => {
+    const now = new Date().toISOString();
     const next = skills.map((s) =>
-      s.id === skillId ? { ...s, enabled: !s.enabled } : s
+      s.id === skillId ? { ...s, enabled: !s.enabled, updatedAt: now } : s
     );
     setSkills(next);
     saveCustomSkills(next);
@@ -350,7 +351,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
         ...parsed,
         id: `skill-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         enabled: true,
-        updatedAt: new Date().toISOString().slice(0, 10),
+        updatedAt: new Date().toISOString(),
       };
       const next = [created, ...skills];
       setSkills(next);

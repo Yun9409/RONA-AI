@@ -1,0 +1,440 @@
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import {
+  ALL_SYNC_NAMESPACES,
+  applyPulledRecordsToLocal,
+  attachRonaSyncHost,
+  beginEchoSuppression,
+  buildLocalChangesFromSnapshot,
+  endEchoSuppression,
+  isEchoSuppressed,
+  loadPreSyncSnapshots,
+  recordSyncDeletions,
+  rollbackLastPreSyncSnapshot,
+  runRonaSyncNow,
+  savePreSyncSnapshot,
+  saveRonaSyncPrefs,
+  scheduleAutoSyncPush,
+} from '../src/utils/ronaSyncClient.ts';
+import { DEFAULT_CUSTOM_AGENTS, DEFAULT_CUSTOM_SKILLS } from '../src/utils/agentHubStore.ts';
+import { INITIAL_CHARACTERS } from '../src/data/defaults.ts';
+
+function createMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(String(k), String(v)),
+    removeItem: (k) => map.delete(k),
+    clear: () => map.clear(),
+  };
+}
+
+function makeBaseSnapshot(overrides = {}) {
+  return {
+    characters: [],
+    personas: [
+      {
+        id: 'persona-default',
+        name: '사용자',
+        memo: '기본 프로필',
+        description: '',
+        updatedAt: '기본값',
+      },
+    ],
+    activePersonaId: 'persona-default',
+    userPersonaName: '사용자',
+    userProfileUpdatedAt: 0,
+    groupWorldviews: [],
+    sessionsByChar: {},
+    groupSessions: [],
+    ltmMemories: [],
+    presets: [],
+    customAgents: DEFAULT_CUSTOM_AGENTS.map((a) => ({ ...a })),
+    customSkills: DEFAULT_CUSTOM_SKILLS.map((s) => ({ ...s })),
+    activeChatAgentId: '',
+    activeWorkshopAgentId: '',
+    agentBindingsUpdatedAt: 0,
+    ...overrides,
+  };
+}
+
+describe('RONA Sync LWW · 미수정 플레이스홀더 차단 · 툼스톤 · 에코 억제 · 스냅샷 복원', () => {
+  const origLocalStorage = globalThis.localStorage;
+  const origFetch = globalThis.fetch;
+  const origWindow = globalThis.window;
+
+  beforeEach(() => {
+    globalThis.localStorage = createMemoryStorage();
+    globalThis.window = {
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+  });
+
+  afterEach(() => {
+    globalThis.localStorage = origLocalStorage;
+    globalThis.fetch = origFetch;
+    globalThis.window = origWindow;
+  });
+
+  it('① 미수정 기본 페르소나("사용자")·프로필·샘플 캐릭터·기본 에이전트/스킬은 buildLocalChangesFromSnapshot에서 완전 제외된다', () => {
+    const prefs = {
+      enabled: true,
+      namespaces: [...ALL_SYNC_NAMESPACES],
+      syncGalleryBlobs: true,
+      syncMode: 'auto_2m',
+    };
+    const blankNewChar = {
+      ...INITIAL_CHARACTERS[0],
+      id: 'char-blank-1',
+      name: '새 캐릭터',
+      description: '',
+      personality: '',
+      scenario: '',
+      firstMessage: '',
+    };
+    const snap = makeBaseSnapshot({
+      characters: [{ ...INITIAL_CHARACTERS[0] }, blankNewChar],
+    });
+    const built = buildLocalChangesFromSnapshot(snap, prefs, Date.now(), {}, {});
+    assert.equal(built.length, 0, '새 기기의 미수정 기본 플레이스홀더는 1건도 PUSH 대상에 포함되면 안 됨');
+
+    // 사용자가 커스텀 페르소나를 수정하면 정확히 그 레코드만 PUSH 대상에 포함됨
+    const customTs = Date.parse('2026-12-23T10:00:00.000Z');
+    const customSnap = makeBaseSnapshot({
+      personas: [
+        {
+          id: 'persona-custom-1',
+          name: '윤트레이스',
+          memo: '메인 프로필',
+          description: 'RONA 개발자',
+          updatedAt: new Date(customTs).toISOString(),
+        },
+      ],
+      activePersonaId: 'persona-custom-1',
+      userPersonaName: '윤트레이스',
+      userProfileUpdatedAt: customTs,
+    });
+    const builtCustom = buildLocalChangesFromSnapshot(customSnap, prefs, Date.now(), {}, {});
+    const ids = builtCustom.map((x) => `${x.change.namespace}:${x.change.id}`);
+    assert.ok(ids.includes('characters:persona:persona-custom-1'));
+    assert.ok(ids.includes('characters:user-profile:active'));
+    const personaChange = builtCustom.find((x) => x.change.id === 'persona:persona-custom-1');
+    assert.equal(personaChange.change.updatedAt, customTs, '실제 사용자 수정 시각이 그대로 유지되어야 함');
+  });
+
+  it('② 한쪽 삭제 시 디바운스 없이 최우선 툼스톤을 /api/sync/push로 전송하고, Pull 삭제 반영 후 오래된 사본 부활을 차단한다', async () => {
+    const pushPayloads = [];
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.endsWith('/api/sync/push')) {
+        pushPayloads.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({ ok: true, cursor: 5, applied: 1, merged: 0, skipped: 0, records: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u.endsWith('/api/sync/status')) {
+        return new Response(
+          JSON.stringify({ ok: true, cursor: 0, lastUpdatedAt: 0, counts: { characters: 0, chats: 0, ltm: 0, presets: 0, galleryMeta: 0, blobs: 0 } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u.endsWith('/api/sync/pull')) {
+        return new Response(JSON.stringify({ ok: true, cursor: 0, sinceCursor: 0, records: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('', { status: 404 });
+    };
+
+    saveRonaSyncPrefs({ enabled: true, syncMode: 'on_change' });
+    const detach = attachRonaSyncHost({
+      getSettings: () => ({ pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' }),
+      getSnapshot: () => makeBaseSnapshot(),
+      onApplyPulled: () => {},
+    });
+
+    recordSyncDeletions([{ namespace: 'characters', id: 'char:char-del-1' }]);
+    // 마이크로태스크 + 비동기 즉시 전송 대기 (3초 디바운스 기다리지 않음!)
+    await new Promise((r) => setTimeout(r, 80));
+    detach();
+
+    const tombPush = pushPayloads.find((p) =>
+      (p.changes || []).some((c) => c.id === 'char:char-del-1' && c.deleted === true && c.deletedAt > 0)
+    );
+    assert.ok(tombPush, '삭제 툼스톤이 3초 디바운스 없이 즉시 /api/sync/push로 전송되어야 함');
+
+    // 상대 기기 Pull에서 삭제 툼스톤이 내려오면 로컬에서도 즉시 삭제됨
+    const peerSnap = makeBaseSnapshot({
+      characters: [{ ...INITIAL_CHARACTERS[0], id: 'char-del-1', name: '삭제될 캐릭터', updatedAt: '2026-12-23T09:00:00.000Z' }],
+    });
+    const peerTombs = {};
+    const peerHashes = {};
+    const pulledDel = await applyPulledRecordsToLocal(
+      { pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' },
+      [
+        {
+          id: 'char:char-del-1',
+          namespace: 'characters',
+          updatedAt: 500_000,
+          deleted: true,
+          deletedAt: 500_000,
+          deviceId: 'phone-a',
+          cursor: 10,
+          payload: null,
+        },
+      ],
+      peerSnap,
+      { enabled: true, namespaces: [...ALL_SYNC_NAMESPACES], syncGalleryBlobs: true, syncMode: 'auto_2m' },
+      peerTombs,
+      peerHashes
+    );
+    assert.equal(pulledDel.patch.characters.length, 0);
+    assert.equal(peerTombs['characters:char:char-del-1']?.deleted, true);
+
+    // 삭제된 항목의 오래된 사본이 다시 Pull에 섞여 와도 부활하지 않고 툼스톤을 재전파함
+    const zombieAttempt = await applyPulledRecordsToLocal(
+      { pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' },
+      [
+        {
+          id: 'char:char-del-1',
+          namespace: 'characters',
+          updatedAt: 400_000,
+          deviceId: 'stale-pc',
+          cursor: 11,
+          payload: { kind: 'character', data: { id: 'char-del-1', name: '좀비 캐릭터' } },
+        },
+      ],
+      makeBaseSnapshot(),
+      { enabled: true, namespaces: [...ALL_SYNC_NAMESPACES], syncGalleryBlobs: true, syncMode: 'auto_2m' },
+      peerTombs,
+      peerHashes
+    );
+    assert.equal(zombieAttempt.patch.characters, undefined);
+    assert.equal(zombieAttempt.reassertTombstones.length, 1);
+  });
+
+  it('③ updatedAt 최신 수정본 우선(LWW): 로컬이 더 최신이면 구버전 원격 레코드가 덮어쓰지 못한다', async () => {
+    const localNewTs = Date.parse('2026-12-23T12:00:00.000Z');
+    const remoteOldTs = Date.parse('2026-12-23T11:00:00.000Z');
+    const remoteNewerTs = Date.parse('2026-12-23T13:00:00.000Z');
+    const snap = makeBaseSnapshot({
+      personas: [
+        {
+          id: 'persona-1',
+          name: '로컬 최신 페르소나',
+          memo: '수정됨',
+          description: '최신 설명',
+          updatedAt: new Date(localNewTs).toISOString(),
+        },
+      ],
+      activePersonaId: 'persona-1',
+      userPersonaName: '로컬 최신 페르소나',
+      userProfileUpdatedAt: localNewTs,
+    });
+    const prefs = { enabled: true, namespaces: [...ALL_SYNC_NAMESPACES], syncGalleryBlobs: true, syncMode: 'auto_2m' };
+
+    // 구버전 원격 레코드 -> 무시되어야 함
+    const resOld = await applyPulledRecordsToLocal(
+      { pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' },
+      [
+        {
+          id: 'persona:persona-1',
+          namespace: 'characters',
+          updatedAt: remoteOldTs,
+          deviceId: 'other-dev',
+          cursor: 2,
+          payload: {
+            kind: 'persona',
+            data: { id: 'persona-1', name: '구버전 페르소나', memo: '옛날', description: '오래됨' },
+          },
+        },
+      ],
+      snap,
+      prefs,
+      {},
+      {}
+    );
+    assert.equal(resOld.patch.personas, undefined, '로컬보다 오래된 원격 페르소나는 무시되어야 함');
+
+    // 더 최신 원격 레코드 -> 승리하여 반영되고 updatedAt이 보존됨
+    const resNew = await applyPulledRecordsToLocal(
+      { pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' },
+      [
+        {
+          id: 'persona:persona-1',
+          namespace: 'characters',
+          updatedAt: remoteNewerTs,
+          deviceId: 'other-dev',
+          cursor: 3,
+          payload: {
+            kind: 'persona',
+            data: { id: 'persona-1', name: '원격 최신 페르소나', memo: '최신', description: '업데이트됨' },
+          },
+        },
+      ],
+      snap,
+      prefs,
+      {},
+      {}
+    );
+    assert.equal(resNew.patch.personas[0].name, '원격 최신 페르소나');
+    assert.equal(Date.parse(resNew.patch.personas[0].updatedAt), remoteNewerTs);
+  });
+
+  it('④ Pull 직후 에코 억제 가드가 활성되어 자동 Push가 전혀 발생하지 않는다', async () => {
+    let pushCount = 0;
+    const remoteTs = Date.parse('2026-12-23T14:00:00.000Z');
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith('/api/sync/status')) {
+        return new Response(
+          JSON.stringify({ ok: true, cursor: 1, lastUpdatedAt: remoteTs, counts: { characters: 1, chats: 0, ltm: 0, presets: 0, galleryMeta: 0, blobs: 0 } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u.endsWith('/api/sync/pull')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            cursor: 1,
+            sinceCursor: 0,
+            records: [
+              {
+                id: 'persona:persona-remote',
+                namespace: 'characters',
+                updatedAt: remoteTs,
+                deviceId: 'phone-remote',
+                cursor: 1,
+                payload: {
+                  kind: 'persona',
+                  data: {
+                    id: 'persona-remote',
+                    name: '폰 페르소나',
+                    memo: '커스텀',
+                    description: '동기화됨',
+                    updatedAt: new Date(remoteTs).toISOString(),
+                  },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u.endsWith('/api/sync/push')) {
+        pushCount += 1;
+        return new Response(JSON.stringify({ ok: true, cursor: 2, applied: 0, merged: 0, skipped: 0, records: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('', { status: 404 });
+    };
+
+    saveRonaSyncPrefs({ enabled: true, syncMode: 'manual' });
+    let suppressedInsideApply = false;
+    const detach = attachRonaSyncHost({
+      getSettings: () => ({ pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' }),
+      getSnapshot: () => makeBaseSnapshot(),
+      onApplyPulled: () => {
+        suppressedInsideApply = isEchoSuppressed();
+        // Pull 적용 도중 React effect가 scheduleAutoSyncPush를 호출하는 상황 시뮬레이션
+        scheduleAutoSyncPush();
+      },
+    });
+
+    await runRonaSyncNow(
+      { pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' },
+      { pullOnly: true }
+    );
+    assert.equal(suppressedInsideApply, true, 'Pull 적용 중에는 에코 억제 가드가 true여야 함');
+    assert.equal(isEchoSuppressed(), true, 'Pull 직후 쿨다운 동안 에코 억제 가드가 유지되어야 함');
+    assert.equal(pushCount, 0, 'Pull 직후 에코 Push가 0회여야 함');
+
+    beginEchoSuppression(10);
+    endEchoSuppression(0);
+    detach();
+  });
+
+  it('⑤ Pull 적용 직전 스냅샷을 최대 3개까지 보관하고 원클릭 복원 시 새 updatedAt으로 허브에 반영한다', async () => {
+    const base = makeBaseSnapshot({
+      personas: [
+        {
+          id: 'persona-orig',
+          name: '원래 페르소나',
+          memo: '보존 대상',
+          description: '중요 데이터',
+          updatedAt: '2026-12-23T08:00:00.000Z',
+        },
+      ],
+      activePersonaId: 'persona-orig',
+      userPersonaName: '원래 페르소나',
+    });
+
+    await savePreSyncSnapshot(base, ['personas'], 1000);
+    await savePreSyncSnapshot({ ...base, userPersonaName: '스냅2' }, ['personas'], 2000);
+    await savePreSyncSnapshot({ ...base, userPersonaName: '스냅3' }, ['personas'], 3000);
+    await savePreSyncSnapshot({ ...base, userPersonaName: '스냅4(최신)' }, ['personas'], 4000);
+
+    const stored = await loadPreSyncSnapshots();
+    assert.equal(stored.length, 3, '최대 3개까지만 보관되어야 함');
+    assert.equal(stored[0].userPersonaName, '스냅4(최신)');
+    assert.equal(stored[2].userPersonaName, '스냅2');
+
+    let restoredPatch = null;
+    const pushedRecords = [];
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.endsWith('/api/sync/push')) {
+        pushedRecords.push(...(JSON.parse(String(init.body)).changes || []));
+        return new Response(JSON.stringify({ ok: true, cursor: 9, applied: 1, merged: 0, skipped: 0, records: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u.endsWith('/api/sync/status')) {
+        return new Response(
+          JSON.stringify({ ok: true, cursor: 9, lastUpdatedAt: Date.now(), counts: { characters: 1, chats: 0, ltm: 0, presets: 0, galleryMeta: 0, blobs: 0 } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('', { status: 404 });
+    };
+
+    let currentSnap = makeBaseSnapshot();
+    const detach = attachRonaSyncHost({
+      getSettings: () => ({ pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' }),
+      getSnapshot: () => currentSnap,
+      onApplyPulled: (patch) => {
+        restoredPatch = patch;
+        currentSnap = { ...currentSnap, ...patch };
+      },
+    });
+
+    const rb = await rollbackLastPreSyncSnapshot({
+      pcServerBaseUrl: 'http://127.0.0.1:8787',
+      pcServerAccessToken: 'tok',
+    });
+    detach();
+
+    assert.equal(rb.ok, true);
+    assert.equal(rb.restoredAt, 4000);
+    assert.ok(restoredPatch);
+    assert.equal(restoredPatch.userPersonaName, '스냅4(최신)');
+    assert.ok(
+      Date.parse(restoredPatch.personas[0].updatedAt) > Date.parse('2026-12-23T08:00:00.000Z'),
+      '복원 시 새 updatedAt이 부여되어야 함'
+    );
+    assert.ok(
+      pushedRecords.some((c) => c.id === 'persona:persona-orig' && c.updatedAt > 4000),
+      '복원된 상태가 새 updatedAt으로 허브에 반영되어야 함'
+    );
+  });
+});

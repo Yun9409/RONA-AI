@@ -613,6 +613,7 @@ export interface RonaSdStudioSnapshot {
   prompt?: string;
   promptPrefixId?: string;
   promptPrefixText?: string;
+  promptPrefixPresets?: Array<{ id: string; label: string; prefix: string }>;
   width: number;
   height: number;
   steps: number;

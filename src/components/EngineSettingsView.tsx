@@ -168,7 +168,6 @@ import {
 } from './ChatFormattedText';
 import { CollapsibleBlock } from './CollapsibleBlock';
 import { ImagePromptRefineControl } from './ImagePromptRefineControl';
-import { PromptPrefixPresetBar } from './PromptPrefixPresetBar';
 import { normalizeNumericDraftInput, NumericInput } from './NumericInput';
 import { PromptTagAutocompleteDropdown, useTagInputFocus } from './TagAutocompletePanel';
 import { UnifiedGalleryPickerModal } from './UnifiedGalleryPickerModal';
@@ -4824,15 +4823,10 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 </div>
               </div>
 
-              {/* (1) API 전송용 지정 프리픽스 (Style Prefix) + 프리셋 */}
-              <PromptPrefixPresetBar
-                prefix={settings.imgPromptPrefix || ''}
-                presets={settings.imgPromptPrefixPresets}
-                onChangePrefix={(nextPrefix) => onUpdateSettings({ imgPromptPrefix: nextPrefix })}
-                onChangePresets={(nextPresets) =>
-                  onUpdateSettings({ imgPromptPrefixPresets: nextPresets })
-                }
-              />
+              {/* (1) 프리픽스 및 프리셋 관리 안내 (Lana 생성 탭으로 통합 이전) */}
+              <div className="px-3 py-2 rounded-lg border border-slate-200/70 dark:border-white/[0.08] bg-slate-50/70 dark:bg-white/[0.03] text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                프롬프트 접두사 및 프리셋 선택·저장·삭제는 <span className="font-semibold text-slate-800 dark:text-slate-100">Lana 생성 탭</span>에서 모델별로 바로 관리할 수 있습니다. 기존에 저장된 프리셋은 그대로 유지됩니다.
+              </div>
 
               {/* 공통 이미지 생성 파라미터 & Negative 프롬프트 */}
               <div className="space-y-2 pt-1 border-t border-slate-200/60 dark:border-slate-800/60">

@@ -602,6 +602,7 @@ export interface CharacterCard {
   worldviewId?: string;
   responseLang: '한국어' | 'English' | '日本語' | '简体中文' | 'Français' | '자동 (원문 유지)';
   auxStatusMode: 'aux' | 'main' | 'off';
+  updatedAt?: string;
 }
 
 export interface CharacterAvatarPosition {
@@ -692,6 +693,7 @@ export interface RisuPreset {
   regexScripts: RegexScript[];
   samplingOverrides?: PresetSamplingOverrides;
   originalSamplingOverrides?: PresetSamplingOverrides;
+  updatedAt?: string;
 }
 
 export type ExtractedImageSourceFormat = 'comfyui' | 'a1111' | 'novelai' | 'unknown';
@@ -1287,6 +1289,7 @@ export interface LtmMemoryNode {
   /** 출처 및 신뢰도 메타데이터 */
   source?: LtmOntologySource;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface LtmSettings {

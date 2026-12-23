@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Check, CloudOff, Loader2, RefreshCw } from 'lucide-react';
+import { Check, CloudOff, Loader2, RefreshCw, RotateCcw } from 'lucide-react';
 import type { EngineSettings } from '../types/studio';
 import { getDesktopBridge, isDesktopApp } from '../utils/desktopBridgeAdapter';
 import {
   getRonaSyncState,
   loadRonaSyncPrefs,
+  rollbackLastPreSyncSnapshot,
   runRonaSyncNow,
   saveRonaSyncPrefs,
   subscribeRonaSyncPrefs,
   subscribeRonaSyncState,
+  type RonaSyncMode,
   type RonaSyncPrefs,
   type RonaSyncRuntimeState,
   type SyncNamespace,
@@ -27,6 +29,12 @@ const NAMESPACE_ITEMS: Array<{ id: SyncNamespace; label: string }> = [
   { id: 'ltm', label: '장기기억' },
   { id: 'presets', label: '프리셋 · 에이전트' },
   { id: 'galleryMeta', label: '갤러리 이미지' },
+];
+
+const SYNC_MODE_ITEMS: Array<{ id: RonaSyncMode; label: string }> = [
+  { id: 'auto_2m', label: '자동 (2분)' },
+  { id: 'on_change', label: '변경 시만' },
+  { id: 'manual', label: '수동 전용' },
 ];
 
 function formatLastSynced(ts: number | null): string {
@@ -49,6 +57,8 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
 }) => {
   const [prefs, setPrefs] = useState<RonaSyncPrefs>(() => loadRonaSyncPrefs());
   const [state, setState] = useState<RonaSyncRuntimeState>(() => getRonaSyncState());
+  const [rollingBack, setRollingBack] = useState(false);
+  const [rollbackNotice, setRollbackNotice] = useState<string | null>(null);
   const [desktopFallback, setDesktopFallback] = useState<
     Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken'> | undefined
   >(undefined);
@@ -96,7 +106,28 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
   };
 
   const handleSyncNow = async () => {
-    await runRonaSyncNow(effectiveSettings, { forceFullPull: true, forcePersonaSync: true });
+    setRollbackNotice(null);
+    await runRonaSyncNow(effectiveSettings, { forceFullPull: true });
+  };
+
+  const handleRollback = async () => {
+    if (rollingBack || state.syncing || state.preSyncSnapshotCount === 0) return;
+    setRollingBack(true);
+    setRollbackNotice(null);
+    try {
+      const res = await rollbackLastPreSyncSnapshot(effectiveSettings);
+      if (res.ok) {
+        setRollbackNotice(
+          res.error
+            ? res.error
+            : `직전 상태(${formatLastSynced(res.restoredAt ?? null)})로 복원하고 허브에 반영했습니다.`
+        );
+      } else {
+        setRollbackNotice(res.error || '복원할 스냅샷이 없습니다.');
+      }
+    } finally {
+      setRollingBack(false);
+    }
   };
 
   const totalCount =
@@ -203,30 +234,89 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
           })}
         </div>
 
-        {/* 상태 요약 및 지금 동기화 버튼 */}
+        {/* 동기화 주기 선택 */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            동기화 주기
+          </span>
+          <div className="inline-flex rounded-lg border border-slate-200/80 dark:border-white/10 p-0.5 bg-slate-100/70 dark:bg-white/[0.04]">
+            {SYNC_MODE_ITEMS.map((mode) => {
+              const active = prefs.syncMode === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  disabled={!prefs.enabled}
+                  onClick={() => saveRonaSyncPrefs({ syncMode: mode.id })}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap disabled:opacity-50 ${
+                    active
+                      ? 'bg-[#3B9EFF] text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 상태 요약 및 지금 동기화 / 직전 동기화 되돌리기 버튼 */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-white/[0.06] text-[11px]">
-          <div className="text-slate-600 dark:text-slate-300 space-y-0.5">
+          <div className="text-slate-600 dark:text-slate-300 space-y-0.5 min-w-0 flex-1">
             <div>
               마지막 동기화: <span className="font-mono">{formatLastSynced(state.lastSyncedAt)}</span> · 총{' '}
               <span className="font-mono font-semibold">{totalCount}</span>개 항목
               {state.counts.blobs > 0 ? ` · 이미지 애셋 ${state.counts.blobs}개` : ''}
             </div>
+            {state.preSyncSnapshotCount > 0 && state.lastPreSyncSnapshotAt && (
+              <div className="text-slate-500 dark:text-slate-400">
+                자동 백업 스냅샷 {state.preSyncSnapshotCount}개 · 최근{' '}
+                <span className="font-mono">{formatLastSynced(state.lastPreSyncSnapshotAt)}</span>
+              </div>
+            )}
             {state.pendingCount > 0 && (
               <div className="text-amber-600 dark:text-amber-300">
                 오프라인 대기 변경 {state.pendingCount}건 (재연결 시 자동 반영)
               </div>
             )}
+            {rollbackNotice && (
+              <div className="text-emerald-600 dark:text-emerald-300">{rollbackNotice}</div>
+            )}
             {state.lastError && <div className="text-rose-600 dark:text-rose-300">{state.lastError}</div>}
           </div>
-          <button
-            type="button"
-            disabled={state.syncing || !prefs.enabled}
-            onClick={() => void handleSyncNow()}
-            className="kora-btn-primary h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
-          >
-            {state.syncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-            지금 동기화
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={rollingBack || state.syncing || state.preSyncSnapshotCount === 0}
+              onClick={() => void handleRollback()}
+              title={
+                state.lastPreSyncSnapshotAt
+                  ? `마지막 스냅샷 시각: ${formatLastSynced(state.lastPreSyncSnapshotAt)}`
+                  : '보관된 직전 동기화 스냅샷이 없습니다.'
+              }
+              className="h-8 px-2.5 rounded-lg border border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-white/[0.05] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 whitespace-nowrap"
+            >
+              {rollingBack ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="w-3.5 h-3.5" />
+              )}
+              <span>
+                직전 동기화 되돌리기
+                {state.lastPreSyncSnapshotAt ? ` (${formatLastSynced(state.lastPreSyncSnapshotAt)})` : ''}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={state.syncing || rollingBack || !prefs.enabled}
+              onClick={() => void handleSyncNow()}
+              className="kora-btn-primary h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+            >
+              {state.syncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              지금 동기화
+            </button>
+          </div>
         </div>
       </div>
     </CollapsibleBlock>

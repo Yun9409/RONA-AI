@@ -22,6 +22,7 @@ import type {
   RonaInstalledModuleRecord,
   RonaModuleSlot,
   RonaNavigationTarget,
+  RonaServerModelItem,
 } from '../sdk/ronaSdkTypes';
 import type { KoraCartridge } from '../types/cartridge';
 import type {
@@ -42,6 +43,11 @@ import {
 } from '../utils/localeEmulatorStore';
 import type { ModelHubLaunchContext } from '../utils/modelHubAndComfy';
 import { isNativeAndroidApp, KoraOnDevice, type SdVaultFileEntry } from '../utils/nativeBridge';
+import {
+  fetchPcServerModels,
+  hasPcServerConfigured,
+  isPcServerImage,
+} from '../utils/pcServerClient';
 import {
   buildSettingsPatchForSdModelSwitch,
   cleanupUnusedSdVaultFiles,
@@ -158,8 +164,11 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
   const [sdModelConfigReq, setSdModelConfigReq] = useState<{
     model: SdModelConfig;
     isNew: boolean;
+    isServerModel?: boolean;
+    serverModelId?: string;
   } | null>(null);
   const [sdModelConfigVaultFiles, setSdModelConfigVaultFiles] = useState<SdVaultFileEntry[]>([]);
+  const [sdModelConfigServerModels, setSdModelConfigServerModels] = useState<RonaServerModelItem[]>([]);
   const [toastMsg, setToastMsg] = useState<{
     message: string;
     tone: 'info' | 'success' | 'warning' | 'error';
@@ -461,6 +470,64 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
           sdModelConfigResolveRef.current = resolve;
           const cur = settingsRef.current;
           const curStudio = resolveSdStudioSettings(cur.sdStudio);
+          const isServerModal = Boolean(opts?.isServerModel || isPcServerImage(cur));
+
+          if (hasPcServerConfigured(cur)) {
+            void fetchPcServerModels(cur, false)
+              .then((cat) => {
+                if (Array.isArray(cat?.models)) {
+                  setSdModelConfigServerModels(cat.models);
+                }
+              })
+              .catch(() => undefined);
+          } else {
+            setSdModelConfigServerModels([]);
+          }
+
+          if (isServerModal && !opts?.isNew) {
+            const rawTargetId = (opts?.modelId || cur.pcServerSdModelId || '').trim();
+            const rawModelName = (
+              opts?.serverModelName ||
+              cur.pcServerSdModelLabel ||
+              rawTargetId.split(/[\\/]/).pop() ||
+              cur.sdModelName ||
+              'PC 서버 모델'
+            ).trim();
+            const modelKey = rawTargetId ? `server:${rawTargetId}` : 'server:__default__';
+            const existingSaved = curStudio.models.find((m) => m.id === modelKey);
+            const isDit =
+              opts?.serverModelCategory === 'diffusion_models' ||
+              rawTargetId.startsWith('diffusion_models:') ||
+              isDitModelCandidate({ name: rawModelName });
+            const activePinnedLoras = (cur.activeLoras || []).map((l) => ({ ...l }));
+            const serverModalModel = createSdModelConfig({
+              ...(existingSaved || {}),
+              id: modelKey,
+              name: existingSaved?.name || rawModelName,
+              kind: existingSaved?.kind || (isDit ? 'dit' : 'checkpoint'),
+              checkpointPath: isDit ? existingSaved?.checkpointPath : rawTargetId || existingSaved?.checkpointPath,
+              diffusionModelPath: isDit ? rawTargetId || existingSaved?.diffusionModelPath : existingSaved?.diffusionModelPath,
+              vaePath: cur.pcServerSdVaeId || existingSaved?.vaePath || '',
+              clipLPath: cur.pcServerSdClipLId || existingSaved?.clipLPath || '',
+              clipGPath: cur.pcServerSdClipGId || existingSaved?.clipGPath || '',
+              t5xxlPath: cur.pcServerSdT5xxlId || existingSaved?.t5xxlPath || '',
+              llmPath: cur.pcServerSdLlmEncoderId || existingSaved?.llmPath || '',
+              pinnedLoras:
+                activePinnedLoras.length > 0
+                  ? activePinnedLoras
+                  : existingSaved?.pinnedLoras || [],
+              weightType: existingSaved?.weightType || (isDit ? 'q4_0' : 'default'),
+              downloaded: true,
+            });
+            setSdModelConfigReq({
+              model: serverModalModel,
+              isNew: false,
+              isServerModel: true,
+              serverModelId: rawTargetId,
+            });
+            return;
+          }
+
           const targetId = opts?.modelId || curStudio.selectedModelId || '';
           const matched = targetId
             ? curStudio.models.find((m) => m.id === targetId)
@@ -489,7 +556,7 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
               })
               .catch(() => undefined);
           }
-          setSdModelConfigReq({ model: modalModel, isNew });
+          setSdModelConfigReq({ model: modalModel, isNew, isServerModel: false });
         }),
       onPickGalleryImage: (opts) =>
         new Promise<RonaGalleryItem | null>((resolve) => {
@@ -892,6 +959,7 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
                 existingModels={resolveSdStudioSettings(settings.sdStudio).models}
                 localModels={models}
                 vaultFiles={sdModelConfigVaultFiles}
+                serverModels={sdModelConfigServerModels}
                 onVaultFilesUpdated={() => {
                   if (isNativeAndroidApp()) {
                     void KoraOnDevice.listSdVaultFiles()
@@ -911,6 +979,32 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
                 onSave={(updated) => {
                   const cur = settingsRef.current;
                   const curStudio = resolveSdStudioSettings(cur.sdStudio);
+                  if (sdModelConfigReq?.isServerModel) {
+                    const prevModel = curStudio.models.find((m) => m.id === updated.id);
+                    const nextModels = prevModel
+                      ? curStudio.models.map((m) => (m.id === updated.id ? updated : m))
+                      : [...curStudio.models, updated];
+                    const nextPatch: Partial<EngineSettings> = {
+                      pcServerSdModelLabel: updated.name || cur.pcServerSdModelLabel,
+                      pcServerSdVaeId: updated.vaePath || '',
+                      pcServerSdClipLId: updated.clipLPath || '',
+                      pcServerSdClipGId: updated.clipGPath || '',
+                      pcServerSdT5xxlId: updated.t5xxlPath || '',
+                      pcServerSdLlmEncoderId: updated.llmPath || '',
+                      ...(updated.pinnedLoras ? { activeLoras: updated.pinnedLoras.map((l) => ({ ...l })) } : {}),
+                      sdStudio: {
+                        ...curStudio,
+                        models: nextModels,
+                      },
+                    };
+                    settingsRef.current = { ...cur, ...nextPatch } as EngineSettings;
+                    onUpdateSettingsRef.current?.(nextPatch);
+                    setSdModelConfigReq(null);
+                    const resolver = sdModelConfigResolveRef.current;
+                    sdModelConfigResolveRef.current = null;
+                    resolver?.(true);
+                    return;
+                  }
               const prevModel = curStudio.models.find((m) => m.id === updated.id);
               const exists = Boolean(prevModel);
               const nextModels = exists

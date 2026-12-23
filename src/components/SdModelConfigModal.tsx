@@ -30,7 +30,9 @@ import type {
 } from '../types/studio';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { useLongPressReorder } from '../utils/useLongPressReorder';
+import { getDesktopBridge } from '../utils/desktopBridgeAdapter';
 import { isNativeAndroidApp, KoraOnDevice, type SdVaultCategory, type SdVaultFileEntry } from '../utils/nativeBridge';
+import type { RonaServerModelItem } from '../sdk/ronaSdkTypes';
 import { formatHubBytesLabel, type ModelHubLaunchContext } from '../utils/modelHubAndComfy';
 import {
   autoPairFamilyEncodersAndVae,
@@ -84,6 +86,7 @@ interface SdModelConfigModalProps {
   existingModels?: SdModelConfig[];
   localModels?: LocalModel[];
   vaultFiles?: SdVaultFileEntry[];
+  serverModels?: RonaServerModelItem[];
   onVaultFilesUpdated?: () => void;
   onOpenModelHub?: (ctx: ModelHubLaunchContext) => void;
   onClose: () => void;
@@ -140,6 +143,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
   existingModels,
   localModels,
   vaultFiles,
+  serverModels,
   onVaultFilesUpdated,
   onOpenModelHub,
   onClose,
@@ -220,17 +224,53 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
     };
   }, [open]);
 
-  const effectiveVaultFiles = modalVaultFiles ?? vaultFiles ?? [];
+  const effectiveVaultFiles = useMemo<SdVaultFileEntry[]>(() => {
+    const base = modalVaultFiles ?? vaultFiles ?? [];
+    if (!serverModels || serverModels.length === 0) return base;
+    const seen = new Set(base.map((f) => (f.path || '').trim().toLowerCase()));
+    const merged = [...base];
+    for (const sm of serverModels) {
+      let category: SdVaultCategory | null = null;
+      if (sm.category === 'vae') category = 'vae';
+      else if (sm.category === 'text_encoders') category = 'encoders';
+      else if (sm.category === 'loras') category = 'loras';
+      else if (sm.category === 'checkpoints' || sm.category === 'diffusion_models') category = 'checkpoints';
+      else if (sm.category === 'upscalers') category = 'upscalers';
+      if (!category) continue;
+      const key = sm.id.trim().toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push({
+        path: sm.id,
+        name: sm.filename || sm.displayName || sm.id,
+        sizeBytes: sm.sizeBytes || 0,
+        category,
+      });
+    }
+    return merged;
+  }, [modalVaultFiles, serverModels, vaultFiles]);
+
+  const effectiveServerLlmVaultFiles = useMemo(() => {
+    if (!serverModels || serverModels.length === 0) return modalLlmVaultFiles;
+    const extra = serverModels
+      .filter((m) => m.category === 'llm')
+      .map((m) => ({
+        path: m.id,
+        name: m.filename || m.displayName || m.id,
+        sizeBytes: m.sizeBytes || 0,
+      }));
+    return [...modalLlmVaultFiles, ...extra];
+  }, [modalLlmVaultFiles, serverModels]);
 
   const hubComponentAssets = useMemo(
     () =>
       buildHubComponentCandidates({
         vaultFiles: effectiveVaultFiles,
         localModels,
-        llmVaultFiles: modalLlmVaultFiles,
+        llmVaultFiles: effectiveServerLlmVaultFiles,
         assetNameMap,
       }),
-    [assetNameMap, effectiveVaultFiles, localModels, modalLlmVaultFiles]
+    [assetNameMap, effectiveServerLlmVaultFiles, effectiveVaultFiles, localModels]
   );
 
   useEffect(() => {
@@ -439,7 +479,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
     onClose();
   };
 
-  const vaultLoras = (vaultFiles || []).filter((f) => f.category === 'loras' && f.path);
+  const vaultLoras = effectiveVaultFiles.filter((f) => f.category === 'loras' && f.path);
 
   const addPinnedLoraFromVault = (vf: SdVaultFileEntry) => {
     const fallbackName = stripModelFileExtension(vf.name);
@@ -526,13 +566,33 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
     setPickErrorMsg(null);
     setPickingFieldKey(fieldKey);
     try {
+      const desktopBridge = getDesktopBridge();
+      if (desktopBridge?.pickFile) {
+        const pickedRes = await desktopBridge.pickFile({
+          title: '모델 파일 선택',
+          category:
+            category === 'vae'
+              ? 'vae'
+              : category === 'encoders'
+                ? 'encoders'
+                : category === 'loras'
+                  ? 'loras'
+                  : category === 'upscalers'
+                    ? 'upscalers'
+                    : 'checkpoints',
+        });
+        if (!pickedRes.cancelled && pickedRes.files.length > 0) {
+          onPicked(pickedRes.files[0].path, pickedRes.files[0].name);
+        }
+        return;
+      }
       const picked = await pickSdFileWithVaultFallback(category);
       if (!picked) return;
       onPicked(picked.path, picked.name);
       onVaultFilesUpdated?.();
     } catch (err) {
       setPickErrorMsg(
-        err instanceof Error ? err.message : '파일을 앱 내부 보관함으로 복사하지 못했습니다.'
+        err instanceof Error ? err.message : '파일을 선택하지 못했습니다.'
       );
     } finally {
       setPickingFieldKey(null);
@@ -691,6 +751,9 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
       }),
     ];
 
+    const pickCategory: SdVaultCategory =
+      field === 'vaePath' || field === 'taePath' ? 'vae' : 'encoders';
+
     return (
       <div key={field}>
         <div className="flex items-center justify-between gap-1.5 mb-1">
@@ -726,19 +789,28 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
             </button>
           )}
         </div>
-        <ViewportSelect
-          ariaLabel={label}
-          value={currentVal}
-          options={selectOptions}
-          minMenuWidth={240}
-          maxMenuWidth={440}
-          onChange={(val) => {
+        <div className="flex items-center gap-1.5">
+          <div className="flex-1 min-w-0">
+            <ViewportSelect
+              ariaLabel={label}
+              value={currentVal}
+              options={selectOptions}
+              minMenuWidth={240}
+              maxMenuWidth={440}
+              onChange={(val) => {
+                userTouchedSlotsRef.current.add(field);
+                setAutoBoundFields((prev) => prev.filter((f) => f !== field));
+                patchDraft({ [field]: val });
+              }}
+              className={inputCls}
+            />
+          </div>
+          {renderPickButton(`slot:${field}`, pickCategory, (pickedPath) => {
             userTouchedSlotsRef.current.add(field);
             setAutoBoundFields((prev) => prev.filter((f) => f !== field));
-            patchDraft({ [field]: val });
-          }}
-          className={inputCls}
-        />
+            patchDraft({ [field]: pickedPath });
+          })}
+        </div>
         {currentVal && (
           <p
             className="mt-1 text-[10px] font-mono text-slate-400 dark:text-slate-500 truncate"

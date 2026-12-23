@@ -46,7 +46,6 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { animate } from 'animejs';
-import { PcServerSettingsPanel } from './PcServerSettingsPanel';
 import { HexagonMoeSettingsModule } from './HexagonMoeSettingsModule';
 import {
   getDesktopBridge,
@@ -179,7 +178,6 @@ const SdModelPickerSheet = lazy(() =>
 const SdModelConfigModal = lazy(() =>
   import('./SdModelConfigModal').then((m) => ({ default: m.SdModelConfigModal }))
 );
-import { ModelHubTokenCard } from './ModelHubTokenCard';
 
 export type SettingsSectionTab =
   | 'general'
@@ -347,11 +345,9 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   const preserveWorkflowNegative = settings.comfyPreserveWorkflowNegative !== false;
 
   const [openBlocks, setOpenBlocks] = useState({
-    hubTokens: true,
     auxRouting: true,
     api: true,
     imageApi: true,
-    pcServer: false,
     updates: true,
     systemPrefs: true,
     chatDisplay: false,
@@ -625,16 +621,12 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     };
   }, [isNative]);
 
-  const hubTokensRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!focusHubTokens) return;
-    setActiveSection('ai_engine');
-    setOpenBlocks((prev) => ({ ...prev, hubTokens: true }));
-    const timer = window.setTimeout(() => {
-      hubTokensRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 120);
-    return () => window.clearTimeout(timer);
-  }, [focusHubTokens]);
+    if (onOpenModelHub) {
+      onOpenModelHub({ tab: 'huggingface' });
+    }
+  }, [focusHubTokens, onOpenModelHub]);
 
   const isDesktop = isDesktopApp();
 
@@ -727,7 +719,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
 
   const sectionBlockKeys: Record<SettingsSectionTab, Array<keyof typeof openBlocks>> = {
     general: ['systemPrefs', 'chatDisplay', 'personas', 'chatColors', 'updates'],
-    ai_engine: ['hubTokens', 'pcServer', 'api', 'auxRouting', 'loader', 'template', 'samplingBasic', 'samplingAdv', 'streamDiag'],
+    ai_engine: ['api', 'auxRouting', 'loader', 'template', 'samplingBasic', 'samplingAdv', 'streamDiag'],
     image: ['imageApi'],
     memory_rag: ['ltmSettings', 'ragSettings'],
     data_backup: ['backup'],
@@ -996,11 +988,10 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         await unloadAllLocalLlm({ excludeSd: true }).catch(() => undefined);
         await refreshNativeEngineSnapshot();
       }
-      setOpenBlocks((p) => ({ ...p, pcServer: true }));
       setRuntimeSwitchNotice(
         hasPcServerConfigured(settings)
           ? 'PC 서버 모드로 전환했습니다. 이 기기의 모델은 사용하지 않습니다.'
-          : 'PC 서버 모드로 전환했습니다. 아래 [PC 서버] 카드에서 주소와 토큰을 입력해 주세요.'
+          : 'PC 서버 모드로 전환했습니다. 홈 화면의 [서버 · 기기 연동]에서 주소와 토큰을 설정해 주세요.'
       );
     } finally {
       setSwitchingRuntime(null);
@@ -1786,48 +1777,6 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           </section>
         )}
 
-        {/* INFERENCE TAB — Dedicated Model Hub Auth Tokens Card (HuggingFace & Civitai) */}
-        {activeSection === 'ai_engine' && (
-          <div ref={hubTokensRef}>
-            <CollapsibleBlock
-              title="모델 허브 인증 토큰"
-              subtitle={
-                settings.hfToken?.trim() && settings.civitaiToken?.trim()
-                  ? 'HuggingFace · Civitai 등록됨'
-                  : settings.hfToken?.trim()
-                    ? 'HuggingFace 등록됨 · Civitai 미등록'
-                    : settings.civitaiToken?.trim()
-                      ? 'Civitai 등록됨 · HuggingFace 미등록'
-                      : 'HuggingFace Access Token · Civitai API Key'
-              }
-              open={openBlocks.hubTokens}
-              onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, hubTokens: v }))}
-              headerRight={
-                onOpenModelHub ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenModelHub({ tab: 'huggingface' });
-                    }}
-                    className="kora-btn-glass min-h-[30px] px-2.5 rounded-xl text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1 whitespace-nowrap"
-                  >
-                    <Download className="w-3 h-3" />
-                    모델 허브 열기
-                  </button>
-                ) : undefined
-              }
-            >
-              <div className="pt-2">
-                <ModelHubTokenCard
-                  settings={settings}
-                  onUpdateSettings={onUpdateSettings}
-                />
-              </div>
-            </CollapsibleBlock>
-          </div>
-        )}
-
         {/* INFERENCE TAB — Task-Specific Auxiliary Model Routing & RAM Guard */}
         {activeSection === 'ai_engine' && (
           <CollapsibleBlock
@@ -2306,7 +2255,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                         className="kora-btn-glass h-9 w-full px-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-100 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                       >
                         <Images className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
-                        <span className="truncate">KORA 갤러리</span>
+                        <span className="truncate">RONA 갤러리</span>
                       </button>
                       <button
                         type="button"
@@ -3258,38 +3207,6 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           </CollapsibleBlock>
         )}
 
-        {/* Block 0: PC 서버 (Server) */}
-        {activeSection === 'ai_engine' && (
-          <CollapsibleBlock
-            title="PC 서버"
-            subtitle={
-              hasPcServerConfigured(settings)
-                ? `${pcServerHost} · ${settings.pcServerLlmModelLabel || settings.pcServerLlmModelId || '모델 미선택'}`
-                : '주소 미설정'
-            }
-            open={openBlocks.pcServer}
-            onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, pcServer: v }))}
-            headerRight={
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
-                  activeEngineTab === 'server'
-                    ? 'bg-sky-500/18 text-sky-700 dark:text-sky-300'
-                    : 'bg-slate-500/12 text-slate-500 dark:text-[#9AA0A6]'
-                }`}
-              >
-                {activeEngineTab === 'server' ? '사용 중' : '대기'}
-              </span>
-            }
-          >
-            <PcServerSettingsPanel
-              mode="llm"
-              settings={settings}
-              onUpdateSettings={onUpdateSettings}
-              onOpenServerSection={onOpenServerHub}
-            />
-          </CollapsibleBlock>
-        )}
-
         {/* Block 1: API Connection (Inference Tab) */}
         {activeSection === 'ai_engine' && (
         <CollapsibleBlock
@@ -3832,13 +3749,19 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               </p>
             </div>
 
-            {isPcServerImage(settings) && (
-              <PcServerSettingsPanel
-                mode="image"
-                settings={settings}
-                onUpdateSettings={onUpdateSettings}
-                onOpenServerSection={onOpenServerHub}
-              />
+            {isPcServerImage(settings) && onOpenServerHub && (
+              <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/25 flex items-center justify-between gap-2 text-xs">
+                <span className="text-slate-700 dark:text-slate-200 truncate">
+                  PC 서버 연결 · 모델 설정은 [서버 · 기기 연동]에서 관리합니다.
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenServerHub}
+                  className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] shrink-0 whitespace-nowrap"
+                >
+                  서버 · 기기 연동 열기
+                </button>
+              </div>
             )}
 
             {/* 로컬 이미지 (SD) Connection */}
@@ -5136,7 +5059,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     <ShieldCheck className="w-3 h-3" />
                     {preserveWorkflowNegative
                       ? '워크플로우 원본 Negative 유지 ON'
-                      : '워크플로우 원본 Negative 유지 OFF (KORA Negative 덮어쓰기)'}
+                      : '워크플로우 원본 Negative 유지 OFF (RONA Negative 덮어쓰기)'}
                   </span>
                 </div>
               </div>
@@ -5296,37 +5219,6 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   className={numInputClass}
                 />
               </div>
-            </div>
-
-            {/* Model Hub Auth Tokens (HuggingFace & Civitai — shared with AI Engine & Model Hub) */}
-            <div className="p-3.5 rounded-xl bg-slate-900/[0.03] dark:bg-white/[0.03] border border-slate-200/75 dark:border-white/[0.08] space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-slate-900 dark:text-white">
-                  모델 허브 인증 토큰 (HuggingFace · Civitai)
-                </label>
-                {onOpenModelHub && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenModelHub({
-                        tab: 'civitai',
-                        mode: 'image',
-                        civitaiType: 'Checkpoint',
-                        hfFilter: 'sd_dit',
-                      })
-                    }
-                    className="text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:underline flex items-center gap-1"
-                  >
-                    <Download className="w-3 h-3" />
-                    모델 허브 열기
-                  </button>
-                )}
-              </div>
-              <ModelHubTokenCard
-                settings={settings}
-                onUpdateSettings={onUpdateSettings}
-                compact
-              />
             </div>
 
             <button
@@ -7838,7 +7730,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           isOpen={wallpaperPickerOpen}
           onClose={() => setWallpaperPickerOpen(false)}
           title="배경화면 선택"
-          subtitle="KORA 통합 갤러리에서 배경으로 쓸 이미지를 선택하세요"
+          subtitle="RONA 통합 갤러리에서 배경으로 쓸 이미지를 선택하세요"
           currentImageUrl={wallpaperDataUrl}
           onSelect={(item) => {
             onChangeWallpaper?.(item.dataUrl);

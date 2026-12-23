@@ -28,12 +28,24 @@ import type {
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { formatHubBytesLabel } from '../utils/modelHubAndComfy';
 import {
+  isDesktopApp,
   isNativeAndroidApp,
   KoraOnDevice,
   type OnDeviceEngineStatus,
   type SdVaultFileEntry,
   type VaultStorageInspectionResult,
 } from '../utils/nativeBridge';
+import {
+  fetchPcServerModels,
+  hasPcServerConfigured,
+  resolvePcServerBase,
+} from '../utils/pcServerClient';
+import {
+  fetchMobileNodeModels,
+  fetchMobileNodeStatus,
+  type MobileNodeModelItem,
+} from '../utils/mobileNodeClient';
+import type { RonaServerModelItem } from '../sdk/ronaSdkTypes';
 import {
   isImageDiffusionGgufFile,
   isMmprojModelFile,
@@ -101,7 +113,7 @@ interface UnifiedManageItem {
   fileName: string;
   filePath: string;
   sizeBytes: number;
-  isolation: 'rona_vault' | 'kora_vault' | 'external' | 'api';
+  isolation: 'rona_vault' | 'kora_vault' | 'external' | 'api' | 'pc_server' | 'mobile_node';
   subtitle: string;
   baseModel?: string;
   modelVariant?: SdModelVariantTag;
@@ -109,6 +121,7 @@ interface UnifiedManageItem {
   isActive?: boolean;
   localModel?: LocalModel;
   sdModel?: SdModelConfig;
+  serverModel?: RonaServerModelItem;
   loraRef?: {
     name: string;
     filePath: string;
@@ -143,7 +156,7 @@ function formatCompactVaultPath(
 ): string {
   const clean = (filePath || '').trim().replace(/\\/g, '/');
   if (!clean) return '';
-  if (isolation === 'api') return clean;
+  if (isolation === 'api' || isolation === 'pc_server' || isolation === 'mobile_node') return clean;
   const parts = clean.split('/').filter(Boolean);
   const tail = parts.length >= 2 ? `${parts[parts.length - 2]}/${parts[parts.length - 1]}` : parts[0] || clean;
   const prefix =
@@ -175,6 +188,22 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
   onOpenSdStudio,
 }) => {
   const isNative = isNativeAndroidApp();
+  const isDesktop = isDesktopApp();
+  const pcServerReady = hasPcServerConfigured(settings);
+  const [manageSource, setManageSource] = useState<'pc' | 'mobile'>(() =>
+    isDesktop && pcServerReady ? 'pc' : 'mobile'
+  );
+  const userToggledSourceRef = useRef(false);
+  useEffect(() => {
+    if (isDesktop && pcServerReady && !userToggledSourceRef.current) {
+      setManageSource('pc');
+    }
+  }, [isDesktop, pcServerReady]);
+  const [pcServerModels, setPcServerModels] = useState<RonaServerModelItem[]>([]);
+  const [pcRescanning, setPcRescanning] = useState(false);
+  const [mobileNodeReachable, setMobileNodeReachable] = useState(false);
+  const [mobileNodeLabel, setMobileNodeLabel] = useState('');
+  const [mobileNodeModels, setMobileNodeModels] = useState<MobileNodeModelItem[]>([]);
   const [categoryFilter, setCategoryFilter] = useState<ModelManageCategory>(initialCategory);
   const [searchQuery, setSearchQuery] = useState('');
   const [engineStatus, setEngineStatus] = useState<OnDeviceEngineStatus | null>(null);
@@ -261,9 +290,47 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
     return Array.from(out);
   }, []);
 
+  const refreshPcModels = useCallback(async (rescan = false) => {
+    const cur = settingsRef.current;
+    if (!hasPcServerConfigured(cur)) {
+      setPcServerModels([]);
+      return;
+    }
+    if (rescan) setPcRescanning(true);
+    else setRefreshing(true);
+    setError(null);
+    try {
+      const cat = await fetchPcServerModels(cur, rescan);
+      setPcServerModels(Array.isArray(cat?.models) ? cat.models : []);
+      if (rescan) {
+        setNotice(`PC 서버 폴더 재스캔 완료 (${(cat?.models || []).length}개 모델 감지됨)`);
+      }
+      if (isDesktop) {
+        const mobSt = await fetchMobileNodeStatus(cur).catch(() => null);
+        const reachable = Boolean(mobSt?.ping?.reachable);
+        setMobileNodeReachable(reachable);
+        setMobileNodeLabel(mobSt?.ping?.deviceName || mobSt?.config?.label || '모바일 보관함');
+        if (reachable) {
+          const mobRes = await fetchMobileNodeModels(cur).catch(() => null);
+          setMobileNodeModels(Array.isArray(mobRes?.models) ? mobRes.models : []);
+        } else {
+          setMobileNodeModels([]);
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'PC 서버 모델 목록을 불러오지 못했습니다.');
+    } finally {
+      setPcRescanning(false);
+      setRefreshing(false);
+    }
+  }, [isDesktop]);
+
   const refreshAll = useCallback(async () => {
     setLoraMetaMap(loadLoraMetadataMap());
     setAssetNameMap(loadVaultAssetDisplayNames());
+    if (hasPcServerConfigured(settingsRef.current)) {
+      await refreshPcModels(false);
+    }
     if (!isNative) return;
     setRefreshing(true);
     try {
@@ -280,11 +347,11 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
     } finally {
       setRefreshing(false);
     }
-  }, [collectAllReferencedPaths, isNative]);
+  }, [collectAllReferencedPaths, isNative, refreshPcModels]);
 
   useEffect(() => {
     void refreshAll();
-  }, [refreshAll, models.length, sdStudio.models.length]);
+  }, [refreshAll, models.length, sdStudio.models.length, settings.pcServerBaseUrl]);
 
   useEffect(() => {
     const onMeta = () => setLoraMetaMap(loadLoraMetadataMap());
@@ -319,7 +386,101 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
     return map;
   }, [storageInfo?.llmFiles, vaultFiles]);
 
+  const pcUnifiedItems = useMemo<UnifiedManageItem[]>(() => {
+    const out: UnifiedManageItem[] = [];
+    for (const m of pcServerModels) {
+      let category: UnifiedManageItem['category'] = 'image';
+      let subtitle = 'PC 모델';
+      if (m.category === 'llm' || m.category === 'draft_mtp') {
+        category = 'llm';
+        subtitle = m.category === 'draft_mtp' ? 'Draft / MTP' : 'GGUF LLM';
+      } else if (m.category === 'checkpoints') {
+        category = 'image';
+        subtitle = 'Checkpoint';
+      } else if (m.category === 'diffusion_models') {
+        category = 'image';
+        subtitle = 'DiT / Diffusion';
+      } else if (m.category === 'loras') {
+        category = 'lora';
+        subtitle = 'LoRA';
+      } else if (m.category === 'vae') {
+        category = 'vae';
+        subtitle = 'VAE';
+      } else if (m.category === 'text_encoders') {
+        const isMmproj = isMmprojModelFile(m.filename);
+        category = isMmproj ? 'mmproj' : 'encoder';
+        subtitle = isMmproj
+          ? '비전 인코더 (mmproj)'
+          : m.filename.toLowerCase().endsWith('.json')
+            ? 'Tokenizer (.json)'
+            : '텍스트 인코더';
+      } else if (m.category === 'upscalers') {
+        category = 'upscaler';
+        subtitle = '업스케일러';
+      }
+      const isActive =
+        (category === 'llm' && settings.pcServerLlmModelId === m.id) ||
+        (category === 'image' && settings.pcServerSdModelId === m.id) ||
+        (category === 'vae' && settings.pcServerSdVaeId === m.id) ||
+        (category === 'upscaler' &&
+          (settings.pcServerSdUpscalerModel === m.id ||
+            settings.pcServerSdUpscalerModel === m.displayName ||
+            settings.pcServerSdUpscalerModel === m.filename));
+      out.push({
+        key: `pc:${m.id}`,
+        category,
+        displayName: m.displayName || stripModelFileExtension(m.filename),
+        fileName: m.filename,
+        filePath: m.relativePath || m.filename,
+        sizeBytes: m.sizeBytes || 0,
+        isolation: 'pc_server',
+        subtitle,
+        baseModel: m.ontology?.architectureLabel,
+        modelVariant: m.ontology?.variant,
+        isActive,
+        serverModel: m,
+      });
+    }
+    return out;
+  }, [
+    pcServerModels,
+    settings.pcServerLlmModelId,
+    settings.pcServerSdModelId,
+    settings.pcServerSdUpscalerModel,
+    settings.pcServerSdVaeId,
+  ]);
+
+  const mobileNodeUnifiedItems = useMemo<UnifiedManageItem[]>(() => {
+    return mobileNodeModels.map((m) => {
+      const rawCat = (m.category || '').toLowerCase();
+      let category: UnifiedManageItem['category'] = 'image';
+      if (rawCat === 'llm') category = 'llm';
+      else if (rawCat === 'loras' || rawCat === 'lora') category = 'lora';
+      else if (rawCat === 'vae') category = 'vae';
+      else if (rawCat === 'upscalers' || rawCat === 'upscaler') category = 'upscaler';
+      else if (rawCat === 'encoders' || rawCat === 'text_encoders') {
+        category = isMmprojModelFile(m.name) ? 'mmproj' : 'encoder';
+      }
+      return {
+        key: `mob:${m.id}`,
+        category,
+        displayName: stripModelFileExtension(m.name),
+        fileName: m.name,
+        filePath: m.path || m.name,
+        sizeBytes: m.sizeBytes || 0,
+        isolation: 'mobile_node',
+        subtitle: mobileNodeLabel || '모바일 보관함',
+      };
+    });
+  }, [mobileNodeLabel, mobileNodeModels]);
+
   const unifiedItems = useMemo<UnifiedManageItem[]>(() => {
+    if (manageSource === 'pc' && pcServerReady) {
+      return pcUnifiedItems;
+    }
+    if (isDesktop && manageSource === 'mobile' && mobileNodeReachable) {
+      return mobileNodeUnifiedItems;
+    }
     const out: UnifiedManageItem[] = [];
 
     // 1 & 2. LLM / mmproj models
@@ -583,8 +744,14 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
     assetNameMap,
     diskBytesByPath,
     engineStatus,
+    isDesktop,
     loraMetaMap,
+    manageSource,
+    mobileNodeReachable,
+    mobileNodeUnifiedItems,
     models,
+    pcServerReady,
+    pcUnifiedItems,
     sdStudio.hiresFix?.upscalerModel,
     sdStudio.models,
     sdStudio.sdPerModelSettings,
@@ -625,11 +792,26 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
   }, [categoryFilter, searchQuery, unifiedItems]);
 
   const totalUsedBytes = useMemo(() => {
+    if (manageSource === 'pc' && pcServerReady) {
+      return pcUnifiedItems.reduce((acc, item) => acc + (item.sizeBytes || 0), 0);
+    }
+    if (isDesktop && manageSource === 'mobile' && mobileNodeReachable) {
+      return mobileNodeUnifiedItems.reduce((acc, item) => acc + (item.sizeBytes || 0), 0);
+    }
     if (storageInfo && storageInfo.totalVaultBytes > 0) {
       return storageInfo.totalVaultBytes;
     }
     return unifiedItems.reduce((acc, item) => acc + (item.sizeBytes || 0), 0);
-  }, [storageInfo, unifiedItems]);
+  }, [
+    isDesktop,
+    manageSource,
+    mobileNodeReachable,
+    mobileNodeUnifiedItems,
+    pcServerReady,
+    pcUnifiedItems,
+    storageInfo,
+    unifiedItems,
+  ]);
 
   const registerLocalLlmOrMmproj = useCallback(
     (
@@ -1539,24 +1721,76 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
 
       {/* Top Storage Summary & Primary Registration Bar */}
       <div className="kora-surface rounded-[22px] p-4 space-y-3">
+        {(pcServerReady && (isNative || mobileNodeReachable || isDesktop)) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/60 dark:border-white/[0.06]">
+            <div className="inline-flex rounded-xl p-1 bg-slate-900/[0.05] dark:bg-white/[0.06] gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  userToggledSourceRef.current = true;
+                  setManageSource('pc');
+                }}
+                className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  manageSource === 'pc'
+                    ? 'kora-btn-primary'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                PC 모델 ({pcUnifiedItems.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  userToggledSourceRef.current = true;
+                  setManageSource('mobile');
+                }}
+                className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  manageSource === 'mobile'
+                    ? 'kora-btn-primary'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                모바일 보관함{isDesktop && mobileNodeReachable ? ` (${mobileNodeUnifiedItems.length})` : ''}
+              </button>
+            </div>
+            <span className="text-[11px] text-[var(--kora-text-muted)] truncate">
+              {manageSource === 'pc'
+                ? `PC 서버 (${resolvePcServerBase(settings)}) 스캔 목록`
+                : isDesktop
+                  ? mobileNodeReachable
+                    ? `연결된 모바일 노드 · ${mobileNodeLabel}`
+                    : '모바일 노드 미연결 (홈 > 서버 · 기기 연동에서 연결)'
+                  : '이 기기의 로컬 보관함'}
+            </span>
+          </div>
+        )}
+
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="space-y-0.5 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <HardDrive className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" strokeWidth={1.75} />
               <span className="text-xs font-semibold text-[var(--kora-text)]">
-                RONA 통합 모델 보관함
+                {manageSource === 'pc' && pcServerReady
+                  ? 'PC 서버 스캔 모델 목록'
+                  : isDesktop && manageSource === 'mobile'
+                    ? '연결된 모바일 보관함'
+                    : 'RONA 통합 모델 보관함'}
               </span>
               <span className="px-2 py-0.5 rounded-lg text-[11px] font-mono font-medium tabular-nums bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]">
-                사용 중 {formatHubBytesLabel(totalUsedBytes)}
+                {manageSource === 'pc' && pcServerReady
+                  ? `${pcUnifiedItems.length}개 · ${formatHubBytesLabel(totalUsedBytes)}`
+                  : `사용 중 ${formatHubBytesLabel(totalUsedBytes)}`}
               </span>
-              {engineStatus && typeof engineStatus.freeStorageGB === 'number' && engineStatus.freeStorageGB > 0 && (
+              {manageSource === 'mobile' && engineStatus && typeof engineStatus.freeStorageGB === 'number' && engineStatus.freeStorageGB > 0 && (
                 <span className="text-[11px] font-mono tabular-nums text-[var(--kora-text-muted)]">
                   기기 여유 {engineStatus.freeStorageGB} GB
                 </span>
               )}
             </div>
             <p className="text-[11px] text-[var(--kora-text-muted)]">
-              직접 등록한 모델·LoRA·VAE·인코더는 모두 앱 내부 보관함에 저장되며, 여기에서 삭제하면 기기 파일도 함께 제거됩니다.
+              {manageSource === 'pc' && pcServerReady
+                ? 'PC 서버에 등록된 모델 폴더(LLM · 체크포인트 · DiT · LoRA · VAE · 인코더 · 업스케일러)를 실시간으로 조회합니다.'
+                : '직접 등록한 모델·LoRA·VAE·인코더는 모두 앱 내부 보관함에 저장되며, 여기에서 삭제하면 기기 파일도 함께 제거됩니다.'}
             </p>
           </div>
 
@@ -1564,25 +1798,41 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             <button
               type="button"
               onClick={() => void refreshAll()}
-              disabled={refreshing}
+              disabled={refreshing || pcRescanning}
               className="kora-btn-glass h-10 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${refreshing ? 'animate-spin' : ''}`} />
               <span>새로고침</span>
             </button>
-            <button
-              type="button"
-              disabled={Boolean(busyKey)}
-              onClick={() => setRegisterModalOpen(true)}
-              className="kora-btn-primary h-10 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
-            >
-              {busyKey?.startsWith('register:') ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-              ) : (
-                <Plus className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span>모델 파일 추가</span>
-            </button>
+            {manageSource === 'pc' && pcServerReady ? (
+              <button
+                type="button"
+                disabled={pcRescanning || refreshing}
+                onClick={() => void refreshPcModels(true)}
+                className="kora-btn-primary h-10 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+              >
+                {pcRescanning ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>폴더 재스캔</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={Boolean(busyKey)}
+                onClick={() => setRegisterModalOpen(true)}
+                className="kora-btn-primary h-10 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+              >
+                {busyKey?.startsWith('register:') ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>모델 파일 추가</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1782,7 +2032,15 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                       {item.subtitle}
                     </span>
                     <span className="text-slate-400">·</span>
-                    {item.isolation === 'rona_vault' ? (
+                    {item.isolation === 'pc_server' ? (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-700 dark:text-sky-300 font-semibold">
+                        PC 모델 폴더
+                      </span>
+                    ) : item.isolation === 'mobile_node' ? (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-700 dark:text-violet-300 font-semibold">
+                        모바일 노드 보관함
+                      </span>
+                    ) : item.isolation === 'rona_vault' ? (
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 font-semibold">
                         <ShieldCheck className="w-3 h-3" />
                         앱 내부 보관함 저장됨
@@ -1824,6 +2082,80 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 </div>
 
                 {(() => {
+                  if (item.isolation === 'pc_server' && item.serverModel) {
+                    const sm = item.serverModel;
+                    return (
+                      <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.06] flex flex-wrap gap-1.5">
+                        {item.category === 'llm' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateSettings({
+                                activeLlmRuntime: 'api',
+                                pcServerLlmActive: true,
+                                pcServerLlmModelId: sm.id,
+                                pcServerLlmModelLabel: item.displayName,
+                              });
+                              setNotice(`PC 서버 LLM 모델로 "${item.displayName}"을(를) 선택했습니다.`);
+                            }}
+                            className={`h-8 px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 ${
+                              item.isActive
+                                ? 'bg-[#3B9EFF]/18 border border-[#3B9EFF]/45 text-[#1A7FE8] dark:text-[#7CC4FF]'
+                                : 'kora-btn-glass text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            {item.isActive && <Check className="w-3 h-3 shrink-0" />}
+                            <span>{item.isActive ? '선택됨' : 'LLM 선택'}</span>
+                          </button>
+                        )}
+                        {item.category === 'image' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateSettings({
+                                imageBackend: 'custom_api',
+                                pcServerImageActive: true,
+                                pcServerSdModelId: sm.id,
+                                pcServerSdModelLabel: item.displayName,
+                              });
+                              setNotice(`Lana PC 모델로 "${item.displayName}"을(를) 선택했습니다.`);
+                              onOpenSdStudio?.();
+                            }}
+                            className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center justify-center gap-1"
+                          >
+                            <Sparkles className="w-3 h-3 shrink-0" />
+                            <span>라나에서 사용</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(item.filePath).catch(() => undefined);
+                            setNotice(`경로를 복사했습니다: ${item.filePath}`);
+                          }}
+                          className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1"
+                        >
+                          <span>경로 복사</span>
+                        </button>
+                      </div>
+                    );
+                  }
+                  if (item.isolation === 'mobile_node') {
+                    return (
+                      <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.06] flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(item.filePath).catch(() => undefined);
+                            setNotice(`경로를 복사했습니다: ${item.filePath}`);
+                          }}
+                          className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1"
+                        >
+                          <span>경로 복사</span>
+                        </button>
+                      </div>
+                    );
+                  }
                   const showIsolate = Boolean(isNative && item.isolation === 'external' && item.filePath);
                   const showLlmDefault = Boolean(item.category === 'llm' && item.localModel);
                   const showLlmChat = Boolean(item.category === 'llm' && onOpenChat);

@@ -1862,6 +1862,8 @@ export default function App() {
   const syncSnapshotRef = useRef({
     characters,
     personas,
+    activePersonaId,
+    userPersonaName: settings.userPersonaName,
     groupWorldviews,
     sessionsByChar,
     groupSessions,
@@ -1871,6 +1873,8 @@ export default function App() {
   syncSnapshotRef.current = {
     characters,
     personas,
+    activePersonaId,
+    userPersonaName: settings.userPersonaName,
     groupWorldviews,
     sessionsByChar,
     groupSessions,
@@ -1899,11 +1903,23 @@ export default function App() {
         }
         if (patch.personas) {
           setPersonas(patch.personas);
-          if (patch.personas.length > 0) {
+          if (patch.activePersonaId && patch.personas.some((p) => p.id === patch.activePersonaId)) {
+            setActivePersonaId(patch.activePersonaId);
+          } else if (patch.personas.length > 0) {
             setActivePersonaId((prevId) =>
               patch.personas!.some((p) => p.id === prevId) ? prevId : patch.personas![0].id
             );
           }
+        } else if (patch.activePersonaId) {
+          setActivePersonaId(patch.activePersonaId);
+        }
+        if (typeof patch.userPersonaName === 'string' && patch.userPersonaName.trim()) {
+          const syncedUserName = patch.userPersonaName.trim();
+          setSettings((prev) =>
+            prev.userPersonaName === syncedUserName
+              ? prev
+              : { ...prev, userPersonaName: syncedUserName }
+          );
         }
         if (patch.groupWorldviews) {
           setGroupWorldviews(patch.groupWorldviews);
@@ -1947,6 +1963,8 @@ export default function App() {
     settings.pcServerBaseUrl,
     characters,
     personas,
+    activePersonaId,
+    settings.userPersonaName,
     groupWorldviews,
     sessionsByChar,
     groupSessions,
@@ -2572,7 +2590,7 @@ export default function App() {
     try {
       const parsedRaw = JSON.parse(jsonText) as unknown;
       if (!parsedRaw || typeof parsedRaw !== 'object' || Array.isArray(parsedRaw)) {
-        return { ok: false, error: '올바른 Kora Studio 백업 JSON 객체가 아닙니다.' };
+        return { ok: false, error: '올바른 RONA 백업 JSON 객체가 아닙니다.' };
       }
       const data = parsedRaw as Partial<{
         characters: CharacterCard[];

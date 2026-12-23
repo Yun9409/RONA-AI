@@ -1285,7 +1285,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                         선택형 네이티브 런타임 모듈
                       </span>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        미설치 시 KORA 용량 0 MB
+                        미설치 시 RONA 용량 0 MB
                       </span>
                     </div>
 
@@ -1595,7 +1595,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
 
                   <div className="kora-glass-tile rounded-xl p-3.5 space-y-2 text-xs text-slate-600 dark:text-slate-300">
                     <p className="font-semibold text-slate-800 dark:text-slate-100">
-                      지원 포맷: RONA 표준 모듈 (.zip) · KORA 팩 (.kpack.json)
+                      지원 포맷: RONA 표준 모듈 (.zip) · RONA 팩 (.kpack.json)
                     </p>
                     <pre className="text-[11px] font-mono overflow-x-auto text-slate-600 dark:text-slate-400 leading-relaxed">{`{
   "id": "rona-mod-example",

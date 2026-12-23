@@ -4563,7 +4563,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     className="kora-btn-glass w-full min-h-[38px] px-3 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-2 whitespace-nowrap"
                   >
                     <ImageIcon className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
-                    KORA 갤러리에서 선택
+                    RONA 갤러리에서 선택
                   </button>
                 </div>
               )}

@@ -1432,11 +1432,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             </button>
           </div>
           {combinedError.isGated && (
-            <div
-              className={`grid ${
-                onOpenTokenSettingsInApp ? 'grid-cols-2' : 'grid-cols-1'
-              } gap-2 pl-6`}
-            >
+            <div className="grid grid-cols-1 gap-2 pl-6">
               <button
                 type="button"
                 onClick={() => setTokenModalOpen(true)}
@@ -1445,16 +1441,6 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 <KeyRound className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">토큰 설정 열기</span>
               </button>
-              {onOpenTokenSettingsInApp && (
-                <button
-                  type="button"
-                  onClick={onOpenTokenSettingsInApp}
-                  className="kora-btn-glass h-8 w-full px-3 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
-                >
-                  <ExternalLink className="w-3 h-3 shrink-0" />
-                  <span className="truncate">설정 화면에서 관리</span>
-                </button>
-              )}
             </div>
           )}
         </div>
@@ -3262,19 +3248,6 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 </h2>
               </div>
               <div className="flex items-center gap-1.5">
-                {(onOpenTokenSettingsInApp || onOpenSettingsApp) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTokenModalOpen(false);
-                      if (onOpenTokenSettingsInApp) onOpenTokenSettingsInApp();
-                      else onOpenSettingsApp?.();
-                    }}
-                    className="text-[11px] font-semibold text-[#3B9EFF] hover:underline px-2"
-                  >
-                    전체 설정 열기
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => setTokenModalOpen(false)}

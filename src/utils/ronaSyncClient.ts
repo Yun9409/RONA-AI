@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { getNativeWebViewFetch, sanitizeBearerToken } from '@rona/core-ai';
 import type {
   CharacterCard,
@@ -64,6 +65,8 @@ export interface RonaSyncRuntimeState {
 export interface RonaLocalSyncSnapshot {
   characters: CharacterCard[];
   personas: UserPersona[];
+  activePersonaId: string;
+  userPersonaName: string;
   groupWorldviews: GroupWorldview[];
   sessionsByChar: Record<string, ChatSession[]>;
   groupSessions: GroupChatSession[];
@@ -74,6 +77,8 @@ export interface RonaLocalSyncSnapshot {
 export interface RonaPulledMergePatch {
   characters?: CharacterCard[];
   personas?: UserPersona[];
+  activePersonaId?: string;
+  userPersonaName?: string;
   groupWorldviews?: GroupWorldview[];
   sessionsByChar?: Record<string, ChatSession[]>;
   groupSessions?: GroupChatSession[];
@@ -416,40 +421,160 @@ function dataUrlToBytes(dataUrl: string): { bytes: Uint8Array; base64: string; m
   }
 }
 
-function bytesToDataUrl(bytes: Uint8Array, mimeType: string): string {
+function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
-  return `data:${mimeType};base64,${btoa(binary)}`;
+  return btoa(binary);
 }
 
-async function ensureBlobUploaded(
+function bytesToDataUrl(bytes: Uint8Array, mimeType: string): string {
+  return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
+}
+
+async function resolveImageSourceToBytes(
+  source: string,
+  item?: Partial<GeneratedImageItem>
+): Promise<
+  | { ok: true; bytes: Uint8Array; base64: string; mimeType: string }
+  | { ok: false; reason: string }
+> {
+  const raw = (source || '').trim();
+  if (raw.startsWith('data:')) {
+    const parsed = dataUrlToBytes(raw);
+    if (parsed) return { ok: true, ...parsed };
+    return { ok: false, reason: 'Base64 데이터 URL 디코딩 실패' };
+  }
+
+  const candidates: string[] = [];
+  const pushCandidate = (u?: string | null) => {
+    const clean = (u || '').trim();
+    if (clean && !candidates.includes(clean)) candidates.push(clean);
+  };
+
+  const tryConvertFileSrc = (p: string): string => {
+    try {
+      const stripped = p.replace(/^file:\/\//i, '');
+      const converted = Capacitor.convertFileSrc(stripped);
+      return converted || p;
+    } catch {
+      return p;
+    }
+  };
+
+  if (raw) {
+    if (/^(file:\/\/|\/)/i.test(raw)) {
+      pushCandidate(tryConvertFileSrc(raw));
+    }
+    pushCandidate(raw);
+  }
+  if (item?.nativePath && item.nativePath.trim()) {
+    pushCandidate(tryConvertFileSrc(item.nativePath.trim()));
+  }
+
+  let lastReason = raw ? '이미지 URI를 읽을 수 없음' : '이미지 경로 없음';
+  for (const url of candidates) {
+    try {
+      const isExternalHttp =
+        /^https?:\/\//i.test(url) &&
+        !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url) &&
+        !url.includes('/_capacitor_file_/');
+      const fetcher: typeof fetch = isExternalHttp ? getNativeWebViewFetch() || fetch : fetch;
+      const res = await fetcher(url);
+      if (!res.ok) {
+        lastReason = res.status === 404 ? '파일 미존재(HTTP 404)' : `파일 읽기 실패(HTTP ${res.status})`;
+        continue;
+      }
+      const blob = await res.blob();
+      const buf = await blob.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      if (bytes.byteLength === 0) {
+        lastReason = '빈 이미지 파일(0B)';
+        continue;
+      }
+      const mimeType =
+        (blob.type && blob.type.startsWith('image/') ? blob.type : '') ||
+        item?.mimeType ||
+        'image/png';
+      return {
+        ok: true,
+        bytes,
+        base64: bytesToBase64(bytes),
+        mimeType,
+      };
+    } catch (err) {
+      lastReason = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  return { ok: false, reason: lastReason };
+}
+
+type BlobUploadOutcome =
+  | { ok: true; sha256: string; mimeType: string }
+  | { ok: false; reason: string };
+
+async function ensureBlobUploadedDetailed(
   settings: PcConnSettings,
-  dataUrl: string,
-  stageLabel = '/api/sync/blobs'
-): Promise<{ sha256: string; mimeType: string } | null> {
-  const parsed = dataUrlToBytes(dataUrl);
-  if (!parsed) return null;
-  const sha = await sha256Hex(parsed.bytes);
+  source: string,
+  stageLabel = '/api/sync/blobs',
+  item?: Partial<GeneratedImageItem>
+): Promise<BlobUploadOutcome> {
+  const resolved = await resolveImageSourceToBytes(source, item);
+  if (!resolved.ok) {
+    console.warn(`[RONA Sync] ${stageLabel} 바이트 추출 실패:`, resolved.reason);
+    return { ok: false, reason: resolved.reason };
+  }
+  const sha = await sha256Hex(resolved.bytes);
   const head = await syncFetch(settings, `/api/sync/blobs/${sha}`, {
     method: 'HEAD',
     timeoutMs: 12_000,
     stageLabel: `${stageLabel} 확인`,
   }).catch(() => null);
   if (head && head.ok) {
-    return { sha256: sha, mimeType: parsed.mimeType };
+    return { ok: true, sha256: sha, mimeType: resolved.mimeType };
   }
-  const putRes = await syncFetch(settings, `/api/sync/blobs/${sha}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ base64: parsed.base64, mimeType: parsed.mimeType }),
-    timeoutMs: DEFAULT_SYNC_TIMEOUT_MS,
-    stageLabel: `${stageLabel} 업로드`,
-  });
-  if (!putRes.ok) return null;
-  return { sha256: sha, mimeType: parsed.mimeType };
+  try {
+    const putRes = await syncFetch(settings, `/api/sync/blobs/${sha}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ base64: resolved.base64, mimeType: resolved.mimeType }),
+      timeoutMs: DEFAULT_SYNC_TIMEOUT_MS,
+      stageLabel: `${stageLabel} 업로드`,
+    });
+    if (!putRes.ok) {
+      let detail = `HTTP ${putRes.status}`;
+      try {
+        const errJson = (await putRes.json()) as { error?: { message?: string } };
+        if (errJson?.error?.message) detail = `HTTP ${putRes.status}: ${errJson.error.message}`;
+      } catch {
+        /* 본문 없음 */
+      }
+      if (putRes.status === 413) {
+        const mb = (resolved.bytes.byteLength / (1024 * 1024)).toFixed(1);
+        detail = `크기 초과(${mb}MB, HTTP 413)`;
+      }
+      console.warn(`[RONA Sync] ${stageLabel} 업로드 실패:`, detail);
+      return { ok: false, reason: detail };
+    }
+    return { ok: true, sha256: sha, mimeType: resolved.mimeType };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    console.warn(`[RONA Sync] ${stageLabel} 업로드 예외:`, reason);
+    return { ok: false, reason };
+  }
+}
+
+async function ensureBlobUploaded(
+  settings: PcConnSettings,
+  dataUrl: string,
+  stageLabel = '/api/sync/blobs',
+  item?: Partial<GeneratedImageItem>
+): Promise<{ sha256: string; mimeType: string } | null> {
+  const res = await ensureBlobUploadedDetailed(settings, dataUrl, stageLabel, item);
+  return res.ok ? { sha256: res.sha256, mimeType: res.mimeType } : null;
 }
 
 async function offloadInlineBlobsInValue(
@@ -679,6 +804,35 @@ interface BuiltLocalChange {
   hash: string;
 }
 
+function isUnmodifiedDefaultPersona(p?: UserPersona | null): boolean {
+  if (!p) return false;
+  const name = (p.name || '').trim();
+  const memo = (p.memo || '').trim();
+  const desc = (p.description || '').trim();
+  return (
+    (p.id === 'persona-default' || p.id === 'default') &&
+    (name === '' || name === '사용자' || name === 'User') &&
+    !memo &&
+    !desc
+  );
+}
+
+function isUnmodifiedDefaultUserName(name?: string | null): boolean {
+  const clean = (name || '').trim();
+  return clean === '' || clean === '사용자' || clean === 'User';
+}
+
+function isUnmodifiedDefaultUserProfile(
+  activePersonaId: string,
+  userPersonaName: string,
+  personas: UserPersona[]
+): boolean {
+  if (!isUnmodifiedDefaultUserName(userPersonaName)) return false;
+  const active = personas.find((p) => p.id === activePersonaId) || personas[0];
+  if (active && !isUnmodifiedDefaultPersona(active)) return false;
+  return personas.every((p) => isUnmodifiedDefaultPersona(p));
+}
+
 function buildLocalChangesFromSnapshot(
   snap: RonaLocalSyncSnapshot,
   prefs: RonaSyncPrefs,
@@ -692,16 +846,18 @@ function buildLocalChangesFromSnapshot(
     namespace: SyncNamespace,
     id: string,
     sourceObj: unknown,
-    payload: unknown
+    payload: unknown,
+    forceMinTimestamp = false
   ) => {
     const key = `${namespace}:${id}`;
     const hash = hashSyncPayload(payload);
     const prev = syncedHashes[key];
     const explicitTs = readEntityTimestampMs(sourceObj, 0);
-    const stableTs =
-      explicitTs > 0
+    const stableTs = forceMinTimestamp
+      ? 1
+      : explicitTs > 0
         ? explicitTs
-        : prev && prev.hash === hash && prev.updatedAt > 0
+        : prev && prev.hash === hash && prev.updatedAt > 1
           ? prev.updatedAt
           : now;
     built.push({
@@ -722,8 +878,30 @@ function buildLocalChangesFromSnapshot(
     }
     for (const p of snap.personas) {
       if (!p?.id) continue;
-      pushEntity('characters', `persona:${p.id}`, p, { kind: 'persona', data: p });
+      pushEntity(
+        'characters',
+        `persona:${p.id}`,
+        p,
+        { kind: 'persona', data: p },
+        isUnmodifiedDefaultPersona(p)
+      );
     }
+    const profileIsPlaceholder = isUnmodifiedDefaultUserProfile(
+      snap.activePersonaId || '',
+      snap.userPersonaName || '',
+      snap.personas || []
+    );
+    pushEntity(
+      'characters',
+      'user-profile:active',
+      null,
+      {
+        kind: 'userProfile',
+        activePersonaId: snap.activePersonaId || '',
+        userName: snap.userPersonaName || '',
+      },
+      profileIsPlaceholder
+    );
     for (const w of snap.groupWorldviews) {
       if (!w?.id) continue;
       pushEntity('characters', `worldview:${w.id}`, w, { kind: 'worldview', data: w });
@@ -796,6 +974,17 @@ async function applyPulledRecordsToLocal(
   let groupDirty = false;
   let ltmDirty = false;
   let presetDirty = false;
+  let pulledActivePersonaId: string | undefined;
+  let pulledUserName: string | undefined;
+
+  const localProfileIsPlaceholder = isUnmodifiedDefaultUserProfile(
+    snap.activePersonaId || '',
+    snap.userPersonaName || '',
+    snap.personas || []
+  );
+  const localOnlyHasDefaultPersona =
+    (snap.personas || []).length > 0 &&
+    (snap.personas || []).every((p) => isUnmodifiedDefaultPersona(p));
 
   for (const rawRec of records) {
     const rec: SyncRecord =
@@ -816,7 +1005,12 @@ async function applyPulledRecordsToLocal(
         }
         continue;
       }
-      const p = rec.payload as { kind?: string; data?: Record<string, unknown> } | null;
+      const p = rec.payload as {
+        kind?: string;
+        data?: Record<string, unknown>;
+        activePersonaId?: string;
+        userName?: string;
+      } | null;
       if (p?.kind === 'character' && p.data && typeof p.data.id === 'string') {
         const incoming = p.data as unknown as CharacterCard;
         const existing = charMap.get(incoming.id);
@@ -826,8 +1020,29 @@ async function applyPulledRecordsToLocal(
         });
         charDirty = true;
       } else if (p?.kind === 'persona' && p.data && typeof p.data.id === 'string') {
-        personaMap.set(p.data.id, p.data as unknown as UserPersona);
+        const incomingPersona = p.data as unknown as UserPersona;
+        const existingPersona = personaMap.get(incomingPersona.id);
+        const incomingIsPlaceholder = isUnmodifiedDefaultPersona(incomingPersona) || rec.updatedAt <= 1;
+        const localHasCustomized =
+          (existingPersona && !isUnmodifiedDefaultPersona(existingPersona)) || !localOnlyHasDefaultPersona;
+        // 새 기기의 미수정 기본 플레이스홀더("사용자")가 커스텀 페르소나를 덮어쓰지 못하도록 보호합니다.
+        if (incomingIsPlaceholder && localHasCustomized) {
+          continue;
+        }
+        personaMap.set(incomingPersona.id, incomingPersona);
         personaDirty = true;
+      } else if (p?.kind === 'userProfile') {
+        const inActiveId = typeof p.activePersonaId === 'string' ? p.activePersonaId.trim() : '';
+        const inUserName = typeof p.userName === 'string' ? p.userName.trim() : '';
+        const incomingIsPlaceholder =
+          rec.updatedAt <= 1 ||
+          ((!inActiveId || inActiveId === 'persona-default' || inActiveId === 'default') &&
+            isUnmodifiedDefaultUserName(inUserName));
+        if (incomingIsPlaceholder && !localProfileIsPlaceholder) {
+          continue;
+        }
+        if (inActiveId) pulledActivePersonaId = inActiveId;
+        if (inUserName) pulledUserName = inUserName;
       } else if (p?.kind === 'worldview' && p.data && typeof p.data.id === 'string') {
         worldMap.set(p.data.id, p.data as unknown as GroupWorldview);
         worldDirty = true;
@@ -918,7 +1133,24 @@ async function applyPulledRecordsToLocal(
   }
 
   if (charDirty) patch.characters = Array.from(charMap.values());
-  if (personaDirty) patch.personas = Array.from(personaMap.values());
+  if (personaDirty) {
+    const allPersonas = Array.from(personaMap.values());
+    const customized = allPersonas.filter((p) => !isUnmodifiedDefaultPersona(p));
+    // 새 기기의 미수정 기본 "사용자" 플레이스홀더만 있던 상태에서 커스텀 페르소나를 받으면 플레이스홀더를 정리합니다.
+    const nextPersonas =
+      localOnlyHasDefaultPersona && customized.length > 0 ? customized : allPersonas;
+    patch.personas = nextPersonas;
+    if (!pulledActivePersonaId && localProfileIsPlaceholder && customized.length > 0) {
+      pulledActivePersonaId = customized[0].id;
+    }
+    if (!pulledUserName && localProfileIsPlaceholder && customized.length > 0) {
+      const activeHit =
+        customized.find((p) => p.id === pulledActivePersonaId) || customized[0];
+      if (activeHit?.name?.trim()) pulledUserName = activeHit.name.trim();
+    }
+  }
+  if (pulledActivePersonaId) patch.activePersonaId = pulledActivePersonaId;
+  if (pulledUserName) patch.userPersonaName = pulledUserName;
   if (worldDirty) patch.groupWorldviews = Array.from(worldMap.values());
   if (soloDirty) patch.sessionsByChar = sessionsByChar;
   if (groupDirty) patch.groupSessions = Array.from(groupMap.values());
@@ -1016,6 +1248,8 @@ export async function runRonaSyncNow(
         const mergedSnap: RonaLocalSyncSnapshot = {
           characters: patch.characters ?? snapForMerge.characters,
           personas: patch.personas ?? snapForMerge.personas,
+          activePersonaId: patch.activePersonaId ?? snapForMerge.activePersonaId,
+          userPersonaName: patch.userPersonaName ?? snapForMerge.userPersonaName,
           groupWorldviews: patch.groupWorldviews ?? snapForMerge.groupWorldviews,
           sessionsByChar: patch.sessionsByChar ?? snapForMerge.sessionsByChar,
           groupSessions: patch.groupSessions ?? snapForMerge.groupSessions,
@@ -1048,6 +1282,11 @@ export async function runRonaSyncNow(
       for (const item of builtLocal) {
         const key = `${item.change.namespace}:${item.change.id}`;
         hashByKey.set(key, { hash: item.hash, updatedAt: item.change.updatedAt });
+        // 미수정 기본 플레이스홀더(updatedAt === 1)는 서버에 불필요하게 덮어쓰기 푸시하지 않습니다.
+        if (item.change.updatedAt <= 1) {
+          syncedHashes[key] = { hash: item.hash, updatedAt: item.change.updatedAt };
+          continue;
+        }
         if (syncedHashes[key]?.hash !== item.hash) {
           changedSnapshotItems.push(item.change);
         }
@@ -1128,9 +1367,12 @@ export async function runRonaSyncNow(
       if (nsSet.has('galleryMeta') && prefs.syncGalleryBlobs) {
         try {
           const galleryItems = await loadGalleryImagesFromIdb().catch(() => []);
-          const targetGallery = galleryItems.filter((item) => Boolean(item?.id && item.dataUrl)).slice(0, 60);
+          const targetGallery = galleryItems
+            .filter((item) => Boolean(item?.id && (item.dataUrl || item.nativePath)))
+            .slice(0, 60);
           const galleryMetaChanges: SyncPushChange[] = [];
           let failedBlobs = 0;
+          const failedReasons: string[] = [];
 
           for (let i = 0; i < targetGallery.length; i += 1) {
             const item = targetGallery[i];
@@ -1142,13 +1384,17 @@ export async function runRonaSyncNow(
               progressText: `갤러리 동기화 (${i + 1}/${targetGallery.length})...`,
             });
             try {
-              const uploaded = await ensureBlobUploaded(
+              const uploaded = await ensureBlobUploadedDetailed(
                 settings,
-                item.dataUrl,
-                `갤러리 이미지 ${i + 1}/${targetGallery.length}`
+                item.dataUrl || '',
+                `갤러리 이미지 ${i + 1}/${targetGallery.length}`,
+                item
               );
-              if (!uploaded) {
+              if (!uploaded.ok) {
                 failedBlobs += 1;
+                if (uploaded.reason && !failedReasons.includes(uploaded.reason) && failedReasons.length < 3) {
+                  failedReasons.push(uploaded.reason);
+                }
                 continue;
               }
               galleryMetaChanges.push({
@@ -1163,8 +1409,13 @@ export async function runRonaSyncNow(
                   blobMimeType: uploaded.mimeType,
                 },
               });
-            } catch {
+            } catch (blobErr) {
               failedBlobs += 1;
+              const reason = blobErr instanceof Error ? blobErr.message : String(blobErr);
+              console.warn(`[RONA Sync] 갤러리 이미지 ${item.id} 처리 실패:`, reason);
+              if (reason && !failedReasons.includes(reason) && failedReasons.length < 3) {
+                failedReasons.push(reason);
+              }
             }
           }
 
@@ -1198,6 +1449,8 @@ export async function runRonaSyncNow(
               saveSyncedHashes(syncedHashes);
             } else {
               failedBlobs += galleryChunks[gIdx].length;
+              const r = `메타 저장 HTTP ${gRes.status}`;
+              if (!failedReasons.includes(r) && failedReasons.length < 3) failedReasons.push(r);
             }
           }
 
@@ -1205,10 +1458,12 @@ export async function runRonaSyncNow(
             await savePendingQueue([]);
           }
           if (failedBlobs > 0) {
-            galleryWarning = `텍스트 데이터 동기화 완료 · 갤러리 이미지 ${failedBlobs}건 전송 보류`;
+            const reasonSuffix = failedReasons.length > 0 ? ` (${failedReasons.join(', ')})` : '';
+            galleryWarning = `텍스트 데이터 동기화 완료 · 갤러리 이미지 ${failedBlobs}건 전송 보류${reasonSuffix}`;
           }
         } catch (galleryErr) {
           const gMsg = galleryErr instanceof Error ? galleryErr.message : String(galleryErr);
+          console.warn('[RONA Sync] 갤러리 동기화 오류:', gMsg);
           galleryWarning = `텍스트 데이터 동기화 완료 · 갤러리 동기화 일부 실패 (${gMsg})`;
         }
       }

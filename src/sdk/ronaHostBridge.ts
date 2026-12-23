@@ -228,7 +228,13 @@ export interface RonaHostBridgeOptions {
   onDeleteLtmMemories?: (ids: string[]) => void;
   onUpdateSettings?: (patch: Partial<EngineSettings>) => void;
   onOpenModelHub?: (ctx?: ModelHubLaunchContext) => void;
-  onOpenSdModelConfig?: (opts?: { modelId?: string; isNew?: boolean }) => Promise<boolean>;
+  onOpenSdModelConfig?: (opts?: {
+    modelId?: string;
+    isNew?: boolean;
+    isServerModel?: boolean;
+    serverModelName?: string;
+    serverModelCategory?: string;
+  }) => Promise<boolean>;
   onPickGalleryImage?: (opts?: { title?: string; subtitle?: string }) => Promise<RonaGalleryItem | null>;
   onToast?: (message: string, opts?: { tone?: 'info' | 'success' | 'warning' | 'error'; durationMs?: number }) => void;
   onNavigate?: (target: RonaNavigationTarget) => void;
@@ -668,10 +674,12 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
     models: studio.models.map((m) => toSdModelSummary(m, assetNameMap)),
     vaultFiles,
     loraMetadata,
-    backendAccelerator: selected?.backend || 'auto',
+    backendAccelerator: selected?.backend || (isDesktopApp() ? 'cuda' : 'auto'),
     hexagonDevices: selected?.devices || '',
     detectedHtpDevices,
-    hasHexagon,
+    hasHexagon: isDesktopApp() ? false : hasHexagon,
+    isDesktop: isDesktopApp(),
+    desktopImageTarget: settings.desktopImageTarget === 'mobile_node' ? 'mobile_node' : 'local_cuda',
     vramBudgetMb: selected?.vramBudgetMb,
     vaeTiling: studio.vaeTiling?.enabled || selected?.vaeTilingDefault || 'default',
     flashAttn: selected?.flashAttn || 'default',
@@ -918,6 +926,11 @@ function startHostBridgeImageGeneration(input: {
                   lastSentPreviewDataUrl = p.previewDataUrl;
                   lastPreviewDataUrl = p.previewDataUrl;
                 }
+                const pExt = p as typeof p & {
+                  stageTeMs?: number;
+                  stageDitMs?: number;
+                  stageVaeMs?: number;
+                };
                 const chunk: Record<string, unknown> = {
                   phase: p.phase || 'Generating...',
                   step: p.step,
@@ -929,6 +942,9 @@ function startHostBridgeImageGeneration(input: {
                   exitCode: p.exitCode,
                   stage: p.stage,
                   stageElapsedMs: p.stageElapsedMs,
+                  ...(typeof pExt.stageTeMs === 'number' ? { stageTeMs: pExt.stageTeMs } : {}),
+                  ...(typeof pExt.stageDitMs === 'number' ? { stageDitMs: pExt.stageDitMs } : {}),
+                  ...(typeof pExt.stageVaeMs === 'number' ? { stageVaeMs: pExt.stageVaeMs } : {}),
                   lastLogAgeMs: p.lastLogAgeMs,
                   httpStatus: p.httpStatus,
                   accelerator: p.accelerator,
@@ -1599,6 +1615,7 @@ export function createRonaHostBridge(
             sdkVersion: RONA_SDK_VERSION,
             bridgeVersion: RONA_BRIDGE_VERSION,
             platform: isNativeAndroidApp() ? 'android' : 'web',
+            isDesktop: isDesktopApp(),
             theme: resolveEffectiveTheme(s.theme),
             themeMode: s.theme,
             language: s.language,
@@ -1759,21 +1776,36 @@ export function createRonaHostBridge(
         case 'images.listBackends': {
           const s = options.getSettings();
           const studio = resolveSdStudioSettings(s.sdStudio);
-          const backends = [
-            {
-              id: 'sd',
-              name: 'Lana (로컬 SD)',
-              active: s.imageBackend === 'sd' && !isPcServerImage(s),
-              kind: 'local',
-              models: studio.models.map((m) => ({ id: m.id, name: resolveSdModelDisplayName(m, loadVaultAssetDisplayNames()), kind: m.kind })),
-            },
-            { id: 'server', name: 'Server', active: isPcServerImage(s), kind: 'remote' },
-            { id: 'comfyui', name: 'ComfyUI', active: s.imageBackend === 'comfyui', kind: 'remote' },
-            { id: 'forge', name: 'Forge / WebUI', active: s.imageBackend === 'forge', kind: 'remote' },
-            { id: 'novelai', name: 'NovelAI', active: s.imageBackend === 'novelai', kind: 'remote' },
-            { id: 'openrouter', name: 'OpenRouter Image', active: s.imageBackend === 'openrouter', kind: 'remote' },
-            { id: 'custom_api', name: 'Custom Image API', active: s.imageBackend === 'custom_api' && !isPcServerImage(s), kind: 'remote' },
-          ];
+          const desktop = isDesktopApp();
+          const backends = desktop
+            ? [
+                {
+                  id: 'server',
+                  name: s.desktopImageTarget === 'mobile_node' ? '모바일 (폰)' : 'PC (CUDA)',
+                  active: isPcServerImage(s),
+                  kind: s.desktopImageTarget === 'mobile_node' ? 'remote' : 'local',
+                },
+                { id: 'comfyui', name: 'ComfyUI', active: s.imageBackend === 'comfyui', kind: 'remote' },
+                { id: 'forge', name: 'Forge / WebUI', active: s.imageBackend === 'forge', kind: 'remote' },
+                { id: 'novelai', name: 'NovelAI', active: s.imageBackend === 'novelai', kind: 'remote' },
+                { id: 'openrouter', name: 'OpenRouter Image', active: s.imageBackend === 'openrouter', kind: 'remote' },
+                { id: 'custom_api', name: 'Custom Image API', active: s.imageBackend === 'custom_api' && !isPcServerImage(s), kind: 'remote' },
+              ]
+            : [
+                {
+                  id: 'sd',
+                  name: '이 폰 (로컬 SD)',
+                  active: s.imageBackend === 'sd' && !isPcServerImage(s),
+                  kind: 'local',
+                  models: studio.models.map((m) => ({ id: m.id, name: resolveSdModelDisplayName(m, loadVaultAssetDisplayNames()), kind: m.kind })),
+                },
+                { id: 'server', name: 'PC 서버', active: isPcServerImage(s), kind: 'remote' },
+                { id: 'comfyui', name: 'ComfyUI', active: s.imageBackend === 'comfyui', kind: 'remote' },
+                { id: 'forge', name: 'Forge / WebUI', active: s.imageBackend === 'forge', kind: 'remote' },
+                { id: 'novelai', name: 'NovelAI', active: s.imageBackend === 'novelai', kind: 'remote' },
+                { id: 'openrouter', name: 'OpenRouter Image', active: s.imageBackend === 'openrouter', kind: 'remote' },
+                { id: 'custom_api', name: 'Custom Image API', active: s.imageBackend === 'custom_api' && !isPcServerImage(s), kind: 'remote' },
+              ];
           sendOk(backends);
           return;
         }
@@ -1821,6 +1853,18 @@ export function createRonaHostBridge(
           if (serverRequested) {
             patch.imageBackend = 'custom_api';
             patch.pcServerImageActive = true;
+          }
+          if (
+            params.desktopImageTarget === 'local_cuda' ||
+            params.desktopImageTarget === 'pc_cuda' ||
+            params.desktopImageTarget === 'mobile_node'
+          ) {
+            patch.desktopImageTarget =
+              params.desktopImageTarget === 'mobile_node' ? 'mobile_node' : 'pc_cuda';
+            if (isDesktopApp()) {
+              patch.imageBackend = 'custom_api';
+              patch.pcServerImageActive = true;
+            }
           }
           const strOrNull = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
           const serverFieldMap: Array<[string, keyof EngineSettings]> = [
@@ -3122,6 +3166,10 @@ export function createRonaHostBridge(
           await options.onOpenSdModelConfig({
             modelId: typeof params.modelId === 'string' ? params.modelId : undefined,
             isNew: Boolean(params.isNew),
+            isServerModel: Boolean(params.isServerModel),
+            serverModelName: typeof params.serverModelName === 'string' ? params.serverModelName : undefined,
+            serverModelCategory:
+              typeof params.serverModelCategory === 'string' ? params.serverModelCategory : undefined,
           });
           sendOk(await buildSdStudioSnapshot(options.getSettings()));
           return;
@@ -3302,6 +3350,59 @@ export function createRonaHostBridge(
             typeof params.maxLogLines === 'number' && params.maxLogLines > 0
               ? Math.min(160, Math.floor(params.maxLogLines))
               : 120;
+          const curSettings = options.getSettings();
+          if (!isNativeAndroidApp() && (isPcServerImage(curSettings) || isDesktopApp())) {
+            const activeJob = getHostBridgeImageGenerationSnapshot();
+            const prog = (activeJob?.progress || {}) as Record<string, unknown>;
+            const pcStatus = hasPcServerConfigured(curSettings)
+              ? await getPcServerStatusSnapshot(curSettings).catch(() => null)
+              : null;
+            const stageTeMs = typeof prog.stageTeMs === 'number' ? prog.stageTeMs : 0;
+            const stageDitMs = typeof prog.stageDitMs === 'number' ? prog.stageDitMs : 0;
+            const stageVaeMs = typeof prog.stageVaeMs === 'number' ? prog.stageVaeMs : 0;
+            const stageElapsedMs =
+              typeof prog.stageElapsedMs === 'number'
+                ? prog.stageElapsedMs
+                : typeof prog.elapsedMs === 'number'
+                  ? prog.elapsedMs
+                  : 0;
+            sendOk({
+              alive: Boolean(activeJob?.active || pcStatus?.engine?.sdRunning),
+              running: Boolean(activeJob?.active || pcStatus?.engine?.sdRunning),
+              exitCode: 0,
+              crashReason: activeJob?.error || '',
+              backend: pcStatus?.gpu?.deviceName || 'CUDA',
+              backendKind: (pcStatus?.gpu?.backend || 'cuda').toUpperCase(),
+              cliArgsSummary: '',
+              fallbackReason: typeof prog.fallbackReason === 'string' ? prog.fallbackReason : '',
+              diagSummary: pcStatus?.stateLabel || '',
+              modelName: activeJob?.modelName || curSettings.pcServerSdModelLabel || '',
+              loadedComponents: '',
+              stage: typeof prog.stage === 'string' ? prog.stage : activeJob?.active ? 'sampling' : 'idle',
+              stageStartedAtMs: activeJob?.startedAt || 0,
+              stageElapsedMs,
+              teStartedAtMs: 0,
+              ditStartedAtMs: 0,
+              vaeStartedAtMs: 0,
+              stageTeMs,
+              stageDitMs,
+              stageDitSteps: typeof prog.step === 'number' ? prog.step : 0,
+              stageVaeMs,
+              lastLog: typeof prog.phase === 'string' ? prog.phase : '',
+              lastLogAgeMs: activeJob?.active ? 0 : -1,
+              lastPollHttpStatus: pcStatus?.ok ? 200 : 0,
+              lastPollError: pcStatus?.error || '',
+              timingSummary:
+                stageTeMs > 0 || stageDitMs > 0 || stageVaeMs > 0
+                  ? `TE ${(stageTeMs / 1000).toFixed(1)}s · DiT ${(stageDitMs / 1000).toFixed(1)}s · VAE ${(stageVaeMs / 1000).toFixed(1)}s`
+                  : '',
+              recentLogs: '',
+              logTail: '',
+              fullLogs: '',
+              logFilePath: '',
+            });
+            return;
+          }
           const st = isNativeAndroidApp()
             ? await KoraOnDevice.getSdServerStatus({
                 includeLogs,

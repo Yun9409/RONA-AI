@@ -1685,7 +1685,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
 
               <div className="space-y-1">
                 <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                  전역 프리셋 (모든 Kora 채팅 공통)
+                  전역 프리셋 (모든 RONA 채팅 공통)
                 </label>
                 <select
                   value={activePreset?.id || ''}
@@ -2342,7 +2342,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                       className="kora-btn-glass w-full min-h-[38px] px-3 rounded-xl text-xs font-semibold text-slate-800 dark:text-[#E3E3E3] flex items-center justify-center gap-2 whitespace-nowrap"
                     >
                       <ImageIcon className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
-                      KORA 갤러리에서 선택
+                      RONA 갤러리에서 선택
                     </button>
                   </div>
                 )}

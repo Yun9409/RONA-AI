@@ -934,6 +934,12 @@ interface PcSdJob {
   step: number;
   totalSteps: number;
   elapsedMs: number;
+  stageElapsedMs?: number;
+  stageTeMs?: number;
+  stageDitMs?: number;
+  stageVaeMs?: number;
+  previewDataUrl?: string | null;
+  previewStep?: number;
   error: string | null;
   seed: number;
   width: number;
@@ -1048,21 +1054,35 @@ export async function generatePcServerImage(
     });
     jobId = started.id;
     let job: PcSdJob;
+    let lastPreviewStep = -1;
+    let lastPreviewDataUrl: string | undefined;
     for (;;) {
       if (ctrl.signal.aborted) throw createAbortError();
-      job = await pcJson<PcSdJob>(settings, `/api/sd/jobs/${encodeURIComponent(jobId)}`, { signal: ctrl.signal });
+      const qs = lastPreviewStep >= 0 ? `?lastPreviewStep=${lastPreviewStep}` : '';
+      job = await pcJson<PcSdJob>(settings, `/api/sd/jobs/${encodeURIComponent(jobId)}${qs}`, { signal: ctrl.signal });
+      if (job.previewDataUrl && typeof job.previewStep === 'number' && job.previewStep >= 0) {
+        lastPreviewStep = job.previewStep;
+        lastPreviewDataUrl = job.previewDataUrl;
+      } else if (job.previewDataUrl) {
+        lastPreviewDataUrl = job.previewDataUrl;
+      }
       params.onProgress?.({
         phase: job.phase || job.stageLabel,
         step: job.step,
         totalSteps: job.totalSteps,
         percent: job.percent,
+        ...(lastPreviewDataUrl ? { previewDataUrl: lastPreviewDataUrl } : {}),
         stage: job.stage,
+        stageElapsedMs: typeof job.stageElapsedMs === 'number' ? job.stageElapsedMs : undefined,
+        ...(typeof job.stageTeMs === 'number' ? { stageTeMs: job.stageTeMs } : {}),
+        ...(typeof job.stageDitMs === 'number' ? { stageDitMs: job.stageDitMs } : {}),
+        ...(typeof job.stageVaeMs === 'number' ? { stageVaeMs: job.stageVaeMs } : {}),
         alive: job.status === 'running',
         accelerator: 'PC GPU 서버',
         ...(Array.isArray(job.warnings) && job.warnings.length > 0
           ? { fallbackReason: job.warnings.join(' / ') }
           : {}),
-      });
+      } as Parameters<NonNullable<GenerateImageParams['onProgress']>>[0]);
       if (job.status === 'done') {
         if (Array.isArray(job.warnings) && job.warnings.length > 0) {
           console.warn('[RONA PC Server] 이미지 생성 경고:', job.warnings);
@@ -1072,7 +1092,7 @@ export async function generatePcServerImage(
       }
       if (job.status === 'cancelled') throw createAbortError();
       if (job.status === 'error') throw new Error(job.error || '이미지 생성에 실패했습니다.');
-      await sleep(500);
+      await sleep(380);
     }
     const res = await pcFetch(settings, `/api/sd/jobs/${encodeURIComponent(jobId)}/image`, { timeoutMs: 120000, signal: ctrl.signal });
     if (!res.ok) throw new Error(await readError(res));

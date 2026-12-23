@@ -65,7 +65,7 @@ export const INITIAL_CHARACTERS: CharacterCard[] = [
     spec: 'charx',
     name: '아리아 (샘플 캐릭터)',
     subtitle: 'RisuAI 채팅 테스트용 기본 카드 · 상단 버튼으로 .charx / .risup / .risum 불러오기',
-    creator: 'Kora Studio',
+    creator: 'RONA',
     version: '1.0',
     avatar: GENERATED_ASSETS.charAria,
     description:

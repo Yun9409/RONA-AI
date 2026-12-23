@@ -157,18 +157,12 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
   const aiCoreMetaText = useMemo(() => {
     const cfg = settings.mlKitGenAi ?? DEFAULT_MLKIT_GENAI_SETTINGS;
     if (cfg.enabled === false) {
-      return '온디바이스 AI · 꺼짐';
+      return '꺼짐';
     }
     const disabledCount = (cfg.disabledFeatures || []).length;
     const enabledCount = Math.max(0, 10 - disabledCount);
-    if (isNative && mlKitSnap?.checked) {
-      const readyCount = Object.values(mlKitSnap.features).filter(
-        (f) => f.status === 'available'
-      ).length;
-      return `활성 ${enabledCount}/10 · 준비 ${readyCount}개`;
-    }
-    return `활성 ${enabledCount}/10 · 온디바이스`;
-  }, [settings.mlKitGenAi, isNative, mlKitSnap]);
+    return `활성 ${enabledCount}/10`;
+  }, [settings.mlKitGenAi]);
 
   const featuredCards = useMemo(() => {
     const risu = cartridges.find((c) => c.id === 'pack-risu') || null;
@@ -377,8 +371,8 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                         : badge.meta
                       : pack.kind === 'builtin_presets'
                         ? activePresetName
-                          ? `활성: ${activePresetName} · ${presetCount}개`
-                          : `미사용 · 보유 ${presetCount}개`
+                          ? `사용 중 · ${presetCount}개`
+                          : `미사용 · ${presetCount}개`
                         : badge.meta;
                 return (
                   <motion.div
@@ -395,7 +389,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                       type="button"
                       disabled={editMode}
                       onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
-                      className="flex-1 text-left p-4 flex flex-col justify-between min-h-[148px] sm:min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)] disabled:cursor-default"
+                      className="flex-1 text-left p-3.5 sm:p-4 flex flex-col justify-between min-h-[144px] sm:min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)] disabled:cursor-default"
                     >
                       {isLanaTile && !pack.iconDataUrl ? (
                         <div className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 flex items-center justify-center bg-transparent">
@@ -434,7 +428,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                         <h3 className="text-[14.5px] sm:text-[15px] font-semibold tracking-tight text-[var(--kora-text)] truncate">
                           {pack.name}
                         </h3>
-                        <p className="text-xs text-[var(--kora-text-secondary)] leading-snug line-clamp-2">
+                        <p className="text-[11px] sm:text-xs tracking-[-0.02em] text-[var(--kora-text-secondary)] leading-snug break-keep line-clamp-2">
                           {pack.subtitle}
                         </p>
                       </div>

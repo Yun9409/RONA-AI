@@ -52,6 +52,7 @@ export interface RonaExtensionManifest {
 export interface RonaOtaModuleCatalogEntry {
   id: string;
   name: string;
+  tagline?: string;
   description?: string;
   icon?: string;
   accent?: string;
@@ -81,6 +82,7 @@ export interface RonaInstalledModuleRecord {
   moduleId: string;
   packId: string;
   name: string;
+  tagline?: string;
   description?: string;
   icon?: string;
   accent?: string;

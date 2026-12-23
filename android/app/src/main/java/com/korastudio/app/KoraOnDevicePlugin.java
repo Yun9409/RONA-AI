@@ -2277,14 +2277,15 @@ public class KoraOnDevicePlugin extends Plugin {
         return best;
     }
 
-    private double resolveSdHexagonArchCapGiB(int probedArch) {
-        if (probedArch >= 81) return 6.0;
+    private double resolveSdHexagonArchCapGiB(int probedArch, double totalGiB) {
+        double v81Cap = totalGiB >= 11.5 ? 7.5 : 6.5;
+        if (probedArch >= 81) return v81Cap;
         if (probedArch == 79) return 3.0;
         if (probedArch == 75) return 2.8;
         if (probedArch > 0) return 2.5;
         int smSeries = parseQualcommFlagshipSeries(getDetectedSocUpper());
         if (smSeries >= 8840) {
-            return 6.0;
+            return v81Cap;
         }
         if (smSeries >= 8750) {
             return 3.0;
@@ -7654,9 +7655,13 @@ public class KoraOnDevicePlugin extends Plugin {
         final boolean isMobileRamLimited = totalWeightBytes > 1_500_000_000L || (totalGiB > 0.0 && totalGiB <= 16.5);
         final long primaryDitBytes = activePrimaryWeightBytes > 0L ? activePrimaryWeightBytes : maxComponentWeightBytes;
         final long vaeWeightBytes = fileLengthOrZero(vaePath);
-        // Keep DiT weights resident in RAM/GPU whenever MemAvailable covers DiT + ~1.55 GB working set;
-        // keep ~250-335 MB VAE resident in RAM too (te=disk only) when free RAM covers DiT + VAE + 1.35 GB.
-        final long residentFloorBytes = 1_550_000_000L;
+        final long ditPlusVaeBytes = primaryDitBytes + vaeWeightBytes;
+        // Keep DiT weights resident in RAM/GPU whenever MemAvailable covers DiT + ~1.35 GB working set;
+        // keep VAE resident in RAM too (te=disk only) when free RAM covers DiT + VAE + 1.35 GB.
+        final long residentFloorBytes = 1_350_000_000L;
+        final boolean allWeightsFitResident = !isSafeOrCompat
+            && totalWeightBytes > 0L
+            && rawMemAvailBytes >= (totalWeightBytes + 1_800_000_000L);
         final boolean ditFitsResident = !isSafeOrCompat
             && primaryDitBytes > 0L
             && (rawMemAvailBytes <= 0L || rawMemAvailBytes >= (primaryDitBytes + residentFloorBytes));
@@ -7664,7 +7669,7 @@ public class KoraOnDevicePlugin extends Plugin {
             && (vaeWeightBytes <= 0L || vaeWeightBytes <= 600_000_000L);
         final boolean vaeFitsResident = !isSafeOrCompat
             && ((ditFitsResident
-                    && (rawMemAvailBytes <= 0L || rawMemAvailBytes >= (primaryDitBytes + vaeWeightBytes + 1_350_000_000L)))
+                    && (rawMemAvailBytes <= 0L || rawMemAvailBytes >= (ditPlusVaeBytes + 1_350_000_000L)))
                 || vaeHasRoomyAvailRam);
 
         List<String> compParts = new ArrayList<>();
@@ -7694,26 +7699,68 @@ public class KoraOnDevicePlugin extends Plugin {
             cmd.add("--mmap");
         }
         if ("on".equalsIgnoreCase(vaeTiling)) {
-            String cliTileSize = (rawMemAvailBytes <= 0L || rawMemAvailBytes >= (3L * 1024L * 1024L * 1024L))
-                ? "544x544"
-                : "512x512";
+            final String cliTileSize;
+            final String cliTileOverlap;
+            if (availGiB >= 5.0) {
+                cliTileSize = "1024x1024";
+                cliTileOverlap = "0.125";
+            } else if (availGiB >= 3.8) {
+                cliTileSize = "768x768";
+                cliTileOverlap = "0.125";
+            } else if (rawMemAvailBytes <= 0L || availGiB >= 3.0) {
+                cliTileSize = "544x544";
+                cliTileOverlap = useHexagon ? "0.25" : "0.125";
+            } else {
+                cliTileSize = "512x512";
+                cliTileOverlap = useHexagon ? "0.25" : "0.125";
+            }
             cmd.add("--vae-tiling");
             cmd.add("--vae-tile-size");
             cmd.add(cliTileSize);
             cmd.add("--vae-tile-overlap");
-            cmd.add(useHexagon ? "0.25" : "0.125");
+            cmd.add(cliTileOverlap);
         }
 
-        final boolean useParamsEviction = !"off".equalsIgnoreCase(offloadParamsToCpu);
-        // On Hexagon HTP keep all=disk (16 MiB pread streaming + segment lookahead prefetch);
-        // on OpenCL/Vulkan keep VAE resident in RAM across runs when free RAM allows.
-        final String paramsBackendArg = useHexagon
-            ? (useParamsEviction ? "all=disk" : "resident")
-            : (useParamsEviction
-                ? (ditFitsResident
-                    ? "te=disk"
-                    : (vaeFitsResident ? "diffusion=disk,te=disk" : "diffusion=disk,te=disk"))
-                : "resident");
+        final boolean explicitDisableOffload = "off".equalsIgnoreCase(offloadParamsToCpu);
+        final boolean explicitForceOffload = "on".equalsIgnoreCase(offloadParamsToCpu);
+        final String paramsBackendArg;
+        if (explicitDisableOffload) {
+            paramsBackendArg = "resident";
+        } else if (useHexagon) {
+            if (explicitForceOffload || isSafeOrCompat) {
+                paramsBackendArg = "all=disk";
+            } else if (sdDetectedHexagonArch >= 81
+                && ditPlusVaeBytes > 0L
+                && ditPlusVaeBytes <= 5_200_000_000L) {
+                if (totalWeightBytes > 0L
+                    && totalWeightBytes <= 4_800_000_000L
+                    && rawMemAvailBytes >= (totalWeightBytes + 1_900_000_000L)) {
+                    paramsBackendArg = "resident";
+                } else if (rawMemAvailBytes >= (ditPlusVaeBytes + 1_750_000_000L)) {
+                    paramsBackendArg = "te=disk";
+                } else if (vaeWeightBytes > 0L
+                    && rawMemAvailBytes >= (vaeWeightBytes + 3_200_000_000L)) {
+                    paramsBackendArg = "diffusion=disk,te=disk";
+                } else {
+                    paramsBackendArg = "all=disk";
+                }
+            } else {
+                paramsBackendArg = "all=disk";
+            }
+        } else {
+            if (explicitForceOffload) {
+                paramsBackendArg = "all=disk";
+            } else if (allWeightsFitResident) {
+                paramsBackendArg = "resident";
+            } else if (ditFitsResident) {
+                paramsBackendArg = "te=disk";
+            } else if (vaeFitsResident) {
+                paramsBackendArg = "diffusion=disk,te=disk";
+            } else {
+                paramsBackendArg = "all=disk";
+            }
+        }
+        final boolean useParamsEviction = !"resident".equals(paramsBackendArg);
         if (useParamsEviction) {
             cmd.add("--params-backend");
             cmd.add(paramsBackendArg);
@@ -7795,8 +7842,9 @@ public class KoraOnDevicePlugin extends Plugin {
                 cmd.add("--max-vram");
                 cmd.add(String.format(Locale.US, "%.2f", userVramGiB));
             } else {
-                double archCapGiB = resolveSdHexagonArchCapGiB(sdDetectedHexagonArch);
-                double hexAvailHeadroom = availGiB > 0.0 ? Math.max(1.0, availGiB - 2.2) : archCapGiB;
+                double archCapGiB = resolveSdHexagonArchCapGiB(sdDetectedHexagonArch, totalGiB);
+                double hexReserveGiB = availGiB >= 5.5 ? 1.30 : (availGiB >= 4.0 ? 1.55 : 1.90);
+                double hexAvailHeadroom = availGiB > 0.0 ? Math.max(1.0, availGiB - hexReserveGiB) : archCapGiB;
                 double perSessionHeadroom = Math.max(1.0, hexAvailHeadroom / sessionDiv);
                 double safeHexVramGiB = Math.max(1.0, Math.min(perSessionHeadroom, archCapGiB));
                 cmd.add("--max-vram");
@@ -7864,7 +7912,9 @@ public class KoraOnDevicePlugin extends Plugin {
                 cmd.add("--max-vram");
                 cmd.add(String.format(Locale.US, "%.2f", userVramGiB));
             } else if (useParamsEviction && !ditFitsResident) {
-                double streamVramGiB = (totalGiB >= 11.0 && availGiB >= 5.0) ? 4.0 : 2.75;
+                double streamVramGiB = (effCompat == 0 && availGiB >= 5.0)
+                    ? Math.max(2.75, Math.min(7.0, availGiB - 1.35))
+                    : 2.75;
                 cmd.add("--max-vram");
                 cmd.add(String.format(Locale.US, "%.2f", streamVramGiB));
             }
@@ -7929,16 +7979,21 @@ public class KoraOnDevicePlugin extends Plugin {
                 cmd.add("--max-vram");
                 cmd.add(String.format(Locale.US, "%.1f", userVramGiB));
             } else if (availGiB > 1.5 && totalGiB > 2.0) {
+                double vkHeadroomGiB = (effCompat == 0 && availGiB >= 5.0)
+                    ? Math.max(1.5, availGiB - 1.35)
+                    : safeHeadroomGiB;
                 double budgetGiB = effCompat >= 2
                     ? Math.min(Math.min(availGiB * 0.25, totalGiB * 0.22), safeHeadroomGiB)
                     : (effCompat == 1
                         ? Math.min(Math.min(availGiB * 0.35, totalGiB * 0.30), safeHeadroomGiB)
-                        : Math.min(Math.min(availGiB * 0.55, totalGiB * 0.45), safeHeadroomGiB));
+                        : (availGiB >= 5.0
+                            ? Math.min(vkHeadroomGiB, 7.0)
+                            : Math.min(Math.min(availGiB * 0.55, totalGiB * 0.45), safeHeadroomGiB)));
                 if (effCompat == 0 && ditFitsResident && primaryDitBytes > 0L) {
                     double neededResidentGiB = (primaryDitBytes / (1024.0 * 1024.0 * 1024.0)) + 1.0;
-                    budgetGiB = Math.max(budgetGiB, Math.min(safeHeadroomGiB, neededResidentGiB));
+                    budgetGiB = Math.max(budgetGiB, Math.min(vkHeadroomGiB, neededResidentGiB));
                 }
-                double maxCap = effCompat >= 2 ? 2.5 : (effCompat == 1 ? 3.5 : 6.0);
+                double maxCap = effCompat >= 2 ? 2.5 : (effCompat == 1 ? 3.5 : (availGiB >= 5.0 ? 7.0 : 6.0));
                 double minCap = effCompat >= 1 ? 1.5 : 2.0;
                 budgetGiB = Math.max(minCap, Math.min(budgetGiB, maxCap));
                 cmd.add("--max-vram");
@@ -8025,7 +8080,12 @@ public class KoraOnDevicePlugin extends Plugin {
         if (useHexagon) {
             sdEnv.remove("LD_LIBRARY_PATH");
             sdEnv.remove("GGML_HEXAGON_ARCH");
-            sdEnv.remove("GGML_HEXAGON_POWER_MODE");
+            final String hexPowerMode = !isSafeOrCompat ? "burst" : "default";
+            if (!isSafeOrCompat) {
+                sdEnv.put("GGML_HEXAGON_POWER_MODE", "burst");
+            } else {
+                sdEnv.remove("GGML_HEXAGON_POWER_MODE");
+            }
             String hexDevicesStr = (activeHtpDevices != null && !activeHtpDevices.isEmpty())
                 ? String.join(",", activeHtpDevices)
                 : "HTP0";
@@ -8039,6 +8099,7 @@ public class KoraOnDevicePlugin extends Plugin {
             sdEnv.put("KORA_OPENCL_DISABLE", "1");
             oclTuningDiag = " | htp(devices=" + hexDevicesStr + ",sessions=" + htpSessionCount
                 + collapseNote
+                + ",power=" + hexPowerMode
                 + ",hostbuf=0"
                 + ",libhtp=" + (!safeTrimStr(sdEnv.get("GGML_HEXAGON_LIBHTP_DIR")).isEmpty() ? "ok" : "missing") + ")";
         } else if (useOpenCl) {
@@ -8162,8 +8223,11 @@ public class KoraOnDevicePlugin extends Plugin {
         }
 
         final double primaryDitGiB = primaryDitBytes / (1024.0 * 1024.0 * 1024.0);
-        final boolean actualDitResident = !useParamsEviction || (!useHexagon && ditFitsResident);
-        final boolean actualVaeResident = !useParamsEviction || (!useHexagon && vaeFitsResident);
+        final boolean actualDitResident = "resident".equals(paramsBackendArg)
+            || "te=disk".equals(paramsBackendArg);
+        final boolean actualVaeResident = "resident".equals(paramsBackendArg)
+            || "te=disk".equals(paramsBackendArg)
+            || "diffusion=disk,te=disk".equals(paramsBackendArg);
         final String vaeResidencyLabel = actualVaeResident ? "RAM상주" : "디스크";
         final String diagLine1 = String.format(
             Locale.US,

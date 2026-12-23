@@ -736,10 +736,17 @@ function readRegistryFromLocalStorage(): RonaInstalledModuleRecord[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is RonaInstalledModuleRecord =>
-        Boolean(item && typeof item === 'object' && typeof item.moduleId === 'string')
-    );
+    return parsed
+      .filter(
+        (item): item is RonaInstalledModuleRecord =>
+          Boolean(item && typeof item === 'object' && typeof item.moduleId === 'string')
+      )
+      .map((item) => {
+        if (item.tagline?.trim()) return item;
+        const activeVer = item.versions?.find((v) => v.version === item.activeVersion);
+        const manifestTagline = activeVer?.manifest?.tagline?.trim();
+        return manifestTagline ? { ...item, tagline: manifestTagline } : item;
+      });
   } catch {
     return [];
   }
@@ -875,6 +882,7 @@ function upsertModuleRecord(
     moduleId,
     packId,
     name: manifest.name || existing?.name || moduleId,
+    tagline: manifest.tagline?.trim() || existing?.tagline,
     description: manifest.description || manifest.tagline || existing?.description,
     icon: manifest.icon || existing?.icon,
     accent: manifest.accent || existing?.accent,
@@ -1079,6 +1087,7 @@ export async function installRonaModuleFromOta(
       id: moduleId,
       name: parsedManifest.name || entry.name,
       version,
+      tagline: parsedManifest.tagline?.trim() || entry.tagline?.trim() || undefined,
       description: parsedManifest.description || entry.description,
       mode: parsedManifest.mode || entry.mode,
       slot: (parsedManifest.slot || entry.slot || undefined) as RonaModuleSlot | undefined,
@@ -1210,6 +1219,10 @@ export async function rollbackRonaModuleVersion(
     activeVersion: candidateVer,
     enabled: true,
     name: restoredBundle.manifest.name || existing.name,
+    tagline:
+      restoredBundle.manifest.tagline?.trim() ||
+      targetMeta?.manifest?.tagline?.trim() ||
+      existing.tagline,
     description:
       restoredBundle.manifest.description ||
       restoredBundle.manifest.tagline ||
@@ -1292,6 +1305,7 @@ export async function syncRonaModulesFromNativeVault(): Promise<RonaInstalledMod
           moduleId,
           packId: resolveModulePackId(moduleId),
           name: mf.name || moduleId,
+          tagline: mf.tagline?.trim() || undefined,
           description: mf.description || mf.tagline,
           icon: mf.icon,
           accent: mf.accent,
@@ -1310,12 +1324,16 @@ export async function syncRonaModulesFromNativeVault(): Promise<RonaInstalledMod
         const validActive = parsedVersions.some((v) => v.version === curRec.activeVersion)
           ? curRec.activeVersion
           : parsedVersions[0].version;
+        const activeManifest = parsedVersions.find((v) => v.version === validActive)?.manifest;
+        const nextTagline = activeManifest?.tagline?.trim() || curRec.tagline;
         if (
           curRec.versions.length !== parsedVersions.length ||
-          curRec.activeVersion !== validActive
+          curRec.activeVersion !== validActive ||
+          curRec.tagline !== nextTagline
         ) {
           current[idx] = {
             ...curRec,
+            tagline: nextTagline,
             activeVersion: validActive,
             versions: parsedVersions.slice(0, MAX_RETAINED_MODULE_VERSIONS),
           };

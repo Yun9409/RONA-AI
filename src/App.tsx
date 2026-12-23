@@ -115,6 +115,7 @@ import {
   deleteWebAppBundleFromIdb,
   loadCartridges,
   loadCartridgesAsync,
+  resolveRonaModuleTileSubtitle,
   saveCartridges,
 } from './utils/cartridgeStore';
 import {
@@ -546,14 +547,21 @@ export default function App() {
           if (!c.ronaModuleId) return c;
           const mod = tileMods.find((m) => m.moduleId === c.ronaModuleId);
           if (!mod) return c;
-          if (c.version !== mod.activeVersion || c.mounted !== mod.enabled || c.name !== mod.name) {
+          const nextSubtitle = resolveRonaModuleTileSubtitle(mod, c.subtitle);
+          if (
+            c.version !== mod.activeVersion ||
+            c.mounted !== mod.enabled ||
+            c.name !== mod.name ||
+            c.subtitle !== nextSubtitle
+          ) {
             changed = true;
             return {
               ...c,
               name: mod.name,
               version: mod.activeVersion,
               mounted: mod.enabled,
-              subtitle: mod.description || c.subtitle,
+              subtitle: nextSubtitle,
+              description: mod.description ?? c.description,
               iconDataUrl: mod.iconDataUrl ?? c.iconDataUrl,
             };
           }
@@ -2198,7 +2206,8 @@ export default function App() {
           ...c,
           mounted: true,
           version: mod.activeVersion,
-          subtitle: mod.description || c.subtitle,
+          subtitle: resolveRonaModuleTileSubtitle(mod, c.subtitle),
+          description: mod.description ?? c.description,
         });
       } else {
         out.push(c);

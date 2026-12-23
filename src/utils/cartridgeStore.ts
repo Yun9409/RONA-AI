@@ -62,7 +62,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   {
     id: 'pack-aicore',
     name: 'AI Core',
-    subtitle: '온디바이스 Gemini Nano · 음성·요약·에이전트',
+    subtitle: '온디바이스 음성 · 요약 · 도구',
     version: 'builtin',
     author: 'Kora',
     kind: 'builtin_aicore',
@@ -75,7 +75,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   {
     id: 'pack-model-hub',
     name: '모델 허브',
-    subtitle: 'HuggingFace · Civitai 다운로드',
+    subtitle: '모델 탐색 · 다운로드',
     version: 'builtin',
     author: 'Kora',
     kind: 'builtin_model_hub',
@@ -88,7 +88,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   {
     id: 'pack-presets',
     name: '프리셋',
-    subtitle: '프롬프트 블록 · 샘플링 · 출력 규칙',
+    subtitle: '프롬프트 · 샘플링 규칙',
     version: 'builtin',
     author: 'Kora',
     kind: 'builtin_presets',
@@ -101,7 +101,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   {
     id: 'pack-agents',
     name: '에이전트',
-    subtitle: '커스텀 에이전트 · 스킬 통합 관리',
+    subtitle: '맞춤 에이전트 · 스킬 관리',
     version: 'builtin',
     author: 'Kora',
     kind: 'builtin_agents',
@@ -114,7 +114,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   {
     id: 'pack-group',
     name: '그룹',
-    subtitle: '여러 캐릭터와 함께 대화',
+    subtitle: '다중 캐릭터 그룹 대화',
     version: 'builtin',
     author: 'Kora',
     kind: 'builtin_group',
@@ -127,7 +127,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   {
     id: 'pack-workshop',
     name: '공방',
-    subtitle: '캐릭터·설정집 제작',
+    subtitle: '캐릭터 · 세계관 제작',
     version: 'builtin',
     author: 'Kora',
     kind: 'builtin_workshop',
@@ -140,7 +140,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   {
     id: 'pack-image',
     name: '갤러리',
-    subtitle: '생성 이미지·영상 보관함',
+    subtitle: '생성 이미지 통합 보관함',
     version: 'builtin',
     author: 'Kora',
     kind: 'builtin_image',
@@ -153,7 +153,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   {
     id: 'pack-sd-studio',
     name: 'Lana',
-    subtitle: '이미지 생성 스튜디오',
+    subtitle: '로컬 · PC 이미지 스튜디오',
     version: 'builtin',
     author: 'Rona',
     kind: 'builtin_sd_studio',
@@ -166,7 +166,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   {
     id: 'pack-ltm',
     name: '기억',
-    subtitle: '대화 속 핵심 기억 관리',
+    subtitle: '대화 핵심 기억 · 별자리',
     version: 'builtin',
     author: 'Kora',
     kind: 'builtin_ltm',
@@ -179,7 +179,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   {
     id: 'pack-rpgmaker',
     name: '게임',
-    subtitle: '모바일 게임 실행·번역',
+    subtitle: '게임 실행 · 실시간 번역',
     version: 'builtin',
     author: 'Rona',
     kind: 'builtin_rpgmaker',
@@ -192,7 +192,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   {
     id: 'pack-webui',
     name: '웹 스튜디오',
-    subtitle: 'ComfyUI·Forge 원격 접속',
+    subtitle: 'ComfyUI · Forge 원격 연결',
     version: 'builtin',
     author: 'Kora',
     kind: 'builtin_webui',
@@ -205,7 +205,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   {
     id: 'pack-locale',
     name: '언어 복구',
-    subtitle: '깨진 게임 글자·파일명 복구',
+    subtitle: '깨진 글자 · 파일명 복구',
     version: 'builtin',
     author: 'Rona',
     kind: 'builtin_locale',
@@ -218,7 +218,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   {
     id: 'pack-media',
     name: '미디어',
-    subtitle: '미디어 보관함 · 장면 찾기 · 실시간 자막',
+    subtitle: '오프라인 재생 · 실시간 자막',
     version: 'builtin',
     author: 'Rona',
     kind: 'builtin_media',
@@ -303,8 +303,11 @@ function mergeCartridgesList(savedList: KoraCartridge[]): KoraCartridge[] {
         mounted: Boolean(item.mounted),
       });
     } else {
+      const modKey = (item.ronaModuleId || '').trim().toLowerCase();
+      const conciseModSub = modKey ? CONCISE_MODULE_ID_SUBTITLES[modKey] : undefined;
       merged.push({
         ...item,
+        subtitle: conciseModSub || item.subtitle,
         builtin: false,
       });
     }
@@ -588,11 +591,46 @@ export interface ImportedPackResult {
   notice: string;
 }
 
+const CONCISE_SLOT_SUBTITLES: Record<string, string> = {
+  lana: '로컬 · PC 이미지 스튜디오',
+  'media-player': '오프라인 재생 · 실시간 자막',
+  'game-player': '게임 실행 · 실시간 번역',
+  'encoding-fix': '깨진 글자 · 파일명 복구',
+};
+
+const CONCISE_MODULE_ID_SUBTITLES: Record<string, string> = {
+  'rona-mod-lana': '로컬 · PC 이미지 스튜디오',
+  'rona-mod-media': '오프라인 재생 · 실시간 자막',
+  'rona-mod-game': '게임 실행 · 실시간 번역',
+  'rona-mod-encoding': '깨진 글자 · 파일명 복구',
+};
+
+export function resolveRonaModuleTileSubtitle(
+  record: RonaInstalledModuleRecord,
+  fallbackSubtitle?: string
+): string {
+  const activeVerTagline = record.versions
+    ?.find((v) => v.version === record.activeVersion)
+    ?.manifest?.tagline?.trim();
+  const tagline = record.tagline?.trim() || activeVerTagline;
+  if (tagline) return tagline;
+  if (record.slot && CONCISE_SLOT_SUBTITLES[record.slot]) {
+    return CONCISE_SLOT_SUBTITLES[record.slot];
+  }
+  const modKey = (record.moduleId || '').trim().toLowerCase();
+  if (modKey && CONCISE_MODULE_ID_SUBTITLES[modKey]) {
+    return CONCISE_MODULE_ID_SUBTITLES[modKey];
+  }
+  const fallback = fallbackSubtitle?.trim();
+  if (fallback) return fallback;
+  return record.description?.trim() || `RONA 모듈 · v${record.activeVersion}`;
+}
+
 export function buildCartridgeFromRonaModule(record: RonaInstalledModuleRecord): KoraCartridge {
   return {
     id: record.packId,
     name: record.name,
-    subtitle: record.description || `RONA 모듈 · v${record.activeVersion}`,
+    subtitle: resolveRonaModuleTileSubtitle(record),
     description: record.description,
     version: record.activeVersion,
     author: record.repo || 'RONA 모듈',

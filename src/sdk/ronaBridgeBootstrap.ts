@@ -728,6 +728,10 @@ export function buildRonaBootstrapScript(options: {
       startSubtitleBatchTranslate: function (opts) { return sendRpc('media.startSubtitleBatchTranslate', opts || {}); },
       getSubtitleBatchStatus: function () { return sendRpc('media.getSubtitleBatchStatus'); },
       cancelSubtitleBatchTranslate: function () { return sendRpc('media.cancelSubtitleBatchTranslate'); },
+      readTextFile: function (opts) { return sendRpc('media.readTextFile', opts || {}); },
+      getPdfInfo: function (opts) { return sendRpc('media.getPdfInfo', opts || {}); },
+      renderPdfPage: function (opts) { return sendRpc('media.renderPdfPage', opts || {}); },
+      extractNestedZip: function (opts) { return sendRpc('media.extractNestedZip', opts || {}); },
       searchScenes: function (opts) { return sendRpc('media.searchScenes', opts || {}); },
       getEmbeddingStatus: function () { return sendRpc('media.getEmbeddingStatus'); }
     },

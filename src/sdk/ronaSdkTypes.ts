@@ -909,11 +909,57 @@ export type RonaSubtitleTranslationEngine =
   | 'remote_api'
   | 'aicore';
 
+export type RonaMediaAttachmentKind = 'image' | 'text' | 'pdf' | 'archive' | 'other';
+
 export interface RonaMediaStandaloneSubtitleEntry {
   relPath: string;
+  folderPath?: string;
+  diskFolderPath?: string;
   fileName: string;
   ext: string;
   sizeBytes: number;
+}
+
+export interface RonaMediaAttachmentEntry {
+  relPath: string;
+  folderPath?: string;
+  diskFolderPath?: string;
+  fileName: string;
+  ext: string;
+  kind: RonaMediaAttachmentKind;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export interface RonaMediaTextFileResult {
+  text: string;
+  charset: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  truncated: boolean;
+}
+
+export interface RonaMediaPdfInfoResult {
+  pageCount: number;
+  fileName: string;
+  sizeBytes: number;
+}
+
+export interface RonaMediaPdfPageResult {
+  pageIndex: number;
+  pageCount: number;
+  width: number;
+  height: number;
+  dataUrl: string;
+}
+
+export interface RonaMediaExtractNestedZipResult {
+  ok: boolean;
+  item: RonaMediaVaultItem;
+  extractedCount: number;
+  extractedFolderRelPath: string;
+  recoveredCharset: string;
 }
 
 export interface RonaMediaTrackEntry {
@@ -954,6 +1000,12 @@ export interface RonaMediaVaultItem {
   standaloneSubtitleCount?: number;
   hasExternalSubtitle?: boolean;
   standaloneSubtitles?: RonaMediaStandaloneSubtitleEntry[];
+  attachmentCount?: number;
+  imageCount?: number;
+  documentCount?: number;
+  archiveCount?: number;
+  otherFileCount?: number;
+  attachments?: RonaMediaAttachmentEntry[];
   totalSizeBytes: number;
   durationSec: number;
   width: number;
@@ -1331,6 +1383,28 @@ export interface RonaSdk {
     }) => Promise<RonaMediaSubtitleBatchStatus>;
     getSubtitleBatchStatus?: () => Promise<RonaMediaSubtitleBatchStatus>;
     cancelSubtitleBatchTranslate?: () => Promise<RonaMediaSubtitleBatchStatus>;
+    readTextFile?: (opts: {
+      itemId: string;
+      relPath: string;
+      charset?: string;
+      maxBytes?: number;
+    }) => Promise<RonaMediaTextFileResult>;
+    getPdfInfo?: (opts: {
+      itemId: string;
+      relPath: string;
+    }) => Promise<RonaMediaPdfInfoResult>;
+    renderPdfPage?: (opts: {
+      itemId: string;
+      relPath: string;
+      pageIndex: number;
+      maxWidth?: number;
+    }) => Promise<RonaMediaPdfPageResult>;
+    extractNestedZip?: (opts: {
+      itemId: string;
+      relPath: string;
+      charset?: string;
+      deleteAfterExtract?: boolean;
+    }) => Promise<RonaMediaExtractNestedZipResult>;
     searchScenes?: (opts: {
       itemId?: string;
       trackIndex?: number;

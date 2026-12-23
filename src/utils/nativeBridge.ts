@@ -1368,6 +1368,45 @@ export interface KoraOnDevicePlugin {
   }): Promise<Record<string, unknown>>;
   getMediaSubtitleBatchStatus(): Promise<Record<string, unknown>>;
   cancelMediaSubtitleBatchTranslate(): Promise<Record<string, unknown>>;
+  readMediaVaultTextFile(options: {
+    itemId: string;
+    relPath: string;
+    charset?: string;
+    maxBytes?: number;
+  }): Promise<{
+    text: string;
+    charset: string;
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    truncated: boolean;
+  }>;
+  getMediaPdfInfo(options: {
+    itemId: string;
+    relPath: string;
+  }): Promise<{
+    pageCount: number;
+    fileName: string;
+    sizeBytes: number;
+  }>;
+  renderMediaPdfPage(options: {
+    itemId: string;
+    relPath: string;
+    pageIndex: number;
+    maxWidth?: number;
+  }): Promise<{
+    pageIndex: number;
+    pageCount: number;
+    width: number;
+    height: number;
+    dataUrl: string;
+  }>;
+  extractNestedMediaZip(options: {
+    itemId: string;
+    relPath: string;
+    charset?: string;
+    deleteAfterExtract?: boolean;
+  }): Promise<Record<string, unknown>>;
   getEmbeddingGemmaStatus(): Promise<{
     available: boolean;
     loaded: boolean;

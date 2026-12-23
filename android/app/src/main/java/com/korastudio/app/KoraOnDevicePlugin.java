@@ -17515,9 +17515,10 @@ public class KoraOnDevicePlugin extends Plugin {
 
                 final List<File> mediaFiles = KoraMediaVaultManager.collectMediaFilesSorted(extractDir);
                 final List<File> subtitleFiles = KoraMediaVaultManager.collectSubtitleFilesSorted(extractDir);
-                if (mediaFiles.isEmpty() && subtitleFiles.isEmpty()) {
+                final List<File> attachmentFiles = KoraMediaVaultManager.collectAttachmentFilesSorted(extractDir);
+                if (mediaFiles.isEmpty() && subtitleFiles.isEmpty() && attachmentFiles.isEmpty()) {
                     KoraMediaVaultManager.deleteDirRecursive(extractDir);
-                    call.reject("선택한 ZIP 압축 파일 안에 재생 가능한 영상·오디오 또는 자막 파일이 없습니다.");
+                    call.reject("선택한 ZIP 압축 파일 안에 보관할 수 있는 파일이 없습니다.");
                     return;
                 }
 
@@ -17531,12 +17532,14 @@ public class KoraOnDevicePlugin extends Plugin {
 
                 final int matchedSubCount = itemJson != null ? itemJson.optInt("matchedSubtitleCount", 0) : 0;
                 final int standaloneSubCount = itemJson != null ? itemJson.optInt("standaloneSubtitleCount", 0) : 0;
+                final int totalExtracted = mediaFiles.size() + subtitleFiles.size() + attachmentFiles.size();
 
                 JSONObject ret = new JSONObject();
                 ret.put("item", itemJson);
-                ret.put("extractedCount", mediaFiles.size() > 0 ? mediaFiles.size() : subtitleFiles.size());
+                ret.put("extractedCount", mediaFiles.size() > 0 ? mediaFiles.size() : totalExtracted);
                 ret.put("mediaCount", mediaFiles.size());
                 ret.put("subtitleCount", subtitleFiles.size());
+                ret.put("attachmentCount", attachmentFiles.size());
                 ret.put("matchedSubtitleCount", matchedSubCount);
                 ret.put("standaloneSubtitleCount", standaloneSubCount);
                 ret.put("recoveredCharset", "auto".equalsIgnoreCase(chosenCharset) ? "AUTO (UTF-8/CP949/Shift-JIS)" : chosenCharset);
@@ -17565,7 +17568,7 @@ public class KoraOnDevicePlugin extends Plugin {
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "video/*", "audio/*", "application/octet-stream" });
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "video/*", "audio/*", "image/*", "text/*", "application/pdf", "application/octet-stream" });
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         startActivityForResult(call, intent, "handlePickMediaVaultFiles");
     }
@@ -17640,9 +17643,12 @@ public class KoraOnDevicePlugin extends Plugin {
         IO_EXECUTOR.execute(() -> {
             try {
                 Context ctx = getContext();
-                File target = KoraMediaVaultManager.resolveTrackFile(ctx, itemId, trackIndex, relPath);
+                final boolean hasExplicitRel = relPath != null && !relPath.trim().isEmpty();
+                final File target = hasExplicitRel
+                    ? KoraMediaVaultManager.resolveVaultFile(ctx, itemId, relPath)
+                    : KoraMediaVaultManager.resolveTrackFile(ctx, itemId, trackIndex, "");
                 if (target == null || !target.isFile()) {
-                    call.reject("요청한 미디어 트랙 파일을 찾을 수 없습니다.");
+                    call.reject("요청한 보관함 파일을 찾을 수 없습니다.");
                     return;
                 }
                 String url = KoraMediaVaultManager.buildLoopbackRangeStreamUrl(ctx, itemId, target);
@@ -17745,9 +17751,12 @@ public class KoraOnDevicePlugin extends Plugin {
         IO_EXECUTOR.execute(() -> {
             try {
                 Context ctx = getContext();
-                File target = KoraMediaVaultManager.resolveTrackFile(ctx, itemId, trackIndex, relPath);
+                final boolean hasExplicitRel = relPath != null && !relPath.trim().isEmpty();
+                final File target = hasExplicitRel
+                    ? KoraMediaVaultManager.resolveVaultFile(ctx, itemId, relPath)
+                    : KoraMediaVaultManager.resolveTrackFile(ctx, itemId, trackIndex, "");
                 if (target == null || !target.isFile()) {
-                    call.reject("외부 플레이어로 열 미디어 파일을 찾을 수 없습니다.");
+                    call.reject("외부 앱으로 열 파일을 찾을 수 없습니다.");
                     return;
                 }
                 Uri contentUri = KoraMediaVaultManager.launchExternalPlayer(ctx, target);
@@ -17937,6 +17946,261 @@ public class KoraOnDevicePlugin extends Plugin {
             call.resolve(new JSObject(st.toString()));
         } catch (Throwable e) {
             call.reject("자막 배치 번역 중단 실패: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void readMediaVaultTextFile(PluginCall call) {
+        final String itemId = call.getString("itemId", "").trim();
+        final String relPath = call.getString("relPath", "");
+        final String charset = call.getString("charset", "auto");
+        final int maxBytes = safeInt(call, "maxBytes", 512 * 1024);
+        IO_EXECUTOR.execute(() -> {
+            try {
+                JSONObject res = KoraMediaVaultManager.readVaultTextFile(
+                    getContext(),
+                    itemId,
+                    relPath,
+                    charset,
+                    maxBytes
+                );
+                call.resolve(new JSObject(res.toString()));
+            } catch (Throwable e) {
+                call.reject("문서 읽기 실패: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void getMediaPdfInfo(PluginCall call) {
+        final String itemId = call.getString("itemId", "").trim();
+        final String relPath = call.getString("relPath", "");
+        IO_EXECUTOR.execute(() -> {
+            try {
+                JSONObject res = KoraMediaVaultManager.getPdfInfo(getContext(), itemId, relPath);
+                call.resolve(new JSObject(res.toString()));
+            } catch (Throwable e) {
+                call.reject("PDF 정보 조회 실패: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void renderMediaPdfPage(PluginCall call) {
+        final String itemId = call.getString("itemId", "").trim();
+        final String relPath = call.getString("relPath", "");
+        final int pageIndex = safeInt(call, "pageIndex", 0);
+        final int maxWidth = safeInt(call, "maxWidth", 1440);
+        IO_EXECUTOR.execute(() -> {
+            try {
+                JSONObject res = KoraMediaVaultManager.renderPdfPage(
+                    getContext(),
+                    itemId,
+                    relPath,
+                    pageIndex,
+                    maxWidth
+                );
+                call.resolve(new JSObject(res.toString()));
+            } catch (Throwable e) {
+                call.reject("PDF 페이지 렌더링 실패: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void extractNestedMediaZip(PluginCall call) {
+        final String itemId = call.getString("itemId", "").trim();
+        final String relPath = call.getString("relPath", "");
+        final String chosenCharset = call.getString("charset", "auto");
+        final boolean deleteAfterExtract = safeBool(call, "deleteAfterExtract", false);
+        IO_EXECUTOR.execute(() -> {
+            final Context ctx = getContext();
+            File stagingDir = null;
+            try {
+                final File itemDir = KoraMediaVaultManager.resolveVaultItemDir(ctx, itemId);
+                final File targetZip = KoraMediaVaultManager.resolveVaultFile(ctx, itemId, relPath);
+                if (itemDir == null || !itemDir.isDirectory() || targetZip == null || !targetZip.isFile()) {
+                    call.reject("압축 해제할 ZIP 파일을 찾을 수 없습니다.");
+                    return;
+                }
+                if (!KoraMediaVaultManager.isArchiveExtension(targetZip.getName())) {
+                    call.reject("ZIP 압축 파일만 해제할 수 있습니다.");
+                    return;
+                }
+                final File parentDir = targetZip.getParentFile();
+                if (parentDir == null || !parentDir.isDirectory()) {
+                    call.reject("대상 폴더 경로를 확인할 수 없습니다.");
+                    return;
+                }
+                stagingDir = new File(parentDir, ".rona_nested_extract_" + System.currentTimeMillis());
+                if (!stagingDir.mkdirs() && !stagingDir.isDirectory()) {
+                    call.reject("임시 압축 해제 폴더를 생성하지 못했습니다.");
+                    return;
+                }
+                final File directZipFile = targetZip.getCanonicalFile();
+                final RonaArchiveEncoding.UriMetaResolver directResolver = new RonaArchiveEncoding.UriMetaResolver() {
+                    @Override
+                    public File resolveDirectFile(Context c, Uri u) {
+                        return directZipFile;
+                    }
+
+                    @Override
+                    public long queryDisplaySize(Context c, Uri u) {
+                        return directZipFile.length();
+                    }
+                };
+                RonaArchiveEncoding.unzipArchiveStreamWithLimit(
+                    ctx,
+                    Uri.fromFile(directZipFile),
+                    stagingDir,
+                    chosenCharset != null ? chosenCharset : "auto",
+                    MAX_MEDIA_VAULT_ARCHIVE_BYTES,
+                    "미디어",
+                    directResolver
+                );
+
+                final int extractedCount = countNonHiddenRegularFilesRecursive(stagingDir);
+                if (extractedCount <= 0) {
+                    call.reject("압축 파일 안에 해제할 파일이 없습니다.");
+                    return;
+                }
+
+                final File[] stagedChildren = stagingDir.listFiles();
+                final List<File> visibleTop = new ArrayList<>();
+                if (stagedChildren != null) {
+                    for (File child : stagedChildren) {
+                        String nm = child.getName();
+                        if (!nm.startsWith(".") && !"__MACOSX".equals(nm)) {
+                            visibleTop.add(child);
+                        }
+                    }
+                }
+                final String zipStem = KoraMediaVaultManager.stripExtension(targetZip.getName()).trim();
+                final String safeStem = zipStem.isEmpty() ? "extracted" : zipStem;
+                final File finalDestDir = (visibleTop.size() == 1 && visibleTop.get(0).isDirectory())
+                    ? new File(parentDir, visibleTop.get(0).getName())
+                    : new File(parentDir, safeStem);
+                if (visibleTop.size() == 1 && visibleTop.get(0).isDirectory()) {
+                    mergeOrMoveExtractedDir(visibleTop.get(0), finalDestDir);
+                } else {
+                    mergeOrMoveExtractedDir(stagingDir, finalDestDir);
+                }
+
+                KoraMediaVaultManager.deleteDirRecursive(stagingDir);
+                stagingDir = null;
+
+                if (deleteAfterExtract) {
+                    //noinspection ResultOfMethodCallIgnored
+                    directZipFile.delete();
+                }
+
+                KoraMediaVaultManager.ensureNoMediaRecursive(itemDir);
+
+                final String rootPrefix = itemDir.getCanonicalPath() + File.separator;
+                final String destCanon = finalDestDir.getCanonicalPath();
+                final String extractedRel = destCanon.startsWith(rootPrefix)
+                    ? destCanon.substring(rootPrefix.length()).replace('\\', '/')
+                    : finalDestDir.getName();
+
+                final JSONObject vaultRes = KoraMediaVaultManager.listVaultItems(ctx);
+                final JSONArray itemsArr = vaultRes.optJSONArray("items");
+                JSONObject updatedItem = null;
+                if (itemsArr != null) {
+                    for (int i = 0; i < itemsArr.length(); i++) {
+                        JSONObject cand = itemsArr.optJSONObject(i);
+                        if (cand != null && itemId.equals(cand.optString("id", ""))) {
+                            updatedItem = cand;
+                            break;
+                        }
+                    }
+                }
+                if (updatedItem == null) {
+                    updatedItem = KoraMediaVaultManager.buildVaultItemJson(ctx, itemId, itemDir, "rona_vault", null, null);
+                }
+
+                JSONObject ret = new JSONObject();
+                ret.put("ok", true);
+                if (updatedItem != null) ret.put("item", updatedItem);
+                ret.put("extractedCount", extractedCount);
+                ret.put("extractedFolderRelPath", extractedRel);
+                ret.put("recoveredCharset", "auto".equalsIgnoreCase(chosenCharset) ? "AUTO (UTF-8/CP949/Shift-JIS)" : chosenCharset);
+                call.resolve(new JSObject(ret.toString()));
+            } catch (Throwable e) {
+                call.reject("중첩 압축 해제 실패: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
+            } finally {
+                if (stagingDir != null && stagingDir.exists()) {
+                    KoraMediaVaultManager.deleteDirRecursive(stagingDir);
+                }
+            }
+        });
+    }
+
+    private static int countNonHiddenRegularFilesRecursive(File dir) {
+        if (dir == null || !dir.isDirectory()) return 0;
+        int count = 0;
+        File[] children = dir.listFiles();
+        if (children == null) return 0;
+        for (File c : children) {
+            String nm = c.getName();
+            if (nm.startsWith(".") || "__MACOSX".equals(nm)) continue;
+            if (c.isDirectory()) {
+                count += countNonHiddenRegularFilesRecursive(c);
+            } else if (c.isFile()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static void mergeOrMoveExtractedDir(File srcDir, File destDir) throws IOException {
+        if (srcDir == null || !srcDir.isDirectory() || destDir == null) return;
+        if (!destDir.exists()) {
+            File parent = destDir.getParentFile();
+            if (parent != null && !parent.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                parent.mkdirs();
+            }
+            if (srcDir.renameTo(destDir)) {
+                return;
+            }
+        }
+        if (!destDir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            destDir.mkdirs();
+        }
+        File[] children = srcDir.listFiles();
+        if (children == null) return;
+        for (File c : children) {
+            String nm = c.getName();
+            if (nm.startsWith(".") || "__MACOSX".equals(nm)) continue;
+            File target = new File(destDir, nm);
+            if (c.isDirectory()) {
+                mergeOrMoveExtractedDir(c, target);
+            } else if (c.isFile()) {
+                File safeTarget = target;
+                if (safeTarget.exists()) {
+                    String base = KoraMediaVaultManager.stripExtension(nm);
+                    int dot = nm.lastIndexOf('.');
+                    String extSuffix = dot > 0 ? nm.substring(dot) : "";
+                    int seq = 2;
+                    while (safeTarget.exists()) {
+                        safeTarget = new File(destDir, base + "_" + seq + extSuffix);
+                        seq++;
+                    }
+                }
+                if (!c.renameTo(safeTarget)) {
+                    try (FileInputStream in = new FileInputStream(c);
+                         FileOutputStream out = new FileOutputStream(safeTarget)) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                        }
+                    }
+                    //noinspection ResultOfMethodCallIgnored
+                    c.delete();
+                }
+            }
         }
     }
 

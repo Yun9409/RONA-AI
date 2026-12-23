@@ -3891,6 +3891,64 @@ export function createRonaHostBridge(
           return;
         }
 
+        case 'media.readTextFile': {
+          if (!isNativeAndroidApp()) {
+            throw new Error('앱 내 문서 읽기는 Android 앱 환경에서 지원됩니다.');
+          }
+          sendOk(
+            await KoraOnDevice.readMediaVaultTextFile({
+              itemId: String(params.itemId || ''),
+              relPath: String(params.relPath || ''),
+              charset: typeof params.charset === 'string' ? params.charset : 'auto',
+              maxBytes: typeof params.maxBytes === 'number' ? params.maxBytes : undefined,
+            })
+          );
+          return;
+        }
+
+        case 'media.getPdfInfo': {
+          if (!isNativeAndroidApp()) {
+            throw new Error('PDF 뷰어는 Android 앱 환경에서 지원됩니다.');
+          }
+          sendOk(
+            await KoraOnDevice.getMediaPdfInfo({
+              itemId: String(params.itemId || ''),
+              relPath: String(params.relPath || ''),
+            })
+          );
+          return;
+        }
+
+        case 'media.renderPdfPage': {
+          if (!isNativeAndroidApp()) {
+            throw new Error('PDF 뷰어는 Android 앱 환경에서 지원됩니다.');
+          }
+          sendOk(
+            await KoraOnDevice.renderMediaPdfPage({
+              itemId: String(params.itemId || ''),
+              relPath: String(params.relPath || ''),
+              pageIndex: typeof params.pageIndex === 'number' ? params.pageIndex : 0,
+              maxWidth: typeof params.maxWidth === 'number' ? params.maxWidth : 1440,
+            })
+          );
+          return;
+        }
+
+        case 'media.extractNestedZip': {
+          if (!isNativeAndroidApp()) {
+            throw new Error('중첩 압축 해제는 Android 앱 환경에서 지원됩니다.');
+          }
+          sendOk(
+            await KoraOnDevice.extractNestedMediaZip({
+              itemId: String(params.itemId || ''),
+              relPath: String(params.relPath || ''),
+              charset: typeof params.charset === 'string' ? params.charset : 'auto',
+              deleteAfterExtract: Boolean(params.deleteAfterExtract),
+            })
+          );
+          return;
+        }
+
         case 'media.getEmbeddingStatus': {
           assertSlotModuleInstalled('media-player', '미디어');
           if (!isNativeAndroidApp()) {

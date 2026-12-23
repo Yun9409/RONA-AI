@@ -69,7 +69,7 @@ const ENGINE_LABELS: Record<CustomAgentEngineMode, { label: string; desc: string
   },
   api: {
     label: '원격 API',
-    desc: '설정에 연결된 OpenAI/OpenRouter 호환 API',
+    desc: '설정에 연결된 OpenAI · OpenRouter API',
   },
 };
 
@@ -556,6 +556,8 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
               value={activeTab}
               layoutId="agent-hub-tab"
               size="sm"
+              fullWidth
+              className="sm:w-auto"
               ariaLabel="에이전트 허브 탭"
               onChange={setActiveTab}
               options={[
@@ -754,10 +756,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
                         >
                           <div className="min-w-0">
                             <div className="text-[11.5px] font-semibold text-slate-800 dark:text-slate-100">
-                              {tool.label}{' '}
-                              <span className="font-mono text-[10px] opacity-65">
-                                ({tool.id})
-                              </span>
+                              {tool.label.replace(/\s*\([a-z0-9_]+\)\s*$/i, '')}
                             </div>
                             <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
                               {tool.description}

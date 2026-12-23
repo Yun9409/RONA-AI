@@ -58,6 +58,7 @@ import {
 const SdModelConfigModal = lazy(() =>
   import('./SdModelConfigModal').then((m) => ({ default: m.SdModelConfigModal }))
 );
+import { useMiniAppBackHandler } from '../utils/backNavigation';
 import { UnifiedGalleryPickerModal } from './UnifiedGalleryPickerModal';
 
 export interface SlotOverrideContext {
@@ -99,6 +100,7 @@ interface CustomPackRunnerProps {
   onImmersiveChange?: (active: boolean) => void;
   slotOverride?: SlotOverrideContext;
   headerActionsHost?: HTMLElement | null;
+  isActive?: boolean;
 }
 
 export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
@@ -121,6 +123,7 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
   onImmersiveChange,
   slotOverride,
   headerActionsHost,
+  isActive = true,
 }) => {
   const isNative = isNativeAndroidApp();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -237,6 +240,8 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
   }, []);
 
   const effectiveTheme = resolveEffectiveTheme(settings.theme);
+  const packMetaRef = useRef(pack);
+  packMetaRef.current = pack;
 
   useEffect(() => {
     if (pack.kind !== 'custom_webapp') {
@@ -253,17 +258,18 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
       if (!extBundle) {
         const legacyWebBundle = await loadWebAppBundleFromIdb(pack.id);
         if (legacyWebBundle?.entryHtml) {
+          const meta = packMetaRef.current;
           extBundle = {
             packId: pack.id,
             slug: pack.id,
             manifest: {
               schemaVersion: '1.0',
               id: pack.id,
-              name: pack.name,
-              tagline: pack.subtitle,
-              description: pack.description,
+              name: meta.name,
+              tagline: meta.subtitle,
+              description: meta.description,
               version: pack.version,
-              author: pack.author,
+              author: meta.author,
             },
             entryType: 'html',
             entryPath: pack.entryPath || 'index.html',
@@ -301,11 +307,7 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
   }, [
     pack.id,
     pack.kind,
-    pack.name,
-    pack.subtitle,
-    pack.description,
     pack.version,
-    pack.author,
     pack.entryPath,
     reloadNonce,
   ]);
@@ -599,6 +601,18 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
     bridgeRef.current?.notifyThemeChanged(effectiveTheme);
   }, [effectiveTheme]);
 
+  useMiniAppBackHandler(Boolean(isActive && pack.kind === 'custom_webapp'), async () => {
+    if (bridgeRef.current) {
+      const handled = await bridgeRef.current.handleBack(120);
+      if (handled) return true;
+    }
+    if (gameStageRef.current) {
+      cleanupGameStage();
+      return true;
+    }
+    return false;
+  });
+
   const handleOpenNativeBrowser = async () => {
     if (!normalizedUrl || !isNative) return;
     try {
@@ -649,7 +663,7 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
   const useIntegratedHeaderActions = Boolean(slotOverride && headerActionsHost);
 
   const integratedHeaderButtons =
-    useIntegratedHeaderActions && !gameStage && headerActionsHost
+    isActive && useIntegratedHeaderActions && !gameStage && headerActionsHost
       ? createPortal(
           <>
             {pack.kind === 'custom_webapp' && bridgeActivity.active && (

@@ -24,7 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import type { EngineSettings, LocalModel } from '../types/studio';
-import { SegmentedControl } from './ui/RonaPrimitives';
+import { BottomSheetSelect, SegmentedControl, SkeletonTile } from './ui/RonaPrimitives';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import {
   CIVITAI_CHECKPOINT_TYPE_OPTIONS,
@@ -263,7 +263,10 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
   );
   const [tokenModalOpen, setTokenModalOpen] = useState(false);
   const [queueDrawerOpen, setQueueDrawerOpen] = useState(false);
-  const [showCurated, setShowCurated] = useState(!fullScreen);
+  const [curatedSheetOpen, setCuratedSheetOpen] = useState(false);
+  const [selectedCuratedId, setSelectedCuratedId] = useState<string>(
+    CURATED_ONDEVICE_PACKAGES[0]?.id || ''
+  );
 
   useOverlayBackHandler(tokenModalOpen, () => setTokenModalOpen(false));
   useOverlayBackHandler(queueDrawerOpen, () => setQueueDrawerOpen(false));
@@ -274,7 +277,11 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
   );
   const [hfFilter, setHfFilter] = useState<HuggingFaceSearchFilter>(
     initialContext?.hfFilter ||
-      (initialContext?.mode === 'video' ? 'video' : savedPrefs.hfFilter)
+      (initialContext?.mode === 'video'
+        ? 'video'
+        : savedPrefs.hfFilter === 'video'
+          ? 'all'
+          : savedPrefs.hfFilter)
   );
   const [hfSort, setHfSort] = useState<HuggingFaceSortOption>(
     initialContext?.hfSort || savedPrefs.hfSort
@@ -1190,12 +1197,13 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
 
   const content = (
     <div className="space-y-4">
-      {/* Top Bar: HuggingFace | Civitai | 모델 관리 Segmented Tabs + Token Shortcut + Download Queue */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Top Bar: HuggingFace | Civitai | 모델 관리 Full-Width Tabs + 2-Col Token & Queue Bar */}
+      <div className="space-y-2">
         <SegmentedControl<'huggingface' | 'civitai' | 'manage'>
           value={primaryTab}
           layoutId="model-hub-primary-tab"
           ariaLabel="모델 허브 탭"
+          fullWidth
           onChange={handleSwitchPrimaryTab}
           options={[
             { value: 'huggingface', label: 'HuggingFace' },
@@ -1208,16 +1216,16 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           ]}
         />
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="grid grid-cols-2 gap-2 w-full">
           <button
             type="button"
             onClick={() => setTokenModalOpen(true)}
-            className="kora-btn-glass kora-press h-9 px-3 rounded-xl text-xs font-medium text-[var(--kora-text)] inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="kora-btn-glass kora-press h-9 px-3 rounded-xl text-xs font-medium text-[var(--kora-text)] inline-flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
           >
             <KeyRound className="w-3.5 h-3.5 text-amber-500 shrink-0" strokeWidth={1.75} />
-            <span>토큰 설정</span>
+            <span className="truncate">토큰 설정</span>
             <span
-              className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium ${
+              className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0 ${
                 hasHfToken || hasCivitaiToken
                   ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                   : 'bg-slate-500/12 text-[var(--kora-text-muted)]'
@@ -1230,7 +1238,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           <button
             type="button"
             onClick={() => setQueueDrawerOpen((v) => !v)}
-            className={`kora-press h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+            className={`kora-press h-9 px-3 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-colors ${
               totalQueueCount > 0
                 ? 'kora-glass-pill text-[var(--kora-accent-text)]'
                 : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
@@ -1242,8 +1250,8 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               }`}
               strokeWidth={1.75}
             />
-            <span>다운로드 큐</span>
-            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold tabular-nums bg-black/8 dark:bg-white/10">
+            <span className="truncate">다운로드 큐</span>
+            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold tabular-nums bg-black/8 dark:bg-white/10 shrink-0">
               {totalQueueCount}
             </span>
           </button>
@@ -1479,14 +1487,13 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             </div>
 
             {/* Category/Format Horizontal Scroll Chips */}
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <div className="flex items-center justify-start gap-1.5 overflow-x-auto no-scrollbar px-0.5 pb-0.5">
               {(
                 [
                   { id: 'all', label: '전체' },
-                  { id: 'gguf', label: 'LLM (GGUF)' },
+                  { id: 'gguf', label: 'LLM' },
                   { id: 'litert', label: 'LiteRT' },
-                  { id: 'sd_dit', label: '이미지 본체 (SD/DiT)' },
-                  { id: 'video', label: '영상' },
+                  { id: 'sd_dit', label: '이미지 모델' },
                   { id: 'lora', label: 'LoRA' },
                   { id: 'vae', label: 'VAE' },
                   { id: 'encoder', label: '텍스트 인코더' },
@@ -1502,9 +1509,9 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                       saveModelHubPrefs({ hfFilter: chip.id });
                       void runHuggingFaceSearch(chip.id);
                     }}
-                    className={`min-h-[30px] px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition ${
+                    className={`h-8 px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition ${
                       active
-                        ? 'bg-[#0284C7] text-white shadow-sm'
+                        ? 'kora-btn-primary'
                         : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                     }`}
                   >
@@ -1514,9 +1521,9 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               })}
             </div>
 
-            {/* Sort Segmented Bar & Utility Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="kora-glass-tile p-0.5 rounded-xl inline-flex items-center gap-0.5">
+            {/* Sort Segmented Bar & Compact Utility Actions */}
+            <div className="space-y-2">
+              <div className="kora-segmented-track grid grid-cols-3 gap-1 p-1 rounded-xl w-full">
                 {(
                   [
                     { id: 'downloads', label: '다운로드순' },
@@ -1534,10 +1541,10 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                         saveModelHubPrefs({ hfSort: opt.id });
                         void runHuggingFaceSearch(undefined, undefined, opt.id);
                       }}
-                      className={`min-h-[28px] px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap transition ${
+                      className={`h-8 px-2 rounded-lg text-[11px] font-semibold whitespace-nowrap transition ${
                         active
-                          ? 'bg-[#3B9EFF] text-white shadow-sm'
-                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                          ? 'kora-segmented-thumb text-[var(--kora-text)]'
+                          : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
                       }`}
                     >
                       {opt.label}
@@ -1546,27 +1553,23 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 })}
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="grid grid-cols-2 gap-2 w-full">
                 <button
                   type="button"
-                  onClick={() => setShowCurated((v) => !v)}
-                  className="kora-btn-glass min-h-[30px] px-2.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
+                  onClick={() => setCuratedSheetOpen(true)}
+                  className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 min-w-0"
                 >
-                  <Sparkles className="w-3 h-3 text-[#3B9EFF]" />
-                  추천 온디바이스
-                  {showCurated ? (
-                    <ChevronUp className="w-3 h-3" />
-                  ) : (
-                    <ChevronDown className="w-3 h-3" />
-                  )}
+                  <Sparkles className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                  <span className="truncate">추천 온디바이스</span>
+                  <ChevronDown className="w-3 h-3 shrink-0 opacity-70" />
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSwitchPrimaryTab('manage')}
-                  className="kora-btn-glass min-h-[30px] px-2.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
+                  className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 min-w-0"
                 >
-                  <Layers className="w-3 h-3 text-[#3B9EFF]" />
-                  로컬 등록 · 관리
+                  <Layers className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                  <span className="truncate">로컬 관리</span>
                 </button>
               </div>
             </div>
@@ -1596,50 +1599,30 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             )}
           </div>
 
-          {/* Optional Curated On-Device Quick Packages */}
-          {showCurated && !['sd_dit', 'video', 'lora', 'vae', 'encoder'].includes(hfFilter) && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-              {CURATED_ONDEVICE_PACKAGES.map((item) => {
-                const installed = isFileInstalled(item.fileName, 'llm_vault', 'llm');
-                return (
-                  <div
-                    key={item.id}
-                    className="kora-surface rounded-2xl p-3.5 flex flex-col justify-between gap-2.5"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-start justify-between gap-2">
-                        <h3 className="text-xs font-bold text-slate-900 dark:text-white">
-                          {item.name}
-                        </h3>
-                        <span className="text-[11px] font-mono tabular-nums text-[#3B9EFF] shrink-0">
-                          {item.sizeLabel}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                        {item.subtitle}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void enqueueOrStartHubDownload(item)}
-                      className={`w-full min-h-[36px] px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                        installed
-                          ? 'border border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                          : 'kora-btn-primary'
-                      }`}
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      {installed
-                        ? '보유 중 (다시 다운로드)'
-                        : activeDownloading
-                          ? '다운로드 큐에 추가'
-                          : '다운로드 · 자동 등록'}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          {/* BottomSheetSelect for Curated On-Device Quick Packages */}
+          <BottomSheetSelect<string>
+            open={curatedSheetOpen}
+            title="추천 온디바이스 모델"
+            subtitle="항목을 선택하면 즉시 다운로드 큐에 추가되어 자동 등록됩니다"
+            value={selectedCuratedId}
+            options={CURATED_ONDEVICE_PACKAGES.map((item) => {
+              const installed = isFileInstalled(item.fileName, 'llm_vault', 'llm');
+              return {
+                value: item.id,
+                label: item.name,
+                description: item.subtitle,
+                meta: installed ? `${item.sizeLabel} · 보유 중` : item.sizeLabel,
+              };
+            })}
+            onSelect={(pkgId) => {
+              setSelectedCuratedId(pkgId);
+              const found = CURATED_ONDEVICE_PACKAGES.find((p) => p.id === pkgId);
+              if (found) {
+                void enqueueOrStartHubDownload(found);
+              }
+            }}
+            onClose={() => setCuratedSheetOpen(false)}
+          />
 
           {/* Recommended Image Model Bundles (Download -> Ready to Generate) */}
           {hfFilter === 'sd_dit' && (
@@ -1895,9 +1878,11 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           {/* HuggingFace Repo Search Results */}
           <div className="space-y-2.5">
             {hfSearching && hfRepos.length === 0 && (
-              <div className="kora-surface rounded-2xl p-8 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
-                <RefreshCw className="w-4 h-4 animate-spin text-[#3B9EFF]" />
-                <span>HuggingFace 저장소 검색 중…</span>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                <SkeletonTile lines={2} />
+                <SkeletonTile lines={2} />
+                <SkeletonTile lines={2} />
+                <SkeletonTile lines={2} />
               </div>
             )}
 
@@ -1966,27 +1951,27 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleToggleHfDetail(repo)}
-                        className={`min-h-[30px] px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 border transition-colors ${
+                        className={`h-8 px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
                           isDetailOpen
-                            ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
-                            : 'kora-btn-glass text-slate-600 dark:text-slate-300'
+                            ? 'kora-btn-primary'
+                            : 'kora-btn-glass text-[var(--kora-text-secondary)]'
                         }`}
                         aria-expanded={isDetailOpen}
                       >
-                        <FileText className="w-3 h-3" />
-                        상세정보
-                        {isDetailOpen ? (
-                          <ChevronUp className="w-3 h-3" />
-                        ) : (
-                          <ChevronDown className="w-3 h-3" />
-                        )}
+                        <FileText className="w-3 h-3 shrink-0" />
+                        <span>상세</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleExpandHfRepo(repo)}
-                        className="min-h-[30px] px-2.5 rounded-xl text-xs font-semibold text-[#3B9EFF] hover:bg-[#3B9EFF]/10"
+                        className={`h-8 px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+                          isOpen
+                            ? 'kora-btn-primary'
+                            : 'kora-btn-glass text-[var(--kora-accent-text)]'
+                        }`}
+                        aria-expanded={isOpen}
                       >
-                        {isOpen ? '접기' : '파일 목록'}
+                        <span>{isOpen ? '접기' : '파일'}</span>
                       </button>
                     </div>
                   </div>
@@ -2777,9 +2762,11 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
 
           {/* Civitai Model Cards Grid */}
           {civitaiSearching && civitaiItems.length === 0 ? (
-            <div className="kora-surface rounded-2xl p-8 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
-              <RefreshCw className="w-4 h-4 animate-spin text-[#3B9EFF]" />
-              <span>Civitai 모델 목록 불러오는 중…</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <SkeletonTile lines={3} />
+              <SkeletonTile lines={3} />
+              <SkeletonTile lines={3} />
+              <SkeletonTile lines={3} />
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

@@ -24,7 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_MLKIT_GENAI_SETTINGS } from '../data/defaults';
-import { TactileSwitch } from './ui/RonaPrimitives';
+import { MetricBadge, TactileSwitch } from './ui/RonaPrimitives';
 import type {
   EngineSettings,
   LocalModel,
@@ -121,12 +121,12 @@ const FEATURE_GROUPS: Array<{
     items: [
       {
         id: 'prompt',
-        title: 'Prompt (커스텀 생성)',
+        title: '기본 대화 추론',
         usage: '1:1 채팅 · 그룹 채팅 · 공방 기본 추론',
       },
       {
         id: 'agent',
-        title: 'AgentRunner (에이전트 · 도구)',
+        title: '에이전트 도구 실행',
         usage: '로어북 · 장기기억 · 장면 태그 자동 도구 호출',
       },
     ],
@@ -138,50 +138,50 @@ const FEATURE_GROUPS: Array<{
     items: [
       {
         id: 'speech_recognition',
-        title: 'Speech Recognition (음성 인식)',
-        usage: '채팅 · 공방 입력창 마이크 음성 입력(STT)',
+        title: '음성 인식',
+        usage: '채팅 · 공방 입력창 마이크 음성 입력',
       },
       {
         id: 'speech_translation',
-        title: 'Speech Translation (실시간 음성 번역)',
+        title: '실시간 음성 번역',
         usage: '마이크 음성 실시간 다국어 번역',
       },
       {
         id: 'text_to_speech',
-        title: 'Text to Speech (음성 합성)',
-        usage: '어시스턴트 말풍선 음성 읽기(TTS)',
+        title: '음성 합성',
+        usage: '어시스턴트 말풍선 음성 읽기',
       },
     ],
   },
   {
     id: 'vision_text',
     title: '텍스트 · 비전 · 임베딩',
-    subtitle: '문장 다듬기, 이미지 묘사, 장기기억 요약, 시맨틱 검색을 제공합니다.',
+    subtitle: '문장 다듬기, 이미지 묘사, 장기기억 요약, 장면 검색을 제공합니다.',
     items: [
       {
         id: 'image_description',
-        title: 'Image Description (이미지 설명)',
+        title: '이미지 설명',
         usage: '채팅 첨부 이미지 · 공방 아바타 · 갤러리 상세 묘사 추출',
       },
       {
         id: 'summarization',
-        title: 'Summarization (대화 · 문서 요약)',
-        usage: '채팅 요약 · 장기기억(LTM) 턴 결정화 · 공방 장문 요약',
+        title: '대화 · 문서 요약',
+        usage: '채팅 요약 · 장기기억 턴 결정화 · 공방 장문 요약',
       },
       {
         id: 'proofreading',
-        title: 'Proofreading (맞춤법 · 문장 교정)',
+        title: '맞춤법 · 문장 교정',
         usage: '1:1 · 그룹 · 공방 입력창 맞춤법 교정',
       },
       {
         id: 'rewriting',
-        title: 'Rewriting (어조 · 스타일 변환)',
+        title: '어조 · 스타일 변환',
         usage: '친근함 · 전문적 · 길이 조절 등 6종 톤 변환',
       },
       {
         id: 'embedding',
-        title: 'Embedding API (시맨틱 벡터 검색)',
-        usage: '통합 갤러리 시맨틱 검색 · 통합 RAG 의미 리랭킹',
+        title: '임베딩 벡터 검색',
+        usage: '통합 갤러리 장면 검색 · 통합 RAG 의미 리랭킹',
       },
     ],
   },
@@ -287,7 +287,7 @@ function getFeatureBadge(
   }
   if (status === 'sdk_unavailable') {
     return {
-      label: 'SDK 호환 대기',
+      label: 'SDK 지원 대기',
       cls: 'bg-violet-500/15 text-violet-700 dark:text-violet-300',
     };
   }
@@ -914,16 +914,13 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
               </div>
             </div>
 
-            <div className="inline-flex items-center gap-2 min-h-[36px] shrink-0 whitespace-nowrap">
+            <div className="inline-flex items-center min-h-[36px] shrink-0">
               <TactileSwitch
                 size="sm"
                 checked={cfg.enabled !== false}
                 onChange={(next) => updateMlKit({ enabled: next })}
                 ariaLabel="AI Core 사용 전환"
               />
-              <span className="text-xs font-medium leading-none text-[var(--kora-text-secondary)]">
-                {cfg.enabled !== false ? '켜짐' : '꺼짐'}
-              </span>
             </div>
           </div>
 
@@ -947,10 +944,10 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
             </div>
             <div className="kora-glass-tile rounded-[14px] px-3 py-2.5 min-w-0">
               <p className="text-[11px] font-medium text-[var(--kora-text-muted)]">
-                활성 · 준비
+                활성 기능
               </p>
               <p className="text-xs font-semibold text-[var(--kora-text)] font-mono tabular-nums truncate mt-0.5">
-                {summaryCounts.enabledCount}/{summaryCounts.total} · {summaryCounts.readyCount}개
+                {summaryCounts.enabledCount} / {summaryCounts.total}
               </p>
             </div>
           </div>
@@ -958,83 +955,49 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
           {/* Capability Tags */}
           {isAndroid && capSnap?.checked && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span
-                className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium ${
-                  capSnap.supportsSystemPrompt
-                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-zinc-500/10 text-zinc-500 dark:text-zinc-400'
-                }`}
-              >
-                SystemPrompt {capSnap.supportsSystemPrompt ? '지원' : '폴백'}
-              </span>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium ${
-                  capSnap.supportsFunctionCalling
-                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-zinc-500/10 text-zinc-500 dark:text-zinc-400'
-                }`}
-              >
-                FunctionCalling {capSnap.supportsFunctionCalling ? '네이티브' : '프롬프트 브릿지'}
-              </span>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium ${
-                  capSnap.supportsStructuredOutput
-                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-zinc-500/10 text-zinc-500 dark:text-zinc-400'
-                }`}
-              >
-                StructuredOutput {capSnap.supportsStructuredOutput ? '지원' : 'JSON 모드'}
-              </span>
+              <MetricBadge tone={capSnap.supportsSystemPrompt ? 'positive' : 'neutral'}>
+                시스템 지시문
+              </MetricBadge>
+              <MetricBadge tone={capSnap.supportsFunctionCalling ? 'positive' : 'neutral'}>
+                도구 호출
+              </MetricBadge>
+              <MetricBadge tone={capSnap.supportsStructuredOutput ? 'positive' : 'neutral'}>
+                구조화 출력
+              </MetricBadge>
             </div>
           )}
 
-          {/* Action Bar */}
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          {/* Action Bar: 2x2 Symmetric Grid */}
+          <div className="grid grid-cols-2 gap-2 pt-0.5">
             {isAndroid && (
               <button
                 type="button"
                 onClick={() => void handleScanAll()}
                 disabled={checkingAll}
-                className="kora-btn-glass kora-press min-h-[38px] px-3 rounded-xl text-xs font-semibold leading-none whitespace-nowrap shrink-0 text-slate-700 dark:text-[#E3E3E3] inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="kora-btn-glass kora-press h-10 px-3 rounded-xl text-xs font-semibold leading-none whitespace-nowrap text-slate-700 dark:text-[#E3E3E3] inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${checkingAll ? 'animate-spin' : ''}`} />
-                <span>상태 스캔</span>
-              </button>
-            )}
-
-            {isAndroid && aiCoreInfo?.status === 'downloadable' && (
-              <button
-                type="button"
-                onClick={() => void handleDownloadBase()}
-                disabled={downloadingBase}
-                className="kora-btn-primary kora-press min-h-[38px] px-3.5 rounded-xl text-xs font-semibold leading-none whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-              >
-                {downloadingBase ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                ) : (
-                  <Download className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span>Gemini Nano 다운로드</span>
+                <span className="truncate">상태 스캔</span>
               </button>
             )}
 
             {settings.activeLlmRuntime === 'aicore' ? (
-              <span className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl text-xs font-semibold leading-none whitespace-nowrap shrink-0 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+              <span className="inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl text-xs font-semibold leading-none whitespace-nowrap bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                <span>메인 채팅 모델로 사용 중</span>
+                <span className="truncate">메인 모델 사용 중</span>
               </span>
             ) : (
               <button
                 type="button"
                 onClick={() => {
                   onUpdateSettings({ activeLlmRuntime: 'aicore' });
-                  setNotice('메인 대화 엔진을 Android AICore (Gemini Nano)로 전환했습니다.');
+                  setNotice('메인 대화 엔진을 Android AICore로 전환했습니다.');
                 }}
                 disabled={isAndroid && aiCoreInfo?.status !== 'available'}
-                className="kora-btn-tonal kora-press min-h-[38px] px-3.5 rounded-xl text-xs font-semibold leading-none whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 disabled:opacity-40"
+                className="kora-btn-tonal kora-press h-10 px-3 rounded-xl text-xs font-semibold leading-none whitespace-nowrap inline-flex items-center justify-center gap-1.5 disabled:opacity-40"
               >
                 <HardDriveDownload className="w-3.5 h-3.5 shrink-0" />
-                <span>메인 모델로 선택</span>
+                <span className="truncate">메인 모델로 선택</span>
               </button>
             )}
 
@@ -1043,10 +1006,10 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                 type="button"
                 onClick={() => void handleReleaseAll()}
                 disabled={releasingAll}
-                className="kora-btn-glass kora-press min-h-[38px] px-3 rounded-xl text-xs font-semibold leading-none whitespace-nowrap shrink-0 text-rose-600 dark:text-rose-300 inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="kora-btn-glass kora-press h-10 px-3 rounded-xl text-xs font-semibold leading-none whitespace-nowrap text-rose-600 dark:text-rose-300 inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                <span>세션 해제</span>
+                <span className="truncate">세션 해제</span>
               </button>
             )}
 
@@ -1054,10 +1017,26 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="kora-btn-glass kora-press min-h-[38px] px-3 rounded-xl text-xs font-medium leading-none whitespace-nowrap shrink-0 text-slate-600 dark:text-[#C4C7C5] inline-flex items-center justify-center gap-1.5"
+                className="kora-btn-glass kora-press h-10 px-3 rounded-xl text-xs font-medium leading-none whitespace-nowrap text-slate-600 dark:text-[#C4C7C5] inline-flex items-center justify-center gap-1.5"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                <span>전체 설정</span>
+                <span className="truncate">전체 설정</span>
+              </button>
+            )}
+
+            {isAndroid && aiCoreInfo?.status === 'downloadable' && (
+              <button
+                type="button"
+                onClick={() => void handleDownloadBase()}
+                disabled={downloadingBase}
+                className="col-span-2 kora-btn-primary kora-press h-10 px-3.5 rounded-xl text-xs font-semibold leading-none whitespace-nowrap inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                {downloadingBase ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : (
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>Gemini Nano 다운로드</span>
               </button>
             )}
           </div>
@@ -1176,15 +1155,23 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                     </div>
 
                     {/* Aligned Component Action Row: Download/Retry + Local Model Registration */}
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div
+                      className={`grid gap-2 ${
+                        (isDlThis || canDownloadOrRetry) && customModel
+                          ? 'grid-cols-3'
+                          : isDlThis || canDownloadOrRetry || customModel
+                            ? 'grid-cols-2'
+                            : 'grid-cols-1'
+                      }`}
+                    >
                       {isDlThis ? (
                         <button
                           type="button"
                           onClick={() => void cancelMlKitFeatureDownload(item.id)}
-                          className="inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3 rounded-xl text-[11px] font-semibold leading-none whitespace-nowrap shrink-0 bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-300"
+                          className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl text-[11px] font-semibold leading-none whitespace-nowrap bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-300"
                         >
                           <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                          <span>
+                          <span className="truncate">
                             {dlState?.percent !== null && dlState?.percent !== undefined
                               ? `${dlState.percent}% · 취소`
                               : '취소'}
@@ -1196,10 +1183,10 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                             type="button"
                             onClick={() => void handleDownloadFeature(item.id)}
                             disabled={anyActiveDownload}
-                            className="inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3 rounded-xl text-[11px] font-semibold leading-none whitespace-nowrap shrink-0 bg-[#0284C7] hover:bg-[#0369A1] text-white disabled:opacity-45"
+                            className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl text-[11px] font-semibold leading-none whitespace-nowrap bg-[#0284C7] hover:bg-[#0369A1] text-white disabled:opacity-45"
                           >
                             <Download className="w-3.5 h-3.5 shrink-0" />
-                            <span>
+                            <span className="truncate">
                               {dlState?.status === 'error'
                                 ? '재시도'
                                 : cap?.status === 'downloading'
@@ -1214,10 +1201,10 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                         type="button"
                         data-testid={`aicore-register-model-${item.id}`}
                         onClick={() => setSlotModalTarget({ id: item.id, label: item.title })}
-                        className="kora-btn-glass kora-press inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3 rounded-xl text-[11px] font-semibold leading-none whitespace-nowrap shrink-0 text-slate-700 dark:text-slate-200"
+                        className="kora-btn-glass kora-press inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl text-[11px] font-semibold leading-none whitespace-nowrap text-slate-700 dark:text-slate-200"
                       >
                         <FolderOpen className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
-                        <span>{customModel ? '모델 교체' : '모델 등록'}</span>
+                        <span className="truncate">{customModel ? '모델 교체' : '모델 등록'}</span>
                       </button>
 
                       {customModel && (
@@ -1232,10 +1219,10 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                             }
                             setNotice(`[${item.title}] 슬롯의 로컬 모델 연결을 해제했습니다.`);
                           }}
-                          className="inline-flex items-center justify-center gap-1 min-h-[34px] px-2.5 rounded-xl text-[11px] font-semibold leading-none whitespace-nowrap shrink-0 bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-300"
+                          className="inline-flex items-center justify-center gap-1 h-9 px-2.5 rounded-xl text-[11px] font-semibold leading-none whitespace-nowrap bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-300"
                         >
                           <X className="w-3.5 h-3.5 shrink-0" />
-                          <span>연결 해제</span>
+                          <span className="truncate">연결 해제</span>
                         </button>
                       )}
                     </div>
@@ -1362,7 +1349,7 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-slate-700 dark:text-slate-200">
                             <Wrench className="w-3.5 h-3.5 text-sky-500" />
-                            연결된 Agent 도구 개별 설정
+                            연결된 도구 설정
                           </span>
                           <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
                             <input
@@ -1394,7 +1381,7 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                               >
                                 <div className="min-w-0">
                                   <div className="text-[11.5px] font-semibold text-slate-800 dark:text-slate-100 truncate">
-                                    {tool.label}
+                                    {tool.label.replace(/\s*\([a-z0-9_]+\)\s*$/i, '')}
                                   </div>
                                   <div className="text-[10.5px] text-slate-500 dark:text-[#9AA0A6] leading-snug mt-0.5">
                                     {tool.description}
@@ -1451,7 +1438,7 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                     }
                     className="w-3.5 h-3.5 accent-[#0284C7] rounded"
                   />
-                  <span>통합 갤러리 시맨틱 검색</span>
+                  <span>통합 갤러리 장면 검색</span>
                 </label>
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input

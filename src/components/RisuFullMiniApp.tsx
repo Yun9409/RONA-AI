@@ -155,10 +155,11 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
   }, [flushRisuIframe]);
 
   useEffect(() => {
-    const prevLang = prevLanguageRef.current;
-    prevLanguageRef.current = settings.language;
+    const prevLang = prevLanguageRef.current || 'ko';
+    const nextLang = settings.language || 'ko';
+    prevLanguageRef.current = nextLang;
     syncRisuLanguage();
-    if (prevLang !== undefined && prevLang !== settings.language) {
+    if (prevLang !== nextLang) {
       scheduleDelayedReload();
     }
   }, [scheduleDelayedReload, settings.language, syncRisuLanguage]);

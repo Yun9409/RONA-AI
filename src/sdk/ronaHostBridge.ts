@@ -240,6 +240,7 @@ export interface RonaHostBridgeController {
   handleMessage: (event: MessageEvent) => void;
   notifyThemeChanged: (theme: 'light' | 'dark') => void;
   emitGameEvent: (payload: unknown) => void;
+  handleBack: (timeoutMs?: number) => Promise<boolean>;
   abortAll: () => void;
   dispose: () => void;
 }
@@ -1022,7 +1023,9 @@ export function createRonaHostBridge(
   options: RonaHostBridgeOptions
 ): RonaHostBridgeController {
   let disposed = false;
+  let backSeq = 0;
   const activeControllers = new Map<string, { controller: AbortController; label: string }>();
+  const pendingBackReqs = new Map<string, { resolve: (handled: boolean) => void; timer: number }>();
 
   const postToIframe = (payload: unknown, transfer?: Transferable[]) => {
     if (disposed) return;
@@ -4385,6 +4388,16 @@ export function createRonaHostBridge(
         return;
       }
 
+      if (data.__ronaBackRes === true && typeof data.requestId === 'string') {
+        const pending = pendingBackReqs.get(data.requestId);
+        if (pending) {
+          window.clearTimeout(pending.timer);
+          pendingBackReqs.delete(data.requestId);
+          pending.resolve(Boolean(data.handled));
+        }
+        return;
+      }
+
       if (data.__ronaIpcReply === true && typeof data.callId === 'string') {
         resolvePendingIpcReply(
           data.callId,
@@ -4424,6 +4437,20 @@ export function createRonaHostBridge(
         payload,
       });
     },
+    handleBack: (timeoutMs = 120) => {
+      if (disposed || !options.getIframeWindow()) {
+        return Promise.resolve(false);
+      }
+      const requestId = `back-${Date.now()}-${++backSeq}`;
+      return new Promise<boolean>((resolve) => {
+        const timer = window.setTimeout(() => {
+          pendingBackReqs.delete(requestId);
+          resolve(false);
+        }, Math.max(30, timeoutMs));
+        pendingBackReqs.set(requestId, { resolve, timer });
+        postToIframe({ __ronaBackReq: true, requestId });
+      });
+    },
     abortAll: () => {
       cancelSdStudioGeneration();
       cancelHostBridgeImageGeneration(options.packId);
@@ -4441,6 +4468,11 @@ export function createRonaHostBridge(
         entry.controller.abort();
       }
       activeControllers.clear();
+      for (const pending of pendingBackReqs.values()) {
+        window.clearTimeout(pending.timer);
+        pending.resolve(false);
+      }
+      pendingBackReqs.clear();
       unregisterIpc();
       unsubscribeWildcardBus();
       unregisterExtensionEndpoints(options.packId);

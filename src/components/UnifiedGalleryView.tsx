@@ -1687,10 +1687,10 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
         createdAt: new Date().toISOString(),
       };
 
-      await saveGalleryImageToIdb(newItem, { force: true });
+      const metaItem = await saveGalleryImageToIdb(newItem, { force: true });
       if (!mountedRef.current) return;
 
-      setItems((prev) => [newItem, ...prev.filter((it) => it.id !== newItem.id)]);
+      setItems((prev) => [metaItem, ...prev.filter((it) => it.id !== metaItem.id)]);
       window.dispatchEvent(
         new CustomEvent('kora:gallery-updated', { detail: { addedCount: 0 } }),
       );
@@ -1765,47 +1765,49 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                생성된 이미지와 영상을 한곳에 모아둡니다
+                생성된 이미지를 한곳에 모아둡니다
               </p>
             </div>
           </div>
 
-          {/* Quick Actions */}
-          <div className="grid grid-cols-2 sm:flex items-center gap-1.5 w-full sm:w-auto">
+          {/* Quick Actions: Compact Single Row */}
+          <div
+            className={`grid ${onOpenSdStudio ? 'grid-cols-4' : 'grid-cols-3'} sm:flex items-center gap-1.5 w-full sm:w-auto`}
+          >
             {onOpenSdStudio && (
               <button
                 type="button"
                 onClick={onOpenSdStudio}
-                className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-[var(--kora-accent-text)] flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="kora-btn-glass h-9 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-semibold text-[var(--kora-accent-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                Lana
+                <span className="truncate">Lana</span>
               </button>
             )}
             <button
               type="button"
               onClick={onOpenWebUi}
-              className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-sky-600 dark:text-sky-300 flex items-center justify-center gap-1.5 whitespace-nowrap"
+              className="kora-btn-glass h-9 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-semibold text-sky-600 dark:text-sky-300 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
               <Globe className="w-3.5 h-3.5 shrink-0" />
-              웹 스튜디오
+              <span className="truncate">원격 WebUI</span>
             </button>
             <button
               type="button"
               onClick={() => void runSync(false)}
               disabled={syncing}
-              className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+              className="kora-btn-glass h-9 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-50 min-w-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncing ? 'animate-spin' : ''}`} />
-              {hasMoreNative ? '더 불러오기' : '동기화'}
+              <span className="truncate">{hasMoreNative ? '더 불러오기' : '동기화'}</span>
             </button>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 whitespace-nowrap"
+              className="kora-btn-glass h-9 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
               <Upload className="w-3.5 h-3.5 shrink-0" />
-              가져오기
+              <span className="truncate">가져오기</span>
             </button>
           </div>
         </div>
@@ -1818,6 +1820,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 value={sourceFilter}
                 layoutId="gallery-source-tab"
                 size="sm"
+                fullWidth
                 ariaLabel="갤러리 소스 필터"
                 onChange={setSourceFilter}
                 options={filterChips.map((chip) => ({
@@ -1880,7 +1883,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                   onClick={() => setConfirmClearAll(true)}
                   title="전체 비우기"
                   aria-label="전체 비우기"
-                  className="h-8 w-8 rounded-xl bg-slate-900/[0.05] dark:bg-white/[0.06] text-slate-500 hover:text-rose-500 flex items-center justify-center shrink-0"
+                  className="h-9 w-9 rounded-xl bg-slate-900/[0.05] dark:bg-white/[0.06] text-slate-500 hover:text-rose-500 flex items-center justify-center shrink-0"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -1925,16 +1928,16 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                             onUpdated: () => setSemanticTick((t) => t + 1),
                           });
                         }
-                        showToast('의미 검색을 켰습니다.');
+                        showToast('장면 검색을 켰습니다.');
                       } else {
-                        showToast('의미 검색을 껐습니다.');
+                        showToast('장면 검색을 껐습니다.');
                       }
                     });
                   }}
                   title={
                     embReady
-                      ? '의미 검색 켜기/끄기'
-                      : embCap.reason || '의미 검색 상태 확인'
+                      ? '장면 검색 켜기/끄기'
+                      : embCap.reason || '장면 검색 상태 확인'
                   }
                   className={`h-9 px-3 rounded-xl text-xs font-medium border flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                     activeChip
@@ -1943,7 +1946,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                   }`}
                 >
                   <Sparkles className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" strokeWidth={1.75} />
-                  <span>의미 검색</span>
+                  <span>장면 검색</span>
                   {!embReady && (
                     <span
                       className={`w-1.5 h-1.5 rounded-full shrink-0 ${

@@ -127,13 +127,27 @@ const LORA_BASE_MODEL_PRESETS = [
 
 const CATEGORY_TABS: Array<{ id: ModelManageCategory; label: string }> = [
   { id: 'all', label: '전체' },
-  { id: 'llm', label: '언어모델(LLM/LiteRT)' },
-  { id: 'mmproj', label: '비전(mmproj)' },
-  { id: 'image', label: '이미지 모델(Checkpoint/DiT)' },
+  { id: 'llm', label: 'LLM' },
+  { id: 'mmproj', label: '비전' },
+  { id: 'image', label: '이미지' },
   { id: 'lora', label: 'LoRA' },
   { id: 'vae', label: 'VAE' },
-  { id: 'encoder', label: '인코더 · 토크나이저' },
+  { id: 'encoder', label: '인코더' },
 ];
+
+function formatCompactVaultPath(
+  filePath: string,
+  isolation: UnifiedManageItem['isolation']
+): string {
+  const clean = (filePath || '').trim().replace(/\\/g, '/');
+  if (!clean) return '';
+  if (isolation === 'api') return clean;
+  const parts = clean.split('/').filter(Boolean);
+  const tail = parts.length >= 2 ? `${parts[parts.length - 2]}/${parts[parts.length - 1]}` : parts[0] || clean;
+  const prefix =
+    isolation === 'rona_vault' || isolation === 'kora_vault' ? '내부 보관함' : '외부 경로';
+  return `${prefix} · ${tail}`;
+}
 
 function inferLocalQuantFromName(name: string): LocalModel['quantization'] {
   const upper = name.toUpperCase();
@@ -854,7 +868,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         setCategoryFilter('image');
         setNotice(
           `이미지 모델 "${created.name}" 등록 완료 (앱 내부 보관함 저장${
-            linkedFieldsCount > 0 ? ` · 동일 계통 부속품 ${linkedFieldsCount}개 자동 연결됨` : ''
+            linkedFieldsCount > 0 ? ` · 연관 파일 ${linkedFieldsCount}개 자동 연결됨` : ''
           })`
         );
       } catch (err) {
@@ -1441,7 +1455,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
               <span className="px-2 py-0.5 rounded-lg text-[11px] font-mono font-medium tabular-nums bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]">
                 사용 중 {formatHubBytesLabel(totalUsedBytes)}
               </span>
-              {engineStatus && (
+              {engineStatus && typeof engineStatus.freeStorageGB === 'number' && engineStatus.freeStorageGB > 0 && (
                 <span className="text-[11px] font-mono tabular-nums text-[var(--kora-text-muted)]">
                   기기 여유 {engineStatus.freeStorageGB} GB
                 </span>
@@ -1452,28 +1466,28 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:items-center shrink-0">
             <button
               type="button"
               onClick={() => void refreshAll()}
               disabled={refreshing}
-              className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-50"
+              className="kora-btn-glass h-10 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              새로고침
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>새로고침</span>
             </button>
             <button
               type="button"
               disabled={Boolean(busyKey)}
               onClick={() => setRegisterModalOpen(true)}
-              className="kora-btn-primary h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+              className="kora-btn-primary h-10 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
             >
               {busyKey?.startsWith('register:') ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
               ) : (
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-3.5 h-3.5 shrink-0" />
               )}
-              + 로컬 모델 / 부속품 직접 등록
+              <span>모델 파일 추가</span>
             </button>
           </div>
         </div>
@@ -1517,7 +1531,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             />
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          <div className="flex items-center justify-start gap-1.5 overflow-x-auto no-scrollbar px-0.5 pb-0.5 w-full">
             {CATEGORY_TABS.map((cat) => {
               const active = categoryFilter === cat.id;
               return (
@@ -1578,7 +1592,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             표시할 모델이 없습니다
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            상단의 [+ 로컬 모델 / 부속품 직접 등록] 버튼으로 기기 파일을 가져오거나, HuggingFace · Civitai 탭에서 다운로드해 주세요.
+            상단의 [모델 파일 추가] 버튼으로 기기 파일을 가져오거나, HuggingFace · Civitai 탭에서 다운로드해 주세요.
           </p>
         </div>
       ) : (
@@ -1701,110 +1715,134 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                     </p>
                   )}
                   {item.filePath && (
-                    <p className="text-[10px] font-mono text-slate-400 dark:text-slate-500 truncate">
-                      {item.filePath}
-                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(item.filePath).catch(() => undefined);
+                        setNotice(`경로를 복사했습니다: ${item.filePath}`);
+                      }}
+                      title={item.filePath}
+                      className="block max-w-full text-left text-[10.5px] font-mono text-slate-400 dark:text-slate-500 hover:text-[var(--kora-accent-text)] truncate transition-colors"
+                    >
+                      {formatCompactVaultPath(item.filePath, item.isolation)}
+                    </button>
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-200/60 dark:border-white/[0.06]">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {isNative && item.isolation === 'external' && item.filePath && (
-                      <button
-                        type="button"
-                        disabled={isIsolating}
-                        onClick={() => void handleIsolateToVault(item)}
-                        className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-amber-700 dark:text-amber-300 inline-flex items-center gap-1 disabled:opacity-50"
-                      >
-                        {isIsolating ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <FolderInput className="w-3 h-3" />
+                {(() => {
+                  const showIsolate = Boolean(isNative && item.isolation === 'external' && item.filePath);
+                  const showLlmDefault = Boolean(item.category === 'llm' && item.localModel);
+                  const showLlmChat = Boolean(item.category === 'llm' && onOpenChat);
+                  const showImageLana = Boolean(item.category === 'image' && onOpenSdStudio);
+                  const primaryCount =
+                    (showLlmDefault ? 1 : 0) +
+                    (showLlmChat ? 1 : 0) +
+                    (showImageLana ? 1 : 0);
+                  const totalCols = Math.min(4, primaryCount + 2);
+                  const gridCls =
+                    totalCols === 4
+                      ? 'grid-cols-4'
+                      : totalCols === 3
+                        ? 'grid-cols-3'
+                        : 'grid-cols-2';
+                  return (
+                    <div className="space-y-1.5 pt-2 border-t border-slate-200/60 dark:border-white/[0.06]">
+                      {showIsolate && (
+                        <button
+                          type="button"
+                          disabled={isIsolating}
+                          onClick={() => void handleIsolateToVault(item)}
+                          className="kora-btn-glass w-full h-8 px-2.5 rounded-xl text-[11px] font-semibold text-amber-700 dark:text-amber-300 inline-flex items-center justify-center gap-1 disabled:opacity-50"
+                        >
+                          {isIsolating ? (
+                            <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                          ) : (
+                            <FolderInput className="w-3 h-3 shrink-0" />
+                          )}
+                          <span className="truncate">보관함 격리 복사</span>
+                        </button>
+                      )}
+                      <div className={`grid ${gridCls} gap-1.5`}>
+                        {showLlmDefault && item.localModel && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const lm = item.localModel!;
+                              const isLiteRt =
+                                lm.format === 'LITERT' || /\.(litertlm|task)$/i.test(lm.fileName);
+                              const isAlreadyLocalRuntime =
+                                settings.activeLlmRuntime === 'llama_native' ||
+                                settings.activeLlmRuntime === 'litert_native';
+                              onUpdateSettings({
+                                activeLocalModelId: lm.id,
+                                ...(isAlreadyLocalRuntime
+                                  ? { activeLlmRuntime: isLiteRt ? 'litert_native' : 'llama_native' }
+                                  : {}),
+                              });
+                              setNotice(
+                                `"${item.displayName}" 모델을 기본 로컬 채팅 모델로 선택했습니다. [설정 > AI 엔진]에서 '로컬 모델' 전환 시 자동 로드됩니다.`
+                              );
+                            }}
+                            className={`h-8 px-1.5 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors min-w-0 ${
+                              isDefaultLocalLlm
+                                ? 'bg-[#3B9EFF]/18 border border-[#3B9EFF]/45 text-[#1A7FE8] dark:text-[#7CC4FF]'
+                                : 'kora-btn-glass text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            {isDefaultLocalLlm && <Check className="w-3 h-3 shrink-0" />}
+                            <span className="truncate">{isDefaultLocalLlm ? '선택됨' : '기본 선택'}</span>
+                          </button>
                         )}
-                        보관함 격리 복사
-                      </button>
-                    )}
-                    {item.category === 'llm' && item.localModel && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const lm = item.localModel!;
-                          const isLiteRt =
-                            lm.format === 'LITERT' || /\.(litertlm|task)$/i.test(lm.fileName);
-                          const isAlreadyLocalRuntime =
-                            settings.activeLlmRuntime === 'llama_native' ||
-                            settings.activeLlmRuntime === 'litert_native';
-                          onUpdateSettings({
-                            activeLocalModelId: lm.id,
-                            ...(isAlreadyLocalRuntime
-                              ? { activeLlmRuntime: isLiteRt ? 'litert_native' : 'llama_native' }
-                              : {}),
-                          });
-                          setNotice(
-                            `"${item.displayName}" 모델을 기본 로컬 채팅 모델로 선택했습니다. [설정 > AI 엔진]에서 '로컬 모델' 전환 시 자동 로드됩니다.`
-                          );
-                        }}
-                        className={`h-8 px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
-                          isDefaultLocalLlm
-                            ? 'bg-[#3B9EFF]/18 border border-[#3B9EFF]/45 text-[#1A7FE8] dark:text-[#7CC4FF]'
-                            : 'kora-btn-glass text-slate-700 dark:text-slate-200'
-                        }`}
-                      >
-                        {isDefaultLocalLlm && <Check className="w-3 h-3 shrink-0" />}
-                        {isDefaultLocalLlm ? '선택됨' : '기본 모델로 선택'}
-                      </button>
-                    )}
-                    {item.category === 'llm' && onOpenChat && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (item.localModel) {
-                            const isLiteRt =
-                              item.localModel.format === 'LITERT' ||
-                              /\.(litertlm|task)$/i.test(item.localModel.fileName);
-                            onUpdateSettings({
-                              activeLlmRuntime: isLiteRt ? 'litert_native' : 'llama_native',
-                              activeLocalModelId: item.localModel.id,
-                            });
-                          }
-                          onOpenChat();
-                        }}
-                        className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1"
-                      >
-                        채팅에 사용
-                      </button>
-                    )}
-                    {item.category === 'image' && onOpenSdStudio && (
-                      <button
-                        type="button"
-                        onClick={onOpenSdStudio}
-                        className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1"
-                      >
-                        <Sparkles className="w-3 h-3" />
-                        라나 열기
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1.5 ml-auto">
-                    <button
-                      type="button"
-                      onClick={() => openRenameModal(item)}
-                      className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
-                    >
-                      <Edit3 className="w-3 h-3" />
-                      이름 변경
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(item)}
-                      className="h-8 px-2.5 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/30 text-[11px] font-semibold text-rose-600 dark:text-rose-300 inline-flex items-center gap-1"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      삭제
-                    </button>
-                  </div>
-                </div>
+                        {showLlmChat && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (item.localModel) {
+                                const isLiteRt =
+                                  item.localModel.format === 'LITERT' ||
+                                  /\.(litertlm|task)$/i.test(item.localModel.fileName);
+                                onUpdateSettings({
+                                  activeLlmRuntime: isLiteRt ? 'litert_native' : 'llama_native',
+                                  activeLocalModelId: item.localModel.id,
+                                });
+                              }
+                              onOpenChat?.();
+                            }}
+                            className="kora-btn-glass h-8 px-1.5 rounded-xl text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center justify-center gap-1 min-w-0"
+                          >
+                            <span className="truncate">채팅 사용</span>
+                          </button>
+                        )}
+                        {showImageLana && (
+                          <button
+                            type="button"
+                            onClick={onOpenSdStudio}
+                            className="kora-btn-glass h-8 px-1.5 rounded-xl text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center justify-center gap-1 min-w-0"
+                          >
+                            <Sparkles className="w-3 h-3 shrink-0" />
+                            <span className="truncate">라나 열기</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openRenameModal(item)}
+                          className="kora-btn-glass h-8 px-1.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 min-w-0"
+                        >
+                          <Edit3 className="w-3 h-3 shrink-0" />
+                          <span className="truncate">이름 변경</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(item)}
+                          className="h-8 px-1.5 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/30 text-[11px] font-semibold text-rose-600 dark:text-rose-300 inline-flex items-center justify-center gap-1 min-w-0"
+                        >
+                          <Trash2 className="w-3 h-3 shrink-0" />
+                          <span className="truncate">삭제</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             );
           })}
@@ -1828,7 +1866,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
               <div className="flex items-center gap-2">
                 <Upload className="w-4 h-4 text-[#3B9EFF]" />
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                  로컬 모델 / 부속품 직접 등록
+                  로컬 모델 파일 추가
                 </h2>
               </div>
               <button

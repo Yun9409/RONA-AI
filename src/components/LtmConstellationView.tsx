@@ -1,21 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { animate, stagger } from 'animejs';
-import { shouldRunSmoothMotion, stopAnime } from '../utils/animeMotion';
 import {
   Check,
   Download,
   Edit3,
   Pin,
   Plus,
-  RotateCcw,
   Search,
-  Sparkles,
   Trash2,
   Upload,
   Users,
   X,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react';
 import type {
   CharacterCard,
@@ -30,7 +24,6 @@ import type {
 } from '../types/studio';
 import {
   clampLtmTurnInterval,
-  computeConstellationLayout,
   inferLtmCategory,
   LTM_CATEGORY_META,
   normalizeImportedLtmNode,
@@ -39,6 +32,7 @@ import {
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { downloadBlobCrossPlatform } from '../utils/nativeFileDownload';
 import { MlKitTextAssistBar, MlKitTtsButton } from './MlKitAssistWidgets';
+import { LtmConstellation3DCanvas } from './LtmConstellation3DCanvas';
 
 interface LtmConstellationViewProps {
   memories: LtmMemoryNode[];
@@ -61,14 +55,6 @@ interface LtmConstellationViewProps {
 type ScopeFilter = 'all' | 'solo' | 'group' | 'char_to_char';
 type CategoryFilter = 'all' | LtmCategory;
 type ImportanceFilter = 'all' | '3plus' | '4plus' | '5' | 'pinned';
-
-const BG_STARS = Array.from({ length: 54 }, (_, i) => ({
-  id: i,
-  x: ((i * 173 + 41) % 900) + 10,
-  y: ((i * 97 + 23) % 500) + 10,
-  r: (i % 3 === 0 ? 1.4 : i % 2 === 0 ? 0.95 : 0.65),
-  opacity: 0.16 + ((i * 29) % 38) / 100,
-}));
 
 export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
   memories,
@@ -123,49 +109,6 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
   const [newToId, setNewToId] = useState(characters[0]?.id || 'user');
   const [newRelType, setNewRelType] = useState<LtmRelationType>('trust');
   const [newRelLabel, setNewRelLabel] = useState('');
-
-  // SVG Pan & Zoom state (1-finger pan + 2-finger pinch zoom + mouse wheel zoom)
-  const MIN_ZOOM = 0.45;
-  const MAX_ZOOM = 3.2;
-  const clampZoom = (z: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(z.toFixed(3))));
-  const clampPan = (x: number, y: number) => ({
-    x: Math.max(-420, Math.min(420, x)),
-    y: Math.max(-300, Math.min(300, y)),
-  });
-
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const zoomRef = useRef(1);
-  const panRef = useRef({ x: 0, y: 0 });
-  zoomRef.current = zoom;
-  panRef.current = pan;
-
-  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const pinchRef = useRef<{
-    active: boolean;
-    startDist: number;
-    startZoom: number;
-    startMidX: number;
-    startMidY: number;
-    startPanX: number;
-    startPanY: number;
-  }>({
-    active: false,
-    startDist: 1,
-    startZoom: 1,
-    startMidX: 0,
-    startMidY: 0,
-    startPanX: 0,
-    startPanY: 0,
-  });
-  const dragRef = useRef<{
-    active: boolean;
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-  }>({ active: false, startX: 0, startY: 0, origX: 0, origY: 0 });
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const sessionOptions = useMemo(() => {
@@ -220,39 +163,12 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
     });
   }, [memories, scopeFilter, categoryFilter, importanceFilter, sessionFilterId, entityFilterId, searchQuery]);
 
-  useEffect(() => {
-    const svg = svgRef.current;
-    if (!svg || filteredMemories.length === 0) return;
-    if (!shouldRunSmoothMotion(smoothMotionEnabled)) return;
-    const stars = svg.querySelectorAll<SVGCircleElement>('.kora-ltm-bg-star');
-    if (stars.length === 0) return;
-    const anim = animate(stars, {
-      opacity: [0.16, 0.64],
-      duration: 2400,
-      delay: stagger(90, { from: 'random' }),
-      alternate: true,
-      loop: true,
-      ease: 'inOutSine',
-    });
-    return () => stopAnime(anim);
-  }, [filteredMemories.length, smoothMotionEnabled]);
-
-  const graph = useMemo(
-    () => computeConstellationLayout(filteredMemories, characters, userName),
-    [filteredMemories, characters, userName]
-  );
-
   const selectedMemory = useMemo(
     () =>
       filteredMemories.find((m) => m.id === selectedMemoryId) ||
       memories.find((m) => m.id === selectedMemoryId) ||
       null,
     [filteredMemories, memories, selectedMemoryId]
-  );
-
-  const charToCharCount = useMemo(
-    () => memories.filter((m) => m.interactions.some((l) => l.isCharToChar)).length,
-    [memories]
   );
 
   const startEditMemory = (mem: LtmMemoryNode) => {
@@ -372,166 +288,11 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
     }
   };
 
-  const getSvgRenderScale = (svg: SVGSVGElement | null) => {
-    if (!svg) return 1;
-    const rect = svg.getBoundingClientRect();
-    if (!rect.width || !rect.height) return 1;
-    return Math.min(rect.width / graph.width, rect.height / graph.height) || 1;
-  };
-
-  useEffect(() => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const handleWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const curZoom = zoomRef.current;
-      const curPan = panRef.current;
-      const factor = Math.exp(-e.deltaY * 0.0015);
-      const nextZoom = clampZoom(curZoom * factor);
-      if (nextZoom === curZoom) return;
-      const rect = svg.getBoundingClientRect();
-      const renderScale = Math.min(rect.width / graph.width, rect.height / graph.height) || 1;
-      const cx = (e.clientX - (rect.left + rect.width / 2)) / renderScale;
-      const cy = (e.clientY - (rect.top + rect.height / 2)) / renderScale;
-      const nextPan = clampPan(
-        curPan.x + cx / nextZoom - cx / curZoom,
-        curPan.y + cy / nextZoom - cy / curZoom
-      );
-      zoomRef.current = nextZoom;
-      panRef.current = nextPan;
-      setZoom(nextZoom);
-      setPan(nextPan);
-    };
-    svg.addEventListener('wheel', handleWheel, { passive: false });
-    return () => svg.removeEventListener('wheel', handleWheel);
-  }, [graph.width, graph.height, filteredMemories.length]);
-
-  const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-    if (activePointersRef.current.size >= 2) {
-      const pts = Array.from(activePointersRef.current.values());
-      const dx = pts[1].x - pts[0].x;
-      const dy = pts[1].y - pts[0].y;
-      const dist = Math.max(12, Math.hypot(dx, dy));
-      dragRef.current.active = false;
-      pinchRef.current = {
-        active: true,
-        startDist: dist,
-        startZoom: zoomRef.current,
-        startMidX: (pts[0].x + pts[1].x) / 2,
-        startMidY: (pts[0].y + pts[1].y) / 2,
-        startPanX: panRef.current.x,
-        startPanY: panRef.current.y,
-      };
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore capture failures
-      }
-      return;
-    }
-
-    if ((e.target as HTMLElement)?.dataset?.starInteractive === 'true') return;
-    dragRef.current = {
-      active: true,
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: panRef.current.x,
-      origY: panRef.current.y,
-    };
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore capture failures
-    }
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (activePointersRef.current.has(e.pointerId)) {
-      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    }
-
-    if (pinchRef.current.active && activePointersRef.current.size >= 2) {
-      const pts = Array.from(activePointersRef.current.values());
-      const dx = pts[1].x - pts[0].x;
-      const dy = pts[1].y - pts[0].y;
-      const dist = Math.max(12, Math.hypot(dx, dy));
-      const midX = (pts[0].x + pts[1].x) / 2;
-      const midY = (pts[0].y + pts[1].y) / 2;
-
-      const nextZoom = clampZoom(
-        pinchRef.current.startZoom * (dist / pinchRef.current.startDist)
-      );
-      const rect = e.currentTarget.getBoundingClientRect();
-      const renderScale = getSvgRenderScale(e.currentTarget);
-      const cx0 = (pinchRef.current.startMidX - (rect.left + rect.width / 2)) / renderScale;
-      const cy0 = (pinchRef.current.startMidY - (rect.top + rect.height / 2)) / renderScale;
-      const cx1 = (midX - (rect.left + rect.width / 2)) / renderScale;
-      const cy1 = (midY - (rect.top + rect.height / 2)) / renderScale;
-
-      const nextPan = clampPan(
-        pinchRef.current.startPanX + cx1 / nextZoom - cx0 / pinchRef.current.startZoom,
-        pinchRef.current.startPanY + cy1 / nextZoom - cy0 / pinchRef.current.startZoom
-      );
-      zoomRef.current = nextZoom;
-      panRef.current = nextPan;
-      setZoom(nextZoom);
-      setPan(nextPan);
-      return;
-    }
-
-    if (!dragRef.current.active) return;
-    const renderScale = getSvgRenderScale(e.currentTarget);
-    const scale = renderScale * zoomRef.current;
-    const dx = (e.clientX - dragRef.current.startX) / (scale || 1);
-    const dy = (e.clientY - dragRef.current.startY) / (scale || 1);
-    const nextPan = clampPan(dragRef.current.origX + dx, dragRef.current.origY + dy);
-    panRef.current = nextPan;
-    setPan(nextPan);
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
-    activePointersRef.current.delete(e.pointerId);
-    try {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      }
-    } catch {
-      // Ignore release failures
-    }
-
-    if (activePointersRef.current.size < 2) {
-      pinchRef.current.active = false;
-    }
-
-    if (activePointersRef.current.size === 1) {
-      const [remaining] = Array.from(activePointersRef.current.values());
-      dragRef.current = {
-        active: true,
-        startX: remaining.x,
-        startY: remaining.y,
-        origX: panRef.current.x,
-        origY: panRef.current.y,
-      };
-      return;
-    }
-
-    dragRef.current.active = false;
-  };
-
   const focusStarInView = (memoryId: string) => {
     setSelectedMemoryId(memoryId);
     setFocusedAnchorId(null);
     setEditingId(null);
     setShowSourceExcerpt(false);
-    const pt = graph.stars.find((s) => s.memory.id === memoryId);
-    if (pt) {
-      setPan({
-        x: Math.max(-280, Math.min(280, graph.width / 2 - pt.x)),
-        y: Math.max(-180, Math.min(180, graph.height / 2 - pt.y)),
-      });
-    }
   };
 
   return (
@@ -865,25 +626,25 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
           </section>
         )}
 
-        {/* Filter Bar */}
+        {/* Filter Bar: Single-row 4-scope Segmented Control + Entity/Session Select */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="kora-surface grid grid-cols-2 sm:grid-cols-4 items-center gap-1 p-1 rounded-2xl w-full sm:w-auto">
+          <div className="kora-segmented-track grid grid-cols-4 items-center gap-1 p-1 rounded-xl h-9 w-full sm:w-auto sm:min-w-[280px]">
             {(
               [
                 { id: 'all', label: '전체' },
-                { id: 'solo', label: '1:1 채팅' },
-                { id: 'group', label: '그룹 채팅' },
-                { id: 'char_to_char', label: '캐릭터간 상호작용' },
+                { id: 'solo', label: '1:1' },
+                { id: 'group', label: '그룹' },
+                { id: 'char_to_char', label: '상호작용' },
               ] as const
             ).map((f) => (
               <button
                 key={f.id}
                 type="button"
                 onClick={() => setScopeFilter(f.id)}
-                className={`min-h-[34px] px-3 rounded-xl text-xs font-semibold flex items-center justify-center whitespace-nowrap transition-colors ${
+                className={`h-7 px-2 rounded-[8px] text-[11.5px] font-semibold flex items-center justify-center whitespace-nowrap transition-colors ${
                   scopeFilter === f.id
-                    ? 'kora-glass-pill text-slate-900 dark:text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'kora-segmented-thumb text-[var(--kora-text)]'
+                    : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
                 }`}
               >
                 {f.label}
@@ -925,19 +686,19 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
           </div>
         </div>
 
-        {/* Category & Importance Filter Pills */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+        {/* Category & Importance Unified Theme Token Filter Chips */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center justify-start gap-1.5 overflow-x-auto no-scrollbar px-0.5 pb-0.5">
             <button
               type="button"
               onClick={() => setCategoryFilter('all')}
-              className={`h-8 px-3 rounded-full text-[11px] font-semibold border transition-colors ${
+              className={`h-8 px-3 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
                 categoryFilter === 'all'
-                  ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
-                  : 'kora-btn-glass text-slate-600 dark:text-slate-300'
+                  ? 'kora-btn-primary'
+                  : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
               }`}
             >
-              카테고리 전체
+              전체
             </button>
             {(Object.keys(LTM_CATEGORY_META) as LtmCategory[]).map((cat) => {
               const meta = LTM_CATEGORY_META[cat];
@@ -947,20 +708,23 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                   key={cat}
                   type="button"
                   onClick={() => setCategoryFilter((prev) => (prev === cat ? 'all' : cat))}
-                  className={`h-8 px-3 rounded-full text-[11px] font-semibold border transition-colors ${
+                  className={`h-8 px-3 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
                     active
-                      ? 'text-white border-transparent'
-                      : 'kora-btn-glass text-slate-600 dark:text-slate-300'
+                      ? 'bg-[var(--kora-accent-soft)] border border-[var(--kora-accent)] text-[var(--kora-accent-text)]'
+                      : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
                   }`}
-                  style={active ? { backgroundColor: meta.color } : undefined}
                 >
-                  {meta.label}
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: meta.color }}
+                  />
+                  <span>{meta.label}</span>
                 </button>
               );
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex items-center justify-start gap-1 overflow-x-auto no-scrollbar px-0.5 pb-0.5 shrink-0">
             {(
               [
                 { id: 'all', label: '중요도 전체' },
@@ -976,10 +740,10 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                 onClick={() =>
                   setImportanceFilter((prev) => (prev === opt.id ? 'all' : opt.id))
                 }
-                className={`h-7 px-2.5 rounded-full text-[11px] font-semibold border transition-colors ${
+                className={`h-7 px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
                   importanceFilter === opt.id
-                    ? 'bg-amber-500/20 border-amber-400/60 text-amber-600 dark:text-amber-300'
-                    : 'kora-btn-glass text-slate-500 dark:text-slate-400'
+                    ? 'bg-[var(--kora-accent-soft)] border border-[var(--kora-accent)] text-[var(--kora-accent-text)]'
+                    : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
                 }`}
               >
                 {opt.label}
@@ -988,328 +752,38 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
           </div>
         </div>
 
-        {/* MAIN CONSTELLATION STAR CHART + SELECTED DETAIL INSPECTOR */}
+        {/* MAIN 3D CONSTELLATION & NEURAL SYNAPSE VIEWPORT + SELECTED DETAIL INSPECTOR */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-          {/* Interactive Constellation Graph Canvas */}
           <section className="lg:col-span-8 kora-surface rounded-2xl overflow-hidden flex flex-col">
             <div className="px-4 py-2.5 border-b border-slate-200/60 dark:border-white/[0.08] flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
-                  상호작용 별자리 그래프
+                  3D 별자리 · 뉴런 기억 네트워크
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  별을 누르면 해당 3~5턴 기억의 상세 내용과 관계가 열립니다 · 드래그 이동 · 두 손가락 핀치 줌
+                  한 손가락 드래그로 360° 회전 · 두 손가락 핀치 줌 · 별을 탭하면 연결 시냅스가 점화됩니다
                 </p>
               </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setZoom((z) => clampZoom(z + 0.25))}
-                  className="kora-btn-glass h-8 w-8 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-200"
-                  aria-label="확대"
-                >
-                  <ZoomIn className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setZoom((z) => clampZoom(z - 0.25))}
-                  className="kora-btn-glass h-8 w-8 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-200"
-                  aria-label="축소"
-                >
-                  <ZoomOut className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setZoom(1);
-                    setPan({ x: 0, y: 0 });
-                    setFocusedAnchorId(null);
-                  }}
-                  className="kora-btn-glass h-8 w-8 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-200"
-                  aria-label="화면 초기화"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              <span className="text-[11px] font-mono tabular-nums text-[var(--kora-text-muted)] shrink-0">
+                {filteredMemories.length}개 별
+              </span>
             </div>
 
-            <div className="relative flex-1 min-h-[340px] sm:min-h-[430px] bg-[#060B1A]/92 dark:bg-[#040713]/88 select-none overflow-hidden">
-              {filteredMemories.length === 0 ? (
-                <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center space-y-2.5">
-                  <Sparkles className="w-7 h-7 text-indigo-400/75" />
-                  <p className="text-sm font-semibold text-slate-100">
-                    아직 기록된 별자리 기억이 없습니다
-                  </p>
-                  <p className="text-xs text-slate-400 max-w-sm">
-                    {ltmSettings.turnInterval}턴마다 자동 요약되거나 상단에서 직접 추가할 수 있습니다.
-                  </p>
-                </div>
-              ) : (
-                <svg
-                  ref={svgRef}
-                  viewBox={`0 0 ${graph.width} ${graph.height}`}
-                  className="w-full h-full touch-none cursor-grab active:cursor-grabbing"
-                  onPointerDown={handlePointerDown}
-                  onPointerMove={handlePointerMove}
-                  onPointerUp={handlePointerUp}
-                  onPointerCancel={handlePointerUp}
-                >
-                  <defs>
-                    <radialGradient id="koraStarGlow" cx="50%" cy="50%" r="50%">
-                      <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.92" />
-                      <stop offset="45%" stopColor="#818CF8" stopOpacity="0.34" />
-                      <stop offset="100%" stopColor="#818CF8" stopOpacity="0" />
-                    </radialGradient>
-                    <radialGradient id="koraNightNebula" cx="50%" cy="46%" r="62%">
-                      <stop offset="0%" stopColor="rgba(99, 102, 241, 0.16)" />
-                      <stop offset="55%" stopColor="rgba(30, 58, 138, 0.08)" />
-                      <stop offset="100%" stopColor="rgba(4, 7, 19, 0)" />
-                    </radialGradient>
-                  </defs>
-
-                  {/* Deep Sky Nebula Backdrop */}
-                  <rect width={graph.width} height={graph.height} fill="url(#koraNightNebula)" />
-
-                  {/* Faint Background Field Stars */}
-                  <g opacity="0.72">
-                    {BG_STARS.map((s) => (
-                      <circle
-                        key={s.id}
-                        className="kora-ltm-bg-star"
-                        cx={s.x}
-                        cy={s.y}
-                        r={s.r}
-                        fill="#E2E8F0"
-                        opacity={s.opacity}
-                      />
-                    ))}
-                  </g>
-
-                  {/* Pan & Zoom Constellation Group */}
-                  <g
-                    transform={`translate(${graph.width / 2 + pan.x * zoom}, ${
-                      graph.height / 2 + pan.y * zoom
-                    }) scale(${zoom}) translate(${-graph.width / 2}, ${-graph.height / 2})`}
-                  >
-                    {/* Constellation Filaments */}
-                    {graph.edges.map((edge) => {
-                      const isSelectedEdge =
-                        selectedMemoryId && edge.memoryId === selectedMemoryId;
-                      const isCharBridge = edge.kind === 'char_bridge';
-                      const isTimeline = edge.kind === 'timeline';
-                      const dimmed =
-                        Boolean(selectedMemoryId) &&
-                        !isSelectedEdge &&
-                        !isCharBridge;
-
-                      return (
-                        <line
-                          key={edge.id}
-                          x1={edge.x1}
-                          y1={edge.y1}
-                          x2={edge.x2}
-                          y2={edge.y2}
-                          stroke={edge.color}
-                          strokeWidth={
-                            isSelectedEdge ? 2.1 : isCharBridge ? 1.5 : isTimeline ? 0.9 : 1.1
-                          }
-                          strokeDasharray={
-                            isTimeline ? '3 5' : isCharBridge ? '6 4' : undefined
-                          }
-                          opacity={
-                            isSelectedEdge ? 0.95 : dimmed ? 0.22 : isCharBridge ? 0.65 : 0.56
-                          }
-                        />
-                      );
-                    })}
-
-                    {/* Episode Memory Stars */}
-                    {graph.stars.map((pt) => {
-                      const isSelected = pt.memory.id === selectedMemoryId;
-                      const linkedToFocusedAnchor =
-                        !focusedAnchorId ||
-                        pt.memory.participants.some((p) => p.id === focusedAnchorId) ||
-                        pt.memory.interactions.some(
-                          (l) =>
-                            l.fromId === focusedAnchorId || l.toId === focusedAnchorId
-                        );
-                      const hasCharToChar = pt.memory.interactions.some(
-                        (l) => l.isCharToChar
-                      );
-
-                      return (
-                        <g
-                          key={pt.memory.id}
-                          data-star-interactive="true"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedMemoryId(pt.memory.id);
-                            setEditingId(null);
-                            setShowSourceExcerpt(false);
-                          }}
-                          className="cursor-pointer"
-                          opacity={linkedToFocusedAnchor ? 1 : 0.24}
-                        >
-                          {/* Soft Halo */}
-                          <circle
-                            data-star-interactive="true"
-                            cx={pt.x}
-                            cy={pt.y}
-                            r={isSelected ? pt.radius * 3.1 : pt.radius * 2.1}
-                            fill={pt.color}
-                            opacity={isSelected ? 0.26 : 0.12}
-                          />
-
-                          {/* Selection Orbit Ring */}
-                          {isSelected && (
-                            <circle
-                              data-star-interactive="true"
-                              cx={pt.x}
-                              cy={pt.y}
-                              r={pt.radius + 7}
-                              fill="none"
-                              stroke="#FFFFFF"
-                              strokeWidth="1.2"
-                              strokeDasharray="3 3"
-                              opacity="0.85"
-                            />
-                          )}
-
-                          {/* 4-point Star Flare for High Importance or Pinned */}
-                          {(pt.memory.importance >= 4 || pt.memory.pinned || isSelected) && (
-                            <path
-                              data-star-interactive="true"
-                              d={`M ${pt.x} ${pt.y - pt.radius * 2.1} L ${pt.x + 1.8} ${pt.y - 1.8} L ${pt.x + pt.radius * 2.1} ${pt.y} L ${pt.x + 1.8} ${pt.y + 1.8} L ${pt.x} ${pt.y + pt.radius * 2.1} L ${pt.x - 1.8} ${pt.y + 1.8} L ${pt.x - pt.radius * 2.1} ${pt.y} L ${pt.x - 1.8} ${pt.y - 1.8} Z`}
-                              fill={pt.color}
-                              opacity={isSelected ? 0.85 : 0.45}
-                            />
-                          )}
-
-                          {/* Core Luminous Star */}
-                          <circle
-                            data-star-interactive="true"
-                            cx={pt.x}
-                            cy={pt.y}
-                            r={pt.radius}
-                            fill={pt.color}
-                            stroke="#FFFFFF"
-                            strokeWidth={isSelected ? 1.8 : 0.9}
-                          />
-
-                          {/* Inner White Stellar Core */}
-                          <circle
-                            data-star-interactive="true"
-                            cx={pt.x}
-                            cy={pt.y}
-                            r={Math.max(2, pt.radius * 0.42)}
-                            fill="#FFFFFF"
-                            opacity="0.92"
-                          />
-
-                          {/* Invisible enlarged touch hitbox */}
-                          <circle
-                            data-star-interactive="true"
-                            cx={pt.x}
-                            cy={pt.y}
-                            r={22}
-                            fill="transparent"
-                          />
-
-                          {/* Concise Star Label */}
-                          <text
-                            data-star-interactive="true"
-                            x={pt.x}
-                            y={pt.y + pt.radius + 14}
-                            textAnchor="middle"
-                            fill={isSelected ? '#FFFFFF' : 'rgba(226, 232, 240, 0.84)'}
-                            fontSize={isSelected ? 11.5 : 10}
-                            fontWeight={isSelected ? 700 : 500}
-                          >
-                            {pt.memory.title.length > 14
-                              ? `${pt.memory.title.slice(0, 14)}…`
-                              : pt.memory.title}
-                          </text>
-                          {hasCharToChar && (
-                            <text
-                              data-star-interactive="true"
-                              x={pt.x}
-                              y={pt.y + pt.radius + 25}
-                              textAnchor="middle"
-                              fill="#5EEAD4"
-                              fontSize="8.5"
-                              opacity="0.82"
-                            >
-                              캐릭터간 교류
-                            </text>
-                          )}
-                        </g>
-                      );
-                    })}
-
-                    {/* Major Entity Anchor Stars (User & Characters) */}
-                    {graph.anchors.map((anchor) => {
-                      const isUser = anchor.kind === 'user';
-                      const isFocused = focusedAnchorId === anchor.id;
-                      const r = isUser ? 16 : 14;
-                      return (
-                        <g
-                          key={anchor.id}
-                          data-star-interactive="true"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setFocusedAnchorId((prev) =>
-                              prev === anchor.id ? null : anchor.id
-                            );
-                          }}
-                          className="cursor-pointer"
-                        >
-                          <circle
-                            data-star-interactive="true"
-                            cx={anchor.x}
-                            cy={anchor.y}
-                            r={r + 12}
-                            fill={anchor.color}
-                            opacity={isFocused ? 0.25 : 0.11}
-                          />
-                          <circle
-                            data-star-interactive="true"
-                            cx={anchor.x}
-                            cy={anchor.y}
-                            r={r}
-                            fill={isUser ? '#1E293B' : '#0F172A'}
-                            stroke={anchor.color}
-                            strokeWidth={isFocused ? 2.5 : 1.7}
-                          />
-                          <text
-                            data-star-interactive="true"
-                            x={anchor.x}
-                            y={anchor.y + 4}
-                            textAnchor="middle"
-                            fill="#F8FAFC"
-                            fontSize="10.5"
-                            fontWeight="700"
-                          >
-                            {anchor.name.slice(0, 2)}
-                          </text>
-                          <text
-                            data-star-interactive="true"
-                            x={anchor.x}
-                            y={anchor.y - r - 8}
-                            textAnchor="middle"
-                            fill="#F8FAFC"
-                            fontSize="11.5"
-                            fontWeight="700"
-                          >
-                            {anchor.name}
-                            {isUser ? ' (나)' : ''}
-                          </text>
-                        </g>
-                      );
-                    })}
-                  </g>
-                </svg>
-              )}
-            </div>
+            <LtmConstellation3DCanvas
+              memories={filteredMemories}
+              characters={characters}
+              userName={userName}
+              selectedMemoryId={selectedMemoryId}
+              focusedAnchorId={focusedAnchorId}
+              turnInterval={ltmSettings.turnInterval}
+              smoothMotionEnabled={smoothMotionEnabled}
+              onSelectMemory={(memId) => {
+                setSelectedMemoryId(memId);
+                setEditingId(null);
+                setShowSourceExcerpt(false);
+              }}
+              onToggleAnchor={(anchorId) => setFocusedAnchorId(anchorId)}
+            />
 
             {/* Clean Unboxed Relation Legend Footer */}
             <div className="px-4 py-2 border-t border-slate-200/60 dark:border-white/[0.08] flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">

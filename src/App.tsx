@@ -1,4 +1,4 @@
-import { lazy, Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Check, Menu, Monitor, Moon, Settings, Sun, X } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { animate } from 'animejs';
@@ -158,7 +158,11 @@ import {
   bindSdStudioGenerationCallbacks,
   type SdStudioCompletionEvent,
 } from './utils/imageBackends';
-import { consumeTopOverlayBackHandler } from './utils/backNavigation';
+import {
+  consumeTopOverlayBackHandler,
+  dispatchActiveMiniAppBackHandler,
+  hasActiveMiniAppBackHandler,
+} from './utils/backNavigation';
 import {
   normalizeAppLanguage,
   resolveEffectiveTheme,
@@ -336,7 +340,7 @@ const APP_TITLES: Record<Exclude<AppTab, 'pack'>, string> = {
   ltm: '기억',
   image: '갤러리',
   sd_studio: 'Lana',
-  webui: '웹 스튜디오',
+  webui: '원격 WebUI',
   workshop: '공방',
   rpgmaker: '게임',
   locale: '언어 복구',
@@ -347,6 +351,57 @@ const APP_TITLES: Record<Exclude<AppTab, 'pack'>, string> = {
   presets: '프리셋',
   agents: '에이전트',
   settings: '설정',
+};
+
+const MAX_KEEP_ALIVE_STACK = 10;
+
+const KeepAliveTabLayer: React.FC<{ active: boolean; children: React.ReactNode }> = ({
+  active,
+  children,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const scrollMapRef = useRef<Map<HTMLElement, { top: number; left: number }>>(new Map());
+  const activeRef = useRef<boolean>(active);
+  const prevActiveRef = useRef<boolean>(active);
+  activeRef.current = active;
+
+  useEffect(() => {
+    const root = containerRef.current;
+    if (!root) return;
+    const onScroll = (e: Event) => {
+      if (!activeRef.current) return;
+      const target = e.target;
+      if (target instanceof HTMLElement && root.contains(target)) {
+        scrollMapRef.current.set(target, { top: target.scrollTop, left: target.scrollLeft });
+      }
+    };
+    root.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => root.removeEventListener('scroll', onScroll, true);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!prevActiveRef.current && active) {
+      for (const [el, pos] of scrollMapRef.current.entries()) {
+        if (!el.isConnected) {
+          scrollMapRef.current.delete(el);
+          continue;
+        }
+        if (el.scrollTop !== pos.top) el.scrollTop = pos.top;
+        if (el.scrollLeft !== pos.left) el.scrollLeft = pos.left;
+      }
+    }
+    prevActiveRef.current = active;
+  }, [active]);
+
+  return (
+    <div
+      ref={containerRef}
+      aria-hidden={!active}
+      className={active ? 'kora-layer-app' : 'hidden'}
+    >
+      {children}
+    </div>
+  );
 };
 
 export default function App() {
@@ -435,8 +490,11 @@ export default function App() {
     useState<PendingRisuCardImport | null>(null);
   const [immersiveGameActive, setImmersiveGameActive] = useState(false);
 
+  const [tabStack, setTabStack] = useState<AppTab[]>(['home']);
   const tabStackRef = useRef<AppTab[]>(['home']);
   const activeTabRef = useRef<AppTab>('home');
+  const miniAppBackInFlightRef = useRef(false);
+  const lastBackDispatchedAtRef = useRef(0);
   const drawerOpenRef = useRef(false);
   const vaultOpenRef = useRef(false);
   const lastExitBackAtRef = useRef(0);
@@ -681,20 +739,33 @@ export default function App() {
         setSettingsFocusHubTokens(false);
       }
       if (prevTab !== resolvedTab) {
+        let nextStack: AppTab[];
         if (resolvedTab === 'home') {
-          tabStackRef.current = ['home'];
+          nextStack = ['home'];
         } else {
           const stack = tabStackRef.current;
           if (stack[stack.length - 1] !== resolvedTab) {
-            tabStackRef.current = [...stack, resolvedTab];
+            const appended = [...stack, resolvedTab];
+            nextStack =
+              appended.length > MAX_KEEP_ALIVE_STACK
+                ? ['home', ...appended.slice(-(MAX_KEEP_ALIVE_STACK - 1))]
+                : appended;
+          } else {
+            nextStack = stack;
           }
         }
+        tabStackRef.current = nextStack;
         activeTabRef.current = resolvedTab;
         try {
           window.history.pushState({ koraTab: resolvedTab }, '');
         } catch {
           // Ignore history state restrictions in sandboxed frames
         }
+        startTransition(() => {
+          setTabStack(nextStack);
+          setActiveTab(resolvedTab);
+        });
+        return;
       }
       startTransition(() => {
         setActiveTab(resolvedTab);
@@ -703,24 +774,9 @@ export default function App() {
     [dismissExitToast]
   );
 
-  const stepBackNavigation = useCallback(
-    (source: 'ui' | 'hardware' = 'ui'): 'handled' | 'exit' => {
-      // 1. Close topmost open modal / drawer / lightbox / inline editor first
-      if (consumeTopOverlayBackHandler()) {
-        dismissExitToast();
-        return 'handled';
-      }
-      if (vaultOpenRef.current) {
-        setVaultOpen(false);
-        dismissExitToast();
-        return 'handled';
-      }
-      if (drawerOpenRef.current) {
-        setDrawerOpen(false);
-        dismissExitToast();
-        return 'handled';
-      }
-      // 2. Step back through mini-app history stack (`settings` -> `chat` -> `home`)
+  const popHostTabOrExit = useCallback(
+    (source: 'ui' | 'hardware'): 'handled' | 'exit' => {
+      // Step back through visited history stack (`settings` -> `chat` -> `home`)
       const stack = tabStackRef.current;
       if (stack.length > 1) {
         dismissExitToast();
@@ -729,20 +785,23 @@ export default function App() {
         tabStackRef.current = nextStack;
         activeTabRef.current = target;
         startTransition(() => {
+          setTabStack(nextStack);
           setActiveTab(target);
         });
         return 'handled';
       }
       if (activeTabRef.current !== 'home') {
         dismissExitToast();
-        tabStackRef.current = ['home'];
+        const homeStack: AppTab[] = ['home'];
+        tabStackRef.current = homeStack;
         activeTabRef.current = 'home';
         startTransition(() => {
+          setTabStack(homeStack);
           setActiveTab('home');
         });
         return 'handled';
       }
-      // 3. Pure Home root with zero overlays open: require 2nd back press within 2s on hardware back
+      // Pure Home root with zero overlays open: require 2nd back press within 2s on hardware back
       if (source === 'hardware') {
         const now = Date.now();
         if (lastExitBackAtRef.current > 0 && now - lastExitBackAtRef.current <= 2000) {
@@ -771,6 +830,49 @@ export default function App() {
     [dismissExitToast]
   );
 
+  const stepBackNavigation = useCallback(
+    (source: 'ui' | 'hardware' = 'ui'): 'handled' | 'exit' => {
+      if (miniAppBackInFlightRef.current) {
+        return 'handled';
+      }
+      // 1. Close topmost open host modal / drawer / lightbox / inline editor first
+      if (consumeTopOverlayBackHandler()) {
+        dismissExitToast();
+        return 'handled';
+      }
+      if (vaultOpenRef.current) {
+        setVaultOpen(false);
+        dismissExitToast();
+        return 'handled';
+      }
+      if (drawerOpenRef.current) {
+        setDrawerOpen(false);
+        dismissExitToast();
+        return 'handled';
+      }
+      // 2. Delegate to currently active mini-app's LIFO back handlers (120ms timeout fallback)
+      if (activeTabRef.current !== 'home' && hasActiveMiniAppBackHandler()) {
+        dismissExitToast();
+        miniAppBackInFlightRef.current = true;
+        void dispatchActiveMiniAppBackHandler()
+          .then((handled) => {
+            miniAppBackInFlightRef.current = false;
+            if (!handled) {
+              popHostTabOrExit(source);
+            }
+          })
+          .catch(() => {
+            miniAppBackInFlightRef.current = false;
+            popHostTabOrExit(source);
+          });
+        return 'handled';
+      }
+      // 3. Fall back to host history stack or home double-back exit
+      return popHostTabOrExit(source);
+    },
+    [dismissExitToast, popHostTabOrExit]
+  );
+
   // Guard WebView/browser history so hardware/gesture back stays inside the app
   useEffect(() => {
     try {
@@ -792,13 +894,21 @@ export default function App() {
 
   // Register native Android back bridge (`MainActivity.java` OnBackPressedCallback), Capacitor `backButton`, and `popstate`
   useEffect(() => {
-    window.__koraHandleBack = () => stepBackNavigation('hardware');
+    const dispatchDedupedHardwareBack = (): 'handled' | 'exit' => {
+      const now = Date.now();
+      if (now - lastBackDispatchedAtRef.current < 260) {
+        return 'handled';
+      }
+      lastBackDispatchedAtRef.current = now;
+      return stepBackNavigation('hardware');
+    };
+    window.__koraHandleBack = () => dispatchDedupedHardwareBack();
     const onPopState = () => {
-      stepBackNavigation('hardware');
+      dispatchDedupedHardwareBack();
     };
     const onBackButton = (e: Event) => {
       e.preventDefault();
-      stepBackNavigation('hardware');
+      dispatchDedupedHardwareBack();
     };
     window.addEventListener('popstate', onPopState);
     document.addEventListener('backbutton', onBackButton, false);
@@ -2055,6 +2165,23 @@ export default function App() {
   }, [installedRonaModules, slotLoadBypass]);
 
   // Only expose modular slot tiles (Lana, 게임, 언어 복구, 미디어) once their OTA module is installed & enabled.
+  const activeLanaPack = useMemo(
+    () => (activeLanaSlotMod ? buildCartridgeFromRonaModule(activeLanaSlotMod) : null),
+    [activeLanaSlotMod]
+  );
+  const activeGamePack = useMemo(
+    () => (activeGameSlotMod ? buildCartridgeFromRonaModule(activeGameSlotMod) : null),
+    [activeGameSlotMod]
+  );
+  const activeEncodingPack = useMemo(
+    () => (activeEncodingSlotMod ? buildCartridgeFromRonaModule(activeEncodingSlotMod) : null),
+    [activeEncodingSlotMod]
+  );
+  const activeMediaPack = useMemo(
+    () => (activeMediaSlotMod ? buildCartridgeFromRonaModule(activeMediaSlotMod) : null),
+    [activeMediaSlotMod]
+  );
+
   const visibleCartridges = useMemo(() => {
     const slotMap: Record<string, RonaInstalledModuleRecord | null> = {
       'pack-sd-studio': activeLanaSlotMod,
@@ -2564,10 +2691,11 @@ export default function App() {
       ? activeCustomPack?.name || t('app.pack')
       : localizedAppTitles[activeTab] || APP_TITLES[activeTab];
 
-  const mainViewKey =
-    activeTab === 'pack'
-      ? `pack-${activePackId || 'none'}`
-      : activeTab;
+  const mountedTabSet = useMemo(() => {
+    const set = new Set<AppTab>(tabStack);
+    set.add(activeTab === 'models' ? 'settings' : activeTab);
+    return set;
+  }, [tabStack, activeTab]);
 
   const isImmersiveGame = immersiveGameActive && activeTab === 'rpgmaker';
   const hideGlobalHeader =
@@ -2785,10 +2913,8 @@ export default function App() {
           </div>
         )}
 
-        {activeTab !== 'home' && activeTab !== 'risu' && (
-          <div key={mainViewKey} className="kora-layer-app">
-
-            {activeTab === 'chat' && (
+        {mountedTabSet.has('chat') && (
+          <KeepAliveTabLayer active={activeTab === 'chat'}>
               <ChatWorkspace
                 onBack={() => stepBackNavigation('ui')}
                 characters={characters}
@@ -2859,9 +2985,11 @@ export default function App() {
                 }}
                 worldviews={groupWorldviews}
               />
-            )}
+          </KeepAliveTabLayer>
+        )}
 
-            {activeTab === 'group' && (
+        {mountedTabSet.has('group') && (
+          <KeepAliveTabLayer active={activeTab === 'group'}>
               <GroupChatView
                 onBack={() => stepBackNavigation('ui')}
                 onUpdateSettings={updateSettings}
@@ -2918,9 +3046,11 @@ export default function App() {
                 onOpenAiCore={() => navigateToTab('aicore')}
                 onOpenModelHub={openModelHubWithContext}
               />
-            )}
+          </KeepAliveTabLayer>
+        )}
 
-            {activeTab === 'ltm' && (
+        {mountedTabSet.has('ltm') && (
+          <KeepAliveTabLayer active={activeTab === 'ltm'}>
               <LtmConstellationView
                 memories={ltmMemories}
                 ltmSettings={ltmSettings}
@@ -2952,9 +3082,11 @@ export default function App() {
                 onOpenSoloChat={() => navigateToTab('chat')}
                 smoothMotionEnabled={settings.smoothMotionEnabled !== false}
               />
-            )}
+          </KeepAliveTabLayer>
+        )}
 
-            {activeTab === 'image' && (
+        {mountedTabSet.has('image') && (
+          <KeepAliveTabLayer active={activeTab === 'image'}>
               <UnifiedGalleryView
                 settings={settings}
                 characters={characters}
@@ -3000,12 +3132,15 @@ export default function App() {
                 onOpenSdStudio={() => navigateToTab('sd_studio')}
                 onSetWallpaper={(dataUrl) => handleChangeWallpaper(dataUrl)}
               />
-            )}
+          </KeepAliveTabLayer>
+        )}
 
-            {activeTab === 'sd_studio' &&
-              (activeLanaSlotMod ? (
+        {mountedTabSet.has('sd_studio') && (
+          <KeepAliveTabLayer active={activeTab === 'sd_studio'}>
+              {activeLanaSlotMod && activeLanaPack ? (
                 <CustomPackRunner
-                  pack={buildCartridgeFromRonaModule(activeLanaSlotMod)}
+                  pack={activeLanaPack}
+                  isActive={activeTab === 'sd_studio'}
                   settings={settings}
                   models={models}
                   characters={characters}
@@ -3021,7 +3156,7 @@ export default function App() {
                   onOpenModelHub={openModelHubWithContext}
                   onNavigate={(target) => navigateToTab(target)}
                   onOpenMiniApp={handleOpenMiniAppById}
-                  headerActionsHost={headerActionsEl}
+                  headerActionsHost={activeTab === 'sd_studio' ? headerActionsEl : null}
                   slotOverride={{
                     slot: 'lana',
                     moduleId: activeLanaSlotMod.moduleId,
@@ -3065,17 +3200,22 @@ export default function App() {
                     </div>
                   </div>
                 </div>
-              ))}
+              )}
+          </KeepAliveTabLayer>
+        )}
 
-            {activeTab === 'webui' && (
+        {mountedTabSet.has('webui') && (
+          <KeepAliveTabLayer active={activeTab === 'webui'}>
               <WebUiBrowserPanel
                 settings={settings}
                 onUpdateSettings={updateSettings}
                 onOpenGallery={() => navigateToTab('image')}
               />
-            )}
+          </KeepAliveTabLayer>
+        )}
 
-            {activeTab === 'workshop' && (
+        {mountedTabSet.has('workshop') && (
+          <KeepAliveTabLayer active={activeTab === 'workshop'}>
               <CharacterWorkshopView
                 characters={characters}
                 activeCharId={activeCharId}
@@ -3133,12 +3273,15 @@ export default function App() {
                 onOpenSettings={() => navigateToTab('settings')}
                 onOpenModels={() => navigateToTab('models')}
               />
-            )}
+          </KeepAliveTabLayer>
+        )}
 
-            {activeTab === 'rpgmaker' &&
-              (activeGameSlotMod ? (
+        {mountedTabSet.has('rpgmaker') && (
+          <KeepAliveTabLayer active={activeTab === 'rpgmaker'}>
+              {activeGameSlotMod && activeGamePack ? (
                 <CustomPackRunner
-                  pack={buildCartridgeFromRonaModule(activeGameSlotMod)}
+                  pack={activeGamePack}
+                  isActive={activeTab === 'rpgmaker'}
                   settings={settings}
                   models={models}
                   characters={characters}
@@ -3155,7 +3298,7 @@ export default function App() {
                   onNavigate={(target) => navigateToTab(target)}
                   onOpenMiniApp={handleOpenMiniAppById}
                   onImmersiveChange={setImmersiveGameActive}
-                  headerActionsHost={headerActionsEl}
+                  headerActionsHost={activeTab === 'rpgmaker' ? headerActionsEl : null}
                   slotOverride={{
                     slot: 'game-player',
                     moduleId: activeGameSlotMod.moduleId,
@@ -3200,12 +3343,16 @@ export default function App() {
                     </div>
                   </div>
                 </div>
-              ))}
+              )}
+          </KeepAliveTabLayer>
+        )}
 
-            {activeTab === 'locale' &&
-              (activeEncodingSlotMod ? (
+        {mountedTabSet.has('locale') && (
+          <KeepAliveTabLayer active={activeTab === 'locale'}>
+              {activeEncodingSlotMod && activeEncodingPack ? (
                 <CustomPackRunner
-                  pack={buildCartridgeFromRonaModule(activeEncodingSlotMod)}
+                  pack={activeEncodingPack}
+                  isActive={activeTab === 'locale'}
                   settings={settings}
                   models={models}
                   characters={characters}
@@ -3221,7 +3368,7 @@ export default function App() {
                   onOpenModelHub={openModelHubWithContext}
                   onNavigate={(target) => navigateToTab(target)}
                   onOpenMiniApp={handleOpenMiniAppById}
-                  headerActionsHost={headerActionsEl}
+                  headerActionsHost={activeTab === 'locale' ? headerActionsEl : null}
                   slotOverride={{
                     slot: 'encoding-fix',
                     moduleId: activeEncodingSlotMod.moduleId,
@@ -3265,12 +3412,16 @@ export default function App() {
                     </div>
                   </div>
                 </div>
-              ))}
+              )}
+          </KeepAliveTabLayer>
+        )}
 
-            {activeTab === 'media' &&
-              (activeMediaSlotMod ? (
+        {mountedTabSet.has('media') && (
+          <KeepAliveTabLayer active={activeTab === 'media'}>
+              {activeMediaSlotMod && activeMediaPack ? (
                 <CustomPackRunner
-                  pack={buildCartridgeFromRonaModule(activeMediaSlotMod)}
+                  pack={activeMediaPack}
+                  isActive={activeTab === 'media'}
                   settings={settings}
                   models={models}
                   characters={characters}
@@ -3286,7 +3437,7 @@ export default function App() {
                   onOpenModelHub={openModelHubWithContext}
                   onNavigate={(target) => navigateToTab(target)}
                   onOpenMiniApp={handleOpenMiniAppById}
-                  headerActionsHost={headerActionsEl}
+                  headerActionsHost={activeTab === 'media' ? headerActionsEl : null}
                   slotOverride={{
                     slot: 'media-player',
                     moduleId: activeMediaSlotMod.moduleId,
@@ -3330,9 +3481,12 @@ export default function App() {
                     </div>
                   </div>
                 </div>
-              ))}
+              )}
+          </KeepAliveTabLayer>
+        )}
 
-            {activeTab === 'aicore' && (
+        {mountedTabSet.has('aicore') && (
+          <KeepAliveTabLayer active={activeTab === 'aicore'}>
               <AiCoreHubView
                 settings={settings}
                 models={models}
@@ -3344,9 +3498,11 @@ export default function App() {
                   navigateToTab('settings');
                 }}
               />
-            )}
+          </KeepAliveTabLayer>
+        )}
 
-            {activeTab === 'model_hub' && (
+        {mountedTabSet.has('model_hub') && (
+          <KeepAliveTabLayer active={activeTab === 'model_hub'}>
               <ModelHubView
                 settings={settings}
                 models={models}
@@ -3364,9 +3520,11 @@ export default function App() {
                 onOpenChat={() => navigateToTab('chat')}
                 onOpenSdStudio={() => navigateToTab('sd_studio')}
               />
-            )}
+          </KeepAliveTabLayer>
+        )}
 
-            {activeTab === 'presets' && (
+        {mountedTabSet.has('presets') && (
+          <KeepAliveTabLayer active={activeTab === 'presets'}>
               <PresetManagerView
                 presets={presets}
                 activePresetId={activePresetId}
@@ -3383,20 +3541,25 @@ export default function App() {
                 settings={settings}
                 onUpdateSettings={updateSettings}
               />
-            )}
+          </KeepAliveTabLayer>
+        )}
 
-            {activeTab === 'agents' && (
+        {mountedTabSet.has('agents') && (
+          <KeepAliveTabLayer active={activeTab === 'agents'}>
               <AgentHubView
                 settings={settings}
                 models={models}
                 onOpenChat={() => navigateToTab('chat')}
                 onOpenWorkshop={() => navigateToTab('workshop')}
               />
-            )}
+          </KeepAliveTabLayer>
+        )}
 
-            {activeTab === 'pack' && activeCustomPack && (
+        {mountedTabSet.has('pack') && activeCustomPack && (
+          <KeepAliveTabLayer active={activeTab === 'pack'}>
               <CustomPackRunner
                 pack={activeCustomPack}
+                isActive={activeTab === 'pack'}
                 settings={settings}
                 models={models}
                 characters={characters}
@@ -3413,9 +3576,11 @@ export default function App() {
                 onNavigate={(target) => navigateToTab(target)}
                 onOpenMiniApp={handleOpenMiniAppById}
               />
-            )}
+          </KeepAliveTabLayer>
+        )}
 
-            {(activeTab === 'settings' || activeTab === 'models') && (
+        {(mountedTabSet.has('settings') || mountedTabSet.has('models')) && (
+          <KeepAliveTabLayer active={activeTab === 'settings' || activeTab === 'models'}>
               <EngineSettingsView
                 settings={settings}
                 models={models}
@@ -3498,8 +3663,7 @@ export default function App() {
                 messageCount={totalMessages}
                 modelCount={models.length}
               />
-            )}
-          </div>
+          </KeepAliveTabLayer>
         )}
         </Suspense>
       </main>

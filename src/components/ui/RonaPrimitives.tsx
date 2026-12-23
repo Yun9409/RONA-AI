@@ -1,6 +1,7 @@
 import React from 'react';
 import { Check, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { useOverlayBackHandler } from '../../utils/backNavigation';
 
 export interface SegmentedOption<T extends string> {
   value: T;
@@ -159,6 +160,7 @@ export function BottomSheetSelect<T extends string>({
   onSelect,
   onClose,
 }: BottomSheetSelectProps<T>) {
+  useOverlayBackHandler(open, onClose);
   return (
     <AnimatePresence>
       {open && (

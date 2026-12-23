@@ -2070,20 +2070,21 @@ public class KoraOnDevicePlugin extends Plugin {
                 ret.put("aiCoreTokenLimit", aiCoreBridge.getCachedTokenLimit());
                 ret.put("localApiToken", getOrCreateLocalLlmApiToken());
 
+                double freeGB = 0;
+                double totalGB = 0;
+                try {
+                    StatFs stat = new StatFs(Environment.getExternalStorageDirectory().getPath());
+                    long blockSize = stat.getBlockSizeLong();
+                    freeGB = Math.round(((stat.getAvailableBlocksLong() * blockSize) / (1024.0 * 1024.0 * 1024.0)) * 100.0) / 100.0;
+                    totalGB = Math.round(((stat.getBlockCountLong() * blockSize) / (1024.0 * 1024.0 * 1024.0)) * 100.0) / 100.0;
+                } catch (Exception ignored) {
+                    // Fallback to 0
+                }
+                ret.put("freeStorageGB", freeGB);
+                ret.put("totalStorageGB", totalGB);
+
                 if (!light) {
-                    double freeGB = 0;
-                    double totalGB = 0;
-                    try {
-                        StatFs stat = new StatFs(Environment.getExternalStorageDirectory().getPath());
-                        long blockSize = stat.getBlockSizeLong();
-                        freeGB = Math.round(((stat.getAvailableBlocksLong() * blockSize) / (1024.0 * 1024.0 * 1024.0)) * 100.0) / 100.0;
-                        totalGB = Math.round(((stat.getBlockCountLong() * blockSize) / (1024.0 * 1024.0 * 1024.0)) * 100.0) / 100.0;
-                    } catch (Exception ignored) {
-                        // Fallback to 0
-                    }
                     MemoryStats mem = readRealMemoryStats();
-                    ret.put("freeStorageGB", freeGB);
-                    ret.put("totalStorageGB", totalGB);
                     populateHardwareMetrics(ret, mem);
                     double totalRamGBForMoe = mem.totalBytes > 0L ? (mem.totalBytes / (1024.0 * 1024.0 * 1024.0)) : 0.0;
                     double availRamGBForMoe = mem.availBytes > 0L ? (mem.availBytes / (1024.0 * 1024.0 * 1024.0)) : 0.0;
@@ -2096,8 +2097,6 @@ public class KoraOnDevicePlugin extends Plugin {
                     ret.put("recommendedNCpuMoe", moeRec.nCpuMoe);
                     ret.put("recommendedMoeReason", moeRec.reason);
                 } else {
-                    ret.put("freeStorageGB", 0);
-                    ret.put("totalStorageGB", 0);
                     ret.put("freeRamGB", 0);
                     ret.put("totalRamGB", 0);
                     ret.put("cpuCores", Math.max(2, Runtime.getRuntime().availableProcessors()));

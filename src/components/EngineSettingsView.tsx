@@ -3226,7 +3226,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  API 엔드포인트 URL (모든 OpenAI 호환 / 리버스 프록시 / 자체 서버 주소 입력 가능)
+                  API 엔드포인트 URL (OpenAI 표준 · 리버스 프록시 · 자체 서버 주소 입력 가능)
                 </label>
                 <button
                   type="button"
@@ -5030,7 +5030,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   }
                   className={numInputClass}
                 >
-                  <option value="openai_images">OpenAI Images 호환 (/v1/images/generations)</option>
+                  <option value="openai_images">OpenAI Images (/v1/images/generations)</option>
                   <option value="chat_multimodal">Chat 멀티모달 (/v1/chat/completions)</option>
                   <option value="gemini_rest">Google Gemini / Imagen REST</option>
                   <option value="sdapi">원격 SD WebUI (/sdapi/v1/txt2img)</option>
@@ -6367,7 +6367,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 className="kora-input w-full h-10 px-3 rounded-xl text-xs text-slate-900 dark:text-slate-100"
               >
                 <option value="system">표준 system 역할로 전송 (권장)</option>
-                <option value="developer">developer 역할로 전송 (OpenAI o-시리즈 호환)</option>
+                <option value="developer">developer 역할로 전송 (OpenAI o-시리즈용)</option>
                 <option value="merge_user">
                   첫 user 메시지에 병합 (구형 Gemma 등 system 미지원 모델용)
                 </option>

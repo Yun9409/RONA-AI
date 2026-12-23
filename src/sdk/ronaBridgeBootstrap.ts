@@ -41,6 +41,7 @@ export function buildRonaBootstrapScript(options: {
   var themeListeners = new Set();
   var ipcHandlers = new Map();
   var providerHandlers = new Map();
+  var backHandlers = [];
 
   var previewObjectUrlByReq = new Map();
   var generatedBlobCache = new Map();
@@ -369,6 +370,33 @@ export function buildRonaBootstrapScript(options: {
         var wild = busListeners.get('*');
         if (wild) wild.forEach(function (fn) { try { fn(env); } catch (_) {} });
       }
+      return;
+    }
+
+    if (d.__ronaBackReq === true && d.requestId) {
+      var backReqId = d.requestId;
+      var snapshot = backHandlers.slice().reverse();
+      var idx = 0;
+      var tryNext = function () {
+        if (idx >= snapshot.length) {
+          postToHost({ __ronaBackRes: true, requestId: backReqId, handled: false });
+          return;
+        }
+        var entry = snapshot[idx++];
+        Promise.resolve()
+          .then(function () { return entry.fn(); })
+          .then(function (handled) {
+            if (handled === true) {
+              postToHost({ __ronaBackRes: true, requestId: backReqId, handled: true });
+            } else {
+              tryNext();
+            }
+          })
+          .catch(function () {
+            tryNext();
+          });
+      };
+      tryNext();
       return;
     }
 
@@ -796,6 +824,17 @@ export function buildRonaBootstrapScript(options: {
       },
       useBuiltinFallback: function () {
         return sendRpc('ui.useBuiltinFallback');
+      }
+    },
+    navigation: {
+      registerBackHandler: function (handler) {
+        if (typeof handler !== 'function') return function () {};
+        var entry = { fn: handler };
+        backHandlers.push(entry);
+        return function () {
+          var pos = backHandlers.indexOf(entry);
+          if (pos !== -1) backHandlers.splice(pos, 1);
+        };
       }
     },
     bus: {

@@ -526,6 +526,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                   value={activeTab}
                   layoutId="preset-studio-subtab"
                   ariaLabel="프리셋 편집 탭"
+                  fullWidth
                   onChange={setActiveTab}
                   options={[
                     {

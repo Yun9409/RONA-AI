@@ -18657,6 +18657,364 @@ public class KoraOnDevicePlugin extends Plugin {
         call.resolve(ret);
     }
 
+    // ---- Mobile Node Server (PC -> Mobile bidirectional sharing, OFF by default) ----
+    private volatile RonaMobileNodeServer mobileNodeServer = null;
+
+    private synchronized RonaMobileNodeServer getOrCreateMobileNodeServer() {
+        if (mobileNodeServer != null) return mobileNodeServer;
+        mobileNodeServer = new RonaMobileNodeServer(new RonaMobileNodeServer.HostDelegate() {
+            @Override
+            public Context getAppContext() {
+                Context ctx = getContext();
+                return ctx != null ? (ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx) : null;
+            }
+
+            @Override
+            public JSONObject buildPingInfo(int port) {
+                JSONObject obj = new JSONObject();
+                try {
+                    Context ctx = getAppContext();
+                    int batteryPercent = -1;
+                    int thermalStatus = 0;
+                    if (ctx != null) {
+                        try {
+                            BatteryManager bm = (BatteryManager) ctx.getSystemService(Context.BATTERY_SERVICE);
+                            if (bm != null) {
+                                int cap = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+                                if (cap >= 0 && cap <= 100) batteryPercent = cap;
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        try {
+                            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+                            if (pm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                thermalStatus = pm.getCurrentThermalStatus();
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    boolean hasLlama = (llamaProcess != null && llamaProcess.isAlive()) || liteRtRuntime.isLoaded()
+                        || (ctx != null && new File(ctx.getApplicationInfo().nativeLibraryDir, "libllama_server.so").exists());
+                    boolean hasSd = (sdProcess != null && sdProcess.isAlive())
+                        || (ctx != null && new File(ctx.getApplicationInfo().nativeLibraryDir, "libsd_server.so").exists());
+                    boolean aiCoreAvail = false;
+                    try {
+                        KoraAiCoreBridge.StatusInfo aiInfo = aiCoreBridge.checkStatus();
+                        aiCoreAvail = aiInfo != null && "available".equals(aiInfo.status);
+                    } catch (Throwable ignored) {
+                    }
+                    JSONObject caps = new JSONObject();
+                    caps.put("llm", hasLlama);
+                    caps.put("sd", hasSd);
+                    caps.put("upscale", hasSd);
+                    caps.put("aiCore", aiCoreAvail);
+
+                    JSONObject runObj = new JSONObject();
+                    runObj.put("llm", (llamaProcess != null && llamaProcess.isAlive()) || liteRtRuntime.isLoaded());
+                    runObj.put("sd", sdProcess != null && sdProcess.isAlive());
+
+                    obj.put("ok", true);
+                    obj.put("deviceName", Build.MANUFACTURER + " " + Build.MODEL);
+                    obj.put("soc", Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Build.SOC_MODEL != null ? Build.SOC_MODEL : Build.HARDWARE);
+                    obj.put("port", port);
+                    obj.put("tokenRequired", true);
+                    obj.put("batteryPercent", batteryPercent);
+                    obj.put("thermalStatus", thermalStatus);
+                    obj.put("capabilities", caps);
+                    obj.put("running", runObj);
+                } catch (Throwable ignored) {
+                }
+                return obj;
+            }
+
+            @Override
+            public JSONObject buildModelsInfo() {
+                JSONObject ret = new JSONObject();
+                JSONArray models = new JSONArray();
+                Set<String> seen = new HashSet<>();
+                try {
+                    Context ctx = getAppContext();
+                    if (ctx != null) {
+                        File llmDir = getKoraVaultLlmModelsDir(ctx);
+                        if (llmDir != null && llmDir.isDirectory()) {
+                            File[] llmFiles = llmDir.listFiles();
+                            if (llmFiles != null) {
+                                for (File f : llmFiles) {
+                                    if (!f.isFile()) continue;
+                                    String name = f.getName();
+                                    String lower = name.toLowerCase(Locale.ROOT);
+                                    if (name.startsWith(".") || lower.endsWith(".part") || lower.endsWith(".tmp")) continue;
+                                    if (!(lower.endsWith(".gguf") || lower.endsWith(".litertlm") || lower.endsWith(".task"))) continue;
+                                    String canon = canonicalPathOrAbs(f);
+                                    if (!seen.add(canon)) continue;
+                                    JSONObject item = new JSONObject();
+                                    item.put("id", "llm:" + name);
+                                    item.put("name", name);
+                                    item.put("category", "llm");
+                                    item.put("path", f.getAbsolutePath());
+                                    item.put("sizeBytes", f.length());
+                                    models.put(item);
+                                }
+                            }
+                        }
+                        File[] sdRoots = new File[] { getKoraVaultSdModelsDir(ctx), getLegacyKoraVaultSdModelsDir(ctx) };
+                        String[] sdCats = new String[] { "checkpoints", "loras", "vae", "encoders", "upscalers" };
+                        for (File root : sdRoots) {
+                            if (root == null || !root.isDirectory()) continue;
+                            for (String cat : sdCats) {
+                                File sub = new File(root, cat);
+                                if (!sub.isDirectory()) continue;
+                                File[] files = sub.listFiles();
+                                if (files == null) continue;
+                                for (File f : files) {
+                                    if (!f.isFile()) continue;
+                                    String name = f.getName();
+                                    String lower = name.toLowerCase(Locale.ROOT);
+                                    if (name.startsWith(".") || lower.endsWith(".part") || lower.endsWith(".tmp")) continue;
+                                    String canon = canonicalPathOrAbs(f);
+                                    if (!seen.add(canon)) continue;
+                                    JSONObject item = new JSONObject();
+                                    item.put("id", cat + ":" + name);
+                                    item.put("name", name);
+                                    item.put("category", cat);
+                                    item.put("path", f.getAbsolutePath());
+                                    item.put("sizeBytes", f.length());
+                                    models.put(item);
+                                }
+                            }
+                        }
+                    }
+                    ret.put("ok", true);
+                    ret.put("models", models);
+                    ret.put("activeLlm", llamaLoadedModel != null && !llamaLoadedModel.isEmpty()
+                        ? llamaLoadedModel
+                        : (liteRtRuntime.isLoaded() ? liteRtRuntime.getLoadedModel() : ""));
+                    ret.put("activeSd", sdLoadedModel != null ? sdLoadedModel : "");
+                    ret.put("sdBackend", sdActiveBackend != null ? sdActiveBackend : "");
+                } catch (Throwable ignored) {
+                }
+                return ret;
+            }
+
+            @Override
+            public boolean isLlamaRunning() {
+                return llamaProcess != null && llamaProcess.isAlive();
+            }
+
+            @Override
+            public int getLlamaPort() {
+                return llamaPort;
+            }
+
+            @Override
+            public String getLocalLlmApiToken() {
+                return getOrCreateLocalLlmApiToken();
+            }
+
+            @Override
+            public boolean isLiteRtLoaded() {
+                return liteRtRuntime.isLoaded();
+            }
+
+            @Override
+            public JSONObject chatLiteRtSync(JSONObject body) throws Exception {
+                String systemInstruction = body.optString("systemInstruction", "");
+                JSONArray rawMsgs = body.optJSONArray("messages");
+                JSArray messagesArr = new JSArray();
+                if (rawMsgs != null) {
+                    for (int i = 0; i < rawMsgs.length(); i++) {
+                        JSONObject m = rawMsgs.optJSONObject(i);
+                        if (m == null) continue;
+                        if ("system".equals(m.optString("role", "")) && systemInstruction.isEmpty()) {
+                            systemInstruction = m.optString("content", "");
+                            continue;
+                        }
+                        messagesArr.put(m);
+                    }
+                }
+                double temperature = Math.max(0.0, Math.min(1.5, body.optDouble("temperature", 0.7)));
+                double topP = Math.max(0.1, Math.min(0.98, body.optDouble("top_p", 0.95)));
+                int topK = Math.max(1, Math.min(128, body.optInt("top_k", 40)));
+                int seed = body.optInt("seed", -1);
+                KoraLiteRtEngine.ChatResult res = liteRtRuntime.chat(
+                    systemInstruction,
+                    messagesArr,
+                    temperature,
+                    topP,
+                    topK,
+                    seed,
+                    1.10,
+                    0.0,
+                    0.0,
+                    128,
+                    "mobile-node-" + System.currentTimeMillis()
+                );
+                JSONObject out = new JSONObject();
+                out.put("ok", true);
+                out.put("text", res.text);
+                out.put("model", res.model);
+                out.put("backend", res.backend);
+                return out;
+            }
+
+            @Override
+            public void cancelLiteRt() {
+                liteRtRuntime.cancelChat();
+            }
+
+            @Override
+            public boolean isSdRunning() {
+                return sdProcess != null && sdProcess.isAlive();
+            }
+
+            @Override
+            public int getSdPort() {
+                return sdPort;
+            }
+
+            @Override
+            public String getLocalSdApiToken() {
+                return getOrCreateLocalSdApiToken();
+            }
+
+            @Override
+            public String getSdActiveBackend() {
+                return sdActiveBackend != null ? sdActiveBackend : "";
+            }
+
+            @Override
+            public String getSdLoadedModel() {
+                return sdLoadedModel != null ? sdLoadedModel : "";
+            }
+
+            @Override
+            public JSONObject generateAiCoreSync(JSONObject body) throws RonaMobileNodeServer.AiCoreUnavailableException, Exception {
+                KoraAiCoreBridge.StatusInfo status = aiCoreBridge.checkStatus();
+                if (status == null || !"available".equals(status.status)) {
+                    String reason = (status != null && status.reason != null && !status.reason.isEmpty())
+                        ? status.reason
+                        : "이 모바일 기기에서 Android AI Core(Gemini Nano)를 사용할 수 없습니다.";
+                    throw new RonaMobileNodeServer.AiCoreUnavailableException(501, "AICORE_UNAVAILABLE", reason);
+                }
+                String systemInstruction = body.optString("systemInstruction", body.optString("system", ""));
+                JSONArray rawMsgs = body.optJSONArray("messages");
+                JSArray messagesArr = new JSArray();
+                if (rawMsgs != null) {
+                    for (int i = 0; i < rawMsgs.length(); i++) {
+                        JSONObject m = rawMsgs.optJSONObject(i);
+                        if (m != null) messagesArr.put(m);
+                    }
+                } else {
+                    String prompt = body.optString("prompt", "").trim();
+                    if (!prompt.isEmpty()) {
+                        JSONObject userMsg = new JSONObject();
+                        userMsg.put("role", "user");
+                        userMsg.put("content", prompt);
+                        messagesArr.put(userMsg);
+                    }
+                }
+                if (messagesArr.length() == 0) {
+                    throw new RonaMobileNodeServer.AiCoreUnavailableException(400, "INVALID_REQUEST", "전송할 메시지가 비어 있습니다.");
+                }
+                double temperature = Math.max(0.0, Math.min(2.0, body.optDouble("temperature", 0.7)));
+                int topK = body.optInt("topK", 40);
+                double topP = Math.max(0.05, Math.min(1.0, body.optDouble("topP", 0.95)));
+                int seed = body.optInt("seed", -1);
+                int maxOutputTokens = body.optInt("maxOutputTokens", body.optInt("max_tokens", 1024));
+                boolean jsonMode = body.optBoolean("jsonMode", false);
+                String responseJsonSchema = body.optString("responseJsonSchema", "");
+
+                KoraAiCoreBridge.GenerateResult res = aiCoreBridge.generateStream(
+                    systemInstruction,
+                    messagesArr,
+                    temperature,
+                    topK,
+                    topP,
+                    seed,
+                    maxOutputTokens,
+                    "",
+                    false,
+                    jsonMode,
+                    responseJsonSchema,
+                    new KoraAiCoreBridge.StreamListener() {
+                        @Override
+                        public void onDelta(String delta) {
+                        }
+
+                        @Override
+                        public void onThought(String thought) {
+                        }
+                    }
+                );
+                JSONObject out = new JSONObject();
+                out.put("ok", true);
+                out.put("text", res.text);
+                out.put("thinking", res.thinking);
+                out.put("model", res.modelName);
+                out.put("provider", "mobile_aicore");
+                return out;
+            }
+
+            @Override
+            public void cancelAiCore() {
+                aiCoreBridge.cancelGeneration();
+            }
+        });
+        return mobileNodeServer;
+    }
+
+    @PluginMethod
+    public void startMobileNode(PluginCall call) {
+        final int requestedPort = safeInt(call, "port", RonaMobileNodeServer.DEFAULT_PORT);
+        IO_EXECUTOR.execute(() -> {
+            try {
+                JSONObject status = getOrCreateMobileNodeServer().start(requestedPort);
+                call.resolve(new JSObject(status.toString()));
+            } catch (Throwable t) {
+                call.reject("모바일 노드 서버 시작 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void stopMobileNode(PluginCall call) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                RonaMobileNodeServer srv = mobileNodeServer;
+                JSONObject status = srv != null ? srv.stop() : getOrCreateMobileNodeServer().buildStatusJson();
+                call.resolve(new JSObject(status.toString()));
+            } catch (Throwable t) {
+                call.reject("모바일 노드 서버 중지 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void getMobileNodeStatus(PluginCall call) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                JSONObject status = getOrCreateMobileNodeServer().buildStatusJson();
+                call.resolve(new JSObject(status.toString()));
+            } catch (Throwable t) {
+                call.reject("모바일 노드 상태 조회 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void rotateMobileNodeToken(PluginCall call) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                RonaMobileNodeServer srv = getOrCreateMobileNodeServer();
+                srv.rotateToken();
+                JSONObject status = srv.buildStatusJson();
+                call.resolve(new JSObject(status.toString()));
+            } catch (Throwable t) {
+                call.reject("모바일 노드 토큰 재발급 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            }
+        });
+    }
+
     @Override
     protected void handleOnDestroy() {
         Context rawCtx = getContext();
@@ -18689,6 +19047,14 @@ public class KoraOnDevicePlugin extends Plugin {
         Activity act = getActivity();
         boolean preserveAcrossConfigChange = (act != null && !act.isFinishing());
         if (!preserveAcrossConfigChange) {
+            final RonaMobileNodeServer nodeSrv = mobileNodeServer;
+            if (nodeSrv != null) {
+                try {
+                    nodeSrv.stop();
+                } catch (Throwable ignored) {
+                }
+            }
+            KoraKeepAliveService.setTaskActive(appCtx, "mobile_node_server", false);
             KoraKeepAliveService.setTaskActive(appCtx, "sd_generation", false);
             KoraKeepAliveService.setTaskActive(appCtx, "media_subtitle", false);
             KoraKeepAliveService.setTaskActive(appCtx, "llama_inference", false);

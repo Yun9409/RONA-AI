@@ -996,6 +996,14 @@ export interface EngineSettings {
   pcServerSdT5xxlId?: string;
   pcServerSdLlmEncoderId?: string;
 
+  // RONA Desktop 양방향 실행 타깃 (PC CUDA · 모바일 노드 · 외부 API)
+  desktopLlmTarget?: 'pc_cuda' | 'mobile_node' | 'cloud_api';
+  desktopImageTarget?: 'pc_cuda' | 'mobile_node' | 'remote_sd';
+  desktopAuxTarget?: 'local_cuda' | 'mobile_node' | 'same_as_main';
+  desktopAuxiliaryRoute?: boolean;
+  mobileNodeLlmModelId?: string;
+  mobileNodeSdModelId?: string;
+
   // Image Generation Studio (SD Studio, ComfyUI, Forge Neo, OpenRouter, NovelAI, Custom API)
   imageBackend: ImageBackendMode;
   activeLoras: ActiveLoraItem[];

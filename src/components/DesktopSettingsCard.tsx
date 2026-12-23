@@ -273,7 +273,7 @@ export const DesktopSettingsCard: React.FC = () => {
           className="h-9 px-3.5 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-600 dark:text-rose-300 inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
         >
           <Power className="w-3.5 h-3.5" />
-          {quitting ? '종료 중...' : '앱 완전 종료'}
+          {quitting ? '종료 중...' : '앱 종료'}
         </button>
       </div>
     </section>

@@ -48,6 +48,8 @@ import { animate } from 'animejs';
 import { PcServerSettingsPanel } from './PcServerSettingsPanel';
 import { PcServerRemoteUpdateCard } from './PcServerRemoteUpdateCard';
 import { DesktopSettingsCard } from './DesktopSettingsCard';
+import { MobileNodeShareCard } from './MobileNodeShareCard';
+import { MobileNodeSettingsCard } from './MobileNodeSettingsCard';
 import { HexagonMoeSettingsModule } from './HexagonMoeSettingsModule';
 import {
   getHwAccelModuleState,
@@ -1893,6 +1895,14 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
 
         {/* SYSTEM TAB — Conditional Desktop App Settings Card (Electron only) */}
         {activeSection === 'general' && <DesktopSettingsCard />}
+
+        {/* SYSTEM TAB — Conditional Desktop Mobile Node Connection Card (Electron only) */}
+        {activeSection === 'general' && (
+          <MobileNodeSettingsCard settings={settings} onUpdateSettings={onUpdateSettings} />
+        )}
+
+        {/* SYSTEM TAB — Conditional Android Mobile Node Share Card (Android only) */}
+        {activeSection === 'general' && <MobileNodeShareCard />}
 
         {/* SYSTEM TAB — Conditional Remote PC Server Update Card (only when PC server is connected) */}
         {activeSection === 'general' && (

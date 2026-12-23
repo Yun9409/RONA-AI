@@ -1,0 +1,430 @@
+import {
+  extractThinkingAndContent,
+  getNativeWebViewFetch,
+  sanitizeBearerToken,
+  type LlmChatMessage,
+  type LlmChatResult,
+  type LlmStreamUpdate,
+} from '@rona/core-ai';
+import type { GenerateImageParams, GenerateImageResult } from '@rona/core-image-hub';
+import type { EngineSettings } from '../types/studio';
+import { resolvePcServerBase } from './pcServerClient';
+
+export interface MobileNodePingInfo {
+  ok: boolean;
+  reachable: boolean;
+  latencyMs: number;
+  baseUrl: string;
+  deviceName?: string;
+  soc?: string;
+  port?: number;
+  tokenRequired?: boolean;
+  batteryPercent?: number;
+  thermalStatus?: number;
+  capabilities?: {
+    llm: boolean;
+    sd: boolean;
+    upscale: boolean;
+    aiCore: boolean;
+  };
+  running?: {
+    llm: boolean;
+    sd: boolean;
+  };
+  error?: string;
+}
+
+export interface MobileNodeConfigSummary {
+  enabled: boolean;
+  baseUrl: string;
+  label: string;
+  preferMobileAiCore: boolean;
+  hasToken: boolean;
+}
+
+export interface MobileNodeStatusResponse {
+  ok: boolean;
+  config: MobileNodeConfigSummary;
+  ping: MobileNodePingInfo;
+  auxiliary?: {
+    mode: 'local_cuda' | 'mobile_node' | 'same_as_main';
+    modelId: string;
+  };
+}
+
+export interface MobileNodeModelItem {
+  id: string;
+  name: string;
+  category: string;
+  path?: string;
+  sizeBytes: number;
+}
+
+export interface MobileNodeModelsResponse {
+  ok: boolean;
+  models: MobileNodeModelItem[];
+  activeLlm?: string;
+  activeSd?: string;
+  sdBackend?: string;
+}
+
+export interface PcAudioStatusResponse {
+  ok: boolean;
+  stt: {
+    provider: 'whisper_local' | 'browser_fallback';
+    available: boolean;
+    binaryPath: string;
+    modelPath: string;
+    fallback: 'browser' | null;
+    message: string;
+  };
+  tts: {
+    provider: 'local_tts' | 'browser_fallback';
+    available: boolean;
+    engine: 'binary' | 'windows_sapi' | 'browser_fallback';
+    binaryPath: string;
+    voice: string;
+    fallback: 'browser' | null;
+    message: string;
+  };
+}
+
+type PcConnSettings = Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken'>;
+
+async function serverFetch(
+  settings: PcConnSettings,
+  path: string,
+  init: RequestInit & { timeoutMs?: number } = {}
+): Promise<Response> {
+  const base = resolvePcServerBase(settings);
+  if (!base) throw new Error('내장 PC 서버 주소가 설정되어 있지 않습니다.');
+  const doFetch: typeof fetch = getNativeWebViewFetch() || fetch;
+  const headers = new Headers(init.headers || {});
+  const token = sanitizeBearerToken(settings.pcServerAccessToken);
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (init.body && typeof init.body === 'string' && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), init.timeoutMs ?? 30_000);
+  const outer = init.signal;
+  const onOuterAbort = () => ctrl.abort();
+  if (outer) {
+    if (outer.aborted) ctrl.abort();
+    else outer.addEventListener('abort', onOuterAbort, { once: true });
+  }
+  try {
+    return await doFetch(`${base}${path}`, { ...init, headers, signal: ctrl.signal });
+  } catch (err) {
+    if (outer?.aborted) throw new DOMException('Aborted', 'AbortError');
+    if (ctrl.signal.aborted) throw new Error('PC 서버 응답 시간이 초과되었습니다.');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener('abort', onOuterAbort);
+  }
+}
+
+async function serverJson<T>(
+  settings: PcConnSettings,
+  path: string,
+  init: RequestInit & { timeoutMs?: number } = {}
+): Promise<T> {
+  const res = await serverFetch(settings, path, init);
+  const text = await res.text();
+  let parsed: Record<string, unknown> | null = null;
+  try {
+    parsed = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+  } catch {
+    parsed = null;
+  }
+  if (!res.ok) {
+    const errObj = parsed?.error && typeof parsed.error === 'object' ? (parsed.error as Record<string, unknown>) : null;
+    const msg =
+      (typeof errObj?.message === 'string' && errObj.message) ||
+      (typeof parsed?.message === 'string' && parsed.message) ||
+      `요청 실패 (HTTP ${res.status})`;
+    throw new Error(msg);
+  }
+  return (parsed ?? {}) as T;
+}
+
+export function fetchMobileNodeStatus(settings: PcConnSettings): Promise<MobileNodeStatusResponse> {
+  return serverJson<MobileNodeStatusResponse>(settings, '/api/mobile-node/status', { timeoutMs: 8000 });
+}
+
+export function saveMobileNodeConfig(
+  settings: PcConnSettings,
+  payload: {
+    enabled?: boolean;
+    baseUrl?: string;
+    token?: string;
+    label?: string;
+    preferMobileAiCore?: boolean;
+    auxiliary?: { mode?: 'local_cuda' | 'mobile_node' | 'same_as_main'; modelId?: string };
+    audio?: Record<string, unknown>;
+  }
+): Promise<MobileNodeStatusResponse> {
+  return serverJson<MobileNodeStatusResponse>(settings, '/api/mobile-node/config', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    timeoutMs: 10_000,
+  });
+}
+
+export function fetchMobileNodeModels(settings: PcConnSettings): Promise<MobileNodeModelsResponse> {
+  return serverJson<MobileNodeModelsResponse>(settings, '/api/mobile-node/models', { timeoutMs: 12_000 });
+}
+
+export async function cancelMobileNodeWork(settings: PcConnSettings): Promise<void> {
+  await serverJson<unknown>(settings, '/api/mobile-node/cancel', {
+    method: 'POST',
+    body: '{}',
+    timeoutMs: 8000,
+  }).catch(() => undefined);
+}
+
+export async function chatViaMobileNode(
+  settings: EngineSettings,
+  systemInstruction: string,
+  messages: LlmChatMessage[],
+  signal?: AbortSignal,
+  onStream?: (update: LlmStreamUpdate) => void
+): Promise<LlmChatResult> {
+  const payloadMessages: Array<{ role: string; content: string }> = [];
+  if (systemInstruction.trim()) {
+    payloadMessages.push({ role: 'system', content: systemInstruction });
+  }
+  for (const m of messages) {
+    payloadMessages.push({ role: m.role, content: m.content });
+  }
+  const stream = typeof onStream === 'function';
+  const res = await serverFetch(settings, '/api/mobile-node/llm/chat', {
+    method: 'POST',
+    body: JSON.stringify({
+      messages: payloadMessages,
+      stream,
+      temperature: settings.temperature,
+      top_p: settings.topP,
+      top_k: settings.topK,
+      max_tokens: settings.maxTokens,
+      ...(settings.mobileNodeLlmModelId ? { model: settings.mobileNodeLlmModelId } : {}),
+    }),
+    signal,
+    timeoutMs: 300_000,
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    let msg = `모바일 LLM 요청 실패 (HTTP ${res.status})`;
+    try {
+      const j = JSON.parse(errText) as { error?: { message?: string } };
+      if (j?.error?.message) msg = j.error.message;
+    } catch {}
+    throw new Error(msg);
+  }
+
+  if (stream && res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let accText = '';
+    let accThinking = '';
+    let modelName = settings.mobileNodeLlmModelId || '모바일 노드';
+
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(payload) as {
+            model?: string;
+            choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
+          };
+          if (parsed.model) modelName = parsed.model;
+          const delta = parsed.choices?.[0]?.delta;
+          if (delta?.content) accText += delta.content;
+          if (delta?.reasoning_content) accThinking += delta.reasoning_content;
+          if (delta?.content || delta?.reasoning_content) {
+            onStream(extractThinkingAndContent(accText, accThinking));
+          }
+        } catch {
+          /* 조각 파싱 무시 */
+        }
+      }
+    }
+    const finalParsed = extractThinkingAndContent(accText, accThinking);
+    return {
+      text: finalParsed.content,
+      thinking: finalParsed.thinking || undefined,
+      model: modelName,
+    };
+  }
+
+  const data = (await res.json()) as {
+    model?: string;
+    choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
+  };
+  const msg = data.choices?.[0]?.message;
+  const parsed = extractThinkingAndContent(msg?.content || '', msg?.reasoning_content || '');
+  return {
+    text: parsed.content,
+    thinking: parsed.thinking || undefined,
+    model: data.model || settings.mobileNodeLlmModelId || '모바일 노드',
+  };
+}
+
+export async function generateAuxiliaryViaPcServer(
+  settings: EngineSettings,
+  systemInstruction: string,
+  messages: LlmChatMessage[],
+  signal?: AbortSignal
+): Promise<LlmChatResult> {
+  const res = await serverJson<{
+    ok: boolean;
+    text?: string;
+    thinking?: string;
+    model?: string;
+    provider?: string;
+  }>(settings, '/api/auxiliary/generate', {
+    method: 'POST',
+    body: JSON.stringify({
+      mode: settings.desktopAuxTarget || 'local_cuda',
+      systemInstruction,
+      messages: messages.map((m) => ({ role: m.role, content: m.content })),
+      temperature: settings.temperature,
+      max_tokens: settings.maxTokens,
+    }),
+    signal,
+    timeoutMs: 120_000,
+  });
+  return {
+    text: res.text || '',
+    thinking: res.thinking || undefined,
+    model: res.model || (res.provider === 'mobile_aicore' ? '모바일 AI Core' : 'PC 보조 LLM'),
+  };
+}
+
+export async function generateSdViaMobileNode(
+  settings: EngineSettings,
+  params: GenerateImageParams
+): Promise<GenerateImageResult> {
+  const startedAt = Date.now();
+  params.onProgress?.({
+    phase: '모바일 노드(Hexagon · 온디바이스) 이미지 생성 요청 중...',
+    percent: 15,
+    alive: true,
+    accelerator: '모바일 노드',
+  });
+  const res = await serverJson<{
+    ok: boolean;
+    dataUrl?: string;
+    b64_json?: string;
+    mimeType?: string;
+    backend?: string;
+    model?: string;
+    seed?: number;
+    width?: number;
+    height?: number;
+  }>(settings, '/api/mobile-node/sd/generate', {
+    method: 'POST',
+    body: JSON.stringify({
+      prompt: params.prompt,
+      negative_prompt: params.negativePrompt ?? settings.imgNegativePrompt,
+      width: settings.imgWidth,
+      height: settings.imgHeight,
+      steps: settings.imgSteps,
+      cfg_scale: settings.imgCfgScale,
+      seed: settings.imgSeed,
+      sampler: settings.imgSampler && settings.imgSampler !== 'default' ? settings.imgSampler : undefined,
+      scheduler: settings.imgScheduler && settings.imgScheduler !== 'default' ? settings.imgScheduler : undefined,
+      init_image: params.initImageDataUrl || undefined,
+      denoising_strength: params.initImageDataUrl ? settings.imgDenoisingStrength : undefined,
+    }),
+    signal: params.signal,
+    timeoutMs: 300_000,
+  });
+  const dataUrl = res.dataUrl || (res.b64_json ? `data:image/png;base64,${res.b64_json}` : '');
+  if (!dataUrl) throw new Error('모바일 노드에서 이미지 데이터를 받지 못했습니다.');
+  const elapsed = Date.now() - startedAt;
+  return {
+    dataUrl,
+    seed: typeof res.seed === 'number' ? res.seed : -1,
+    model: res.model || '모바일 SD',
+    backend: 'custom_api',
+    timingSummary: `총 ${(elapsed / 1000).toFixed(1)}초 (모바일 노드${res.backend ? ` · ${res.backend}` : ''})`,
+    width: res.width || settings.imgWidth,
+    height: res.height || settings.imgHeight,
+    mimeType: res.mimeType || 'image/png',
+  };
+}
+
+export async function upscaleImageViaDesktopTarget(
+  settings: EngineSettings,
+  req: { image: string; upscalerModel?: string; scale?: number; tileSize?: number; signal?: AbortSignal }
+): Promise<{ ok: boolean; dataUrl: string; width?: number; height?: number; model?: string }> {
+  const endpoint =
+    settings.desktopImageTarget === 'mobile_node' ? '/api/mobile-node/sd/upscale' : '/api/sd/upscale';
+  const res = await serverJson<{
+    ok: boolean;
+    dataUrl?: string;
+    b64_json?: string;
+    width?: number;
+    height?: number;
+    model?: string;
+  }>(settings, endpoint, {
+    method: 'POST',
+    body: JSON.stringify({
+      image: req.image,
+      upscaler_model: req.upscalerModel,
+      upscale_factor: req.scale ?? 2,
+      tile_size: req.tileSize ?? 128,
+    }),
+    signal: req.signal,
+    timeoutMs: 300_000,
+  });
+  const dataUrl = res.dataUrl || (res.b64_json ? `data:image/png;base64,${res.b64_json}` : '');
+  if (!dataUrl) throw new Error('업스케일 결과 이미지를 받지 못했습니다.');
+  return { ok: true, dataUrl, width: res.width, height: res.height, model: res.model };
+}
+
+export function fetchPcAudioStatus(settings: PcConnSettings): Promise<PcAudioStatusResponse> {
+  return serverJson<PcAudioStatusResponse>(settings, '/api/audio/status', { timeoutMs: 8000 });
+}
+
+export function transcribeAudioViaPcServer(
+  settings: PcConnSettings,
+  req: { audioBase64: string; mimeType?: string; language?: string }
+): Promise<{ ok: boolean; provider: string; text?: string; fallback?: 'browser'; message?: string }> {
+  return serverJson(settings, '/api/audio/stt', {
+    method: 'POST',
+    body: JSON.stringify(req),
+    timeoutMs: 60_000,
+  });
+}
+
+export function synthesizeSpeechViaPcServer(
+  settings: PcConnSettings,
+  req: { text: string; voice?: string; rate?: number }
+): Promise<{
+  ok: boolean;
+  provider: string;
+  engine?: string;
+  audioBase64?: string;
+  mimeType?: string;
+  fallback?: 'browser';
+  message?: string;
+}> {
+  return serverJson(settings, '/api/audio/tts', {
+    method: 'POST',
+    body: JSON.stringify(req),
+    timeoutMs: 30_000,
+  });
+}

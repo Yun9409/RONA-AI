@@ -17,6 +17,14 @@ import {
   type ImageBackendProbeResult,
 } from '@rona/core-image-hub';
 import type { EngineSettings, ImageBackendMode } from '../types/studio';
+import { isDesktopApp } from './desktopBridgeAdapter';
+import {
+  cancelMobileNodeWork,
+  chatViaMobileNode,
+  fetchMobileNodeStatus,
+  generateAuxiliaryViaPcServer,
+  generateSdViaMobileNode,
+} from './mobileNodeClient';
 import {
   buildServerLlmSettings,
   cancelActivePcServerImageJob,
@@ -27,11 +35,21 @@ import {
 } from './pcServerClient';
 
 /**
- * Server 모드(PC 서버)일 때는 온디바이스 엔진(llama.cpp · LiteRT-LM · AICore · sd-server)을
- * 절대 로드하거나 건드리지 않도록 core 함수를 감싸는 얇은 라우팅 계층입니다.
+ * Server 모드(PC 서버) 및 RONA Desktop 양방향 타깃 라우팅 계층입니다.
+ * 모바일 Android 온디바이스 실행 경로는 변경하지 않습니다.
  */
 
 type Rest<F extends (...args: never[]) => unknown> = F extends (first: never, ...rest: infer R) => unknown ? R : never;
+
+let lastDesktopServerSettings: Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken'> | null = null;
+
+function isDesktopMobileLlm(settings: Pick<EngineSettings, 'desktopLlmTarget'>): boolean {
+  return isDesktopApp() && settings.desktopLlmTarget === 'mobile_node';
+}
+
+function isDesktopMobileImage(settings: Pick<EngineSettings, 'desktopImageTarget'>): boolean {
+  return isDesktopApp() && settings.desktopImageTarget === 'mobile_node';
+}
 
 // ───────────── LLM ─────────────
 
@@ -39,6 +57,20 @@ export function sendLocalLlmChat(
   settings: EngineSettings,
   ...rest: Rest<typeof coreSendLocalLlmChat>
 ): ReturnType<typeof coreSendLocalLlmChat> {
+  if (isDesktopApp()) {
+    lastDesktopServerSettings = {
+      pcServerBaseUrl: settings.pcServerBaseUrl,
+      pcServerAccessToken: settings.pcServerAccessToken,
+    };
+    if (settings.desktopAuxiliaryRoute) {
+      const [systemInstruction, messages, signal] = rest;
+      return generateAuxiliaryViaPcServer(settings, systemInstruction, messages, signal);
+    }
+    if (isDesktopMobileLlm(settings)) {
+      const [systemInstruction, messages, signal, , onStream] = rest;
+      return chatViaMobileNode(settings, systemInstruction, messages, signal, onStream);
+    }
+  }
   return coreSendLocalLlmChat(isPcServerLlm(settings) ? buildServerLlmSettings(settings) : settings, ...rest);
 }
 
@@ -52,11 +84,20 @@ export function sendVisionLlmPrompt(
 export function resolveLocalExecutionModelLabel(
   settings: Pick<
     EngineSettings,
-    'activeLlmRuntime' | 'llmModelName' | 'pcServerLlmActive' | 'pcServerLlmModelLabel' | 'pcServerLlmModelId'
+    | 'activeLlmRuntime'
+    | 'llmModelName'
+    | 'pcServerLlmActive'
+    | 'pcServerLlmModelLabel'
+    | 'pcServerLlmModelId'
+    | 'desktopLlmTarget'
+    | 'mobileNodeLlmModelId'
   >,
   serverModel?: string,
   explicitLocalName?: string
 ): string {
+  if (isDesktopMobileLlm(settings)) {
+    return (serverModel || '').trim() || (settings.mobileNodeLlmModelId || '').trim() || '모바일 노드';
+  }
   if (isPcServerLlm(settings)) {
     return (
       (serverModel || '').trim() ||
@@ -72,7 +113,7 @@ export async function ensureLocalLlmLoaded(
   settings: EngineSettings,
   ...rest: Rest<typeof coreEnsureLocalLlmLoaded>
 ): Promise<void> {
-  if (isPcServerLlm(settings)) return;
+  if (isPcServerLlm(settings) || isDesktopMobileLlm(settings)) return;
   await coreEnsureLocalLlmLoaded(settings, ...rest);
 }
 
@@ -82,18 +123,47 @@ export function runWithLocalLlmLifecycle<T>(
   task: () => Promise<T>,
   options?: Parameters<typeof coreRunWithLocalLlmLifecycle>[3]
 ): Promise<T> {
-  if (isPcServerLlm(settings)) return task();
+  if (isPcServerLlm(settings) || isDesktopMobileLlm(settings)) return task();
   return coreRunWithLocalLlmLifecycle(settings, models, task, options);
 }
 
 export const runWithAuxiliaryRouting: typeof coreRunWithAuxiliaryRouting = (options) => {
-  if (!isPcServerLlm(options.baseSettings as EngineSettings)) return coreRunWithAuxiliaryRouting(options);
+  const base = options.baseSettings as EngineSettings;
+  if (isDesktopApp() && base.pcServerBaseUrl) {
+    const auxSettings: EngineSettings = {
+      ...base,
+      desktopAuxiliaryRoute: true,
+    };
+    const label =
+      base.desktopAuxTarget === 'mobile_node'
+        ? '모바일 AI Core / PC CUDA'
+        : base.desktopAuxTarget === 'same_as_main'
+          ? 'PC 메인 LLM'
+          : 'PC CUDA 보조 LLM';
+    const ac = new AbortController();
+    const outer = options.signal;
+    const onAbort = () => ac.abort();
+    if (outer) {
+      if (outer.aborted) ac.abort();
+      else outer.addEventListener('abort', onAbort, { once: true });
+    }
+    return options
+      .task(auxSettings, ac.signal, {
+        usedAuxModel: true,
+        fallbackUsed: false,
+        executionLabel: label,
+      })
+      .finally(() => {
+        outer?.removeEventListener('abort', onAbort);
+      });
+  }
+  if (!isPcServerLlm(base)) return coreRunWithAuxiliaryRouting(options);
   // Server 모드에서는 보조 작업도 항상 같은 서버 모델(main)로 실행합니다.
-  const prev = options.baseSettings.auxiliaryModelRouting;
+  const prev = base.auxiliaryModelRouting;
   return coreRunWithAuxiliaryRouting({
     ...options,
     baseSettings: {
-      ...options.baseSettings,
+      ...base,
       auxiliaryModelRouting: {
         autoRamGuard: false,
         ramThresholdGB: 3.5,
@@ -111,7 +181,7 @@ export const runWithAuxiliaryRouting: typeof coreRunWithAuxiliaryRouting = (opti
 // ───────────── 이미지 ─────────────
 
 export function isOnDeviceLocalImageBackend(settings: EngineSettings): boolean {
-  if (isPcServerImage(settings)) return false;
+  if (isPcServerImage(settings) || isDesktopMobileImage(settings)) return false;
   return coreIsOnDeviceLocalImageBackend(settings);
 }
 
@@ -120,11 +190,18 @@ export function runWithImageBackendLifecycle<T>(
   task: () => Promise<T>,
   options?: Parameters<typeof coreRunWithImageBackendLifecycle>[2]
 ): Promise<T> {
-  if (isPcServerImage(settings)) return task();
+  if (isPcServerImage(settings) || isDesktopMobileImage(settings)) return task();
   return coreRunWithImageBackendLifecycle(settings, task, options);
 }
 
 export function generateStudioImage(settings: EngineSettings, params: GenerateImageParams): Promise<GenerateImageResult> {
+  if (isDesktopMobileImage(settings)) {
+    lastDesktopServerSettings = {
+      pcServerBaseUrl: settings.pcServerBaseUrl,
+      pcServerAccessToken: settings.pcServerAccessToken,
+    };
+    return generateSdViaMobileNode(settings, params);
+  }
   if (isPcServerImage(settings)) return generatePcServerImage(settings, params);
   return coreGenerateStudioImage(settings, params);
 }
@@ -133,6 +210,25 @@ export async function testImageBackendConnection(
   settings: EngineSettings,
   overrideBackend?: ImageBackendMode | 'server'
 ): Promise<ImageBackendProbeResult> {
+  if (overrideBackend === undefined && isDesktopMobileImage(settings)) {
+    const t0 = performance.now();
+    try {
+      const st = await fetchMobileNodeStatus(settings);
+      return {
+        ok: Boolean(st.ping?.reachable),
+        latencyMs: st.ping?.latencyMs ?? Math.round(performance.now() - t0),
+        message: st.ping?.reachable
+          ? `${st.ping.deviceName || '모바일 노드'} 연결됨 (${st.ping.latencyMs}ms)`
+          : st.ping?.error || '모바일 노드에 연결할 수 없습니다.',
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        latencyMs: Math.round(performance.now() - t0),
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
   if (overrideBackend === 'server' || (overrideBackend === undefined && isPcServerImage(settings))) {
     const res = await testPcServerConnection(settings);
     return { ok: res.ok, latencyMs: res.latencyMs, message: res.message, models: res.models };
@@ -142,5 +238,8 @@ export async function testImageBackendConnection(
 
 export function cancelSdStudioGeneration(): void {
   cancelActivePcServerImageJob();
+  if (isDesktopApp() && lastDesktopServerSettings?.pcServerBaseUrl) {
+    void cancelMobileNodeWork(lastDesktopServerSettings);
+  }
   coreCancelSdStudioGeneration();
 }

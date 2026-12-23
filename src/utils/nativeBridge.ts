@@ -793,7 +793,35 @@ export interface RpgMakerNativeGame {
   pcLaunchMode?: 'wrapper' | 'direct_exe';
 }
 
+export interface MobileNodeStatusResult {
+  ok: boolean;
+  running: boolean;
+  port: number;
+  token: string;
+  deviceName?: string;
+  soc?: string;
+  lanIps: string[];
+  urls: string[];
+  primaryUrl: string;
+  batteryPercent?: number;
+  thermalStatus?: number;
+  capabilities?: {
+    llm: boolean;
+    sd: boolean;
+    upscale: boolean;
+    aiCore: boolean;
+  };
+  enginesRunning?: {
+    llm: boolean;
+    sd: boolean;
+  };
+}
+
 export interface KoraOnDevicePlugin {
+  startMobileNode?(options?: { port?: number }): Promise<MobileNodeStatusResult>;
+  stopMobileNode?(): Promise<MobileNodeStatusResult>;
+  getMobileNodeStatus?(): Promise<MobileNodeStatusResult>;
+  rotateMobileNodeToken?(): Promise<MobileNodeStatusResult>;
   getEngineStatus(options?: { light?: boolean }): Promise<OnDeviceEngineStatus>;
   getHardwareMetrics(): Promise<DeviceHardwareMetrics>;
   cleanupDeviceMemory(): Promise<CleanupMemoryResult>;
@@ -1641,6 +1669,44 @@ export function isNativeAndroidApp(): boolean {
   } catch {
     return false;
   }
+}
+
+const EMPTY_MOBILE_NODE_STATUS: MobileNodeStatusResult = {
+  ok: false,
+  running: false,
+  port: 18790,
+  token: '',
+  lanIps: [],
+  urls: [],
+  primaryUrl: '',
+};
+
+export async function startMobileNode(options?: { port?: number }): Promise<MobileNodeStatusResult> {
+  if (!isNativeAndroidApp() || typeof KoraOnDevice.startMobileNode !== 'function') {
+    return { ...EMPTY_MOBILE_NODE_STATUS };
+  }
+  return KoraOnDevice.startMobileNode(options);
+}
+
+export async function stopMobileNode(): Promise<MobileNodeStatusResult> {
+  if (!isNativeAndroidApp() || typeof KoraOnDevice.stopMobileNode !== 'function') {
+    return { ...EMPTY_MOBILE_NODE_STATUS };
+  }
+  return KoraOnDevice.stopMobileNode();
+}
+
+export async function getMobileNodeStatus(): Promise<MobileNodeStatusResult> {
+  if (!isNativeAndroidApp() || typeof KoraOnDevice.getMobileNodeStatus !== 'function') {
+    return { ...EMPTY_MOBILE_NODE_STATUS };
+  }
+  return KoraOnDevice.getMobileNodeStatus();
+}
+
+export async function rotateMobileNodeToken(): Promise<MobileNodeStatusResult> {
+  if (!isNativeAndroidApp() || typeof KoraOnDevice.rotateMobileNodeToken !== 'function') {
+    return { ...EMPTY_MOBILE_NODE_STATUS };
+  }
+  return KoraOnDevice.rotateMobileNodeToken();
 }
 
 /**

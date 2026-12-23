@@ -233,6 +233,40 @@ public class KoraOnDevicePlugin extends Plugin {
             }
         });
         IO_EXECUTOR.execute(this::ensureManagedGameDirsHiddenFromMediaStore);
+        restoreMobileNodeIfPersistedEnabled();
+    }
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        restoreMobileNodeIfPersistedEnabled();
+    }
+
+    private void restoreMobileNodeIfPersistedEnabled() {
+        final Context rawCtx = getContext();
+        final Context appCtx = rawCtx != null
+            ? (rawCtx.getApplicationContext() != null ? rawCtx.getApplicationContext() : rawCtx)
+            : null;
+        if (appCtx == null) return;
+        if (!RonaMobileNodeServer.isPersistedEnabled(appCtx)) return;
+        final int savedPort = RonaMobileNodeServer.getPersistedPort(appCtx);
+        IO_EXECUTOR.execute(() -> {
+            try {
+                if (!RonaMobileNodeServer.isPersistedEnabled(appCtx)) return;
+                RonaMobileNodeServer srv = getOrCreateMobileNodeServer();
+                boolean wasRunning = srv.isRunning();
+                boolean standbyActive = KoraKeepAliveService.isMobileNodeStandbyActive();
+                if (!wasRunning || !standbyActive) {
+                    JSONObject status = srv.start(savedPort);
+                    try {
+                        notifyListeners("mobileNodeStatusChanged", new JSObject(status.toString()));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            } catch (Throwable t) {
+                android.util.Log.w("KoraOnDevicePlugin", "모바일 노드 자동 복원 실패: " + t.getMessage());
+            }
+        });
     }
 
     private static ExecutorService newLifecycleDaemonPool(final String namePrefix, int threads) {
@@ -18984,7 +19018,10 @@ public class KoraOnDevicePlugin extends Plugin {
         final int requestedPort = safeInt(call, "port", RonaMobileNodeServer.DEFAULT_PORT);
         IO_EXECUTOR.execute(() -> {
             try {
-                JSONObject status = getOrCreateMobileNodeServer().start(requestedPort);
+                RonaMobileNodeServer srv = getOrCreateMobileNodeServer();
+                srv.start(requestedPort);
+                srv.setPersistedEnabled(true, srv.getPort());
+                JSONObject status = srv.buildStatusJson();
                 call.resolve(new JSObject(status.toString()));
             } catch (Throwable t) {
                 call.reject("모바일 노드 서버 시작 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
@@ -18994,8 +19031,13 @@ public class KoraOnDevicePlugin extends Plugin {
 
     @PluginMethod
     public void stopMobileNode(PluginCall call) {
+        final Context rawCtx = getContext();
+        final Context appCtx = rawCtx != null
+            ? (rawCtx.getApplicationContext() != null ? rawCtx.getApplicationContext() : rawCtx)
+            : null;
         IO_EXECUTOR.execute(() -> {
             try {
+                RonaMobileNodeServer.setPersistedEnabled(appCtx, false);
                 RonaMobileNodeServer srv = mobileNodeServer;
                 JSONObject status = srv != null ? srv.stop() : getOrCreateMobileNodeServer().buildStatusJson();
                 call.resolve(new JSObject(status.toString()));

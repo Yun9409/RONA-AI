@@ -73,7 +73,11 @@ export function ensureImageHubBootstrapped(): void {
       parseExtraHeadersJson,
       recordHttpFallbackForOrigin,
       recordHttpsUpgradeForOrigin,
-      resolveEffectiveHttpUrl,
+      resolveEffectiveHttpUrl: (rawUrl: string) => {
+        const trimmed = (rawUrl || '').trim();
+        if (trimmed.startsWith('/')) return trimmed;
+        return resolveEffectiveHttpUrl(trimmed);
+      },
       sanitizeBearerToken,
     },
     ai: {

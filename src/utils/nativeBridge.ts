@@ -796,6 +796,7 @@ export interface RpgMakerNativeGame {
 export interface MobileNodeStatusResult {
   ok: boolean;
   running: boolean;
+  persistedEnabled?: boolean;
   port: number;
   token: string;
   deviceName?: string;

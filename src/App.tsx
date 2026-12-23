@@ -141,7 +141,13 @@ import {
   schedulePersistedWrite,
 } from './utils/studioPersistenceIdb';
 import { normalizeUrl } from './utils/localBackends';
-import { isDesktopApp, isNativeAndroidApp, KoraOnDevice } from './utils/nativeBridge';
+import {
+  getMobileNodeStatus,
+  isDesktopApp,
+  isNativeAndroidApp,
+  KoraOnDevice,
+  startMobileNode,
+} from './utils/nativeBridge';
 import { bootstrapDesktopApp } from './utils/desktopBridgeAdapter';
 import {
   attachRonaSyncHost,
@@ -609,6 +615,14 @@ export default function App() {
     if (isNativeAndroidApp()) {
       document.documentElement.dataset.nativeAndroid = 'true';
       void syncRonaModulesFromNativeVault();
+      void getMobileNodeStatus()
+        .then((st) => {
+          if (st?.persistedEnabled && !st.running) {
+            return startMobileNode({ port: st.port || 18790 });
+          }
+          return undefined;
+        })
+        .catch(() => undefined);
     } else if (isDesktopApp()) {
       document.documentElement.dataset.ronaDesktop = 'true';
       void bootstrapDesktopApp(() => latestSettingsRef.current, updateSettings);

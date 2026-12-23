@@ -450,10 +450,12 @@ public class MainActivity extends BridgeActivity {
             destroyTempWebView(v);
         }
         if (isFinishing()) {
-            try {
-                stopService(new Intent(this, KoraKeepAliveService.class));
-            } catch (Throwable ignored) {
-                // Ignore
+            if (!KoraKeepAliveService.isMobileNodeStandbyActive()) {
+                try {
+                    stopService(new Intent(this, KoraKeepAliveService.class));
+                } catch (Throwable ignored) {
+                    // Ignore
+                }
             }
             try {
                 stopService(new Intent(this, KoraPcImeOverlayService.class));

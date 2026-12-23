@@ -419,6 +419,8 @@ public class KoraKeepAliveService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP_MOBILE_NODE.equals(intent.getAction())) {
+            // 상단 알림창의 [대기 중지]를 직접 누른 경우에만 영구 ON 상태를 false로 변경합니다.
+            RonaMobileNodeServer.setPersistedEnabled(getApplicationContext(), false);
             final Runnable stopCallback;
             final boolean hasOtherTasks;
             synchronized (LOCK) {

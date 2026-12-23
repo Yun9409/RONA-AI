@@ -1,4 +1,5 @@
 import { strFromU8, unzipSync } from 'fflate';
+import { getDesktopBridge } from '../utils/desktopBridgeAdapter';
 import { isNativeAndroidApp, KoraOnDevice } from '../utils/nativeBridge';
 import {
   RONA_BRIDGE_VERSION,
@@ -20,6 +21,7 @@ const STORE_BLOBS = 'blobs';
 const STORE_MODULE_VERSIONS = 'module_versions';
 
 const MODULES_REGISTRY_STORAGE_KEY = 'rona_installed_modules_registry_v1';
+const USER_REMOVED_MODULES_STORAGE_KEY = 'rona_user_removed_modules_v1';
 const OTA_CATALOG_CACHE_STORAGE_KEY = 'rona_ota_catalog_cache_v1';
 const MAX_RETAINED_MODULE_VERSIONS = 3;
 
@@ -177,6 +179,16 @@ export function bytesToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const clean = String(b64 || '').replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+  const bin = atob(clean);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
 }
 
 export function slugifyModuleId(raw: string): string {
@@ -730,6 +742,72 @@ type ModulesListener = (modules: RonaInstalledModuleRecord[]) => void;
 const modulesListeners = new Set<ModulesListener>();
 let cachedModulesRegistry: RonaInstalledModuleRecord[] | null = null;
 
+function readUserRemovedModulesFromStorage(): string[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(USER_REMOVED_MODULES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const unique = new Set<string>();
+    for (const item of parsed) {
+      if (typeof item === 'string' && item.trim()) {
+        unique.add(slugifyModuleId(item));
+      }
+    }
+    return Array.from(unique);
+  } catch {
+    return [];
+  }
+}
+
+function writeUserRemovedModulesToStorage(ids: string[]): string[] {
+  const unique = Array.from(
+    new Set(
+      ids
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        .map((id) => slugifyModuleId(id))
+    )
+  );
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(USER_REMOVED_MODULES_STORAGE_KEY, JSON.stringify(unique));
+    }
+  } catch {
+    // Ignore storage quota limits
+  }
+  return unique;
+}
+
+/**
+ * 사용자가 앱 관리 → 모듈에서 직접 [제거]한 모듈 ID 목록(기기별 로컬 영구 제외 목록).
+ * 번들 모듈 자동 설치·복구 로직은 이 목록에 포함된 모듈을 자동으로 다시 설치하지 않으며,
+ * 기기별 독립 설정이므로 RONA Sync 동기화 대상에서 제외됩니다.
+ */
+export function getUserRemovedRonaModules(): string[] {
+  return readUserRemovedModulesFromStorage();
+}
+
+export function isRonaModuleUserRemoved(moduleId: string): boolean {
+  const cleanId = slugifyModuleId(moduleId);
+  if (!cleanId) return false;
+  return readUserRemovedModulesFromStorage().includes(cleanId);
+}
+
+export function markRonaModuleUserRemoved(moduleId: string): string[] {
+  const cleanId = slugifyModuleId(moduleId);
+  const current = readUserRemovedModulesFromStorage();
+  if (!cleanId || current.includes(cleanId)) return current;
+  return writeUserRemovedModulesToStorage([...current, cleanId]);
+}
+
+export function clearRonaModuleUserRemoved(moduleId: string): string[] {
+  const cleanId = slugifyModuleId(moduleId);
+  const current = readUserRemovedModulesFromStorage();
+  if (!cleanId || !current.includes(cleanId)) return current;
+  return writeUserRemovedModulesToStorage(current.filter((id) => id !== cleanId));
+}
+
 function readRegistryFromLocalStorage(): RonaInstalledModuleRecord[] {
   try {
     const raw = localStorage.getItem(MODULES_REGISTRY_STORAGE_KEY);
@@ -917,7 +995,7 @@ function upsertModuleRecord(
 export async function installRonaModuleFromZipBytes(
   zipBytes: Uint8Array,
   fallbackName: string,
-  opts?: { repo?: string }
+  opts?: { repo?: string; preserveUserRemoved?: boolean }
 ): Promise<RonaInstalledModuleRecord> {
   const rawEntries = unzipSync(zipBytes);
   const parsed = detectAndParseRonaExtensionZip(rawEntries, fallbackName);
@@ -1022,6 +1100,10 @@ export async function installRonaModuleFromZipBytes(
     record.versions.map((v) => v.version)
   );
 
+  if (!opts?.preserveUserRemoved) {
+    clearRonaModuleUserRemoved(moduleId);
+  }
+
   return record;
 }
 
@@ -1122,29 +1204,66 @@ export async function installRonaModuleFromOta(
       bundle,
       record.versions.map((v) => v.version)
     );
+    clearRonaModuleUserRemoved(moduleId);
     return record;
   }
 
-  // Web / Desktop runtime: try direct HTTPS fetch first, then local dev server trusted proxy if CORS-redirected
+  // Web / Desktop runtime: Electron Desktop에서는 desktop:http-fetch IPC를 최우선 사용해 CORS를 우회하고,
+  // 실패 시 직접 fetch → 개발 프록시 → 내장 번들 zip 순으로 폴백합니다.
   let zipBytes: Uint8Array | null = null;
-  try {
-    const resp = await fetch(resolvedDownloadUrl);
-    if (resp.ok) {
-      zipBytes = new Uint8Array(await resp.arrayBuffer());
+  const desktopBridge = getDesktopBridge();
+  if (desktopBridge?.httpFetch) {
+    try {
+      const ipcRes = await desktopBridge.httpFetch({
+        url: resolvedDownloadUrl,
+        method: 'GET',
+        expectBinary: true,
+        timeoutMs: 60000,
+      });
+      if (ipcRes.ok && ipcRes.base64) {
+        zipBytes = base64ToBytes(ipcRes.base64);
+      }
+    } catch {
+      // 다음 경로로 폴백
     }
-  } catch {
-    // GitHub release 302 redirect may block browser CORS in web preview
   }
   if (!zipBytes) {
-    const proxyResp = await fetch(
-      `/api/ota-module-zip?url=${encodeURIComponent(resolvedDownloadUrl)}`
-    );
-    if (!proxyResp.ok) {
-      throw new Error(`OTA ZIP 다운로드 실패 (HTTP ${proxyResp.status})`);
+    try {
+      const resp = await fetch(resolvedDownloadUrl);
+      if (resp.ok) {
+        zipBytes = new Uint8Array(await resp.arrayBuffer());
+      }
+    } catch {
+      // GitHub release 302 redirect may block browser CORS in web preview
     }
-    zipBytes = new Uint8Array(await proxyResp.arrayBuffer());
   }
-  return installRonaModuleFromZipBytes(zipBytes, entry.name, { repo: entry.repo });
+  if (!zipBytes) {
+    try {
+      const proxyResp = await fetch(
+        `/api/ota-module-zip?url=${encodeURIComponent(resolvedDownloadUrl)}`
+      );
+      if (proxyResp.ok) {
+        zipBytes = new Uint8Array(await proxyResp.arrayBuffer());
+      }
+    } catch {
+      // 로컬 번들 폴백 시도
+    }
+  }
+  if (!zipBytes && desktopBridge) {
+    const localZipResp = await fetch(`/desktop-modules/${slugifyModuleId(entry.id)}.zip`, {
+      cache: 'no-store',
+    });
+    if (localZipResp.ok) {
+      zipBytes = new Uint8Array(await localZipResp.arrayBuffer());
+    }
+  }
+  if (!zipBytes) {
+    throw new Error(`OTA ZIP 다운로드 실패 (${entry.name})`);
+  }
+  const installed = await installRonaModuleFromZipBytes(zipBytes, entry.name, { repo: entry.repo });
+  clearRonaModuleUserRemoved(entry.id);
+  clearRonaModuleUserRemoved(installed.moduleId);
+  return installed;
 }
 
 /**
@@ -1252,6 +1371,7 @@ export async function uninstallRonaModule(moduleId: string): Promise<void> {
   await deleteAllModuleVersionBundlesFromIdb(cleanId).catch(() => undefined);
 
   const next = current.filter((m) => m.moduleId !== cleanId);
+  markRonaModuleUserRemoved(cleanId);
   writeRegistryToLocalStorage(next);
 }
 
@@ -1272,6 +1392,9 @@ export async function syncRonaModulesFromNativeVault(): Promise<RonaInstalledMod
     for (const nativeMod of res.modules) {
       const moduleId = slugifyModuleId(nativeMod.moduleId);
       if (!moduleId || !Array.isArray(nativeMod.versions) || nativeMod.versions.length === 0) {
+        continue;
+      }
+      if (isRonaModuleUserRemoved(moduleId)) {
         continue;
       }
       const parsedVersions: RonaInstalledModuleVersion[] = nativeMod.versions.map((v) => {
@@ -1364,6 +1487,25 @@ export function loadCachedOtaModuleCatalog(): RonaOtaModuleCatalog | null {
 }
 
 async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 8000): Promise<T | null> {
+  const desktopBridge = getDesktopBridge();
+  if (desktopBridge?.httpFetch && /^https:\/\//i.test(url)) {
+    try {
+      const ipcRes = await desktopBridge.httpFetch({
+        url,
+        method: 'GET',
+        headers: { Accept: 'application/json, text/plain, */*' },
+        timeoutMs,
+      });
+      if (ipcRes.ok && typeof ipcRes.text === 'string') {
+        const text = ipcRes.text.replace(/^\uFEFF/, '').trim();
+        if (text && (text[0] === '{' || text[0] === '[')) {
+          return JSON.parse(text) as T;
+        }
+      }
+    } catch {
+      // 일반 fetch 폴백
+    }
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {

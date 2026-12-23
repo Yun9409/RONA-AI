@@ -402,20 +402,27 @@ interface BundledDesktopModuleCatalog {
 
 let desktopBootstrapStarted = false;
 
-async function syncDesktopBundledMiniApps(): Promise<void> {
+export async function syncDesktopBundledMiniApps(): Promise<void> {
   try {
     const res = await fetch('/desktop-modules/catalog.json', { cache: 'no-store' });
     if (!res.ok) return;
     const catalog = (await res.json()) as BundledDesktopModuleCatalog;
     if (!catalog || !Array.isArray(catalog.modules) || catalog.modules.length === 0) return;
 
-    const { compareSemver, getInstalledRonaModules, installRonaModuleFromZipBytes } = await import(
-      '../sdk/ronaExtensionStore'
-    );
+    const {
+      compareSemver,
+      getInstalledRonaModules,
+      installRonaModuleFromZipBytes,
+      isRonaModuleUserRemoved,
+    } = await import('../sdk/ronaExtensionStore');
     const installed = getInstalledRonaModules();
 
     for (const mod of catalog.modules) {
       if (!mod?.id || !mod?.zipPath) continue;
+      // 사용자가 [제거]한 번들 모듈은 재시작·업데이트 시 절대 자동 재설치하지 않습니다.
+      if (isRonaModuleUserRemoved(mod.id)) {
+        continue;
+      }
       const existing = installed.find((m) => m.moduleId === mod.id);
       if (existing && compareSemver(existing.activeVersion, mod.version) >= 0) {
         continue;
@@ -424,7 +431,9 @@ async function syncDesktopBundledMiniApps(): Promise<void> {
         const zipRes = await fetch(mod.zipPath, { cache: 'no-store' });
         if (!zipRes.ok) continue;
         const zipBytes = new Uint8Array(await zipRes.arrayBuffer());
-        await installRonaModuleFromZipBytes(zipBytes, `${mod.id}.zip`);
+        await installRonaModuleFromZipBytes(zipBytes, `${mod.id}.zip`, {
+          preserveUserRemoved: true,
+        });
       } catch (err) {
         console.warn(`[RONA Desktop] 번들 미니앱(${mod.id}) 설치 건너뜀:`, err);
       }

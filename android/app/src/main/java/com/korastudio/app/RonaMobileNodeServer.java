@@ -52,6 +52,8 @@ public class RonaMobileNodeServer {
     private static final int CLIENT_SO_TIMEOUT_MS = 180_000;
     private static final String PREFS_NAME = "kora_mobile_node_prefs";
     private static final String PREF_TOKEN_KEY = "mobile_node_bearer_token_v1";
+    private static final String PREF_ENABLED_KEY = "mobile_node_enabled_v1";
+    private static final String PREF_PORT_KEY = "mobile_node_port_v1";
 
     public interface HostDelegate {
         Context getAppContext();
@@ -104,6 +106,59 @@ public class RonaMobileNodeServer {
 
     public int getPort() {
         return boundPort;
+    }
+
+    public static boolean isPersistedEnabled(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            return prefs.getBoolean(PREF_ENABLED_KEY, false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public boolean isPersistedEnabled() {
+        return isPersistedEnabled(delegate.getAppContext());
+    }
+
+    public static int getPersistedPort(Context ctx) {
+        if (ctx == null) return DEFAULT_PORT;
+        try {
+            Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int p = prefs.getInt(PREF_PORT_KEY, DEFAULT_PORT);
+            return (p >= 1024 && p <= 65535) ? p : DEFAULT_PORT;
+        } catch (Throwable ignored) {
+            return DEFAULT_PORT;
+        }
+    }
+
+    public int getPersistedPort() {
+        return getPersistedPort(delegate.getAppContext());
+    }
+
+    public static void setPersistedEnabled(Context ctx, boolean enabled, int port) {
+        if (ctx == null) return;
+        try {
+            Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            SharedPreferences.Editor editor = prefs.edit().putBoolean(PREF_ENABLED_KEY, enabled);
+            if (port >= 1024 && port <= 65535) {
+                editor.putInt(PREF_PORT_KEY, port);
+            }
+            editor.apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void setPersistedEnabled(Context ctx, boolean enabled) {
+        setPersistedEnabled(ctx, enabled, -1);
+    }
+
+    public void setPersistedEnabled(boolean enabled, int port) {
+        setPersistedEnabled(delegate.getAppContext(), enabled, port);
     }
 
     public synchronized String getOrCreateToken() {
@@ -184,6 +239,18 @@ public class RonaMobileNodeServer {
     public JSONObject start(int requestedPort) throws IOException {
         synchronized (lifecycleLock) {
             if (isRunning()) {
+                Context ctx = delegate.getAppContext();
+                if (ctx != null && !KoraKeepAliveService.isMobileNodeStandbyActive()) {
+                    List<String> ips = listLanIpv4Addresses();
+                    String addrLabel = ips.isEmpty()
+                        ? ("포트 " + this.boundPort)
+                        : (ips.get(0) + ":" + this.boundPort);
+                    KoraKeepAliveService.setMobileNodeStandby(ctx, true, addrLabel, () -> {
+                        setPersistedEnabled(false, this.boundPort);
+                        stop();
+                        delegate.onMobileNodeStoppedFromNotification();
+                    });
+                }
                 return buildStatusJson();
             }
             getOrCreateToken();
@@ -235,6 +302,7 @@ public class RonaMobileNodeServer {
                     ? ("포트 " + this.boundPort)
                     : (ips.get(0) + ":" + this.boundPort);
                 KoraKeepAliveService.setMobileNodeStandby(ctx, true, addrLabel, () -> {
+                    setPersistedEnabled(false, this.boundPort);
                     stop();
                     delegate.onMobileNodeStoppedFromNotification();
                 });
@@ -288,6 +356,7 @@ public class RonaMobileNodeServer {
             }
             obj.put("ok", true);
             obj.put("running", active);
+            obj.put("persistedEnabled", isPersistedEnabled());
             obj.put("port", port);
             obj.put("token", getOrCreateToken());
             obj.put("deviceName", Build.MANUFACTURER + " " + Build.MODEL);

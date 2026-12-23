@@ -822,6 +822,8 @@ export interface KoraOnDevicePlugin {
   stopMobileNode?(): Promise<MobileNodeStatusResult>;
   getMobileNodeStatus?(): Promise<MobileNodeStatusResult>;
   rotateMobileNodeToken?(): Promise<MobileNodeStatusResult>;
+  isIgnoringBatteryOptimizations?(): Promise<{ ok: boolean; ignoring: boolean }>;
+  openBatteryOptimizationSettings?(): Promise<{ ok: boolean; target?: string }>;
   getEngineStatus(options?: { light?: boolean }): Promise<OnDeviceEngineStatus>;
   getHardwareMetrics(): Promise<DeviceHardwareMetrics>;
   cleanupDeviceMemory(): Promise<CleanupMemoryResult>;
@@ -1607,6 +1609,10 @@ export interface KoraOnDevicePlugin {
     eventName: 'mlKitAgentEvent',
     listenerFunc: (event: MlKitAgentEvent) => void
   ): Promise<{ remove: () => Promise<void> }>;
+  addListener?(
+    eventName: 'mobileNodeStatusChanged',
+    listenerFunc: (event: MobileNodeStatusResult) => void
+  ): Promise<{ remove: () => Promise<void> }>;
 }
 
 const RawKoraOnDevice = registerPlugin<KoraOnDevicePlugin>('KoraOnDevice');
@@ -1707,6 +1713,20 @@ export async function rotateMobileNodeToken(): Promise<MobileNodeStatusResult> {
     return { ...EMPTY_MOBILE_NODE_STATUS };
   }
   return KoraOnDevice.rotateMobileNodeToken();
+}
+
+export async function isIgnoringBatteryOptimizations(): Promise<{ ok: boolean; ignoring: boolean }> {
+  if (!isNativeAndroidApp() || typeof KoraOnDevice.isIgnoringBatteryOptimizations !== 'function') {
+    return { ok: false, ignoring: true };
+  }
+  return KoraOnDevice.isIgnoringBatteryOptimizations();
+}
+
+export async function openBatteryOptimizationSettings(): Promise<{ ok: boolean; target?: string }> {
+  if (!isNativeAndroidApp() || typeof KoraOnDevice.openBatteryOptimizationSettings !== 'function') {
+    return { ok: false };
+  }
+  return KoraOnDevice.openBatteryOptimizationSettings();
 }
 
 /**

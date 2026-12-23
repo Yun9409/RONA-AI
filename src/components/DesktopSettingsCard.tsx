@@ -16,8 +16,14 @@ import {
   type DesktopServerInfo,
   type DesktopSettings,
 } from '../utils/desktopBridgeAdapter';
+import type { EngineSettings } from '../types/studio';
+import { DataSyncSettingsCard } from './DataSyncSettingsCard';
 
-export const DesktopSettingsCard: React.FC = () => {
+interface DesktopSettingsCardProps {
+  settings?: Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken'>;
+}
+
+export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({ settings: appSettings }) => {
   const bridge = getDesktopBridge();
   const [settings, setSettings] = useState<DesktopSettings>({
     closeToTray: true,
@@ -255,7 +261,17 @@ export const DesktopSettingsCard: React.FC = () => {
         </label>
       </div>
 
-      {/* 트레이 최소화 / 완전 종료 버튼 */}
+      {/* 실시간 양방향 데이터 동기화 */}
+      <DataSyncSettingsCard
+        settings={
+          appSettings ??
+          (serverInfo
+            ? { pcServerBaseUrl: serverInfo.baseUrl, pcServerAccessToken: serverInfo.authToken }
+            : undefined)
+        }
+      />
+
+      {/* 트레이 최소화 / 종료 버튼 */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <button
           type="button"

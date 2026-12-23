@@ -20,6 +20,7 @@ import {
 import type { RonaServerModelItem, RonaServerModelsCatalog } from '../sdk/ronaSdkTypes';
 import type { ActiveLoraItem, EngineSettings } from '../types/studio';
 import { NumericInput } from './NumericInput';
+import { DataSyncSettingsCard } from './DataSyncSettingsCard';
 import {
   describePcServerStatus,
   fetchPcServerEngineSettings,
@@ -1500,6 +1501,9 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({ mo
               )}
             </>
           )}
+          <div className="pt-1">
+            <DataSyncSettingsCard settings={settings} />
+          </div>
         </div>
       )}
     </div>

@@ -1894,7 +1894,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         )}
 
         {/* SYSTEM TAB — Conditional Desktop App Settings Card (Electron only) */}
-        {activeSection === 'general' && <DesktopSettingsCard />}
+        {activeSection === 'general' && <DesktopSettingsCard settings={settings} />}
 
         {/* SYSTEM TAB — Conditional Desktop Mobile Node Connection Card (Electron only) */}
         {activeSection === 'general' && (

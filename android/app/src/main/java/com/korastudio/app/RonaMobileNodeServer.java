@@ -70,6 +70,7 @@ public class RonaMobileNodeServer {
         String getSdLoadedModel();
         JSONObject generateAiCoreSync(JSONObject body) throws AiCoreUnavailableException, Exception;
         void cancelAiCore();
+        void onMobileNodeStoppedFromNotification();
     }
 
     public static final class AiCoreUnavailableException extends Exception {
@@ -229,7 +230,14 @@ public class RonaMobileNodeServer {
 
             Context ctx = delegate.getAppContext();
             if (ctx != null) {
-                KoraKeepAliveService.setTaskActive(ctx, "mobile_node_server", true);
+                List<String> ips = listLanIpv4Addresses();
+                String addrLabel = ips.isEmpty()
+                    ? ("포트 " + this.boundPort)
+                    : (ips.get(0) + ":" + this.boundPort);
+                KoraKeepAliveService.setMobileNodeStandby(ctx, true, addrLabel, () -> {
+                    stop();
+                    delegate.onMobileNodeStoppedFromNotification();
+                });
             }
             Log.i(TAG, "모바일 노드 서버 시작됨: 0.0.0.0:" + this.boundPort);
             return buildStatusJson();
@@ -259,7 +267,7 @@ public class RonaMobileNodeServer {
             this.acceptThread = null;
             Context ctx = delegate.getAppContext();
             if (ctx != null) {
-                KoraKeepAliveService.setTaskActive(ctx, "mobile_node_server", false);
+                KoraKeepAliveService.setMobileNodeStandby(ctx, false, "", null);
             }
             Log.i(TAG, "모바일 노드 서버 중지됨");
             return buildStatusJson();
@@ -446,41 +454,47 @@ public class RonaMobileNodeServer {
                 return;
             }
 
-            if ("GET".equals(req.method) && "/api/node/models".equals(req.path)) {
-                writeJsonResponse(out, 200, delegate.buildModelsInfo());
-                return;
-            }
+            Context appCtx = delegate.getAppContext();
+            KoraKeepAliveService.acquireTask(appCtx, "mobile_node_request");
+            try {
+                if ("GET".equals(req.method) && "/api/node/models".equals(req.path)) {
+                    writeJsonResponse(out, 200, delegate.buildModelsInfo());
+                    return;
+                }
 
-            if ("POST".equals(req.method) && "/api/node/llm/chat".equals(req.path)) {
-                handleLlmChat(req, out);
-                return;
-            }
+                if ("POST".equals(req.method) && "/api/node/llm/chat".equals(req.path)) {
+                    handleLlmChat(req, out);
+                    return;
+                }
 
-            if ("POST".equals(req.method) && "/api/node/aicore/generate".equals(req.path)) {
-                handleAiCoreGenerate(req, out);
-                return;
-            }
+                if ("POST".equals(req.method) && "/api/node/aicore/generate".equals(req.path)) {
+                    handleAiCoreGenerate(req, out);
+                    return;
+                }
 
-            if ("POST".equals(req.method) && "/api/node/sd/generate".equals(req.path)) {
-                handleSdGenerate(req, out);
-                return;
-            }
+                if ("POST".equals(req.method) && "/api/node/sd/generate".equals(req.path)) {
+                    handleSdGenerate(req, out);
+                    return;
+                }
 
-            if ("POST".equals(req.method) && "/api/node/sd/upscale".equals(req.path)) {
-                handleSdUpscale(req, out);
-                return;
-            }
+                if ("POST".equals(req.method) && "/api/node/sd/upscale".equals(req.path)) {
+                    handleSdUpscale(req, out);
+                    return;
+                }
 
-            if ("POST".equals(req.method) && "/api/node/cancel".equals(req.path)) {
-                cancelActiveWorkInternal();
-                JSONObject res = new JSONObject();
-                res.put("ok", true);
-                res.put("cancelled", true);
-                writeJsonResponse(out, 200, res);
-                return;
-            }
+                if ("POST".equals(req.method) && "/api/node/cancel".equals(req.path)) {
+                    cancelActiveWorkInternal();
+                    JSONObject res = new JSONObject();
+                    res.put("ok", true);
+                    res.put("cancelled", true);
+                    writeJsonResponse(out, 200, res);
+                    return;
+                }
 
-            writeJsonResponse(out, 404, errorJson("요청한 모바일 노드 경로를 찾을 수 없습니다: " + req.path, "NOT_FOUND"));
+                writeJsonResponse(out, 404, errorJson("요청한 모바일 노드 경로를 찾을 수 없습니다: " + req.path, "NOT_FOUND"));
+            } finally {
+                KoraKeepAliveService.releaseTask("mobile_node_request");
+            }
         } catch (SocketTimeoutException ste) {
             Log.w(TAG, "클라이언트 요청 타임아웃");
         } catch (Throwable t) {

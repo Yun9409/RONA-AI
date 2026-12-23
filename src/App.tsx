@@ -137,6 +137,7 @@ import {
 import { normalizeUrl } from './utils/localBackends';
 import { isDesktopApp, isNativeAndroidApp, KoraOnDevice } from './utils/nativeBridge';
 import { bootstrapDesktopApp } from './utils/desktopBridgeAdapter';
+import { attachRonaSyncHost, scheduleAutoSyncPush } from './utils/ronaSyncClient';
 import { downloadBlobCrossPlatform } from './utils/nativeFileDownload';
 import { syncUnifiedGalleryFromNative } from './utils/imageGalleryIdb';
 import {
@@ -1783,6 +1784,58 @@ export default function App() {
     models,
     settings,
     flushCoreLocalMirror,
+  ]);
+
+  // RONA Sync 양방향 실시간 동기화 연결 (PC 로컬 허브 <-> 모바일)
+  const syncSnapshotRef = useRef({
+    characters,
+    personas,
+    groupWorldviews,
+    sessionsByChar,
+    groupSessions,
+    ltmMemories,
+    presets,
+  });
+  syncSnapshotRef.current = {
+    characters,
+    personas,
+    groupWorldviews,
+    sessionsByChar,
+    groupSessions,
+    ltmMemories,
+    presets,
+  };
+
+  useEffect(() => {
+    if (!storageHydrated || !settings.pcServerBaseUrl) return;
+    return attachRonaSyncHost({
+      getSettings: () => latestSettingsRef.current,
+      getSnapshot: () => syncSnapshotRef.current,
+      onApplyPulled: (patch) => {
+        if (patch.characters) setCharacters(patch.characters);
+        if (patch.personas) setPersonas(patch.personas);
+        if (patch.groupWorldviews) setGroupWorldviews(patch.groupWorldviews);
+        if (patch.sessionsByChar) setSessionsByChar(patch.sessionsByChar);
+        if (patch.groupSessions) setGroupSessions(patch.groupSessions);
+        if (patch.ltmMemories) setLtmMemories(patch.ltmMemories);
+        if (patch.presets) setPresets(patch.presets);
+      },
+    });
+  }, [storageHydrated, settings.pcServerBaseUrl, settings.pcServerAccessToken]);
+
+  useEffect(() => {
+    if (!storageHydrated || !settings.pcServerBaseUrl) return;
+    scheduleAutoSyncPush();
+  }, [
+    storageHydrated,
+    settings.pcServerBaseUrl,
+    characters,
+    personas,
+    groupWorldviews,
+    sessionsByChar,
+    groupSessions,
+    ltmMemories,
+    presets,
   ]);
 
   const handleChangeWallpaper = useCallback((dataUrl: string, dim?: number) => {

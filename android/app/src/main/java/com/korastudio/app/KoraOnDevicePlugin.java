@@ -18965,6 +18965,16 @@ public class KoraOnDevicePlugin extends Plugin {
             public void cancelAiCore() {
                 aiCoreBridge.cancelGeneration();
             }
+
+            @Override
+            public void onMobileNodeStoppedFromNotification() {
+                try {
+                    RonaMobileNodeServer srv = mobileNodeServer;
+                    JSONObject status = srv != null ? srv.buildStatusJson() : new JSONObject().put("running", false);
+                    notifyListeners("mobileNodeStatusChanged", new JSObject(status.toString()));
+                } catch (Throwable ignored) {
+                }
+            }
         });
         return mobileNodeServer;
     }
@@ -19021,6 +19031,81 @@ public class KoraOnDevicePlugin extends Plugin {
         });
     }
 
+    @PluginMethod
+    public void isIgnoringBatteryOptimizations(PluginCall call) {
+        Context ctx = getContext();
+        boolean ignoring = true;
+        if (ctx != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    ignoring = pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
+                }
+            } catch (Throwable ignored) {
+                ignoring = false;
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("ignoring", ignoring);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openBatteryOptimizationSettings(PluginCall call) {
+        final Context ctx = getContext();
+        final Activity act = getActivity();
+        if (ctx == null) {
+            call.reject("앱 컨텍스트를 찾을 수 없습니다.");
+            return;
+        }
+        final String pkg = ctx.getPackageName();
+        boolean opened = false;
+        String target = "";
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Intent reqIntent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                reqIntent.setData(Uri.parse("package:" + pkg));
+                if (act != null) {
+                    act.startActivity(reqIntent);
+                } else {
+                    reqIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(reqIntent);
+                }
+                opened = true;
+                target = "request_ignore_battery_optimizations";
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!opened) {
+            try {
+                Intent listIntent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                listIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(listIntent);
+                opened = true;
+                target = "ignore_battery_optimization_settings";
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!opened) {
+            try {
+                Intent detailsIntent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                detailsIntent.setData(Uri.parse("package:" + pkg));
+                detailsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(detailsIntent);
+                opened = true;
+                target = "application_details_settings";
+            } catch (Throwable t) {
+                call.reject("배터리 설정 화면을 열지 못했습니다: " + t.getMessage());
+                return;
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", opened);
+        ret.put("target", target);
+        call.resolve(ret);
+    }
+
     @Override
     protected void handleOnDestroy() {
         Context rawCtx = getContext();
@@ -19053,14 +19138,16 @@ public class KoraOnDevicePlugin extends Plugin {
         Activity act = getActivity();
         boolean preserveAcrossConfigChange = (act != null && !act.isFinishing());
         if (!preserveAcrossConfigChange) {
-            final RonaMobileNodeServer nodeSrv = mobileNodeServer;
-            if (nodeSrv != null) {
-                try {
-                    nodeSrv.stop();
-                } catch (Throwable ignored) {
+            final boolean keepMobileStandby = KoraKeepAliveService.isMobileNodeStandbyActive();
+            if (!keepMobileStandby) {
+                final RonaMobileNodeServer nodeSrv = mobileNodeServer;
+                if (nodeSrv != null) {
+                    try {
+                        nodeSrv.stop();
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
-            KoraKeepAliveService.setTaskActive(appCtx, "mobile_node_server", false);
             KoraKeepAliveService.setTaskActive(appCtx, "sd_generation", false);
             KoraKeepAliveService.setTaskActive(appCtx, "media_subtitle", false);
             KoraKeepAliveService.setTaskActive(appCtx, "llama_inference", false);

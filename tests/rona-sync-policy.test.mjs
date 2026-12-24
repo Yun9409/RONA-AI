@@ -509,4 +509,152 @@ describe('RONA Sync LWW · 미수정 플레이스홀더 차단 · 툼스톤 · �
     assert.equal(preparedOff.imgWidth, 1728);
     assert.equal(preparedOff.imgHeight, 1152);
   });
+
+  it('⑧ 갤러리 메타(hasFullDataUrl=true, dataUrl="") 누락 방지 및 수동 동기화 시 허브 미존재 항목 재전송을 검증한다', () => {
+    const items = [
+      {
+        id: 'gal-idb-only',
+        createdAt: '2026-12-24T04:00:00.000Z',
+        prompt: 'portrait',
+        dataUrl: '',
+        hasFullDataUrl: true,
+        thumbnailDataUrl: 'data:image/jpeg;base64,/9j/4AAQ',
+      },
+      {
+        id: 'gal-stale-cached',
+        createdAt: '2026-12-24T05:00:00.000Z',
+        prompt: 'landscape',
+        dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      },
+      {
+        id: 'gal-deleted-on-hub',
+        createdAt: '2026-12-24T03:00:00.000Z',
+        prompt: 'deleted',
+        dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      },
+    ];
+    const staleHashes = {
+      'galleryMeta:gal-stale-cached': { hash: 'old-hash', updatedAt: 1000, permanentlySkipped: true },
+    };
+    const hubPresent = new Set([]);
+    const hubDeleted = new Set(['gal-deleted-on-hub']);
+
+    const manualSelected = selectUnsyncedGalleryItemsNewestFirst(items, staleHashes, {
+      hubPresentGalleryIds: hubPresent,
+      hubDeletedGalleryIds: hubDeleted,
+      ignorePermanentlySkipped: true,
+    });
+    assert.deepEqual(
+      manualSelected.map((x) => x.id),
+      ['gal-stale-cached', 'gal-idb-only'],
+      '허브에 없는 항목은 permanentlySkipped/hasFullDataUrl 여부와 무관하게 재전송 대상으로 선택되고, 삭제된 항목은 제외되어야 함'
+    );
+  });
+
+  it('⑨ 갤러리 Pull 시 블롭 다운로드/IDB 저장 실패를 사일런트 스킵하지 않고 사유·건수를 보고하며, 성공 시 복원 저장한다', async () => {
+    const pngBytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+    const okSha = '1'.repeat(64);
+    const missSha = '2'.repeat(64);
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith(`/api/sync/blobs/${okSha}`)) {
+        return new Response(pngBytes, {
+          status: 200,
+          headers: { 'Content-Type': 'image/png', 'Content-Length': String(pngBytes.byteLength) },
+        });
+      }
+      if (u.endsWith(`/api/sync/blobs/${missSha}`)) {
+        return new Response('missing', { status: 404 });
+      }
+      return new Response('', { status: 404 });
+    };
+
+    const prefs = {
+      enabled: true,
+      namespaces: [...ALL_SYNC_NAMESPACES],
+      syncGalleryBlobs: true,
+      syncMode: 'manual',
+    };
+    const savedItems = [];
+    const syncedHashes = {};
+    const res = await applyPulledRecordsToLocal(
+      { pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' },
+      [
+        {
+          id: 'gal-ok-1',
+          namespace: 'galleryMeta',
+          updatedAt: 1000,
+          deviceId: 'mob-1',
+          cursor: 1,
+          payload: {
+            id: 'gal-ok-1',
+            prompt: 'phone image',
+            createdAt: '2026-12-24T05:00:00.000Z',
+            nativePath: '/storage/emulated/0/Pictures/KoraStudio/phone.png',
+            blobSha256: okSha,
+            blobMimeType: 'image/png',
+          },
+        },
+        {
+          id: 'gal-miss-blob',
+          namespace: 'galleryMeta',
+          updatedAt: 1001,
+          deviceId: 'mob-1',
+          cursor: 2,
+          payload: {
+            id: 'gal-miss-blob',
+            prompt: 'missing blob',
+            createdAt: '2026-12-24T05:01:00.000Z',
+            blobSha256: missSha,
+            blobMimeType: 'image/png',
+          },
+        },
+        {
+          id: 'gal-idb-fail',
+          namespace: 'galleryMeta',
+          updatedAt: 1002,
+          deviceId: 'mob-1',
+          cursor: 3,
+          payload: {
+            id: 'gal-idb-fail',
+            prompt: 'idb fail',
+            createdAt: '2026-12-24T05:02:00.000Z',
+            blobSha256: okSha,
+            blobMimeType: 'image/png',
+          },
+        },
+      ],
+      makeBaseSnapshot(),
+      prefs,
+      {},
+      syncedHashes,
+      {
+        loadGallery: async () => [],
+        saveGallery: async (item) => {
+          if (item.id === 'gal-idb-fail') {
+            throw new Error('QuotaExceededError');
+          }
+          savedItems.push(item);
+          return item;
+        },
+      }
+    );
+
+    assert.equal(res.pulledGalleryCount, 1);
+    assert.equal(res.pulledGalleryFailedCount, 2);
+    assert.ok(
+      res.pulledGalleryFailedReasons.some((r) => r.includes('HTTP 404')),
+      '블롭 다운로드 404 사유가 기록되어야 함'
+    );
+    assert.ok(
+      res.pulledGalleryFailedReasons.some((r) => r.includes('QuotaExceededError')),
+      'IDB 저장 실패 사유가 기록되어야 함'
+    );
+    assert.equal(savedItems.length, 1);
+    assert.ok(savedItems[0].dataUrl.startsWith('data:image/png;base64,'));
+    assert.equal(savedItems[0].nativePath, undefined, 'PC Pull 저장 시 Android nativePath가 제거되어야 함');
+    assert.ok(syncedHashes['galleryMeta:gal-ok-1'], '성공 항목만 syncedHashes에 기록되어야 함');
+    assert.equal(syncedHashes['galleryMeta:gal-miss-blob'], undefined, '실패 항목은 재시도를 위해 syncedHashes에 기록되면 안 됨');
+    assert.equal(syncedHashes['galleryMeta:gal-idb-fail'], undefined, 'IDB 실패 항목은 재시도를 위해 syncedHashes에 기록되면 안 됨');
+  });
 });

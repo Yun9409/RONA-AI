@@ -518,6 +518,10 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile String llamaEngineKind = "";
     private volatile boolean bmoeExternalActive = false;
     private volatile String bmoeExternalBaseUrl = "";
+    private volatile String bmoeDetectedVersion = "";
+    private final AtomicLong llamaLoadGeneration = new AtomicLong(0L);
+    private final AtomicBoolean llamaLoadInFlight = new AtomicBoolean(false);
+    private volatile long activeLlamaLoadGen = 0L;
     private volatile String localLlmApiToken = "";
 
     // Embedded stable-diffusion.cpp (sd-server) process state
@@ -2096,10 +2100,14 @@ public class KoraOnDevicePlugin extends Plugin {
                         probeSdHexagonDevices(sdBin);
                     }
                     List<String> effectiveHtp = getEffectiveSdHtpDevices();
+                    if (hasBmoeBin && bmoeDetectedVersion.isEmpty()) {
+                        bmoeDetectedVersion = probeBmoeVersion(bmoeBin);
+                    }
                     ret.put("hasLlamaBinary", hasLlamaBin);
                     ret.put("llamaBinaryPath", llamaBin.getAbsolutePath());
                     ret.put("hasBmoeBinary", hasBmoeBin);
                     ret.put("bmoeBinaryPath", bmoeBin != null ? bmoeBin.getAbsolutePath() : "");
+                    ret.put("bmoeVersion", hasBmoeBin ? (bmoeDetectedVersion.isEmpty() ? "0.59.0" : bmoeDetectedVersion) : "");
                     ret.put("bmoeAppInstalled", isBmoeAppInstalled());
                     ret.put("hasSdBinary", hasSdBin);
                     ret.put("sdBinaryPath", sdBin.getAbsolutePath());
@@ -2124,6 +2132,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     ret.put("llamaBinaryPath", "");
                     ret.put("hasBmoeBinary", hasBmoeBin);
                     ret.put("bmoeBinaryPath", "");
+                    ret.put("bmoeVersion", hasBmoeBin ? (bmoeDetectedVersion.isEmpty() ? "0.59.0" : bmoeDetectedVersion) : "");
                     ret.put("bmoeAppInstalled", false);
                     ret.put("hasSdBinary", sdAlive || (sdBinLight.exists() && sdBinLight.canExecute()));
                     ret.put("sdBinaryPath", "");
@@ -4724,12 +4733,27 @@ public class KoraOnDevicePlugin extends Plugin {
             skippedProtectedFlags
         );
 
+        final long myLoadGen = llamaLoadGeneration.incrementAndGet();
+        if (llamaLoadInFlight.get()) {
+            forceKillProcessNow(llamaProcess);
+        }
+
         IO_EXECUTOR.execute(() -> {
             synchronized (engineSwitchLock) {
+                if (isLlamaLoadCancelled(myLoadGen)) {
+                    call.reject("모델 로딩이 취소되었습니다.");
+                    return;
+                }
+                activeLlamaLoadGen = myLoadGen;
+                llamaLoadInFlight.set(true);
                 try {
                     // Strictly unload ALL competing local engines (LiteRT-LM, previous llama.cpp/bmoe-server)
                     // and confirm native memory release BEFORE loading a new GGUF model.
                     ensureAllLocalEnginesUnloadedInternal(wantBmoe ? "startBmoeServer" : "startLlamaServer");
+                    if (isLlamaLoadCancelled(myLoadGen)) {
+                        call.reject("모델 로딩이 취소되었습니다.");
+                        return;
+                    }
 
                     List<String> fallbackNotes = new ArrayList<>();
 
@@ -4752,11 +4776,16 @@ public class KoraOnDevicePlugin extends Plugin {
                                 bmoeBootTimeoutMs,
                                 sanitizedExtraArgs
                             );
+                            if (isLlamaLoadCancelled(myLoadGen)) {
+                                stopLlamaInternal();
+                                call.reject("모델 로딩이 취소되었습니다.");
+                                return;
+                            }
                             if (bmoeLaunchErr == null) {
                                 llamaEngineKind = "bmoe";
                                 bmoeExternalActive = false;
                                 bmoeExternalBaseUrl = "";
-                                llamaActiveBackend = "BigMoeOnEdge (MoE 스트리밍)";
+                                llamaActiveBackend = "BigMoeOnEdge (내장 MoE 스트리밍)";
                                 llamaBackendKind = "bmoe";
                                 llamaFallbackReason = "";
                                 JSObject bmoeRet = new JSObject();
@@ -4786,65 +4815,22 @@ public class KoraOnDevicePlugin extends Plugin {
                             stopLlamaInternal();
                         }
 
-                        // Path B: Connect to already running BigMoeOnEdge Android app / local bmoe-server
-                        JSObject extProbe = probeExternalBmoeInfo(bmoeServerUrl, bmoeApiKey, 1800);
-                        if (extProbe.optBoolean("reachable", false)) {
-                            String extBaseUrl = extProbe.optString("baseUrl", bmoeServerUrl + "/v1");
-                            String extModelName = safeTrimStr(extProbe.optString("modelName", ""));
-                            String extVersion = safeTrimStr(extProbe.optString("version", ""));
-                            bmoeExternalActive = true;
-                            bmoeExternalBaseUrl = extBaseUrl;
-                            llamaEngineKind = "bmoe_external";
-                            llamaLoadedModel = !extModelName.isEmpty() ? extModelName : modelFile.getName();
-                            llamaLoadedPath = modelFile.getAbsolutePath();
-                            llamaLoadedContextSize = bmoeCtx;
-                            llamaRequestedContextSize = bmoeCtx;
-                            llamaActiveBackend = extVersion.isEmpty()
-                                ? "BigMoeOnEdge (로컬 앱/서버 연결)"
-                                : ("BigMoeOnEdge v" + extVersion + " (로컬 앱/서버)");
-                            llamaBackendKind = "bmoe";
-                            llamaFallbackReason = hasBmoeBinReady
-                                ? "내장 bmoe-server 실행 실패 → 로컬 BigMoeOnEdge 서버 연결"
-                                : "내장 bmoe-server 미포함 → 로컬 BigMoeOnEdge 앱/서버(" + bmoeServerUrl + ") 연결";
-                            JSObject extRet = new JSObject();
-                            extRet.put("ok", true);
-                            extRet.put("baseUrl", extBaseUrl);
-                            extRet.put("modelName", llamaLoadedModel);
-                            extRet.put("modelPath", modelFile.getAbsolutePath());
-                            extRet.put("hasVision", resolvedMmproj != null);
-                            extRet.put("port", port);
-                            extRet.put("localApiToken", bmoeApiKey);
-                            extRet.put("backend", llamaActiveBackend);
-                            extRet.put("backendKind", "bmoe");
-                            extRet.put("engineKind", "bmoe_external");
-                            extRet.put("bmoeConnectedExternal", true);
-                            extRet.put("fallbackReason", llamaFallbackReason);
-                            extRet.put("memoryRescueMode", false);
-                            extRet.put("contextSize", bmoeCtx);
-                            extRet.put("requestedContextSize", bmoeCtx);
-                            extRet.put("threads", effThreads);
-                            extRet.put("threadsBatch", effThreadsBatch);
-                            extRet.put("batchSize", batchSize);
-                            extRet.put("ubatchSize", ubatchSize);
-                            call.resolve(extRet);
-                            return;
-                        }
-
-                        // Path C: Auto-fallback to bundled llama-server if allowed
+                        // Embedded-only default: never connect to external 127.0.0.1:8765 BigMoeOnEdge app automatically.
+                        // Either report failure directly or fall back cleanly to embedded llama-server.
                         if (!bmoeAutoFallbackToLlama) {
                             String reason = hasBmoeBinReady
-                                ? ("bmoe-server 실행 실패: " + (bmoeLaunchErr != null ? bmoeLaunchErr : "알 수 없는 오류"))
-                                : ("내장 bmoe-server 바이너리가 없고 로컬 BigMoeOnEdge 앱(" + bmoeServerUrl + ")에도 연결할 수 없습니다.");
+                                ? ("내장 bmoe-server 실행 실패: " + (bmoeLaunchErr != null ? bmoeLaunchErr : "알 수 없는 오류"))
+                                : "내장 bmoe-server 바이너리(libbmoe_server.so)가 APK에 포함되어 있지 않습니다.";
                             call.reject(reason);
                             return;
                         }
                         if (!hasLlamaBinReady) {
-                            call.reject("BigMoeOnEdge 바이너리/로컬 서버와 내장 llama-server를 모두 찾을 수 없습니다.");
+                            call.reject("내장 bmoe-server와 llama-server를 모두 찾을 수 없습니다.");
                             return;
                         }
                         fallbackNotes.add(hasBmoeBinReady
-                            ? "bmoe-server 실행 실패 → llama-server 자동 안전 폴백"
-                            : "bmoe-server 미내장/외부 앱 미실행 → llama-server 자동 안전 폴백");
+                            ? "내장 bmoe-server 실행 실패 → 내장 llama-server 자동 폴백"
+                            : "내장 bmoe-server 미탑재 → 내장 llama-server 자동 폴백");
                     }
 
                     probeLlamaCapabilities(llamaBin);
@@ -4936,7 +4922,11 @@ public class KoraOnDevicePlugin extends Plugin {
 
                     boolean noMmprojOffload = false;
                     boolean appliedAutoTightFit = false;
+                    boolean autoCpuMmapFallback = false;
                     boolean autoCpuMmapNoRepack = false;
+                    double weightRamPressure = availRamBytes > 0L
+                        ? ((double) totalWeightBytes / (double) availRamBytes)
+                        : 0.0;
                     String memoryPressureWarningText = "";
 
                     // Mobile RAM-aware sizing: keep 1024/512 prompt throughput under headroom and throttle on long ctx or RAM pressure.
@@ -4948,7 +4938,7 @@ public class KoraOnDevicePlugin extends Plugin {
                         effUbatch = Math.min(effUbatch, 256);
                     }
                     if (availRamBytes > 0L) {
-                        double pressure = (double) totalWeightBytes / (double) availRamBytes;
+                        double pressure = weightRamPressure;
                         if (maxMemoryMode && pressure > 0.65) {
                             appliedAutoTightFit = true;
                             effBatch = Math.min(effBatch, 512);
@@ -4979,6 +4969,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             effMmap = true;
                             effMlock = false;
                             appliedAutoTightFit = true;
+                            autoCpuMmapFallback = true;
                             autoCpuMmapNoRepack = llamaSupportsNoRepackFlag;
                             fallbackNotes.add(String.format(
                                 Locale.US,
@@ -5053,15 +5044,14 @@ public class KoraOnDevicePlugin extends Plugin {
                         initialHtpDevices = 2;
                     }
 
-                    // COOPMAT is already disabled at build & env level; always verify inference coherence on ALL paths
-                    // (including CPU/64K) and walk a strict safe fallback ladder if logits corrupt:
-                    // Stage 1 (requested) -> Stage 2A (isolated Vulkan) -> Stage 2B (Vulkan F16 KV + FA off)
-                    // -> Stage 2C (Vulkan FP32 GGML_VK_DISABLE_F16=1) -> Stage 2D (Adreno OpenCL) -> Stage 3 (CPU mmap rescue)
+                    // Skip heavy 55-token smoke check on large CPU mmap fallback (pressure > 0.76) so /health 200 becomes ready immediately.
                     String stage1K = safeK;
                     String stage1V = safeV;
                     String stage1Fa = faMode;
                     boolean hasHexagonBackend = hasHexagonSupport(getContext().getApplicationInfo().nativeLibraryDir);
-                    boolean stage1RunsCheck = true;
+                    boolean startedOnCpuSafePath = "cpu".equalsIgnoreCase(effAcc) || "0".equals(nglArg);
+                    boolean isLargeCpuMmapPath = startedOnCpuSafePath && (autoCpuMmapFallback || weightRamPressure > 0.76);
+                    boolean stage1RunsCheck = !isLargeCpuMmapPath;
                     boolean usedVulkanFp32Fallback = false;
                     String winningAcc = effAcc;
 
@@ -5076,22 +5066,44 @@ public class KoraOnDevicePlugin extends Plugin {
                         autoCpuMmapNoRepack
                     );
 
+                    if (isLlamaLoadCancelled(myLoadGen)) {
+                        stopLlamaInternal();
+                        call.reject("모델 로딩이 취소되었습니다.");
+                        return;
+                    }
+
+                    // Once already on safe CPU mmap fallback (effAcc="cpu"), NEVER cascade into extra 180s retries
+                    // (Vulkan/OpenCL/ExtraArgs removal/Stage 3 rescue). Fail fast with a clear, actionable reason.
+                    if (firstErr != null && startedOnCpuSafePath) {
+                        stopLlamaInternal();
+                        String clearCpuErr = autoCpuMmapFallback
+                            ? String.format(
+                                Locale.US,
+                                "가용 RAM 압박(%.0f%%) CPU mmap 폴백 로딩 실패(연쇄 재시도 중단): %s — 대용량 MoE 모델은 BigMoeOnEdge 엔진을 사용해 주세요.",
+                                weightRamPressure * 100.0,
+                                firstErr
+                            )
+                            : ("CPU 모드 로딩 실패(연쇄 재시도 중단): " + firstErr);
+                        call.reject(clearCpuErr);
+                        return;
+                    }
+
                     // If multi-session HTP fails, retry cleanly with 1 HTP session
-                    if (firstErr != null && initialHtpDevices > 1 && !looksLikeLlamaOomError(firstErr)) {
+                    if (firstErr != null && !isLlamaLoadCancelled(myLoadGen) && initialHtpDevices > 1 && !looksLikeLlamaOomError(firstErr)) {
                         stopLlamaInternal();
                         firstErr = launchLlamaAttempt(
                             llamaBin, modelFile, resolvedMmproj, activeDraftFile, port, effCtx, effThreads, effThreadsBatch,
                             effBatch, effUbatch, nglArg, stage1K, stage1V, stage1Fa, effMmap, effMlock,
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
-                            bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
+                            bootTimeoutMs, 1, parallelSlots, reasoningFormat, stage1RunsCheck, false,
                             activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs,
                             autoCpuMmapNoRepack
                         );
                     }
 
                     // Extra Args safety fallback: retry once without custom extraArgs before backend fallback
-                    if (firstErr != null && !activeExtraArgs.isEmpty()) {
+                    if (firstErr != null && !isLlamaLoadCancelled(myLoadGen) && !activeExtraArgs.isEmpty()) {
                         stopLlamaInternal();
                         activeExtraArgs = Collections.emptyList();
                         extraArgsFallbackUsed = true;
@@ -5100,7 +5112,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             effBatch, effUbatch, nglArg, stage1K, stage1V, stage1Fa, effMmap, effMlock,
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
-                            bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
+                            bootTimeoutMs, 1, parallelSlots, reasoningFormat, stage1RunsCheck, false,
                             activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs,
                             autoCpuMmapNoRepack
                         );
@@ -5113,7 +5125,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     }
 
                     // MTP speculative safety fallback: disable MTP (and external MTP model) and retry once standalone
-                    if (firstErr != null && activeSpecMtp) {
+                    if (firstErr != null && !isLlamaLoadCancelled(myLoadGen) && activeSpecMtp) {
                         stopLlamaInternal();
                         System.gc();
                         boolean hadExternalMtp = activeMtpModelFile != null;
@@ -5127,7 +5139,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             effBatch, effUbatch, nglArg, stage1K, stage1V, stage1Fa, effMmap, effMlock,
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
-                            bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
+                            bootTimeoutMs, 1, parallelSlots, reasoningFormat, stage1RunsCheck, false,
                             false, false, null, specMtpDraftMax, activeExtraArgs,
                             autoCpuMmapNoRepack
                         );
@@ -5142,7 +5154,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     }
 
                     // Draft model (-md) safety fallback: drop draft model and retry with main model only
-                    if (firstErr != null && activeDraftFile != null) {
+                    if (firstErr != null && !isLlamaLoadCancelled(myLoadGen) && activeDraftFile != null) {
                         stopLlamaInternal();
                         System.gc();
                         activeDraftFile = null;
@@ -5153,7 +5165,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             effBatch, effUbatch, nglArg, stage1K, stage1V, stage1Fa, effMmap, effMlock,
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
-                            bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
+                            bootTimeoutMs, 1, parallelSlots, reasoningFormat, stage1RunsCheck, false,
                             activeSpecNgram, false, null, specMtpDraftMax, activeExtraArgs,
                             autoCpuMmapNoRepack
                         );
@@ -5166,7 +5178,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     }
 
                     // N-gram speculative safety fallback if binary advertised --spec-type but failed at runtime
-                    if (firstErr != null && activeSpecNgram) {
+                    if (firstErr != null && !isLlamaLoadCancelled(myLoadGen) && activeSpecNgram) {
                         stopLlamaInternal();
                         activeSpecNgram = false;
                         String ngramRetryErr = launchLlamaAttempt(
@@ -5174,7 +5186,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             effBatch, effUbatch, nglArg, stage1K, stage1V, stage1Fa, effMmap, effMlock,
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
-                            bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
+                            bootTimeoutMs, 1, parallelSlots, reasoningFormat, stage1RunsCheck, false,
                             false, false, null, specMtpDraftMax, activeExtraArgs,
                             autoCpuMmapNoRepack
                         );
@@ -5192,6 +5204,7 @@ public class KoraOnDevicePlugin extends Plugin {
                         ("vulkan".equalsIgnoreCase(effAcc) || ("auto".equalsIgnoreCase(effAcc) && !hasHexagonBackend))
                             && "f16".equals(stage1K) && "f16".equals(stage1V) && "off".equals(stage1Fa);
                     if (firstErr != null
+                            && !isLlamaLoadCancelled(myLoadGen)
                             && !"0".equals(nglArg)
                             && hasHexagonBackend
                             && ("auto".equalsIgnoreCase(effAcc) || "hexagon".equalsIgnoreCase(effAcc))) {
@@ -5222,6 +5235,7 @@ public class KoraOnDevicePlugin extends Plugin {
 
                     // Stage 2B: Vulkan safe-tuple retry (F16 KV + FA off) before trying FP32 Vulkan or CPU rescue
                     if (firstErr != null
+                            && !isLlamaLoadCancelled(myLoadGen)
                             && vulkanSafeMode
                             && !"0".equals(nglArg)
                             && !"cpu".equalsIgnoreCase(effAcc)
@@ -5250,6 +5264,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     // Stage 2C: Vulkan FP32 Safe Mode (GGML_VK_DISABLE_F16=1 + F16 KV + FA off)
                     // Guards against Adreno / Mali mobile Vulkan half-precision shader math corruption across GGUF models.
                     if (firstErr != null
+                            && !isLlamaLoadCancelled(myLoadGen)
                             && vulkanSafeMode
                             && !"0".equals(nglArg)
                             && !"cpu".equalsIgnoreCase(effAcc)
@@ -5278,6 +5293,7 @@ public class KoraOnDevicePlugin extends Plugin {
 
                     // Stage 2D: Adreno OpenCL isolated fallback (when compiled with GGML_OPENCL and vendor libOpenCL exists)
                     if (firstErr != null
+                            && !isLlamaLoadCancelled(myLoadGen)
                             && !"0".equals(nglArg)
                             && !"cpu".equalsIgnoreCase(effAcc)
                             && !"opencl".equalsIgnoreCase(effAcc)
@@ -5305,6 +5321,7 @@ public class KoraOnDevicePlugin extends Plugin {
 
                     // If user explicitly chose OpenCL and it failed, fall back cleanly to Vulkan safe tuple before CPU rescue
                     if (firstErr != null
+                            && !isLlamaLoadCancelled(myLoadGen)
                             && !"0".equals(nglArg)
                             && "opencl".equalsIgnoreCase(effAcc)) {
                         stopLlamaInternal();
@@ -5332,7 +5349,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     // Stage 3: Safe pure-CPU mmap rescue (--device none -ngl 0).
                     // Always uses exact F16 KV + FA off so quantized-KV / FA / 64K attention glitches are eliminated cleanly.
                     boolean stageUsedGpuOrNpu = !"0".equals(nglArg) && !"cpu".equalsIgnoreCase(effAcc);
-                    if (firstErr != null && (stageUsedGpuOrNpu || !"f16".equals(stage1K) || !"f16".equals(stage1V) || !"off".equals(stage1Fa) || effCtx > 4096)) {
+                    if (firstErr != null && !isLlamaLoadCancelled(myLoadGen) && !startedOnCpuSafePath && (stageUsedGpuOrNpu || !"f16".equals(stage1K) || !"f16".equals(stage1V) || !"off".equals(stage1Fa) || effCtx > 4096)) {
                         String stageFailReason = firstErr;
                         stopLlamaInternal();
                         System.gc();
@@ -5371,6 +5388,12 @@ public class KoraOnDevicePlugin extends Plugin {
                         } else {
                             firstErr = rescueErr;
                         }
+                    }
+
+                    if (isLlamaLoadCancelled(myLoadGen)) {
+                        stopLlamaInternal();
+                        call.reject("모델 로딩이 취소되었습니다.");
+                        return;
                     }
 
                     if (firstErr != null) {
@@ -5489,6 +5512,8 @@ public class KoraOnDevicePlugin extends Plugin {
                     call.resolve(ret);
                 } catch (Exception e) {
                     call.reject("내장 llama.cpp 실행 실패: " + e.getMessage());
+                } finally {
+                    llamaLoadInFlight.set(false);
                 }
             }
         });
@@ -6011,6 +6036,11 @@ public class KoraOnDevicePlugin extends Plugin {
 
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < deadline) {
+            if (isLlamaLoadCancelled(activeLlamaLoadGen)) {
+                forceKillProcessNow(proc);
+                stopLlamaInternal();
+                return "모델 로딩이 취소되었습니다.";
+            }
             if (!proc.isAlive()) {
                 try {
                     logDoneLatch.await(1500L, TimeUnit.MILLISECONDS);
@@ -6046,6 +6076,11 @@ public class KoraOnDevicePlugin extends Plugin {
                 return "내장 llama.cpp 서버가 종료되었습니다 (exit " + proc.exitValue() + "): " + exitMsg;
             }
             if (checkLocalHttpOk("http://127.0.0.1:" + port + "/health")) {
+                if (isLlamaLoadCancelled(activeLlamaLoadGen)) {
+                    forceKillProcessNow(proc);
+                    stopLlamaInternal();
+                    return "모델 로딩이 취소되었습니다.";
+                }
                 if (runInferenceSmokeTest) {
                     String smokeErr = probeLlamaInferenceReady(port, proc, 30_000L, parallelSlots);
                     if (smokeErr != null) {
@@ -6059,6 +6094,7 @@ public class KoraOnDevicePlugin extends Plugin {
             Thread.sleep(60);
         }
 
+        forceKillProcessNow(proc);
         stopLlamaInternal();
         return "내장 llama.cpp 모델 로딩 시간 초과 (" + (timeoutMs / 1000L) + "초). 로그: " + getLlamaLogTail();
     }
@@ -6173,10 +6209,28 @@ public class KoraOnDevicePlugin extends Plugin {
         }
 
         ProcessBuilder pb = new ProcessBuilder(cmd);
-        String accForEnv = "cpu".equalsIgnoreCase(accelerator) ? "cpu" : "auto";
-        configureNativeAcceleratorEnv(pb, accForEnv, 1, false);
+        String nativeDir = getContext().getApplicationInfo().nativeLibraryDir;
+        Map<String, String> bmoeEnv = pb.environment();
+        // Match BigMoeOnEdge Android launcher: nativeDir first for ggml/llama modules, then system/vendor for FastRPC/OpenCL
+        bmoeEnv.put("LD_LIBRARY_PATH", nativeDir + ":/system/lib64:/vendor/lib64");
+        if (hasHexagonSupport(nativeDir)) {
+            String dspPath = nativeDir + ";/vendor/lib/rfsa/adsp;/vendor/dsp/cdsp;/system/lib/rfsa/adsp;/dsp";
+            bmoeEnv.put("GGML_HEXAGON_LIBHTP_DIR", nativeDir);
+            bmoeEnv.put("ADSP_LIBRARY_PATH", dspPath);
+            bmoeEnv.put("DSP_LIBRARY_PATH", dspPath);
+        }
+        if ("cpu".equalsIgnoreCase(accelerator)) {
+            bmoeEnv.put("GGML_DISABLE_VULKAN", "1");
+            bmoeEnv.put("GGML_VK_VISIBLE_DEVICES", "");
+            bmoeEnv.put("GGML_HEXAGON_DEVICES", "none");
+        } else {
+            bmoeEnv.remove("GGML_DISABLE_VULKAN");
+            bmoeEnv.remove("GGML_VK_VISIBLE_DEVICES");
+            bmoeEnv.remove("GGML_HEXAGON_DEVICES");
+            bmoeEnv.remove("GGML_HEXAGON_POWER_MODE");
+        }
         pb.redirectErrorStream(true);
-        pb.directory(bmoeBin.getParentFile() != null ? bmoeBin.getParentFile() : getContext().getCacheDir());
+        pb.directory(dataDir);
         Process proc = pb.start();
         llamaProcess = proc;
 
@@ -6198,6 +6252,11 @@ public class KoraOnDevicePlugin extends Plugin {
 
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < deadline) {
+            if (isLlamaLoadCancelled(activeLlamaLoadGen)) {
+                forceKillProcessNow(proc);
+                stopLlamaInternal();
+                return "모델 로딩이 취소되었습니다.";
+            }
             if (!proc.isAlive()) {
                 try {
                     logDoneLatch.await(1500L, TimeUnit.MILLISECONDS);
@@ -6215,8 +6274,74 @@ public class KoraOnDevicePlugin extends Plugin {
             Thread.sleep(100);
         }
 
+        forceKillProcessNow(proc);
         stopLlamaInternal();
         return "BigMoeOnEdge(bmoe-server) 모델 로딩 시간 초과 (" + (timeoutMs / 1000L) + "초). 로그: " + getLlamaLogTail();
+    }
+
+    private String probeBmoeVersion(File bmoeBin) {
+        if (bmoeBin == null || !bmoeBin.exists() || !bmoeBin.canExecute()) return "";
+        Process proc = null;
+        try {
+            List<String> cmd = new ArrayList<>();
+            cmd.add(bmoeBin.getAbsolutePath());
+            cmd.add("--version");
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            String nativeDir = getContext().getApplicationInfo().nativeLibraryDir;
+            pb.environment().put("LD_LIBRARY_PATH", nativeDir + ":/system/lib64:/vendor/lib64");
+            pb.redirectErrorStream(true);
+            pb.directory(getContext().getCacheDir());
+            proc = pb.start();
+            StringBuilder out = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (out.length() > 0) out.append(' ');
+                    out.append(line.trim());
+                    if (out.length() > 256) break;
+                }
+            }
+            proc.waitFor(2500L, TimeUnit.MILLISECONDS);
+            java.util.regex.Matcher m = Pattern.compile("(\\d+\\.\\d+(?:\\.\\d+)?)").matcher(out.toString());
+            if (m.find()) {
+                return m.group(1);
+            }
+        } catch (Throwable ignored) {
+            // fallback below
+        } finally {
+            if (proc != null && proc.isAlive()) {
+                forceKillProcessNow(proc);
+            }
+        }
+        return "0.59.0";
+    }
+
+    private boolean isLlamaLoadCancelled(long expectedGeneration) {
+        return llamaLoadGeneration.get() != expectedGeneration;
+    }
+
+    private void forceKillProcessNow(Process p) {
+        if (p == null) return;
+        try { p.getOutputStream().close(); } catch (Throwable ignored) {}
+        try { p.getInputStream().close(); } catch (Throwable ignored) {}
+        try { p.getErrorStream().close(); } catch (Throwable ignored) {}
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                p.destroyForcibly();
+            } else {
+                p.destroy();
+            }
+        } catch (Throwable ignored) {
+            // ignore
+        }
+    }
+
+    private void cancelActiveLlamaLoadingImmediately() {
+        llamaLoadGeneration.incrementAndGet();
+        Process p = llamaProcess;
+        if (p != null && (llamaLoadInFlight.get() || p.isAlive())) {
+            forceKillProcessNow(p);
+        }
     }
 
     @PluginMethod
@@ -6230,8 +6355,22 @@ public class KoraOnDevicePlugin extends Plugin {
             res.put("ok", true);
             res.put("hasEmbeddedBinary", hasBin);
             res.put("embeddedBinaryPath", bmoeBin != null ? bmoeBin.getAbsolutePath() : "");
+            res.put("bmoeVersion", hasBin ? (bmoeDetectedVersion.isEmpty() ? probeBmoeVersion(bmoeBin) : bmoeDetectedVersion) : "");
             res.put("appInstalled", isBmoeAppInstalled());
             call.resolve(res);
+        });
+    }
+
+    @PluginMethod
+    public void cancelLlamaLoad(PluginCall call) {
+        cancelActiveLlamaLoadingImmediately();
+        IO_EXECUTOR.execute(() -> {
+            synchronized (engineSwitchLock) {
+                stopLlamaInternal();
+            }
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
         });
     }
 
@@ -6242,6 +6381,7 @@ public class KoraOnDevicePlugin extends Plugin {
 
     @PluginMethod
     public void stopLlamaServer(PluginCall call) {
+        cancelActiveLlamaLoadingImmediately();
         IO_EXECUTOR.execute(() -> {
             synchronized (engineSwitchLock) {
                 stopLlamaInternal();
@@ -6255,6 +6395,7 @@ public class KoraOnDevicePlugin extends Plugin {
 
     @PluginMethod
     public void unloadAllLocalEngines(PluginCall call) {
+        cancelActiveLlamaLoadingImmediately();
         final boolean excludeAiCore = safeBool(call, "excludeAiCore", false);
         final boolean excludeSd = safeBool(call, "excludeSd", false);
         final boolean forceMemoryReclaim = safeBool(call, "forceMemoryReclaim", false);
@@ -10304,6 +10445,9 @@ public class KoraOnDevicePlugin extends Plugin {
             return "프로브 요청 직렬화 실패: " + jsonEx.getMessage();
         }
         for (int i = 0; i < endpoints.length; i++) {
+            if (isLlamaLoadCancelled(activeLlamaLoadGen)) {
+                return "모델 로딩이 취소되었습니다.";
+            }
             if (!proc.isAlive()) {
                 return "프로세스 종료 (exit " + proc.exitValue() + ")";
             }

@@ -56,6 +56,7 @@ export interface OnDeviceEngineStatus {
   hasLlamaBinary: boolean;
   hasBmoeBinary?: boolean;
   bmoeBinaryPath?: string;
+  bmoeVersion?: string;
   bmoeAppInstalled?: boolean;
   bmoeRunning?: boolean;
   bmoeExternalActive?: boolean;
@@ -929,6 +930,7 @@ export interface KoraOnDevicePlugin {
   }>;
   startLlamaServer(options: StartLlamaParams): Promise<StartLlamaResult>;
   stopLlamaServer(): Promise<{ ok: boolean }>;
+  cancelLlamaLoad?(): Promise<{ ok: boolean }>;
   probeBmoeServer?(options?: { serverUrl?: string; apiKey?: string }): Promise<{
     ok: boolean;
     reachable: boolean;

@@ -143,11 +143,22 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
       ? state.progressText || '동기화 중'
       : `켬 · ${prefs.namespaces.length}개`;
 
+  const gallerySummaryText = state.lastGallerySummary
+    ? (() => {
+        const gs = state.lastGallerySummary;
+        const failTotal = gs.failedPush + gs.failedPull;
+        if (failTotal > 0) {
+          return `갤러리: 송신 ${gs.pushed}건 · 수신 ${gs.pulled}건 (실패 ${failTotal}건${gs.failureReason ? `: ${gs.failureReason}` : ''})`;
+        }
+        return `갤러리: 송신 ${gs.pushed}건 · 수신 ${gs.pulled}건`;
+      })()
+    : null;
+
   const subtitleText = !prefs.enabled
     ? '꺼짐 · PC 로컬 허브 양방향 병합'
     : state.syncing
       ? state.progressText || '기기 간 데이터 병합 중...'
-      : `${state.connected ? '연결됨' : '대기 중'} · 총 ${totalCount}개 항목 · ${formatLastSynced(state.lastSyncedAt)}`;
+      : `${state.connected ? '연결됨' : '대기 중'} · 총 ${totalCount}개 항목${gallerySummaryText ? ` · ${gallerySummaryText}` : ''} · ${formatLastSynced(state.lastSyncedAt)}`;
 
   return (
     <CollapsibleBlock
@@ -269,6 +280,18 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
               <span className="font-mono font-semibold">{totalCount}</span>개 항목
               {state.counts.blobs > 0 ? ` · 이미지 애셋 ${state.counts.blobs}개` : ''}
             </div>
+            {gallerySummaryText && (
+              <div
+                className={
+                  state.lastGallerySummary &&
+                  state.lastGallerySummary.failedPush + state.lastGallerySummary.failedPull > 0
+                    ? 'text-amber-600 dark:text-amber-300 font-medium'
+                    : 'text-emerald-600 dark:text-emerald-400 font-medium'
+                }
+              >
+                {gallerySummaryText}
+              </div>
+            )}
             {state.preSyncSnapshotCount > 0 && state.lastPreSyncSnapshotAt && (
               <div className="text-slate-500 dark:text-slate-400">
                 자동 백업 스냅샷 {state.preSyncSnapshotCount}개 · 최근{' '}

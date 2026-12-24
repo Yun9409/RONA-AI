@@ -1,16 +1,13 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   Check,
   Cpu,
   HardDrive,
   Layers,
-  Loader2,
-  RefreshCw,
-  Server,
   ShieldCheck,
 } from 'lucide-react';
 import type { EngineSettings } from '../types/studio';
-import { KoraOnDevice, type OnDeviceEngineStatus } from '../utils/nativeBridge';
+import type { OnDeviceEngineStatus } from '../utils/nativeBridge';
 
 interface BigMoeEngineSettingsCardProps {
   settings: EngineSettings;
@@ -26,72 +23,11 @@ export const BigMoeEngineSettingsCard: React.FC<BigMoeEngineSettingsCardProps> =
   onUpdateSettings,
 }) => {
   const activeEngine = settings.localLlmEngine === 'bmoe' ? 'bmoe' : 'llama.cpp';
-  const [probing, setProbing] = useState(false);
-  const [probeMsg, setProbeMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const hasEmbeddedBmoe = Boolean(engineStatus?.hasBmoeBinary);
-  const bmoeAppInstalled = Boolean(engineStatus?.bmoeAppInstalled);
+  const bmoeVersion = (engineStatus?.bmoeVersion || '0.59.0').trim().replace(/^v/i, '');
   const bmoeRunning = Boolean(engineStatus?.bmoeRunning);
-  const bmoeExternal = Boolean(engineStatus?.bmoeExternalActive);
   const llamaSupportsNoRepack = Boolean(engineStatus?.llamaSupportsNoRepack);
-
-  const handleProbeBmoe = async () => {
-    if (probing) return;
-    setProbing(true);
-    setProbeMsg(null);
-    try {
-      const targetUrl = (settings.bmoeServerUrl || 'http://127.0.0.1:8765').trim();
-      if (isNative && typeof KoraOnDevice.probeBmoeServer === 'function') {
-        const res = await KoraOnDevice.probeBmoeServer({
-          serverUrl: targetUrl,
-          apiKey: (settings.bmoeApiKey || '').trim(),
-        });
-        if (res.reachable) {
-          const ver = res.version ? ` v${res.version}` : '';
-          const model = res.modelName ? ` · 모델: ${res.modelName}` : '';
-          setProbeMsg({
-            ok: true,
-            text: `BigMoeOnEdge${ver} 연결됨 (${res.state || (res.ready ? 'ready' : 'idle')}${model})`,
-          });
-        } else if (res.hasEmbeddedBinary) {
-          setProbeMsg({
-            ok: true,
-            text: '내장 bmoe-server 바이너리 준비됨 (외부 앱 미실행)',
-          });
-        } else {
-          setProbeMsg({
-            ok: false,
-            text: `외부 BigMoeOnEdge 서버(${res.rootUrl})에 연결할 수 없습니다. ${
-              settings.bmoeAutoFallbackToLlama !== false
-                ? '실행 시 내장 llama-server로 자동 안전 폴백됩니다.'
-                : 'BigMoeOnEdge 앱을 실행하거나 자동 폴백을 켜세요.'
-            }`,
-          });
-        }
-      } else {
-        const cleanRoot = targetUrl.replace(/\/+$/, '').replace(/\/v1$/, '');
-        const res = await fetch(`${cleanRoot}/health`, { method: 'GET' });
-        if (res.ok || res.status === 503) {
-          setProbeMsg({
-            ok: true,
-            text: `로컬 bmoe-server 응답 확인 (${cleanRoot} · HTTP ${res.status})`,
-          });
-        } else {
-          setProbeMsg({
-            ok: false,
-            text: `bmoe-server 응답 오류 (HTTP ${res.status})`,
-          });
-        }
-      }
-    } catch (err) {
-      setProbeMsg({
-        ok: false,
-        text: err instanceof Error ? err.message : 'BigMoeOnEdge 서버 연결 확인 실패',
-      });
-    } finally {
-      setProbing(false);
-    }
-  };
 
   return (
     <div className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-3.5 space-y-3">
@@ -104,7 +40,7 @@ export const BigMoeEngineSettingsCard: React.FC<BigMoeEngineSettingsCardProps> =
             </p>
             {bmoeRunning && (
               <span className="px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                {bmoeExternal ? 'BigMoeOnEdge 외부 연결 중' : 'BigMoeOnEdge 실행 중'}
+                내장 bmoe-server 실행 중
               </span>
             )}
           </div>
@@ -172,7 +108,7 @@ export const BigMoeEngineSettingsCard: React.FC<BigMoeEngineSettingsCardProps> =
       {/* BigMoeOnEdge Configuration Panel */}
       {activeEngine === 'bmoe' && (
         <div className="pt-2.5 border-t border-[var(--kora-border)] space-y-3">
-          {/* Runtime availability status */}
+          {/* Embedded runtime status */}
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             <span
               className={`px-2 py-0.5 rounded-md font-medium ${
@@ -181,16 +117,16 @@ export const BigMoeEngineSettingsCard: React.FC<BigMoeEngineSettingsCardProps> =
                   : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
               }`}
             >
-              내장 bmoe-server: {hasEmbeddedBmoe ? '감지됨' : '미포함 (외부 앱 또는 폴백 사용)'}
+              내장 bmoe-server: {hasEmbeddedBmoe ? '탑재됨' : isNative ? '미탑재' : 'APK 전용'}
             </span>
-            {isNative && bmoeAppInstalled && (
-              <span className="px-2 py-0.5 rounded-md font-medium bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                BigMoeOnEdge 앱 설치됨
+            <span className="px-2 py-0.5 rounded-md font-mono text-[10.5px] bg-[var(--kora-surface-2)] text-[var(--kora-text-muted)]">
+              v{bmoeVersion}
+            </span>
+            {hasEmbeddedBmoe && (
+              <span className="px-2 py-0.5 rounded-md text-[10.5px] bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]">
+                Hexagon NPU · Vulkan · CPU 스트리밍
               </span>
             )}
-            <span className="px-2 py-0.5 rounded-md font-mono text-[10.5px] bg-[var(--kora-surface-2)] text-[var(--kora-text-muted)]">
-              v0.59.0 호환 (Yun9409/BigMoeOnEdge)
-            </span>
           </div>
 
           {/* Expert Cache & Prefill Device */}
@@ -269,57 +205,14 @@ export const BigMoeEngineSettingsCard: React.FC<BigMoeEngineSettingsCardProps> =
             </div>
           </div>
 
-          {/* Companion / External bmoe-server URL + Probe */}
-          <div className="space-y-1.5">
-            <label className="block text-[11px] font-medium text-[var(--kora-text-secondary)]">
-              로컬 BigMoeOnEdge 앱 / bmoe-server 연결 주소 (내장 바이너리 미포함 시 자동 연결)
-            </label>
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1 min-w-0">
-                <Server className="w-3.5 h-3.5 text-[var(--kora-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={settings.bmoeServerUrl ?? 'http://127.0.0.1:8765'}
-                  onChange={(e) => onUpdateSettings({ bmoeServerUrl: e.target.value })}
-                  placeholder="http://127.0.0.1:8765"
-                  className="kora-input w-full h-9 pl-8 pr-3 rounded-xl text-xs font-mono text-[var(--kora-text)]"
-                />
-              </div>
-              <button
-                type="button"
-                disabled={probing}
-                onClick={() => void handleProbeBmoe()}
-                className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-[var(--kora-text)] inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
-              >
-                {probing ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                ) : (
-                  <RefreshCw className="w-3.5 h-3.5 shrink-0" />
-                )}
-                연결 확인
-              </button>
-            </div>
-            {probeMsg && (
-              <p
-                className={`text-[11px] ${
-                  probeMsg.ok
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-amber-600 dark:text-amber-300'
-                }`}
-              >
-                {probeMsg.text}
-              </p>
-            )}
-          </div>
-
           {/* Auto fallback switch */}
           <div className="flex items-center justify-between gap-3 pt-1">
             <div className="min-w-0">
               <p className="text-xs font-medium text-[var(--kora-text)]">
-                실행 불가 시 llama-server 자동 안전 폴백
+                실행 실패 시 llama-server 자동 폴백
               </p>
               <p className="text-[11px] text-[var(--kora-text-muted)]">
-                내장 bmoe-server나 실행 중인 BigMoeOnEdge 앱이 없을 때 기존 llama-server로 자동 전환
+                내장 bmoe-server 초기화에 실패할 때 기존 내장 llama-server로 자동 전환
               </p>
             </div>
             <button

@@ -21,7 +21,12 @@ import {
   saveAgentBindingsUpdatedAt,
 } from './agentHubStore';
 import { isDesktopApp } from './desktopBridgeAdapter';
-import { loadGalleryImagesFromIdb, saveGalleryImageToIdb } from './imageGalleryIdb';
+import {
+  loadGalleryImagesFromIdb,
+  resolveFullGalleryItem,
+  saveGalleryImageToIdb,
+  syncUnifiedGalleryFromNative,
+} from './imageGalleryIdb';
 import { resolvePcServerBase } from './pcServerClient';
 import { createVisibilityAwareInterval } from './visibilityPolling';
 import { idbGetValue, idbSetValue } from './studioPersistenceIdb';
@@ -65,6 +70,14 @@ export interface SyncPushChange {
   payload?: unknown;
 }
 
+export interface RonaSyncGallerySummary {
+  pushed: number;
+  pulled: number;
+  failedPush: number;
+  failedPull: number;
+  failureReason: string | null;
+}
+
 export interface RonaSyncRuntimeState {
   connected: boolean;
   syncing: boolean;
@@ -76,6 +89,7 @@ export interface RonaSyncRuntimeState {
   lastPreSyncSnapshotAt: number | null;
   preSyncSnapshotCount: number;
   counts: Record<SyncNamespace, number> & { blobs: number };
+  lastGallerySummary: RonaSyncGallerySummary | null;
 }
 
 export interface RonaPreSyncSnapshot {
@@ -467,6 +481,7 @@ let runtimeState: RonaSyncRuntimeState = {
   lastPreSyncSnapshotAt: initialSnapshotMeta[0]?.createdAt ?? null,
   preSyncSnapshotCount: initialSnapshotMeta.length,
   counts: { ...DEFAULT_COUNTS },
+  lastGallerySummary: null,
 };
 
 const stateListeners = new Set<(st: RonaSyncRuntimeState) => void>();
@@ -874,13 +889,25 @@ export function buildRawBlobUploadInit(
 }
 
 export function selectUnsyncedGalleryItemsNewestFirst<
-  T extends Pick<GeneratedImageItem, 'id' | 'createdAt' | 'prompt' | 'dataUrl' | 'nativePath'>
+  T extends Pick<GeneratedImageItem, 'id' | 'createdAt' | 'prompt' | 'dataUrl' | 'nativePath'> &
+    Partial<Pick<GeneratedImageItem, 'hasFullDataUrl' | 'thumbnailDataUrl'>>
 >(
   galleryItems: readonly T[],
-  syncedHashes: Record<string, SyncedHashEntry>
+  syncedHashes: Record<string, SyncedHashEntry>,
+  opts?: {
+    hubPresentGalleryIds?: ReadonlySet<string> | null;
+    hubDeletedGalleryIds?: ReadonlySet<string> | null;
+    tombstones?: Record<string, SyncTombstoneEntry>;
+    ignorePermanentlySkipped?: boolean;
+  }
 ): T[] {
   const withTime = galleryItems
-    .filter((item) => Boolean(item?.id && (item.dataUrl || item.nativePath)))
+    .filter((item) =>
+      Boolean(
+        item?.id &&
+          (item.dataUrl || item.nativePath || item.hasFullDataUrl || item.thumbnailDataUrl)
+      )
+    )
     .map((item, idx) => ({
       item,
       idx,
@@ -888,10 +915,23 @@ export function selectUnsyncedGalleryItemsNewestFirst<
     }));
   withTime.sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : a.idx - b.idx));
   const out: T[] = [];
+  const hubPresent = opts?.hubPresentGalleryIds ?? null;
+  const hubDeleted = opts?.hubDeletedGalleryIds ?? null;
+  const tombs = opts?.tombstones;
   for (const { item } of withTime) {
     const gKey = `galleryMeta:${item.id}`;
-    const gItemHash = hashSyncPayload({ id: item.id, createdAt: item.createdAt, prompt: item.prompt });
+    if (tombs?.[gKey]?.deleted || hubDeleted?.has(item.id)) {
+      continue;
+    }
     const prevEntry = syncedHashes[gKey];
+    if (hubPresent !== null && !hubPresent.has(item.id)) {
+      if (prevEntry?.permanentlySkipped && !opts?.ignorePermanentlySkipped) {
+        continue;
+      }
+      out.push(item);
+      continue;
+    }
+    const gItemHash = hashSyncPayload({ id: item.id, createdAt: item.createdAt, prompt: item.prompt });
     if (prevEntry?.permanentlySkipped || prevEntry?.hash === gItemHash) {
       continue;
     }
@@ -1131,16 +1171,40 @@ function splitPushChangesIntoChunks(changes: SyncPushChange[]): SyncPushChange[]
   return chunks;
 }
 
-async function downloadBlobAsDataUrl(settings: PcConnSettings, sha256: string, fallbackMime = 'image/png'): Promise<string | null> {
+export async function downloadBlobAsDataUrlDetailed(
+  settings: PcConnSettings,
+  sha256: string,
+  fallbackMime = 'image/png'
+): Promise<{ ok: true; dataUrl: string; sizeBytes: number; mimeType: string } | { ok: false; reason: string }> {
   try {
-    const res = await syncFetch(settings, `/api/sync/blobs/${sha256}`, { method: 'GET', timeoutMs: 180_000 });
-    if (!res.ok) return null;
-    const mime = res.headers.get('content-type') || fallbackMime;
+    const res = await syncFetch(settings, `/api/sync/blobs/${sha256}`, {
+      method: 'GET',
+      timeoutMs: 180_000,
+      stageLabel: `/api/sync/blobs/${sha256.slice(0, 12)} 다운로드`,
+    });
+    if (!res.ok) {
+      return { ok: false, reason: `블롭 다운로드 HTTP ${res.status}` };
+    }
+    const rawCt = (res.headers.get('content-type') || '').split(';')[0]?.trim() || '';
+    const mime = rawCt && rawCt !== 'application/octet-stream' ? rawCt : fallbackMime || 'image/png';
     const bytes = new Uint8Array(await res.arrayBuffer());
-    return bytesToDataUrl(bytes, mime);
-  } catch {
-    return null;
+    if (bytes.byteLength === 0) {
+      return { ok: false, reason: '빈 이미지 바이너리 응답(0B)' };
+    }
+    return {
+      ok: true,
+      dataUrl: bytesToDataUrl(bytes, mime),
+      sizeBytes: bytes.byteLength,
+      mimeType: mime,
+    };
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
+}
+
+async function downloadBlobAsDataUrl(settings: PcConnSettings, sha256: string, fallbackMime = 'image/png'): Promise<string | null> {
+  const res = await downloadBlobAsDataUrlDetailed(settings, sha256, fallbackMime);
+  return res.ok ? res.dataUrl : null;
 }
 
 // ───────────── 충돌 안전 로컬 병합 유틸 ─────────────
@@ -1496,18 +1560,34 @@ export async function applyPulledRecordsToLocal(
   snap: RonaLocalSyncSnapshot,
   prefs: RonaSyncPrefs,
   tombstones: Record<string, SyncTombstoneEntry>,
-  syncedHashes: Record<string, SyncedHashEntry>
+  syncedHashes: Record<string, SyncedHashEntry>,
+  galleryTestHooks?: {
+    loadGallery?: () => Promise<GeneratedImageItem[]>;
+    saveGallery?: (
+      item: GeneratedImageItem,
+      opts?: { force?: boolean; skipSyncTrigger?: boolean }
+    ) => Promise<GeneratedImageItem>;
+  }
 ): Promise<{
   patch: RonaPulledMergePatch;
   reassertTombstones: SyncPushChange[];
   tombstonesMutated: boolean;
   pulledGalleryCount: number;
+  pulledGalleryFailedCount: number;
+  pulledGalleryFailedReasons: string[];
 }> {
   const patch: RonaPulledMergePatch = {};
   const reassertTombstones: SyncPushChange[] = [];
   let tombstonesMutated = false;
   if (records.length === 0) {
-    return { patch, reassertTombstones, tombstonesMutated, pulledGalleryCount: 0 };
+    return {
+      patch,
+      reassertTombstones,
+      tombstonesMutated,
+      pulledGalleryCount: 0,
+      pulledGalleryFailedCount: 0,
+      pulledGalleryFailedReasons: [],
+    };
   }
 
   const charMap = new Map(snap.characters.map((c) => [c.id, c]));
@@ -1571,12 +1651,16 @@ export async function applyPulledRecordsToLocal(
   };
 
   let pulledGalleryCount = 0;
+  let pulledGalleryFailedCount = 0;
+  const pulledGalleryFailedReasons: string[] = [];
+  const loadGalleryFn = galleryTestHooks?.loadGallery ?? loadGalleryImagesFromIdb;
+  const saveGalleryFn = galleryTestHooks?.saveGallery ?? saveGalleryImageToIdb;
   const hasIncomingGalleryMeta = records.some(
     (r) => r.namespace === 'galleryMeta' && !r.deleted && !(typeof r.deletedAt === 'number' && r.deletedAt > 0)
   );
   const existingLocalGalleryIds = new Set<string>();
   if (hasIncomingGalleryMeta && prefs.syncGalleryBlobs) {
-    const localGallery = await loadGalleryImagesFromIdb().catch(() => []);
+    const localGallery = await loadGalleryFn().catch(() => []);
     for (const g of localGallery) {
       if (g?.id) existingLocalGalleryIds.add(g.id);
     }
@@ -1900,27 +1984,57 @@ export async function applyPulledRecordsToLocal(
       }
     } else if (rec.namespace === 'galleryMeta' && rec.payload && typeof rec.payload === 'object') {
       const meta = rec.payload as Partial<GeneratedImageItem> & { blobSha256?: string; blobMimeType?: string };
-      if (meta.id && prefs.syncGalleryBlobs && meta.blobSha256) {
+      if (meta.id && prefs.syncGalleryBlobs) {
         const gKey = `galleryMeta:${meta.id}`;
         const gHash = hashSyncPayload({ id: meta.id, createdAt: meta.createdAt, prompt: meta.prompt });
         if (existingLocalGalleryIds.has(meta.id)) {
           syncedHashes[gKey] = { hash: gHash, updatedAt: recUpdatedAt || Date.now() };
           continue;
         }
-        const dataUrl = await downloadBlobAsDataUrl(settings, meta.blobSha256, meta.blobMimeType || 'image/png');
-        if (dataUrl) {
-          const saved = await saveGalleryImageToIdb(
-            {
-              ...(meta as GeneratedImageItem),
-              dataUrl,
-              thumbnailDataUrl: meta.thumbnailDataUrl || dataUrl,
-            },
-            { skipSyncTrigger: true }
-          ).catch(() => null);
-          if (saved?.id) {
-            existingLocalGalleryIds.add(saved.id);
-            syncedHashes[gKey] = { hash: gHash, updatedAt: recUpdatedAt || Date.now() };
-            pulledGalleryCount += 1;
+        if (!meta.blobSha256) {
+          pulledGalleryFailedCount += 1;
+          const reason = 'blobSha256 누락';
+          if (!pulledGalleryFailedReasons.includes(reason) && pulledGalleryFailedReasons.length < 3) {
+            pulledGalleryFailedReasons.push(reason);
+          }
+          continue;
+        }
+        const dl = await downloadBlobAsDataUrlDetailed(
+          settings,
+          meta.blobSha256,
+          meta.blobMimeType || 'image/png'
+        );
+        if (!dl.ok) {
+          pulledGalleryFailedCount += 1;
+          console.warn(`[RONA Sync] 갤러리 Pull 블롭 다운로드 실패 (${meta.id}):`, dl.reason);
+          if (dl.reason && !pulledGalleryFailedReasons.includes(dl.reason) && pulledGalleryFailedReasons.length < 3) {
+            pulledGalleryFailedReasons.push(dl.reason);
+          }
+          continue;
+        }
+        const isNativeHost = Capacitor.isNativePlatform();
+        const itemToSave: GeneratedImageItem = {
+          ...(meta as GeneratedImageItem),
+          ...(!isNativeHost ? { nativePath: undefined, mediaUri: undefined } : {}),
+          dataUrl: dl.dataUrl,
+          thumbnailDataUrl: meta.thumbnailDataUrl || '',
+          mimeType: meta.blobMimeType || dl.mimeType || meta.mimeType,
+          fileSize: dl.sizeBytes || meta.fileSize,
+        };
+        try {
+          const saved = await saveGalleryFn(itemToSave, { skipSyncTrigger: true, force: true });
+          if (!saved?.id) {
+            throw new Error('IDB 저장 결과 없음');
+          }
+          existingLocalGalleryIds.add(saved.id);
+          syncedHashes[gKey] = { hash: gHash, updatedAt: recUpdatedAt || Date.now() };
+          pulledGalleryCount += 1;
+        } catch (saveErr) {
+          pulledGalleryFailedCount += 1;
+          const reason = `IDB 저장 실패: ${saveErr instanceof Error ? saveErr.message : String(saveErr)}`;
+          console.warn(`[RONA Sync] 갤러리 Pull IDB 저장 실패 (${meta.id}):`, reason);
+          if (!pulledGalleryFailedReasons.includes(reason) && pulledGalleryFailedReasons.length < 3) {
+            pulledGalleryFailedReasons.push(reason);
           }
         }
       }
@@ -1966,7 +2080,14 @@ export async function applyPulledRecordsToLocal(
   if (pulledBindingsTs > 0 && (pulledActiveChatAgentId !== undefined || pulledActiveWorkshopAgentId !== undefined)) {
     saveAgentBindingsUpdatedAt(pulledBindingsTs);
   }
-  return { patch, reassertTombstones, tombstonesMutated, pulledGalleryCount };
+  return {
+    patch,
+    reassertTombstones,
+    tombstonesMutated,
+    pulledGalleryCount,
+    pulledGalleryFailedCount,
+    pulledGalleryFailedReasons,
+  };
 }
 
 function detectProtectedDomainsInPatch(patch: RonaPulledMergePatch): string[] {
@@ -2140,9 +2261,34 @@ export async function runRonaSyncNow(
     const pushedKeys = new Set<string>();
     let pulledCursor = runtimeState.cursor;
     let galleryWarning: string | null = null;
+    let totalGalleryPulled = 0;
+    let totalGalleryPushed = 0;
+    let totalGalleryPullFailed = 0;
+    const galleryPullFailedReasons: string[] = [];
+    let totalGalleryPushFailed = 0;
+    const galleryPushFailedReasons: string[] = [];
+    let hubActiveGalleryIds: Set<string> | null = null;
+    let hubDeletedGalleryIds: Set<string> | null = null;
+    let preStatusGalleryCount = -1;
     let deltaEntityChanges: SyncPushChange[] = [];
     const hashByKey = new Map<string, { hash: string; updatedAt: number }>();
     let reassertedTombstones: SyncPushChange[] = [];
+
+    const recordHubGalleryInventory = (records: SyncRecord[]) => {
+      if (hubActiveGalleryIds === null) hubActiveGalleryIds = new Set<string>();
+      if (hubDeletedGalleryIds === null) hubDeletedGalleryIds = new Set<string>();
+      for (const r of records) {
+        if (r.namespace !== 'galleryMeta' || !r.id) continue;
+        const isDel = r.deleted === true || (typeof r.deletedAt === 'number' && r.deletedAt > 0);
+        if (isDel) {
+          hubDeletedGalleryIds.add(r.id);
+          hubActiveGalleryIds.delete(r.id);
+        } else {
+          hubActiveGalleryIds.add(r.id);
+          hubDeletedGalleryIds.delete(r.id);
+        }
+      }
+    };
 
     try {
       // 0) & 1) Pull remote delta (skipped only when pushOnly is explicitly set)
@@ -2156,6 +2302,9 @@ export async function runRonaSyncNow(
           const preSt = (await preStatusRes.json()) as {
             counts?: Partial<RonaSyncRuntimeState['counts']>;
           };
+          if (preSt.counts) {
+            preStatusGalleryCount = Number(preSt.counts.galleryMeta ?? 0);
+          }
           if (preSt.counts && initialSnap) {
             const localCounts = countLocalEntitiesByNamespace(initialSnap);
             for (const ns of entityNsSet) {
@@ -2195,6 +2344,9 @@ export async function runRonaSyncNow(
         }
         const pullJson = (await pullRes.json()) as { cursor: number; records: SyncRecord[] };
         const snapForMerge = activeSnapshotProvider?.() ?? initialSnap;
+        if (shouldFullPull && nsSet.has('galleryMeta') && Array.isArray(pullJson.records)) {
+          recordHubGalleryInventory(pullJson.records);
+        }
 
         if (snapForMerge && Array.isArray(pullJson.records) && pullJson.records.length > 0) {
           const appliedResult = await applyPulledRecordsToLocal(
@@ -2207,6 +2359,13 @@ export async function runRonaSyncNow(
           );
           const patch = appliedResult.patch;
           reassertedTombstones = appliedResult.reassertTombstones;
+          totalGalleryPulled += appliedResult.pulledGalleryCount;
+          totalGalleryPullFailed += appliedResult.pulledGalleryFailedCount;
+          for (const r of appliedResult.pulledGalleryFailedReasons) {
+            if (!galleryPullFailedReasons.includes(r) && galleryPullFailedReasons.length < 3) {
+              galleryPullFailedReasons.push(r);
+            }
+          }
           if (appliedResult.tombstonesMutated) {
             saveSyncTombstones(tombstones);
           }
@@ -2268,6 +2427,67 @@ export async function runRonaSyncNow(
         if (typeof pullJson.cursor === 'number' && pullJson.cursor >= 0) {
           pulledCursor = Math.max(pulledCursor, pullJson.cursor);
           saveCursor(pulledCursor);
+        }
+
+        // Gallery Reconcile: even when pulledCursor already passed older hub galleryMeta records,
+        // fetch full hub galleryMeta inventory and download any active records missing from local IDB.
+        if (
+          !shouldFullPull &&
+          nsSet.has('galleryMeta') &&
+          prefs.syncGalleryBlobs &&
+          (preStatusGalleryCount > 0 || opts?.forceFullPull || opts?.retryFailed)
+        ) {
+          const reconcileRes = await syncFetch(settings, '/api/sync/pull', {
+            method: 'POST',
+            stageLabel: '/api/sync/pull (갤러리 누락 보정)',
+            body: JSON.stringify({
+              sinceCursor: 0,
+              namespaces: ['galleryMeta'],
+            }),
+          }).catch(() => null);
+          if (reconcileRes && reconcileRes.ok) {
+            const reconcileJson = (await reconcileRes.json()) as { cursor?: number; records?: SyncRecord[] };
+            const allHubGallery = Array.isArray(reconcileJson.records) ? reconcileJson.records : [];
+            recordHubGalleryInventory(allHubGallery);
+            const localGalleryNow = await loadGalleryImagesFromIdb().catch(() => []);
+            const localIdSet = new Set(localGalleryNow.map((g) => g?.id).filter(Boolean) as string[]);
+            const missingHubGallery = allHubGallery.filter((r) => {
+              if (r.namespace !== 'galleryMeta' || !r.id) return false;
+              const isDel = r.deleted === true || (typeof r.deletedAt === 'number' && r.deletedAt > 0);
+              if (isDel) return false;
+              if (tombstones[`galleryMeta:${r.id}`]?.deleted) return false;
+              return !localIdSet.has(r.id);
+            });
+            if (missingHubGallery.length > 0 && snapForMerge) {
+              emitState({ progressText: `갤러리 누락 항목 수신 중 (${missingHubGallery.length}건)...` });
+              const recApplied = await applyPulledRecordsToLocal(
+                settings,
+                missingHubGallery,
+                snapForMerge,
+                prefs,
+                tombstones,
+                syncedHashes
+              );
+              totalGalleryPulled += recApplied.pulledGalleryCount;
+              totalGalleryPullFailed += recApplied.pulledGalleryFailedCount;
+              for (const r of recApplied.pulledGalleryFailedReasons) {
+                if (!galleryPullFailedReasons.includes(r) && galleryPullFailedReasons.length < 3) {
+                  galleryPullFailedReasons.push(r);
+                }
+              }
+              if (recApplied.tombstonesMutated) {
+                saveSyncTombstones(tombstones);
+              }
+              saveSyncedHashes(syncedHashes);
+              if (recApplied.pulledGalleryCount > 0 && typeof window !== 'undefined') {
+                window.dispatchEvent(
+                  new CustomEvent('kora:gallery-updated', {
+                    detail: { addedCount: recApplied.pulledGalleryCount, source: 'sync-reconcile' },
+                  })
+                );
+              }
+            }
+          }
         }
       }
 
@@ -2367,8 +2587,30 @@ export async function runRonaSyncNow(
       // 3) Isolated gallery image sync (failures here NEVER cancel or roll back entity sync)
       if (!opts?.pullOnly && nsSet.has('galleryMeta') && prefs.syncGalleryBlobs) {
         try {
+          if (Capacitor.isNativePlatform()) {
+            emitState({ progressText: '네이티브 갤러리 스캔 중...' });
+            await syncUnifiedGalleryFromNative(undefined, { drainAll: true }).catch(() => undefined);
+          }
+          if ((opts?.forceFullPull || opts?.retryFailed) && hubActiveGalleryIds === null) {
+            const invRes = await syncFetch(settings, '/api/sync/pull', {
+              method: 'POST',
+              stageLabel: '/api/sync/pull (갤러리 허브 대조)',
+              body: JSON.stringify({ sinceCursor: 0, namespaces: ['galleryMeta'] }),
+            }).catch(() => null);
+            if (invRes && invRes.ok) {
+              const invJson = (await invRes.json()) as { records?: SyncRecord[] };
+              if (Array.isArray(invJson.records)) {
+                recordHubGalleryInventory(invJson.records);
+              }
+            }
+          }
           const galleryItems = await loadGalleryImagesFromIdb().catch(() => []);
-          const targetGallery = selectUnsyncedGalleryItemsNewestFirst(galleryItems, syncedHashes);
+          const targetGallery = selectUnsyncedGalleryItemsNewestFirst(galleryItems, syncedHashes, {
+            hubPresentGalleryIds: hubActiveGalleryIds,
+            hubDeletedGalleryIds,
+            tombstones,
+            ignorePermanentlySkipped: Boolean(opts?.forceFullPull || opts?.retryFailed),
+          });
           const pendingMetaBatch: SyncPushChange[] = [];
           const permanentlySkippedGalleryKeys = new Set<string>();
           let failedBlobs = 0;
@@ -2390,6 +2632,7 @@ export async function runRonaSyncNow(
                 body: gBody,
               });
               if (gRes.ok) {
+                totalGalleryPushed += galleryChunks[gIdx].length;
                 for (const gItem of galleryChunks[gIdx]) {
                   const p = gItem.payload as Partial<GeneratedImageItem> | undefined;
                   syncedHashes[`galleryMeta:${gItem.id}`] = {
@@ -2414,11 +2657,18 @@ export async function runRonaSyncNow(
               progressText: `갤러리 동기화 (${i + 1}/${targetGallery.length})...`,
             });
             try {
+              // STORE_META strips dataUrl to '' when hasFullDataUrl=true; resolve full record from STORE_IMAGES before upload
+              const resolvedItem =
+                !item.dataUrl && (item.hasFullDataUrl || !item.nativePath)
+                  ? await resolveFullGalleryItem(item).catch(() => item)
+                  : item;
+              const uploadSource =
+                resolvedItem.dataUrl || item.dataUrl || resolvedItem.thumbnailDataUrl || item.thumbnailDataUrl || '';
               const uploaded = await ensureBlobUploadedDetailed(
                 settings,
-                item.dataUrl || '',
+                uploadSource,
                 `갤러리 이미지 ${i + 1}/${targetGallery.length}`,
-                item
+                resolvedItem
               );
               if (!uploaded.ok) {
                 if (isPermanentMissingBlobReason(uploaded.reason)) {
@@ -2507,15 +2757,41 @@ export async function runRonaSyncNow(
               await savePendingQueue(nextQueue);
             }
           }
-          if (failedBlobs > 0) {
-            const reasonSuffix = failedReasons.length > 0 ? ` (${failedReasons.join(', ')})` : '';
-            galleryWarning = `텍스트 데이터 동기화 완료 · 갤러리 이미지 ${failedBlobs}건 전송 보류${reasonSuffix}`;
+          totalGalleryPushFailed += failedBlobs;
+          for (const r of failedReasons) {
+            if (!galleryPushFailedReasons.includes(r) && galleryPushFailedReasons.length < 3) {
+              galleryPushFailedReasons.push(r);
+            }
           }
         } catch (galleryErr) {
           const gMsg = galleryErr instanceof Error ? galleryErr.message : String(galleryErr);
           console.warn('[RONA Sync] 갤러리 동기화 오류:', gMsg);
-          galleryWarning = `텍스트 데이터 동기화 완료 · 갤러리 동기화 일부 실패 (${gMsg})`;
+          totalGalleryPushFailed += 1;
+          if (!galleryPushFailedReasons.includes(gMsg) && galleryPushFailedReasons.length < 3) {
+            galleryPushFailedReasons.push(gMsg);
+          }
         }
+      }
+
+      const allGalleryReasons = Array.from(
+        new Set([...galleryPullFailedReasons, ...galleryPushFailedReasons])
+      ).slice(0, 3);
+      const lastGallerySummary: RonaSyncGallerySummary | null =
+        nsSet.has('galleryMeta') && prefs.syncGalleryBlobs
+          ? {
+              pushed: totalGalleryPushed,
+              pulled: totalGalleryPulled,
+              failedPush: totalGalleryPushFailed,
+              failedPull: totalGalleryPullFailed,
+              failureReason: allGalleryReasons.length > 0 ? allGalleryReasons.join(', ') : null,
+            }
+          : null;
+      if (totalGalleryPullFailed > 0 || totalGalleryPushFailed > 0) {
+        const failParts: string[] = [];
+        if (totalGalleryPushFailed > 0) failParts.push(`송신 실패 ${totalGalleryPushFailed}건`);
+        if (totalGalleryPullFailed > 0) failParts.push(`수신 실패 ${totalGalleryPullFailed}건`);
+        const reasonSuffix = allGalleryReasons.length > 0 ? ` (${allGalleryReasons.join(', ')})` : '';
+        galleryWarning = `갤러리: 송신 ${totalGalleryPushed}건 · 수신 ${totalGalleryPulled}건 · ${failParts.join(', ')}${reasonSuffix}`;
       }
 
       // 4) Refresh status counts ONLY (NEVER overwrite pulledCursor from stJson.cursor!)
@@ -2540,6 +2816,7 @@ export async function runRonaSyncNow(
         lastSyncedAt: now,
         lastError: galleryWarning,
         counts,
+        lastGallerySummary,
       });
       return true;
     } catch (err) {

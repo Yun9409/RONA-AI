@@ -2,6 +2,8 @@ name: Build Android APK (RONA-AI Thin Shell)
 
 on:
   push:
+    branches:
+      - main
   workflow_dispatch:
   schedule:
     - cron: '0 18 * * *'
@@ -57,6 +59,65 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/fetch-lockfile-artifacts.mjs
+
+      - name: Cache embedded BigMoeOnEdge ARM64 bundle (bmoe-android-arm64)
+        uses: actions/cache@v4
+        with:
+          path: .rona-cache/bmoe-android-arm64
+          key: rona-bmoe-arm64-v1-bmoe-android-arm64
+          restore-keys: |
+            rona-bmoe-arm64-v1-
+
+      - name: Fetch, SHA256-verify & stage embedded ARM64 libbmoe_server.so
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BMOE_RELEASE_TAG: bmoe-android-arm64
+        run: |
+          set -euo pipefail
+          CACHE_DIR=".rona-cache/bmoe-android-arm64"
+          JNI_DIR="android/app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$CACHE_DIR" "$JNI_DIR"
+          gh release download "$BMOE_RELEASE_TAG" -R "$GITHUB_REPOSITORY" \
+            -p "SHA256SUMS.txt" -p "bmoe-manifest.json" -D "$CACHE_DIR" --clobber
+          EXPECTED_SHA="$(awk '$2 == "rona-engine-bmoe-arm64-v8a.zip" { print $1 }' "$CACHE_DIR/SHA256SUMS.txt")"
+          test -n "$EXPECTED_SHA"
+          ZIP_PATH="$CACHE_DIR/rona-engine-bmoe-arm64-v8a.zip"
+          if [ -f "$ZIP_PATH" ]; then
+            ACTUAL_SHA="$(sha256sum "$ZIP_PATH" | awk '{ print $1 }')"
+          else
+            ACTUAL_SHA=""
+          fi
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "Downloading rona-engine-bmoe-arm64-v8a.zip from release $BMOE_RELEASE_TAG..."
+            gh release download "$BMOE_RELEASE_TAG" -R "$GITHUB_REPOSITORY" \
+              -p "rona-engine-bmoe-arm64-v8a.zip" -D "$CACHE_DIR" --clobber
+            ACTUAL_SHA="$(sha256sum "$ZIP_PATH" | awk '{ print $1 }')"
+            if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+              echo "SHA256 mismatch for rona-engine-bmoe-arm64-v8a.zip: expected=$EXPECTED_SHA actual=$ACTUAL_SHA" >&2
+              exit 1
+            fi
+          else
+            echo "[cache-hit] rona-engine-bmoe-arm64-v8a.zip (sha256=${ACTUAL_SHA:0:12})"
+          fi
+          STAGE_TMP="/tmp/bmoe-stage-arm64"
+          rm -rf "$STAGE_TMP"
+          mkdir -p "$STAGE_TMP"
+          unzip -qo "$ZIP_PATH" -d "$STAGE_TMP"
+          test -f "$STAGE_TMP/libbmoe_server.so"
+          cp -f "$STAGE_TMP/libbmoe_server.so" "$JNI_DIR/libbmoe_server.so"
+          chmod 755 "$JNI_DIR/libbmoe_server.so"
+          for SO_FILE in "$STAGE_TMP"/*.so; do
+            BASE="$(basename "$SO_FILE")"
+            if [ "$BASE" = "libbmoe_server.so" ]; then
+              continue
+            fi
+            # Preserve locked rona-engine-sdcpp / rona-engine-llamacpp libraries if already staged
+            if [ ! -f "$JNI_DIR/$BASE" ]; then
+              cp -f "$SO_FILE" "$JNI_DIR/$BASE"
+            fi
+          done
+          rm -rf "$STAGE_TMP"
+          ls -lh "$JNI_DIR/libbmoe_server.so"
 
       - name: Install dependencies (with verified local @rona/* packages)
         run: npm ci --legacy-peer-deps --no-audit --no-fund
@@ -162,9 +223,10 @@ jobs:
         run: |
           APK="android/app/build/outputs/apk/release/app-release.apk"
           APK_ENTRIES="$(unzip -l "$APK")"
-          printf '%s\n' "$APK_ENTRIES" | grep -E "libllama_server\.so|libsd_server\.so|libsd_cli\.so|libggml.*\.so|assets/kora_ime_bridge(64)?\.exe|litert|assets/public/risu/index\.html"
+          printf '%s\n' "$APK_ENTRIES" | grep -E "libllama_server\.so|libbmoe_server\.so|libsd_server\.so|libsd_cli\.so|libggml.*\.so|libllama.*\.so|libmtmd\.so|assets/kora_ime_bridge(64)?\.exe|litert|assets/public/risu/index\.html"
           for REQUIRED_ENTRY in \
             "libllama_server.so" \
+            "libbmoe_server.so" \
             "libsd_server.so" \
             "libsd_cli.so" \
             "libggml-htp-sd-v81.so" \
@@ -181,9 +243,28 @@ jobs:
           python3 - << 'PY_VERIFY_APK'
           import struct, zipfile
           with zipfile.ZipFile("android/app/build/outputs/apk/release/app-release.apk") as z:
-              for name in ["lib/arm64-v8a/libllama_server.so", "lib/arm64-v8a/libsd_server.so", "lib/arm64-v8a/libsd_cli.so"]:
+              core_bins = [
+                  "lib/arm64-v8a/libllama_server.so",
+                  "lib/arm64-v8a/libbmoe_server.so",
+                  "lib/arm64-v8a/libsd_server.so",
+                  "lib/arm64-v8a/libsd_cli.so",
+              ]
+              bmoe_deps = sorted(
+                  n for n in z.namelist()
+                  if n.startswith("lib/arm64-v8a/") and n.endswith(".so")
+                  and n not in core_bins
+                  and any(n.startswith("lib/arm64-v8a/" + p) for p in ("libggml", "libllama", "libmtmd"))
+              )
+              for name in core_bins + bmoe_deps:
                   data = z.read(name)
-                  assert data[:4] == b"\x7fELF" and data[4] == 2, f"{name} is not ELF64"
+                  if data[:4] != b"\x7fELF" or data[4] != 2:
+                      # Hexagon DSP skels (libggml-htp*.so) are 32-bit Hexagon ELFs, not ARM64 ELF64
+                      if "libggml-htp" in name:
+                          continue
+                      raise AssertionError(f"{name} is not ELF64")
+                  e_machine = struct.unpack_from("<H", data, 18)[0]
+                  if e_machine != 183:
+                      continue
                   off, = struct.unpack_from("<Q", data, 32)
                   sz, n = struct.unpack_from("<HH", data, 54)
                   aligns = [struct.unpack_from("<Q", data, off + i * sz + 48)[0] for i in range(n) if struct.unpack_from("<I", data, off + i * sz)[0] == 1]

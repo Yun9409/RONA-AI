@@ -519,6 +519,34 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile boolean bmoeExternalActive = false;
     private volatile String bmoeExternalBaseUrl = "";
     private volatile String bmoeDetectedVersion = "";
+    private volatile boolean bmoeLoading = false;
+    private volatile boolean bmoePlanReused = false;
+    private volatile int bmoeODirect = -1;
+    private volatile int bmoeIoThreads = 0;
+    private volatile int bmoeCacheAllocatedMb = 0;
+    private volatile int bmoeExpertCount = 0;
+    private volatile String bmoeStreamLine = "";
+    private volatile String bmoeCacheLine = "";
+    private volatile String bmoePlanSummary = "";
+    private static final Pattern BMOE_ODIRECT_PAT = Pattern.compile("\\bo_direct=(\\d)");
+    private static final Pattern BMOE_IO_THREADS_PAT = Pattern.compile("\\bio_threads=(\\d+)");
+    private static final Pattern BMOE_CACHE_MIB_PAT = Pattern.compile("\\bcache=(\\d+)\\s*MiB", Pattern.CASE_INSENSITIVE);
+    private static final Pattern BMOE_EXPERT_PAT = Pattern.compile("\\bn_expert=(\\d+)");
+
+    // Fast internal storage (f2fs) migration state for large MoE GGUF models
+    private final Object fastMigrationLock = new Object();
+    private final AtomicBoolean fastMigrationCancel = new AtomicBoolean(false);
+    private volatile boolean fastMigrationActive = false;
+    private volatile String fastMigrationStatus = "idle";
+    private volatile String fastMigrationSourcePath = "";
+    private volatile String fastMigrationTargetPath = "";
+    private volatile String fastMigrationFileName = "";
+    private volatile long fastMigrationCopiedBytes = 0L;
+    private volatile long fastMigrationTotalBytes = 0L;
+    private volatile long fastMigrationSpeedBps = 0L;
+    private volatile int fastMigrationPercent = 0;
+    private volatile String fastMigrationError = "";
+    private volatile boolean fastMigrationSourceDeleted = false;
     private final AtomicLong llamaLoadGeneration = new AtomicLong(0L);
     private final AtomicBoolean llamaLoadInFlight = new AtomicBoolean(false);
     private volatile long activeLlamaLoadGen = 0L;
@@ -2186,6 +2214,17 @@ public class KoraOnDevicePlugin extends Plugin {
                 ret.put("llamaSupportsNoRepack", llamaCapsProbed && llamaSupportsNoRepackFlag);
                 ret.put("llamaEngineKind", llamaAlive ? (llamaEngineKind.isEmpty() ? "llama" : llamaEngineKind) : "");
                 ret.put("bmoeRunning", bmoeRunningNow);
+                ret.put("bmoeLoading", bmoeLoading);
+                ret.put("bmoePlanReused", bmoeRunningNow && bmoePlanReused);
+                ret.put("bmoeODirect", bmoeRunningNow || bmoeLoading ? bmoeODirect : -1);
+                ret.put("bmoeIoThreads", bmoeRunningNow || bmoeLoading ? bmoeIoThreads : 0);
+                ret.put("bmoeCacheAllocatedMb", bmoeRunningNow || bmoeLoading ? bmoeCacheAllocatedMb : 0);
+                ret.put("bmoeExpertCount", bmoeRunningNow || bmoeLoading ? bmoeExpertCount : 0);
+                ret.put("bmoeStreamLine", bmoeRunningNow || bmoeLoading ? bmoeStreamLine : "");
+                ret.put("bmoeCacheLine", bmoeRunningNow || bmoeLoading ? bmoeCacheLine : "");
+                ret.put("bmoePlanSummary", bmoeRunningNow || bmoeLoading ? bmoePlanSummary : "");
+                ret.put("bmoeRecentLogs", bmoeRunningNow || bmoeLoading ? getLlamaLogTailLines(8) : "");
+                ret.put("bmoeDataDir", getBmoeDataDir().getAbsolutePath());
                 ret.put("bmoeExternalActive", bmoeExternalActive);
                 ret.put("bmoeBaseUrl", bmoeExternalActive && !bmoeExternalBaseUrl.isEmpty()
                     ? bmoeExternalBaseUrl
@@ -4627,7 +4666,16 @@ public class KoraOnDevicePlugin extends Plugin {
         final String bmoeApiKey = safeTrimStr(call.getString("bmoeApiKey", ""));
         final int bmoeCacheMb = Math.max(0, safeInt(call, "bmoeCacheMb", 0));
         final String bmoePrefillDevice = safeTrimStr(call.getString("bmoePrefillDevice", "auto")).toLowerCase(Locale.ROOT);
-        final boolean bmoeAutoFallbackToLlama = safeBool(call, "bmoeAutoFallbackToLlama", true);
+        final int rawBmoeThreads = safeInt(call, "bmoeThreads", 0);
+        final int bmoeThreads = rawBmoeThreads <= 0 ? 0 : Math.max(2, Math.min(6, rawBmoeThreads));
+        final String bmoeDenseWeights = safeTrimStr(call.getString("bmoeDenseWeights", "anon")).toLowerCase(Locale.ROOT);
+        final double rawDropCold = safeDouble(call, "bmoeDropColdExperts", 0.0);
+        final double bmoeDropColdExperts = (Double.isFinite(rawDropCold) && rawDropCold > 0.0)
+            ? Math.min(1.0, rawDropCold)
+            : 0.0;
+        final boolean bmoeForceRemeasure = safeBool(call, "bmoeForceRemeasure", false);
+        // Never silently fall back to llama-server CPU mmap when BigMoeOnEdge is selected
+        final boolean bmoeAutoFallbackToLlama = false;
 
         if (modelPath == null || modelPath.trim().isEmpty()) {
             call.reject("실행할 GGUF 모델 파일 경로를 먼저 선택해 주세요.");
@@ -4759,78 +4807,86 @@ public class KoraOnDevicePlugin extends Plugin {
 
                     if (wantBmoe) {
                         int bmoeCtx = Math.max(512, contextSize);
-                        long bmoeBootTimeoutMs = modelFile.length() > 5L * 1024L * 1024L * 1024L ? 240_000L : 120_000L;
+                        long bmoeBootTimeoutMs = modelFile.length() > 5L * 1024L * 1024L * 1024L ? 300_000L : 150_000L;
                         String bmoeLaunchErr = null;
-                        if (hasBmoeBinReady) {
-                            bmoeLaunchErr = launchBmoeAttempt(
-                                bmoeBin,
-                                modelFile,
-                                resolvedMmproj,
-                                port,
-                                bmoeCtx,
-                                effThreads,
-                                effThreadsBatch,
-                                accelerator,
-                                bmoeCacheMb,
-                                bmoePrefillDevice,
-                                bmoeBootTimeoutMs,
-                                sanitizedExtraArgs
-                            );
-                            if (isLlamaLoadCancelled(myLoadGen)) {
+                        bmoeLoading = true;
+                        try {
+                            if (hasBmoeBinReady) {
+                                bmoeLaunchErr = launchBmoeAttempt(
+                                    bmoeBin,
+                                    modelFile,
+                                    resolvedMmproj,
+                                    port,
+                                    bmoeCtx,
+                                    bmoeThreads,
+                                    accelerator,
+                                    bmoeCacheMb,
+                                    bmoePrefillDevice,
+                                    bmoeDenseWeights,
+                                    bmoeDropColdExperts,
+                                    bmoeForceRemeasure,
+                                    bmoeBootTimeoutMs,
+                                    sanitizedExtraArgs
+                                );
+                                if (isLlamaLoadCancelled(myLoadGen)) {
+                                    stopLlamaInternal();
+                                    call.reject("모델 로딩이 취소되었습니다.");
+                                    return;
+                                }
+                                if (bmoeLaunchErr == null) {
+                                    final int boundPort = llamaPort > 0 ? llamaPort : port;
+                                    llamaEngineKind = "bmoe";
+                                    bmoeExternalActive = false;
+                                    bmoeExternalBaseUrl = "";
+                                    llamaBackendKind = "bmoe";
+                                    llamaFallbackReason = "";
+                                    if (llamaActiveBackend == null || llamaActiveBackend.isEmpty()) {
+                                        llamaActiveBackend = "BigMoeOnEdge (MoE 스트리밍)";
+                                    }
+                                    JSObject bmoeRet = new JSObject();
+                                    bmoeRet.put("ok", true);
+                                    bmoeRet.put("baseUrl", "http://127.0.0.1:" + boundPort + "/v1");
+                                    bmoeRet.put("modelName", modelFile.getName());
+                                    bmoeRet.put("modelPath", modelFile.getAbsolutePath());
+                                    bmoeRet.put("mmprojPath", resolvedMmproj != null ? resolvedMmproj.getAbsolutePath() : "");
+                                    bmoeRet.put("hasVision", resolvedMmproj != null);
+                                    bmoeRet.put("port", boundPort);
+                                    bmoeRet.put("localApiToken", getOrCreateLocalLlmApiToken());
+                                    bmoeRet.put("backend", llamaActiveBackend);
+                                    bmoeRet.put("backendKind", "bmoe");
+                                    bmoeRet.put("engineKind", "bmoe");
+                                    bmoeRet.put("bmoeConnectedExternal", false);
+                                    bmoeRet.put("bmoePlanReused", bmoePlanReused);
+                                    bmoeRet.put("bmoeODirect", bmoeODirect);
+                                    bmoeRet.put("bmoeIoThreads", bmoeIoThreads);
+                                    bmoeRet.put("bmoeCacheAllocatedMb", bmoeCacheAllocatedMb);
+                                    bmoeRet.put("bmoeStreamLine", bmoeStreamLine);
+                                    bmoeRet.put("bmoeCacheLine", bmoeCacheLine);
+                                    bmoeRet.put("fallbackReason", "");
+                                    bmoeRet.put("memoryRescueMode", false);
+                                    bmoeRet.put("contextSize", bmoeCtx);
+                                    bmoeRet.put("requestedContextSize", bmoeCtx);
+                                    bmoeRet.put("threads", bmoeThreads > 0 ? bmoeThreads : 4);
+                                    bmoeRet.put("threadsBatch", effThreadsBatch);
+                                    bmoeRet.put("batchSize", batchSize);
+                                    bmoeRet.put("ubatchSize", ubatchSize);
+                                    call.resolve(bmoeRet);
+                                    return;
+                                }
                                 stopLlamaInternal();
-                                call.reject("모델 로딩이 취소되었습니다.");
-                                return;
                             }
-                            if (bmoeLaunchErr == null) {
-                                llamaEngineKind = "bmoe";
-                                bmoeExternalActive = false;
-                                bmoeExternalBaseUrl = "";
-                                llamaActiveBackend = "BigMoeOnEdge (내장 MoE 스트리밍)";
-                                llamaBackendKind = "bmoe";
-                                llamaFallbackReason = "";
-                                JSObject bmoeRet = new JSObject();
-                                bmoeRet.put("ok", true);
-                                bmoeRet.put("baseUrl", "http://127.0.0.1:" + port + "/v1");
-                                bmoeRet.put("modelName", modelFile.getName());
-                                bmoeRet.put("modelPath", modelFile.getAbsolutePath());
-                                bmoeRet.put("mmprojPath", resolvedMmproj != null ? resolvedMmproj.getAbsolutePath() : "");
-                                bmoeRet.put("hasVision", resolvedMmproj != null);
-                                bmoeRet.put("port", port);
-                                bmoeRet.put("localApiToken", getOrCreateLocalLlmApiToken());
-                                bmoeRet.put("backend", llamaActiveBackend);
-                                bmoeRet.put("backendKind", "bmoe");
-                                bmoeRet.put("engineKind", "bmoe");
-                                bmoeRet.put("bmoeConnectedExternal", false);
-                                bmoeRet.put("fallbackReason", "");
-                                bmoeRet.put("memoryRescueMode", false);
-                                bmoeRet.put("contextSize", bmoeCtx);
-                                bmoeRet.put("requestedContextSize", bmoeCtx);
-                                bmoeRet.put("threads", effThreads);
-                                bmoeRet.put("threadsBatch", effThreadsBatch);
-                                bmoeRet.put("batchSize", batchSize);
-                                bmoeRet.put("ubatchSize", ubatchSize);
-                                call.resolve(bmoeRet);
-                                return;
-                            }
-                            stopLlamaInternal();
+                        } finally {
+                            bmoeLoading = false;
                         }
 
-                        // Embedded-only default: never connect to external 127.0.0.1:8765 BigMoeOnEdge app automatically.
-                        // Either report failure directly or fall back cleanly to embedded llama-server.
+                        // Strictly block silent fallback to llama-server CPU mmap (prevents 0.3 t/s thrashing).
                         if (!bmoeAutoFallbackToLlama) {
                             String reason = hasBmoeBinReady
-                                ? ("내장 bmoe-server 실행 실패: " + (bmoeLaunchErr != null ? bmoeLaunchErr : "알 수 없는 오류"))
+                                ? ("BigMoeOnEdge(bmoe-server) 실행 실패: " + (bmoeLaunchErr != null ? bmoeLaunchErr : "알 수 없는 오류"))
                                 : "내장 bmoe-server 바이너리(libbmoe_server.so)가 APK에 포함되어 있지 않습니다.";
                             call.reject(reason);
                             return;
                         }
-                        if (!hasLlamaBinReady) {
-                            call.reject("내장 bmoe-server와 llama-server를 모두 찾을 수 없습니다.");
-                            return;
-                        }
-                        fallbackNotes.add(hasBmoeBinReady
-                            ? "내장 bmoe-server 실행 실패 → 내장 llama-server 자동 폴백"
-                            : "내장 bmoe-server 미탑재 → 내장 llama-server 자동 폴백");
                     }
 
                     probeLlamaCapabilities(llamaBin);
@@ -6099,24 +6155,228 @@ public class KoraOnDevicePlugin extends Plugin {
         return "내장 llama.cpp 모델 로딩 시간 초과 (" + (timeoutMs / 1000L) + "초). 로그: " + getLlamaLogTail();
     }
 
+    private File getBmoeDataDir() {
+        File dir = new File(getContext().getFilesDir(), "bmoe_data");
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    private File getFastModelsDir() {
+        File dir = new File(getContext().getFilesDir(), "models_fast");
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    private static boolean isAndroidFuseStoragePath(String path) {
+        if (path == null || path.isEmpty()) return false;
+        String norm = path.replace('\\', '/').toLowerCase(Locale.ROOT);
+        return norm.startsWith("/storage/emulated/")
+            || norm.startsWith("/sdcard/")
+            || norm.startsWith("/mnt/sdcard/");
+    }
+
+    private String findSavedBmoeRunId(File dataDir, File modelFile) {
+        if (dataDir == null || modelFile == null) return "";
+        File runsFile = new File(dataDir, "runs.json");
+        if (!runsFile.isFile() || !runsFile.canRead()) return "";
+        String targetAbs = modelFile.getAbsolutePath();
+        String targetCanon = canonicalPathOrAbs(modelFile);
+        try {
+            String raw = readFileUtf8(runsFile);
+            if (raw == null || raw.trim().isEmpty()) return "";
+            JSONObject doc = new JSONObject(raw);
+            JSONArray runs = doc.optJSONArray("runs");
+            if (runs == null) return "";
+            for (int i = 0; i < runs.length(); i++) {
+                JSONObject r = runs.optJSONObject(i);
+                if (r == null) continue;
+                String id = safeTrimStr(r.optString("id", ""));
+                String runPath = safeTrimStr(r.optString("path", ""));
+                if (id.isEmpty() || runPath.isEmpty()) continue;
+                boolean samePath = runPath.equals(targetAbs)
+                    || canonicalPathOrAbs(new File(runPath)).equals(targetCanon);
+                if (!samePath) continue;
+                JSONObject plan = r.optJSONObject("plan");
+                JSONObject planVals = plan != null ? plan.optJSONObject("values") : null;
+                if (planVals != null && planVals.length() > 0) {
+                    return id;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Treat corrupt runs.json as uncached
+        }
+        return "";
+    }
+
+    private static int readPortFileInt(File portFile) {
+        if (portFile == null || !portFile.isFile() || !portFile.canRead()) return 0;
+        try (BufferedReader br = new BufferedReader(new FileReader(portFile))) {
+            String line = br.readLine();
+            if (line == null) return 0;
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) return 0;
+            int p = Integer.parseInt(trimmed);
+            return (p >= 1024 && p <= 65535) ? p : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static final class LocalHttpProbe {
+        final int code;
+        final String body;
+        LocalHttpProbe(int code, String body) {
+            this.code = code;
+            this.body = body != null ? body : "";
+        }
+    }
+
+    private LocalHttpProbe probeLocalHttpJson(String urlStr, String method, String jsonBody, int timeoutMs) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod(method);
+            conn.setConnectTimeout(Math.min(1500, timeoutMs));
+            conn.setReadTimeout(timeoutMs);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Authorization", "Bearer " + getOrCreateLocalLlmApiToken());
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Connection", "close");
+            if (jsonBody != null) {
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json");
+                byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(payload);
+                    os.flush();
+                }
+            }
+            int code = conn.getResponseCode();
+            InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            if (stream != null) {
+                try {
+                    byte[] buf = new byte[2048];
+                    int n;
+                    int total = 0;
+                    while ((n = stream.read(buf)) != -1) {
+                        if (total < 16384) {
+                            int take = Math.min(n, 16384 - total);
+                            baos.write(buf, 0, take);
+                            total += take;
+                        }
+                    }
+                } finally {
+                    try { stream.close(); } catch (Throwable ignored) {}
+                }
+            }
+            return new LocalHttpProbe(code, new String(baos.toByteArray(), StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return new LocalHttpProbe(-1, "");
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private boolean checkBmoeReadyOnModelsEndpoint(int port) {
+        LocalHttpProbe health = probeLocalHttpJson("http://127.0.0.1:" + port + "/health", "GET", null, 1200);
+        if (health.code != 200) return false;
+        LocalHttpProbe models = probeLocalHttpJson("http://127.0.0.1:" + port + "/v1/models", "GET", null, 1500);
+        if (models.code != 200) return false;
+        try {
+            JSONObject obj = new JSONObject(models.body);
+            JSONArray data = obj.optJSONArray("data");
+            return data != null && data.length() > 0;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private String checkBmoeLoadFailedFast(int port) {
+        LocalHttpProbe info = probeLocalHttpJson("http://127.0.0.1:" + port + "/api/info", "GET", null, 1200);
+        if (info.code != 200 || info.body.isEmpty()) return null;
+        try {
+            JSONObject obj = new JSONObject(info.body);
+            String state = safeTrimStr(obj.optString("state", ""));
+            if ("error".equalsIgnoreCase(state)) {
+                String err = safeTrimStr(obj.optString("error", ""));
+                return err.isEmpty() ? "bmoe-server 모델 초기화 오류" : err;
+            }
+        } catch (Throwable ignored) {
+            // ignore parse failure
+        }
+        return null;
+    }
+
     private String launchBmoeAttempt(
         File bmoeBin,
         File modelFile,
         File mmprojFile,
-        int port,
+        int requestedPort,
         int contextSize,
-        int threads,
-        int threadsBatch,
+        int bmoeThreads,
         String accelerator,
         int cacheMb,
         String prefillDevice,
+        String denseWeights,
+        double dropColdExperts,
+        boolean forceRemeasure,
         long timeoutMs,
         List<String> extraArgs
     ) throws Exception {
-        int effCtx = Math.max(512, contextSize);
-        int effThreadsVal = Math.max(1, threads);
-        int effThreadsBatchVal = Math.max(1, threadsBatch);
-        llamaPort = port;
+        final File dataDir = getBmoeDataDir();
+        final String savedRunId = forceRemeasure ? "" : findSavedBmoeRunId(dataDir, modelFile);
+        if (!savedRunId.isEmpty()) {
+            String cachedErr = launchBmoeProcessOnce(
+                bmoeBin, modelFile, mmprojFile, requestedPort, contextSize, bmoeThreads,
+                accelerator, cacheMb, prefillDevice, denseWeights, dropColdExperts,
+                savedRunId, timeoutMs, extraArgs
+            );
+            if (cachedErr == null) {
+                return null;
+            }
+            if (isLlamaLoadCancelled(activeLlamaLoadGen)) {
+                return "모델 로딩이 취소되었습니다.";
+            }
+            // If cached run replay failed because run metadata became stale, retry once with fresh --auto plan
+            if (cachedErr.startsWith("__BMOE_CACHED_RUN_RETRY__:")) {
+                stopLlamaInternal();
+            } else {
+                return cachedErr;
+            }
+        }
+        return launchBmoeProcessOnce(
+            bmoeBin, modelFile, mmprojFile, requestedPort, contextSize, bmoeThreads,
+            accelerator, cacheMb, prefillDevice, denseWeights, dropColdExperts,
+            "", timeoutMs, extraArgs
+        );
+    }
+
+    private String launchBmoeProcessOnce(
+        File bmoeBin,
+        File modelFile,
+        File mmprojFile,
+        int requestedPort,
+        int contextSize,
+        int bmoeThreads,
+        String accelerator,
+        int cacheMb,
+        String prefillDevice,
+        String denseWeights,
+        double dropColdExperts,
+        String savedRunIdToReplay,
+        long timeoutMs,
+        List<String> extraArgs
+    ) throws Exception {
+        final boolean replaySavedPlan = savedRunIdToReplay != null && !savedRunIdToReplay.isEmpty();
+        final int effCtx = Math.max(512, contextSize);
+        llamaPort = requestedPort;
         llamaLoadedModel = modelFile.getName();
         llamaLoadedPath = modelFile.getAbsolutePath();
         llamaLoadedMmprojPath = mmprojFile != null ? mmprojFile.getAbsolutePath() : "";
@@ -6136,27 +6396,42 @@ public class KoraOnDevicePlugin extends Plugin {
         llamaEngineKind = "bmoe";
         bmoeExternalActive = false;
         bmoeExternalBaseUrl = "";
+        bmoePlanReused = replaySavedPlan;
+        bmoeODirect = -1;
+        bmoeIoThreads = 0;
+        bmoeCacheAllocatedMb = 0;
+        bmoeExpertCount = 0;
+        bmoeStreamLine = "";
+        bmoeCacheLine = "";
+        bmoePlanSummary = replaySavedPlan
+            ? "저장된 하드웨어 플랜 재사용 (재측정 생략)"
+            : "최초 하드웨어 플랜 측정 (--auto)";
         llamaFallbackReason = "";
         llamaLoadedContextSize = effCtx;
         llamaRequestedContextSize = effCtx;
-        llamaEffectiveThreads = effThreadsVal;
-        llamaEffectiveThreadsBatch = effThreadsBatchVal;
+        llamaEffectiveThreads = bmoeThreads > 0 ? bmoeThreads : 4;
+        llamaEffectiveThreadsBatch = bmoeThreads > 0 ? bmoeThreads : 4;
         llamaEffectiveBatchSize = 512;
         llamaEffectiveUbatchSize = 256;
         synchronized (llamaLogRing) {
             llamaLogRing.clear();
         }
 
-        File dataDir = new File(getContext().getCacheDir(), "bmoe-data");
-        if (!dataDir.exists()) {
-            dataDir.mkdirs();
+        final File dataDir = getBmoeDataDir();
+        final File portFile = new File(dataDir, "bmoe.port");
+        if (portFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            portFile.delete();
         }
-        File modelsParent = modelFile.getParentFile();
+        final File modelsParent = modelFile.getParentFile();
 
+        // Build strictly verified BigMoeOnEdge v0.59.0 CLI arguments (server_options.cpp + params_rows_*.cpp)
         List<String> cmd = new ArrayList<>();
         cmd.add(bmoeBin.getAbsolutePath());
-        cmd.add("-m");
-        cmd.add(modelFile.getAbsolutePath());
+        if (!replaySavedPlan) {
+            cmd.add("-m");
+            cmd.add(modelFile.getAbsolutePath());
+        }
         if (mmprojFile != null) {
             cmd.add("--mmproj");
             cmd.add(mmprojFile.getAbsolutePath());
@@ -6164,13 +6439,19 @@ public class KoraOnDevicePlugin extends Plugin {
         cmd.add("--host");
         cmd.add("127.0.0.1");
         cmd.add("--port");
-        cmd.add(String.valueOf(port));
+        cmd.add(String.valueOf(requestedPort));
+        cmd.add("--port-fallback");
+        cmd.add("--port-file");
+        cmd.add(portFile.getAbsolutePath());
+        cmd.add("--parent-pid");
+        cmd.add(String.valueOf(android.os.Process.myPid()));
         cmd.add("-c");
         cmd.add(String.valueOf(effCtx));
-        cmd.add("-t");
-        cmd.add(String.valueOf(effThreadsVal));
-        cmd.add("--threads-batch");
-        cmd.add(String.valueOf(effThreadsBatchVal));
+        // Mobile bus contention guard: let --auto choose thread count unless user explicitly selected 2..6
+        if (bmoeThreads >= 2 && bmoeThreads <= 6) {
+            cmd.add("-t");
+            cmd.add(String.valueOf(bmoeThreads));
+        }
         cmd.add("--chat-only");
         cmd.add("--data-dir");
         cmd.add(dataDir.getAbsolutePath());
@@ -6186,10 +6467,21 @@ public class KoraOnDevicePlugin extends Plugin {
         cmd.add("capacitor://localhost");
         cmd.add("--api-key");
         cmd.add(getOrCreateLocalLlmApiToken());
-        cmd.add("--auto");
+        cmd.add(replaySavedPlan ? "--no-auto" : "--auto");
         if (cacheMb > 0) {
             cmd.add("--cache-mb");
             cmd.add(String.valueOf(cacheMb));
+        }
+        if ("anon".equals(denseWeights)
+                || "mmap".equals(denseWeights)
+                || "warm".equals(denseWeights)
+                || "pinned".equals(denseWeights)) {
+            cmd.add("--dense-weights");
+            cmd.add(denseWeights);
+        }
+        if (dropColdExperts > 0.0) {
+            cmd.add("--drop-cold-experts");
+            cmd.add(String.format(Locale.US, "%.2f", dropColdExperts));
         }
         if ("cpu".equalsIgnoreCase(accelerator)) {
             cmd.add("--devices");
@@ -6199,6 +6491,14 @@ public class KoraOnDevicePlugin extends Plugin {
         } else if ("cpu".equalsIgnoreCase(prefillDevice)) {
             cmd.add("--prefill-device");
             cmd.add("cpu");
+        } else if ("npu".equalsIgnoreCase(prefillDevice) || "htp0".equalsIgnoreCase(prefillDevice)) {
+            cmd.add("--prefill-device");
+            cmd.add("HTP0");
+            cmd.add("--prefill-best-effort");
+        } else if ("gpu".equalsIgnoreCase(prefillDevice)) {
+            cmd.add("--prefill-device");
+            cmd.add("Vulkan0");
+            cmd.add("--prefill-best-effort");
         }
         if (extraArgs != null && !extraArgs.isEmpty()) {
             for (String tok : extraArgs) {
@@ -6209,12 +6509,12 @@ public class KoraOnDevicePlugin extends Plugin {
         }
 
         ProcessBuilder pb = new ProcessBuilder(cmd);
-        String nativeDir = getContext().getApplicationInfo().nativeLibraryDir;
+        final String nativeDir = getContext().getApplicationInfo().nativeLibraryDir;
         Map<String, String> bmoeEnv = pb.environment();
-        // Match BigMoeOnEdge Android launcher: nativeDir first for ggml/llama modules, then system/vendor for FastRPC/OpenCL
+        // Preserve BigMoeOnEdge Android linker & Hexagon DSP runtime paths so NPU prefill & Vulkan/OpenCL work
         bmoeEnv.put("LD_LIBRARY_PATH", nativeDir + ":/system/lib64:/vendor/lib64");
-        if (hasHexagonSupport(nativeDir)) {
-            String dspPath = nativeDir + ";/vendor/lib/rfsa/adsp;/vendor/dsp/cdsp;/system/lib/rfsa/adsp;/dsp";
+        final String dspPath = nativeDir + ";/vendor/lib/rfsa/adsp;/vendor/dsp/cdsp;/system/lib/rfsa/adsp;/dsp";
+        if (hasHexagonSupport(nativeDir) && !"cpu".equalsIgnoreCase(accelerator)) {
             bmoeEnv.put("GGML_HEXAGON_LIBHTP_DIR", nativeDir);
             bmoeEnv.put("ADSP_LIBRARY_PATH", dspPath);
             bmoeEnv.put("DSP_LIBRARY_PATH", dspPath);
@@ -6250,6 +6550,9 @@ public class KoraOnDevicePlugin extends Plugin {
             }
         });
 
+        int activePort = requestedPort;
+        boolean portFileDetected = false;
+        boolean replayTriggered = !replaySavedPlan;
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < deadline) {
             if (isLlamaLoadCancelled(activeLlamaLoadGen)) {
@@ -6263,20 +6566,55 @@ public class KoraOnDevicePlugin extends Plugin {
                 } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();
                 }
-                String tail = getLlamaLogTail();
+                int exitCode = proc.exitValue();
+                String tail30 = getLlamaLogTailLines(30);
                 stopLlamaInternal();
-                return "bmoe-server 프로세스 종료 (exit " + proc.exitValue() + "): "
-                    + (tail.isEmpty() ? "(출력 로그 없음)" : tail);
+                return "bmoe-server 프로세스 비정상 종료 (exit " + exitCode + ")\n"
+                    + (tail30.isEmpty() ? "(출력 로그 없음)" : tail30);
             }
-            if (checkLocalHttpOk("http://127.0.0.1:" + port + "/health")) {
+            if (!portFileDetected) {
+                int bound = readPortFileInt(portFile);
+                if (bound > 0) {
+                    activePort = bound;
+                    llamaPort = bound;
+                    portFileDetected = true;
+                }
+            }
+            if (portFileDetected && !replayTriggered) {
+                LocalHttpProbe infoProbe = probeLocalHttpJson("http://127.0.0.1:" + activePort + "/api/info", "GET", null, 1200);
+                if (infoProbe.code == 200) {
+                    String payload = "{\"id\":" + JSONObject.quote(savedRunIdToReplay) + "}";
+                    LocalHttpProbe loadRes = probeLocalHttpJson("http://127.0.0.1:" + activePort + "/api/runs/load", "POST", payload, 5000);
+                    if (loadRes.code >= 200 && loadRes.code < 300) {
+                        replayTriggered = true;
+                    } else {
+                        forceKillProcessNow(proc);
+                        return "__BMOE_CACHED_RUN_RETRY__:HTTP " + loadRes.code + " " + loadRes.body;
+                    }
+                }
+            }
+            if (replayTriggered && checkBmoeReadyOnModelsEndpoint(activePort)) {
+                llamaPort = activePort;
                 return null;
             }
-            Thread.sleep(100);
+            if (portFileDetected && replayTriggered) {
+                String fastErr = checkBmoeLoadFailedFast(activePort);
+                if (fastErr != null) {
+                    String tail30 = getLlamaLogTailLines(30);
+                    forceKillProcessNow(proc);
+                    stopLlamaInternal();
+                    return "bmoe-server 모델 로딩 실패: " + fastErr
+                        + (tail30.isEmpty() ? "" : ("\n" + tail30));
+                }
+            }
+            Thread.sleep(120);
         }
 
+        String tail30 = getLlamaLogTailLines(30);
         forceKillProcessNow(proc);
         stopLlamaInternal();
-        return "BigMoeOnEdge(bmoe-server) 모델 로딩 시간 초과 (" + (timeoutMs / 1000L) + "초). 로그: " + getLlamaLogTail();
+        return "BigMoeOnEdge(bmoe-server) 모델 로딩 시간 초과 (" + (timeoutMs / 1000L) + "초)\n"
+            + (tail30.isEmpty() ? "(출력 로그 없음)" : tail30);
     }
 
     private String probeBmoeVersion(File bmoeBin) {
@@ -6358,6 +6696,293 @@ public class KoraOnDevicePlugin extends Plugin {
             res.put("bmoeVersion", hasBin ? (bmoeDetectedVersion.isEmpty() ? probeBmoeVersion(bmoeBin) : bmoeDetectedVersion) : "");
             res.put("appInstalled", isBmoeAppInstalled());
             call.resolve(res);
+        });
+    }
+
+    @PluginMethod
+    public void getBmoeDiagnostics(PluginCall call) {
+        final String modelPathArg = safeTrimStr(call.getString("modelPath", ""));
+        IO_EXECUTOR.execute(() -> {
+            Process p = llamaProcess;
+            boolean alive = p != null && p.isAlive();
+            boolean isBmoeActive = (alive && "bmoe".equals(llamaEngineKind)) || bmoeLoading;
+            File dataDir = getBmoeDataDir();
+            String checkPath = !modelPathArg.isEmpty() ? modelPathArg : llamaLoadedPath;
+            boolean hasCachedPlan = !checkPath.isEmpty() && !findSavedBmoeRunId(dataDir, new File(checkPath)).isEmpty();
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("running", alive && "bmoe".equals(llamaEngineKind));
+            ret.put("loading", bmoeLoading);
+            ret.put("engineKind", alive ? llamaEngineKind : (bmoeLoading ? "bmoe" : ""));
+            ret.put("activeBackend", isBmoeActive ? llamaActiveBackend : "");
+            ret.put("port", llamaPort);
+            ret.put("dataDir", dataDir.getAbsolutePath());
+            ret.put("planCached", hasCachedPlan);
+            ret.put("planReused", isBmoeActive && bmoePlanReused);
+            ret.put("planSummary", isBmoeActive ? bmoePlanSummary : "");
+            ret.put("oDirect", isBmoeActive ? bmoeODirect : -1);
+            ret.put("ioThreads", isBmoeActive ? bmoeIoThreads : 0);
+            ret.put("cacheAllocatedMb", isBmoeActive ? bmoeCacheAllocatedMb : 0);
+            ret.put("expertCount", isBmoeActive ? bmoeExpertCount : 0);
+            ret.put("moeStreamLine", isBmoeActive ? bmoeStreamLine : "");
+            ret.put("moeCacheLine", isBmoeActive ? bmoeCacheLine : "");
+            ret.put("modelPath", checkPath);
+            ret.put("isFusePath", isAndroidFuseStoragePath(checkPath));
+            ret.put("recentLogs", getLlamaLogTailLines(8));
+            ret.put("logTail30", getLlamaLogTailLines(30));
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void clearBmoeCachedPlan(PluginCall call) {
+        IO_EXECUTOR.execute(() -> {
+            File dataDir = getBmoeDataDir();
+            File runsFile = new File(dataDir, "runs.json");
+            boolean deleted = !runsFile.exists() || runsFile.delete();
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("cleared", deleted);
+            ret.put("dataDir", dataDir.getAbsolutePath());
+            call.resolve(ret);
+        });
+    }
+
+    private JSObject buildFastMigrationSnapshot() {
+        JSObject o = new JSObject();
+        o.put("active", fastMigrationActive);
+        o.put("status", fastMigrationStatus);
+        o.put("sourcePath", fastMigrationSourcePath);
+        o.put("targetPath", fastMigrationTargetPath);
+        o.put("fileName", fastMigrationFileName);
+        o.put("copiedBytes", fastMigrationCopiedBytes);
+        o.put("totalBytes", fastMigrationTotalBytes);
+        o.put("speedBytesPerSec", fastMigrationSpeedBps);
+        o.put("percent", fastMigrationPercent);
+        o.put("error", fastMigrationError);
+        o.put("sourceDeleted", fastMigrationSourceDeleted);
+        return o;
+    }
+
+    @PluginMethod
+    public void getFastModelStorageInfo(PluginCall call) {
+        final String modelPath = safeTrimStr(call.getString("modelPath", ""));
+        IO_EXECUTOR.execute(() -> {
+            File fastDir = getFastModelsDir();
+            long freeBytes = 0L;
+            long totalBytes = 0L;
+            try {
+                StatFs sf = new StatFs(fastDir.getAbsolutePath());
+                freeBytes = sf.getAvailableBytes();
+                totalBytes = sf.getTotalBytes();
+            } catch (Throwable ignored) {}
+            File src = !modelPath.isEmpty() ? new File(modelPath) : null;
+            long modelSizeBytes = (src != null && src.isFile()) ? src.length() : 0L;
+            String fastDirCanon = canonicalPathOrAbs(fastDir);
+            String srcCanon = src != null ? canonicalPathOrAbs(src) : "";
+            boolean alreadyFast = !srcCanon.isEmpty() && srcCanon.startsWith(fastDirCanon);
+            boolean fusePath = isAndroidFuseStoragePath(modelPath);
+            long safetyMargin = 512L * 1024L * 1024L;
+            boolean hasEnoughSpace = alreadyFast || (modelSizeBytes > 0L && freeBytes >= (modelSizeBytes + safetyMargin));
+
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("fastDirPath", fastDir.getAbsolutePath());
+            ret.put("freeBytes", freeBytes);
+            ret.put("totalBytes", totalBytes);
+            ret.put("modelPath", modelPath);
+            ret.put("modelSizeBytes", modelSizeBytes);
+            ret.put("isFusePath", fusePath);
+            ret.put("isAlreadyFast", alreadyFast);
+            ret.put("hasEnoughSpace", hasEnoughSpace);
+            ret.put("safetyMarginBytes", safetyMargin);
+            ret.put("migration", buildFastMigrationSnapshot());
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void getFastModelMigrationStatus(PluginCall call) {
+        JSObject ret = buildFastMigrationSnapshot();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void cancelFastModelMigration(PluginCall call) {
+        fastMigrationCancel.set(true);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void migrateModelToFastStorage(PluginCall call) {
+        final String rawModelPath = safeTrimStr(call.getString("modelPath", ""));
+        final boolean deleteSource = safeBool(call, "deleteSource", false);
+        if (rawModelPath.isEmpty()) {
+            call.reject("이동할 GGUF 모델 경로가 비어 있습니다.");
+            return;
+        }
+        synchronized (fastMigrationLock) {
+            if (fastMigrationActive) {
+                call.reject("이미 고속 내부 저장소 이동 작업이 진행 중입니다.");
+                return;
+            }
+            fastMigrationActive = true;
+            fastMigrationCancel.set(false);
+            fastMigrationStatus = "copying";
+            fastMigrationSourcePath = rawModelPath;
+            fastMigrationTargetPath = "";
+            fastMigrationFileName = new File(rawModelPath).getName();
+            fastMigrationCopiedBytes = 0L;
+            fastMigrationTotalBytes = 0L;
+            fastMigrationSpeedBps = 0L;
+            fastMigrationPercent = 0;
+            fastMigrationError = "";
+            fastMigrationSourceDeleted = false;
+        }
+
+        IO_EXECUTOR.execute(() -> {
+            File partFile = null;
+            try {
+                File srcFile = new File(rawModelPath);
+                if (!srcFile.isFile() || !srcFile.canRead()) {
+                    throw new IOException("원본 GGUF 파일을 읽을 수 없습니다: " + rawModelPath);
+                }
+                final File fastDir = getFastModelsDir();
+                final String fastDirCanon = canonicalPathOrAbs(fastDir);
+                final String srcCanon = canonicalPathOrAbs(srcFile);
+                if (srcCanon.startsWith(fastDirCanon)) {
+                    fastMigrationTargetPath = srcFile.getAbsolutePath();
+                    fastMigrationTotalBytes = srcFile.length();
+                    fastMigrationCopiedBytes = srcFile.length();
+                    fastMigrationPercent = 100;
+                    fastMigrationStatus = "completed";
+                    fastMigrationActive = false;
+                    JSObject alreadyRet = buildFastMigrationSnapshot();
+                    alreadyRet.put("ok", true);
+                    alreadyRet.put("alreadyFast", true);
+                    call.resolve(alreadyRet);
+                    return;
+                }
+
+                final long totalBytes = srcFile.length();
+                if (totalBytes <= 0L) {
+                    throw new IOException("원본 모델 파일 크기가 0바이트입니다.");
+                }
+                fastMigrationTotalBytes = totalBytes;
+
+                File destFile = new File(fastDir, srcFile.getName());
+                if (destFile.exists() && destFile.length() == totalBytes) {
+                    boolean deleted = false;
+                    if (deleteSource) {
+                        try { deleted = srcFile.delete(); } catch (Throwable ignored) {}
+                    }
+                    fastMigrationTargetPath = destFile.getAbsolutePath();
+                    fastMigrationCopiedBytes = totalBytes;
+                    fastMigrationPercent = 100;
+                    fastMigrationSourceDeleted = deleted;
+                    fastMigrationStatus = "completed";
+                    fastMigrationActive = false;
+                    JSObject reusedRet = buildFastMigrationSnapshot();
+                    reusedRet.put("ok", true);
+                    reusedRet.put("reusedExisting", true);
+                    call.resolve(reusedRet);
+                    return;
+                }
+
+                StatFs sf = new StatFs(fastDir.getAbsolutePath());
+                long availBytes = sf.getAvailableBytes();
+                long requiredBytes = totalBytes + (512L * 1024L * 1024L);
+                if (availBytes < requiredBytes) {
+                    double needGb = requiredBytes / (1024.0 * 1024.0 * 1024.0);
+                    double freeGb = availBytes / (1024.0 * 1024.0 * 1024.0);
+                    throw new IOException(String.format(
+                        Locale.US,
+                        "내부 저장소 여유 공간이 부족합니다 (필요 %.2f GB · 여유 %.2f GB)",
+                        needGb,
+                        freeGb
+                    ));
+                }
+
+                partFile = new File(fastDir, srcFile.getName() + ".part");
+                if (partFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    partFile.delete();
+                }
+
+                byte[] buf = new byte[4 * 1024 * 1024];
+                long copied = 0L;
+                long startedAt = System.currentTimeMillis();
+                long lastStatAt = startedAt;
+                long lastCopied = 0L;
+                try (FileInputStream fis = new FileInputStream(srcFile);
+                     FileOutputStream fos = new FileOutputStream(partFile)) {
+                    int n;
+                    while ((n = fis.read(buf)) != -1) {
+                        if (fastMigrationCancel.get()) {
+                            throw new IOException("사용자가 이동을 취소했습니다.");
+                        }
+                        fos.write(buf, 0, n);
+                        copied += n;
+                        long now = System.currentTimeMillis();
+                        if (now - lastStatAt >= 200L || copied == totalBytes) {
+                            long dt = Math.max(1L, now - lastStatAt);
+                            fastMigrationCopiedBytes = copied;
+                            fastMigrationSpeedBps = ((copied - lastCopied) * 1000L) / dt;
+                            fastMigrationPercent = (int) Math.min(99L, (copied * 100L) / totalBytes);
+                            lastStatAt = now;
+                            lastCopied = copied;
+                        }
+                    }
+                    fos.flush();
+                    try { fos.getFD().sync(); } catch (Throwable ignored) {}
+                }
+
+                if (partFile.length() != totalBytes) {
+                    throw new IOException("복사된 파일 크기가 원본과 일치하지 않습니다.");
+                }
+                if (destFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    destFile.delete();
+                }
+                if (!partFile.renameTo(destFile)) {
+                    throw new IOException("임시 파일을 대상 경로로 옮기지 못했습니다: " + destFile.getAbsolutePath());
+                }
+                partFile = null;
+
+                boolean deletedSrc = false;
+                if (deleteSource) {
+                    try {
+                        deletedSrc = srcFile.delete();
+                    } catch (Throwable ignored) {
+                        deletedSrc = false;
+                    }
+                }
+                fastMigrationTargetPath = destFile.getAbsolutePath();
+                fastMigrationCopiedBytes = totalBytes;
+                fastMigrationPercent = 100;
+                fastMigrationSourceDeleted = deletedSrc;
+                fastMigrationStatus = "completed";
+                fastMigrationActive = false;
+
+                JSObject doneRet = buildFastMigrationSnapshot();
+                doneRet.put("ok", true);
+                call.resolve(doneRet);
+            } catch (Throwable t) {
+                if (partFile != null && partFile.exists()) {
+                    try {
+                        //noinspection ResultOfMethodCallIgnored
+                        partFile.delete();
+                    } catch (Throwable ignored) {}
+                }
+                boolean wasCancelled = fastMigrationCancel.get();
+                fastMigrationStatus = wasCancelled ? "cancelled" : "error";
+                fastMigrationError = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+                fastMigrationActive = false;
+                call.reject(fastMigrationError);
+            }
         });
     }
 
@@ -9801,14 +10426,10 @@ public class KoraOnDevicePlugin extends Plugin {
             if ("upscale".equals(currentStage)) {
                 return;
             }
+            // Preserve previously measured TE/DiT/Hires/VAE timings when Auto Upscale runs right after VAE.
+            // Only reset stageUpscaleMs if a standalone upscale restarts after a prior upscale finished.
             if (stageUpscaleMs > 0L && !timingCycleOpen) {
-                stageTeMs = 0L;
-                stageDitMs = 0L;
-                stageDitSteps = 0;
-                stageHiresMs = 0L;
-                stageVaeMs = 0L;
                 stageUpscaleMs = 0L;
-                hiresActiveStartMs = 0L;
                 upscaleActiveStartMs = 0L;
                 lastTimingSummary = "";
                 lastCrashReason = "";
@@ -9950,6 +10571,10 @@ public class KoraOnDevicePlugin extends Plugin {
                         timingCycleOpen = true;
                         timingCycleDone = false;
                     }
+                    if (!"hires_fix".equals(currentStage)) {
+                        liveStep = 0;
+                        liveTotalSteps = 0;
+                    }
                     setStage("hires_fix", nowMs);
                 } else if (line.contains("stage=vae_decode")) {
                     if (!timingCycleOpen && !timingCycleDone) {
@@ -10031,6 +10656,10 @@ public class KoraOnDevicePlugin extends Plugin {
                     timingCycleOpen = true;
                     timingCycleDone = false;
                 }
+                if (!"hires_fix".equals(currentStage)) {
+                    liveStep = 0;
+                    liveTotalSteps = 0;
+                }
                 setStage("hires_fix", nowMs);
             } else if (lower.contains("decode_first_stage")
                     || lower.contains("vae decode")
@@ -10072,8 +10701,10 @@ public class KoraOnDevicePlugin extends Plugin {
                         || lower.contains("/sdcpp/v1/upscale")
                         || (!"loading".equals(currentStage) && lower.contains("loading") && (lower.contains("esrgan") || lower.contains("upscaler"))))) {
                 beginUpscaleStage(nowMs);
-            } else if (lower.contains("generating image:")) {
+            } else if (lower.contains("generating image:") || lower.contains("generate_image")) {
                 openCycleIfNeeded(true);
+                liveStep = 0;
+                liveTotalSteps = 0;
                 setStage("conditioning", nowMs);
             } else if (lower.contains("get_learned_condition")
                     || lower.contains("conditioning")
@@ -10085,6 +10716,8 @@ public class KoraOnDevicePlugin extends Plugin {
             } else if (lower.contains("sampling started:")) {
                 if (!"hires_fix".equals(currentStage)) {
                     openCycleIfNeeded(false);
+                    liveStep = 0;
+                    liveTotalSteps = 0;
                     setStage("sampling", nowMs);
                 }
             } else if (lower.contains("loading ") || lower.contains("new_sd_ctx")) {
@@ -10093,19 +10726,37 @@ public class KoraOnDevicePlugin extends Plugin {
                 }
             }
 
-            if (!"error".equals(currentStage) && !"upscale".equals(currentStage)) {
-                Matcher stepMatcher = STEP_PAT.matcher(line);
-                if (stepMatcher.find()) {
+            // Strictly ignore tensor loading progress bars containing MB/s, GB/s, KB/s, B/s (e.g. 426/426 - 2.63GB/s)
+            // and never parse diffusion steps before an active generation cycle has opened.
+            final boolean isTensorTransferBar =
+                lower.contains("mb/s")
+                || lower.contains("gb/s")
+                || lower.contains("kb/s")
+                || lower.contains("b/s")
+                || lower.contains("loading tensors")
+                || lower.contains("loading model");
+            if (!isTensorTransferBar
+                    && timingCycleOpen
+                    && !"loading".equals(currentStage)
+                    && !"error".equals(currentStage)
+                    && !"upscale".equals(currentStage)
+                    && !"ready".equals(currentStage)
+                    && !"done".equals(currentStage)) {
+                Matcher iterMatcher = SD_PROGRESS_STEP_PAT.matcher(line);
+                Matcher stepMatcher = iterMatcher.find() ? iterMatcher : STEP_PAT.matcher(line);
+                final boolean matchedIter = (stepMatcher == iterMatcher);
+                if (matchedIter || (stepMatcher.find() && ("sampling".equals(currentStage) || "hires_fix".equals(currentStage)))) {
                     try {
                         int parsedStep = Integer.parseInt(stepMatcher.group(1));
                         int parsedTotal = Integer.parseInt(stepMatcher.group(2));
-                        if (parsedTotal > 0 && parsedStep >= 0 && parsedStep <= parsedTotal) {
+                        if (parsedTotal > 0 && parsedTotal <= 250 && parsedStep >= 0) {
+                            int clampedStep = Math.min(parsedStep, parsedTotal);
                             if (!"hires_fix".equals(currentStage)) {
                                 openCycleIfNeeded(false);
                                 setStage("sampling", nowMs);
                             }
-                            if (parsedStep > liveStep || parsedTotal != liveTotalSteps) {
-                                liveStep = parsedStep;
+                            if (clampedStep > liveStep || parsedTotal != liveTotalSteps) {
+                                liveStep = clampedStep;
                                 liveTotalSteps = parsedTotal;
                             }
                         }
@@ -10277,6 +10928,15 @@ public class KoraOnDevicePlugin extends Plugin {
         llamaEngineKind = "";
         bmoeExternalActive = false;
         bmoeExternalBaseUrl = "";
+        bmoeLoading = false;
+        bmoePlanReused = false;
+        bmoeODirect = -1;
+        bmoeIoThreads = 0;
+        bmoeCacheAllocatedMb = 0;
+        bmoeExpertCount = 0;
+        bmoeStreamLine = "";
+        bmoeCacheLine = "";
+        bmoePlanSummary = "";
         llamaLoadedModel = "";
         llamaLoadedPath = "";
         llamaLoadedMmprojPath = "";
@@ -10326,11 +10986,82 @@ public class KoraOnDevicePlugin extends Plugin {
         return wasRunning;
     }
 
+    private void parseBmoeTelemetryLine(String line) {
+        if (line == null || line.isEmpty()) return;
+        String lower = line.toLowerCase(Locale.ROOT);
+        if (lower.contains("o_direct returns wrong data") || lower.contains("using buffered i/o")) {
+            bmoeODirect = 0;
+        }
+        Matcher mDirect = BMOE_ODIRECT_PAT.matcher(line);
+        if (mDirect.find()) {
+            try {
+                bmoeODirect = Integer.parseInt(mDirect.group(1));
+            } catch (NumberFormatException ignored) {}
+        }
+        Matcher mIo = BMOE_IO_THREADS_PAT.matcher(line);
+        if (mIo.find()) {
+            try {
+                bmoeIoThreads = Integer.parseInt(mIo.group(1));
+            } catch (NumberFormatException ignored) {}
+        }
+        Matcher mCache = BMOE_CACHE_MIB_PAT.matcher(line);
+        if (mCache.find()) {
+            try {
+                bmoeCacheAllocatedMb = Integer.parseInt(mCache.group(1));
+            } catch (NumberFormatException ignored) {}
+        }
+        Matcher mExp = BMOE_EXPERT_PAT.matcher(line);
+        if (mExp.find()) {
+            try {
+                bmoeExpertCount = Integer.parseInt(mExp.group(1));
+            } catch (NumberFormatException ignored) {}
+        }
+        if (lower.contains("moe-stream:")) {
+            bmoeStreamLine = line.trim();
+        }
+        if (lower.contains("moe-cache:")) {
+            bmoeCacheLine = line.trim();
+        }
+        if (lower.contains("plan:") && (lower.contains("regime") || lower.contains("cache") || lower.contains("threads") || lower.contains("prefill"))) {
+            bmoePlanSummary = line.trim();
+        }
+    }
+
     private void pushLlamaLog(String line) {
-        llamaActiveBackend = detectHardwareBackendFromLog(line, llamaActiveBackend);
+        if ("bmoe".equals(llamaEngineKind)) {
+            parseBmoeTelemetryLine(line);
+            String detected = detectHardwareBackendFromLog(line, "");
+            if (detected != null && !detected.isEmpty()) {
+                if (detected.contains("Hexagon NPU") && !llamaActiveBackend.contains("Hexagon")) {
+                    llamaActiveBackend = "BigMoeOnEdge (Hexagon NPU + MoE)";
+                } else if (detected.contains("Vulkan") && !llamaActiveBackend.contains("Hexagon") && !llamaActiveBackend.contains("Vulkan")) {
+                    llamaActiveBackend = "BigMoeOnEdge (Vulkan + MoE)";
+                } else if (detected.contains("OpenCL") && !llamaActiveBackend.contains("Hexagon") && !llamaActiveBackend.contains("Vulkan") && !llamaActiveBackend.contains("OpenCL")) {
+                    llamaActiveBackend = "BigMoeOnEdge (OpenCL + MoE)";
+                }
+            }
+        } else {
+            llamaActiveBackend = detectHardwareBackendFromLog(line, llamaActiveBackend);
+        }
         synchronized (llamaLogRing) {
-            if (llamaLogRing.size() >= 30) llamaLogRing.removeFirst();
+            if (llamaLogRing.size() >= 60) llamaLogRing.removeFirst();
             llamaLogRing.addLast(line);
+        }
+    }
+
+    private String getLlamaLogTailLines(int maxLines) {
+        final int cap = Math.max(1, Math.min(60, maxLines));
+        synchronized (llamaLogRing) {
+            int skip = Math.max(0, llamaLogRing.size() - cap);
+            StringBuilder sb = new StringBuilder();
+            int i = 0;
+            for (String s : llamaLogRing) {
+                if (i++ < skip) continue;
+                if (s == null || s.isEmpty()) continue;
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(s.length() > 320 ? s.substring(0, 320) : s);
+            }
+            return sb.toString();
         }
     }
 
@@ -10342,7 +11073,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 sb.append(s);
             }
             String full = sb.toString();
-            return full.length() > 900 ? full.substring(full.length() - 900) : full;
+            return full.length() > 1400 ? full.substring(full.length() - 1400) : full;
         }
     }
 

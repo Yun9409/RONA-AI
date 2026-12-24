@@ -23,6 +23,7 @@ import {
   Square,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 
 export type SettingsDetailPage =
@@ -40,7 +41,7 @@ export type SettingsDetailPage =
   | 'updates';
 
 export interface SettingsCategoryItem {
-  id: SettingsDetailPage | 'server_hub';
+  id: SettingsDetailPage | 'server_hub' | 'hw_accel';
   title: string;
   summary: string;
   badge?: string;
@@ -86,7 +87,7 @@ interface SettingsHomeMenuProps {
   versionBadge?: string;
   hero: SettingsStatusHeroProps;
   groups: SettingsCategoryGroup[];
-  onSelectItem: (id: SettingsDetailPage | 'server_hub') => void;
+  onSelectItem: (id: SettingsDetailPage | 'server_hub' | 'hw_accel') => void;
 }
 
 export const SettingsHomeMenu: React.FC<SettingsHomeMenuProps> = ({
@@ -452,4 +453,5 @@ export const SETTINGS_DETAIL_ICONS = {
   Database,
   Info,
   HardDrive,
+  Zap,
 };

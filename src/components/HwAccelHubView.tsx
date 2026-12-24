@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Zap } from 'lucide-react';
-import type { EngineSettings } from '../types/studio';
+import type { EngineSettings, LocalModel } from '../types/studio';
 import {
   isDesktopApp,
   isNativeAndroidApp,
@@ -9,6 +9,7 @@ import {
 } from '../utils/nativeBridge';
 import {
   getHwAccelModuleState,
+  installHwAccelModule,
   subscribeHwAccelModule,
   uninstallHwAccelModule,
   type HwAccelModuleState,
@@ -22,13 +23,17 @@ import { HexagonMoeSettingsModule } from './HexagonMoeSettingsModule';
 
 interface HwAccelHubViewProps {
   settings: EngineSettings;
+  models: LocalModel[];
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
+  onUpdateModel?: (model: LocalModel) => void;
   onUninstalled?: () => void;
 }
 
 export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
   settings,
+  models,
   onUpdateSettings,
+  onUpdateModel,
   onUninstalled,
 }) => {
   const isDesktop = isDesktopApp();
@@ -40,18 +45,16 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
 
   useEffect(() => subscribeHwAccelModule(setHwAccelMod), []);
 
-  useEffect(() => {
+  const refreshEngineStatus = useCallback(() => {
     if (!isNative) return;
-    let active = true;
     void KoraOnDevice.getEngineStatus()
-      .then((s) => {
-        if (active) setEngineStatus(s);
-      })
+      .then((s) => setEngineStatus(s))
       .catch(() => undefined);
-    return () => {
-      active = false;
-    };
   }, [isNative]);
+
+  useEffect(() => {
+    refreshEngineStatus();
+  }, [refreshEngineStatus]);
 
   const sdStudio = useMemo(() => resolveSdStudioSettings(settings.sdStudio), [settings.sdStudio]);
   const selectedSdModel = useMemo(
@@ -59,18 +62,43 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
     [settings]
   );
 
-  if (isDesktop || !hwAccelMod.installed) {
+  if (isDesktop) {
     return (
       <div className="kora-studio-canvas flex-1 overflow-y-auto overscroll-contain">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-8 pb-12">
           <div className="kora-surface rounded-3xl p-6 text-center space-y-2">
             <Zap className="w-6 h-6 mx-auto text-[#3B9EFF]" />
             <p className="text-sm font-semibold text-[var(--kora-text)]">
-              Hexagon · MoE 모듈이 설치되어 있지 않습니다
+              Hexagon · MoE 타일은 모바일 Android 환경 전용입니다
             </p>
             <p className="text-xs text-[var(--kora-text-muted)]">
-              모바일 기기의 앱 관리 또는 AI 엔진 설정에서 모듈을 설치하면 사용할 수 있습니다.
+              데스크톱 환경에서는 PC CUDA · Vulkan 설정을 사용해 주세요.
             </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!hwAccelMod.installed) {
+    return (
+      <div className="kora-studio-canvas flex-1 overflow-y-auto overscroll-contain">
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-8 pb-12">
+          <div className="kora-surface rounded-3xl p-6 text-center space-y-3">
+            <Zap className="w-6 h-6 mx-auto text-[#3B9EFF]" />
+            <p className="text-sm font-semibold text-[var(--kora-text)]">
+              Hexagon · MoE 타일을 활성화할까요?
+            </p>
+            <p className="text-xs text-[var(--kora-text-muted)]">
+              BigMoeOnEdge 스트리밍, 고속 내부 저장소 이동, 실시간 진단, Hexagon NPU 설정을 바로 사용할 수 있습니다.
+            </p>
+            <button
+              type="button"
+              onClick={() => setHwAccelMod(installHwAccelModule())}
+              className="kora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold"
+            >
+              Hexagon · MoE 타일 켜기
+            </button>
           </div>
         </div>
       </div>
@@ -96,7 +124,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
               Hexagon · MoE
             </h1>
             <p className="text-xs text-[var(--kora-text-muted)] truncate">
-              Hexagon NPU 가속 · MoE 전문가 오프로드
+              BigMoeOnEdge · 고속 저장소 · 실시간 진단 · Hexagon NPU
             </p>
           </div>
         </div>
@@ -104,8 +132,11 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
         <HexagonMoeSettingsModule
           settings={settings}
           engineStatus={engineStatus}
+          models={models}
           selectedSdModel={selectedSdModel}
           onUpdateSettings={onUpdateSettings}
+          onUpdateModel={onUpdateModel}
+          onRefreshEngineStatus={refreshEngineStatus}
           onSelectSdBackend={
             selectedSdModel
               ? (backend) => {

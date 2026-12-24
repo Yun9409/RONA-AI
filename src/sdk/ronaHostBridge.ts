@@ -1086,6 +1086,7 @@ function startHostBridgeImageGeneration(input: {
             let stage1HiresMs = 0;
             let stage1VaeMs = 0;
             let stage1UpscaleMs = 0;
+            let iterHighWaterPercent = 0;
 
             const stage1Result = await generateStudioImage(stage1Settings, {
               prompt: input.prompt,
@@ -1136,15 +1137,54 @@ function startHostBridgeImageGeneration(input: {
                 if (pUpscaleMs !== undefined && pUpscaleMs > stage1UpscaleMs) {
                   stage1UpscaleMs = pUpscaleMs;
                 }
+                const isTensorSpeedPhase = /\b(?:MB|GB|KB)\/s\b/i.test(p.phase || '');
+                const safeTotal =
+                  typeof p.totalSteps === 'number' && p.totalSteps > 0 ? p.totalSteps : undefined;
+                const safeStep =
+                  !isTensorSpeedPhase && typeof p.step === 'number' && p.step >= 0
+                    ? safeTotal !== undefined
+                      ? Math.min(p.step, safeTotal)
+                      : p.step
+                    : undefined;
                 const rawPct = typeof p.percent === 'number' ? p.percent : undefined;
-                const mappedPct =
-                  clientTwoStageHiresActive && rawPct !== undefined
-                    ? Math.min(50, Math.max(1, Math.round(rawPct * 0.5)))
-                    : rawPct;
+                let mappedPct = rawPct;
+                if (clientTwoStageHiresActive) {
+                  const stg = (p.stage || '').toLowerCase();
+                  if (stg === 'conditioning' || stg === 'loading' || stg === 'preparing') {
+                    mappedPct =
+                      rawPct !== undefined ? Math.min(10, Math.max(0, Math.round(rawPct * 0.4))) : 5;
+                  } else if (stg === 'sampling' && safeStep !== undefined && safeTotal) {
+                    mappedPct = 10 + Math.round((safeStep / safeTotal) * 35);
+                  } else if (rawPct !== undefined) {
+                    mappedPct = Math.min(45, Math.max(0, Math.round(rawPct * 0.45)));
+                  }
+                } else if (useNativeHiresFix) {
+                  const stg = (p.stage || '').toLowerCase();
+                  if (stg === 'conditioning' || stg === 'loading' || stg === 'preparing') {
+                    mappedPct =
+                      rawPct !== undefined ? Math.min(10, Math.max(0, Math.round(rawPct * 0.4))) : 5;
+                  } else if (stg === 'sampling') {
+                    mappedPct =
+                      safeStep !== undefined && safeTotal
+                        ? 10 + Math.round((safeStep / safeTotal) * 35)
+                        : Math.min(45, Math.max(10, rawPct ?? 15));
+                  } else if (stg === 'hires_fix' || stg === 'hires') {
+                    mappedPct =
+                      safeStep !== undefined && safeTotal
+                        ? 45 + Math.round((safeStep / safeTotal) * 45)
+                        : Math.min(90, Math.max(45, rawPct ?? 55));
+                  } else if (stg === 'vae_decode' || stg === 'tiling' || stg === 'encoding') {
+                    mappedPct = Math.min(99, Math.max(90, rawPct ?? 92));
+                  }
+                }
+                if (typeof mappedPct === 'number' && Number.isFinite(mappedPct)) {
+                  iterHighWaterPercent = Math.min(100, Math.max(iterHighWaterPercent, mappedPct));
+                  mappedPct = iterHighWaterPercent;
+                }
                 const chunk: Record<string, unknown> = {
                   phase: p.phase || 'Generating...',
-                  step: p.step,
-                  totalSteps: p.totalSteps,
+                  ...(safeStep !== undefined ? { step: safeStep } : {}),
+                  ...(safeTotal !== undefined ? { totalSteps: safeTotal } : {}),
                   percent: mappedPct,
                   ...(sendPreview ? { previewDataUrl: p.previewDataUrl } : {}),
                   elapsedMs: Date.now() - iterStartedAt,
@@ -1152,12 +1192,14 @@ function startHostBridgeImageGeneration(input: {
                   exitCode: p.exitCode,
                   stage: p.stage,
                   stageElapsedMs: p.stageElapsedMs,
-                  ...(typeof pExt.stageTeMs === 'number' ? { stageTeMs: pExt.stageTeMs } : {}),
-                  ...(typeof pExt.stageDitMs === 'number' ? { stageDitMs: pExt.stageDitMs } : {}),
-                  ...(pHiresMs !== undefined ? { stageHiresMs: pHiresMs, hiresMs: pHiresMs } : {}),
-                  ...(typeof pExt.stageVaeMs === 'number' ? { stageVaeMs: pExt.stageVaeMs } : {}),
-                  ...(pUpscaleMs !== undefined
-                    ? { stageUpscaleMs: pUpscaleMs, upscaleMs: pUpscaleMs }
+                  ...(stage1TeMs > 0 ? { stageTeMs: stage1TeMs } : {}),
+                  ...(stage1DitMs > 0 ? { stageDitMs: stage1DitMs } : {}),
+                  ...(stage1HiresMs > 0
+                    ? { stageHiresMs: stage1HiresMs, hiresMs: stage1HiresMs }
+                    : {}),
+                  ...(stage1VaeMs > 0 ? { stageVaeMs: stage1VaeMs } : {}),
+                  ...(stage1UpscaleMs > 0
+                    ? { stageUpscaleMs: stage1UpscaleMs, upscaleMs: stage1UpscaleMs }
                     : {}),
                   lastLogAgeMs: p.lastLogAgeMs,
                   httpStatus: p.httpStatus,
@@ -1191,12 +1233,13 @@ function startHostBridgeImageGeneration(input: {
               );
 
               const upscalePhaseStartedAt = Date.now();
+              iterHighWaterPercent = Math.max(iterHighWaterPercent, 45);
               emitProgressChunk({
                 phase: `Hires.fix 확대 중 (${targetDims.width}×${targetDims.height})...`,
-                percent: 54,
+                percent: iterHighWaterPercent,
                 elapsedMs: Date.now() - iterStartedAt,
                 alive: true,
-                stage: 'upscale',
+                stage: 'hires_fix',
                 ...(stage1TeMs > 0 ? { stageTeMs: stage1TeMs } : {}),
                 ...(stage1DitMs > 0 ? { stageDitMs: stage1DitMs } : {}),
                 ...(stage1VaeMs > 0 ? { stageVaeMs: stage1VaeMs } : {}),
@@ -1254,9 +1297,10 @@ function startHostBridgeImageGeneration(input: {
               const hiresPhaseStartedAt = Date.now();
               let hiresPhaseElapsedMs = stage1HiresMs;
 
+              iterHighWaterPercent = Math.max(iterHighWaterPercent, 46);
               emitProgressChunk({
                 phase: 'Hires.fix 2단계 디퓨전 중...',
-                percent: 60,
+                percent: iterHighWaterPercent,
                 elapsedMs: Date.now() - iterStartedAt,
                 alive: true,
                 stage: 'hires_fix',
@@ -1316,25 +1360,40 @@ function startHostBridgeImageGeneration(input: {
                     stageUpscaleMs?: number;
                     upscaleMs?: number;
                   };
-                  const rawPct = typeof p.percent === 'number' ? p.percent : undefined;
-                  const mappedPct =
-                    rawPct !== undefined
-                      ? Math.min(99, 60 + Math.round(rawPct * 0.39))
-                      : 75;
-                  const stepSuffix =
-                    typeof p.step === 'number' &&
-                    typeof p.totalSteps === 'number' &&
-                    p.totalSteps > 0
-                      ? ` (${p.step}/${p.totalSteps})`
-                      : '';
+                  const isTensorSpeedPhase = /\b(?:MB|GB|KB)\/s\b/i.test(p.phase || '');
+                  const effTotalSteps = p.totalSteps && p.totalSteps > 0 ? p.totalSteps : hiresSteps;
+                  const clampedStep =
+                    !isTensorSpeedPhase && typeof p.step === 'number' && p.step >= 0
+                      ? Math.min(p.step, effTotalSteps)
+                      : undefined;
                   const mappedStage =
                     p.stage === 'error'
                       ? 'error'
-                      : p.stage === 'vae_decode' || p.stage === 'tiling'
+                      : p.stage === 'vae_decode' || p.stage === 'tiling' || p.stage === 'encoding'
                         ? p.stage
                         : p.stage === 'upscale'
                           ? 'upscale'
                           : 'hires_fix';
+                  const rawPct = typeof p.percent === 'number' ? p.percent : undefined;
+                  let mappedPct: number;
+                  if (mappedStage === 'vae_decode' || mappedStage === 'tiling' || mappedStage === 'encoding') {
+                    mappedPct =
+                      rawPct !== undefined && rawPct >= 90
+                        ? Math.min(99, rawPct)
+                        : 92;
+                  } else if (clampedStep !== undefined && effTotalSteps > 0) {
+                    mappedPct = Math.min(90, 45 + Math.round((clampedStep / effTotalSteps) * 45));
+                  } else if (rawPct !== undefined) {
+                    mappedPct = Math.min(90, 45 + Math.round(rawPct * 0.45));
+                  } else {
+                    mappedPct = 55;
+                  }
+                  iterHighWaterPercent = Math.min(99, Math.max(iterHighWaterPercent, mappedPct));
+                  mappedPct = iterHighWaterPercent;
+                  const stepSuffix =
+                    clampedStep !== undefined && effTotalSteps > 0
+                      ? ` (${clampedStep}/${effTotalSteps})`
+                      : '';
                   const pHiresMs =
                     typeof pExt.stageHiresMs === 'number' && pExt.stageHiresMs > 0
                       ? pExt.stageHiresMs
@@ -1348,19 +1407,22 @@ function startHostBridgeImageGeneration(input: {
                   }
                   const effTeMs = stage1TeMs || (typeof pExt.stageTeMs === 'number' ? pExt.stageTeMs : 0);
                   const effDitMs = stage1DitMs;
-                  const effVaeMs =
-                    typeof pExt.stageVaeMs === 'number' && pExt.stageVaeMs > 0
-                      ? pExt.stageVaeMs
-                      : stage1VaeMs;
+                  const effVaeMs = Math.max(
+                    stage1VaeMs,
+                    typeof pExt.stageVaeMs === 'number' && pExt.stageVaeMs > 0 ? pExt.stageVaeMs : 0
+                  );
                   const effUpscaleMs = Math.max(
                     bridgeUpscaleMs,
                     typeof pExt.stageUpscaleMs === 'number' ? pExt.stageUpscaleMs : 0,
                     typeof pExt.upscaleMs === 'number' ? pExt.upscaleMs : 0
                   );
                   const chunk: Record<string, unknown> = {
-                    phase: `Hires.fix 2단계 디퓨전 중...${stepSuffix}`,
-                    step: p.step,
-                    totalSteps: p.totalSteps ?? hiresSteps,
+                    phase:
+                      mappedStage === 'vae_decode' || mappedStage === 'tiling'
+                        ? p.phase || 'VAE 디코딩 중...'
+                        : `Hires.fix 2단계 디퓨전 중...${stepSuffix}`,
+                    ...(clampedStep !== undefined ? { step: clampedStep } : {}),
+                    totalSteps: effTotalSteps,
                     percent: mappedPct,
                     ...(sendPreview ? { previewDataUrl: p.previewDataUrl } : {}),
                     elapsedMs: Date.now() - iterStartedAt,

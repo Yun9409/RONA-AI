@@ -43,11 +43,10 @@ import {
   UserCheck,
   UserPlus,
   X,
+  Zap,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { animate } from 'animejs';
-import { HexagonMoeSettingsModule } from './HexagonMoeSettingsModule';
-import { BigMoeEngineSettingsCard } from './BigMoeEngineSettingsCard';
 import {
   SETTINGS_DETAIL_ICONS,
   SettingsDetailHeader,
@@ -60,13 +59,6 @@ import {
   type DesktopUpdateCheckResult,
   type DesktopUpdateProgress,
 } from '../utils/desktopBridgeAdapter';
-import {
-  getHwAccelModuleState,
-  installHwAccelModule,
-  subscribeHwAccelModule,
-  uninstallHwAccelModule,
-  type HwAccelModuleState,
-} from '../utils/hwAccelModuleStore';
 import {
   getEffectiveImageBackend,
   hasPcServerConfigured,
@@ -216,6 +208,7 @@ interface EngineSettingsViewProps {
   onOpenImageStudio: () => void;
   onOpenSdStudio?: () => void;
   onOpenServerHub?: () => void;
+  onOpenHwAccel?: () => void;
   onOpenModelHub?: (ctx: ModelHubLaunchContext) => void;
   focusHubTokens?: boolean;
   wallpaperDataUrl?: string;
@@ -291,6 +284,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   onOpenChat,
   onOpenSdStudio,
   onOpenServerHub,
+  onOpenHwAccel,
   onOpenModelHub,
   focusHubTokens = false,
   wallpaperDataUrl = '',
@@ -584,16 +578,10 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   };
 
   const [aiCoreInfo, setAiCoreInfo] = useState<ActiveAiCoreRuntimeInfo | null>(null);
-  const [hwAccelMod, setHwAccelMod] = useState<HwAccelModuleState>(() => getHwAccelModuleState());
-  const hwAccelModActive = hwAccelMod.installed && hwAccelMod.enabled;
   const [switchingRuntime, setSwitchingRuntime] = useState<'api' | 'server' | 'local' | 'aicore' | null>(null);
   const [runtimeSwitchStatus, setRuntimeSwitchStatus] = useState<string | null>(null);
   const [runtimeSwitchNotice, setRuntimeSwitchNotice] = useState<string | null>(null);
   const [runtimeSwitchError, setRuntimeSwitchError] = useState<string | null>(null);
-
-  useEffect(() => {
-    return subscribeHwAccelModule(setHwAccelMod);
-  }, []);
 
   useEffect(() => {
     void getStorageDiagnostics()
@@ -1614,12 +1602,12 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   const ramBadgeText =
     isNative && isAnyLocalLoadedInRam
       ? engineStatus?.liteRtLoaded && engineStatus.liteRtMaxTokens
-        ? `RAM 로드됨 · ${engineStatus.liteRtMaxTokens} ctx`
+        ? `LiteRT-LM 실행 중 · ${engineStatus.liteRtMaxTokens} ctx`
         : engineStatus?.bmoeRunning
-          ? `BigMoeOnEdge 활성`
-          : engineStatus?.llamaContextSize
-            ? `RAM 로드됨 · ${engineStatus.llamaContextSize} ctx`
-            : 'RAM 로드됨'
+          ? `BigMoeOnEdge 실행 중`
+          : engineStatus?.llamaRunning && engineStatus?.llamaContextSize
+            ? `llama.cpp 실행 중 · ${engineStatus.llamaContextSize} ctx`
+            : '로컬 엔진 실행 중'
       : undefined;
 
   const aiCoreBadge =
@@ -1687,12 +1675,47 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         },
         {
           id: 'local_engine',
-          title: '로컬 엔진 · 메모리 · 가속',
+          title: '로컬 엔진 · 메모리',
           summary: `${localEngineShortLabel} · ctx ${settings.contextSize} · KV ${settings.kvCacheTypeK}/${settings.kvCacheTypeV}`,
-          badge: settings.localLlmEngine === 'bmoe' ? 'MoE' : undefined,
-          keywords: ['local', 'llama', 'bmoe', 'bigmoe', 'moe', 'litert', 'hexagon', 'npu', 'vulkan', 'kv', 'mtp', '스레드', '메모리', '컨텍스트', '로컬'],
+          badge: engineStatus?.bmoeRunning
+            ? 'BigMoe 실행'
+            : engineStatus?.llamaRunning
+              ? 'llama 실행'
+              : settings.localLlmEngine === 'bmoe'
+                ? 'BigMoe'
+                : undefined,
+          keywords: ['local', 'llama', 'litert', 'vulkan', 'kv', 'mtp', '스레드', '메모리', '컨텍스트', '로컬'],
           icon: SETTINGS_DETAIL_ICONS.Cpu,
         },
+        ...(!isDesktop && onOpenHwAccel
+          ? [
+              {
+                id: 'hw_accel' as const,
+                title: 'Hexagon · MoE',
+                summary:
+                  'BigMoeOnEdge · 고속 내부 저장소 · o_direct 진단 · Hexagon NPU',
+                badge: engineStatus?.bmoeRunning
+                  ? 'BigMoe 활성'
+                  : settings.localLlmEngine === 'bmoe'
+                    ? 'MoE'
+                    : undefined,
+                keywords: [
+                  'hexagon',
+                  'moe',
+                  'bmoe',
+                  'bigmoe',
+                  'npu',
+                  'htp',
+                  'o_direct',
+                  'fuse',
+                  '고속',
+                  '저장소',
+                  '가속',
+                ],
+                icon: SETTINGS_DETAIL_ICONS.Zap,
+              },
+            ]
+          : []),
         {
           id: 'sampling_template',
           title: '샘플링 · 템플릿 · 추론',
@@ -1884,6 +1907,10 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
             onSelectItem={(id) => {
               if (id === 'server_hub') {
                 onOpenServerHub?.();
+                return;
+              }
+              if (id === 'hw_accel') {
+                onOpenHwAccel?.();
                 return;
               }
               openDetailPage(id);
@@ -4069,20 +4096,12 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                                     ['vulkan', 'Vulkan'],
                                     ['cpu', 'CPU'],
                                   ] as const)
-                                : hwAccelModActive
-                                  ? ([
-                                      ['default', '자동'],
-                                      ['hexagon', 'Hexagon NPU'],
-                                      ['opencl', 'OpenCL'],
-                                      ['vulkan', 'Vulkan'],
-                                      ['cpu', 'CPU'],
-                                    ] as const)
-                                  : ([
-                                      ['default', '자동'],
-                                      ['opencl', 'OpenCL'],
-                                      ['vulkan', 'Vulkan'],
-                                      ['cpu', 'CPU'],
-                                    ] as const)
+                                : ([
+                                    ['default', '자동'],
+                                    ['opencl', 'OpenCL'],
+                                    ['vulkan', 'Vulkan'],
+                                    ['cpu', 'CPU'],
+                                  ] as const)
                             ).map(([bKey, bLabel]) => {
                               const isBackendActive = (selectedSdModel.backend || 'default') === bKey;
                               return (
@@ -4113,35 +4132,20 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                             })}
                           </div>
                         </div>
-                        {selectedSdModel.backend === 'hexagon' && (() => {
-                          const physicalCdspCount = Math.max(
-                            1,
-                            engineStatus?.detectedCDSPCount ?? engineStatus?.physicalCdspCount ?? 1
-                          );
-                          const effectiveHtp =
-                            physicalCdspCount <= 1
-                              ? ['HTP0']
-                              : (engineStatus?.effectiveHtpDevices && engineStatus.effectiveHtpDevices.length > 0
-                                  ? engineStatus.effectiveHtpDevices
-                                  : engineStatus?.sdDetectedHtpDevices || ['HTP0']
-                                ).slice(0, physicalCdspCount);
-                          return (
-                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                              {physicalCdspCount <= 1 ? (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10.5px] font-mono font-semibold bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF]">
-                                  HTP0 · 단일 CDSP
-                                </span>
-                              ) : (
-                                <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
-                                  감지된 HTP ({physicalCdspCount} CDSP): {effectiveHtp.join(', ')}
-                                </span>
-                              )}
-                              <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                                Hexagon NPU 가속을 사용합니다
-                              </p>
-                            </div>
-                          );
-                        })()}
+                        {selectedSdModel.backend === 'hexagon' && !isDesktop && onOpenHwAccel && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10.5px] font-mono font-semibold bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF]">
+                              Hexagon NPU 활성
+                            </span>
+                            <button
+                              type="button"
+                              onClick={onOpenHwAccel}
+                              className="text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:underline"
+                            >
+                              Hexagon · MoE 타일에서 관리 →
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -5426,19 +5430,57 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, loader: v }))}
         >
           <div className="space-y-4 pt-2">
-            {/* Local GGUF Engine Selector: llama.cpp vs BigMoeOnEdge (MoE Streaming) */}
-            <BigMoeEngineSettingsCard
-              settings={settings}
-              engineStatus={engineStatus}
-              isNative={isNative}
-              onUpdateSettings={onUpdateSettings}
-            />
+            {/* Compact Active Engine Badge + Direct Link to Dedicated Hexagon · MoE Tile */}
+            {!isDesktop && (
+              <div className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <Zap className="w-4 h-4 text-[#3B9EFF] shrink-0" />
+                    <span className="text-xs font-semibold text-[var(--kora-text)]">
+                      Hexagon · MoE 설정 타일
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold ${
+                        engineStatus?.bmoeRunning
+                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                          : engineStatus?.llamaRunning
+                            ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                            : engineStatus?.liteRtLoaded
+                              ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
+                              : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
+                      }`}
+                    >
+                      {engineStatus?.bmoeRunning
+                        ? '실행 중: BigMoeOnEdge'
+                        : engineStatus?.llamaRunning
+                          ? '실행 중: llama.cpp'
+                          : engineStatus?.liteRtLoaded
+                            ? '실행 중: LiteRT-LM'
+                            : `선택 엔진: ${localEngineShortLabel}`}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--kora-text-muted)]">
+                    BigMoeOnEdge 옵션, 고속 내부 저장소 이동, o_direct 실시간 진단, Hexagon NPU·MoE 제어는 전용 타일에서 설정합니다.
+                  </p>
+                </div>
+                {onOpenHwAccel && (
+                  <button
+                    type="button"
+                    onClick={onOpenHwAccel}
+                    className="kora-btn-primary h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <Zap className="w-3.5 h-3.5 shrink-0" />
+                    <span>Hexagon · MoE 열기</span>
+                  </button>
+                )}
+              </div>
+            )}
 
-            {/* llama.cpp (.gguf) Hardware Accelerator (Hexagon NPU · Vulkan GPU · CPU) */}
+            {/* llama.cpp (.gguf) Hardware Accelerator (Vulkan GPU · OpenCL · CPU) */}
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  llama.cpp (.gguf) 하드웨어 가속 백엔드
+                  llama.cpp (.gguf) 기본 가속 백엔드
                 </p>
                 {(llamaInfo?.backend || (engineStatus?.llamaRunning && engineStatus.llamaActiveBackend)) && (
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -5451,7 +5493,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                         <>
                           <span
                             className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold ${
-                              /vulkan|hexagon|npu|htp|opencl|gpu/i.test(activeBackend)
+                              /vulkan|hexagon|npu|htp|opencl|gpu|bigmoe/i.test(activeBackend)
                                 ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                                 : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                             }`}
@@ -5505,7 +5547,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   </div>
                 )}
               </div>
-              <div className={`grid grid-cols-2 ${!isDesktopApp() && hwAccelModActive ? 'sm:grid-cols-5' : isDesktopApp() ? 'sm:grid-cols-3' : 'sm:grid-cols-4'} gap-2`}>
+              <div className={`grid grid-cols-2 ${isDesktopApp() ? 'sm:grid-cols-3' : 'sm:grid-cols-4'} gap-2`}>
                 {(
                   isDesktopApp()
                     ? ([
@@ -5513,20 +5555,12 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                         { id: 'vulkan', label: 'Vulkan GPU' },
                         { id: 'cpu', label: 'CPU 전용' },
                       ] as const)
-                    : hwAccelModActive
-                      ? ([
-                          { id: 'auto', label: '자동' },
-                          { id: 'vulkan', label: 'Vulkan GPU' },
-                          { id: 'opencl', label: 'OpenCL' },
-                          { id: 'hexagon', label: 'Hexagon NPU' },
-                          { id: 'cpu', label: 'CPU 전용' },
-                        ] as const)
-                      : ([
-                          { id: 'auto', label: '자동' },
-                          { id: 'vulkan', label: 'Vulkan GPU' },
-                          { id: 'opencl', label: 'OpenCL' },
-                          { id: 'cpu', label: 'CPU 전용' },
-                        ] as const)
+                    : ([
+                        { id: 'auto', label: '자동' },
+                        { id: 'vulkan', label: 'Vulkan GPU' },
+                        { id: 'opencl', label: 'OpenCL' },
+                        { id: 'cpu', label: 'CPU 전용' },
+                      ] as const)
                 ).map((acc) => {
                   const active = (settings.llamaAccelerator || 'auto') === acc.id;
                   return (
@@ -5555,71 +5589,6 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 현재 기기의 가용 메모리와 가속기를 런타임 감지해 자동 선택합니다.
               </p>
-
-              {!isDesktop && (hwAccelModActive ? (
-                <HexagonMoeSettingsModule
-                  settings={settings}
-                  engineStatus={engineStatus}
-                  selectedSdModel={selectedSdModel}
-                  onUpdateSettings={onUpdateSettings}
-                  onSelectSdBackend={
-                    selectedSdModel
-                      ? (backend) => {
-                          const nextModels = sdStudio.models.map((m) =>
-                            m.id === selectedSdModel.id ? { ...m, backend } : m
-                          );
-                          onUpdateSettings({
-                            sdStudio: {
-                              ...sdStudio,
-                              models: nextModels,
-                            },
-                          });
-                          syncSdModelsRegistry(nextModels, settings.activeLoras || []);
-                        }
-                      : undefined
-                  }
-                  onUpdateSdDevices={
-                    selectedSdModel
-                      ? (devices) => {
-                          const nextModels = sdStudio.models.map((m) =>
-                            m.id === selectedSdModel.id ? { ...m, devices } : m
-                          );
-                          onUpdateSettings({
-                            sdStudio: {
-                              ...sdStudio,
-                              models: nextModels,
-                            },
-                          });
-                          syncSdModelsRegistry(nextModels, settings.activeLoras || []);
-                        }
-                      : undefined
-                  }
-                  onUninstallModule={() => {
-                    setHwAccelMod(uninstallHwAccelModule());
-                    if (settings.llamaAccelerator === 'hexagon') {
-                      onUpdateSettings({ llamaAccelerator: 'auto' });
-                    }
-                  }}
-                />
-              ) : (
-                <div className="rounded-xl border border-slate-200/75 dark:border-white/[0.08] bg-slate-900/[0.03] dark:bg-white/[0.03] p-3 flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                      Hexagon 가속 · MoE 설정 모듈
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      수동 Hexagon NPU 제어와 MoE 전문가 오프로드 설정이 필요할 때 설치할 수 있습니다.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setHwAccelMod(installHwAccelModule())}
-                    className="kora-btn-tonal kora-press min-h-[34px] px-3 rounded-xl text-xs font-semibold shrink-0"
-                  >
-                    설정 모듈 설치
-                  </button>
-                </div>
-              ))}
             </div>
 
             {/* LiteRT-LM Accelerator & Context Window (Mobile only) */}

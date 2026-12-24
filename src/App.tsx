@@ -118,6 +118,10 @@ const HwAccelHubView = lazy(() =>
   import('./components/HwAccelHubView').then((m) => ({ default: m.HwAccelHubView }))
 );
 import {
+  getHwAccelModuleState,
+  installHwAccelModule,
+} from './utils/hwAccelModuleStore';
+import {
   buildCartridgeFromRonaModule,
   deleteWebAppBundleFromIdb,
   loadCartridges,
@@ -4023,7 +4027,11 @@ export default function App() {
           <KeepAliveTabLayer active={activeTab === 'hw_accel'}>
               <HwAccelHubView
                 settings={settings}
+                models={models}
                 onUpdateSettings={updateSettings}
+                onUpdateModel={(m) =>
+                  setModels((prev) => prev.map((x) => (x.id === m.id ? m : x)))
+                }
                 onUninstalled={() => navigateToTab('home')}
               />
           </KeepAliveTabLayer>
@@ -4116,6 +4124,12 @@ export default function App() {
                 onOpenImageStudio={() => navigateToTab('image')}
                 onOpenSdStudio={() => navigateToTab('sd_studio')}
                 onOpenServerHub={() => navigateToTab('server_hub')}
+                onOpenHwAccel={() => {
+                  if (!getHwAccelModuleState().installed) {
+                    installHwAccelModule();
+                  }
+                  navigateToTab('hw_accel');
+                }}
                 onOpenModelHub={openModelHubWithContext}
                 focusHubTokens={settingsFocusHubTokens}
                 wallpaperDataUrl={wallpaper.dataUrl}

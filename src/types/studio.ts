@@ -1096,7 +1096,13 @@ export interface EngineSettings {
   bmoeCacheMb?: number;
   /** BigMoeOnEdge prefill accelerator preference */
   bmoePrefillDevice?: 'auto' | 'cpu' | 'npu' | 'gpu';
-  /** Fall back to embedded llama-server automatically when bmoe-server binary/app is unavailable (default: true) */
+  /** BigMoeOnEdge thread count (0 = follow --auto measured plan; manual 2..6, default manual 4) */
+  bmoeThreads?: number;
+  /** BigMoeOnEdge dense weights residency mode (auto omits flag; anon recommended on mobile to prevent LMKD thrash) */
+  bmoeDenseWeights?: 'auto' | 'anon' | 'mmap' | 'warm';
+  /** BigMoeOnEdge cold expert drop threshold (0 = off, 0.1~1.0) */
+  bmoeDropColdExperts?: number;
+  /** Never silently fall back to llama-server CPU mmap by default (default: false) */
   bmoeAutoFallbackToLlama?: boolean;
   llamaAccelerator: 'auto' | 'vulkan' | 'opencl' | 'hexagon' | 'cpu';
   llamaMoeMode?: 'auto' | 'all_cpu' | 'partial_cpu' | 'off';

@@ -59,6 +59,17 @@ export interface OnDeviceEngineStatus {
   bmoeVersion?: string;
   bmoeAppInstalled?: boolean;
   bmoeRunning?: boolean;
+  bmoeLoading?: boolean;
+  bmoePlanReused?: boolean;
+  bmoeODirect?: number;
+  bmoeIoThreads?: number;
+  bmoeCacheAllocatedMb?: number;
+  bmoeExpertCount?: number;
+  bmoeStreamLine?: string;
+  bmoeCacheLine?: string;
+  bmoePlanSummary?: string;
+  bmoeRecentLogs?: string;
+  bmoeDataDir?: string;
   bmoeExternalActive?: boolean;
   bmoeBaseUrl?: string;
   llamaEngineKind?: 'llama' | 'bmoe' | 'bmoe_external' | '';
@@ -259,7 +270,65 @@ export interface StartLlamaParams {
   bmoeApiKey?: string;
   bmoeCacheMb?: number;
   bmoePrefillDevice?: 'auto' | 'cpu' | 'npu' | 'gpu';
+  bmoeThreads?: number;
+  bmoeDenseWeights?: 'auto' | 'anon' | 'mmap' | 'warm';
+  bmoeDropColdExperts?: number;
+  bmoeForceRemeasure?: boolean;
   bmoeAutoFallbackToLlama?: boolean;
+}
+
+export interface BmoeDiagnosticsSnapshot {
+  ok: boolean;
+  running: boolean;
+  loading: boolean;
+  engineKind: 'llama' | 'bmoe' | 'bmoe_external' | '';
+  activeBackend: string;
+  port: number;
+  dataDir: string;
+  planCached: boolean;
+  planReused: boolean;
+  planSummary: string;
+  oDirect: number;
+  ioThreads: number;
+  cacheAllocatedMb: number;
+  expertCount: number;
+  moeStreamLine: string;
+  moeCacheLine: string;
+  modelPath: string;
+  isFusePath: boolean;
+  recentLogs: string;
+  logTail30: string;
+}
+
+export interface FastModelMigrationStatus {
+  ok?: boolean;
+  active: boolean;
+  status: 'idle' | 'copying' | 'completed' | 'error' | 'cancelled';
+  sourcePath: string;
+  targetPath: string;
+  fileName: string;
+  copiedBytes: number;
+  totalBytes: number;
+  speedBytesPerSec: number;
+  percent: number;
+  error: string;
+  sourceDeleted: boolean;
+  alreadyFast?: boolean;
+  reusedExisting?: boolean;
+}
+
+export interface FastModelStorageInfo {
+  ok: boolean;
+  fastDirPath: string;
+  freeBytes: number;
+  totalBytes: number;
+  modelPath: string;
+  modelSizeBytes: number;
+  isFusePath: boolean;
+  isAlreadyFast: boolean;
+  hasEnoughSpace: boolean;
+  safetyMarginBytes: number;
+  migration: FastModelMigrationStatus;
 }
 
 export interface StartLlamaResult {
@@ -947,6 +1016,15 @@ export interface KoraOnDevicePlugin {
     error: string;
   }>;
   stopBmoeServer?(): Promise<{ ok: boolean }>;
+  getBmoeDiagnostics?(options?: { modelPath?: string }): Promise<BmoeDiagnosticsSnapshot>;
+  clearBmoeCachedPlan?(): Promise<{ ok: boolean; cleared: boolean; dataDir: string }>;
+  getFastModelStorageInfo?(options?: { modelPath?: string }): Promise<FastModelStorageInfo>;
+  migrateModelToFastStorage?(options: {
+    modelPath: string;
+    deleteSource?: boolean;
+  }): Promise<FastModelMigrationStatus>;
+  getFastModelMigrationStatus?(): Promise<FastModelMigrationStatus>;
+  cancelFastModelMigration?(): Promise<{ ok: boolean }>;
   startSdServer(options: StartSdServerParams): Promise<StartSdServerResult>;
   stopSdServer(): Promise<{ ok: boolean }>;
   getSdServerStatus(options?: {
@@ -1872,6 +1950,17 @@ export function buildStartLlamaParams(
         ? Math.max(0, Math.round(settings.bmoeCacheMb))
         : 0,
     bmoePrefillDevice: settings.bmoePrefillDevice || 'auto',
-    bmoeAutoFallbackToLlama: settings.bmoeAutoFallbackToLlama !== false,
+    bmoeThreads:
+      typeof settings.bmoeThreads === 'number' && Number.isFinite(settings.bmoeThreads) && settings.bmoeThreads > 0
+        ? Math.max(2, Math.min(6, Math.round(settings.bmoeThreads)))
+        : 0,
+    bmoeDenseWeights: settings.bmoeDenseWeights || 'anon',
+    bmoeDropColdExperts:
+      typeof settings.bmoeDropColdExperts === 'number' &&
+      Number.isFinite(settings.bmoeDropColdExperts) &&
+      settings.bmoeDropColdExperts > 0
+        ? Math.min(1, Math.max(0, settings.bmoeDropColdExperts))
+        : 0,
+    bmoeAutoFallbackToLlama: false,
   };
 }

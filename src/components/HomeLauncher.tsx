@@ -175,6 +175,18 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
         tone: 'bg-slate-500/12 text-slate-600 dark:text-[#9AA0A6]',
       };
     }
+    if (engineStatus?.bmoeRunning) {
+      return {
+        label: 'BigMoe 실행',
+        tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+      };
+    }
+    if (settings.localLlmEngine === 'bmoe') {
+      return {
+        label: 'BigMoe',
+        tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+      };
+    }
     if (settings.llamaAccelerator === 'hexagon') {
       return {
         label: 'NPU 우선',
@@ -185,7 +197,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
       label: '활성',
       tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
     };
-  }, [hwAccelMod.enabled, settings.llamaAccelerator]);
+  }, [hwAccelMod.enabled, engineStatus?.bmoeRunning, settings.localLlmEngine, settings.llamaAccelerator]);
 
   const mountedCartridges = useMemo(
     () => cartridges.filter((c) => c.mounted),

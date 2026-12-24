@@ -18,9 +18,13 @@ on:
         description: 'Tag or branch (e.g. v0.59.0 or main)'
         type: string
         default: 'v0.59.0'
+      release_tag:
+        description: 'Target GitHub release tag in RONA-AI'
+        type: string
+        default: 'bmoe-android-arm64'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-bmoe-arm64:
@@ -41,31 +45,65 @@ jobs:
             curl -fsSL -o /tmp/bmoe-work/bmoe.apk "$APK_URL"
           fi
           python3 - << 'PY_EXTRACT'
-          import os, struct, zipfile
+          import hashlib, json, os, struct, zipfile
           out_dir = "/tmp/bmoe-out/arm64-v8a"
+          skip_names = {"libbmoe-cli.so", "libandroidx.graphics.path.so"}
           extracted = []
+          file_meta = []
           with zipfile.ZipFile("/tmp/bmoe-work/bmoe.apk", "r") as z:
-              for info in z.infolist():
+              for info in sorted(z.infolist(), key=lambda i: i.filename):
                   if not info.filename.startswith("lib/arm64-v8a/") or not info.filename.endswith(".so"):
                       continue
-                  base = os.path.basename(info.filename)
+                  orig_base = os.path.basename(info.filename)
+                  if orig_base in skip_names:
+                      print(f"SKIP unused library: {orig_base}")
+                      continue
+                  base = "libbmoe_server.so" if orig_base in ("libbmoe-server.so", "libbmoe_server.so") else orig_base
+                  data = z.read(info)
+                  if data[:4] == b"\x7fELF" and data[4] == 2:
+                      e_machine = struct.unpack_from("<H", data, 18)[0]
+                      if e_machine == 183:  # EM_AARCH64
+                          off, = struct.unpack_from("<Q", data, 32)
+                          sz, n = struct.unpack_from("<HH", data, 54)
+                          aligns = [
+                              struct.unpack_from("<Q", data, off + i * sz + 48)[0]
+                              for i in range(n)
+                              if struct.unpack_from("<I", data, off + i * sz)[0] == 1
+                          ]
+                          bad = [hex(a) for a in aligns if a < 0x4000]
+                          if bad:
+                              if base == "libadreno-opencl-kernels.so":
+                                  print(f"SKIP 4KB-aligned optional library {base} aligns={[hex(a) for a in aligns]}")
+                                  continue
+                              raise RuntimeError(f"{base} PT_LOAD align < 16KB: {bad}")
+                          print(f"OK {base} ELF64 PT_LOAD aligns={[hex(a) for a in aligns]}")
                   dst = os.path.join(out_dir, base)
-                  with z.open(info) as src, open(dst, "wb") as f:
-                      data = src.read()
+                  with open(dst, "wb") as f:
                       f.write(data)
-                  if base in ("libbmoe-server.so", "libbmoe_server.so"):
+                  if base == "libbmoe_server.so":
                       os.chmod(dst, 0o755)
-                      assert data[:4] == b"\x7fELF" and data[4] == 2, f"{base} is not ELF64"
-                      off, = struct.unpack_from("<Q", data, 32)
-                      sz, n = struct.unpack_from("<HH", data, 54)
-                      aligns = [struct.unpack_from("<Q", data, off + i * sz + 48)[0] for i in range(n) if struct.unpack_from("<I", data, off + i * sz)[0] == 1]
-                      print(f"OK {base} PT_LOAD aligns={[hex(a) for a in aligns]}")
                   extracted.append(base)
-          assert any(x in extracted for x in ("libbmoe-server.so", "libbmoe_server.so")), f"bmoe-server binary missing: {extracted}"
+                  file_meta.append({
+                      "name": base,
+                      "size": len(data),
+                      "sha256": hashlib.sha256(data).hexdigest(),
+                  })
+          assert "libbmoe_server.so" in extracted, f"libbmoe_server.so missing: {extracted}"
+          manifest = {
+              "name": "rona-engine-bmoe",
+              "version": os.environ.get("BMOE_REF", "v0.59.0").lstrip("v"),
+              "ref": os.environ.get("BMOE_REF", "v0.59.0"),
+              "repo": os.environ.get("BMOE_REPO", "Yun9409/BigMoeOnEdge"),
+              "abi": "arm64-v8a",
+              "pageAlignmentBytes": 16384,
+              "files": file_meta,
+          }
+          with open("/tmp/bmoe-out/bmoe-manifest.json", "w", encoding="utf-8") as mf:
+              json.dump(manifest, mf, indent=2)
           print(f"Extracted {len(extracted)} ARM64 libraries: {sorted(extracted)}")
           PY_EXTRACT
           (cd /tmp/bmoe-out/arm64-v8a && zip -qr /tmp/bmoe-out/rona-engine-bmoe-arm64-v8a.zip .)
-          sha256sum /tmp/bmoe-out/rona-engine-bmoe-arm64-v8a.zip | tee /tmp/bmoe-out/SHA256SUMS.txt
+          (cd /tmp/bmoe-out && sha256sum rona-engine-bmoe-arm64-v8a.zip bmoe-manifest.json | tee SHA256SUMS.txt)
 
       - name: Build BigMoeOnEdge ARM64 bmoe-server from source (Snapdragon Hexagon + Vulkan + OpenCL)
         if: ${{ inputs.mode == 'source' }}
@@ -84,9 +122,68 @@ jobs:
           docker run --rm -v /tmp/bmoe-src:/workspace "$IMAGE" bash /workspace/scripts/build-hexagon-android.sh
           cp -f /tmp/bmoe-src/build-hexagon/bin/bmoe-server /tmp/bmoe-out/arm64-v8a/libbmoe_server.so
           chmod 755 /tmp/bmoe-out/arm64-v8a/libbmoe_server.so
-          find /tmp/bmoe-src/build-hexagon -maxdepth 4 -name 'lib*.so' -exec cp -f {} /tmp/bmoe-out/arm64-v8a/ \;
+          find /tmp/bmoe-src/build-hexagon/bin -maxdepth 1 -name 'lib*.so' -exec cp -f {} /tmp/bmoe-out/arm64-v8a/ \;
+          find /tmp/bmoe-src/build-hexagon -maxdepth 5 -name 'libggml-htp-v*.so' -exec cp -f {} /tmp/bmoe-out/arm64-v8a/ \;
+          cp -f /tmp/bmoe-src/build-hexagon/libc++_shared.so /tmp/bmoe-out/arm64-v8a/libc++_shared.so
+          python3 - << 'PY_VERIFY_SRC'
+          import glob, hashlib, json, os, struct
+          out_dir = "/tmp/bmoe-out/arm64-v8a"
+          file_meta = []
+          for path in sorted(glob.glob(os.path.join(out_dir, "*.so"))):
+              base = os.path.basename(path)
+              data = open(path, "rb").read()
+              if data[:4] == b"\x7fELF" and data[4] == 2 and struct.unpack_from("<H", data, 18)[0] == 183:
+                  off, = struct.unpack_from("<Q", data, 32)
+                  sz, n = struct.unpack_from("<HH", data, 54)
+                  aligns = [
+                      struct.unpack_from("<Q", data, off + i * sz + 48)[0]
+                      for i in range(n)
+                      if struct.unpack_from("<I", data, off + i * sz)[0] == 1
+                  ]
+                  bad = [hex(a) for a in aligns if a < 0x4000]
+                  if bad:
+                      if base == "libadreno-opencl-kernels.so":
+                          os.remove(path)
+                          continue
+                      raise RuntimeError(f"{base} PT_LOAD align < 16KB: {bad}")
+                  print(f"OK {base} ELF64 PT_LOAD aligns={[hex(a) for a in aligns]}")
+              file_meta.append({"name": base, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+          manifest = {
+              "name": "rona-engine-bmoe",
+              "version": os.environ.get("BMOE_REF", "v0.59.0").lstrip("v"),
+              "ref": os.environ.get("BMOE_REF", "v0.59.0"),
+              "repo": os.environ.get("BMOE_REPO", "Yun9409/BigMoeOnEdge"),
+              "abi": "arm64-v8a",
+              "pageAlignmentBytes": 16384,
+              "files": file_meta,
+          }
+          with open("/tmp/bmoe-out/bmoe-manifest.json", "w", encoding="utf-8") as mf:
+              json.dump(manifest, mf, indent=2)
+          PY_VERIFY_SRC
           (cd /tmp/bmoe-out/arm64-v8a && zip -qr /tmp/bmoe-out/rona-engine-bmoe-arm64-v8a.zip .)
-          sha256sum /tmp/bmoe-out/rona-engine-bmoe-arm64-v8a.zip | tee /tmp/bmoe-out/SHA256SUMS.txt
+          (cd /tmp/bmoe-out && sha256sum rona-engine-bmoe-arm64-v8a.zip bmoe-manifest.json | tee SHA256SUMS.txt)
+
+      - name: Publish BigMoeOnEdge ARM64 Release Asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag || 'bmoe-android-arm64' }}
+          BMOE_REF: ${{ inputs.ref || 'v0.59.0' }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" \
+              /tmp/bmoe-out/rona-engine-bmoe-arm64-v8a.zip \
+              /tmp/bmoe-out/bmoe-manifest.json \
+              /tmp/bmoe-out/SHA256SUMS.txt \
+              --clobber
+          else
+            gh release create "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" \
+              /tmp/bmoe-out/rona-engine-bmoe-arm64-v8a.zip \
+              /tmp/bmoe-out/bmoe-manifest.json \
+              /tmp/bmoe-out/SHA256SUMS.txt \
+              --title "BigMoeOnEdge ARM64 Engine (${BMOE_REF})" \
+              --notes "16KB ELF64 aligned ARM64 libbmoe_server.so bundle (Hexagon NPU + Vulkan + OpenCL + CPU streaming) for RONA APK."
+          fi
 
       - name: Upload BigMoeOnEdge ARM64 Engine Artifact
         uses: actions/upload-artifact@v7
@@ -94,5 +191,6 @@ jobs:
           name: rona-engine-bmoe-arm64-v8a
           path: |
             /tmp/bmoe-out/rona-engine-bmoe-arm64-v8a.zip
+            /tmp/bmoe-out/bmoe-manifest.json
             /tmp/bmoe-out/SHA256SUMS.txt
           retention-days: 30

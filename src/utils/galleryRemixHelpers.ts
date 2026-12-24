@@ -154,19 +154,22 @@ export function clampHiresFixDenoise(raw: unknown): number {
 }
 
 export function normalizeHiresFixStepsInput(raw: unknown): number {
+  if (raw === undefined || raw === null || raw === '') return 0;
   const n = Number(raw);
-  if (!Number.isFinite(n)) return 12;
-  if (n <= 0) return 0;
+  if (!Number.isFinite(n) || n <= 0) return 0;
   return Math.min(100, Math.max(1, Math.round(n)));
 }
 
 export function resolveHiresFixSteps(configuredSteps: unknown, baseSteps: number): number {
   const normalized = normalizeHiresFixStepsInput(configuredSteps);
-  if (normalized === 0) {
-    const safeBase = Number.isFinite(baseSteps) && baseSteps > 0 ? baseSteps : 20;
-    return Math.max(1, Math.round(safeBase / 2));
+  if (normalized > 0) {
+    return normalized;
   }
-  return normalized;
+  const safeBase = Number.isFinite(baseSteps) && baseSteps > 0 ? Math.round(baseSteps) : 20;
+  if (safeBase <= 8) {
+    return Math.max(2, safeBase);
+  }
+  return Math.max(4, Math.round(safeBase * 0.5));
 }
 
 export function resolveHiresFixTargetDimensions(
@@ -181,5 +184,62 @@ export function resolveHiresFixTargetDimensions(
     width: snapDimensionMultipleOf64(safeW * scale, 64, 4096),
     height: snapDimensionMultipleOf64(safeH * scale, 64, 4096),
     scale,
+  };
+}
+
+export interface HiresFixExecutionPlan {
+  mode: 'off' | 'native_sd_server' | 'client_two_stage';
+  targetWidth: number;
+  targetHeight: number;
+  scale: 1.5 | 2;
+  denoise: number;
+  steps: number;
+}
+
+export function resolveHiresFixExecutionPlan(options: {
+  hiresFixEnabled: boolean;
+  isServerTarget: boolean;
+  imageBackend: string;
+  selectedModelKind?: string;
+  baseWidth: number;
+  baseHeight: number;
+  baseSteps: number;
+  rawScale?: unknown;
+  rawDenoise?: unknown;
+  rawSteps?: unknown;
+}): HiresFixExecutionPlan {
+  const targetDims = resolveHiresFixTargetDimensions(
+    options.baseWidth,
+    options.baseHeight,
+    options.rawScale
+  );
+  const denoise = clampHiresFixDenoise(options.rawDenoise);
+  const steps = resolveHiresFixSteps(options.rawSteps, options.baseSteps);
+
+  if (!options.hiresFixEnabled) {
+    return {
+      mode: 'off',
+      targetWidth: targetDims.width,
+      targetHeight: targetDims.height,
+      scale: targetDims.scale,
+      denoise,
+      steps,
+    };
+  }
+
+  // Local sd-server natively executes 2-stage Hires.fix in a single request;
+  // never run the client ESRGAN + img2img 2nd pass on top of it.
+  const supportsNativeSdServerHires =
+    !options.isServerTarget &&
+    options.imageBackend === 'sd' &&
+    options.selectedModelKind !== 'api';
+
+  return {
+    mode: supportsNativeSdServerHires ? 'native_sd_server' : 'client_two_stage',
+    targetWidth: targetDims.width,
+    targetHeight: targetDims.height,
+    scale: targetDims.scale,
+    denoise,
+    steps,
   };
 }

@@ -11,6 +11,7 @@ import {
 import {
   cancelSdStudioGeneration as coreCancelSdStudioGeneration,
   generateStudioImage as coreGenerateStudioImage,
+  resolveSdStudioSettings,
   testImageBackendConnection as coreTestImageBackendConnection,
   type GenerateImageParams,
   type GenerateImageResult,
@@ -18,6 +19,11 @@ import {
 } from '@rona/core-image-hub';
 import type { EngineSettings, ImageBackendMode } from '../types/studio';
 import { isDesktopApp } from './desktopBridgeAdapter';
+import {
+  clampHiresFixDenoise,
+  resolveHiresFixSteps,
+  resolveHiresFixTargetDimensions,
+} from './galleryRemixHelpers';
 import { KoraOnDevice } from './nativeBridge';
 import {
   cancelMobileNodeWork,
@@ -202,6 +208,53 @@ export function runWithImageBackendLifecycle<T>(
   return coreRunWithImageBackendLifecycle(settings, task, options);
 }
 
+export function prepareLocalSdExecutionSettings(settings: EngineSettings): EngineSettings {
+  if (settings.imageBackend !== 'sd') return settings;
+  const studio = resolveSdStudioSettings(settings.sdStudio);
+  const hiresEnabled = studio.hiresFix?.enabled === 'on';
+  const nextHiresFix = hiresEnabled
+    ? (() => {
+        const targetDims = resolveHiresFixTargetDimensions(
+          settings.imgWidth,
+          settings.imgHeight,
+          studio.hiresFix?.scale
+        );
+        return {
+          ...studio.hiresFix,
+          enabled: 'on' as const,
+          scale: targetDims.scale,
+          width:
+            typeof studio.hiresFix?.width === 'number' &&
+            Number.isFinite(studio.hiresFix.width) &&
+            studio.hiresFix.width > 0
+              ? Math.round(studio.hiresFix.width)
+              : targetDims.width,
+          height:
+            typeof studio.hiresFix?.height === 'number' &&
+            Number.isFinite(studio.hiresFix.height) &&
+            studio.hiresFix.height > 0
+              ? Math.round(studio.hiresFix.height)
+              : targetDims.height,
+          denoisingStrength: clampHiresFixDenoise(studio.hiresFix?.denoisingStrength),
+          steps: resolveHiresFixSteps(studio.hiresFix?.steps, settings.imgSteps),
+        };
+      })()
+    : {
+        ...studio.hiresFix,
+        enabled: 'off' as const,
+      };
+  return {
+    ...settings,
+    sdStudio: {
+      ...studio,
+      // Prevent @rona/core-image-hub resolveEffectiveSdSettingsForModel from clobbering
+      // explicit per-call imgWidth/imgHeight/imgSteps/imgSeed/hiresFix/autoUpscale overrides.
+      sdPerModelSettings: {},
+      hiresFix: nextHiresFix,
+    },
+  };
+}
+
 export function generateStudioImage(settings: EngineSettings, params: GenerateImageParams): Promise<GenerateImageResult> {
   if (isDesktopMobileImage(settings)) {
     lastDesktopServerSettings = {
@@ -211,7 +264,7 @@ export function generateStudioImage(settings: EngineSettings, params: GenerateIm
     return generateSdViaMobileNode(settings, params);
   }
   if (isPcServerImage(settings)) return generatePcServerImage(settings, params);
-  return coreGenerateStudioImage(settings, params);
+  return coreGenerateStudioImage(prepareLocalSdExecutionSettings(settings), params);
 }
 
 export async function testImageBackendConnection(

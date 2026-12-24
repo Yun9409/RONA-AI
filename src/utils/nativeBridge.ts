@@ -605,7 +605,11 @@ export interface SdServerRuntimeStatus {
   stageTeMs?: number;
   stageDitMs?: number;
   stageDitSteps?: number;
+  stageHiresMs?: number;
+  hiresMs?: number;
   stageVaeMs?: number;
+  stageUpscaleMs?: number;
+  upscaleMs?: number;
   timingCycleDone?: boolean;
   timingCycleId?: number;
   availRamMb?: number;
@@ -626,7 +630,9 @@ export interface SdServerRuntimeStatus {
   stageElapsedMs?: number;
   teStartedAtMs?: number;
   ditStartedAtMs?: number;
+  hiresStartedAtMs?: number;
   vaeStartedAtMs?: number;
+  upscaleStartedAtMs?: number;
   lastLogAtMs?: number;
   lastLogAgeMs?: number;
   lastPollHttpStatus?: number;

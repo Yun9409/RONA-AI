@@ -52,6 +52,7 @@ import {
   saveGalleryImageToIdb,
   syncUnifiedGalleryFromNative,
 } from '../utils/imageGalleryIdb';
+import { scheduleAutoSyncPush } from '../utils/ronaSyncClient';
 import {
   GALLERY_PAGE_SIZE,
   ensureRuntimeThumbnailForItem,
@@ -1258,6 +1259,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
           imported.push(metaItem);
         }
         added += 1;
+        scheduleAutoSyncPush(true);
       } catch (err) {
         if (!added && mountedRef.current) {
           showToast(
@@ -1742,6 +1744,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
       window.dispatchEvent(
         new CustomEvent('kora:gallery-updated', { detail: { addedCount: 0 } }),
       );
+      scheduleAutoSyncPush(true);
       setRemixEditorOpen(false);
 
       const q = query.trim().toLowerCase();

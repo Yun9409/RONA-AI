@@ -40,9 +40,11 @@ import {
   normalizeHiresFixScale,
   normalizeHiresFixStepsInput,
   resolveBatchIterationSeed,
+  resolveHiresFixExecutionPlan,
   resolveHiresFixSteps,
   resolveHiresFixTargetDimensions,
 } from '../utils/galleryRemixHelpers';
+import { scheduleAutoSyncPush } from '../utils/ronaSyncClient';
 import { upscaleImageViaDesktopTarget } from '../utils/mobileNodeClient';
 import { sendLocalLlmChat, type LlmChatMessage } from '../utils/localBackends';
 import {
@@ -942,16 +944,47 @@ function startHostBridgeImageGeneration(input: {
               usedSeeds: usedBatchSeeds,
             });
             const iterStudio = resolveSdStudioSettings(input.effSettings.sdStudio);
-            const hiresFixActive = iterStudio.hiresFix?.enabled === 'on';
+            const isServerTarget =
+              isPcServerImage(input.effSettings) ||
+              (isDesktopApp() && input.effSettings.desktopImageTarget === 'mobile_node');
+            const selectedLocalModel = !isServerTarget
+              ? getSelectedSdModelConfig(input.effSettings)
+              : null;
+            const hiresPlan = resolveHiresFixExecutionPlan({
+              hiresFixEnabled: iterStudio.hiresFix?.enabled === 'on',
+              isServerTarget,
+              imageBackend: input.effSettings.imageBackend,
+              selectedModelKind: selectedLocalModel?.kind,
+              baseWidth: input.effSettings.imgWidth,
+              baseHeight: input.effSettings.imgHeight,
+              baseSteps: input.effSettings.imgSteps,
+              rawScale: iterStudio.hiresFix?.scale,
+              rawDenoise: iterStudio.hiresFix?.denoisingStrength,
+              rawSteps: iterStudio.hiresFix?.steps,
+            });
+            const useNativeHiresFix = hiresPlan.mode === 'native_sd_server';
+            const clientTwoStageHiresActive = hiresPlan.mode === 'client_two_stage';
             const iterSettings: EngineSettings = {
               ...input.effSettings,
               imgSeed: iterSeed,
-              sdStudio: hiresFixActive
-                ? {
-                    ...iterStudio,
-                    hiresFix: { ...iterStudio.hiresFix, enabled: 'off' },
-                  }
-                : iterStudio,
+              sdStudio: {
+                ...iterStudio,
+                sdPerModelSettings: {},
+                hiresFix: useNativeHiresFix
+                  ? {
+                      ...iterStudio.hiresFix,
+                      enabled: 'on',
+                      scale: hiresPlan.scale,
+                      width: hiresPlan.targetWidth,
+                      height: hiresPlan.targetHeight,
+                      denoisingStrength: hiresPlan.denoise,
+                      steps: hiresPlan.steps,
+                    }
+                  : {
+                      ...iterStudio.hiresFix,
+                      enabled: 'off',
+                    },
+              },
             };
 
             const emitProgressChunk = (chunk: Record<string, unknown>) => {
@@ -1011,9 +1044,6 @@ function startHostBridgeImageGeneration(input: {
               }
             }
 
-            const isServerTarget =
-              isPcServerImage(iterSettings) ||
-              (isDesktopApp() && iterSettings.desktopImageTarget === 'mobile_node');
             const configuredUpscaler = (
               isServerTarget
                 ? iterSettings.pcServerSdUpscalerModel || ''
@@ -1023,19 +1053,25 @@ function startHostBridgeImageGeneration(input: {
               configuredUpscaler && configuredUpscaler.toLowerCase() !== 'default'
             );
 
-            const stage1Settings: EngineSettings = hiresFixActive
+            // Local sd-server runs native Hires.fix in a single pass; never stack client 2-stage ESRGAN+img2img on top.
+            // Non-native backends run clean 2-stage img2img with native hiresFix & stage1 autoUpscale explicitly disabled.
+            const stage1Settings: EngineSettings = clientTwoStageHiresActive
               ? {
                   ...iterSettings,
                   sdStudio: {
                     ...iterStudio,
-                    // Mobile local ESRGAN runs cleanly inside stage 1 when an upscaler is selected;
-                    // PC server upscales via /api/sd/upscale right after stage 1.
-                    autoUpscale: !isServerTarget && hasConfiguredUpscaler,
-                    autoUpscaleScale: 2,
+                    sdPerModelSettings: {},
+                    autoUpscale: false,
                     hiresFix: { ...iterStudio.hiresFix, enabled: 'off' },
                   },
                 }
               : iterSettings;
+
+            let stage1TeMs = 0;
+            let stage1DitMs = 0;
+            let stage1HiresMs = 0;
+            let stage1VaeMs = 0;
+            let stage1UpscaleMs = 0;
 
             const stage1Result = await generateStudioImage(stage1Settings, {
               prompt: input.prompt,
@@ -1053,11 +1089,42 @@ function startHostBridgeImageGeneration(input: {
                 const pExt = p as typeof p & {
                   stageTeMs?: number;
                   stageDitMs?: number;
+                  stageHiresMs?: number;
+                  hiresMs?: number;
                   stageVaeMs?: number;
+                  stageUpscaleMs?: number;
+                  upscaleMs?: number;
                 };
+                if (typeof pExt.stageTeMs === 'number' && pExt.stageTeMs > stage1TeMs) {
+                  stage1TeMs = pExt.stageTeMs;
+                }
+                if (typeof pExt.stageDitMs === 'number' && pExt.stageDitMs > stage1DitMs) {
+                  stage1DitMs = pExt.stageDitMs;
+                }
+                const pHiresMs =
+                  typeof pExt.stageHiresMs === 'number' && pExt.stageHiresMs > 0
+                    ? pExt.stageHiresMs
+                    : typeof pExt.hiresMs === 'number' && pExt.hiresMs > 0
+                      ? pExt.hiresMs
+                      : undefined;
+                if (pHiresMs !== undefined && pHiresMs > stage1HiresMs) {
+                  stage1HiresMs = pHiresMs;
+                }
+                if (typeof pExt.stageVaeMs === 'number' && pExt.stageVaeMs > stage1VaeMs) {
+                  stage1VaeMs = pExt.stageVaeMs;
+                }
+                const pUpscaleMs =
+                  typeof pExt.stageUpscaleMs === 'number' && pExt.stageUpscaleMs > 0
+                    ? pExt.stageUpscaleMs
+                    : typeof pExt.upscaleMs === 'number' && pExt.upscaleMs > 0
+                      ? pExt.upscaleMs
+                      : undefined;
+                if (pUpscaleMs !== undefined && pUpscaleMs > stage1UpscaleMs) {
+                  stage1UpscaleMs = pUpscaleMs;
+                }
                 const rawPct = typeof p.percent === 'number' ? p.percent : undefined;
                 const mappedPct =
-                  hiresFixActive && rawPct !== undefined
+                  clientTwoStageHiresActive && rawPct !== undefined
                     ? Math.min(50, Math.max(1, Math.round(rawPct * 0.5)))
                     : rawPct;
                 const chunk: Record<string, unknown> = {
@@ -1073,7 +1140,11 @@ function startHostBridgeImageGeneration(input: {
                   stageElapsedMs: p.stageElapsedMs,
                   ...(typeof pExt.stageTeMs === 'number' ? { stageTeMs: pExt.stageTeMs } : {}),
                   ...(typeof pExt.stageDitMs === 'number' ? { stageDitMs: pExt.stageDitMs } : {}),
+                  ...(pHiresMs !== undefined ? { stageHiresMs: pHiresMs, hiresMs: pHiresMs } : {}),
                   ...(typeof pExt.stageVaeMs === 'number' ? { stageVaeMs: pExt.stageVaeMs } : {}),
+                  ...(pUpscaleMs !== undefined
+                    ? { stageUpscaleMs: pUpscaleMs, upscaleMs: pUpscaleMs }
+                    : {}),
                   lastLogAgeMs: p.lastLogAgeMs,
                   httpStatus: p.httpStatus,
                   accelerator: p.accelerator,
@@ -1089,7 +1160,7 @@ function startHostBridgeImageGeneration(input: {
             if (controller.signal.aborted) break;
 
             let result = stage1Result;
-            if (hiresFixActive && stage1Result.dataUrl) {
+            if (clientTwoStageHiresActive && stage1Result.dataUrl) {
               const baseW =
                 stage1Settings.imgWidth || stage1Result.width || 832;
               const baseH =
@@ -1105,18 +1176,22 @@ function startHostBridgeImageGeneration(input: {
                 iterSettings.imgSteps
               );
 
+              const upscalePhaseStartedAt = Date.now();
               emitProgressChunk({
                 phase: `Hires.fix 확대 중 (${targetDims.width}×${targetDims.height})...`,
                 percent: 54,
                 elapsedMs: Date.now() - iterStartedAt,
                 alive: true,
                 stage: 'upscale',
+                ...(stage1TeMs > 0 ? { stageTeMs: stage1TeMs } : {}),
+                ...(stage1DitMs > 0 ? { stageDitMs: stage1DitMs } : {}),
+                ...(stage1VaeMs > 0 ? { stageVaeMs: stage1VaeMs } : {}),
                 batchIndex: currentBatchNumber,
                 batchTotal: totalBatch,
               });
 
               let enlargedDataUrl = stage1Result.dataUrl;
-              let usedEsrgan = !isServerTarget && hasConfiguredUpscaler;
+              let usedEsrgan = false;
               if (isServerTarget && hasConfiguredUpscaler) {
                 try {
                   const upRes = await upscaleImageViaDesktopTarget(
@@ -1159,15 +1234,26 @@ function startHostBridgeImageGeneration(input: {
               if (resizedDataUrl) {
                 enlargedDataUrl = resizedDataUrl;
               }
+              const bridgeUpscaleMs = usedEsrgan
+                ? Math.max(stage1UpscaleMs, Date.now() - upscalePhaseStartedAt)
+                : stage1UpscaleMs;
+              const hiresPhaseStartedAt = Date.now();
+              let hiresPhaseElapsedMs = stage1HiresMs;
 
               emitProgressChunk({
                 phase: 'Hires.fix 2단계 디퓨전 중...',
                 percent: 60,
                 elapsedMs: Date.now() - iterStartedAt,
                 alive: true,
-                stage: 'sampling',
+                stage: 'hires_fix',
                 step: 0,
                 totalSteps: hiresSteps,
+                ...(stage1TeMs > 0 ? { stageTeMs: stage1TeMs } : {}),
+                ...(stage1DitMs > 0 ? { stageDitMs: stage1DitMs } : {}),
+                ...(stage1VaeMs > 0 ? { stageVaeMs: stage1VaeMs } : {}),
+                ...(bridgeUpscaleMs > 0
+                  ? { stageUpscaleMs: bridgeUpscaleMs, upscaleMs: bridgeUpscaleMs }
+                  : {}),
                 batchIndex: currentBatchNumber,
                 batchTotal: totalBatch,
               });
@@ -1188,7 +1274,8 @@ function startHostBridgeImageGeneration(input: {
                 imgSeed: stage2Seed,
                 sdStudio: {
                   ...iterStudio,
-                  autoUpscale: false,
+                  sdPerModelSettings: {},
+                  autoUpscale: Boolean(iterStudio.autoUpscale),
                   hiresFix: { ...iterStudio.hiresFix, enabled: 'off' },
                 },
               };
@@ -1209,7 +1296,11 @@ function startHostBridgeImageGeneration(input: {
                   const pExt = p as typeof p & {
                     stageTeMs?: number;
                     stageDitMs?: number;
+                    stageHiresMs?: number;
+                    hiresMs?: number;
                     stageVaeMs?: number;
+                    stageUpscaleMs?: number;
+                    upscaleMs?: number;
                   };
                   const rawPct = typeof p.percent === 'number' ? p.percent : undefined;
                   const mappedPct =
@@ -1222,6 +1313,36 @@ function startHostBridgeImageGeneration(input: {
                     p.totalSteps > 0
                       ? ` (${p.step}/${p.totalSteps})`
                       : '';
+                  const mappedStage =
+                    p.stage === 'error'
+                      ? 'error'
+                      : p.stage === 'vae_decode' || p.stage === 'tiling'
+                        ? p.stage
+                        : p.stage === 'upscale'
+                          ? 'upscale'
+                          : 'hires_fix';
+                  const pHiresMs =
+                    typeof pExt.stageHiresMs === 'number' && pExt.stageHiresMs > 0
+                      ? pExt.stageHiresMs
+                      : typeof pExt.hiresMs === 'number' && pExt.hiresMs > 0
+                        ? pExt.hiresMs
+                        : typeof pExt.stageDitMs === 'number' && pExt.stageDitMs > 0
+                          ? pExt.stageDitMs
+                          : Math.max(0, Date.now() - hiresPhaseStartedAt);
+                  if (mappedStage === 'hires_fix' && pHiresMs > hiresPhaseElapsedMs) {
+                    hiresPhaseElapsedMs = pHiresMs;
+                  }
+                  const effTeMs = stage1TeMs || (typeof pExt.stageTeMs === 'number' ? pExt.stageTeMs : 0);
+                  const effDitMs = stage1DitMs;
+                  const effVaeMs =
+                    typeof pExt.stageVaeMs === 'number' && pExt.stageVaeMs > 0
+                      ? pExt.stageVaeMs
+                      : stage1VaeMs;
+                  const effUpscaleMs = Math.max(
+                    bridgeUpscaleMs,
+                    typeof pExt.stageUpscaleMs === 'number' ? pExt.stageUpscaleMs : 0,
+                    typeof pExt.upscaleMs === 'number' ? pExt.upscaleMs : 0
+                  );
                   const chunk: Record<string, unknown> = {
                     phase: `Hires.fix 2단계 디퓨전 중...${stepSuffix}`,
                     step: p.step,
@@ -1231,11 +1352,17 @@ function startHostBridgeImageGeneration(input: {
                     elapsedMs: Date.now() - iterStartedAt,
                     alive: p.alive,
                     exitCode: p.exitCode,
-                    stage: p.stage || 'sampling',
+                    stage: mappedStage,
                     stageElapsedMs: p.stageElapsedMs,
-                    ...(typeof pExt.stageTeMs === 'number' ? { stageTeMs: pExt.stageTeMs } : {}),
-                    ...(typeof pExt.stageDitMs === 'number' ? { stageDitMs: pExt.stageDitMs } : {}),
-                    ...(typeof pExt.stageVaeMs === 'number' ? { stageVaeMs: pExt.stageVaeMs } : {}),
+                    ...(effTeMs > 0 ? { stageTeMs: effTeMs } : {}),
+                    ...(effDitMs > 0 ? { stageDitMs: effDitMs } : {}),
+                    ...(hiresPhaseElapsedMs > 0
+                      ? { stageHiresMs: hiresPhaseElapsedMs, hiresMs: hiresPhaseElapsedMs }
+                      : {}),
+                    ...(effVaeMs > 0 ? { stageVaeMs: effVaeMs } : {}),
+                    ...(effUpscaleMs > 0
+                      ? { stageUpscaleMs: effUpscaleMs, upscaleMs: effUpscaleMs }
+                      : {}),
                     lastLogAgeMs: p.lastLogAgeMs,
                     httpStatus: p.httpStatus,
                     accelerator: p.accelerator,
@@ -1314,6 +1441,7 @@ function startHostBridgeImageGeneration(input: {
                 { force: true }
               );
               window.dispatchEvent(new CustomEvent('kora:gallery-updated', { detail: { addedCount: 1 } }));
+              scheduleAutoSyncPush(true);
               window.dispatchEvent(
                 new CustomEvent('kora:sd-completed-toast', {
                   detail: {
@@ -2382,15 +2510,25 @@ export function createRonaHostBridge(
             }
             patch.sdStudio = {
               ...curStudio,
-              ...(targetState?.hiresFix &&
-              params.hiresFixEnabled === undefined &&
-              params.hiresFix === undefined
-                ? {
-                    hiresFix: {
-                      ...curStudio.hiresFix,
-                      ...targetState.hiresFix,
-                    },
-                  }
+              ...(params.hiresFixEnabled === undefined && params.hiresFix === undefined
+                ? targetState?.hiresFix
+                  ? {
+                      hiresFix: {
+                        ...curStudio.hiresFix,
+                        ...targetState.hiresFix,
+                        ...(params.hiresFixSteps === undefined
+                          ? { steps: normalizeHiresFixStepsInput(targetState.hiresFix.steps) }
+                          : {}),
+                      },
+                    }
+                  : params.hiresFixSteps === undefined
+                    ? {
+                        hiresFix: {
+                          ...curStudio.hiresFix,
+                          steps: 0,
+                        },
+                      }
+                    : {}
                 : {}),
               sdPerModelSettings: nextPerModel,
             };
@@ -2429,15 +2567,25 @@ export function createRonaHostBridge(
             }
             patch.sdStudio = {
               ...curStudio,
-              ...(targetServerState?.hiresFix &&
-              params.hiresFixEnabled === undefined &&
-              params.hiresFix === undefined
-                ? {
-                    hiresFix: {
-                      ...curStudio.hiresFix,
-                      ...targetServerState.hiresFix,
-                    },
-                  }
+              ...(params.hiresFixEnabled === undefined && params.hiresFix === undefined
+                ? targetServerState?.hiresFix
+                  ? {
+                      hiresFix: {
+                        ...curStudio.hiresFix,
+                        ...targetServerState.hiresFix,
+                        ...(params.hiresFixSteps === undefined
+                          ? { steps: normalizeHiresFixStepsInput(targetServerState.hiresFix.steps) }
+                          : {}),
+                      },
+                    }
+                  : params.hiresFixSteps === undefined
+                    ? {
+                        hiresFix: {
+                          ...curStudio.hiresFix,
+                          steps: 0,
+                        },
+                      }
+                    : {}
                 : {}),
               sdPerModelSettings: nextPerModel,
             };
@@ -3141,6 +3289,7 @@ export function createRonaHostBridge(
             { force: true }
           );
           window.dispatchEvent(new CustomEvent('kora:gallery-updated', { detail: { addedCount: 1 } }));
+          scheduleAutoSyncPush(true);
           sendOk({ id, width: dims.width, height: dims.height });
           return;
         }
@@ -3792,7 +3941,19 @@ export function createRonaHostBridge(
               : null;
             const stageTeMs = typeof prog.stageTeMs === 'number' ? prog.stageTeMs : 0;
             const stageDitMs = typeof prog.stageDitMs === 'number' ? prog.stageDitMs : 0;
+            const stageHiresMs =
+              typeof prog.stageHiresMs === 'number'
+                ? prog.stageHiresMs
+                : typeof prog.hiresMs === 'number'
+                  ? prog.hiresMs
+                  : 0;
             const stageVaeMs = typeof prog.stageVaeMs === 'number' ? prog.stageVaeMs : 0;
+            const stageUpscaleMs =
+              typeof prog.stageUpscaleMs === 'number'
+                ? prog.stageUpscaleMs
+                : typeof prog.upscaleMs === 'number'
+                  ? prog.upscaleMs
+                  : 0;
             const stageElapsedMs =
               typeof prog.stageElapsedMs === 'number'
                 ? prog.stageElapsedMs
@@ -3809,6 +3970,13 @@ export function createRonaHostBridge(
                 : activeJob?.finishedAt
                   ? 'done'
                   : 'idle';
+            const pcTimingParts = [
+              stageTeMs > 0 ? `TE ${(stageTeMs / 1000).toFixed(1)}s` : '',
+              stageDitMs > 0 ? `DiT ${(stageDitMs / 1000).toFixed(1)}s` : '',
+              stageHiresMs > 0 ? `Hires ${(stageHiresMs / 1000).toFixed(1)}s` : '',
+              stageVaeMs > 0 ? `VAE ${(stageVaeMs / 1000).toFixed(1)}s` : '',
+              stageUpscaleMs > 0 ? `Upscale ${(stageUpscaleMs / 1000).toFixed(1)}s` : '',
+            ].filter(Boolean);
             sendOk({
               alive: jobRunning,
               running: jobRunning,
@@ -3822,23 +3990,26 @@ export function createRonaHostBridge(
               modelName: activeJob?.modelName || curSettings.pcServerSdModelLabel || '',
               loadedComponents: '',
               stage: resolvedStage,
-              stageStartedAtMs: jobRunning ? activeJob?.startedAt || 0 : 0,
-              stageElapsedMs: jobRunning ? stageElapsedMs : 0,
+              stageStartedAtMs: jobRunning && resolvedStage !== 'error' ? activeJob?.startedAt || 0 : 0,
+              stageElapsedMs: jobRunning && resolvedStage !== 'error' ? stageElapsedMs : 0,
               teStartedAtMs: 0,
               ditStartedAtMs: 0,
+              hiresStartedAtMs: 0,
               vaeStartedAtMs: 0,
+              upscaleStartedAtMs: 0,
               stageTeMs,
               stageDitMs,
               stageDitSteps: typeof prog.step === 'number' ? prog.step : 0,
+              stageHiresMs,
+              hiresMs: stageHiresMs,
               stageVaeMs,
+              stageUpscaleMs,
+              upscaleMs: stageUpscaleMs,
               lastLog: typeof prog.phase === 'string' ? prog.phase : '',
               lastLogAgeMs: activeJob?.active ? 0 : -1,
               lastPollHttpStatus: pcStatus?.ok ? 200 : 0,
               lastPollError: pcStatus?.error || '',
-              timingSummary:
-                stageTeMs > 0 || stageDitMs > 0 || stageVaeMs > 0
-                  ? `TE ${(stageTeMs / 1000).toFixed(1)}s · DiT ${(stageDitMs / 1000).toFixed(1)}s · VAE ${(stageVaeMs / 1000).toFixed(1)}s`
-                  : '',
+              timingSummary: pcTimingParts.join(' · '),
               recentLogs: '',
               logTail: '',
               fullLogs: '',
@@ -3853,6 +4024,8 @@ export function createRonaHostBridge(
                 light: !includeLogs,
               }).catch(() => null)
             : null;
+          const nativeHiresMs = st?.stageHiresMs ?? st?.hiresMs ?? 0;
+          const nativeUpscaleMs = st?.stageUpscaleMs ?? st?.upscaleMs ?? 0;
           sendOk({
             alive: Boolean(st?.alive ?? st?.running),
             running: Boolean(st?.running),
@@ -3870,11 +4043,17 @@ export function createRonaHostBridge(
             stageElapsedMs: st?.stageElapsedMs ?? 0,
             teStartedAtMs: st?.teStartedAtMs ?? 0,
             ditStartedAtMs: st?.ditStartedAtMs ?? 0,
+            hiresStartedAtMs: st?.hiresStartedAtMs ?? 0,
             vaeStartedAtMs: st?.vaeStartedAtMs ?? 0,
+            upscaleStartedAtMs: st?.upscaleStartedAtMs ?? 0,
             stageTeMs: st?.stageTeMs ?? 0,
             stageDitMs: st?.stageDitMs ?? 0,
             stageDitSteps: st?.stageDitSteps ?? 0,
+            stageHiresMs: nativeHiresMs,
+            hiresMs: nativeHiresMs,
             stageVaeMs: st?.stageVaeMs ?? 0,
+            stageUpscaleMs: nativeUpscaleMs,
+            upscaleMs: nativeUpscaleMs,
             lastLog: st?.lastLog || '',
             lastLogAgeMs: st?.lastLogAgeMs ?? -1,
             lastPollHttpStatus: st?.lastPollHttpStatus ?? 0,

@@ -186,6 +186,7 @@ export interface RonaDesktopBridge {
     expectedSha256?: string;
   }) => Promise<DesktopUpdateInstallResult>;
   onDesktopUpdateProgress?: (listener: (progress: DesktopUpdateProgress) => void) => () => void;
+  onWindowRestored?: (listener: () => void) => () => void;
 }
 
 declare global {

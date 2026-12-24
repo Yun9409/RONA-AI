@@ -555,11 +555,14 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile long sdStageTeMs = 0L;
     private volatile long sdStageDitMs = 0L;
     private volatile int sdStageDitSteps = 0;
+    private volatile long sdStageHiresMs = 0L;
     private volatile long sdStageVaeMs = 0L;
+    private volatile long sdStageUpscaleMs = 0L;
     private volatile boolean sdTimingCycleDone = false;
     private volatile boolean sdTimingCycleOpen = false;
     private volatile long sdTimingCycleId = 0L;
     private volatile String sdLastTimingSummary = "";
+    private final SdPipelineStageMachine sdStageMachine = new SdPipelineStageMachine();
     private final Deque<String> sdLogRing = new ArrayDeque<>();
     private final Deque<String> sdProcessRawLines = new ArrayDeque<>();
     private volatile String localSdApiToken = "";
@@ -581,7 +584,9 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile long sdStageStartedAtMs = 0L;
     private volatile long sdTeStartedAtMs = 0L;
     private volatile long sdDitStartedAtMs = 0L;
+    private volatile long sdHiresStartedAtMs = 0L;
     private volatile long sdVaeStartedAtMs = 0L;
+    private volatile long sdUpscaleStartedAtMs = 0L;
     private volatile int sdLastPollHttpStatus = 0;
     private volatile String sdLastPollError = "";
     private final Object sdLogFileQueueLock = new Object();
@@ -593,23 +598,65 @@ public class KoraOnDevicePlugin extends Plugin {
     private static final DateTimeFormatter SD_LOG_HEADER_FORMATTER =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US).withZone(ZoneId.systemDefault());
 
+    private void syncSdStageFieldsFromMachine(boolean applyErrorFlags) {
+        sdCurrentStage = sdStageMachine.currentStage;
+        sdStageStartedAtMs = sdStageMachine.stageStartedAtMs;
+        sdTeStartedAtMs = sdStageMachine.teStartedAtMs;
+        sdDitStartedAtMs = sdStageMachine.ditStartedAtMs;
+        sdHiresStartedAtMs = sdStageMachine.hiresStartedAtMs;
+        sdVaeStartedAtMs = sdStageMachine.vaeStartedAtMs;
+        sdUpscaleStartedAtMs = sdStageMachine.upscaleStartedAtMs;
+        sdStageTeMs = sdStageMachine.stageTeMs;
+        sdStageDitMs = sdStageMachine.stageDitMs;
+        sdStageDitSteps = sdStageMachine.stageDitSteps;
+        sdStageHiresMs = sdStageMachine.stageHiresMs;
+        sdStageVaeMs = sdStageMachine.stageVaeMs;
+        sdStageUpscaleMs = sdStageMachine.stageUpscaleMs;
+        sdTimingCycleDone = sdStageMachine.timingCycleDone;
+        sdTimingCycleOpen = sdStageMachine.timingCycleOpen;
+        sdTimingCycleId = sdStageMachine.timingCycleId;
+        sdLastTimingSummary = sdStageMachine.lastTimingSummary;
+        sdLiveStep = sdStageMachine.liveStep;
+        sdLiveTotalSteps = sdStageMachine.liveTotalSteps;
+        if (applyErrorFlags) {
+            if (sdStageMachine.hexagonRuntimeFailed) {
+                sdHexagonRuntimeFailed = true;
+            }
+            if (sdStageMachine.openClRuntimeFailed) {
+                sdOpenClRuntimeFailed = true;
+            }
+            if (sdStageMachine.didErrorOnLastLine) {
+                sdLastCrashReason = sdStageMachine.lastCrashReason;
+            } else if (sdStageMachine.didOpenNewCycleOnLastLine) {
+                sdLastCrashReason = "";
+            }
+        }
+    }
+
+    private void resetSdStageTracking(String initialStage) {
+        sdStageMachine.reset(initialStage, System.currentTimeMillis());
+        syncSdStageFieldsFromMachine(false);
+        KoraKeepAliveService.setTaskActive(
+            getContext(),
+            "sd_generation",
+            SdPipelineStageMachine.isActiveRunningStage(sdCurrentStage)
+        );
+    }
+
     private void setSdCurrentStage(String nextStage) {
         final String next = nextStage != null ? nextStage : "idle";
         final long now = System.currentTimeMillis();
-        if (!next.equals(sdCurrentStage) || sdStageStartedAtMs == 0L) {
-            sdStageStartedAtMs = now;
-            if ("conditioning".equals(next)) {
-                sdTeStartedAtMs = now;
-            } else if ("sampling".equals(next)) {
-                sdDitStartedAtMs = now;
-            } else if ("vae_decode".equals(next)) {
-                sdVaeStartedAtMs = now;
-            }
-        }
-        sdCurrentStage = next;
-        final boolean sdStageBusy = !"idle".equals(next)
-            && !"ready".equals(next)
-            && !"error".equals(next);
+        sdStageMachine.setStage(next, now);
+        sdCurrentStage = sdStageMachine.currentStage;
+        sdStageStartedAtMs = sdStageMachine.stageStartedAtMs;
+        sdTeStartedAtMs = sdStageMachine.teStartedAtMs;
+        sdDitStartedAtMs = sdStageMachine.ditStartedAtMs;
+        sdHiresStartedAtMs = sdStageMachine.hiresStartedAtMs;
+        sdVaeStartedAtMs = sdStageMachine.vaeStartedAtMs;
+        sdUpscaleStartedAtMs = sdStageMachine.upscaleStartedAtMs;
+        sdStageHiresMs = sdStageMachine.stageHiresMs;
+        sdStageUpscaleMs = sdStageMachine.stageUpscaleMs;
+        final boolean sdStageBusy = SdPipelineStageMachine.isActiveRunningStage(sdCurrentStage);
         KoraKeepAliveService.setTaskActive(getContext(), "sd_generation", sdStageBusy);
     }
 
@@ -734,16 +781,23 @@ public class KoraOnDevicePlugin extends Plugin {
         o.put("cliArgsSummary", sdLastCliArgsSummary);
         o.put("fallbackReason", sdFallbackReason != null ? sdFallbackReason : "");
         o.put("diagSummary", sdDiagnosticSummary != null ? sdDiagnosticSummary : "");
-        o.put("stage", alive ? sdCurrentStage : (sdLastCrashReason != null && !sdLastCrashReason.isEmpty() ? "error" : "idle"));
+        final String pollStage = alive ? sdCurrentStage : (sdLastCrashReason != null && !sdLastCrashReason.isEmpty() ? "error" : "idle");
+        o.put("stage", pollStage);
         o.put("stageStartedAtMs", sdStageStartedAtMs);
-        o.put("stageElapsedMs", alive && sdStageStartedAtMs > 0L ? Math.max(0L, nowMs - sdStageStartedAtMs) : 0L);
+        o.put("stageElapsedMs", alive && SdPipelineStageMachine.isActiveRunningStage(pollStage) && sdStageStartedAtMs > 0L ? Math.max(0L, nowMs - sdStageStartedAtMs) : 0L);
         o.put("teStartedAtMs", sdTeStartedAtMs);
         o.put("ditStartedAtMs", sdDitStartedAtMs);
+        o.put("hiresStartedAtMs", sdHiresStartedAtMs);
         o.put("vaeStartedAtMs", sdVaeStartedAtMs);
+        o.put("upscaleStartedAtMs", sdUpscaleStartedAtMs);
         o.put("stageTeMs", sdStageTeMs);
         o.put("stageDitMs", sdStageDitMs);
         o.put("stageDitSteps", sdStageDitSteps);
+        o.put("stageHiresMs", sdStageHiresMs);
+        o.put("hiresMs", sdStageHiresMs);
         o.put("stageVaeMs", sdStageVaeMs);
+        o.put("stageUpscaleMs", sdStageUpscaleMs);
+        o.put("upscaleMs", sdStageUpscaleMs);
         o.put("timingSummary", sdLastTimingSummary != null ? sdLastTimingSummary : "");
         o.put("timingCycleDone", sdTimingCycleDone);
         o.put("timingCycleId", sdTimingCycleId);
@@ -6886,7 +6940,11 @@ public class KoraOnDevicePlugin extends Plugin {
         ret.put("stageTeMs", sdStageTeMs);
         ret.put("stageDitMs", sdStageDitMs);
         ret.put("stageDitSteps", sdStageDitSteps);
+        ret.put("stageHiresMs", sdStageHiresMs);
+        ret.put("hiresMs", sdStageHiresMs);
         ret.put("stageVaeMs", sdStageVaeMs);
+        ret.put("stageUpscaleMs", sdStageUpscaleMs);
+        ret.put("upscaleMs", sdStageUpscaleMs);
         ret.put("timingCycleDone", sdTimingCycleDone);
         ret.put("timingCycleId", sdTimingCycleId);
         ret.put("availRamMb", sdAvailRamMb);
@@ -6900,10 +6958,12 @@ public class KoraOnDevicePlugin extends Plugin {
         ret.put("backendKind", normalizeSdBackendKindLabel(sdBackendKind, sdActiveBackend));
         ret.put("cliArgsSummary", sdLastCliArgsSummary);
         ret.put("stageStartedAtMs", sdStageStartedAtMs);
-        ret.put("stageElapsedMs", effAlive && sdStageStartedAtMs > 0L ? Math.max(0L, nowMs - sdStageStartedAtMs) : 0L);
+        ret.put("stageElapsedMs", effAlive && SdPipelineStageMachine.isActiveRunningStage(effStage) && sdStageStartedAtMs > 0L ? Math.max(0L, nowMs - sdStageStartedAtMs) : 0L);
         ret.put("teStartedAtMs", sdTeStartedAtMs);
         ret.put("ditStartedAtMs", sdDitStartedAtMs);
+        ret.put("hiresStartedAtMs", sdHiresStartedAtMs);
         ret.put("vaeStartedAtMs", sdVaeStartedAtMs);
+        ret.put("upscaleStartedAtMs", sdUpscaleStartedAtMs);
         ret.put("lastLogAtMs", sdLastLogAtMs);
         ret.put("lastLogAgeMs", sdLastLogAtMs > 0L ? Math.max(0L, nowMs - sdLastLogAtMs) : -1L);
         ret.put("lastPollHttpStatus", sdLastPollHttpStatus);
@@ -7757,27 +7817,15 @@ public class KoraOnDevicePlugin extends Plugin {
         sdLoadedModel = displayName;
         sdLoadedSignature = "";
         sdBackendKind = useCpuOnly ? "cpu" : (useHexagon ? "hexagon" : (useOpenCl ? "opencl" : "vulkan"));
-        setSdCurrentStage("loading");
+        resetSdStageTracking("loading");
         sdLastLogLine = "";
         sdLastExitCode = -1;
         sdLastAttemptRawExit = Integer.MIN_VALUE;
         sdLastAttemptWasAlive = false;
         sdLastCrashReason = "";
-        sdStageTeMs = 0L;
-        sdStageDitMs = 0L;
-        sdStageDitSteps = 0;
-        sdStageVaeMs = 0L;
-        sdTimingCycleDone = false;
-        sdTimingCycleOpen = false;
-        sdLastTimingSummary = "";
-        sdLiveStep = 0;
-        sdLiveTotalSteps = 0;
         sdLastCliArgsSummary = "";
         sdLastPollError = "";
         sdLastPollHttpStatus = 0;
-        sdTeStartedAtMs = 0L;
-        sdDitStartedAtMs = 0L;
-        sdVaeStartedAtMs = 0L;
         sdVulkanCompatLevel = effCompat;
         sdVulkanSafeActive = isSafeOrCompat;
         synchronized (sdLogRing) {
@@ -8724,24 +8772,11 @@ public class KoraOnDevicePlugin extends Plugin {
         sdFallbackReason = "";
         sdDiagnosticSummary = "";
         sdLoadedComponentsSummary = "";
-        setSdCurrentStage("idle");
+        resetSdStageTracking("idle");
         sdLastLogLine = "";
         sdLastExitCode = -1;
         sdLastCrashReason = "";
-        sdStageTeMs = 0L;
-        sdStageDitMs = 0L;
-        sdStageDitSteps = 0;
-        sdStageVaeMs = 0L;
-        sdTimingCycleDone = false;
-        sdTimingCycleOpen = false;
-        sdLastTimingSummary = "";
-        sdLiveStep = 0;
-        sdLiveTotalSteps = 0;
         flushSdLastRunLogNow();
-        sdStageStartedAtMs = 0L;
-        sdTeStartedAtMs = 0L;
-        sdDitStartedAtMs = 0L;
-        sdVaeStartedAtMs = 0L;
         synchronized (sdLogRing) {
             sdLogRing.clear();
         }
@@ -8852,118 +8887,18 @@ public class KoraOnDevicePlugin extends Plugin {
                 sdActiveBackend = "CPU";
             }
 
-            int stageMarkerIdx = line.indexOf("[KORA-STAGE]");
-            if (stageMarkerIdx >= 0) {
-                if (line.contains("stage=conditioning")) {
-                    openSdTimingCycleIfNeeded(true);
-                    setSdCurrentStage("conditioning");
-                } else if (line.contains("stage=sampling")) {
-                    openSdTimingCycleIfNeeded(false);
-                    setSdCurrentStage("sampling");
-                } else if (line.contains("stage=vae_decode")) {
-                    openSdTimingCycleIfNeeded(false);
-                    setSdCurrentStage("vae_decode");
+            sdStageMachine.onLogLine(line, sdLastLogAtMs);
+            syncSdStageFieldsFromMachine(true);
+            KoraKeepAliveService.setTaskActive(
+                getContext(),
+                "sd_generation",
+                SdPipelineStageMachine.isActiveRunningStage(sdCurrentStage)
+            );
+            if (sdStageMachine.lastTimingLogLine != null && !sdStageMachine.lastTimingLogLine.isEmpty()) {
+                synchronized (sdLogRing) {
+                    if (sdLogRing.size() >= SD_LOG_RING_MAX) sdLogRing.removeFirst();
+                    sdLogRing.addLast(sdStageMachine.lastTimingLogLine);
                 }
-                long teVal = parseKoraStageMetricLong(line, "te_ms=");
-                if (teVal >= 0L) {
-                    openSdTimingCycleIfNeeded(true);
-                    sdStageTeMs += teVal;
-                }
-                long ditVal = parseKoraStageMetricLong(line, "dit_ms=");
-                if (ditVal >= 0L) {
-                    openSdTimingCycleIfNeeded(false);
-                    sdStageDitMs += ditVal;
-                    long stepsVal = parseKoraStageMetricLong(line, "steps=");
-                    if (stepsVal > 0L) {
-                        sdStageDitSteps += (int) stepsVal;
-                    }
-                }
-                long vaeVal = parseKoraStageMetricLong(line, "vae_ms=");
-                if (vaeVal >= 0L) {
-                    openSdTimingCycleIfNeeded(false);
-                    sdStageVaeMs += vaeVal;
-                    sdTimingCycleDone = true;
-                    sdTimingCycleOpen = false;
-                    double teSec = sdStageTeMs / 1000.0;
-                    double ditSec = sdStageDitMs / 1000.0;
-                    double vaeSec = sdStageVaeMs / 1000.0;
-                    int effSteps = Math.max(1, sdStageDitSteps);
-                    double secPerStep = ditSec / effSteps;
-                    String summary = String.format(
-                        Locale.US,
-                        "TE 인코딩 %.1fs · DiT 샘플링 %.1fs (%.1fs/step) · VAE 디코딩 %.1fs",
-                        teSec,
-                        ditSec,
-                        secPerStep,
-                        vaeSec
-                    );
-                    sdLastTimingSummary = summary;
-                    setSdCurrentStage("ready");
-                    synchronized (sdLogRing) {
-                        if (sdLogRing.size() >= SD_LOG_RING_MAX) sdLogRing.removeFirst();
-                        sdLogRing.addLast("[KORA-SD-TIME] " + summary);
-                    }
-                }
-            }
-
-            if (lower.contains("htp_status_") || lower.contains("htp_iface_stop failed") || lower.contains("ggml-hex: failed") || lower.contains("failed to open session") || lower.contains("htp_alloc") || lower.contains("backend 'htp")) {
-                setSdCurrentStage("error");
-                sdTimingCycleOpen = false;
-                sdHexagonRuntimeFailed = true;
-                sdLastCrashReason = "Hexagon NPU(HTP) 실행 오류: " + (line.length() > 160 ? line.substring(0, 160) : line);
-            } else if (lower.contains("cl_out_of_resources") || lower.contains("cl_mem_object_allocation_failure") || lower.contains("cl_invalid_work_group_size") || lower.contains("backend 'gpuopencl' was not found")) {
-                setSdCurrentStage("error");
-                sdTimingCycleOpen = false;
-                sdOpenClRuntimeFailed = true;
-                sdLastCrashReason = "OpenCL GPU 실행 오류(메모리 부족 또는 커널 비호환)";
-            } else if (lower.contains("[kora-ocl-err]") || lower.contains("kernel compile error") || lower.contains("cl_build_program_failure") || lower.contains("clbuildprogram") || lower.contains("opencl error creating program") || lower.contains("cl_invalid_kernel") || lower.contains("cl_invalid_program")) {
-                setSdCurrentStage("error");
-                sdTimingCycleOpen = false;
-                sdOpenClRuntimeFailed = true;
-                sdLastCrashReason = "OpenCL 커널 빌드/실행 오류: " + (line.length() > 160 ? line.substring(0, 160) : line);
-            } else if (lower.contains("errordevicelost") || lower.contains("vk_error_device_lost") || lower.contains("devicelosterror") || lower.contains("device lost on vulkan")) {
-                setSdCurrentStage("error");
-                sdTimingCycleOpen = false;
-                sdLastCrashReason = "Vulkan GPU 장치 손실(ErrorDeviceLost / 드라이버 타임아웃)";
-            } else if (lower.contains("outofdevicememory") || lower.contains("out of device memory")) {
-                setSdCurrentStage("error");
-                sdTimingCycleOpen = false;
-                sdLastCrashReason = "GPU 메모리 부족(OutOfDeviceMemory)";
-            } else if (lower.contains("[kora-crash]")) {
-                setSdCurrentStage("error");
-                sdTimingCycleOpen = false;
-                sdLastCrashReason = line;
-            } else if (lower.contains("sampling completed") || lower.contains("decode_first_stage") || lower.contains("vae decode") || lower.contains("decoding latent")) {
-                setSdCurrentStage("vae_decode");
-            } else if (lower.contains("generating image:")) {
-                openSdTimingCycleIfNeeded(true);
-                setSdCurrentStage("conditioning");
-            } else if (lower.contains("get_learned_condition") || lower.contains("conditioning") || lower.contains("prompt encoding") || lower.contains("encode_prompt") || lower.contains("conditioning cache hit")) {
-                openSdTimingCycleIfNeeded(true);
-                setSdCurrentStage("conditioning");
-            } else if (lower.contains("sampling started:")) {
-                openSdTimingCycleIfNeeded(false);
-                setSdCurrentStage("sampling");
-            } else if (lower.contains("loading ") || lower.contains("new_sd_ctx")) {
-                if (!sdTimingCycleOpen) {
-                    setSdCurrentStage("loading");
-                }
-            }
-
-            Matcher stepMatcher = SD_PROGRESS_STEP_PAT.matcher(line);
-            if (stepMatcher.find()) {
-                try {
-                    int parsedStep = Integer.parseInt(stepMatcher.group(1));
-                    int parsedTotal = Integer.parseInt(stepMatcher.group(2));
-                    if (parsedTotal > 0 && parsedStep >= 0 && parsedStep <= parsedTotal) {
-                        openSdTimingCycleIfNeeded(false);
-                        setSdCurrentStage("sampling");
-                        if (parsedStep > sdLiveStep || parsedTotal != sdLiveTotalSteps) {
-                            sdLiveStep = parsedStep;
-                            sdLiveTotalSteps = parsedTotal;
-                        }
-                    }
-                } catch (NumberFormatException ignored) {}
             }
         }
         synchronized (sdLogRing) {
@@ -8976,42 +8911,529 @@ public class KoraOnDevicePlugin extends Plugin {
         }
     }
 
-    private static long parseKoraStageMetricLong(String line, String key) {
-        if (line == null || key == null) return -1L;
-        int idx = line.indexOf(key);
-        if (idx < 0) return -1L;
-        int start = idx + key.length();
-        int end = start;
-        while (end < line.length()) {
-            char c = line.charAt(end);
-            if (c >= '0' && c <= '9') {
-                end++;
-            } else {
-                break;
+    static final class SdPipelineStageMachine {
+        private static final Pattern STEP_PAT = Pattern.compile("(?<!\\d)(\\d{1,4})\\s*/\\s*(\\d{1,4})(?!\\d)");
+        private static final Pattern DURATION_SEC_PAT = Pattern.compile(
+            "(?:taking|took|in)\\s+([0-9]+(?:\\.[0-9]+)?)\\s*s\\b",
+            Pattern.CASE_INSENSITIVE
+        );
+
+        volatile String currentStage = "idle";
+        volatile long stageStartedAtMs = 0L;
+        volatile long teStartedAtMs = 0L;
+        volatile long ditStartedAtMs = 0L;
+        volatile long hiresStartedAtMs = 0L;
+        volatile long vaeStartedAtMs = 0L;
+        volatile long upscaleStartedAtMs = 0L;
+
+        private long hiresActiveStartMs = 0L;
+        private long upscaleActiveStartMs = 0L;
+
+        volatile long stageTeMs = 0L;
+        volatile long stageDitMs = 0L;
+        volatile int stageDitSteps = 0;
+        volatile long stageHiresMs = 0L;
+        volatile long stageVaeMs = 0L;
+        volatile long stageUpscaleMs = 0L;
+
+        volatile boolean timingCycleDone = false;
+        volatile boolean timingCycleOpen = false;
+        volatile long timingCycleId = 0L;
+        volatile String lastTimingSummary = "";
+
+        volatile int liveStep = 0;
+        volatile int liveTotalSteps = 0;
+
+        volatile boolean hexagonRuntimeFailed = false;
+        volatile boolean openClRuntimeFailed = false;
+        volatile boolean didErrorOnLastLine = false;
+        volatile boolean didOpenNewCycleOnLastLine = false;
+        volatile String lastCrashReason = "";
+        volatile String lastTimingLogLine = "";
+
+        static boolean isActiveRunningStage(String stage) {
+            return stage != null
+                && !stage.isEmpty()
+                && !"idle".equals(stage)
+                && !"ready".equals(stage)
+                && !"done".equals(stage)
+                && !"error".equals(stage)
+                && !"cancelled".equals(stage);
+        }
+
+        private static String truncate(String s, int maxLen) {
+            if (s == null) return "";
+            return s.length() > maxLen ? s.substring(0, maxLen) : s;
+        }
+
+        private static long parseDurationSecondsToMs(String line) {
+            if (line == null || line.isEmpty()) return 0L;
+            Matcher m = DURATION_SEC_PAT.matcher(line);
+            if (!m.find()) return 0L;
+            try {
+                double sec = Double.parseDouble(m.group(1));
+                if (!Double.isFinite(sec) || sec <= 0.0) return 0L;
+                return Math.round(sec * 1000.0);
+            } catch (NumberFormatException ignored) {
+                return 0L;
             }
         }
-        if (end <= start) return -1L;
-        try {
-            return Long.parseLong(line.substring(start, end));
-        } catch (NumberFormatException ignored) {
-            return -1L;
-        }
-    }
 
-    private void openSdTimingCycleIfNeeded(boolean reopenAfterSampling) {
-        if (!sdTimingCycleOpen
-                || sdTimingCycleDone
-                || (reopenAfterSampling && (sdStageDitMs > 0L || sdStageVaeMs > 0L))) {
-            sdStageTeMs = 0L;
-            sdStageDitMs = 0L;
-            sdStageDitSteps = 0;
-            sdStageVaeMs = 0L;
-            sdTimingCycleDone = false;
-            sdTimingCycleOpen = true;
-            sdLastTimingSummary = "";
-            sdLiveStep = 0;
-            sdLiveTotalSteps = 0;
-            sdTimingCycleId++;
+        synchronized void reset(String initialStage, long nowMs) {
+            final String next = initialStage != null ? initialStage : "idle";
+            currentStage = next;
+            stageStartedAtMs = isActiveRunningStage(next) ? nowMs : 0L;
+            teStartedAtMs = 0L;
+            ditStartedAtMs = 0L;
+            hiresStartedAtMs = 0L;
+            vaeStartedAtMs = 0L;
+            upscaleStartedAtMs = 0L;
+            hiresActiveStartMs = 0L;
+            upscaleActiveStartMs = 0L;
+            stageTeMs = 0L;
+            stageDitMs = 0L;
+            stageDitSteps = 0;
+            stageHiresMs = 0L;
+            stageVaeMs = 0L;
+            stageUpscaleMs = 0L;
+            timingCycleDone = false;
+            timingCycleOpen = false;
+            lastTimingSummary = "";
+            liveStep = 0;
+            liveTotalSteps = 0;
+            hexagonRuntimeFailed = false;
+            openClRuntimeFailed = false;
+            didErrorOnLastLine = false;
+            didOpenNewCycleOnLastLine = false;
+            lastCrashReason = "";
+            lastTimingLogLine = "";
+        }
+
+        synchronized long getStageElapsedMs(boolean alive, long nowMs) {
+            if (!alive || !isActiveRunningStage(currentStage) || stageStartedAtMs <= 0L) {
+                return 0L;
+            }
+            return Math.max(0L, nowMs - stageStartedAtMs);
+        }
+
+        private void closeActiveHires(long nowMs, long fallbackDurationMs) {
+            if (hiresActiveStartMs > 0L) {
+                long delta = Math.max(0L, nowMs - hiresActiveStartMs);
+                if (delta == 0L && fallbackDurationMs > 0L) {
+                    delta = fallbackDurationMs;
+                }
+                stageHiresMs += delta;
+                hiresActiveStartMs = 0L;
+            } else if (fallbackDurationMs > 0L) {
+                stageHiresMs += fallbackDurationMs;
+            }
+        }
+
+        private void closeActiveUpscale(long nowMs, long fallbackDurationMs) {
+            if (upscaleActiveStartMs > 0L) {
+                long delta = Math.max(0L, nowMs - upscaleActiveStartMs);
+                if (delta == 0L && fallbackDurationMs > 0L) {
+                    delta = fallbackDurationMs;
+                }
+                stageUpscaleMs += delta;
+                upscaleActiveStartMs = 0L;
+            } else if (fallbackDurationMs > 0L) {
+                stageUpscaleMs += fallbackDurationMs;
+            }
+        }
+
+        synchronized void setStage(String nextStage, long nowMs) {
+            final String next = nextStage != null ? nextStage : "idle";
+            if (!next.equals(currentStage)) {
+                if ("hires_fix".equals(currentStage)) {
+                    closeActiveHires(nowMs, 0L);
+                } else if ("upscale".equals(currentStage)) {
+                    closeActiveUpscale(nowMs, 0L);
+                }
+            }
+            if (!next.equals(currentStage) || stageStartedAtMs == 0L) {
+                stageStartedAtMs = isActiveRunningStage(next) ? nowMs : 0L;
+                if ("conditioning".equals(next)) {
+                    teStartedAtMs = nowMs;
+                } else if ("sampling".equals(next)) {
+                    ditStartedAtMs = nowMs;
+                } else if ("hires_fix".equals(next)) {
+                    hiresStartedAtMs = nowMs;
+                    if (hiresActiveStartMs == 0L) {
+                        hiresActiveStartMs = nowMs;
+                    }
+                } else if ("vae_decode".equals(next)) {
+                    vaeStartedAtMs = nowMs;
+                } else if ("upscale".equals(next)) {
+                    upscaleStartedAtMs = nowMs;
+                    if (upscaleActiveStartMs == 0L) {
+                        upscaleActiveStartMs = nowMs;
+                    }
+                }
+            }
+            currentStage = next;
+        }
+
+        private void openCycleIfNeeded(boolean reopenAfterSampling) {
+            if (!timingCycleOpen
+                    || timingCycleDone
+                    || (reopenAfterSampling && (stageDitMs > 0L || stageHiresMs > 0L || stageVaeMs > 0L || stageUpscaleMs > 0L))) {
+                stageTeMs = 0L;
+                stageDitMs = 0L;
+                stageDitSteps = 0;
+                stageHiresMs = 0L;
+                stageVaeMs = 0L;
+                stageUpscaleMs = 0L;
+                hiresActiveStartMs = 0L;
+                upscaleActiveStartMs = 0L;
+                timingCycleDone = false;
+                timingCycleOpen = true;
+                lastTimingSummary = "";
+                liveStep = 0;
+                liveTotalSteps = 0;
+                lastCrashReason = "";
+                didOpenNewCycleOnLastLine = true;
+                timingCycleId++;
+            }
+        }
+
+        private void beginUpscaleStage(long nowMs) {
+            if ("upscale".equals(currentStage)) {
+                return;
+            }
+            if (stageUpscaleMs > 0L && !timingCycleOpen) {
+                stageTeMs = 0L;
+                stageDitMs = 0L;
+                stageDitSteps = 0;
+                stageHiresMs = 0L;
+                stageVaeMs = 0L;
+                stageUpscaleMs = 0L;
+                hiresActiveStartMs = 0L;
+                upscaleActiveStartMs = 0L;
+                lastTimingSummary = "";
+                lastCrashReason = "";
+                didOpenNewCycleOnLastLine = true;
+                timingCycleId++;
+            } else if (timingCycleId == 0L) {
+                timingCycleId++;
+            }
+            timingCycleDone = false;
+            timingCycleOpen = true;
+            setStage("upscale", nowMs);
+        }
+
+        private void failCycle(String reason, long nowMs) {
+            setStage("error", nowMs);
+            timingCycleOpen = false;
+            didErrorOnLastLine = true;
+            lastCrashReason = reason != null ? reason : "";
+        }
+
+        synchronized String buildTimingSummary() {
+            List<String> parts = new ArrayList<>();
+            boolean hasCoreGen = stageTeMs > 0L || stageDitMs > 0L || stageVaeMs > 0L;
+            if (hasCoreGen || stageTeMs > 0L) {
+                parts.add(String.format(Locale.US, "TE 인코딩 %.1fs", stageTeMs / 1000.0));
+            }
+            if (hasCoreGen || stageDitMs > 0L) {
+                int effSteps = Math.max(1, stageDitSteps);
+                double ditSec = stageDitMs / 1000.0;
+                parts.add(String.format(Locale.US, "DiT 샘플링 %.1fs (%.1fs/step)", ditSec, ditSec / effSteps));
+            }
+            if (stageHiresMs > 0L) {
+                parts.add(String.format(Locale.US, "Hires.fix %.1fs", stageHiresMs / 1000.0));
+            }
+            if (hasCoreGen || stageVaeMs > 0L) {
+                parts.add(String.format(Locale.US, "VAE 디코딩 %.1fs", stageVaeMs / 1000.0));
+            }
+            if (stageUpscaleMs > 0L) {
+                parts.add(String.format(Locale.US, "Upscale %.1fs", stageUpscaleMs / 1000.0));
+            }
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < parts.size(); i++) {
+                if (i > 0) sb.append(" · ");
+                sb.append(parts.get(i));
+            }
+            return sb.toString();
+        }
+
+        synchronized void onLogLine(String line, long nowMs) {
+            didErrorOnLastLine = false;
+            didOpenNewCycleOnLastLine = false;
+            lastTimingLogLine = "";
+            if (line == null || line.isEmpty()) return;
+
+            final String lower = line.toLowerCase(Locale.ROOT);
+
+            // Priority 1: Fatal / generation / Hires / backend error logs immediately flip stage -> "error"
+            if (lower.contains("htp_status_")
+                    || lower.contains("htp_iface_stop failed")
+                    || lower.contains("ggml-hex: failed")
+                    || lower.contains("failed to open session")
+                    || lower.contains("htp_alloc")
+                    || lower.contains("backend 'htp")) {
+                hexagonRuntimeFailed = true;
+                failCycle("Hexagon NPU(HTP) 실행 오류: " + truncate(line, 160), nowMs);
+                return;
+            }
+            if (lower.contains("cl_out_of_resources")
+                    || lower.contains("cl_mem_object_allocation_failure")
+                    || lower.contains("cl_invalid_work_group_size")
+                    || lower.contains("backend 'gpuopencl' was not found")) {
+                openClRuntimeFailed = true;
+                failCycle("OpenCL GPU 실행 오류(메모리 부족 또는 커널 비호환)", nowMs);
+                return;
+            }
+            if (lower.contains("[kora-ocl-err]")
+                    || lower.contains("kernel compile error")
+                    || lower.contains("cl_build_program_failure")
+                    || lower.contains("clbuildprogram")
+                    || lower.contains("opencl error creating program")
+                    || lower.contains("cl_invalid_kernel")
+                    || lower.contains("cl_invalid_program")) {
+                openClRuntimeFailed = true;
+                failCycle("OpenCL 커널 빌드/실행 오류: " + truncate(line, 160), nowMs);
+                return;
+            }
+            if (lower.contains("errordevicelost")
+                    || lower.contains("vk_error_device_lost")
+                    || lower.contains("devicelosterror")
+                    || lower.contains("device lost on vulkan")) {
+                failCycle("Vulkan GPU 장치 손실(ErrorDeviceLost / 드라이버 타임아웃)", nowMs);
+                return;
+            }
+            if (lower.contains("outofdevicememory") || lower.contains("out of device memory")) {
+                failCycle("GPU 메모리 부족(OutOfDeviceMemory)", nowMs);
+                return;
+            }
+            if (lower.contains("[kora-crash]")) {
+                failCycle(line, nowMs);
+                return;
+            }
+
+            final boolean isHiresFailure = lower.contains("hires")
+                && (lower.contains("failed") || lower.contains("error"));
+            final boolean isDiffusionOrMemFailure =
+                lower.contains("diffusion model compute failed")
+                || lower.contains("cannot make enough memory available")
+                || lower.contains("failed during weight preparation")
+                || lower.contains("upscale failed")
+                || lower.contains("upscaling failed")
+                || lower.contains("esrgan failed")
+                || lower.contains("generate_image failed")
+                || lower.contains("decode_first_stage failed")
+                || lower.contains("vae decode failed");
+            final boolean isBracketErrorLine =
+                (lower.contains("[e]") || lower.contains("[error]"))
+                && (timingCycleOpen
+                    && (lower.contains("failed") || lower.contains("error") || lower.contains("memory") || lower.contains("abort")));
+            if (isHiresFailure || isDiffusionOrMemFailure || isBracketErrorLine) {
+                failCycle(truncate(line, 180), nowMs);
+                return;
+            }
+
+            // Priority 2: Explicit [KORA-STAGE] instrumentation markers
+            int stageMarkerIdx = line.indexOf("[KORA-STAGE]");
+            if (stageMarkerIdx >= 0) {
+                if (line.contains("stage=conditioning")) {
+                    openCycleIfNeeded(true);
+                    setStage("conditioning", nowMs);
+                } else if (line.contains("stage=sampling")) {
+                    openCycleIfNeeded(false);
+                    if (!"hires_fix".equals(currentStage) || stageDitMs == 0L) {
+                        setStage("sampling", nowMs);
+                    }
+                } else if (line.contains("stage=hires_fix")) {
+                    if (!timingCycleOpen && !timingCycleDone) {
+                        openCycleIfNeeded(false);
+                    } else {
+                        timingCycleOpen = true;
+                        timingCycleDone = false;
+                    }
+                    setStage("hires_fix", nowMs);
+                } else if (line.contains("stage=vae_decode")) {
+                    if (!timingCycleOpen && !timingCycleDone) {
+                        openCycleIfNeeded(false);
+                    }
+                    setStage("vae_decode", nowMs);
+                } else if (line.contains("stage=upscale")) {
+                    beginUpscaleStage(nowMs);
+                }
+
+                long teVal = parseKoraStageMetricLong(line, "te_ms=");
+                if (teVal >= 0L) {
+                    openCycleIfNeeded(true);
+                    stageTeMs += teVal;
+                }
+                long ditVal = parseKoraStageMetricLong(line, "dit_ms=");
+                if (ditVal >= 0L) {
+                    openCycleIfNeeded(false);
+                    if ("hires_fix".equals(currentStage)) {
+                        stageHiresMs += ditVal;
+                        hiresActiveStartMs = 0L;
+                    } else {
+                        stageDitMs += ditVal;
+                        long stepsVal = parseKoraStageMetricLong(line, "steps=");
+                        if (stepsVal > 0L) {
+                            stageDitSteps += (int) stepsVal;
+                        }
+                    }
+                }
+                long hiresVal = parseKoraStageMetricLong(line, "hires_ms=");
+                if (hiresVal >= 0L) {
+                    if (!timingCycleOpen && !timingCycleDone) {
+                        openCycleIfNeeded(false);
+                    }
+                    stageHiresMs += hiresVal;
+                    hiresActiveStartMs = 0L;
+                }
+                long vaeVal = parseKoraStageMetricLong(line, "vae_ms=");
+                if (vaeVal >= 0L) {
+                    if (!timingCycleOpen && !timingCycleDone) {
+                        openCycleIfNeeded(false);
+                    }
+                    closeActiveHires(nowMs, 0L);
+                    stageVaeMs += vaeVal;
+                    timingCycleDone = true;
+                    timingCycleOpen = false;
+                    lastTimingSummary = buildTimingSummary();
+                    setStage("ready", nowMs);
+                    lastTimingLogLine = "[KORA-SD-TIME] " + lastTimingSummary;
+                }
+                long upscaleVal = parseKoraStageMetricLong(line, "upscale_ms=");
+                if (upscaleVal >= 0L) {
+                    stageUpscaleMs += upscaleVal;
+                    upscaleActiveStartMs = 0L;
+                    timingCycleDone = true;
+                    timingCycleOpen = false;
+                    lastTimingSummary = buildTimingSummary();
+                    setStage("ready", nowMs);
+                    lastTimingLogLine = "[KORA-SD-TIME] " + lastTimingSummary;
+                }
+                return;
+            }
+
+            // Priority 3: Natural sd-server / stable-diffusion.cpp 5-stage pipeline logs
+            // Note: "sampling completed" alone NEVER switches to "vae_decode" because Hires.fix may follow.
+            if (lower.contains("hires fix completed")
+                    || lower.contains("hires completed")
+                    || lower.contains("hires sampling completed")) {
+                closeActiveHires(nowMs, parseDurationSecondsToMs(line));
+            } else if (!lower.contains("--hires-upscalers-dir")
+                    && (lower.contains("hires fix:")
+                        || lower.contains("hires latent upscale")
+                        || lower.contains("hires sampling")
+                        || lower.contains("hires upscale")
+                        || lower.contains("starting hires"))) {
+                if (!timingCycleOpen && !timingCycleDone) {
+                    openCycleIfNeeded(false);
+                } else {
+                    timingCycleOpen = true;
+                    timingCycleDone = false;
+                }
+                setStage("hires_fix", nowMs);
+            } else if (lower.contains("decode_first_stage")
+                    || lower.contains("vae decode")
+                    || lower.contains("decoding latent")) {
+                if (!timingCycleOpen && !timingCycleDone) {
+                    openCycleIfNeeded(false);
+                }
+                setStage("vae_decode", nowMs);
+            } else if (lower.contains("upscale completed")
+                    || lower.contains("upscaling completed")
+                    || lower.contains("upscaling finished")
+                    || lower.contains("upscale done")
+                    || lower.contains("upscaling done")
+                    || lower.contains("esrgan completed")
+                    || (lower.contains("upscale") && lower.contains("taking ") && !lower.contains("hires"))) {
+                long parsedMs = parseDurationSecondsToMs(line);
+                if ("upscale".equals(currentStage) || upscaleActiveStartMs > 0L || parsedMs > 0L) {
+                    closeActiveUpscale(nowMs, parsedMs);
+                    timingCycleDone = true;
+                    timingCycleOpen = false;
+                    lastTimingSummary = buildTimingSummary();
+                    setStage("ready", nowMs);
+                    lastTimingLogLine = "[KORA-SD-TIME] " + lastTimingSummary;
+                }
+            } else if (!lower.contains("--hires-upscalers-dir")
+                    && !lower.contains("capabilities")
+                    && !lower.contains("hires")
+                    && (lower.contains("upscaling from")
+                        || lower.contains("upscaling image")
+                        || lower.contains("upscale_image")
+                        || lower.contains("upscale started")
+                        || lower.contains("start upscaling")
+                        || lower.contains("running esrgan")
+                        || lower.contains("esrgan upscale")
+                        || lower.contains("esrgan:")
+                        || (lower.contains("esrgan") && (lower.contains("upscal") || lower.contains("tile") || lower.contains("compute") || lower.contains("multiplier")))
+                        || (lower.contains("upscaler") && !"loading".equals(currentStage) && !lower.contains("upscalers/"))
+                        || lower.contains("upscaling ")
+                        || lower.contains("/sdcpp/v1/upscale")
+                        || (!"loading".equals(currentStage) && lower.contains("loading") && (lower.contains("esrgan") || lower.contains("upscaler"))))) {
+                beginUpscaleStage(nowMs);
+            } else if (lower.contains("generating image:")) {
+                openCycleIfNeeded(true);
+                setStage("conditioning", nowMs);
+            } else if (lower.contains("get_learned_condition")
+                    || lower.contains("conditioning")
+                    || lower.contains("prompt encoding")
+                    || lower.contains("encode_prompt")
+                    || lower.contains("conditioning cache hit")) {
+                openCycleIfNeeded(true);
+                setStage("conditioning", nowMs);
+            } else if (lower.contains("sampling started:")) {
+                if (!"hires_fix".equals(currentStage)) {
+                    openCycleIfNeeded(false);
+                    setStage("sampling", nowMs);
+                }
+            } else if (lower.contains("loading ") || lower.contains("new_sd_ctx")) {
+                if (!timingCycleOpen && !"upscale".equals(currentStage)) {
+                    setStage("loading", nowMs);
+                }
+            }
+
+            if (!"error".equals(currentStage) && !"upscale".equals(currentStage)) {
+                Matcher stepMatcher = STEP_PAT.matcher(line);
+                if (stepMatcher.find()) {
+                    try {
+                        int parsedStep = Integer.parseInt(stepMatcher.group(1));
+                        int parsedTotal = Integer.parseInt(stepMatcher.group(2));
+                        if (parsedTotal > 0 && parsedStep >= 0 && parsedStep <= parsedTotal) {
+                            if (!"hires_fix".equals(currentStage)) {
+                                openCycleIfNeeded(false);
+                                setStage("sampling", nowMs);
+                            }
+                            if (parsedStep > liveStep || parsedTotal != liveTotalSteps) {
+                                liveStep = parsedStep;
+                                liveTotalSteps = parsedTotal;
+                            }
+                        }
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+        }
+
+        static long parseKoraStageMetricLong(String line, String key) {
+            if (line == null || key == null) return -1L;
+            int idx = line.indexOf(key);
+            if (idx < 0) return -1L;
+            int start = idx + key.length();
+            int end = start;
+            while (end < line.length()) {
+                char c = line.charAt(end);
+                if (c >= '0' && c <= '9') {
+                    end++;
+                } else {
+                    break;
+                }
+            }
+            if (end <= start) return -1L;
+            try {
+                return Long.parseLong(line.substring(start, end));
+            } catch (NumberFormatException ignored) {
+                return -1L;
+            }
         }
     }
 
@@ -18729,19 +19151,13 @@ public class KoraOnDevicePlugin extends Plugin {
                 sdFallbackReason = "";
                 sdLastCrashReason = "";
                 sdLastExitCode = 0;
-                sdStageTeMs = 0L;
-                sdStageDitMs = 0L;
-                sdStageDitSteps = 0;
-                sdStageVaeMs = 0L;
-                sdTimingCycleDone = false;
-                sdLastTimingSummary = "";
+                resetSdStageTracking("loading");
                 sdLastPollError = "";
                 sdLastPollHttpStatus = 0;
                 synchronized (sdLogRing) {
                     sdLogRing.clear();
                 }
                 resetSdLastRunLogFileAsync("Neodragon LiteRT CPU | " + diagHeader);
-                setSdCurrentStage("loading");
                 appendNeodragonDiagLog("[Neodragon] 로컬 LiteRT CPU 엔진 준비 완료 | " + diagHeader);
 
                 File outDir = new File(appCtx.getFilesDir(), "rona_generated_videos");

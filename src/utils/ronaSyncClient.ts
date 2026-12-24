@@ -144,7 +144,8 @@ const MAX_PRE_SYNC_SNAPSHOTS = 3;
 const AUTO_PUSH_DEBOUNCE_MS = 3_000;
 const BACKGROUND_SYNC_INTERVAL_MS = 120_000;
 const ECHO_SUPPRESSION_COOLDOWN_MS = 2_000;
-const FOREGROUND_SYNC_MIN_GAP_MS = 5_000;
+const FOREGROUND_SYNC_DEDUP_MS = 400;
+const GALLERY_META_FLUSH_BATCH = 10;
 const LEGACY_ENTITY_BASELINE_TS = 1_000;
 
 export function loadUserProfileUpdatedAt(): number {
@@ -484,6 +485,8 @@ let echoSuppressUntil = 0;
 let lastForegroundSyncAt = 0;
 let onlineHandlerBound = false;
 let visibilityHandlerRef: (() => void) | null = null;
+let focusHandlerRef: (() => void) | null = null;
+let unsubDesktopWindowRestored: (() => void) | null = null;
 
 export function isEchoSuppressed(): boolean {
   return applyingRemoteDelta || Date.now() < echoSuppressUntil;
@@ -749,7 +752,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`.repeat(4);
 }
 
-function dataUrlToBytes(dataUrl: string): { bytes: Uint8Array; base64: string; mimeType: string } | null {
+function dataUrlToBytes(dataUrl: string): { bytes: Uint8Array; mimeType: string } | null {
   const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
   if (!m) return null;
   try {
@@ -757,7 +760,7 @@ function dataUrlToBytes(dataUrl: string): { bytes: Uint8Array; base64: string; m
     const bin = atob(cleanBase64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-    return { bytes, base64: cleanBase64, mimeType: m[1] || 'image/png' };
+    return { bytes, mimeType: m[1] || 'image/png' };
   } catch {
     return null;
   }
@@ -780,7 +783,7 @@ async function resolveImageSourceToBytes(
   source: string,
   item?: Partial<GeneratedImageItem>
 ): Promise<
-  | { ok: true; bytes: Uint8Array; base64: string; mimeType: string }
+  | { ok: true; bytes: Uint8Array; mimeType: string }
   | { ok: false; reason: string }
 > {
   const raw = (source || '').trim();
@@ -837,13 +840,14 @@ async function resolveImageSourceToBytes(
         continue;
       }
       const mimeType =
-        (blob.type && blob.type.startsWith('image/') ? blob.type : '') ||
+        (blob.type && (blob.type.startsWith('image/') || blob.type.startsWith('video/'))
+          ? blob.type
+          : '') ||
         item?.mimeType ||
-        'image/png';
+        'application/octet-stream';
       return {
         ok: true,
         bytes,
-        base64: bytesToBase64(bytes),
         mimeType,
       };
     } catch (err) {
@@ -852,6 +856,48 @@ async function resolveImageSourceToBytes(
   }
 
   return { ok: false, reason: lastReason };
+}
+
+export function buildRawBlobUploadInit(
+  bytes: Uint8Array,
+  mimeType: string,
+  stageLabel = '/api/sync/blobs'
+): RequestInit & { timeoutMs: number; stageLabel: string } {
+  const cleanMime = (mimeType || '').trim() || 'application/octet-stream';
+  return {
+    method: 'PUT',
+    headers: { 'Content-Type': cleanMime },
+    body: bytes as unknown as BodyInit,
+    timeoutMs: Math.max(DEFAULT_SYNC_TIMEOUT_MS, 180_000),
+    stageLabel: `${stageLabel} 업로드`,
+  };
+}
+
+export function selectUnsyncedGalleryItemsNewestFirst<
+  T extends Pick<GeneratedImageItem, 'id' | 'createdAt' | 'prompt' | 'dataUrl' | 'nativePath'>
+>(
+  galleryItems: readonly T[],
+  syncedHashes: Record<string, SyncedHashEntry>
+): T[] {
+  const withTime = galleryItems
+    .filter((item) => Boolean(item?.id && (item.dataUrl || item.nativePath)))
+    .map((item, idx) => ({
+      item,
+      idx,
+      ts: Date.parse(item.createdAt || '') || 0,
+    }));
+  withTime.sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : a.idx - b.idx));
+  const out: T[] = [];
+  for (const { item } of withTime) {
+    const gKey = `galleryMeta:${item.id}`;
+    const gItemHash = hashSyncPayload({ id: item.id, createdAt: item.createdAt, prompt: item.prompt });
+    const prevEntry = syncedHashes[gKey];
+    if (prevEntry?.permanentlySkipped || prevEntry?.hash === gItemHash) {
+      continue;
+    }
+    out.push(item);
+  }
+  return out;
 }
 
 type BlobUploadOutcome =
@@ -879,13 +925,11 @@ async function ensureBlobUploadedDetailed(
     return { ok: true, sha256: sha, mimeType: resolved.mimeType };
   }
   try {
-    const putRes = await syncFetch(settings, `/api/sync/blobs/${sha}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ base64: resolved.base64, mimeType: resolved.mimeType }),
-      timeoutMs: DEFAULT_SYNC_TIMEOUT_MS,
-      stageLabel: `${stageLabel} 업로드`,
-    });
+    const putRes = await syncFetch(
+      settings,
+      `/api/sync/blobs/${sha}`,
+      buildRawBlobUploadInit(resolved.bytes, resolved.mimeType, stageLabel)
+    );
     if (!putRes.ok) {
       let detail = `HTTP ${putRes.status}`;
       try {
@@ -1089,7 +1133,7 @@ function splitPushChangesIntoChunks(changes: SyncPushChange[]): SyncPushChange[]
 
 async function downloadBlobAsDataUrl(settings: PcConnSettings, sha256: string, fallbackMime = 'image/png'): Promise<string | null> {
   try {
-    const res = await syncFetch(settings, `/api/sync/blobs/${sha256}`, { method: 'GET', timeoutMs: 60_000 });
+    const res = await syncFetch(settings, `/api/sync/blobs/${sha256}`, { method: 'GET', timeoutMs: 180_000 });
     if (!res.ok) return null;
     const mime = res.headers.get('content-type') || fallbackMime;
     const bytes = new Uint8Array(await res.arrayBuffer());
@@ -1453,11 +1497,18 @@ export async function applyPulledRecordsToLocal(
   prefs: RonaSyncPrefs,
   tombstones: Record<string, SyncTombstoneEntry>,
   syncedHashes: Record<string, SyncedHashEntry>
-): Promise<{ patch: RonaPulledMergePatch; reassertTombstones: SyncPushChange[]; tombstonesMutated: boolean }> {
+): Promise<{
+  patch: RonaPulledMergePatch;
+  reassertTombstones: SyncPushChange[];
+  tombstonesMutated: boolean;
+  pulledGalleryCount: number;
+}> {
   const patch: RonaPulledMergePatch = {};
   const reassertTombstones: SyncPushChange[] = [];
   let tombstonesMutated = false;
-  if (records.length === 0) return { patch, reassertTombstones, tombstonesMutated };
+  if (records.length === 0) {
+    return { patch, reassertTombstones, tombstonesMutated, pulledGalleryCount: 0 };
+  }
 
   const charMap = new Map(snap.characters.map((c) => [c.id, c]));
   const personaMap = new Map(snap.personas.map((p) => [p.id, p]));
@@ -1518,6 +1569,18 @@ export async function applyPulledRecordsToLocal(
     }
     delete syncedHashes[key];
   };
+
+  let pulledGalleryCount = 0;
+  const hasIncomingGalleryMeta = records.some(
+    (r) => r.namespace === 'galleryMeta' && !r.deleted && !(typeof r.deletedAt === 'number' && r.deletedAt > 0)
+  );
+  const existingLocalGalleryIds = new Set<string>();
+  if (hasIncomingGalleryMeta && prefs.syncGalleryBlobs) {
+    const localGallery = await loadGalleryImagesFromIdb().catch(() => []);
+    for (const g of localGallery) {
+      if (g?.id) existingLocalGalleryIds.add(g.id);
+    }
+  }
 
   for (const rawRec of records) {
     const isDeleted = rawRec.deleted === true || (typeof rawRec.deletedAt === 'number' && rawRec.deletedAt > 0);
@@ -1838,13 +1901,27 @@ export async function applyPulledRecordsToLocal(
     } else if (rec.namespace === 'galleryMeta' && rec.payload && typeof rec.payload === 'object') {
       const meta = rec.payload as Partial<GeneratedImageItem> & { blobSha256?: string; blobMimeType?: string };
       if (meta.id && prefs.syncGalleryBlobs && meta.blobSha256) {
+        const gKey = `galleryMeta:${meta.id}`;
+        const gHash = hashSyncPayload({ id: meta.id, createdAt: meta.createdAt, prompt: meta.prompt });
+        if (existingLocalGalleryIds.has(meta.id)) {
+          syncedHashes[gKey] = { hash: gHash, updatedAt: recUpdatedAt || Date.now() };
+          continue;
+        }
         const dataUrl = await downloadBlobAsDataUrl(settings, meta.blobSha256, meta.blobMimeType || 'image/png');
         if (dataUrl) {
-          await saveGalleryImageToIdb({
-            ...(meta as GeneratedImageItem),
-            dataUrl,
-            thumbnailDataUrl: meta.thumbnailDataUrl || dataUrl,
-          }).catch(() => undefined);
+          const saved = await saveGalleryImageToIdb(
+            {
+              ...(meta as GeneratedImageItem),
+              dataUrl,
+              thumbnailDataUrl: meta.thumbnailDataUrl || dataUrl,
+            },
+            { skipSyncTrigger: true }
+          ).catch(() => null);
+          if (saved?.id) {
+            existingLocalGalleryIds.add(saved.id);
+            syncedHashes[gKey] = { hash: gHash, updatedAt: recUpdatedAt || Date.now() };
+            pulledGalleryCount += 1;
+          }
         }
       }
     }
@@ -1889,7 +1966,7 @@ export async function applyPulledRecordsToLocal(
   if (pulledBindingsTs > 0 && (pulledActiveChatAgentId !== undefined || pulledActiveWorkshopAgentId !== undefined)) {
     saveAgentBindingsUpdatedAt(pulledBindingsTs);
   }
-  return { patch, reassertTombstones, tombstonesMutated };
+  return { patch, reassertTombstones, tombstonesMutated, pulledGalleryCount };
 }
 
 function detectProtectedDomainsInPatch(patch: RonaPulledMergePatch): string[] {
@@ -2020,6 +2097,7 @@ export async function runRonaSyncNow(
   opts?: {
     forceFullPull?: boolean;
     forcePersonaSync?: boolean;
+    retryFailed?: boolean;
     pullOnly?: boolean;
     pushOnly?: boolean;
     overrideSnapshot?: RonaLocalSyncSnapshot;
@@ -2044,6 +2122,18 @@ export async function runRonaSyncNow(
       prefs.namespaces.filter((ns) => ns !== 'galleryMeta')
     );
     const syncedHashes = loadSyncedHashes();
+    if (opts?.retryFailed || opts?.forceFullPull) {
+      let clearedSkipped = false;
+      for (const [k, entry] of Object.entries(syncedHashes)) {
+        if (k.startsWith('galleryMeta:') && entry?.permanentlySkipped) {
+          delete syncedHashes[k];
+          clearedSkipped = true;
+        }
+      }
+      if (clearedSkipped) {
+        saveSyncedHashes(syncedHashes);
+      }
+    }
     const tombstones = loadSyncTombstones();
 
     const queued = await loadPendingQueue();
@@ -2073,6 +2163,15 @@ export async function runRonaSyncNow(
               if (srvCount > localCounts[ns]) {
                 shouldFullPull = true;
                 break;
+              }
+            }
+            if (!shouldFullPull && nsSet.has('galleryMeta') && prefs.syncGalleryBlobs) {
+              const srvGalleryCount = Number(preSt.counts.galleryMeta ?? 0);
+              if (srvGalleryCount > 0) {
+                const localGallery = await loadGalleryImagesFromIdb().catch(() => []);
+                if (srvGalleryCount > localGallery.length) {
+                  shouldFullPull = true;
+                }
               }
             }
           }
@@ -2155,6 +2254,13 @@ export async function runRonaSyncNow(
             } finally {
               endEchoSuppression();
             }
+          }
+          if (appliedResult.pulledGalleryCount > 0 && typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('kora:gallery-updated', {
+                detail: { addedCount: appliedResult.pulledGalleryCount, source: 'sync-pull' },
+              })
+            );
           }
         }
 
@@ -2262,22 +2368,48 @@ export async function runRonaSyncNow(
       if (!opts?.pullOnly && nsSet.has('galleryMeta') && prefs.syncGalleryBlobs) {
         try {
           const galleryItems = await loadGalleryImagesFromIdb().catch(() => []);
-          const targetGallery = galleryItems
-            .filter((item) => Boolean(item?.id && (item.dataUrl || item.nativePath)))
-            .slice(0, 60);
-          const galleryMetaChanges: SyncPushChange[] = [];
+          const targetGallery = selectUnsyncedGalleryItemsNewestFirst(galleryItems, syncedHashes);
+          const pendingMetaBatch: SyncPushChange[] = [];
           const permanentlySkippedGalleryKeys = new Set<string>();
           let failedBlobs = 0;
           const failedReasons: string[] = [];
+
+          const flushGalleryMetaChanges = async (changesToSend: SyncPushChange[], labelPrefix = '') => {
+            if (changesToSend.length === 0) return;
+            const galleryChunks = splitPushChangesIntoChunks(changesToSend);
+            for (let gIdx = 0; gIdx < galleryChunks.length; gIdx += 1) {
+              const gStep = gIdx + 1;
+              const gBody = JSON.stringify({ deviceId, changes: galleryChunks[gIdx] });
+              const gKb = Math.max(1, Math.round(gBody.length / 1024));
+              emitState({
+                progressText: `갤러리 메타 전송${labelPrefix} (${gStep}/${galleryChunks.length} · ${gKb}KB)...`,
+              });
+              const gRes = await syncFetch(settings, '/api/sync/push', {
+                method: 'POST',
+                stageLabel: `/api/sync/push 갤러리 ${gStep}/${galleryChunks.length} 청크 · ${gKb}KB`,
+                body: gBody,
+              });
+              if (gRes.ok) {
+                for (const gItem of galleryChunks[gIdx]) {
+                  const p = gItem.payload as Partial<GeneratedImageItem> | undefined;
+                  syncedHashes[`galleryMeta:${gItem.id}`] = {
+                    hash: hashSyncPayload({ id: gItem.id, createdAt: p?.createdAt, prompt: p?.prompt }),
+                    updatedAt: gItem.updatedAt,
+                  };
+                }
+                saveSyncedHashes(syncedHashes);
+              } else {
+                failedBlobs += galleryChunks[gIdx].length;
+                const r = `메타 저장 HTTP ${gRes.status}`;
+                if (!failedReasons.includes(r) && failedReasons.length < 3) failedReasons.push(r);
+              }
+            }
+          };
 
           for (let i = 0; i < targetGallery.length; i += 1) {
             const item = targetGallery[i];
             const gKey = `galleryMeta:${item.id}`;
             const gItemHash = hashSyncPayload({ id: item.id, createdAt: item.createdAt, prompt: item.prompt });
-            const prevEntry = syncedHashes[gKey];
-            if (prevEntry?.permanentlySkipped || prevEntry?.hash === gItemHash) {
-              continue;
-            }
             emitState({
               progressText: `갤러리 동기화 (${i + 1}/${targetGallery.length})...`,
             });
@@ -2306,7 +2438,7 @@ export async function runRonaSyncNow(
                 }
                 continue;
               }
-              galleryMetaChanges.push({
+              pendingMetaBatch.push({
                 id: item.id,
                 namespace: 'galleryMeta',
                 updatedAt: Date.parse(item.createdAt || '') || now,
@@ -2318,6 +2450,10 @@ export async function runRonaSyncNow(
                   blobMimeType: uploaded.mimeType,
                 },
               });
+              if (pendingMetaBatch.length >= GALLERY_META_FLUSH_BATCH) {
+                const batch = pendingMetaBatch.splice(0, pendingMetaBatch.length);
+                await flushGalleryMetaChanges(batch, ` ${i + 1}/${targetGallery.length}`);
+              }
             } catch (blobErr) {
               const reason = blobErr instanceof Error ? blobErr.message : String(blobErr);
               if (isPermanentMissingBlobReason(reason)) {
@@ -2359,37 +2495,10 @@ export async function runRonaSyncNow(
           });
           const dedupedGallery = deduplicateSyncChanges(
             queuedGallery,
-            galleryMetaChanges,
+            pendingMetaBatch,
             new Set<SyncNamespace>(['galleryMeta'])
           );
-          const galleryChunks = splitPushChangesIntoChunks(dedupedGallery);
-          for (let gIdx = 0; gIdx < galleryChunks.length; gIdx += 1) {
-            const gStep = gIdx + 1;
-            const gBody = JSON.stringify({ deviceId, changes: galleryChunks[gIdx] });
-            const gKb = Math.max(1, Math.round(gBody.length / 1024));
-            emitState({
-              progressText: `갤러리 메타 전송 (${gStep}/${galleryChunks.length} · ${gKb}KB)...`,
-            });
-            const gRes = await syncFetch(settings, '/api/sync/push', {
-              method: 'POST',
-              stageLabel: `/api/sync/push 갤러리 ${gStep}/${galleryChunks.length} 청크 · ${gKb}KB`,
-              body: gBody,
-            });
-            if (gRes.ok) {
-              for (const gItem of galleryChunks[gIdx]) {
-                const p = gItem.payload as Partial<GeneratedImageItem> | undefined;
-                syncedHashes[`galleryMeta:${gItem.id}`] = {
-                  hash: hashSyncPayload({ id: gItem.id, createdAt: p?.createdAt, prompt: p?.prompt }),
-                  updatedAt: gItem.updatedAt,
-                };
-              }
-              saveSyncedHashes(syncedHashes);
-            } else {
-              failedBlobs += galleryChunks[gIdx].length;
-              const r = `메타 저장 HTTP ${gRes.status}`;
-              if (!failedReasons.includes(r) && failedReasons.length < 3) failedReasons.push(r);
-            }
-          }
+          await flushGalleryMetaChanges(dedupedGallery);
 
           if (failedBlobs === 0 && (queuedGallery.length > 0 || permanentlySkippedGalleryKeys.size > 0)) {
             const latestQueue = await loadPendingQueue();
@@ -2596,20 +2705,46 @@ export function attachRonaSyncHost(opts: {
     });
   }
 
+  const triggerImmediateForegroundSync = () => {
+    const p = loadRonaSyncPrefs();
+    if (!p.enabled || p.syncMode === 'manual') return;
+    const nowMs = Date.now();
+    if (nowMs - lastForegroundSyncAt < FOREGROUND_SYNC_DEDUP_MS) return;
+    lastForegroundSyncAt = nowMs;
+    void runRonaSyncNow();
+  };
+
   if (typeof document !== 'undefined') {
     if (visibilityHandlerRef) {
       document.removeEventListener('visibilitychange', visibilityHandlerRef);
     }
     visibilityHandlerRef = () => {
       if (document.visibilityState !== 'visible') return;
-      const p = loadRonaSyncPrefs();
-      if (!p.enabled || p.syncMode === 'manual') return;
-      const nowMs = Date.now();
-      if (nowMs - lastForegroundSyncAt < FOREGROUND_SYNC_MIN_GAP_MS) return;
-      lastForegroundSyncAt = nowMs;
-      void runRonaSyncNow();
+      triggerImmediateForegroundSync();
     };
     document.addEventListener('visibilitychange', visibilityHandlerRef);
+  }
+
+  if (typeof window !== 'undefined') {
+    if (focusHandlerRef) {
+      window.removeEventListener('focus', focusHandlerRef);
+    }
+    focusHandlerRef = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      triggerImmediateForegroundSync();
+    };
+    window.addEventListener('focus', focusHandlerRef);
+
+    if (unsubDesktopWindowRestored) {
+      unsubDesktopWindowRestored();
+      unsubDesktopWindowRestored = null;
+    }
+    const desktopBridge = window.ronaDesktop;
+    if (desktopBridge?.onWindowRestored) {
+      unsubDesktopWindowRestored = desktopBridge.onWindowRestored(() => {
+        triggerImmediateForegroundSync();
+      });
+    }
   }
 
   const prefs = loadRonaSyncPrefs();
@@ -2628,6 +2763,14 @@ export function attachRonaSyncHost(opts: {
     if (visibilityHandlerRef && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', visibilityHandlerRef);
       visibilityHandlerRef = null;
+    }
+    if (focusHandlerRef && typeof window !== 'undefined') {
+      window.removeEventListener('focus', focusHandlerRef);
+      focusHandlerRef = null;
+    }
+    if (unsubDesktopWindowRestored) {
+      unsubDesktopWindowRestored();
+      unsubDesktopWindowRestored = null;
     }
     if (autoPushTimer !== null && typeof window !== 'undefined') {
       window.clearTimeout(autoPushTimer);

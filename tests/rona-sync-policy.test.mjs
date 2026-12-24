@@ -6,6 +6,7 @@ import {
   attachRonaSyncHost,
   beginEchoSuppression,
   buildLocalChangesFromSnapshot,
+  buildRawBlobUploadInit,
   endEchoSuppression,
   isEchoSuppressed,
   loadPreSyncSnapshots,
@@ -15,7 +16,9 @@ import {
   savePreSyncSnapshot,
   saveRonaSyncPrefs,
   scheduleAutoSyncPush,
+  selectUnsyncedGalleryItemsNewestFirst,
 } from '../src/utils/ronaSyncClient.ts';
+import { prepareLocalSdExecutionSettings } from '../src/utils/pcServerRouting.ts';
 import { DEFAULT_CUSTOM_AGENTS, DEFAULT_CUSTOM_SKILLS } from '../src/utils/agentHubStore.ts';
 import { INITIAL_CHARACTERS } from '../src/data/defaults.ts';
 
@@ -436,5 +439,74 @@ describe('RONA Sync LWW · 미수정 플레이스홀더 차단 · 툼스톤 · �
       pushedRecords.some((c) => c.id === 'persona:persona-orig' && c.updatedAt > 4000),
       '복원된 상태가 새 updatedAt으로 허브에 반영되어야 함'
     );
+  });
+
+  it('⑥ 갤러리 60장 초과 전량 최신순 선택 및 raw 바이너리 블롭 PUT 요청 생성을 검증한다', () => {
+    const items = Array.from({ length: 85 }, (_, idx) => ({
+      id: `gal-${idx}`,
+      createdAt: new Date(1_700_000_000_000 + idx * 1000).toISOString(),
+      prompt: `art-${idx}`,
+      dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    }));
+    const selected = selectUnsyncedGalleryItemsNewestFirst(items, {});
+    assert.equal(selected.length, 85, '60장 하드 캡 없이 전량 반환되어야 함');
+    assert.equal(selected[0].id, 'gal-84', '최신 항목이 먼저 선택되어야 함');
+    assert.equal(selected[84].id, 'gal-0');
+
+    const payload = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const init = buildRawBlobUploadInit(payload, 'image/png', 'test');
+    assert.equal(init.method, 'PUT');
+    assert.deepEqual(init.headers, { 'Content-Type': 'image/png' });
+    assert.ok(init.body instanceof Uint8Array, 'raw Uint8Array 바이너리로 직접 전송해야 함');
+    assert.equal(init.body.byteLength, payload.byteLength);
+  });
+
+  it('⑦ prepareLocalSdExecutionSettings는 sdPerModelSettings 덮어쓰기를 차단하고 자동 Hires 스텝을 계산한다', () => {
+    const baseSettings = {
+      imageBackend: 'sd',
+      imgWidth: 1152,
+      imgHeight: 768,
+      imgSteps: 4,
+      imgCfgScale: 1.5,
+      imgSampler: 'euler',
+      imgScheduler: 'simple',
+      imgSeed: 777,
+      imgDenoisingStrength: 0.35,
+      sdStudio: {
+        selectedModelId: 'model-turbo',
+        models: [{ id: 'model-turbo', name: 'Turbo 4-step', kind: 'checkpoint' }],
+        autoUpscale: false,
+        autoUpscaleScale: 2,
+        hiresFix: { enabled: 'on', scale: 1.5, denoisingStrength: 0.35, steps: 0 },
+        sdPerModelSettings: {
+          'model-turbo': {
+            width: 832,
+            height: 1216,
+            steps: 24,
+            hiresFix: { enabled: 'on', steps: 12 },
+          },
+        },
+      },
+    };
+    const preparedOn = prepareLocalSdExecutionSettings(baseSettings);
+    assert.deepEqual(preparedOn.sdStudio.sdPerModelSettings, {});
+    assert.equal(preparedOn.sdStudio.hiresFix.enabled, 'on');
+    assert.equal(preparedOn.sdStudio.hiresFix.steps, 4);
+    assert.equal(preparedOn.sdStudio.hiresFix.width, 1728);
+    assert.equal(preparedOn.sdStudio.hiresFix.height, 1152);
+
+    const preparedOff = prepareLocalSdExecutionSettings({
+      ...baseSettings,
+      imgWidth: 1728,
+      imgHeight: 1152,
+      sdStudio: {
+        ...baseSettings.sdStudio,
+        hiresFix: { enabled: 'off', scale: 1.5, denoisingStrength: 0.35, steps: 0 },
+      },
+    });
+    assert.deepEqual(preparedOff.sdStudio.sdPerModelSettings, {});
+    assert.equal(preparedOff.sdStudio.hiresFix.enabled, 'off');
+    assert.equal(preparedOff.imgWidth, 1728);
+    assert.equal(preparedOff.imgHeight, 1152);
   });
 });

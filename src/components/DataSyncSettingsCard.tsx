@@ -107,7 +107,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
 
   const handleSyncNow = async () => {
     setRollbackNotice(null);
-    await runRonaSyncNow(effectiveSettings, { forceFullPull: true });
+    await runRonaSyncNow(effectiveSettings, { forceFullPull: true, retryFailed: true });
   };
 
   const handleRollback = async () => {

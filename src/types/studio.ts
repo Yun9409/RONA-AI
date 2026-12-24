@@ -75,7 +75,7 @@ export type ImageBaseArch =
   | 'MiniMax H3'
   | 'Neodragon';
 
-export type LocalLlmEngine = 'llama.cpp' | 'litert' | 'bmoe';
+export type LocalLlmEngine = 'llama.cpp' | 'litert';
 
 export type KvCacheQuantType =
   | 'f16'
@@ -1086,24 +1086,6 @@ export interface EngineSettings {
   ubatchSize: number;
   /** -1 = auto/all layers, 0 = CPU only, N = offload N layers */
   nGpuLayers: number;
-  /** Local GGUF engine backend: standard llama.cpp or BigMoeOnEdge (bmoe-server) MoE streaming */
-  localLlmEngine?: 'llama.cpp' | 'bmoe';
-  /** External / companion BigMoeOnEdge local app or server URL (default http://127.0.0.1:8765) */
-  bmoeServerUrl?: string;
-  /** Optional API key for external BigMoeOnEdge server */
-  bmoeApiKey?: string;
-  /** BigMoeOnEdge expert LRU cache budget in MiB (0 = auto) */
-  bmoeCacheMb?: number;
-  /** BigMoeOnEdge prefill accelerator preference */
-  bmoePrefillDevice?: 'auto' | 'cpu' | 'npu' | 'gpu';
-  /** BigMoeOnEdge thread count (0 = follow --auto measured plan; manual 2..6, default manual 4) */
-  bmoeThreads?: number;
-  /** BigMoeOnEdge dense weights residency mode (auto omits flag; anon recommended on mobile to prevent LMKD thrash) */
-  bmoeDenseWeights?: 'auto' | 'anon' | 'mmap' | 'warm';
-  /** BigMoeOnEdge cold expert drop threshold (0 = off, 0.1~1.0) */
-  bmoeDropColdExperts?: number;
-  /** Never silently fall back to llama-server CPU mmap by default (default: false) */
-  bmoeAutoFallbackToLlama?: boolean;
   llamaAccelerator: 'auto' | 'vulkan' | 'opencl' | 'hexagon' | 'cpu';
   llamaMoeMode?: 'auto' | 'all_cpu' | 'partial_cpu' | 'off';
   llamaNCpuMoe?: number;

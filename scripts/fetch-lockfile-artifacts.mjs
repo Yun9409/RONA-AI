@@ -255,8 +255,6 @@ async function main() {
         for (const f of fs.readdirSync(outDir)) {
           if (
             f === 'libllama_server.so' ||
-            f === 'libbmoe_server.so' ||
-            f === 'libbmoe-server.so' ||
             f === 'libsd_server.so' ||
             f === 'libsd_cli.so'
           ) {

@@ -481,11 +481,51 @@ describe('RisuAI 데스크톱 /risu/ 로드 · 원본 아이콘 · Hexagon 프�
     );
   });
 
-  it('HexagonMoeSettingsModule.tsx 프리필 기본값은 auto이며 금지어가 없다', () => {
+  it('모바일 BigMoeOnEdge는 제거되고 Hexagon NPU·models_fast 고아 복구·PC BigMoeOnEdge CUDA UI가 유지되며 금지어가 없다', () => {
     const defaultsSrc = readFileSync(path.join(repoRoot, 'src', 'data', 'defaults.ts'), 'utf8');
     const hexSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'HexagonMoeSettingsModule.tsx'), 'utf8');
-    assert.ok(defaultsSrc.includes("bmoePrefillDevice: 'auto'"));
-    assert.ok(hexSrc.includes("settings.bmoePrefillDevice || 'auto'"));
-    assert.equal(/(공식|호환판|호환|완전판|최종|완전|완벽|초고도|원본\s*기준)/.test(hexSrc), false);
+    const hwHubSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'HwAccelHubView.tsx'), 'utf8');
+    const bridgeSrc = readFileSync(path.join(repoRoot, 'src', 'utils', 'nativeBridge.ts'), 'utf8');
+    const routingSrc = readFileSync(path.join(repoRoot, 'src', 'utils', 'pcServerRouting.ts'), 'utf8');
+    const javaSrc = readFileSync(
+      path.join(repoRoot, 'android', 'app', 'src', 'main', 'java', 'com', 'korastudio', 'app', 'KoraOnDevicePlugin.java'),
+      'utf8'
+    );
+    const workflowSrc = readFileSync(path.join(repoRoot, '.github', 'workflows', 'build-android-apk.yml'), 'utf8');
+    const adminCardsSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'PcServerAdminCards.tsx'), 'utf8');
+    const pcPanelSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'PcServerSettingsPanel.tsx'), 'utf8');
+    const serverHubSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'ServerHubView.tsx'), 'utf8');
+
+    // 모바일 BigMoeOnEdge 제거 확인
+    assert.equal(/bmoePrefillDevice|bmoeCacheMb|localLlmEngine/.test(defaultsSrc), false);
+    assert.equal(/bmoe|models_fast|o_direct|moe-stream|moe-cache|drop-cold-experts|prefill-device/i.test(hexSrc), false);
+    assert.equal(/startBmoe|probeBmoe|migrateModelToFastStorage|clearBmoeCachedPlan/.test(bridgeSrc), false);
+    assert.equal(/ensureBmoeLoadedWithLiveStatus|activeExternalBmoeRoute/.test(routingSrc), false);
+    assert.equal(/libbmoe_server\.so|BmoeCorsProxy|probeBmoeServer|migrateModelToFastStorage/.test(javaSrc), false);
+    assert.equal(/libbmoe_server\.so|bmoe-android-arm64/.test(workflowSrc), false);
+
+    // 고아 models_fast 안전 복구 및 Hexagon SD 안정성 가드 보존 확인
+    assert.ok(javaSrc.includes('reconcileLegacyFastModelsInternal'));
+    assert.ok(javaSrc.includes('remove("GGML_HEXAGON_POWER_MODE")'));
+    assert.ok(javaSrc.includes('auto(htp-safe)'));
+
+    // PC 서버 BigMoeOnEdge CUDA UI 연동 확인
+    assert.ok(adminCardsSrc.includes('PC LLM 엔진'));
+    assert.ok(adminCardsSrc.includes('BigMoeOnEdge CUDA'));
+    assert.ok(adminCardsSrc.includes('플랜 재측정'));
+    assert.ok(adminCardsSrc.includes('실시간 엔진 로그'));
+    assert.ok(pcPanelSrc.includes('BigMoeOnEdge CUDA'));
+
+    // UI 금지어 검사
+    const forbiddenRe = /(공식|호환판|호환|완전판|최종|완전|완벽|초고도|원본\s*기준)/;
+    for (const [label, src] of [
+      ['HexagonMoeSettingsModule.tsx', hexSrc],
+      ['HwAccelHubView.tsx', hwHubSrc],
+      ['PcServerAdminCards.tsx', adminCardsSrc],
+      ['PcServerSettingsPanel.tsx', pcPanelSrc],
+      ['ServerHubView.tsx', serverHubSrc],
+    ]) {
+      assert.equal(forbiddenRe.test(src), false, `${label}에 금지어가 포함되어 있습니다.`);
+    }
   });
 });

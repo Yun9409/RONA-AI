@@ -1331,12 +1331,8 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           res.memoryPressureWarning && (!res.fallbackReason || !res.fallbackReason.includes('메모리 부족 위험'))
             ? ` · ${res.memoryPressureWarning}`
             : '';
-        const engineLabel =
-          res.engineKind === 'bmoe' || res.engineKind === 'bmoe_external'
-            ? 'BigMoeOnEdge'
-            : 'RONA llama.cpp';
         setLoaderNotice(
-          `${engineLabel} 재시작 완료: ${res.modelName}${backendNote}${visionNote}${mtpNote}${draftNote}${ngramNote}${rescueNote}${fallbackNote}${pressureNote} (K:${settings.kvCacheTypeK} / V:${settings.kvCacheTypeV} · FA:${settings.flashAttn} · ctx:${res.contextSize || settings.contextSize})`
+          `RONA llama.cpp 재시작 완료: ${res.modelName}${backendNote}${visionNote}${mtpNote}${draftNote}${ngramNote}${rescueNote}${fallbackNote}${pressureNote} (K:${settings.kvCacheTypeK} / V:${settings.kvCacheTypeV} · FA:${settings.flashAttn} · ctx:${res.contextSize || settings.contextSize})`
         );
       }
       void KoraOnDevice.getEngineStatus()
@@ -1603,11 +1599,9 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     isNative && isAnyLocalLoadedInRam
       ? engineStatus?.liteRtLoaded && engineStatus.liteRtMaxTokens
         ? `LiteRT-LM 실행 중 · ${engineStatus.liteRtMaxTokens} ctx`
-        : engineStatus?.bmoeRunning
-          ? `BigMoeOnEdge 실행 중`
-          : engineStatus?.llamaRunning && engineStatus?.llamaContextSize
-            ? `llama.cpp 실행 중 · ${engineStatus.llamaContextSize} ctx`
-            : '로컬 엔진 실행 중'
+        : engineStatus?.llamaRunning && engineStatus?.llamaContextSize
+          ? `llama.cpp 실행 중 · ${engineStatus.llamaContextSize} ctx`
+          : '로컬 엔진 실행 중'
       : undefined;
 
   const aiCoreBadge =
@@ -1643,8 +1637,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
       } as Record<string, string>
     )[getEffectiveImageBackend(settings)] || settings.imageBackend;
 
-  const localEngineShortLabel =
-    settings.localLlmEngine === 'bmoe' ? 'BigMoeOnEdge' : 'llama.cpp';
+  const localEngineShortLabel = 'llama.cpp';
 
   const currentLangLabel =
     APP_LANGUAGE_OPTIONS.find(
@@ -1677,13 +1670,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           id: 'local_engine',
           title: '로컬 엔진 · 메모리',
           summary: `${localEngineShortLabel} · ctx ${settings.contextSize} · KV ${settings.kvCacheTypeK}/${settings.kvCacheTypeV}`,
-          badge: engineStatus?.bmoeRunning
-            ? 'BigMoe 실행'
-            : engineStatus?.llamaRunning
-              ? 'llama 실행'
-              : settings.localLlmEngine === 'bmoe'
-                ? 'BigMoe'
-                : undefined,
+          badge: engineStatus?.llamaRunning ? 'llama 실행' : undefined,
           keywords: ['local', 'llama', 'litert', 'vulkan', 'kv', 'mtp', '스레드', '메모리', '컨텍스트', '로컬'],
           icon: SETTINGS_DETAIL_ICONS.Cpu,
         },
@@ -1691,26 +1678,18 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           ? [
               {
                 id: 'hw_accel' as const,
-                title: 'Hexagon · MoE',
+                title: 'Hexagon NPU',
                 summary:
-                  'BigMoeOnEdge · 고속 내부 저장소 · o_direct 진단 · Hexagon NPU',
-                badge: engineStatus?.bmoeRunning
-                  ? 'BigMoe 활성'
-                  : settings.localLlmEngine === 'bmoe'
-                    ? 'MoE'
-                    : undefined,
+                  '이미지 생성 NPU 가속 · 일반 온디바이스 모델 가속 설정',
+                badge:
+                  settings.llamaAccelerator === 'hexagon' ? 'NPU 우선' : undefined,
                 keywords: [
                   'hexagon',
-                  'moe',
-                  'bmoe',
-                  'bigmoe',
                   'npu',
                   'htp',
-                  'o_direct',
-                  'fuse',
-                  '고속',
-                  '저장소',
+                  '이미지',
                   '가속',
+                  '온디바이스',
                 ],
                 icon: SETTINGS_DETAIL_ICONS.Zap,
               },
@@ -1833,7 +1812,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
 
   const DETAIL_PAGE_META: Record<SettingsDetailPage, { title: string; subtitle: string }> = {
     ai_api: { title: '원격 API · 엔드포인트', subtitle: 'OpenRouter · OpenAI · 커스텀 LLM 연결' },
-    local_engine: { title: '로컬 엔진 · 메모리 · 가속', subtitle: 'llama.cpp · BigMoeOnEdge · LiteRT-LM · KV · MTP' },
+    local_engine: { title: '로컬 엔진 · 메모리 · 가속', subtitle: 'llama.cpp · LiteRT-LM · KV · MTP' },
     sampling_template: { title: '샘플링 · 템플릿 · 추론', subtitle: '대화 템플릿 · Thinking · 기본/고급 샘플러' },
     aux_routing: { title: '보조 모델 · RAM 자동 전환', subtitle: '작업별 보조 모델 라우팅과 RAM 보호' },
     stream_diag: { title: '스트리밍 · 연결 진단', subtitle: 'SSE 스트리밍 · 타임아웃 · 안전 모드' },
@@ -4142,7 +4121,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                               onClick={onOpenHwAccel}
                               className="text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:underline"
                             >
-                              Hexagon · MoE 타일에서 관리 →
+                              Hexagon NPU 타일에서 관리 →
                             </button>
                           </div>
                         )}
@@ -5430,37 +5409,33 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, loader: v }))}
         >
           <div className="space-y-4 pt-2">
-            {/* Compact Active Engine Badge + Direct Link to Dedicated Hexagon · MoE Tile */}
+            {/* Compact Active Engine Badge + Direct Link to Dedicated Hexagon NPU Tile */}
             {!isDesktop && (
               <div className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-3.5 flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <Zap className="w-4 h-4 text-[#3B9EFF] shrink-0" />
                     <span className="text-xs font-semibold text-[var(--kora-text)]">
-                      Hexagon · MoE 설정 타일
+                      Hexagon NPU 설정 타일
                     </span>
                     <span
                       className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold ${
-                        engineStatus?.bmoeRunning
-                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                          : engineStatus?.llamaRunning
-                            ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
-                            : engineStatus?.liteRtLoaded
-                              ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
-                              : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
+                        engineStatus?.llamaRunning
+                          ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                          : engineStatus?.liteRtLoaded
+                            ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
+                            : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
                       }`}
                     >
-                      {engineStatus?.bmoeRunning
-                        ? '실행 중: BigMoeOnEdge'
-                        : engineStatus?.llamaRunning
-                          ? '실행 중: llama.cpp'
-                          : engineStatus?.liteRtLoaded
-                            ? '실행 중: LiteRT-LM'
-                            : `선택 엔진: ${localEngineShortLabel}`}
+                      {engineStatus?.llamaRunning
+                        ? '실행 중: llama.cpp'
+                        : engineStatus?.liteRtLoaded
+                          ? '실행 중: LiteRT-LM'
+                          : '선택 엔진: llama.cpp'}
                     </span>
                   </div>
                   <p className="text-[11px] text-[var(--kora-text-muted)]">
-                    BigMoeOnEdge 옵션, 고속 내부 저장소 이동, o_direct 실시간 진단, Hexagon NPU·MoE 제어는 전용 타일에서 설정합니다.
+                    이미지 생성 Hexagon NPU 가속과 일반 온디바이스 모델 가속은 전용 타일에서 간편하게 설정할 수 있습니다.
                   </p>
                 </div>
                 {onOpenHwAccel && (
@@ -5470,7 +5445,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     className="kora-btn-primary h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
                   >
                     <Zap className="w-3.5 h-3.5 shrink-0" />
-                    <span>Hexagon · MoE 열기</span>
+                    <span>Hexagon NPU 열기</span>
                   </button>
                 )}
               </div>
@@ -5493,7 +5468,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                         <>
                           <span
                             className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold ${
-                              /vulkan|hexagon|npu|htp|opencl|gpu|bigmoe/i.test(activeBackend)
+                              /vulkan|hexagon|npu|htp|opencl|gpu/i.test(activeBackend)
                                 ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                                 : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                             }`}

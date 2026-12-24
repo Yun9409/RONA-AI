@@ -23,10 +23,12 @@ export type PcKvCacheType =
   | 'iq4_nl'
   | 'f8_e4m3';
 
-export type PcServerLlmEngineKind = 'llama' | 'bmoe';
+export type PcServerLlmEngineMode = 'auto' | 'llama' | 'bmoe';
+export type PcServerActiveLlmEngineKind = 'llama' | 'bmoe';
+export type PcServerLlmEngineKind = PcServerLlmEngineMode;
 
 export interface PcServerLlmPreset {
-  llm_engine?: PcServerLlmEngineKind;
+  llm_engine?: PcServerLlmEngineMode;
   bmoe_cache_mb?: number;
   bmoe_prefill_device?: 'auto' | 'cpu' | 'gpu';
   bmoe_auto_plan?: boolean;
@@ -118,6 +120,7 @@ export interface PcServerEngineSettingsResponse {
     llm_idle_timeout_sec: number;
     sd_unload_grace_sec: number;
     ontologyAdviceEnabled?: boolean;
+    llm_engine?: PcServerLlmEngineMode;
   };
   recommended?: { llm: PcServerLlmPreset; sd: PcServerSdPreset };
   cpu?: { recommendedThreads: number; recommendedThreadsBatch: number; model: string };
@@ -125,6 +128,10 @@ export interface PcServerEngineSettingsResponse {
     state: string;
     stateLabel: string;
     llmRunning: boolean;
+    llmEngineKind?: PcServerActiveLlmEngineKind;
+    llmEngineMode?: PcServerLlmEngineMode;
+    llmActiveBackend?: string;
+    llmRoutingReason?: string;
     llmModelId: string;
     llmModelName: string;
     sdRunning: boolean;
@@ -150,6 +157,7 @@ export interface PcServerEngineSettingsPatch {
     llm_idle_timeout_sec: number;
     sd_unload_grace_sec: number;
     ontologyAdviceEnabled: boolean;
+    llm_engine: PcServerLlmEngineMode;
   }>;
 }
 
@@ -178,9 +186,23 @@ export interface PcServerStatus {
     smArch: string;
   };
   cuda: { source: 'system' | 'bundled' | 'none'; path: string; version: string };
-  runtime: { llamaReady: boolean; bmoeReady?: boolean; sdReady: boolean };
+  runtime: {
+    llamaReady: boolean;
+    bmoeReady?: boolean;
+    bmoeCudaPackReady?: boolean;
+    bmoeVersion?: string;
+    sdReady: boolean;
+  };
   engine: {
-    llm: { running: boolean; engineKind?: PcServerLlmEngineKind; modelName: string; idleRemainingSec: number | null };
+    llm: {
+      running: boolean;
+      engineKind?: PcServerActiveLlmEngineKind;
+      engineMode?: PcServerLlmEngineMode;
+      activeBackend?: string;
+      routingReason?: string;
+      modelName: string;
+      idleRemainingSec: number | null;
+    };
     sd: { running: boolean; modelName: string };
   };
   models: { counts: Record<string, number> };
@@ -189,6 +211,7 @@ export interface PcServerStatus {
     sdUnloadGraceSec?: number;
     authEnabled?: boolean;
     ontologyAdviceEnabled?: boolean;
+    llmEngine?: PcServerLlmEngineMode;
   };
 }
 
@@ -465,6 +488,8 @@ export interface PcServerRuntimeResponse {
     llamaServerPath: string;
     bmoeServerPath?: string;
     bmoeCliPath?: string;
+    bmoeCudaPackReady?: boolean;
+    bmoeVersion?: string;
     sdServerPath: string;
     notes: string[];
   };
@@ -617,6 +642,44 @@ export async function updatePcServerEngineSettings(
   });
   rememberEngineCtxHints(data, resolvePcServerBase(settings));
   return data;
+}
+
+export interface PcServerBmoeResetPlanResponse {
+  ok: boolean;
+  clearedPaths: string[];
+  stoppedRunningBmoe: boolean;
+  dataDir: string;
+}
+
+export interface PcServerEngineLogsResponse {
+  ok: boolean;
+  state: string;
+  stateLabel: string;
+  running: boolean;
+  engineKind: PcServerActiveLlmEngineKind;
+  engineMode: PcServerLlmEngineMode;
+  activeBackend: string;
+  routingReason: string;
+  modelName: string;
+  pid: number;
+  lines: string[];
+}
+
+export function resetPcServerBmoePlan(settings: PcSettings): Promise<PcServerBmoeResetPlanResponse> {
+  return pcJson<PcServerBmoeResetPlanResponse>(settings, '/api/engine/bmoe/reset-plan', {
+    method: 'POST',
+    body: '{}',
+    timeoutMs: 30000,
+  });
+}
+
+export function fetchPcServerEngineLogs(
+  settings: PcSettings,
+  limit = 120,
+  signal?: AbortSignal
+): Promise<PcServerEngineLogsResponse> {
+  const safeLimit = Math.min(400, Math.max(10, Math.round(limit || 120)));
+  return pcJson<PcServerEngineLogsResponse>(settings, `/api/engine/logs?limit=${safeLimit}`, { signal });
 }
 
 export async function unloadPcServerEngine(settings: PcSettings): Promise<void> {

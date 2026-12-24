@@ -328,7 +328,7 @@ export const SettingsHomeMenu: React.FC<SettingsHomeMenuProps> = ({
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="설정 검색 (예: BigMoe, KV 캐시, MTP, 이미지, LTM, 백업)"
+          placeholder="설정 검색 (예: Hexagon, KV 캐시, MTP, 이미지, LTM, 백업)"
           aria-label="설정 검색"
           className="w-full h-10 pl-10 pr-9 rounded-xl bg-[var(--kora-surface-1)] border border-[var(--kora-border)] text-xs text-[var(--kora-text)] placeholder:text-[var(--kora-text-muted)] focus:outline-none focus:border-[var(--kora-accent)] transition-colors"
         />

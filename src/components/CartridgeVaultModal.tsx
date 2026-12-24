@@ -948,7 +948,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Optional Hardware Acceleration & MoE Settings Module (Mobile only) */}
+                  {/* Optional Hexagon NPU Settings Module (Mobile only) */}
                   {!isDesktopApp() && (
                   <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.07] space-y-2">
                     <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
@@ -958,14 +958,14 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm font-bold text-slate-900 dark:text-white">
-                            Hexagon 가속 · MoE 설정
+                            Hexagon NPU
                           </span>
                           <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#3B9EFF]/12 text-[#2563EB] dark:text-[#78C2FF]">
                             설정 모듈
                           </span>
                         </div>
                         <p className="text-xs text-slate-500 dark:text-slate-400">
-                          Hexagon NPU 가속 전환과 MoE 전문가 오프로드 세부 설정 패널을 제공합니다.
+                          이미지 생성 Hexagon NPU 가속과 일반 온디바이스 모델 설정 패널을 제공합니다.
                         </p>
                         <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                           {hwAccelMod.installed
@@ -982,7 +982,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                             onClick={() => {
                               setErrorMsg(null);
                               setHwAccelMod(installHwAccelModule());
-                              setNotice('Hexagon 가속 · MoE 설정 모듈을 설치했습니다.');
+                              setNotice('Hexagon NPU 설정 모듈을 설치했습니다.');
                             }}
                             className="kora-btn-primary kora-press h-9 w-full px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5"
                           >
@@ -1000,8 +1000,8 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                                 setHwAccelMod(next);
                                 setNotice(
                                   next.enabled
-                                    ? 'Hexagon 가속 · MoE 설정 모듈을 사용하도록 전환했습니다.'
-                                    : 'Hexagon 가속 · MoE 설정 모듈을 일시 중지했습니다.'
+                                    ? 'Hexagon NPU 설정 모듈을 사용하도록 전환했습니다.'
+                                    : 'Hexagon NPU 설정 모듈을 일시 중지했습니다.'
                                 );
                               }}
                               className="kora-btn-glass kora-press h-9 w-full px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5"
@@ -1014,7 +1014,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                               onClick={() => {
                                 setErrorMsg(null);
                                 setHwAccelMod(uninstallHwAccelModule());
-                                setNotice('Hexagon 가속 · MoE 설정 모듈을 제거했습니다.');
+                                setNotice('Hexagon NPU 설정 모듈을 제거했습니다.');
                               }}
                               className="kora-btn-glass kora-press h-9 w-full px-2.5 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-300 flex items-center justify-center gap-1"
                             >

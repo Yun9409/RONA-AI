@@ -436,7 +436,7 @@ const APP_TITLES: Record<Exclude<AppTab, 'pack'>, string> = {
   presets: '프리셋',
   agents: '에이전트',
   server_hub: '서버 · 기기 연동',
-  hw_accel: 'Hexagon · MoE',
+  hw_accel: 'Hexagon NPU',
   settings: '설정',
 };
 
@@ -3110,7 +3110,7 @@ export default function App() {
     presets: t('app.presets'),
     agents: '에이전트',
     server_hub: '서버 · 기기 연동',
-    hw_accel: 'Hexagon · MoE',
+    hw_accel: 'Hexagon NPU',
     settings: t('app.settings'),
   };
 

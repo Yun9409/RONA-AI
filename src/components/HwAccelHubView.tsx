@@ -69,7 +69,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
           <div className="kora-surface rounded-3xl p-6 text-center space-y-2">
             <Zap className="w-6 h-6 mx-auto text-[#3B9EFF]" />
             <p className="text-sm font-semibold text-[var(--kora-text)]">
-              Hexagon · MoE 타일은 모바일 Android 환경 전용입니다
+              Hexagon NPU 타일은 모바일 Android 환경 전용입니다
             </p>
             <p className="text-xs text-[var(--kora-text-muted)]">
               데스크톱 환경에서는 PC CUDA · Vulkan 설정을 사용해 주세요.
@@ -87,17 +87,17 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
           <div className="kora-surface rounded-3xl p-6 text-center space-y-3">
             <Zap className="w-6 h-6 mx-auto text-[#3B9EFF]" />
             <p className="text-sm font-semibold text-[var(--kora-text)]">
-              Hexagon · MoE 타일을 활성화할까요?
+              Hexagon NPU 타일을 활성화할까요?
             </p>
             <p className="text-xs text-[var(--kora-text-muted)]">
-              BigMoeOnEdge 스트리밍, 고속 내부 저장소 이동, 실시간 진단, Hexagon NPU 설정을 바로 사용할 수 있습니다.
+              이미지 생성 Hexagon NPU 가속과 일반 온디바이스 모델 설정을 바로 사용할 수 있습니다.
             </p>
             <button
               type="button"
               onClick={() => setHwAccelMod(installHwAccelModule())}
               className="kora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold"
             >
-              Hexagon · MoE 타일 켜기
+              Hexagon NPU 타일 켜기
             </button>
           </div>
         </div>
@@ -121,10 +121,10 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
           </div>
           <div className="min-w-0">
             <h1 className="text-base sm:text-lg font-semibold tracking-tight text-[var(--kora-text)] truncate">
-              Hexagon · MoE
+              Hexagon NPU
             </h1>
             <p className="text-xs text-[var(--kora-text-muted)] truncate">
-              BigMoeOnEdge · 고속 저장소 · 실시간 진단 · Hexagon NPU
+              이미지 생성 NPU 가속 · 일반 온디바이스 모델 설정
             </p>
           </div>
         </div>

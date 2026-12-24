@@ -176,18 +176,6 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
         tone: 'bg-slate-500/12 text-slate-600 dark:text-[#9AA0A6]',
       };
     }
-    if (engineStatus?.bmoeRunning) {
-      return {
-        label: 'BigMoe 실행',
-        tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-      };
-    }
-    if (settings.localLlmEngine === 'bmoe') {
-      return {
-        label: 'BigMoe',
-        tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
-      };
-    }
     if (settings.llamaAccelerator === 'hexagon') {
       return {
         label: 'NPU 우선',
@@ -198,7 +186,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
       label: '활성',
       tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
     };
-  }, [hwAccelMod.enabled, engineStatus?.bmoeRunning, settings.localLlmEngine, settings.llamaAccelerator]);
+  }, [hwAccelMod.enabled, settings.llamaAccelerator]);
 
   const mountedCartridges = useMemo(
     () => cartridges.filter((c) => c.mounted),
@@ -528,7 +516,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
               </button>
             </motion.div>
 
-            {/* Dedicated Module Tile: Hexagon · MoE (Android installed only) */}
+            {/* Dedicated Module Tile: Hexagon NPU (Android installed only) */}
             {showHwAccelTile && (
               <motion.div
                 layout
@@ -566,10 +554,10 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                       하드웨어 가속
                     </p>
                     <h3 className="text-[14.5px] sm:text-[15px] font-semibold tracking-tight text-[var(--kora-text)] truncate">
-                      Hexagon · MoE
+                      Hexagon NPU
                     </h3>
                     <p className="text-[11px] sm:text-xs tracking-[-0.02em] text-[var(--kora-text-secondary)] leading-snug truncate">
-                      Hexagon NPU · MoE 오프로드
+                      이미지 NPU 가속 · 온디바이스 설정
                     </p>
                   </div>
                 </button>

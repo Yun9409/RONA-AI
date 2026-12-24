@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Cpu,
   Download,
@@ -13,7 +15,9 @@ import {
   Plus,
   Power,
   RefreshCw,
+  RotateCcw,
   Save,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import type { EngineSettings } from '../types/studio';
@@ -21,13 +25,18 @@ import { getDesktopBridge, isDesktopApp } from '../utils/desktopBridgeAdapter';
 import {
   ensurePcServerRuntime,
   fetchPcServerConfig,
+  fetchPcServerEngineLogs,
   fetchPcServerModels,
   fetchPcServerRuntime,
   fetchPcServerStatus,
   hasPcServerConfigured,
+  resetPcServerBmoePlan,
   unloadPcServerEngine,
   updatePcServerConfig,
+  updatePcServerEngineSettings,
   type PcServerConfigPayload,
+  type PcServerEngineLogsResponse,
+  type PcServerLlmEngineMode,
   type PcServerRuntimeResponse,
   type PcServerStatus,
 } from '../utils/pcServerClient';
@@ -438,14 +447,27 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
   const configured = hasPcServerConfigured(settings);
   const [rtData, setRtData] = useState<PcServerRuntimeResponse | null>(null);
   const [statusData, setStatusData] = useState<PcServerStatus | null>(null);
-  const [busy, setBusy] = useState<'load' | 'ensure' | 'ensure-bmoe' | 'unload' | null>(null);
+  const [engineMode, setEngineMode] = useState<PcServerLlmEngineMode>('auto');
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [logsData, setLogsData] = useState<PcServerEngineLogsResponse | null>(null);
+  const [busy, setBusy] = useState<
+    'load' | 'ensure' | 'ensure-bmoe' | 'unload' | 'mode' | 'reset-plan' | 'logs' | null
+  >(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const pollStopRef = useRef<(() => void) | null>(null);
+  const logPollStopRef = useRef<(() => void) | null>(null);
 
   const stopPoll = useCallback(() => {
     if (pollStopRef.current !== null) {
       pollStopRef.current();
       pollStopRef.current = null;
+    }
+  }, []);
+
+  const stopLogPoll = useCallback(() => {
+    if (logPollStopRef.current !== null) {
+      logPollStopRef.current();
+      logPollStopRef.current = null;
     }
   }, []);
 
@@ -457,7 +479,13 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
         fetchPcServerStatus(settings).catch(() => null),
       ]);
       setRtData(rt);
-      if (st) setStatusData(st);
+      if (st) {
+        setStatusData(st);
+        const srvMode = st.settings?.llmEngine ?? st.engine?.llm?.engineMode;
+        if (srvMode === 'auto' || srvMode === 'llama' || srvMode === 'bmoe') {
+          setEngineMode(srvMode);
+        }
+      }
       if (!rt.install.running) {
         stopPoll();
       }
@@ -467,6 +495,16 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
     }
   }, [configured, settings.pcServerBaseUrl, settings.pcServerAccessToken, stopPoll]);
 
+  const refreshLogs = useCallback(async () => {
+    if (!configured) return;
+    try {
+      const data = await fetchPcServerEngineLogs(settings, 120);
+      setLogsData(data);
+    } catch {
+      /* 로그 폴링 오류는 조용히 무시 */
+    }
+  }, [configured, settings.pcServerBaseUrl, settings.pcServerAccessToken]);
+
   useEffect(() => {
     if (open && configured && !rtData) {
       setBusy('load');
@@ -474,7 +512,78 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
     }
   }, [open, configured, rtData, refresh]);
 
-  useEffect(() => () => stopPoll(), [stopPoll]);
+  useEffect(() => {
+    if (open && configured && logsOpen) {
+      void refreshLogs();
+      stopLogPoll();
+      logPollStopRef.current = createVisibilityAwareInterval(
+        () => {
+          void refreshLogs();
+        },
+        2000,
+        { runOnResume: true }
+      );
+      return () => stopLogPoll();
+    }
+    stopLogPoll();
+    return undefined;
+  }, [open, configured, logsOpen, refreshLogs, stopLogPoll]);
+
+  useEffect(
+    () => () => {
+      stopPoll();
+      stopLogPoll();
+    },
+    [stopPoll, stopLogPoll]
+  );
+
+  const handleEngineModeChange = async (nextMode: PcServerLlmEngineMode) => {
+    if (!configured || busy) return;
+    setBusy('mode');
+    setNotice(null);
+    try {
+      await updatePcServerEngineSettings(settings, {
+        server: { llm_engine: nextMode },
+        llm: { llm_engine: nextMode },
+      });
+      setEngineMode(nextMode);
+      await refresh();
+      const label =
+        nextMode === 'auto'
+          ? '자동 (MoE → BigMoeOnEdge CUDA / 일반 → llama.cpp)'
+          : nextMode === 'bmoe'
+            ? 'BigMoeOnEdge CUDA'
+            : 'llama.cpp';
+      setNotice({ kind: 'ok', text: `PC LLM 엔진 모드를 '${label}'(으)로 저장했습니다.` });
+    } catch (err) {
+      setNotice({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleResetBmoePlan = async () => {
+    if (!configured || busy) return;
+    setBusy('reset-plan');
+    setNotice(null);
+    try {
+      const res = await resetPcServerBmoePlan(settings);
+      await refresh();
+      if (logsOpen) void refreshLogs();
+      const count = res.clearedPaths?.length ?? 0;
+      setNotice({
+        kind: 'ok',
+        text:
+          count > 0
+            ? `BigMoeOnEdge 플랜 캐시 ${count}개 항목을 초기화했습니다. 다음 MoE 실행 시 하드웨어 플랜을 다시 측정합니다.`
+            : '초기화할 플랜 캐시가 없습니다. 다음 MoE 실행 시 새로 측정합니다.',
+      });
+    } catch (err) {
+      setNotice({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const handleEnsureRuntime = async (force = false, target: 'all' | 'bmoe' = 'all') => {
     if (!configured) return;
@@ -487,7 +596,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
         kind: 'ok',
         text:
           target === 'bmoe'
-            ? 'BigMoeOnEdge (bmoe-server v0.59.0) 다운로드 및 SHA256 검증을 시작했습니다.'
+            ? 'BigMoeOnEdge (bmoe-server + Windows CUDA 팩) 내려받기 및 SHA256 검증을 시작했습니다.'
             : 'CUDA 런타임 및 엔진 바이너리 자동 준비를 시작했습니다.',
       });
       stopPoll();
@@ -522,18 +631,30 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
 
   const rt = rtData?.runtime;
   const install = rtData?.install;
-  const llamaReady = Boolean(rt?.llamaServerPath);
-  const bmoeReady = Boolean(rt?.bmoeServerPath);
-  const sdReady = Boolean(rt?.sdServerPath);
+  const llamaReady = Boolean(rt?.llamaServerPath || statusData?.runtime?.llamaReady);
+  const bmoeReady = Boolean(rt?.bmoeServerPath || statusData?.runtime?.bmoeReady);
+  const bmoeCudaPackReady = Boolean(rt?.bmoeCudaPackReady ?? statusData?.runtime?.bmoeCudaPackReady);
+  const bmoeVersion = rt?.bmoeVersion || statusData?.runtime?.bmoeVersion || '';
+  const sdReady = Boolean(rt?.sdServerPath || statusData?.runtime?.sdReady);
+  const llmRunning = Boolean(statusData?.engine?.llm?.running);
+  const activeBackendLabel = llmRunning
+    ? statusData?.engine?.llm?.activeBackend ||
+      (statusData?.engine?.llm?.engineKind === 'bmoe' ? 'BigMoeOnEdge CUDA' : 'llama.cpp')
+    : '';
+  const routingReason = statusData?.engine?.llm?.routingReason || '';
+  const isBmoeActive = llmRunning && statusData?.engine?.llm?.engineKind === 'bmoe';
+  const engineModeLabel =
+    engineMode === 'auto' ? '자동' : engineMode === 'bmoe' ? 'BigMoeOnEdge CUDA' : 'llama.cpp';
+
   const subtitle = !configured
     ? 'PC 서버 주소를 먼저 연결해 주세요'
     : rt
-      ? `${(rt.backend || 'cuda').toUpperCase()}${rt.cuda?.version ? ` ${rt.cuda.version}` : ''} · llama ${llamaReady ? '준비됨' : '미설치'} · bmoe ${bmoeReady ? '준비됨' : '미설치'} · sd ${sdReady ? '준비됨' : '미설치'}`
-      : 'GPU/CUDA 감지 · llama-server · bmoe-server · sd-server 준비 및 VRAM 해제';
+      ? `${(rt.backend || 'cuda').toUpperCase()}${rt.cuda?.version ? ` ${rt.cuda.version}` : ''} · 엔진 ${engineModeLabel} · BigMoeOnEdge ${bmoeReady ? (bmoeCudaPackReady ? 'CUDA 준비됨' : '바이너리만 설치') : '미설치'}`
+      : 'PC LLM 엔진 (자동 / llama.cpp / BigMoeOnEdge CUDA) · 설치·플랜 재측정·실시간 로그';
 
   return (
     <CollapsibleBlock
-      title="CUDA 런타임 · 엔진 바이너리 관리"
+      title="CUDA 런타임 · PC LLM 엔진 (BigMoeOnEdge)"
       subtitle={subtitle}
       defaultOpen={false}
       open={open}
@@ -543,16 +664,23 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
           className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
             install?.running
               ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-              : llamaReady && sdReady
-                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                : 'bg-slate-500/12 text-slate-600 dark:text-slate-300'
+              : llmRunning
+                ? isBmoeActive
+                  ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                  : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                : llamaReady && sdReady
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-slate-500/12 text-slate-600 dark:text-slate-300'
           }`}
+          data-testid="pc-server-active-backend-badge"
         >
           {install?.running
             ? `준비 중 ${install.percent}%`
-            : llamaReady && sdReady
-              ? '준비됨'
-              : '확인 필요'}
+            : llmRunning
+              ? `활성: ${activeBackendLabel}`
+              : llamaReady && sdReady
+                ? '준비됨'
+                : '확인 필요'}
         </span>
       }
     >
@@ -563,6 +691,73 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
           </p>
         ) : (
           <>
+            {/* PC LLM 엔진 모드 선택 (자동 / llama.cpp / BigMoeOnEdge CUDA) + 활성 백엔드 배지 */}
+            <div className="kora-glass-tile rounded-xl p-3 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-slate-800 dark:text-slate-100">PC LLM 엔진</span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap ${
+                    llmRunning
+                      ? isBmoeActive
+                        ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                        : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-slate-500/12 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {llmRunning
+                    ? `활성 백엔드: ${activeBackendLabel}`
+                    : `대기 중 · 모드: ${engineModeLabel}`}
+                </span>
+              </div>
+              <div
+                className="grid grid-cols-3 gap-1.5"
+                role="radiogroup"
+                aria-label="PC LLM 엔진 선택"
+              >
+                {(
+                  [
+                    ['auto', '자동'],
+                    ['llama', 'llama.cpp'],
+                    ['bmoe', 'BigMoeOnEdge CUDA'],
+                  ] as const
+                ).map(([val, label]) => {
+                  const selected = engineMode === val;
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      disabled={Boolean(busy)}
+                      onClick={() => void handleEngineModeChange(val)}
+                      className={`h-9 px-2 rounded-xl text-[11px] font-semibold flex items-center justify-center text-center leading-tight transition-colors disabled:opacity-50 ${
+                        selected
+                          ? 'kora-btn-primary'
+                          : 'kora-btn-glass text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <span className="truncate">{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {engineMode === 'auto'
+                  ? 'MoE 모델(GGUF expert_count > 0)은 BigMoeOnEdge CUDA, 일반 모델은 llama.cpp로 자동 전환합니다.'
+                  : engineMode === 'bmoe'
+                    ? '모든 PC LLM 요청을 BigMoeOnEdge CUDA(bmoe-server)로 실행합니다.'
+                    : '모든 PC LLM 요청을 llama.cpp(llama-server)로 실행합니다.'}
+              </p>
+              {llmRunning && (statusData?.engine?.llm?.modelName || routingReason) && (
+                <p className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 break-words">
+                  {statusData?.engine?.llm?.modelName ? `모델: ${statusData.engine.llm.modelName}` : ''}
+                  {statusData?.engine?.llm?.modelName && routingReason ? ' · ' : ''}
+                  {routingReason}
+                </p>
+              )}
+            </div>
+
+            {/* GPU / 런타임 및 BigMoeOnEdge 설치·상태 */}
             <div className="kora-glass-tile rounded-xl p-3 space-y-2 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -609,9 +804,23 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                   </p>
                 )}
                 <div className="flex items-center justify-between gap-2 pt-1">
-                  <span className="font-semibold text-slate-700 dark:text-slate-200">bmoe-server (BigMoeOnEdge)</span>
-                  <span className={bmoeReady ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-500 dark:text-slate-400 font-semibold'}>
-                    {bmoeReady ? '준비됨' : '선택 미설치'}
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    BigMoeOnEdge 설치·상태 {bmoeVersion ? `(${bmoeVersion})` : ''}
+                  </span>
+                  <span
+                    className={
+                      bmoeReady && bmoeCudaPackReady
+                        ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                        : bmoeReady
+                          ? 'text-amber-600 dark:text-amber-300 font-semibold'
+                          : 'text-slate-500 dark:text-slate-400 font-semibold'
+                    }
+                  >
+                    {bmoeReady
+                      ? bmoeCudaPackReady
+                        ? '설치됨 · CUDA 팩 준비됨'
+                        : '바이너리 설치됨 · CUDA 팩 필요'
+                      : '미설치'}
                   </span>
                 </div>
                 {rt?.bmoeServerPath && (
@@ -677,7 +886,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                 type="button"
                 disabled={Boolean(busy) || Boolean(install?.running)}
                 onClick={() => void handleEnsureRuntime(false, 'all')}
-                className={`${btnPrimaryCls} flex-1 min-w-[160px]`}
+                className={`${btnPrimaryCls} flex-1 min-w-[150px]`}
               >
                 {busy === 'ensure' || install?.running ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -689,15 +898,28 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
               <button
                 type="button"
                 disabled={Boolean(busy) || Boolean(install?.running)}
-                onClick={() => void handleEnsureRuntime(false, 'bmoe')}
-                className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                onClick={() => void handleEnsureRuntime(bmoeReady, 'bmoe')}
+                className={btnCls}
               >
                 {busy === 'ensure-bmoe' ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
                   <Download className="w-3.5 h-3.5" />
                 )}
-                {bmoeReady ? 'BigMoeOnEdge 재설치' : 'BigMoeOnEdge 설치'}
+                {bmoeReady && bmoeCudaPackReady ? 'BigMoeOnEdge CUDA 재설치' : 'BigMoeOnEdge CUDA 설치'}
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => void handleResetBmoePlan()}
+                className={btnCls}
+              >
+                {busy === 'reset-plan' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="w-3.5 h-3.5" />
+                )}
+                플랜 재측정
               </button>
               <button
                 type="button"
@@ -712,6 +934,58 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                 )}
                 VRAM 즉시 해제
               </button>
+            </div>
+
+            {/* 실시간 엔진 로그 패널 */}
+            <div className="kora-glass-tile rounded-xl p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setLogsOpen((v) => !v)}
+                  className="flex-1 flex items-center gap-1.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  <Terminal className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                  <span>실시간 엔진 로그</span>
+                  {logsData && (
+                    <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                      ({logsData.lines.length}줄)
+                    </span>
+                  )}
+                  {logsOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5 ml-auto shrink-0 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 ml-auto shrink-0 text-slate-400" />
+                  )}
+                </button>
+                {logsOpen && (
+                  <button
+                    type="button"
+                    disabled={busy === 'logs'}
+                    onClick={() => {
+                      setBusy('logs');
+                      void refreshLogs().finally(() => setBusy(null));
+                    }}
+                    className="text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1 shrink-0"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${busy === 'logs' ? 'animate-spin' : ''}`} />
+                    갱신
+                  </button>
+                )}
+              </div>
+              {logsOpen && (
+                <div
+                  data-testid="pc-server-engine-logs"
+                  className="rounded-lg bg-slate-950/90 text-slate-100 font-mono text-[10.5px] leading-relaxed p-2.5 max-h-52 overflow-y-auto whitespace-pre-wrap break-all"
+                >
+                  {logsData && logsData.lines.length > 0 ? (
+                    logsData.lines.join('\n')
+                  ) : (
+                    <span className="text-slate-400">
+                      아직 기록된 엔진 로그가 없습니다. PC LLM 채팅 요청을 보내면 실시간 로그가 표시됩니다.
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           </>
         )}

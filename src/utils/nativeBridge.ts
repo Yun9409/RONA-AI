@@ -54,26 +54,6 @@ export interface CleanupMemoryResult extends DeviceHardwareMetrics {
 
 export interface OnDeviceEngineStatus {
   hasLlamaBinary: boolean;
-  hasBmoeBinary?: boolean;
-  bmoeBinaryPath?: string;
-  bmoeVersion?: string;
-  bmoeAppInstalled?: boolean;
-  bmoeRunning?: boolean;
-  bmoeLoading?: boolean;
-  bmoePlanReused?: boolean;
-  bmoeODirect?: number;
-  bmoeODirectLine?: string;
-  bmoeIoThreads?: number;
-  bmoeCacheAllocatedMb?: number;
-  bmoeExpertCount?: number;
-  bmoeStreamLine?: string;
-  bmoeCacheLine?: string;
-  bmoePlanSummary?: string;
-  bmoeRecentLogs?: string;
-  bmoeDataDir?: string;
-  bmoeExternalActive?: boolean;
-  bmoeBaseUrl?: string;
-  llamaEngineKind?: 'llama' | 'bmoe' | 'bmoe_external' | '';
   llamaSupportsNoRepack?: boolean;
   hasLiteRtEngine: boolean;
   llamaBinaryPath: string;
@@ -266,74 +246,6 @@ export interface StartLlamaParams {
   specMtpDraftMax?: number;
   draftModelPath?: string;
   extraArgs?: string;
-  localEngine?: 'llama' | 'bmoe';
-  bmoeServerUrl?: string;
-  bmoeApiKey?: string;
-  bmoeCacheMb?: number;
-  bmoePrefillDevice?: 'auto' | 'cpu' | 'npu' | 'gpu';
-  bmoeThreads?: number;
-  bmoeDenseWeights?: 'auto' | 'anon' | 'mmap' | 'warm';
-  bmoeDropColdExperts?: number;
-  bmoeForceRemeasure?: boolean;
-  bmoeAutoFallbackToLlama?: boolean;
-}
-
-export interface BmoeDiagnosticsSnapshot {
-  ok: boolean;
-  running: boolean;
-  loading: boolean;
-  engineKind: 'llama' | 'bmoe' | 'bmoe_external' | '';
-  activeBackend: string;
-  port: number;
-  baseUrl?: string;
-  internalPort?: number;
-  proxyActive?: boolean;
-  dataDir: string;
-  planCached: boolean;
-  planReused: boolean;
-  planSummary: string;
-  oDirect: number;
-  oDirectLine?: string;
-  ioThreads: number;
-  cacheAllocatedMb: number;
-  expertCount: number;
-  moeStreamLine: string;
-  moeCacheLine: string;
-  modelPath: string;
-  isFusePath: boolean;
-  recentLogs: string;
-  logTail30: string;
-}
-
-export interface FastModelMigrationStatus {
-  ok?: boolean;
-  active: boolean;
-  status: 'idle' | 'copying' | 'completed' | 'error' | 'cancelled';
-  sourcePath: string;
-  targetPath: string;
-  fileName: string;
-  copiedBytes: number;
-  totalBytes: number;
-  speedBytesPerSec: number;
-  percent: number;
-  error: string;
-  sourceDeleted: boolean;
-  alreadyFast?: boolean;
-  reusedExisting?: boolean;
-}
-
-export interface FastModelStorageInfo {
-  ok: boolean;
-  fastDirPath: string;
-  freeBytes: number;
-  totalBytes: number;
-  modelPath: string;
-  modelSizeBytes: number;
-  isFusePath: boolean;
-  isAlreadyFast: boolean;
-  hasEnoughSpace: boolean;
-  safetyMarginBytes: number;
-  migration: FastModelMigrationStatus;
 }
 
 export interface StartLlamaResult {
@@ -345,12 +257,6 @@ export interface StartLlamaResult {
   localApiToken?: string;
   backend?: string;
   backendKind?: string;
-  engineKind?: 'llama' | 'bmoe' | 'bmoe_external';
-  bmoeConnectedExternal?: boolean;
-  bmoeODirect?: number;
-  bmoeODirectLine?: string;
-  bmoeInternalPort?: number;
-  bmoeProxyActive?: boolean;
   noRepackInjected?: boolean;
   fallbackReason?: string;
   memoryPressureWarning?: string;
@@ -1009,31 +915,6 @@ export interface KoraOnDevicePlugin {
   startLlamaServer(options: StartLlamaParams): Promise<StartLlamaResult>;
   stopLlamaServer(): Promise<{ ok: boolean }>;
   cancelLlamaLoad?(): Promise<{ ok: boolean }>;
-  probeBmoeServer?(options?: { serverUrl?: string; apiKey?: string }): Promise<{
-    ok: boolean;
-    reachable: boolean;
-    ready: boolean;
-    rootUrl: string;
-    baseUrl: string;
-    version: string;
-    state: string;
-    modelName: string;
-    modelPath: string;
-    hasEmbeddedBinary: boolean;
-    embeddedBinaryPath: string;
-    appInstalled: boolean;
-    error: string;
-  }>;
-  stopBmoeServer?(): Promise<{ ok: boolean }>;
-  getBmoeDiagnostics?(options?: { modelPath?: string }): Promise<BmoeDiagnosticsSnapshot>;
-  clearBmoeCachedPlan?(): Promise<{ ok: boolean; cleared: boolean; dataDir: string }>;
-  getFastModelStorageInfo?(options?: { modelPath?: string }): Promise<FastModelStorageInfo>;
-  migrateModelToFastStorage?(options: {
-    modelPath: string;
-    deleteSource?: boolean;
-  }): Promise<FastModelMigrationStatus>;
-  getFastModelMigrationStatus?(): Promise<FastModelMigrationStatus>;
-  cancelFastModelMigration?(): Promise<{ ok: boolean }>;
   startSdServer(options: StartSdServerParams): Promise<StartSdServerResult>;
   stopSdServer(): Promise<{ ok: boolean }>;
   getSdServerStatus(options?: {
@@ -1951,25 +1832,5 @@ export function buildStartLlamaParams(
     specMtpDraftMax: effMtpDraftMax,
     draftModelPath: safeDraft,
     extraArgs: (settings.llamaExtraArgs || '').trim() || undefined,
-    localEngine: settings.localLlmEngine === 'bmoe' ? 'bmoe' : 'llama',
-    bmoeServerUrl: (settings.bmoeServerUrl || 'http://127.0.0.1:8765').trim(),
-    bmoeApiKey: (settings.bmoeApiKey || '').trim() || undefined,
-    bmoeCacheMb:
-      typeof settings.bmoeCacheMb === 'number' && Number.isFinite(settings.bmoeCacheMb)
-        ? Math.max(0, Math.round(settings.bmoeCacheMb))
-        : 0,
-    bmoePrefillDevice: settings.bmoePrefillDevice || 'auto',
-    bmoeThreads:
-      typeof settings.bmoeThreads === 'number' && Number.isFinite(settings.bmoeThreads) && settings.bmoeThreads > 0
-        ? Math.max(2, Math.min(6, Math.round(settings.bmoeThreads)))
-        : 0,
-    bmoeDenseWeights: settings.bmoeDenseWeights || 'anon',
-    bmoeDropColdExperts:
-      typeof settings.bmoeDropColdExperts === 'number' &&
-      Number.isFinite(settings.bmoeDropColdExperts) &&
-      settings.bmoeDropColdExperts > 0
-        ? Math.min(1, Math.max(0, settings.bmoeDropColdExperts))
-        : 0,
-    bmoeAutoFallbackToLlama: false,
   };
 }

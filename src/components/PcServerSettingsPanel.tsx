@@ -265,20 +265,21 @@ const LLM_SECTIONS: SectionDef[] = [
     fields: [
       {
         key: 'llm_engine',
-        label: 'PC LLM 실행 엔진',
+        label: 'PC LLM 엔진',
         kind: 'select',
         opts: [
+          ['auto', '자동 (MoE → BigMoeOnEdge CUDA / 일반 → llama.cpp)'],
           ['llama', 'llama.cpp (표준 llama-server)'],
-          ['bmoe', 'BigMoeOnEdge (대용량 MoE 스트리밍)'],
+          ['bmoe', 'BigMoeOnEdge CUDA (대용량 MoE 스트리밍)'],
         ],
-        hint: 'BigMoeOnEdge(bmoe-server)는 고정 크기 전문가 LRU 캐시와 디스크 직접 스트리밍으로 RAM을 초과하는 대형 MoE GGUF를 안정 실행합니다.',
+        hint: '자동 모드에서는 GGUF expert_count > 0 인 MoE 모델을 BigMoeOnEdge CUDA로, 일반 Dense 모델을 llama.cpp로 자동 연결합니다.',
       },
       {
         key: 'bmoe_auto_plan',
         label: 'BigMoeOnEdge 자동 하드웨어 플래닝 (--auto)',
         kind: 'bool',
         hint: '실행 시 장치와 모델을 실측해 최적의 캐시·장치 배치를 자동 계산합니다.',
-        visibleWhen: (v) => v.llm_engine === 'bmoe',
+        visibleWhen: (v) => v.llm_engine === 'bmoe' || v.llm_engine === 'auto' || !v.llm_engine,
       },
       {
         key: 'bmoe_cache_mb',
@@ -294,19 +295,19 @@ const LLM_SECTIONS: SectionDef[] = [
           ['16 GB', 16384],
         ],
         hint: '0이면 가용 메모리에 맞춰 자동으로 크기를 정합니다.',
-        visibleWhen: (v) => v.llm_engine === 'bmoe',
+        visibleWhen: (v) => v.llm_engine === 'bmoe' || v.llm_engine === 'auto' || !v.llm_engine,
       },
       {
         key: 'bmoe_prefill_device',
         label: '프리필 가속 장치',
         kind: 'select',
         opts: [
-          ['auto', '자동 (GPU/NPU 우선)'],
+          ['auto', '자동 (GPU 우선)'],
           ['gpu', 'GPU 우선'],
           ['cpu', 'CPU 전용'],
         ],
         hint: '프롬프트 프리필 연산을 수행할 장치를 지정합니다.',
-        visibleWhen: (v) => v.llm_engine === 'bmoe',
+        visibleWhen: (v) => v.llm_engine === 'bmoe' || v.llm_engine === 'auto' || !v.llm_engine,
       },
     ],
   },
@@ -1795,9 +1796,21 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                         적용 대상 · {llmScope === 'model' && selectedLlmName ? selectedLlmName : '전체 기본 설정'}
                       </span>
                       {engineData.engine?.llmRunning && (
-                        <p className={hintCls}>
-                          현재 실행 중인 모델: {engineData.engine.llmModelName || '불러옴'} · 저장 시 다음 대화 요청부터 새 설정으로 다시 불러옵니다.
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${
+                              engineData.engine.llmEngineKind === 'bmoe'
+                                ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                                : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            }`}
+                          >
+                            활성: {engineData.engine.llmActiveBackend || (engineData.engine.llmEngineKind === 'bmoe' ? 'BigMoeOnEdge CUDA' : 'llama.cpp')}
+                          </span>
+                          <span className={hintCls}>
+                            {engineData.engine.llmModelName || '불러옴'}
+                            {engineData.engine.llmRoutingReason ? ` · ${engineData.engine.llmRoutingReason}` : ''}
+                          </span>
+                        </div>
                       )}
                     </div>
                     {llmModelId && (

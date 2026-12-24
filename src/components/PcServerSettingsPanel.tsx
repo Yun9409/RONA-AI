@@ -417,7 +417,7 @@ const LLM_SECTIONS: SectionDef[] = [
     ],
   },
   {
-    title: '투기적 디코딩',
+    title: 'MTP · 투기적 디코딩',
     fields: [
       {
         key: 'speculative_mode',
@@ -425,18 +425,25 @@ const LLM_SECTIONS: SectionDef[] = [
         kind: 'select',
         opts: [
           ['none', '사용 안 함'],
-          ['draft-mtp', 'MTP 내장 예측'],
-          ['draft-model', '드래프트 모델'],
+          ['draft-mtp', 'MTP 추측 디코딩 (내장 / Gemma 4 외부 MTP)'],
+          ['draft-model', '일반 드래프트 모델'],
         ],
+        hint: 'MTP 사용 시 추가 메모리(약 2~2.5 GB)가 필요하며, 부팅 실패 시 메인 모델 단독 실행으로 자동 폴백합니다.',
       },
       {
         key: 'draft_model_id',
-        label: '드래프트 모델',
+        label: '외부 MTP 어시스턴트 / 드래프트 모델',
         kind: 'model',
         cats: ['draft_mtp', 'llm'],
-        hint: '드래프트 폴더와 LLM 폴더의 모델에서 선택합니다.',
+        hint: '비우면 내장 MTP 사용(Qwen 등), Gemma 4 등 외부 MTP(.gguf) 선택 시 어시스턴트 모드로 실행합니다.',
       },
-      { key: 'spec_draft_n_max', label: '최대 초안 토큰 수', kind: 'number', min: 1, max: 256, fallbackOnEmpty: 16 },
+      {
+        key: 'specMtpModelPath',
+        label: '외부 MTP 모델 직접 경로 (.gguf, 선택)',
+        kind: 'text',
+        hint: '모델 폴더 외부의 Gemma 4 MTP 어시스턴트 GGUF 경로를 직접 지정할 수 있습니다.',
+      },
+      { key: 'spec_draft_n_max', label: '최대 초안 토큰 수', kind: 'number', min: 1, max: 256, fallbackOnEmpty: 2 },
       { key: 'spec_draft_p_min', label: '최소 채택 확률', kind: 'float', min: 0, max: 1, fallbackOnEmpty: 0.75 },
     ],
   },
@@ -485,12 +492,12 @@ function applyLlmGuards<T extends PcServerLlmPreset>(preset: T): { preset: T; no
     p.flash_attn = 'on';
     notes.push('V 캐시 양자화는 Flash Attention이 필요해 Flash Attention을 자동으로 켰습니다.');
   }
-  if (p.speculative_mode === 'draft-mtp') {
+  if (p.speculative_mode === 'draft-mtp' || p.specMtpEnabled) {
     if (p.parallel !== 1) {
       p.parallel = 1;
       notes.push('MTP 투기적 디코딩 사용 시 병렬 슬롯을 1로 고정합니다.');
     }
-    notes.push('MTP 투기적 디코딩을 켜면 추가 VRAM이 필요합니다.');
+    notes.push('MTP 추측 디코딩을 켜면 추가 메모리(약 2~2.5 GB)가 필요합니다.');
   }
   return { preset: p, notes };
 }

@@ -18,6 +18,7 @@ import {
 } from '@rona/core-image-hub';
 import type { EngineSettings, ImageBackendMode } from '../types/studio';
 import { isDesktopApp } from './desktopBridgeAdapter';
+import { KoraOnDevice } from './nativeBridge';
 import {
   cancelMobileNodeWork,
   chatViaMobileNode,
@@ -109,12 +110,19 @@ export function resolveLocalExecutionModelLabel(
   return coreResolveLocalExecutionModelLabel(settings, serverModel, explicitLocalName);
 }
 
+let lastAppliedMtpSignature = '';
+
 export async function ensureLocalLlmLoaded(
   settings: EngineSettings,
   ...rest: Rest<typeof coreEnsureLocalLlmLoaded>
 ): Promise<void> {
   if (isPcServerLlm(settings) || isDesktopMobileLlm(settings)) return;
+  const mtpSig = `${Boolean(settings.llamaSpecMtpEnabled)}|${(settings.llamaSpecMtpModelPath || '').trim()}|${settings.llamaSpecMtpDraftMax ?? 2}`;
+  if (lastAppliedMtpSignature && lastAppliedMtpSignature !== mtpSig) {
+    await KoraOnDevice.stopLlamaServer().catch(() => {});
+  }
   await coreEnsureLocalLlmLoaded(settings, ...rest);
+  lastAppliedMtpSignature = mtpSig;
 }
 
 export function runWithLocalLlmLifecycle<T>(

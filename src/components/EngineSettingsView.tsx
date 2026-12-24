@@ -109,6 +109,7 @@ import {
   KoraOnDevice,
   type OnDeviceEngineStatus,
   type SdVaultFileEntry,
+  type StartLlamaResult,
 } from '../utils/nativeBridge';
 import { loadRecentGalleryImagesFromIdb } from '../utils/imageGalleryIdb';
 import {
@@ -471,6 +472,9 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     getActiveLlamaRuntimeInfo()
   );
   const [unloadingRam, setUnloadingRam] = useState(false);
+  const [mtpNotice, setMtpNotice] = useState<string | null>(null);
+  const [mtpError, setMtpError] = useState<string | null>(null);
+  const [pickingMtpFile, setPickingMtpFile] = useState(false);
   const [personaFormOpen, setPersonaFormOpen] = useState(false);
   const [editingPersonaId, setEditingPersonaId] = useState<string | null>(null);
   useOverlayBackHandler(personaFormOpen, () => {
@@ -782,6 +786,62 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   const activeDraftFileName = activeDraftPath
     ? activeDraftPath.split(/[\\/]/).pop() || activeDraftPath
     : '';
+
+  const activeMtpEnabled = Boolean(settings.llamaSpecMtpEnabled);
+  const activeMtpPath = (settings.llamaSpecMtpModelPath || '').trim();
+  const activeMtpSameAsMain = Boolean(
+    activeMtpPath &&
+      activeLocalModel?.filePath &&
+      activeMtpPath.toLowerCase() === activeLocalModel.filePath.trim().toLowerCase()
+  );
+  const activeMtpFileName = activeMtpPath
+    ? activeMtpPath.split(/[\\/]/).pop() || activeMtpPath
+    : '';
+  const activeMtpDraftMax =
+    typeof settings.llamaSpecMtpDraftMax === 'number' && Number.isFinite(settings.llamaSpecMtpDraftMax)
+      ? Math.max(1, Math.min(4, Math.round(settings.llamaSpecMtpDraftMax)))
+      : 2;
+  const mtpBinaryUnsupported = Boolean(
+    isNative && engineStatus && engineStatus.llamaSupportsMtpSpec === false
+  );
+
+  const handlePickExternalMtpModel = async () => {
+    setMtpError(null);
+    setMtpNotice(null);
+    setPickingMtpFile(true);
+    try {
+      const picked = await KoraOnDevice.pickModelFile({
+        strictModelExt: true,
+        ggufOnly: true,
+      });
+      if (!picked?.path) return;
+      const pickedPath = picked.path.trim();
+      const pickedName = (picked.name || pickedPath).trim();
+      if (!pickedPath.toLowerCase().endsWith('.gguf') && !pickedName.toLowerCase().endsWith('.gguf')) {
+        setMtpError('외부 MTP 어시스턴트 모델은 .gguf 파일만 선택할 수 있습니다.');
+        return;
+      }
+      if (
+        activeLocalModel?.filePath &&
+        pickedPath.toLowerCase() === activeLocalModel.filePath.trim().toLowerCase()
+      ) {
+        setMtpError('현재 메인 모델과 동일한 파일은 외부 MTP 모델로 지정할 수 없습니다.');
+        return;
+      }
+      onUpdateSettings({
+        llamaSpecMtpModelPath: pickedPath,
+        llamaSpecMtpEnabled: true,
+      });
+      setMtpNotice(`외부 MTP 어시스턴트 선택됨: ${picked.name || pickedPath.split(/[\\/]/).pop()}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err || '');
+      if (!/취소|cancel/i.test(msg)) {
+        setMtpError(msg || '외부 MTP 모델 파일을 선택하지 못했습니다.');
+      }
+    } finally {
+      setPickingMtpFile(false);
+    }
+  };
 
   const sdStudio = useMemo(
     () => resolveSdStudioSettings(settings.sdStudio),
@@ -1200,20 +1260,27 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           `LiteRT-LM 설정 적용 완료: ${res.modelName} (${res.backend} · 컨텍스트 ${effectiveCtx}${adjustNote})`
         );
       } else {
-        const res = result.res;
+        const res = result.res as StartLlamaResult;
         const backendNote = res.backend ? ` · 가속: ${res.backend}` : '';
         const visionNote = res.hasVision ? ' · Vision(mmproj) 활성' : '';
-        const draftNote = res.draftModelPath
+        const mtpNote = res.specMtpActive
+          ? ` · MTP(${res.specMtpType || 'draft-mtp'}${res.specMtpModelPath ? `:${res.specMtpModelPath.split(/[\\/]/).pop()}` : ''})`
+          : '';
+        const draftNote = !res.specMtpActive && res.draftModelPath
           ? ` · 드래프트(-md): ${res.draftModelPath.split(/[\\/]/).pop()}`
           : '';
         const ngramNote =
-          res.specNgramActive && res.specNgramType
+          !res.specMtpActive && res.specNgramActive && res.specNgramType
             ? ` · N-gram(${res.specNgramType})`
             : '';
         const rescueNote = res.memoryRescueMode ? ' · 대용량 RAM 복구(CPU mmap)' : '';
         const fallbackNote = res.fallbackReason ? ` · 폴백: ${res.fallbackReason}` : '';
+        const pressureNote =
+          res.memoryPressureWarning && (!res.fallbackReason || !res.fallbackReason.includes('메모리 부족 위험'))
+            ? ` · ${res.memoryPressureWarning}`
+            : '';
         setLoaderNotice(
-          `RONA llama.cpp 재시작 완료: ${res.modelName}${backendNote}${visionNote}${draftNote}${ngramNote}${rescueNote}${fallbackNote} (K:${settings.kvCacheTypeK} / V:${settings.kvCacheTypeV} · FA:${settings.flashAttn} · ctx:${res.contextSize || settings.contextSize})`
+          `RONA llama.cpp 재시작 완료: ${res.modelName}${backendNote}${visionNote}${mtpNote}${draftNote}${ngramNote}${rescueNote}${fallbackNote}${pressureNote} (K:${settings.kvCacheTypeK} / V:${settings.kvCacheTypeV} · FA:${settings.flashAttn} · ctx:${res.contextSize || settings.contextSize})`
         );
       }
       void KoraOnDevice.getEngineStatus()
@@ -5326,12 +5393,23 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                                 ? `${llamaInfo.requestedContextSize}→${llamaInfo.effectiveContextSize}`
                                 : llamaInfo.effectiveContextSize}{' '}
                               · t {llamaInfo.threads}/{llamaInfo.threadsBatch} · b {llamaInfo.batchSize}/{llamaInfo.ubatchSize}
-                              {llamaInfo.draftModelPath
-                                ? ` · -md ${llamaInfo.draftModelPath.split(/[\\/]/).pop()}`
-                                : llamaInfo.specNgramActive
-                                  ? ` · ${llamaInfo.specNgramType || 'ngram'}`
-                                  : ''}
+                              {engineStatus?.llamaSpecMtpActive
+                                ? ` · MTP(${engineStatus.llamaSpecMtpType || 'draft-mtp'}${
+                                    engineStatus.llamaLoadedMtpModelPath
+                                      ? `:${engineStatus.llamaLoadedMtpModelPath.split(/[\\/]/).pop()}`
+                                      : ''
+                                  })`
+                                : llamaInfo.draftModelPath
+                                  ? ` · -md ${llamaInfo.draftModelPath.split(/[\\/]/).pop()}`
+                                  : llamaInfo.specNgramActive
+                                    ? ` · ${llamaInfo.specNgramType || 'ngram'}`
+                                    : ''}
                               {llamaInfo.contextReduced ? ' (RAM 보호 조정)' : ''}
+                            </span>
+                          )}
+                          {engineStatus?.llamaMemoryPressureWarning && (
+                            <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-300">
+                              {engineStatus.llamaMemoryPressureWarning}
                             </span>
                           )}
                           {(llamaInfo?.extraArgsFallback || engineStatus?.llamaExtraArgsFallback) && (
@@ -6057,8 +6135,182 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               </div>
             </div>
 
-            {/* RONA Speculative Acceleration (N-gram & Draft Model -md) */}
+            {/* RONA Speculative Acceleration (MTP, N-gram & Draft Model -md) */}
             <div className="space-y-3 pt-1">
+              {/* MTP Speculative Decoding Card (Embedded MTP + External Gemma 4 MTP Assistant) */}
+              <div
+                className={`kora-glass-tile p-3.5 rounded-xl space-y-3 ${
+                  mtpBinaryUnsupported ? 'opacity-75' : ''
+                }`}
+              >
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                        MTP 추측 디코딩
+                      </p>
+                      {isNative && engineStatus && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${
+                            engineStatus.llamaSupportsMtpSpec
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {engineStatus.llamaSupportsMtpSpec
+                            ? engineStatus.llamaBestMtpSpecType || 'draft-mtp'
+                            : '바이너리 미지원'}
+                        </span>
+                      )}
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                          activeMtpPath && !activeMtpSameAsMain
+                            ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                            : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {activeMtpPath && !activeMtpSameAsMain
+                          ? '외부 MTP 어시스턴트 사용(Gemma 4 등)'
+                          : '내장 MTP 사용(Qwen 등)'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                      {mtpBinaryUnsupported
+                        ? '현재 내장 llama-server 바이너리가 MTP 추측 디코딩을 지원하지 않아 비활성 상태로 유지됩니다.'
+                        : '추가 메모리(약 2~2.5 GB) 필요 · 부팅 실패 시 메인 모델 단독 실행으로 자동 폴백'}
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    disabled={mtpBinaryUnsupported}
+                    checked={!mtpBinaryUnsupported && activeMtpEnabled}
+                    onChange={(e) => {
+                      setMtpError(null);
+                      setMtpNotice(null);
+                      onUpdateSettings({ llamaSpecMtpEnabled: e.target.checked });
+                    }}
+                    className="w-4 h-4 accent-[#3B9EFF] shrink-0 disabled:opacity-40"
+                  />
+                </label>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                    MTP 드래프트 토큰 수 (1~4)
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {([1, 2, 3, 4] as const).map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        disabled={mtpBinaryUnsupported}
+                        onClick={() => onUpdateSettings({ llamaSpecMtpDraftMax: n })}
+                        className={`h-7 w-8 rounded-lg text-[11px] font-mono font-semibold transition-colors disabled:opacity-40 ${
+                          activeMtpDraftMax === n
+                            ? 'bg-[#3B9EFF] text-white'
+                            : 'kora-btn-glass text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                      외부 MTP 모델 (.gguf · Gemma 4 어시스턴트용)
+                    </p>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap shrink-0 ${
+                        activeMtpPath && !activeMtpSameAsMain
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {activeMtpPath && !activeMtpSameAsMain ? '선택됨' : '내장 MTP'}
+                    </span>
+                  </div>
+
+                  <select
+                    disabled={mtpBinaryUnsupported}
+                    value={activeMtpSameAsMain ? '' : activeMtpPath}
+                    onChange={(e) => {
+                      setMtpError(null);
+                      setMtpNotice(null);
+                      onUpdateSettings({ llamaSpecMtpModelPath: e.target.value });
+                    }}
+                    aria-label="외부 MTP 모델 선택"
+                    className="kora-input w-full h-10 px-3 rounded-xl text-xs font-mono text-slate-900 dark:text-slate-100 disabled:opacity-50"
+                  >
+                    <option value="">[선택 안 함 · 내장 MTP 사용(Qwen 등)]</option>
+                    {draftCandidateModels.map((m) => (
+                      <option key={m.id} value={m.filePath}>
+                        {m.fileName} ({m.sizeMB >= 1024 ? `${(m.sizeMB / 1024).toFixed(1)}GB` : `${m.sizeMB}MB`})
+                      </option>
+                    ))}
+                    {activeMtpPath &&
+                      !activeMtpSameAsMain &&
+                      !draftCandidateModels.some(
+                        (m) =>
+                          (m.filePath || '').trim().toLowerCase() ===
+                          activeMtpPath.toLowerCase()
+                      ) && (
+                        <option value={activeMtpPath}>
+                          {activeMtpFileName} (외부 경로)
+                        </option>
+                      )}
+                  </select>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={mtpBinaryUnsupported || pickingMtpFile || (!isNative && !isDesktopApp())}
+                      onClick={() => void handlePickExternalMtpModel()}
+                      className="kora-btn-glass h-9 w-full min-w-0 px-2 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-100 flex items-center justify-center gap-1 whitespace-nowrap overflow-hidden disabled:opacity-40"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                      <span className="truncate">{pickingMtpFile ? '선택 중...' : '파일 선택 (.gguf)'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!activeMtpPath}
+                      onClick={() => {
+                        setMtpError(null);
+                        onUpdateSettings({ llamaSpecMtpModelPath: '' });
+                        setMtpNotice('외부 MTP 모델 선택을 해제했습니다. 내장 MTP 모드로 동작합니다.');
+                      }}
+                      className="kora-btn-glass h-9 px-2 rounded-xl text-[11px] font-semibold text-rose-600 dark:text-rose-300 flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-40"
+                    >
+                      <X className="w-3.5 h-3.5 shrink-0" />
+                      <span>선택 해제</span>
+                    </button>
+                  </div>
+
+                  {activeMtpSameAsMain && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-300">
+                      현재 메인 모델과 같은 파일은 외부 MTP 모델로 사용할 수 없습니다. 별도의 MTP 어시스턴트 .gguf를 선택해 주세요.
+                    </p>
+                  )}
+                  {engineStatus?.llamaMtpFallback && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-300">
+                      MTP 헤드 미지원, 어시스턴트 모델 불일치 또는 메모리 부족으로 메인 모델 단독 실행으로 자동 폴백되었습니다.
+                    </p>
+                  )}
+                  {mtpNotice && (
+                    <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                      {mtpNotice}
+                    </p>
+                  )}
+                  {mtpError && (
+                    <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                      {mtpError}
+                    </p>
+                  )}
+                </div>
+              </div>
+
               <label className="kora-glass-tile flex items-center justify-between gap-3 p-3 rounded-xl cursor-pointer">
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -6080,11 +6332,13 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     )}
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    {activeDraftPath && !activeDraftSameAsMain
-                      ? '드래프트 모델(-md)이 연결되어 있어 N-gram 대신 드래프트 추측 디코딩이 우선 적용됩니다.'
-                      : isNative && engineStatus && !engineStatus.llamaSpecNgramSupported
-                        ? '현재 내장 llama-server 바이너리가 N-gram 플래그를 지원하지 않아 활성화해도 크래시 없이 무시됩니다.'
-                        : '모바일 안전 기본값(--draft-max 6 · --draft-min 1 · --spec-ngram-size-n 4)으로 반복·정형 문구 생성 가속'}
+                    {activeMtpEnabled && !mtpBinaryUnsupported
+                      ? 'MTP 추측 디코딩이 켜져 있어 N-gram 대신 MTP가 우선 적용됩니다.'
+                      : activeDraftPath && !activeDraftSameAsMain
+                        ? '드래프트 모델(-md)이 연결되어 있어 N-gram 대신 드래프트 추측 디코딩이 우선 적용됩니다.'
+                        : isNative && engineStatus && !engineStatus.llamaSpecNgramSupported
+                          ? '현재 내장 llama-server 바이너리가 N-gram 플래그를 지원하지 않아 활성화해도 크래시 없이 무시됩니다.'
+                          : '모바일 안전 기본값(--draft-max 6 · --draft-min 1 · --spec-ngram-size-n 4)으로 반복·정형 문구 생성 가속'}
                   </p>
                 </div>
                 <input
@@ -7229,14 +7483,25 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                               ? ` · ctx ${engineStatus.llamaContextSize}`
                               : ''
                           }${
-                            engineStatus.llamaLoadedDraftPath
-                              ? ` · -md ${engineStatus.llamaLoadedDraftPath.split(/[\\/]/).pop()}`
-                              : engineStatus.llamaSpecNgramActive
-                                ? ` · ${engineStatus.llamaSpecNgramType || 'ngram'}`
-                                : ''
+                            engineStatus.llamaSpecMtpActive
+                              ? ` · MTP(${engineStatus.llamaSpecMtpType || 'draft-mtp'}${
+                                  engineStatus.llamaLoadedMtpModelPath
+                                    ? `:${engineStatus.llamaLoadedMtpModelPath.split(/[\\/]/).pop()}`
+                                    : ''
+                                })`
+                              : engineStatus.llamaLoadedDraftPath
+                                ? ` · -md ${engineStatus.llamaLoadedDraftPath.split(/[\\/]/).pop()}`
+                                : engineStatus.llamaSpecNgramActive
+                                  ? ` · ${engineStatus.llamaSpecNgramType || 'ngram'}`
+                                  : ''
                           }) · ${engineStatus.llamaLoadedModel || 'GGUF'}`
                         : '현재 실행 중인 llama-server 없음'}
                     </p>
+                    {engineStatus?.llamaRunning && engineStatus.llamaMemoryPressureWarning && (
+                      <p className="text-[11px] font-medium text-rose-600 dark:text-rose-300">
+                        {engineStatus.llamaMemoryPressureWarning}
+                      </p>
+                    )}
                     {engineStatus?.llamaRunning && engineStatus.llamaExtraArgsFallback && (
                       <p className="text-[11px] text-amber-600 dark:text-amber-300 truncate">
                         커스텀 인자 오류로 안전 모드 폴백됨

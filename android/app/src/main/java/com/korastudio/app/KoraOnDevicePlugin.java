@@ -474,8 +474,14 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile int llamaEffectiveUbatchSize = 0;
     private volatile boolean llamaSpecNgramActive = false;
     private volatile String llamaActiveSpecNgramType = "";
+    private volatile boolean llamaSpecMtpActive = false;
+    private volatile String llamaActiveSpecMtpType = "";
+    private volatile String llamaLoadedMtpModelPath = "";
+    private volatile int llamaActiveSpecMtpDraftMax = 0;
     private volatile boolean llamaExtraArgsFallback = false;
     private volatile boolean llamaDraftFallback = false;
+    private volatile boolean llamaMtpFallback = false;
+    private volatile String llamaMemoryPressureWarning = "";
     private final Deque<String> llamaLogRing = new ArrayDeque<>();
     // Cached runtime capability probe for bundled libllama_server.so
     private volatile boolean llamaCapsProbed = false;
@@ -493,10 +499,16 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile boolean llamaSupportsApiKeyFlag = false;
     private volatile boolean llamaSupportsSpecTypeFlag = false;
     private volatile String llamaBestNgramSpecType = "";
+    private volatile boolean llamaSupportsMtpSpec = false;
+    private volatile String llamaBestMtpSpecType = "";
     private volatile boolean llamaSupportsSpecNgramSizeNFlag = false;
+    private volatile boolean llamaSupportsSpecDraftNMaxFlag = false;
     private volatile boolean llamaSupportsDraftMaxFlag = false;
+    private volatile String llamaBestDraftMaxFlag = "";
     private volatile boolean llamaSupportsDraftMinFlag = false;
+    private volatile boolean llamaSupportsSpecDraftModelFlag = false;
     private volatile boolean llamaSupportsDraftModelFlag = false;
+    private volatile String llamaBestDraftModelFlag = "";
     private volatile boolean llamaSupportsSlotSavePathFlag = false;
     private volatile boolean llamaSupportsCpuMoeFlag = false;
     private volatile boolean llamaSupportsNCpuMoeFlag = false;
@@ -2074,6 +2086,16 @@ public class KoraOnDevicePlugin extends Plugin {
                 ret.put("llamaSpecNgramSupported", llamaCapsProbed && !llamaBestNgramSpecType.isEmpty());
                 ret.put("llamaSpecNgramType", llamaAlive && llamaSpecNgramActive ? llamaActiveSpecNgramType : llamaBestNgramSpecType);
                 ret.put("llamaSpecNgramActive", llamaAlive && llamaSpecNgramActive);
+                ret.put("llamaSupportsMtpSpec", llamaCapsProbed && llamaSupportsMtpSpec);
+                ret.put("llamaBestMtpSpecType", llamaCapsProbed ? llamaBestMtpSpecType : "");
+                ret.put("llamaSpecMtpActive", llamaAlive && llamaSpecMtpActive);
+                ret.put("llamaSpecMtpType", llamaAlive && llamaSpecMtpActive ? llamaActiveSpecMtpType : llamaBestMtpSpecType);
+                ret.put("llamaLoadedMtpModelPath", llamaAlive ? llamaLoadedMtpModelPath : "");
+                ret.put("llamaSpecMtpDraftMax", llamaAlive && llamaSpecMtpActive ? llamaActiveSpecMtpDraftMax : 0);
+                ret.put("llamaMtpFallback", llamaAlive && llamaMtpFallback);
+                ret.put("llamaBestDraftModelFlag", llamaCapsProbed ? llamaBestDraftModelFlag : "");
+                ret.put("llamaBestDraftMaxFlag", llamaCapsProbed ? llamaBestDraftMaxFlag : "");
+                ret.put("llamaMemoryPressureWarning", llamaAlive ? llamaMemoryPressureWarning : "");
                 ret.put("llamaHasHexagon", hasHexagonSupport(getContext().getApplicationInfo().nativeLibraryDir));
                 ret.put("llamaSupportsCpuMoe", llamaCapsProbed && llamaSupportsCpuMoeFlag);
                 ret.put("llamaSupportsNCpuMoe", llamaCapsProbed && llamaSupportsNCpuMoeFlag);
@@ -4346,6 +4368,9 @@ public class KoraOnDevicePlugin extends Plugin {
         boolean vulkanSafeMode = safeBool(call, "vulkanSafeMode", true);
         final boolean specNgramEnabled = safeBool(call, "specNgramEnabled", false);
         final String rawDraftModelPath = call.getString("draftModelPath", "");
+        final boolean specMtpEnabled = safeBool(call, "specMtpEnabled", false);
+        final String rawSpecMtpModelPath = call.getString("specMtpModelPath", "");
+        final int specMtpDraftMax = Math.max(1, Math.min(4, safeInt(call, "specMtpDraftMax", 2)));
         final String rawExtraArgs = call.getString("extraArgs", "");
         final String rawMoeMode = call.getString("moeMode", "auto");
         final int rawNCpuMoe = Math.max(0, Math.min(128, safeInt(call, "nCpuMoe", 0)));
@@ -4405,6 +4430,35 @@ public class KoraOnDevicePlugin extends Plugin {
                 draftInvalidFlag = true;
             }
         }
+        File mtpCandidateFile = null;
+        boolean mtpInvalidFlag = false;
+        if (rawSpecMtpModelPath != null && !rawSpecMtpModelPath.trim().isEmpty()) {
+            String resolvedMtpPath = rawSpecMtpModelPath.trim();
+            if (resolvedMtpPath.startsWith("content://")) {
+                Uri mtpUri = Uri.parse(resolvedMtpPath);
+                String directMtp = resolveRealPathFromUri(getContext(), mtpUri, queryDisplayName(getContext(), mtpUri));
+                if (directMtp != null) {
+                    resolvedMtpPath = directMtp;
+                }
+            }
+            File mf = new File(resolvedMtpPath);
+            String lowerMfName = mf.getName().toLowerCase(Locale.ROOT);
+            boolean sameAsMain = false;
+            try {
+                sameAsMain = mf.getCanonicalPath().equals(modelFile.getCanonicalPath());
+            } catch (Exception ignored) {
+                sameAsMain = mf.getAbsolutePath().equals(modelFile.getAbsolutePath());
+            }
+            if (mf.exists() && mf.canRead()
+                    && lowerMfName.endsWith(".gguf")
+                    && !isMmprojFileName(lowerMfName)
+                    && !isImageDiffusionGgufName(lowerMfName)
+                    && !sameAsMain) {
+                mtpCandidateFile = mf;
+            } else {
+                mtpInvalidFlag = true;
+            }
+        }
         File llamaBin = getNativeBinary("libllama_server.so");
         if (!llamaBin.exists() || !llamaBin.canExecute()) {
             call.reject("내장 llama.cpp 바이너리(libllama_server.so)가 APK에 포함되어 있지 않습니다.");
@@ -4414,6 +4468,8 @@ public class KoraOnDevicePlugin extends Plugin {
         final File resolvedMmproj = mmprojFile;
         final File resolvedDraftFile = draftCandidateFile;
         final boolean draftPathInvalid = draftInvalidFlag;
+        final File resolvedMtpFile = mtpCandidateFile;
+        final boolean mtpPathInvalid = mtpInvalidFlag;
         final List<String> skippedProtectedFlags = new ArrayList<>();
         final List<String> sanitizedExtraArgs = sanitizeLlamaExtraArgs(
             tokenizeExtraArgs(rawExtraArgs),
@@ -4426,8 +4482,52 @@ public class KoraOnDevicePlugin extends Plugin {
                     // Strictly unload ALL competing local engines (LiteRT-LM, previous llama.cpp)
                     // and confirm native memory release BEFORE loading a new GGUF model.
                     ensureAllLocalEnginesUnloadedInternal("startLlamaServer");
+                    probeLlamaCapabilities(llamaBin);
 
-                    long totalWeightBytes = modelFile.length() + (resolvedMmproj != null ? resolvedMmproj.length() : 0L);
+                    List<String> fallbackNotes = new ArrayList<>();
+
+                    // Resolve MTP / Draft / N-gram priority before weight & OOM pressure calculations
+                    boolean activeSpecMtp = specMtpEnabled;
+                    File activeMtpModelFile = activeSpecMtp ? resolvedMtpFile : null;
+                    if (specMtpEnabled && mtpPathInvalid) {
+                        fallbackNotes.add("외부 MTP 모델 파일이 유효하지 않아 제외됨");
+                    }
+                    if (activeSpecMtp && !llamaSupportsMtpSpec) {
+                        activeSpecMtp = false;
+                        activeMtpModelFile = null;
+                        fallbackNotes.add("현재 llama-server 바이너리가 MTP 추측 디코딩을 미지원하여 비활성화됨");
+                    } else if (activeSpecMtp && activeMtpModelFile != null && llamaBestDraftModelFlag.isEmpty()) {
+                        activeMtpModelFile = null;
+                        fallbackNotes.add("현재 llama-server 바이너리가 외부 MTP 모델 경로 옵션을 미지원하여 내장 MTP로 전환됨");
+                    }
+
+                    File activeDraftFile = activeSpecMtp ? null : resolvedDraftFile;
+                    if (activeSpecMtp && resolvedDraftFile != null) {
+                        fallbackNotes.add("MTP 추측 디코딩 우선 적용 (일반 드래프트 모델 생략)");
+                    } else if (!activeSpecMtp && draftPathInvalid) {
+                        fallbackNotes.add("드래프트 모델 파일이 유효하지 않아 제외됨");
+                    }
+                    if (activeDraftFile != null && !llamaSupportsDraftModelFlag) {
+                        activeDraftFile = null;
+                        fallbackNotes.add("현재 llama-server 바이너리가 드래프트(-md)를 미지원하여 비활성화됨");
+                    }
+
+                    boolean activeSpecNgram = !activeSpecMtp && specNgramEnabled && activeDraftFile == null;
+                    if (activeSpecMtp && specNgramEnabled) {
+                        fallbackNotes.add("MTP 추측 디코딩 우선 적용 (N-gram 생략)");
+                    } else if (!activeSpecMtp && specNgramEnabled && activeDraftFile != null) {
+                        fallbackNotes.add("드래프트 모델(-md) 우선 적용 (N-gram 생략)");
+                    } else if (activeSpecNgram && llamaBestNgramSpecType.isEmpty()) {
+                        activeSpecNgram = false;
+                        fallbackNotes.add("현재 llama-server 바이너리가 N-gram 추측 디코딩을 미지원하여 비활성화됨");
+                    }
+
+                    long extraSpecWeightBytes = (activeSpecMtp && activeMtpModelFile != null)
+                        ? activeMtpModelFile.length()
+                        : (activeDraftFile != null ? activeDraftFile.length() : 0L);
+                    long totalWeightBytes = modelFile.length()
+                        + (resolvedMmproj != null ? resolvedMmproj.length() : 0L)
+                        + extraSpecWeightBytes;
                     if (maxMemoryMode && totalWeightBytes > 2L * 1024L * 1024L * 1024L) {
                         if (Build.VERSION.SDK_INT < 34 || hasSuBinary()) {
                             sweepNonEssentialBackgroundApps();
@@ -4473,7 +4573,7 @@ public class KoraOnDevicePlugin extends Plugin {
 
                     boolean noMmprojOffload = false;
                     boolean appliedAutoTightFit = false;
-                    List<String> fallbackNotes = new ArrayList<>();
+                    String memoryPressureWarningText = "";
 
                     // Mobile RAM-aware sizing: keep 1024/512 prompt throughput under headroom and throttle on long ctx or RAM pressure.
                     // Never force q4_0 KV or FA=on silently (causes multilingual token corruption on mobile GGUF).
@@ -4483,9 +4583,9 @@ public class KoraOnDevicePlugin extends Plugin {
                         effBatch = Math.min(effBatch, 512);
                         effUbatch = Math.min(effUbatch, 256);
                     }
-                    if (maxMemoryMode && availRamBytes > 0L) {
+                    if (availRamBytes > 0L) {
                         double pressure = (double) totalWeightBytes / (double) availRamBytes;
-                        if (pressure > 0.65) {
+                        if (maxMemoryMode && pressure > 0.65) {
                             appliedAutoTightFit = true;
                             effBatch = Math.min(effBatch, 512);
                             effUbatch = Math.min(effUbatch, 256);
@@ -4493,24 +4593,57 @@ public class KoraOnDevicePlugin extends Plugin {
                                 noMmprojOffload = true;
                             }
                         }
-                        double cpuFallbackThreshold = (vulkanSafeMode && "auto".equalsIgnoreCase(effAcc)) ? 0.76 : 0.78;
-                        if (pressure > cpuFallbackThreshold && "auto".equalsIgnoreCase(effAcc) && nGpuLayers < 0) {
-                            // Offloading >76-78% of available unified RAM to Vulkan/HTP duplicates weights into non-evictable
-                            // anonymous/DMA RAM and triggers Android OOM/SIGKILL. Use demand-paged CPU mmap instead.
+                        boolean isGpuOrNpuAcc = "auto".equalsIgnoreCase(effAcc)
+                            || "hexagon".equalsIgnoreCase(effAcc)
+                            || "vulkan".equalsIgnoreCase(effAcc)
+                            || "opencl".equalsIgnoreCase(effAcc);
+                        boolean userForcedNgl = nGpuLayers >= 0
+                            || hasCliFlag(sanitizedExtraArgs, "-ngl", "--gpu-layers", "--n-gpu-layers");
+                        double cpuFallbackThreshold = (vulkanSafeMode
+                            && ("auto".equalsIgnoreCase(effAcc)
+                                || "vulkan".equalsIgnoreCase(effAcc)
+                                || "hexagon".equalsIgnoreCase(effAcc)))
+                            ? 0.76
+                            : 0.78;
+                        if (pressure > cpuFallbackThreshold && isGpuOrNpuAcc && !userForcedNgl) {
+                            // Offloading >76-78% of available unified RAM to Hexagon/Vulkan/OpenCL duplicates weights into
+                            // non-evictable DMA/ION RAM and triggers Android LMK/OOM kill. Fall back to CPU mmap (-ngl 0).
+                            String prevAccLabel = effAcc;
                             nglArg = "0";
                             effAcc = "cpu";
-                            fallbackNotes.add("가용 RAM 부족으로 CPU mmap 전환");
+                            effMmap = true;
+                            effMlock = false;
+                            appliedAutoTightFit = true;
+                            fallbackNotes.add(String.format(
+                                Locale.US,
+                                "가용 RAM 압박(%.0f%%)으로 %s → CPU mmap(-ngl 0) 자동 전환",
+                                pressure * 100.0,
+                                prevAccLabel
+                            ));
                         }
-                        if (pressure > 0.85) {
+                        if (pressure > 0.95) {
+                            appliedAutoTightFit = true;
                             effCtx = Math.min(effCtx, 4096);
                             effBatch = Math.min(effBatch, 256);
                             effUbatch = Math.min(effUbatch, 128);
-                        } else if (pressure > 0.75 && effCtx > 16384) {
+                            double weightGiB = totalWeightBytes / (1024.0 * 1024.0 * 1024.0);
+                            double availGiB = availRamBytes / (1024.0 * 1024.0 * 1024.0);
+                            memoryPressureWarningText = String.format(
+                                Locale.US,
+                                "메모리 부족 위험: 모델 가중치(%.1fGB)가 가용 RAM(%.1fGB)에 근접/초과하여 컨텍스트≤4096 · 배치≤256/128로 자동 축소됨",
+                                weightGiB,
+                                availGiB
+                            );
+                            fallbackNotes.add(memoryPressureWarningText);
+                        } else if (maxMemoryMode && pressure > 0.85) {
+                            effCtx = Math.min(effCtx, 4096);
+                            effBatch = Math.min(effBatch, 256);
+                            effUbatch = Math.min(effUbatch, 128);
+                        } else if (maxMemoryMode && pressure > 0.75 && effCtx > 16384) {
                             effCtx = 16384;
                         }
                     }
 
-                    probeLlamaCapabilities(llamaBin);
                     llamaActiveReasoningBudget = enableThinking ? -1 : 0;
 
                     MemoryStats moeMemStats = readRealMemoryStats();
@@ -4535,24 +4668,10 @@ public class KoraOnDevicePlugin extends Plugin {
                         llamaActiveNCpuMoe = dynamicMoeRec.nCpuMoe;
                     }
 
-                    File activeDraftFile = resolvedDraftFile;
-                    if (draftPathInvalid) {
-                        fallbackNotes.add("드래프트 모델 파일이 유효하지 않아 제외됨");
-                    }
-                    if (activeDraftFile != null && !llamaSupportsDraftModelFlag) {
-                        activeDraftFile = null;
-                        fallbackNotes.add("현재 llama-server 바이너리가 드래프트(-md)를 미지원하여 비활성화됨");
-                    }
-                    boolean activeSpecNgram = specNgramEnabled && activeDraftFile == null;
-                    if (specNgramEnabled && activeDraftFile != null) {
-                        fallbackNotes.add("드래프트 모델(-md) 우선 적용 (N-gram 생략)");
-                    } else if (activeSpecNgram && llamaBestNgramSpecType.isEmpty()) {
-                        activeSpecNgram = false;
-                        fallbackNotes.add("현재 llama-server 바이너리가 N-gram 추측 디코딩을 미지원하여 비활성화됨");
-                    }
                     List<String> activeExtraArgs = sanitizedExtraArgs;
                     boolean extraArgsFallbackUsed = false;
                     boolean draftFallbackUsed = false;
+                    boolean mtpFallbackUsed = false;
                     if (!skippedProtectedFlags.isEmpty()) {
                         fallbackNotes.add("보호된 내부 인자 무시됨: " + String.join(", ", skippedProtectedFlags));
                     }
@@ -4586,7 +4705,7 @@ public class KoraOnDevicePlugin extends Plugin {
                         contextShift, useJinja, chatTemplateMode, customChatTemplate,
                         ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
                         bootTimeoutMs, initialHtpDevices, parallelSlots, reasoningFormat, stage1RunsCheck, false,
-                        activeSpecNgram, activeExtraArgs
+                        activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs
                     );
 
                     // If multi-session HTP fails, retry cleanly with 1 HTP session
@@ -4598,7 +4717,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
                             bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
-                            activeSpecNgram, activeExtraArgs
+                            activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs
                         );
                     }
 
@@ -4613,13 +4732,41 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
                             bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
-                            activeSpecNgram, activeExtraArgs
+                            activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs
                         );
                         if (extraRetryErr == null) {
                             firstErr = null;
                             fallbackNotes.add("커스텀 인자 오류로 안전 모드 폴백됨");
                         } else {
                             firstErr = extraRetryErr;
+                        }
+                    }
+
+                    // MTP speculative safety fallback: disable MTP (and external MTP model) and retry once standalone
+                    if (firstErr != null && activeSpecMtp) {
+                        stopLlamaInternal();
+                        System.gc();
+                        boolean hadExternalMtp = activeMtpModelFile != null;
+                        activeSpecMtp = false;
+                        activeMtpModelFile = null;
+                        activeDraftFile = null;
+                        activeSpecNgram = false;
+                        mtpFallbackUsed = true;
+                        String mtpRetryErr = launchLlamaAttempt(
+                            llamaBin, modelFile, resolvedMmproj, null, port, effCtx, effThreads, effThreadsBatch,
+                            effBatch, effUbatch, nglArg, stage1K, stage1V, stage1Fa, effMmap, effMlock,
+                            contextShift, useJinja, chatTemplateMode, customChatTemplate,
+                            ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
+                            bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
+                            false, false, null, specMtpDraftMax, activeExtraArgs
+                        );
+                        if (mtpRetryErr == null) {
+                            firstErr = null;
+                            fallbackNotes.add(hadExternalMtp
+                                ? "외부 MTP 어시스턴트 모델 불일치/메모리 오류로 메인 모델 단독 실행 폴백됨"
+                                : "MTP 헤드 미지원/메모리 오류로 메인 모델 단독 실행 폴백됨");
+                        } else {
+                            firstErr = mtpRetryErr;
                         }
                     }
 
@@ -4636,11 +4783,11 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
                             bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
-                            activeSpecNgram, activeExtraArgs
+                            activeSpecNgram, false, null, specMtpDraftMax, activeExtraArgs
                         );
                         if (draftRetryErr == null) {
                             firstErr = null;
-                            fallbackNotes.add("드래프트 모델(-md) 호환/메모리 오류로 메인 모델 단독 실행 폴백됨");
+                            fallbackNotes.add("드래프트 모델(-md) 오류로 메인 모델 단독 실행 폴백됨");
                         } else {
                             firstErr = draftRetryErr;
                         }
@@ -4656,7 +4803,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
                             bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
-                            false, activeExtraArgs
+                            false, false, null, specMtpDraftMax, activeExtraArgs
                         );
                         if (ngramRetryErr == null) {
                             firstErr = null;
@@ -4687,7 +4834,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, "vulkan", maxMemoryMode, noMmprojOffload,
                             bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
-                            activeSpecNgram, activeExtraArgs
+                            activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs
                         );
                         if (vkErr == null) {
                             firstErr = null;
@@ -4715,7 +4862,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, "vulkan", maxMemoryMode, noMmprojOffload,
                             bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
-                            activeSpecNgram, activeExtraArgs
+                            activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs
                         );
                         if (vkRetryErr == null) {
                             firstErr = null;
@@ -4743,7 +4890,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, "vulkan", maxMemoryMode, noMmprojOffload,
                             bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, true,
-                            activeSpecNgram, activeExtraArgs
+                            activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs
                         );
                         if (vkFp32Err == null) {
                             firstErr = null;
@@ -4771,7 +4918,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, "opencl", maxMemoryMode, noMmprojOffload,
                             bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
-                            activeSpecNgram, activeExtraArgs
+                            activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs
                         );
                         if (oclErr == null) {
                             firstErr = null;
@@ -4795,7 +4942,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, "vulkan", maxMemoryMode, noMmprojOffload,
                             bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
-                            activeSpecNgram, activeExtraArgs
+                            activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs
                         );
                         if (vkOclErr == null) {
                             firstErr = null;
@@ -4827,7 +4974,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, "cpu", true, resolvedMmproj != null,
                             Math.max(bootTimeoutMs, 150_000L), 1, parallelSlots, reasoningFormat, false, false,
-                            false, Collections.emptyList()
+                            false, false, null, specMtpDraftMax, Collections.emptyList()
                         );
                         if (rescueErr == null) {
                             firstErr = null;
@@ -4836,6 +4983,11 @@ public class KoraOnDevicePlugin extends Plugin {
                             if (activeDraftFile != null) {
                                 draftFallbackUsed = true;
                                 activeDraftFile = null;
+                            }
+                            if (activeSpecMtp) {
+                                mtpFallbackUsed = true;
+                                activeSpecMtp = false;
+                                activeMtpModelFile = null;
                             }
                             if (stageUsedGpuOrNpu) {
                                 fallbackNotes.add("가속기 검증/로딩 실패 → CPU 안전모드(F16 KV)");
@@ -4855,8 +5007,20 @@ public class KoraOnDevicePlugin extends Plugin {
                     if (extraArgsFallbackUsed && !fallbackNotes.contains("커스텀 인자 오류로 안전 모드 폴백됨")) {
                         fallbackNotes.add("커스텀 인자 오류로 안전 모드 폴백됨");
                     }
-                    if (draftFallbackUsed && !fallbackNotes.contains("드래프트 모델(-md) 호환/메모리 오류로 메인 모델 단독 실행 폴백됨")) {
-                        fallbackNotes.add("드래프트 모델(-md) 호환/메모리 오류로 메인 모델 단독 실행 폴백됨");
+                    if (draftFallbackUsed && !fallbackNotes.contains("드래프트 모델(-md) 오류로 메인 모델 단독 실행 폴백됨")) {
+                        fallbackNotes.add("드래프트 모델(-md) 오류로 메인 모델 단독 실행 폴백됨");
+                    }
+                    if (mtpFallbackUsed) {
+                        boolean hasMtpNote = false;
+                        for (String n : fallbackNotes) {
+                            if (n.contains("MTP")) {
+                                hasMtpNote = true;
+                                break;
+                            }
+                        }
+                        if (!hasMtpNote) {
+                            fallbackNotes.add("MTP 추측 디코딩 오류로 메인 모델 단독 실행 폴백됨");
+                        }
                     }
 
                     String detected = llamaActiveBackend;
@@ -4908,6 +5072,8 @@ public class KoraOnDevicePlugin extends Plugin {
                     llamaFallbackReason = fallbackReasonJoined;
                     llamaExtraArgsFallback = extraArgsFallbackUsed;
                     llamaDraftFallback = draftFallbackUsed;
+                    llamaMtpFallback = mtpFallbackUsed;
+                    llamaMemoryPressureWarning = memoryPressureWarningText;
 
                     JSObject ret = new JSObject();
                     ret.put("ok", true);
@@ -4920,8 +5086,15 @@ public class KoraOnDevicePlugin extends Plugin {
                     ret.put("specNgramActive", llamaSpecNgramActive);
                     ret.put("specNgramType", llamaSpecNgramActive ? llamaActiveSpecNgramType : llamaBestNgramSpecType);
                     ret.put("specNgramSupported", llamaCapsProbed && !llamaBestNgramSpecType.isEmpty());
+                    ret.put("specMtpActive", llamaSpecMtpActive);
+                    ret.put("specMtpType", llamaSpecMtpActive ? llamaActiveSpecMtpType : llamaBestMtpSpecType);
+                    ret.put("specMtpSupported", llamaCapsProbed && llamaSupportsMtpSpec);
+                    ret.put("specMtpModelPath", llamaLoadedMtpModelPath);
+                    ret.put("specMtpDraftMax", llamaActiveSpecMtpDraftMax);
                     ret.put("extraArgsFallback", extraArgsFallbackUsed);
                     ret.put("draftFallback", draftFallbackUsed);
+                    ret.put("mtpFallback", mtpFallbackUsed);
+                    ret.put("memoryPressureWarning", memoryPressureWarningText);
                     ret.put("port", port);
                     ret.put("localApiToken", getOrCreateLocalLlmApiToken());
                     ret.put("backend", detected);
@@ -4972,15 +5145,42 @@ public class KoraOnDevicePlugin extends Plugin {
                     } else {
                         llamaBestNgramSpecType = "";
                     }
+                    if (helpOut.contains("draft-mtp")) {
+                        llamaBestMtpSpecType = "draft-mtp";
+                    } else if (Pattern.compile("(?<![A-Za-z0-9_-])mtp(?![A-Za-z0-9_-])").matcher(helpOut).find()) {
+                        llamaBestMtpSpecType = "mtp";
+                    } else {
+                        llamaBestMtpSpecType = "";
+                    }
                 } else {
                     llamaBestNgramSpecType = "";
+                    llamaBestMtpSpecType = "";
                 }
+                llamaSupportsMtpSpec = !llamaBestMtpSpecType.isEmpty();
                 llamaSupportsSpecNgramSizeNFlag = helpOut.contains("--spec-ngram-size-n");
+                llamaSupportsSpecDraftNMaxFlag = helpOut.contains("--spec-draft-n-max");
                 llamaSupportsDraftMaxFlag = helpOut.contains("--draft-max");
+                if (llamaSupportsSpecDraftNMaxFlag) {
+                    llamaBestDraftMaxFlag = "--spec-draft-n-max";
+                } else if (llamaSupportsDraftMaxFlag) {
+                    llamaBestDraftMaxFlag = "--draft-max";
+                } else {
+                    llamaBestDraftMaxFlag = "";
+                }
                 llamaSupportsDraftMinFlag = helpOut.contains("--draft-min");
-                llamaSupportsDraftModelFlag = helpOut.contains("--model-draft")
-                    || helpOut.contains("-md ")
-                    || helpOut.contains("-md,");
+                llamaSupportsSpecDraftModelFlag = helpOut.contains("--spec-draft-model");
+                boolean hasModelDraft = helpOut.contains("--model-draft");
+                boolean hasShortMd = helpOut.contains("-md ") || helpOut.contains("-md,");
+                llamaSupportsDraftModelFlag = llamaSupportsSpecDraftModelFlag || hasModelDraft || hasShortMd;
+                if (llamaSupportsSpecDraftModelFlag) {
+                    llamaBestDraftModelFlag = "--spec-draft-model";
+                } else if (hasModelDraft) {
+                    llamaBestDraftModelFlag = "--model-draft";
+                } else if (hasShortMd) {
+                    llamaBestDraftModelFlag = "-md";
+                } else {
+                    llamaBestDraftModelFlag = "";
+                }
                 llamaSupportsSlotSavePathFlag = helpOut.contains("--slot-save-path");
                 llamaSupportsCpuMoeFlag = helpOut.contains("--cpu-moe") || helpOut.contains("-cmoe");
                 llamaSupportsNCpuMoeFlag = helpOut.contains("--n-cpu-moe") || helpOut.contains("-ncmoe");
@@ -5108,6 +5308,9 @@ public class KoraOnDevicePlugin extends Plugin {
         boolean runInferenceSmokeTest,
         boolean vulkanDisableF16,
         boolean specNgramActive,
+        boolean specMtpActive,
+        File mtpModelFile,
+        int specMtpDraftMax,
         List<String> extraArgs
     ) throws Exception {
         int effContextSize = Math.max(512, contextSize);
@@ -5119,11 +5322,19 @@ public class KoraOnDevicePlugin extends Plugin {
         llamaLoadedModel = modelFile.getName();
         llamaLoadedPath = modelFile.getAbsolutePath();
         llamaLoadedMmprojPath = mmprojFile != null ? mmprojFile.getAbsolutePath() : "";
-        llamaLoadedDraftPath = draftFile != null ? draftFile.getAbsolutePath() : "";
-        llamaSpecNgramActive = specNgramActive && draftFile == null && !llamaBestNgramSpecType.isEmpty();
+        llamaSpecMtpActive = specMtpActive && llamaSupportsMtpSpec && !llamaBestMtpSpecType.isEmpty();
+        llamaActiveSpecMtpType = llamaSpecMtpActive ? llamaBestMtpSpecType : "";
+        llamaLoadedMtpModelPath = (llamaSpecMtpActive && mtpModelFile != null && !llamaBestDraftModelFlag.isEmpty())
+            ? mtpModelFile.getAbsolutePath()
+            : "";
+        llamaActiveSpecMtpDraftMax = llamaSpecMtpActive ? Math.max(1, Math.min(4, specMtpDraftMax)) : 0;
+        llamaLoadedDraftPath = (!llamaSpecMtpActive && draftFile != null) ? draftFile.getAbsolutePath() : "";
+        llamaSpecNgramActive = !llamaSpecMtpActive && specNgramActive && draftFile == null && !llamaBestNgramSpecType.isEmpty();
         llamaActiveSpecNgramType = llamaSpecNgramActive ? llamaBestNgramSpecType : "";
         llamaExtraArgsFallback = false;
         llamaDraftFallback = false;
+        llamaMtpFallback = false;
+        llamaMemoryPressureWarning = "";
         llamaActiveBackend = "";
         llamaBackendKind = "";
         llamaFallbackReason = "";
@@ -5292,11 +5503,30 @@ public class KoraOnDevicePlugin extends Plugin {
             cmd.add(String.valueOf(ropeFreqScale));
         }
 
-        if (draftFile != null) {
-            cmd.add("-md");
-            cmd.add(draftFile.getAbsolutePath());
-            if (llamaSupportsDraftMaxFlag && !hasCliFlag(extraArgs, "--draft-max", "--draft")) {
-                cmd.add("--draft-max");
+        if (llamaSpecMtpActive) {
+            if (!hasCliFlag(extraArgs, "--spec-type")) {
+                cmd.add("--spec-type");
+                cmd.add(llamaBestMtpSpecType);
+            }
+            if (mtpModelFile != null
+                    && !llamaBestDraftModelFlag.isEmpty()
+                    && !hasCliFlag(extraArgs, "--spec-draft-model", "--model-draft", "-md")) {
+                cmd.add(llamaBestDraftModelFlag);
+                cmd.add(mtpModelFile.getAbsolutePath());
+            }
+            if (!llamaBestDraftMaxFlag.isEmpty()
+                    && !hasCliFlag(extraArgs, "--spec-draft-n-max", "--draft-max", "--draft", "--draft-n")) {
+                cmd.add(llamaBestDraftMaxFlag);
+                cmd.add(String.valueOf(llamaActiveSpecMtpDraftMax));
+            }
+        } else if (draftFile != null) {
+            if (!hasCliFlag(extraArgs, "--spec-draft-model", "--model-draft", "-md")) {
+                cmd.add(!llamaBestDraftModelFlag.isEmpty() ? llamaBestDraftModelFlag : "-md");
+                cmd.add(draftFile.getAbsolutePath());
+            }
+            if (!llamaBestDraftMaxFlag.isEmpty()
+                    && !hasCliFlag(extraArgs, "--spec-draft-n-max", "--draft-max", "--draft", "--draft-n")) {
+                cmd.add(llamaBestDraftMaxFlag);
                 cmd.add("6");
             }
         } else if (llamaSpecNgramActive) {
@@ -5304,8 +5534,9 @@ public class KoraOnDevicePlugin extends Plugin {
                 cmd.add("--spec-type");
                 cmd.add(llamaBestNgramSpecType);
             }
-            if (llamaSupportsDraftMaxFlag && !hasCliFlag(extraArgs, "--draft-max", "--draft")) {
-                cmd.add("--draft-max");
+            if (!llamaBestDraftMaxFlag.isEmpty()
+                    && !hasCliFlag(extraArgs, "--spec-draft-n-max", "--draft-max", "--draft", "--draft-n")) {
+                cmd.add(llamaBestDraftMaxFlag);
                 cmd.add("6");
             }
             if (llamaSupportsDraftMinFlag && !hasCliFlag(extraArgs, "--draft-min")) {
@@ -5360,8 +5591,14 @@ public class KoraOnDevicePlugin extends Plugin {
                 llamaLoadedDraftPath = "";
                 llamaSpecNgramActive = false;
                 llamaActiveSpecNgramType = "";
+                llamaSpecMtpActive = false;
+                llamaActiveSpecMtpType = "";
+                llamaLoadedMtpModelPath = "";
+                llamaActiveSpecMtpDraftMax = 0;
                 llamaExtraArgsFallback = false;
                 llamaDraftFallback = false;
+                llamaMtpFallback = false;
+                llamaMemoryPressureWarning = "";
                 llamaActiveBackend = "";
                 llamaBackendKind = "";
                 llamaFallbackReason = "";
@@ -8921,8 +9158,14 @@ public class KoraOnDevicePlugin extends Plugin {
         llamaLoadedDraftPath = "";
         llamaSpecNgramActive = false;
         llamaActiveSpecNgramType = "";
+        llamaSpecMtpActive = false;
+        llamaActiveSpecMtpType = "";
+        llamaLoadedMtpModelPath = "";
+        llamaActiveSpecMtpDraftMax = 0;
         llamaExtraArgsFallback = false;
         llamaDraftFallback = false;
+        llamaMtpFallback = false;
+        llamaMemoryPressureWarning = "";
         llamaActiveBackend = "";
         llamaBackendKind = "";
         llamaFallbackReason = "";
@@ -17446,6 +17689,9 @@ public class KoraOnDevicePlugin extends Plugin {
                     false,
                     false,
                     false,
+                    false,
+                    null,
+                    2,
                     Collections.emptyList()
                 );
 
@@ -17485,6 +17731,9 @@ public class KoraOnDevicePlugin extends Plugin {
                         false,
                         false,
                         false,
+                        false,
+                        null,
+                        2,
                         Collections.emptyList()
                     );
                 }
@@ -17562,6 +17811,9 @@ public class KoraOnDevicePlugin extends Plugin {
                             false,
                             false,
                             false,
+                            false,
+                            null,
+                            2,
                             Collections.emptyList()
                         );
                         if (restoreErr == null && savedMainSlot0SnapshotReady) {

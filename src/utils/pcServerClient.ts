@@ -49,6 +49,9 @@ export interface PcServerLlmPreset {
   draft_model_id: string;
   spec_draft_n_max: number;
   spec_draft_p_min: number;
+  specMtpEnabled?: boolean;
+  specMtpModelPath?: string;
+  specMtpDraftMax?: number;
   jinja: boolean;
   enable_thinking: 'auto' | 'on' | 'off';
   temperature: number;

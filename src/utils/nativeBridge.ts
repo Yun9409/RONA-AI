@@ -67,6 +67,16 @@ export interface OnDeviceEngineStatus {
   llamaSpecNgramSupported?: boolean;
   llamaSpecNgramType?: string;
   llamaSpecNgramActive?: boolean;
+  llamaSupportsMtpSpec?: boolean;
+  llamaBestMtpSpecType?: string;
+  llamaSpecMtpActive?: boolean;
+  llamaSpecMtpType?: string;
+  llamaLoadedMtpModelPath?: string;
+  llamaSpecMtpDraftMax?: number;
+  llamaMtpFallback?: boolean;
+  llamaBestDraftModelFlag?: string;
+  llamaBestDraftMaxFlag?: string;
+  llamaMemoryPressureWarning?: string;
   llamaHasHexagon?: boolean;
   llamaSupportsCpuMoe?: boolean;
   llamaSupportsNCpuMoe?: boolean;
@@ -227,6 +237,9 @@ export interface StartLlamaParams {
   enableThinking?: boolean;
   vulkanSafeMode?: boolean;
   specNgramEnabled?: boolean;
+  specMtpEnabled?: boolean;
+  specMtpModelPath?: string;
+  specMtpDraftMax?: number;
   draftModelPath?: string;
   extraArgs?: string;
 }
@@ -241,6 +254,7 @@ export interface StartLlamaResult {
   backend?: string;
   backendKind?: string;
   fallbackReason?: string;
+  memoryPressureWarning?: string;
   mmprojPath?: string;
   hasVision?: boolean;
   memoryRescueMode?: boolean;
@@ -254,8 +268,14 @@ export interface StartLlamaResult {
   specNgramActive?: boolean;
   specNgramType?: string;
   specNgramSupported?: boolean;
+  specMtpActive?: boolean;
+  specMtpType?: string;
+  specMtpSupported?: boolean;
+  specMtpModelPath?: string;
+  specMtpDraftMax?: number;
   extraArgsFallback?: boolean;
   draftFallback?: boolean;
+  mtpFallback?: boolean;
 }
 
 export interface NativeDownloadStatus {
@@ -1751,6 +1771,15 @@ export function buildStartLlamaParams(
   const rawDraft = (settings.llamaDraftModelPath || '').trim();
   const safeDraft =
     rawDraft && rawDraft.toLowerCase() !== modelPath.trim().toLowerCase() ? rawDraft : undefined;
+  const rawMtpModel = (settings.llamaSpecMtpModelPath || '').trim();
+  const safeMtpModel =
+    rawMtpModel && rawMtpModel.toLowerCase() !== modelPath.trim().toLowerCase()
+      ? rawMtpModel
+      : undefined;
+  const effMtpDraftMax =
+    typeof settings.llamaSpecMtpDraftMax === 'number' && Number.isFinite(settings.llamaSpecMtpDraftMax)
+      ? Math.max(1, Math.min(4, Math.round(settings.llamaSpecMtpDraftMax)))
+      : 2;
   return {
     modelPath,
     port: 8080,
@@ -1784,6 +1813,9 @@ export function buildStartLlamaParams(
     enableThinking: settings.enableThinking !== false,
     vulkanSafeMode: settings.llamaVulkanSafeMode !== false,
     specNgramEnabled: Boolean(settings.llamaSpecNgramEnabled),
+    specMtpEnabled: Boolean(settings.llamaSpecMtpEnabled),
+    specMtpModelPath: safeMtpModel,
+    specMtpDraftMax: effMtpDraftMax,
     draftModelPath: safeDraft,
     extraArgs: (settings.llamaExtraArgs || '').trim() || undefined,
   };

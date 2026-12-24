@@ -266,6 +266,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
       if (m.filePath?.trim()) out.add(m.filePath.trim());
     }
     if (cur.llamaDraftModelPath?.trim()) out.add(cur.llamaDraftModelPath.trim());
+    if (cur.llamaSpecMtpModelPath?.trim()) out.add(cur.llamaSpecMtpModelPath.trim());
     if (cur.mlKitGenAi?.customFeatureModels) {
       for (const slot of Object.values(cur.mlKitGenAi.customFeatureModels)) {
         if (slot?.path?.trim()) out.add(slot.path.trim());
@@ -504,7 +505,9 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         (!isMmproj && settings.activeLocalModelId === m.id) ||
           (isMmproj && settings.llamaMmprojModelId === m.id) ||
           (settings.llamaDraftModelPath &&
-            settings.llamaDraftModelPath.trim().toLowerCase() === normPath)
+            settings.llamaDraftModelPath.trim().toLowerCase() === normPath) ||
+          (settings.llamaSpecMtpModelPath &&
+            settings.llamaSpecMtpModelPath.trim().toLowerCase() === normPath)
       );
       out.push({
         key: `local:${m.id}`,
@@ -759,6 +762,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
     settings.activeLocalModelId,
     settings.activeLoras,
     settings.llamaDraftModelPath,
+    settings.llamaSpecMtpModelPath,
     settings.llamaMmprojModelId,
     vaultFiles,
   ]);
@@ -1216,6 +1220,12 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         ) {
           onUpdateSettings({ llamaDraftModelPath: res.path });
         }
+        if (
+          settings.llamaSpecMtpModelPath &&
+          settings.llamaSpecMtpModelPath.trim().toLowerCase() === oldLower
+        ) {
+          onUpdateSettings({ llamaSpecMtpModelPath: res.path });
+        }
       } else if (item.sdModel) {
         const curStudio = resolveSdStudioSettings(settingsRef.current.sdStudio);
         const nextModels = curStudio.models.map((m) => {
@@ -1484,6 +1494,9 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         if (cur.llamaMmprojModelId === lm.id) patch.llamaMmprojModelId = '';
         if (normPath && (cur.llamaDraftModelPath || '').trim().toLowerCase() === normPath) {
           patch.llamaDraftModelPath = '';
+        }
+        if (normPath && (cur.llamaSpecMtpModelPath || '').trim().toLowerCase() === normPath) {
+          patch.llamaSpecMtpModelPath = '';
         }
         if (cur.llmModelName === lm.fileName || cur.llmModelName === lm.name) {
           patch.llmModelName = '';

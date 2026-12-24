@@ -1106,6 +1106,12 @@ export interface EngineSettings {
   llamaMaxMemoryMode: boolean;
   /** Enable N-gram speculative decoding (--spec-type) on llama-server when supported */
   llamaSpecNgramEnabled?: boolean;
+  /** Enable MTP speculative decoding (--spec-type draft-mtp / mtp) on llama-server when supported */
+  llamaSpecMtpEnabled?: boolean;
+  /** External MTP assistant GGUF path (e.g. Gemma 4 MTP assistant); empty uses model-embedded MTP */
+  llamaSpecMtpModelPath?: string;
+  /** Draft token max count for MTP speculative decoding (1~4, default 2) */
+  llamaSpecMtpDraftMax?: number;
   /** Private vault GGUF path for speculative draft model (-md) */
   llamaDraftModelPath?: string;
   /** Manual decode threads (-t) for llama-server (0 = auto) */

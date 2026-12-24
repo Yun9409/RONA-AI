@@ -934,12 +934,24 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
       exitSelectionMode();
     };
     const onGalleryUpdated = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ addedCount?: number }>).detail;
+      const detail = (ev as CustomEvent<{ addedCount?: number; deletedCount?: number; deletedIds?: string[] }>).detail;
       void loadGalleryImagesFromIdb()
         .then((latest) => {
           if (!mountedRef.current) return;
           setItems(latest);
           setBrokenMediaIds(new Set());
+          const latestIds = new Set(latest.map((item) => item.id));
+          setSelectedId((prev) => (prev && !latestIds.has(prev) ? null : prev));
+          setSelectedIds((prev) => {
+            if (prev.size === 0) return prev;
+            let changed = false;
+            const next = new Set<string>();
+            for (const id of prev) {
+              if (latestIds.has(id)) next.add(id);
+              else changed = true;
+            }
+            return changed ? next : prev;
+          });
           if (!syncInFlightRef.current && detail?.addedCount && detail.addedCount > 0) {
             showToast(`새 미디어 ${detail.addedCount}개를 불러왔습니다.`);
           }

@@ -9,7 +9,9 @@ import {
   buildRawBlobUploadInit,
   endEchoSuppression,
   isEchoSuppressed,
+  isSyncTombstoned,
   loadPreSyncSnapshots,
+  loadSyncTombstones,
   recordSyncDeletions,
   rollbackLastPreSyncSnapshot,
   runRonaSyncNow,
@@ -19,6 +21,10 @@ import {
   selectUnsyncedGalleryItemsNewestFirst,
   syncRisuDataWithHub,
 } from '../src/utils/ronaSyncClient.ts';
+import {
+  clearAllGalleryItemsCompletely,
+  deleteGalleryItemsCompletely,
+} from '../src/utils/imageGalleryIdb.ts';
 import {
   buildRisuSyncRecordId,
   isSyncableRisuKey,
@@ -73,13 +79,26 @@ describe('RONA Sync LWW · 미수정 플레이스홀더 차단 · 툼스톤 · �
 
   beforeEach(() => {
     globalThis.localStorage = createMemoryStorage();
+    const listeners = new Map();
     globalThis.window = {
       setTimeout,
       clearTimeout,
       setInterval,
       clearInterval,
-      addEventListener: () => {},
-      removeEventListener: () => {},
+      addEventListener: (type, fn) => {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener: (type, fn) => {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatchEvent: (ev) => {
+        const set = listeners.get(ev?.type);
+        if (set) {
+          for (const fn of Array.from(set)) fn(ev);
+        }
+        return true;
+      },
     };
   });
 
@@ -843,5 +862,407 @@ describe('RONA Sync LWW · 미수정 플레이스홀더 차단 · 툼스톤 · �
       Array.from(phoneConflictAdapter.storeMap.get('main::database/database.bin').bytes),
       Array.from(dbV2)
     );
+  });
+
+  it('⑪ deleteGalleryItemsCompletely / clearAllGalleryItemsCompletely 호출 시 galleryMeta:<id> 툼스톤 및 수동 모드 대기열이 기록된다', async () => {
+    const pushedPayloads = [];
+    globalThis.fetch = async (url, init) => {
+      if (String(url).endsWith('/api/sync/push')) {
+        pushedPayloads.push(JSON.parse(String(init?.body || '{}')));
+        return new Response(JSON.stringify({ ok: true, cursor: 1, applied: 1, merged: 0, skipped: 0, records: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('', { status: 404 });
+    };
+
+    const makeItem = (id) => ({
+      id,
+      prompt: `prompt-${id}`,
+      createdAt: '2026-12-24T06:00:00.000Z',
+      dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    });
+
+    // 1) manual 모드: 네트워크 즉시 전송 없이 로컬 툼스톤 + pendingQueue에 보존되어야 함
+    saveRonaSyncPrefs({ enabled: true, syncMode: 'manual' });
+    const detachManual = attachRonaSyncHost({
+      getSettings: () => ({ pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' }),
+      getSnapshot: () => makeBaseSnapshot(),
+      onApplyPulled: () => {},
+    });
+
+    await deleteGalleryItemsCompletely([makeItem('gal-del-a'), makeItem('gal-del-b')]);
+    await deleteGalleryItemsCompletely([makeItem('gal-skip-echo')], { skipSyncDeletion: true });
+    await clearAllGalleryItemsCompletely([makeItem('gal-clear-c'), makeItem('gal-clear-d')]);
+    await new Promise((r) => setTimeout(r, 30));
+    detachManual();
+
+    assert.equal(isSyncTombstoned('galleryMeta', 'gal-del-a'), true);
+    assert.equal(isSyncTombstoned('galleryMeta', 'gal-del-b'), true);
+    assert.equal(isSyncTombstoned('galleryMeta', 'gal-clear-c'), true);
+    assert.equal(isSyncTombstoned('galleryMeta', 'gal-clear-d'), true);
+    assert.equal(
+      isSyncTombstoned('galleryMeta', 'gal-skip-echo'),
+      false,
+      'skipSyncDeletion: true 호출은 툼스톤을 기록하면 안 됨'
+    );
+
+    const tombs = loadSyncTombstones();
+    assert.ok(tombs['galleryMeta:gal-del-a']?.deletedAt > 0);
+    assert.ok(tombs['galleryMeta:gal-clear-c']?.deletedAt > 0);
+
+    const rawQueue = JSON.parse(globalThis.localStorage.getItem('rona_sync_pending_queue_v1') || '[]');
+    const queuedIds = new Set(rawQueue.filter((q) => q.namespace === 'galleryMeta' && q.deleted).map((q) => q.id));
+    assert.deepEqual(
+      Array.from(queuedIds).sort(),
+      ['gal-clear-c', 'gal-clear-d', 'gal-del-a', 'gal-del-b'],
+      'manual 모드에서도 galleryMeta 삭제 툼스톤이 pendingQueue에 보존되어야 함'
+    );
+    assert.equal(pushedPayloads.length, 0, 'manual 모드에서는 자동 /api/sync/push가 즉시 호출되지 않아야 함');
+
+    // 2) on_change 모드: 삭제 즉시 디바운스 없이 /api/sync/push로 전송되어야 함
+    saveRonaSyncPrefs({ enabled: true, syncMode: 'on_change' });
+    const detachAuto = attachRonaSyncHost({
+      getSettings: () => ({ pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' }),
+      getSnapshot: () => makeBaseSnapshot(),
+      onApplyPulled: () => {},
+    });
+    await deleteGalleryItemsCompletely([makeItem('gal-auto-del')]);
+    await new Promise((r) => setTimeout(r, 60));
+    detachAuto();
+
+    assert.equal(isSyncTombstoned('galleryMeta', 'gal-auto-del'), true);
+    const autoTombPush = pushedPayloads.find((p) =>
+      (p.changes || []).some((c) => c.namespace === 'galleryMeta' && c.id === 'gal-auto-del' && c.deleted === true)
+    );
+    assert.ok(autoTombPush, 'on_change 모드에서 갤러리 삭제 툼스톤이 즉시 /api/sync/push로 전송되어야 함');
+  });
+
+  it('⑫ applyPulledRecordsToLocal이 원격 galleryMeta 삭제 툼스톤을 수신하면 로컬 갤러리에서 실제 삭제하고 kora:gallery-updated를 발행하며 에코 푸시를 차단한다', async () => {
+    let echoPushCount = 0;
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/api/sync/push')) {
+        echoPushCount += 1;
+        return new Response(JSON.stringify({ ok: true, cursor: 99, applied: 0, merged: 0, skipped: 0, records: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('', { status: 404 });
+    };
+
+    const localGallery = [
+      {
+        id: 'gal-remote-del',
+        prompt: 'to be removed remotely',
+        createdAt: '2026-12-24T05:00:00.000Z',
+        dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      },
+      {
+        id: 'gal-stay',
+        prompt: 'must remain',
+        createdAt: '2026-12-24T05:10:00.000Z',
+        dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      },
+    ];
+    const deleteCalls = [];
+    const galleryEvents = [];
+    globalThis.window.addEventListener('kora:gallery-updated', (ev) => {
+      galleryEvents.push(ev.detail);
+    });
+
+    const tombstones = {};
+    const syncedHashes = {
+      'galleryMeta:gal-remote-del': { hash: 'hash-del', updatedAt: 1000 },
+      'galleryMeta:gal-stay': { hash: 'hash-stay', updatedAt: 1000 },
+    };
+    const prefs = {
+      enabled: true,
+      namespaces: [...ALL_SYNC_NAMESPACES],
+      syncGalleryBlobs: true,
+      syncMode: 'on_change',
+    };
+
+    const res = await applyPulledRecordsToLocal(
+      { pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' },
+      [
+        {
+          id: 'gal-remote-del',
+          namespace: 'galleryMeta',
+          updatedAt: 600_000,
+          deleted: true,
+          deletedAt: 600_000,
+          deviceId: 'pc-peer',
+          cursor: 12,
+          payload: null,
+        },
+      ],
+      makeBaseSnapshot(),
+      prefs,
+      tombstones,
+      syncedHashes,
+      {
+        loadGallery: async () => [...localGallery],
+        deleteGallery: async (targets, opts) => {
+          deleteCalls.push({
+            ids: targets.map((t) => t.id),
+            skipSyncDeletion: Boolean(opts?.skipSyncDeletion),
+            echoSuppressedDuringDelete: isEchoSuppressed(),
+          });
+          const removeIds = new Set(targets.map((t) => t.id));
+          for (let i = localGallery.length - 1; i >= 0; i -= 1) {
+            if (removeIds.has(localGallery[i].id)) localGallery.splice(i, 1);
+          }
+          return { deletedCount: targets.length, nativeDeleted: 0 };
+        },
+      }
+    );
+
+    assert.equal(res.deletedGalleryCount, 1);
+    assert.deepEqual(res.deletedGalleryIds, ['gal-remote-del']);
+    assert.deepEqual(localGallery.map((g) => g.id), ['gal-stay'], '원격 툼스톤 대상이 로컬 갤러리에서 실제 삭제되어야 함');
+    assert.equal(deleteCalls.length, 1);
+    assert.deepEqual(deleteCalls[0].ids, ['gal-remote-del']);
+    assert.equal(deleteCalls[0].skipSyncDeletion, true, '원격 삭제 반영 시 skipSyncDeletion: true가 전달되어야 함');
+    assert.equal(deleteCalls[0].echoSuppressedDuringDelete, true, '원격 삭제 반영 중 isEchoSuppressed가 true여야 함');
+    assert.equal(tombstones['galleryMeta:gal-remote-del']?.deleted, true);
+    assert.equal(res.tombstonesMutated, true);
+    assert.equal(syncedHashes['galleryMeta:gal-remote-del'], undefined, '삭제된 항목의 syncedHashes가 정리되어야 함');
+    assert.ok(syncedHashes['galleryMeta:gal-stay'], '미삭제 항목의 syncedHashes는 유지되어야 함');
+    assert.ok(
+      galleryEvents.some((d) => d?.deletedCount === 1 && Array.isArray(d?.deletedIds) && d.deletedIds.includes('gal-remote-del')),
+      'kora:gallery-updated 이벤트가 발행되어야 함'
+    );
+    assert.equal(echoPushCount, 0, '원격 삭제 반영 시 에코 푸시가 0회여야 함');
+  });
+
+  it('⑬ 수동 동기화에서 삭제 툼스톤을 Pull/Gallery Reconcile보다 먼저 push하고, 로컬 툼스톤 항목은 Gallery Reconcile에서 절대 좀비 부활하지 않는다', async () => {
+    const pngBytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+    const validSha = 'a'.repeat(64);
+    const settings = { pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' };
+
+    const hubGallery = new Map([
+      [
+        'gal-manual-del',
+        {
+          id: 'gal-manual-del',
+          namespace: 'galleryMeta',
+          updatedAt: 500_000,
+          deviceId: 'phone-a',
+          cursor: 1,
+          payload: {
+            id: 'gal-manual-del',
+            prompt: 'deleted locally in manual mode',
+            createdAt: '2026-12-24T04:00:00.000Z',
+            blobSha256: validSha,
+            blobMimeType: 'image/png',
+          },
+        },
+      ],
+      [
+        'gal-zombie-blocked',
+        {
+          id: 'gal-zombie-blocked',
+          namespace: 'galleryMeta',
+          updatedAt: 500_000,
+          deviceId: 'phone-a',
+          cursor: 2,
+          payload: {
+            id: 'gal-zombie-blocked',
+            prompt: 'already tombstoned locally',
+            createdAt: '2026-12-24T04:05:00.000Z',
+            blobSha256: validSha,
+            blobMimeType: 'image/png',
+          },
+        },
+      ],
+      [
+        'gal-legit-missing',
+        {
+          id: 'gal-legit-missing',
+          namespace: 'galleryMeta',
+          updatedAt: 500_000,
+          deviceId: 'phone-a',
+          cursor: 3,
+          payload: {
+            id: 'gal-legit-missing',
+            prompt: 'should be pulled by reconcile',
+            createdAt: '2026-12-24T04:10:00.000Z',
+            blobSha256: validSha,
+            blobMimeType: 'image/png',
+          },
+        },
+      ],
+    ]);
+
+    let hubCursor = 5;
+    let trackPhase = false;
+    const callOrder = [];
+    const pushedRecords = [];
+    let reconcileCalled = false;
+
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      if (u.endsWith(`/api/sync/blobs/${validSha}`)) {
+        return new Response(pngBytes, {
+          status: 200,
+          headers: { 'Content-Type': 'image/png', 'Content-Length': String(pngBytes.byteLength) },
+        });
+      }
+      if (u.endsWith('/api/sync/push')) {
+        const body = JSON.parse(String(init.body || '{}'));
+        const changes = body.changes || [];
+        if (trackPhase) {
+          callOrder.push({ kind: 'push', ids: changes.map((c) => `${c.namespace}:${c.id}:${Boolean(c.deleted)}`) });
+          pushedRecords.push(...changes);
+        }
+        for (const ch of changes) {
+          if (ch.namespace === 'galleryMeta' && (ch.deleted || ch.deletedAt)) {
+            hubCursor += 1;
+            hubGallery.set(ch.id, {
+              id: ch.id,
+              namespace: 'galleryMeta',
+              updatedAt: ch.deletedAt || ch.updatedAt,
+              deleted: true,
+              deletedAt: ch.deletedAt || ch.updatedAt,
+              deviceId: body.deviceId || 'dev',
+              cursor: hubCursor,
+              payload: null,
+            });
+          }
+        }
+        return new Response(JSON.stringify({ ok: true, cursor: hubCursor, applied: changes.length, merged: 0, skipped: 0, records: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u.endsWith('/api/sync/status')) {
+        if (trackPhase) callOrder.push({ kind: 'status' });
+        const activeGalleryCount = Array.from(hubGallery.values()).filter((r) => !r.deleted && !r.deletedAt).length;
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            cursor: hubCursor,
+            lastUpdatedAt: Date.now(),
+            counts: { characters: 0, chats: 0, ltm: 0, presets: 0, galleryMeta: activeGalleryCount, risuData: 0, blobs: 1 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u.endsWith('/api/sync/pull')) {
+        const body = JSON.parse(String(init.body || '{}'));
+        const isReconcile =
+          body.sinceCursor === 0 &&
+          Array.isArray(body.namespaces) &&
+          body.namespaces.length === 1 &&
+          body.namespaces[0] === 'galleryMeta';
+        if (trackPhase) {
+          callOrder.push({ kind: isReconcile ? 'reconcile' : 'pull', sinceCursor: body.sinceCursor });
+          if (isReconcile) reconcileCalled = true;
+        }
+        const recs = isReconcile
+          ? Array.from(hubGallery.values())
+          : Array.from(hubGallery.values()).filter((r) => r.cursor > Number(body.sinceCursor || 0));
+        return new Response(
+          JSON.stringify({ ok: true, cursor: hubCursor, sinceCursor: body.sinceCursor || 0, records: recs }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('', { status: 404 });
+    };
+
+    // 로컬에는 2장(gal-local-only-1, gal-local-only-2)이 있고, 허브 활성은 2장(gal-zombie-blocked, gal-legit-missing) ->
+    // cursor=5(>0) + srvGalleryCount(2) <= localGallery.length(2) 이므로 shouldFullPull=false -> Gallery Reconcile 경로가 정확히 실행됨
+    const localGallery = [
+      { id: 'gal-local-only-1', prompt: 'local1', createdAt: '2026-12-24T04:01:00.000Z', dataUrl: '' },
+      { id: 'gal-local-only-2', prompt: 'local2', createdAt: '2026-12-24T04:02:00.000Z', dataUrl: '' },
+    ];
+    const savedBySync = [];
+    const galleryTestHooks = {
+      loadGallery: async () => [...localGallery],
+      saveGallery: async (item) => {
+        savedBySync.push(item.id);
+        localGallery.push(item);
+        return item;
+      },
+      deleteGallery: async (targets) => {
+        const drop = new Set(targets.map((t) => t.id));
+        for (let i = localGallery.length - 1; i >= 0; i -= 1) {
+          if (drop.has(localGallery[i].id)) localGallery.splice(i, 1);
+        }
+        return { deletedCount: targets.length, nativeDeleted: 0 };
+      },
+    };
+
+    saveRonaSyncPrefs({
+      enabled: true,
+      syncMode: 'manual',
+      namespaces: ['characters', 'chats', 'ltm', 'presets', 'galleryMeta'],
+      syncGalleryBlobs: true,
+    });
+    const detach = attachRonaSyncHost({
+      getSettings: () => settings,
+      getSnapshot: () => makeBaseSnapshot(),
+      onApplyPulled: () => {},
+    });
+
+    // 먼저 cursor=5 상태를 확보하기 위해 초기 pullOnly 동기화 1회 수행(로컬엔 이미 3개 임시 보유)
+    await runRonaSyncNow(settings, {
+      pullOnly: true,
+      galleryTestHooks: {
+        loadGallery: async () => [
+          ...localGallery,
+          { id: 'gal-manual-del', prompt: 'tmp', createdAt: '2026-12-24T04:00:00.000Z', dataUrl: '' },
+          { id: 'gal-zombie-blocked', prompt: 'tmp', createdAt: '2026-12-24T04:05:00.000Z', dataUrl: '' },
+          { id: 'gal-legit-missing', prompt: 'tmp', createdAt: '2026-12-24T04:10:00.000Z', dataUrl: '' },
+        ],
+        saveGallery: async (it) => it,
+        deleteGallery: async () => ({ deletedCount: 0, nativeDeleted: 0 }),
+      },
+    });
+
+    // 1) gal-manual-del은 manual 모드에서 deleteGalleryItemsCompletely로 삭제 -> tombstones + pendingQueue 모두 기록
+    await deleteGalleryItemsCompletely([
+      { id: 'gal-manual-del', prompt: 'deleted locally in manual mode', createdAt: '2026-12-24T04:00:00.000Z', dataUrl: '' },
+    ]);
+    // 2) gal-zombie-blocked는 pendingQueue 없이 로컬 툼스톤만 남아있고 허브에는 아직 활성 레코드가 있는 최악 상황 시뮬레이션
+    const existingTombs = loadSyncTombstones();
+    existingTombs['galleryMeta:gal-zombie-blocked'] = { deleted: true, deletedAt: Date.now() + 1000 };
+    globalThis.localStorage.setItem('rona_sync_tombstones_v1', JSON.stringify(existingTombs));
+
+    // 이제 사용자가 수동 "동기화" 버튼 클릭 -> runRonaSyncNow 실행!
+    trackPhase = true;
+    const ok = await runRonaSyncNow(settings, { galleryTestHooks });
+    detach();
+
+    assert.equal(ok, true);
+    assert.equal(reconcileCalled, true, 'Gallery Reconcile 경로가 실제로 실행되어야 함');
+
+    // A) pendingQueue의 gal-manual-del 삭제 툼스톤이 status / pull / reconcile보다 먼저 push되었는지 검증
+    const firstPushIdx = callOrder.findIndex(
+      (c) => c.kind === 'push' && c.ids.includes('galleryMeta:gal-manual-del:true')
+    );
+    const firstPullIdx = callOrder.findIndex((c) => c.kind === 'pull');
+    const firstReconcileIdx = callOrder.findIndex((c) => c.kind === 'reconcile');
+    assert.ok(firstPushIdx >= 0, '수동 동기화 시 gal-manual-del 삭제 툼스톤이 push되어야 함');
+    assert.ok(
+      firstPushIdx < firstPullIdx && firstPushIdx < firstReconcileIdx,
+      `삭제 툼스톤 push(idx=${firstPushIdx})가 pull(idx=${firstPullIdx}) 및 Gallery Reconcile(idx=${firstReconcileIdx})보다 먼저 실행되어야 함`
+    );
+
+    // B) 로컬 툼스톤 항목(gal-manual-del, gal-zombie-blocked)은 절대 부활하지 않고, 정상 누락 항목(gal-legit-missing)만 수신됨
+    assert.deepEqual(savedBySync, ['gal-legit-missing'], '정상 누락 항목만 수신되고 삭제 항목은 절대 좀비 부활하면 안 됨');
+    assert.equal(localGallery.some((g) => g.id === 'gal-manual-del'), false);
+    assert.equal(localGallery.some((g) => g.id === 'gal-zombie-blocked'), false);
+    assert.equal(localGallery.some((g) => g.id === 'gal-legit-missing'), true);
+
+    // C) 허브에 활성이던 gal-zombie-blocked도 Reconcile을 거쳐 삭제 툼스톤이 재전파되어 허브에서 삭제 처리됨
+    assert.ok(
+      pushedRecords.some((r) => r.namespace === 'galleryMeta' && r.id === 'gal-zombie-blocked' && r.deleted === true),
+      '로컬 툼스톤만 남아있던 gal-zombie-blocked도 허브로 툼스톤이 재전파되어야 함'
+    );
+    assert.equal(hubGallery.get('gal-manual-del')?.deleted, true);
+    assert.equal(hubGallery.get('gal-zombie-blocked')?.deleted, true);
   });
 });

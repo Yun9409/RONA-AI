@@ -21,6 +21,7 @@ import { isNativeAndroidApp } from '../utils/nativeBridge';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { useI18n } from '../utils/i18n';
 import { CartridgeIcon } from './CartridgeIcon';
+import { getBuiltinCartridgeIconPath } from '../utils/cartridgeStore';
 import { type SettingsSectionTab } from './EngineSettingsView';
 import { KoraLogo } from './KoraLogo';
 import { getWorkspaceBadgeMeta, type WorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
@@ -331,6 +332,10 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                   {cartridges.map((pack) => {
                     const active = isCartridgeTabActive(pack, activeTab, activePackId);
                     const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
+                    const dedicatedIconSrc = getBuiltinCartridgeIconPath(pack);
+                    const useDedicatedRoundedIcon =
+                      Boolean(dedicatedIconSrc) &&
+                      (!pack.iconDataUrl || pack.iconDataUrl === dedicatedIconSrc);
                     return (
                       <button
                         key={pack.id}
@@ -346,16 +351,36 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                             : 'text-[var(--kora-text)] hover:bg-[var(--kora-surface-2)]'
                         }`}
                       >
-                        <span
-                          className="w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0"
-                          style={{
-                            backgroundColor: `color-mix(in srgb, ${badge.bg} 13%, transparent)`,
-                            border: `1px solid color-mix(in srgb, ${badge.bg} 24%, transparent)`,
-                            color: badge.bg,
-                          }}
-                        >
-                          <CartridgeIcon icon={pack.icon} className="w-4 h-4" />
-                        </span>
+                        {useDedicatedRoundedIcon && dedicatedIconSrc ? (
+                          <span className="w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 bg-transparent overflow-hidden">
+                            <img
+                              src={dedicatedIconSrc}
+                              alt=""
+                              draggable={false}
+                              className="w-full h-full object-contain select-none"
+                            />
+                          </span>
+                        ) : (
+                          <span
+                            className="w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 overflow-hidden"
+                            style={{
+                              backgroundColor: `color-mix(in srgb, ${badge.bg} 13%, transparent)`,
+                              border: `1px solid color-mix(in srgb, ${badge.bg} 24%, transparent)`,
+                              color: badge.bg,
+                            }}
+                          >
+                            {pack.iconDataUrl ? (
+                              <img
+                                src={pack.iconDataUrl}
+                                alt=""
+                                draggable={false}
+                                className="w-full h-full object-cover select-none"
+                              />
+                            ) : (
+                              <CartridgeIcon icon={pack.icon} className="w-4 h-4" />
+                            )}
+                          </span>
+                        )}
                         <div className="min-w-0 flex-1">
                           <p className="text-[13px] font-semibold truncate">{pack.name}</p>
                           <p className="text-[11px] text-[var(--kora-text-muted)] truncate tabular-nums">

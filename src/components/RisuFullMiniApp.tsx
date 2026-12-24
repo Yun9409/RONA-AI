@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MessageSquare, RefreshCw } from 'lucide-react';
 import type { EngineSettings } from '../types/studio';
-import { isNativeAndroidApp, KoraOnDevice } from '../utils/nativeBridge';
+import { isDesktopApp, isNativeAndroidApp, KoraOnDevice } from '../utils/nativeBridge';
 import { registerGlobalFlushHook } from '../utils/studioPersistenceIdb';
 
 export interface PendingRisuCardImport {
@@ -46,6 +46,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
   onConsumePendingCardImport,
 }) => {
   const isNative = isNativeAndroidApp();
+  const isDesktop = isDesktopApp();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const iframeLoadedRef = useRef(false);
   const prevActiveRef = useRef<boolean>(isActive);
@@ -374,7 +375,10 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
   useEffect(() => {
     let active = true;
     if (!isNative) {
-      fetch('/risu/index.html', { method: 'GET' })
+      fetch(`/risu/index.html?probe=${reloadNonce}`, {
+        method: 'GET',
+        cache: 'no-store',
+      })
         .then(async (res) => {
           if (!active) return;
           const ct = res.headers.get('content-type') || '';
@@ -383,7 +387,9 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
           const isRealRisu =
             res.ok &&
             ct.includes('text/html') &&
-            (text.includes('kora-risu-bridge.js') || text.includes('Loading Risuai'));
+            (text.includes('kora-risu-bridge.js') ||
+              text.includes('Loading Risuai') ||
+              text.includes('/risu/assets/'));
           setBundleStatus(isRealRisu ? 'ready' : 'missing');
         })
         .catch(() => {
@@ -435,15 +441,34 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               RisuAI
             </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              RisuAI 번들은 Android APK 빌드 시 <span className="font-mono">/risu/</span> 경로에 포함됩니다. 웹 미리보기에서는 Lite Chat을 바로 사용할 수 있습니다.
-            </p>
+            {isDesktop ? (
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                데스크톱 앱의 내장 <span className="font-mono">/risu/</span> 번들을 불러오지 못했습니다. 다시 시도하거나 최신 RONA Desktop 설치 파일로 업데이트해 주세요.
+              </p>
+            ) : (
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                RisuAI 번들은 앱 패키징 시 <span className="font-mono">/risu/</span> 경로에 포함됩니다. 웹 미리보기에서는 Lite Chat을 바로 사용할 수 있습니다.
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap gap-2">
+            {isDesktop && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBundleStatus('checking');
+                  setReloadNonce((n) => n + 1);
+                }}
+                className="kora-btn-primary min-h-[42px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                다시 시도
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenLiteChat}
-              className="kora-btn-primary min-h-[42px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5"
+              className={`${isDesktop ? 'kora-btn-glass text-slate-700 dark:text-slate-200' : 'kora-btn-primary'} min-h-[42px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5`}
             >
               <MessageSquare className="w-3.5 h-3.5" />
               Lite Chat 열기

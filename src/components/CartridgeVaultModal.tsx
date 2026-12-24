@@ -69,6 +69,7 @@ import {
   type PcRuntimeStatus,
 } from '../utils/nativeBridge';
 import { CartridgeIcon } from './CartridgeIcon';
+import { getBuiltinCartridgeIconPath } from '../utils/cartridgeStore';
 import { SegmentedControl, TactileSwitch } from './ui/RonaPrimitives';
 import {
   getHwAccelModuleState,
@@ -1165,23 +1166,38 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                           (m) => m.mode === 'slot-override' && m.slot === mappedSlot && m.enabled
                         )
                       : undefined;
+                    const dedicatedIconSrc = getBuiltinCartridgeIconPath(pack);
+                    const useDedicatedRoundedIcon =
+                      Boolean(dedicatedIconSrc) &&
+                      (!pack.iconDataUrl || pack.iconDataUrl === dedicatedIconSrc);
                     return (
                       <div
                         key={pack.id}
                         className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="kora-module-icon-box w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border overflow-hidden">
-                            {pack.iconDataUrl ? (
+                          {useDedicatedRoundedIcon && dedicatedIconSrc ? (
+                            <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-transparent overflow-hidden">
                               <img
-                                src={pack.iconDataUrl}
+                                src={dedicatedIconSrc}
                                 alt=""
-                                className="w-full h-full object-cover"
+                                draggable={false}
+                                className="w-full h-full object-contain select-none"
                               />
-                            ) : (
-                              <CartridgeIcon icon={pack.icon} className="w-5 h-5" />
-                            )}
-                          </div>
+                            </div>
+                          ) : (
+                            <div className="kora-module-icon-box w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border overflow-hidden">
+                              {pack.iconDataUrl ? (
+                                <img
+                                  src={pack.iconDataUrl}
+                                  alt=""
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <CartridgeIcon icon={pack.icon} className="w-5 h-5" />
+                              )}
+                            </div>
+                          )}
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">

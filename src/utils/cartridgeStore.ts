@@ -43,6 +43,21 @@ export interface StoredWebAppBundle {
   updatedAt: string;
 }
 
+export const RISU_ICON_PATH = '/icons/risuai-logo.png';
+export const LANA_ICON_PATH = '/icons/lana-ribbon-plana.webp';
+
+export function getBuiltinCartridgeIconPath(
+  pack: Pick<KoraCartridge, 'id' | 'kind'>
+): string | null {
+  if (pack.kind === 'builtin_risu' || pack.id === 'pack-risu') {
+    return RISU_ICON_PATH;
+  }
+  if (pack.kind === 'builtin_sd_studio' || pack.id === 'pack-sd-studio') {
+    return LANA_ICON_PATH;
+  }
+  return null;
+}
+
 // Ordered so every horizontal, vertical, and diagonal neighbor in both 2-col mobile & 3-col desktop grids
 // maintains strong hue separation (>= 52°) while pairing semantically with its module icon.
 export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
@@ -54,6 +69,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     author: 'RisuAI',
     kind: 'builtin_risu',
     icon: 'layers',
+    iconDataUrl: RISU_ICON_PATH,
     accent: '#6366F1',
     mounted: true,
     builtin: true,

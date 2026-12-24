@@ -445,3 +445,47 @@ describe('Android 모바일 노드 공유 영구 유지 · 자동 복원 및 절
     );
   });
 });
+
+describe('RisuAI 데스크톱 /risu/ 로드 · 원본 아이콘 · Hexagon 프리필 기본값 검증', () => {
+  it('RisuAI 원본 로컬 아이콘(public/icons/risuai-logo.png)이 존재하고 cartridgeStore/HomeLauncher/AppShellNav/CartridgeVaultModal에 연결된다', () => {
+    const iconPath = path.join(repoRoot, 'public', 'icons', 'risuai-logo.png');
+    const iconBytes = readFileSync(iconPath);
+    assert.ok(iconBytes.length > 1000, 'risuai-logo.png 파일이 비어 있으면 안 됨');
+    assert.deepEqual(
+      Array.from(iconBytes.subarray(0, 8)),
+      [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+      'risuai-logo.png는 유효한 PNG여야 함'
+    );
+
+    const cartridgeSrc = readFileSync(path.join(repoRoot, 'src', 'utils', 'cartridgeStore.ts'), 'utf8');
+    const homeSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'HomeLauncher.tsx'), 'utf8');
+    const navSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'AppShellNav.tsx'), 'utf8');
+    const vaultSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'CartridgeVaultModal.tsx'), 'utf8');
+
+    assert.ok(cartridgeSrc.includes("RISU_ICON_PATH = '/icons/risuai-logo.png'"));
+    assert.ok(cartridgeSrc.includes('iconDataUrl: RISU_ICON_PATH'));
+    assert.ok(homeSrc.includes('getBuiltinCartridgeIconPath'));
+    assert.ok(navSrc.includes('getBuiltinCartridgeIconPath'));
+    assert.ok(vaultSrc.includes('getBuiltinCartridgeIconPath'));
+  });
+
+  it('RisuFullMiniApp.tsx는 데스크톱 앱에서 Android 전용 누락 문구로 빠지지 않고 /risu/를 no-store로 탐지한다', () => {
+    const risuSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'RisuFullMiniApp.tsx'), 'utf8');
+    assert.ok(risuSrc.includes('isDesktopApp'));
+    assert.ok(risuSrc.includes("cache: 'no-store'"));
+    assert.ok(risuSrc.includes('isDesktop ? ('));
+    assert.equal(
+      risuSrc.includes('RisuAI 번들은 Android APK 빌드 시'),
+      false,
+      'Android 전용 누락 안내 문구가 데스크톱에 노출되면 안 됨'
+    );
+  });
+
+  it('HexagonMoeSettingsModule.tsx 프리필 기본값은 auto이며 금지어가 없다', () => {
+    const defaultsSrc = readFileSync(path.join(repoRoot, 'src', 'data', 'defaults.ts'), 'utf8');
+    const hexSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'HexagonMoeSettingsModule.tsx'), 'utf8');
+    assert.ok(defaultsSrc.includes("bmoePrefillDevice: 'auto'"));
+    assert.ok(hexSrc.includes("settings.bmoePrefillDevice || 'auto'"));
+    assert.equal(/(공식|호환판|호환|완전판|최종|완전|완벽|초고도|원본\s*기준)/.test(hexSrc), false);
+  });
+});

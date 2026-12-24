@@ -46,6 +46,7 @@ import { useI18n } from '../utils/i18n';
 import type { ModelHubLaunchContext } from '../utils/modelHubAndComfy';
 import { useHubDownloadManager } from '../utils/modelHubDownloader';
 import { getWorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
+import { getBuiltinCartridgeIconPath } from '../utils/cartridgeStore';
 import { CartridgeIcon } from './CartridgeIcon';
 
 export interface LaunchOrigin {
@@ -384,8 +385,10 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {featuredCards.map(({ pack, badgeText }) => {
                 const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
-                const isLanaFeatured =
-                  pack.kind === 'builtin_sd_studio' || pack.id === 'pack-sd-studio';
+                const dedicatedIconSrc = getBuiltinCartridgeIconPath(pack);
+                const useDedicatedRoundedIcon =
+                  Boolean(dedicatedIconSrc) &&
+                  (!pack.iconDataUrl || pack.iconDataUrl === dedicatedIconSrc);
                 return (
                   <motion.button
                     key={pack.id}
@@ -396,10 +399,10 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                     onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
                     className="kora-surface-interactive kora-liquid-t1 rounded-[22px] p-4 flex items-center gap-4 text-left"
                   >
-                    {isLanaFeatured && !pack.iconDataUrl ? (
-                      <div className="w-12 h-12 shrink-0 flex items-center justify-center bg-transparent">
+                    {useDedicatedRoundedIcon && dedicatedIconSrc ? (
+                      <div className="w-12 h-12 rounded-[14px] shrink-0 flex items-center justify-center bg-transparent overflow-hidden">
                         <img
-                          src="/icons/lana-ribbon-plana.webp"
+                          src={dedicatedIconSrc}
                           alt=""
                           draggable={false}
                           className="w-full h-full object-contain select-none"
@@ -575,8 +578,10 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
 
             {otherMountedCartridges.map((pack, idx) => {
                 const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
-                const isLanaTile =
-                  pack.kind === 'builtin_sd_studio' || pack.id === 'pack-sd-studio';
+                const dedicatedIconSrc = getBuiltinCartridgeIconPath(pack);
+                const useDedicatedRoundedIcon =
+                  Boolean(dedicatedIconSrc) &&
+                  (!pack.iconDataUrl || pack.iconDataUrl === dedicatedIconSrc);
                 const metaLabel =
                   pack.kind === 'builtin_aicore'
                     ? aiCoreMetaText
@@ -606,10 +611,10 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                       onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
                       className="flex-1 text-left p-3.5 sm:p-4 flex flex-col justify-between min-h-[148px] sm:min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)] disabled:cursor-default"
                     >
-                      {isLanaTile && !pack.iconDataUrl ? (
-                        <div className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 flex items-center justify-center bg-transparent">
+                      {useDedicatedRoundedIcon && dedicatedIconSrc ? (
+                        <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] sm:rounded-[14px] shrink-0 flex items-center justify-center bg-transparent overflow-hidden">
                           <img
-                            src="/icons/lana-ribbon-plana.webp"
+                            src={dedicatedIconSrc}
                             alt=""
                             draggable={false}
                             className="w-full h-full object-contain select-none"

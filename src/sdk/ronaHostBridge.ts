@@ -35,6 +35,15 @@ import {
   probeImageDimensions,
   saveGalleryImageToIdb,
 } from '../utils/imageGalleryIdb';
+import {
+  clampHiresFixDenoise,
+  normalizeHiresFixScale,
+  normalizeHiresFixStepsInput,
+  resolveBatchIterationSeed,
+  resolveHiresFixSteps,
+  resolveHiresFixTargetDimensions,
+} from '../utils/galleryRemixHelpers';
+import { upscaleImageViaDesktopTarget } from '../utils/mobileNodeClient';
 import { sendLocalLlmChat, type LlmChatMessage } from '../utils/localBackends';
 import {
   loadLocaleEmulatorConfig,
@@ -663,6 +672,10 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
     vaeTileSize: studio.vaeTiling?.tileSizeX,
     autoUpscale: Boolean(studio.autoUpscale),
     autoUpscaleScale: studio.autoUpscaleScale === 4 ? 4 : 2,
+    hiresFixEnabled: studio.hiresFix?.enabled === 'on',
+    hiresFixScale: normalizeHiresFixScale(studio.hiresFix?.scale),
+    hiresFixDenoise: clampHiresFixDenoise(studio.hiresFix?.denoisingStrength),
+    hiresFixSteps: normalizeHiresFixStepsInput(studio.hiresFix?.steps),
     hiresUpscalerModel: isServerImg
       ? settings.pcServerSdUpscalerModel || ''
       : studio.hiresFix?.upscalerModel || '',
@@ -783,6 +796,41 @@ function formatHostBridgeImageActivityLabel(
   return job.label || `Lana 이미지 생성 중${batchPrefix ? ` (${batchPrefix.replace(/ · $/, '')})` : '…'}`;
 }
 
+async function resizeImageDataUrlHighQuality(
+  src: string,
+  targetWidth: number,
+  targetHeight: number
+): Promise<string | null> {
+  if (typeof document === 'undefined' || !src) return null;
+  const img = await new Promise<HTMLImageElement | null>((resolve) => {
+    const el = new Image();
+    el.crossOrigin = 'anonymous';
+    el.onload = () => resolve(el);
+    el.onerror = () => resolve(null);
+    el.src = src;
+  });
+  if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+  const outW = Math.max(64, Math.round(targetWidth));
+  const outH = Math.max(64, Math.round(targetHeight));
+  if (img.naturalWidth === outW && img.naturalHeight === outH && src.startsWith('data:image/')) {
+    return src;
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, outW, outH);
+  try {
+    const out = canvas.toDataURL('image/png');
+    return out && out.startsWith('data:image/') ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 function startHostBridgeImageGeneration(input: {
   packId: string;
   requestId: string;
@@ -790,6 +838,7 @@ function startHostBridgeImageGeneration(input: {
   negativePrompt: string;
   initImageDataUrl?: string;
   batchCount?: number;
+  batchSeeds?: number[];
   saveToGallery: boolean;
   effSettings: EngineSettings;
   backend: ImageBackendMode | 'server';
@@ -801,6 +850,8 @@ function startHostBridgeImageGeneration(input: {
   model: string;
   backend: string;
   elapsedMs: number;
+  width?: number;
+  height?: number;
   galleryItemId?: string;
   timingSummary?: string;
   batchCompleted?: number;
@@ -860,6 +911,8 @@ function startHostBridgeImageGeneration(input: {
       model: string;
       backend: string;
       elapsedMs: number;
+      width?: number;
+      height?: number;
       galleryItemId?: string;
       timingSummary?: string;
     };
@@ -870,6 +923,7 @@ function startHostBridgeImageGeneration(input: {
       completedCount: 0,
       lastCompletedPayload: null,
     };
+    const usedBatchSeeds = new Set<number>();
 
     try {
       await runWithImageBackendLifecycle(
@@ -881,10 +935,43 @@ function startHostBridgeImageGeneration(input: {
             const iterStartedAt = Date.now();
             lastSentPreviewDataUrl = undefined;
             lastPreviewDataUrl = undefined;
-            const iterSeed = baseSeed >= 0 ? baseSeed + batchIdx : -1;
+            const iterSeed = resolveBatchIterationSeed({
+              baseSeed,
+              batchIndex: batchIdx,
+              explicitBatchSeeds: input.batchSeeds,
+              usedSeeds: usedBatchSeeds,
+            });
+            const iterStudio = resolveSdStudioSettings(input.effSettings.sdStudio);
+            const hiresFixActive = iterStudio.hiresFix?.enabled === 'on';
             const iterSettings: EngineSettings = {
               ...input.effSettings,
               imgSeed: iterSeed,
+              sdStudio: hiresFixActive
+                ? {
+                    ...iterStudio,
+                    hiresFix: { ...iterStudio.hiresFix, enabled: 'off' },
+                  }
+                : iterStudio,
+            };
+
+            const emitProgressChunk = (chunk: Record<string, unknown>) => {
+              if (hostBridgeImageJob?.jobId === jobId) {
+                emitHostBridgeImageState({
+                  ...hostBridgeImageJob,
+                  batchIndex: currentBatchNumber,
+                  batchTotal: totalBatch,
+                  batchCompleted: batchState.completedCount,
+                  progress: {
+                    ...chunk,
+                    ...(lastPreviewDataUrl ? { previewDataUrl: lastPreviewDataUrl } : {}),
+                  },
+                });
+              }
+              try {
+                input.onChunk?.(chunk);
+              } catch {
+                // Ignore detached iframe stream callback
+              }
             };
 
             if (hostBridgeImageJob?.jobId === jobId) {
@@ -924,7 +1011,33 @@ function startHostBridgeImageGeneration(input: {
               }
             }
 
-            const result = await generateStudioImage(iterSettings, {
+            const isServerTarget =
+              isPcServerImage(iterSettings) ||
+              (isDesktopApp() && iterSettings.desktopImageTarget === 'mobile_node');
+            const configuredUpscaler = (
+              isServerTarget
+                ? iterSettings.pcServerSdUpscalerModel || ''
+                : iterStudio.hiresFix?.upscalerModel || ''
+            ).trim();
+            const hasConfiguredUpscaler = Boolean(
+              configuredUpscaler && configuredUpscaler.toLowerCase() !== 'default'
+            );
+
+            const stage1Settings: EngineSettings = hiresFixActive
+              ? {
+                  ...iterSettings,
+                  sdStudio: {
+                    ...iterStudio,
+                    // Mobile local ESRGAN runs cleanly inside stage 1 when an upscaler is selected;
+                    // PC server upscales via /api/sd/upscale right after stage 1.
+                    autoUpscale: !isServerTarget && hasConfiguredUpscaler,
+                    autoUpscaleScale: 2,
+                    hiresFix: { ...iterStudio.hiresFix, enabled: 'off' },
+                  },
+                }
+              : iterSettings;
+
+            const stage1Result = await generateStudioImage(stage1Settings, {
               prompt: input.prompt,
               negativePrompt: input.negativePrompt,
               initImageDataUrl: input.initImageDataUrl,
@@ -942,11 +1055,16 @@ function startHostBridgeImageGeneration(input: {
                   stageDitMs?: number;
                   stageVaeMs?: number;
                 };
+                const rawPct = typeof p.percent === 'number' ? p.percent : undefined;
+                const mappedPct =
+                  hiresFixActive && rawPct !== undefined
+                    ? Math.min(50, Math.max(1, Math.round(rawPct * 0.5)))
+                    : rawPct;
                 const chunk: Record<string, unknown> = {
                   phase: p.phase || 'Generating...',
                   step: p.step,
                   totalSteps: p.totalSteps,
-                  percent: p.percent,
+                  percent: mappedPct,
                   ...(sendPreview ? { previewDataUrl: p.previewDataUrl } : {}),
                   elapsedMs: Date.now() - iterStartedAt,
                   alive: p.alive,
@@ -964,39 +1082,212 @@ function startHostBridgeImageGeneration(input: {
                   batchIndex: currentBatchNumber,
                   batchTotal: totalBatch,
                 };
-                if (hostBridgeImageJob?.jobId === jobId) {
-                  emitHostBridgeImageState({
-                    ...hostBridgeImageJob,
-                    batchIndex: currentBatchNumber,
-                    batchTotal: totalBatch,
-                    batchCompleted: batchState.completedCount,
-                    progress: {
-                      ...chunk,
-                      ...(lastPreviewDataUrl ? { previewDataUrl: lastPreviewDataUrl } : {}),
-                    },
-                  });
-                }
-                try {
-                  input.onChunk?.(chunk);
-                } catch {
-                  // Ignore detached iframe stream callback
-                }
+                emitProgressChunk(chunk);
               },
             });
 
             if (controller.signal.aborted) break;
+
+            let result = stage1Result;
+            if (hiresFixActive && stage1Result.dataUrl) {
+              const baseW =
+                stage1Settings.imgWidth || stage1Result.width || 832;
+              const baseH =
+                stage1Settings.imgHeight || stage1Result.height || 1216;
+              const targetDims = resolveHiresFixTargetDimensions(
+                baseW,
+                baseH,
+                iterStudio.hiresFix?.scale
+              );
+              const hiresDenoise = clampHiresFixDenoise(iterStudio.hiresFix?.denoisingStrength);
+              const hiresSteps = resolveHiresFixSteps(
+                iterStudio.hiresFix?.steps,
+                iterSettings.imgSteps
+              );
+
+              emitProgressChunk({
+                phase: `Hires.fix 확대 중 (${targetDims.width}×${targetDims.height})...`,
+                percent: 54,
+                elapsedMs: Date.now() - iterStartedAt,
+                alive: true,
+                stage: 'upscale',
+                batchIndex: currentBatchNumber,
+                batchTotal: totalBatch,
+              });
+
+              let enlargedDataUrl = stage1Result.dataUrl;
+              let usedEsrgan = !isServerTarget && hasConfiguredUpscaler;
+              if (isServerTarget && hasConfiguredUpscaler) {
+                try {
+                  const upRes = await upscaleImageViaDesktopTarget(
+                    {
+                      ...iterSettings,
+                      desktopImageTarget: isDesktopApp()
+                        ? iterSettings.desktopImageTarget
+                        : 'pc_cuda',
+                    },
+                    {
+                      image: stage1Result.dataUrl,
+                      upscalerModel: configuredUpscaler,
+                      scale: 2,
+                      tileSize: iterStudio.hiresFix?.tileSize ?? 128,
+                      signal: controller.signal,
+                    }
+                  );
+                  if (upRes?.dataUrl) {
+                    enlargedDataUrl = upRes.dataUrl;
+                    usedEsrgan = true;
+                  }
+                } catch (upErr) {
+                  if (
+                    controller.signal.aborted ||
+                    (upErr instanceof Error && upErr.name === 'AbortError')
+                  ) {
+                    throw upErr;
+                  }
+                  usedEsrgan = false;
+                }
+              }
+
+              if (controller.signal.aborted) break;
+
+              const resizedDataUrl = await resizeImageDataUrlHighQuality(
+                enlargedDataUrl,
+                targetDims.width,
+                targetDims.height
+              );
+              if (resizedDataUrl) {
+                enlargedDataUrl = resizedDataUrl;
+              }
+
+              emitProgressChunk({
+                phase: 'Hires.fix 2단계 디퓨전 중...',
+                percent: 60,
+                elapsedMs: Date.now() - iterStartedAt,
+                alive: true,
+                stage: 'sampling',
+                step: 0,
+                totalSteps: hiresSteps,
+                batchIndex: currentBatchNumber,
+                batchTotal: totalBatch,
+              });
+
+              const stage2Seed =
+                typeof stage1Result.seed === 'number' &&
+                Number.isFinite(stage1Result.seed) &&
+                stage1Result.seed > 0
+                  ? Math.floor(stage1Result.seed)
+                  : iterSeed;
+
+              const stage2Settings: EngineSettings = {
+                ...iterSettings,
+                imgWidth: targetDims.width,
+                imgHeight: targetDims.height,
+                imgSteps: hiresSteps,
+                imgDenoisingStrength: hiresDenoise,
+                imgSeed: stage2Seed,
+                sdStudio: {
+                  ...iterStudio,
+                  autoUpscale: false,
+                  hiresFix: { ...iterStudio.hiresFix, enabled: 'off' },
+                },
+              };
+
+              const stage2Result = await generateStudioImage(stage2Settings, {
+                prompt: input.prompt,
+                negativePrompt: input.negativePrompt,
+                initImageDataUrl: enlargedDataUrl,
+                comfyApplyGenerationParams: true,
+                signal: controller.signal,
+                onProgress: (p) => {
+                  const sendPreview =
+                    Boolean(p.previewDataUrl) && p.previewDataUrl !== lastSentPreviewDataUrl;
+                  if (sendPreview) {
+                    lastSentPreviewDataUrl = p.previewDataUrl;
+                    lastPreviewDataUrl = p.previewDataUrl;
+                  }
+                  const pExt = p as typeof p & {
+                    stageTeMs?: number;
+                    stageDitMs?: number;
+                    stageVaeMs?: number;
+                  };
+                  const rawPct = typeof p.percent === 'number' ? p.percent : undefined;
+                  const mappedPct =
+                    rawPct !== undefined
+                      ? Math.min(99, 60 + Math.round(rawPct * 0.39))
+                      : 75;
+                  const stepSuffix =
+                    typeof p.step === 'number' &&
+                    typeof p.totalSteps === 'number' &&
+                    p.totalSteps > 0
+                      ? ` (${p.step}/${p.totalSteps})`
+                      : '';
+                  const chunk: Record<string, unknown> = {
+                    phase: `Hires.fix 2단계 디퓨전 중...${stepSuffix}`,
+                    step: p.step,
+                    totalSteps: p.totalSteps ?? hiresSteps,
+                    percent: mappedPct,
+                    ...(sendPreview ? { previewDataUrl: p.previewDataUrl } : {}),
+                    elapsedMs: Date.now() - iterStartedAt,
+                    alive: p.alive,
+                    exitCode: p.exitCode,
+                    stage: p.stage || 'sampling',
+                    stageElapsedMs: p.stageElapsedMs,
+                    ...(typeof pExt.stageTeMs === 'number' ? { stageTeMs: pExt.stageTeMs } : {}),
+                    ...(typeof pExt.stageDitMs === 'number' ? { stageDitMs: pExt.stageDitMs } : {}),
+                    ...(typeof pExt.stageVaeMs === 'number' ? { stageVaeMs: pExt.stageVaeMs } : {}),
+                    lastLogAgeMs: p.lastLogAgeMs,
+                    httpStatus: p.httpStatus,
+                    accelerator: p.accelerator,
+                    fallbackReason: p.fallbackReason,
+                    timingSummary: p.timingSummary,
+                    batchIndex: currentBatchNumber,
+                    batchTotal: totalBatch,
+                  };
+                  emitProgressChunk(chunk);
+                },
+              });
+
+              if (controller.signal.aborted) break;
+
+              const upscaleNote = usedEsrgan ? 'ESRGAN' : '고품질 리사이즈';
+              const hiresNote = `Hires.fix ×${targetDims.scale} (${targetDims.width}×${targetDims.height}, ${upscaleNote}, Denoise ${hiresDenoise}, ${hiresSteps}스텝)`;
+              const combinedTiming = [stage1Result.timingSummary, hiresNote]
+                .filter(Boolean)
+                .join(' · ');
+
+              result = {
+                ...stage2Result,
+                seed: stage2Seed,
+                width: stage2Result.width || targetDims.width,
+                height: stage2Result.height || targetDims.height,
+                timingSummary: combinedTiming,
+              };
+            }
+
+            if (controller.signal.aborted) break;
+
+            const actualSeed =
+              typeof result.seed === 'number' && Number.isFinite(result.seed) && result.seed > 0
+                ? Math.floor(result.seed)
+                : iterSeed;
+            usedBatchSeeds.add(actualSeed);
 
             const iterFinishedAt = Date.now();
             const iterElapsedMs = iterFinishedAt - iterStartedAt;
             const createdAt = new Date().toISOString();
             const resolvedModelName = input.modelName || result.model || 'Lana SD';
             let galleryItemId: string | undefined;
+            let resolvedWidth = result.width;
+            let resolvedHeight = result.height;
 
             if (input.saveToGallery && result.dataUrl) {
               const dims =
                 result.width && result.height
                   ? { width: result.width, height: result.height }
                   : await probeImageDimensions(result.dataUrl);
+              resolvedWidth = dims.width;
+              resolvedHeight = dims.height;
               galleryItemId = `rona-gal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
               await saveGalleryImageToIdb(
                 {
@@ -1014,7 +1305,7 @@ function startHostBridgeImageGeneration(input: {
                   steps: iterSettings.imgSteps,
                   cfgScale: iterSettings.imgCfgScale,
                   sampler: iterSettings.imgSampler,
-                  seed: result.seed,
+                  seed: actualSeed,
                   model: resolvedModelName,
                   backend: result.backend,
                   source: 'webui',
@@ -1028,7 +1319,7 @@ function startHostBridgeImageGeneration(input: {
                   detail: {
                     id: galleryItemId,
                     dataUrl: result.dataUrl,
-                    seed: result.seed,
+                    seed: actualSeed,
                     modelName: resolvedModelName,
                     timingSummary: result.timingSummary || '',
                     totalElapsedSec: Math.max(0, iterElapsedMs / 1000),
@@ -1040,10 +1331,12 @@ function startHostBridgeImageGeneration(input: {
 
             const itemPayload: BatchItemPayload = {
               dataUrl: result.dataUrl,
-              seed: result.seed,
+              seed: actualSeed,
               model: resolvedModelName,
               backend: isPcServerImage(iterSettings) ? 'server' : result.backend,
               elapsedMs: iterElapsedMs,
+              ...(resolvedWidth ? { width: resolvedWidth } : {}),
+              ...(resolvedHeight ? { height: resolvedHeight } : {}),
               ...(galleryItemId ? { galleryItemId } : {}),
               ...(result.timingSummary ? { timingSummary: result.timingSummary } : {}),
             };
@@ -1481,6 +1774,74 @@ export function createRonaHostBridge(
       fields.hiresFix && typeof fields.hiresFix === 'object'
         ? (fields.hiresFix as Record<string, unknown>)
         : null;
+    if (
+      typeof fields.hiresFixEnabled === 'boolean' ||
+      (rawHiresObj && typeof rawHiresObj.enabled === 'string') ||
+      (rawHiresObj && typeof rawHiresObj.enabled === 'boolean')
+    ) {
+      const nextEnabled: SdTriState =
+        typeof fields.hiresFixEnabled === 'boolean'
+          ? fields.hiresFixEnabled
+            ? 'on'
+            : 'off'
+          : typeof rawHiresObj?.enabled === 'boolean'
+            ? rawHiresObj.enabled
+              ? 'on'
+              : 'off'
+            : rawHiresObj?.enabled === 'on'
+              ? 'on'
+              : 'off';
+      nextStudio = {
+        ...nextStudio,
+        hiresFix: {
+          ...nextStudio.hiresFix,
+          enabled: nextEnabled,
+        },
+      };
+      studioChanged = true;
+    }
+    const rawHiresScale =
+      fields.hiresFixScale !== undefined
+        ? fields.hiresFixScale
+        : rawHiresObj?.scale;
+    if (rawHiresScale !== undefined) {
+      nextStudio = {
+        ...nextStudio,
+        hiresFix: {
+          ...nextStudio.hiresFix,
+          scale: normalizeHiresFixScale(rawHiresScale),
+        },
+      };
+      studioChanged = true;
+    }
+    const rawHiresDenoise =
+      fields.hiresFixDenoise !== undefined
+        ? fields.hiresFixDenoise
+        : rawHiresObj?.denoisingStrength;
+    if (rawHiresDenoise !== undefined) {
+      nextStudio = {
+        ...nextStudio,
+        hiresFix: {
+          ...nextStudio.hiresFix,
+          denoisingStrength: clampHiresFixDenoise(rawHiresDenoise),
+        },
+      };
+      studioChanged = true;
+    }
+    const rawHiresSteps =
+      fields.hiresFixSteps !== undefined
+        ? fields.hiresFixSteps
+        : rawHiresObj?.steps;
+    if (rawHiresSteps !== undefined) {
+      nextStudio = {
+        ...nextStudio,
+        hiresFix: {
+          ...nextStudio.hiresFix,
+          steps: normalizeHiresFixStepsInput(rawHiresSteps),
+        },
+      };
+      studioChanged = true;
+    }
     const serverTargetForUpscaler =
       fields.imageBackend === 'server' ||
       (fields.imageBackend === undefined && isPcServerImage(base));
@@ -2021,6 +2382,16 @@ export function createRonaHostBridge(
             }
             patch.sdStudio = {
               ...curStudio,
+              ...(targetState?.hiresFix &&
+              params.hiresFixEnabled === undefined &&
+              params.hiresFix === undefined
+                ? {
+                    hiresFix: {
+                      ...curStudio.hiresFix,
+                      ...targetState.hiresFix,
+                    },
+                  }
+                : {}),
               sdPerModelSettings: nextPerModel,
             };
           } else if (
@@ -2058,6 +2429,16 @@ export function createRonaHostBridge(
             }
             patch.sdStudio = {
               ...curStudio,
+              ...(targetServerState?.hiresFix &&
+              params.hiresFixEnabled === undefined &&
+              params.hiresFix === undefined
+                ? {
+                    hiresFix: {
+                      ...curStudio.hiresFix,
+                      ...targetServerState.hiresFix,
+                    },
+                  }
+                : {}),
               sdPerModelSettings: nextPerModel,
             };
           }
@@ -2173,6 +2554,12 @@ export function createRonaHostBridge(
             typeof params.batchCount === 'number' && Number.isFinite(params.batchCount)
               ? Math.max(1, Math.min(20, Math.round(params.batchCount)))
               : 1;
+          const batchSeeds = Array.isArray(params.batchSeeds)
+            ? params.batchSeeds
+                .map((v) => Number(v))
+                .filter((v) => Number.isFinite(v) && v >= 1)
+                .map((v) => Math.floor(v))
+            : undefined;
 
           const responsePayload = await startHostBridgeImageGeneration({
             packId: options.packId,
@@ -2182,6 +2569,7 @@ export function createRonaHostBridge(
             initImageDataUrl:
               typeof params.initImageDataUrl === 'string' ? params.initImageDataUrl : undefined,
             batchCount,
+            batchSeeds,
             saveToGallery: params.saveToGallery !== false,
             effSettings,
             backend: serverRequestedGen ? 'server' : requestedBackend,
@@ -3411,9 +3799,19 @@ export function createRonaHostBridge(
                 : typeof prog.elapsedMs === 'number'
                   ? prog.elapsedMs
                   : 0;
+            const jobRunning = Boolean(activeJob?.active);
+            const resolvedStage = jobRunning
+              ? typeof prog.stage === 'string' && prog.stage
+                ? prog.stage
+                : 'sampling'
+              : activeJob?.error
+                ? 'error'
+                : activeJob?.finishedAt
+                  ? 'done'
+                  : 'idle';
             sendOk({
-              alive: Boolean(activeJob?.active || pcStatus?.engine?.sdRunning),
-              running: Boolean(activeJob?.active || pcStatus?.engine?.sdRunning),
+              alive: jobRunning,
+              running: jobRunning,
               exitCode: 0,
               crashReason: activeJob?.error || '',
               backend: pcStatus?.gpu?.deviceName || 'CUDA',
@@ -3423,9 +3821,9 @@ export function createRonaHostBridge(
               diagSummary: pcStatus?.stateLabel || '',
               modelName: activeJob?.modelName || curSettings.pcServerSdModelLabel || '',
               loadedComponents: '',
-              stage: typeof prog.stage === 'string' ? prog.stage : activeJob?.active ? 'sampling' : 'idle',
-              stageStartedAtMs: activeJob?.startedAt || 0,
-              stageElapsedMs,
+              stage: resolvedStage,
+              stageStartedAtMs: jobRunning ? activeJob?.startedAt || 0 : 0,
+              stageElapsedMs: jobRunning ? stageElapsedMs : 0,
               teStartedAtMs: 0,
               ditStartedAtMs: 0,
               vaeStartedAtMs: 0,

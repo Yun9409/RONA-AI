@@ -63,6 +63,12 @@ import { runWithImageBackendLifecycle } from '../utils/onDeviceLifecycle';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { MlKitImageDescribeButton } from './MlKitAssistWidgets';
 import {
+  GALLERY_REMIX_ASPECT_RATIOS,
+  generateUniquePositiveSeed,
+  resolveRemixTargetDimensions,
+  type GalleryRemixAspectRatioId,
+} from '../utils/galleryRemixHelpers';
+import {
   checkMlKitFeatureReadyOrExplain,
   ensureMlKitCapabilitiesChecked,
   getCachedGallerySemanticScores,
@@ -234,15 +240,7 @@ function resolveRemixMetadata(item: GeneratedImageItem | null): ResolvedRemixMet
 }
 
 function generateRandomSeed(previousSeed?: number): number {
-  let candidate = Math.floor(Math.random() * 2147483647);
-  if (
-    previousSeed !== undefined &&
-    Number.isFinite(previousSeed) &&
-    candidate === Math.floor(previousSeed)
-  ) {
-    candidate = (candidate + 1) % 2147483647;
-  }
-  return candidate;
+  return generateUniquePositiveSeed([previousSeed]);
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -732,6 +730,8 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
   const [remixPositiveDraft, setRemixPositiveDraft] = useState('');
   const [remixNegativeDraft, setRemixNegativeDraft] = useState('');
   const [remixSeedDraft, setRemixSeedDraft] = useState('');
+  const [remixAspectRatio, setRemixAspectRatio] = useState<GalleryRemixAspectRatioId>('original');
+  const lastRemixSeedRef = useRef<number | undefined>(undefined);
   const remixAbortRef = useRef<AbortController | null>(null);
   const {
     focusedField: tagFocusField,
@@ -813,6 +813,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
     setZoomLightboxOpen(false);
     setRemixEditorOpen(false);
     setRemixError(null);
+    setRemixAspectRatio('original');
   }, [selectedId]);
 
   const clearLongPressTimer = useCallback(() => {
@@ -1634,6 +1635,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
     prompt: string;
     negativePrompt: string;
     seed?: number;
+    aspectRatio?: GalleryRemixAspectRatioId;
   }) => {
     if (remixing) return;
     const trimmedPrompt = options.prompt.trim();
@@ -1645,17 +1647,29 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
     const nextSeed =
       typeof options.seed === 'number' && Number.isFinite(options.seed) && options.seed >= 0
         ? Math.floor(options.seed)
-        : generateRandomSeed(selectedRemixMeta.seed);
+        : generateUniquePositiveSeed([selectedRemixMeta.seed, lastRemixSeedRef.current]);
+    lastRemixSeedRef.current = nextSeed;
+
+    const chosenRatio = options.aspectRatio ?? remixAspectRatio;
+    const targetDims = resolveRemixTargetDimensions(
+      chosenRatio,
+      selectedItem?.width,
+      selectedItem?.height,
+      settings.imgWidth,
+      settings.imgHeight
+    );
 
     const controller = new AbortController();
     remixAbortRef.current = controller;
     setRemixing(true);
     setRemixError(null);
     setRemixProgress(null);
-    setRemixStatus(`${activeBackendLabel}로 변형 이미지 생성 중...`);
+    setRemixStatus(`${activeBackendLabel}로 변형 이미지 생성 중 (${targetDims.width}×${targetDims.height})...`);
 
     const remixSettings: EngineSettings = {
       ...settings,
+      imgWidth: targetDims.width,
+      imgHeight: targetDims.height,
       imgSeed: nextSeed,
       imgNegativePrompt: options.negativePrompt,
       ...(options.negativePrompt.trim() ? { comfyPreserveWorkflowNegative: false } : {}),
@@ -1697,18 +1711,24 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
           ? 'webui'
           : 'chat';
 
+      const resolvedSeed =
+        typeof res.seed === 'number' && Number.isFinite(res.seed) && res.seed > 0
+          ? Math.floor(res.seed)
+          : nextSeed;
+      lastRemixSeedRef.current = resolvedSeed;
+
       const newItem: GeneratedImageItem = {
         id: `remix-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         dataUrl: res.dataUrl,
         mediaType: 'image',
         prompt: trimmedPrompt,
         negativePrompt: options.negativePrompt.trim(),
-        width: dims.width,
-        height: dims.height,
+        width: dims.width || targetDims.width,
+        height: dims.height || targetDims.height,
         steps: settings.imgSteps,
         cfgScale: settings.imgCfgScale,
         sampler: settings.imgSampler,
-        seed: res.seed,
+        seed: resolvedSeed,
         model: res.model,
         backend: res.backend,
         source: resolvedSource,
@@ -1735,7 +1755,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
       if (matchesFilter && selectedId !== null) {
         setSelectedId(newItem.id);
       }
-      showToast(`변형 이미지를 생성하고 갤러리에 저장했습니다 (Seed: ${res.seed})`);
+      showToast(`변형 이미지를 생성하고 갤러리에 저장했습니다 (Seed: ${resolvedSeed})`);
     } catch (err) {
       if (!mountedRef.current) return;
       if (err instanceof Error && err.name === 'AbortError') {
@@ -2481,6 +2501,51 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                       </span>
                     </div>
 
+                    {/* Aspect Ratio Selector for Variation Generation */}
+                    {(() => {
+                      const previewDims = resolveRemixTargetDimensions(
+                        remixAspectRatio,
+                        selectedItem.width,
+                        selectedItem.height,
+                        settings.imgWidth,
+                        settings.imgHeight
+                      );
+                      return (
+                        <div className="space-y-1.5" data-testid="gallery-remix-aspect-ratio-box">
+                          <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                            <span className="font-semibold text-slate-600 dark:text-slate-300">
+                              생성 비율
+                            </span>
+                            <span className="font-mono text-slate-500 dark:text-slate-400">
+                              {previewDims.width}×{previewDims.height}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-4 gap-1">
+                            {GALLERY_REMIX_ASPECT_RATIOS.map((opt) => {
+                              const active = remixAspectRatio === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  disabled={remixing}
+                                  data-testid={`gallery-remix-ratio-${opt.id}`}
+                                  aria-pressed={active}
+                                  onClick={() => setRemixAspectRatio(opt.id)}
+                                  className={`h-7 px-1.5 rounded-lg text-[10.5px] font-semibold border transition-colors whitespace-nowrap truncate ${
+                                    active
+                                      ? 'border-[#3B9EFF] bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF]'
+                                      : 'border-slate-200/80 dark:border-white/[0.1] bg-white/75 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 hover:border-[#3B9EFF]/50'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     <div className="space-y-1.5">
                       <button
                         type="button"
@@ -2492,6 +2557,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                               selectedRemixMeta.negativePrompt ||
                               settings.imgNegativePrompt ||
                               '',
+                            aspectRatio: remixAspectRatio,
                           })
                         }
                         className="w-full h-9 px-3 rounded-xl bg-[#3B9EFF] hover:bg-[#2a8ff0] text-white font-semibold flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:pointer-events-none transition-colors"
@@ -2672,6 +2738,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                                 prompt: remixPositiveDraft,
                                 negativePrompt: remixNegativeDraft,
                                 seed: parsedSeed,
+                                aspectRatio: remixAspectRatio,
                               });
                             }}
                             className="flex-1 h-8 px-2.5 rounded-xl bg-[#3B9EFF] hover:bg-[#2a8ff0] text-white text-[11px] font-semibold disabled:opacity-45"

@@ -14,6 +14,7 @@ import {
   type DesktopServerInfo,
   type DesktopSettings,
 } from '../utils/desktopBridgeAdapter';
+import { createVisibilityAwareInterval } from '../utils/visibilityPolling';
 import type { EngineSettings } from '../types/studio';
 import { CollapsibleBlock } from './CollapsibleBlock';
 
@@ -30,6 +31,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
   const bridge = getDesktopBridge();
   const [settings, setSettings] = useState<DesktopSettings>({
     closeToTray: true,
+    releaseWindowOnTrayMinimize: true,
     startMinimizedToTray: false,
     launchAtLogin: false,
   });
@@ -66,21 +68,25 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
       if (active) setSettings(next);
     });
 
-    const poll = window.setInterval(() => {
-      void refreshServerInfo();
-    }, 4000);
+    const stopPoll = createVisibilityAwareInterval(
+      () => {
+        void refreshServerInfo();
+      },
+      4000,
+      { runOnResume: true }
+    );
 
     return () => {
       active = false;
       unsub();
-      window.clearInterval(poll);
+      stopPoll();
     };
   }, [bridge, refreshServerInfo]);
 
   if (!isDesktopApp() || !bridge) return null;
 
   const updateToggle = async (
-    key: 'closeToTray' | 'launchAtLogin' | 'startMinimizedToTray',
+    key: 'closeToTray' | 'releaseWindowOnTrayMinimize' | 'launchAtLogin' | 'startMinimizedToTray',
     value: boolean
   ) => {
     setSavingKey(key);
@@ -233,6 +239,24 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               checked={settings.closeToTray}
               disabled={savingKey === 'closeToTray'}
               onChange={(e) => void updateToggle('closeToTray', e.target.checked)}
+              className="accent-[#3B9EFF] w-4 h-4 shrink-0"
+            />
+          </label>
+
+          <label className="kora-glass-tile flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl cursor-pointer">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                트레이 최소화 시 창 메모리 해제
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                트레이로 내릴 때 화면 렌더러 메모리를 즉시 반환하고, 다시 열 때 창을 새로 복원합니다.
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.releaseWindowOnTrayMinimize !== false}
+              disabled={savingKey === 'releaseWindowOnTrayMinimize' || !settings.closeToTray}
+              onChange={(e) => void updateToggle('releaseWindowOnTrayMinimize', e.target.checked)}
               className="accent-[#3B9EFF] w-4 h-4 shrink-0"
             />
           </label>

@@ -23,6 +23,7 @@ import {
 import { isDesktopApp } from './desktopBridgeAdapter';
 import { loadGalleryImagesFromIdb, saveGalleryImageToIdb } from './imageGalleryIdb';
 import { resolvePcServerBase } from './pcServerClient';
+import { createVisibilityAwareInterval } from './visibilityPolling';
 import { idbGetValue, idbSetValue } from './studioPersistenceIdb';
 
 export type SyncNamespace = 'characters' | 'chats' | 'ltm' | 'presets' | 'galleryMeta';
@@ -474,7 +475,7 @@ let activeSettingsProvider: (() => PcConnSettings) | null = null;
 let activeSnapshotProvider: (() => RonaLocalSyncSnapshot) | null = null;
 let activeApplyCallback: ((patch: RonaPulledMergePatch) => void) | null = null;
 let autoPushTimer: number | null = null;
-let backgroundSyncTimer: number | null = null;
+let stopBackgroundSyncPoll: (() => void) | null = null;
 let sseAbortController: AbortController | null = null;
 let sseReconnectTimer: number | null = null;
 let syncInFlight: Promise<boolean> | null = null;
@@ -2450,9 +2451,9 @@ export async function runRonaSyncNow(
 }
 
 function stopBackgroundSyncSchedule(): void {
-  if (backgroundSyncTimer !== null && typeof window !== 'undefined') {
-    window.clearInterval(backgroundSyncTimer);
-    backgroundSyncTimer = null;
+  if (stopBackgroundSyncPoll !== null) {
+    stopBackgroundSyncPoll();
+    stopBackgroundSyncPoll = null;
   }
 }
 
@@ -2462,11 +2463,14 @@ function refreshBackgroundSyncSchedule(): void {
   const prefs = loadRonaSyncPrefs();
   if (!prefs.enabled || prefs.syncMode !== 'auto_2m') return;
   if (!activeSettingsProvider || !resolvePcServerBase(activeSettingsProvider())) return;
-  backgroundSyncTimer = window.setInterval(() => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    if (isEchoSuppressed() || syncInFlight) return;
-    void runRonaSyncNow();
-  }, BACKGROUND_SYNC_INTERVAL_MS);
+  stopBackgroundSyncPoll = createVisibilityAwareInterval(
+    () => {
+      if (isEchoSuppressed() || syncInFlight) return;
+      void runRonaSyncNow();
+    },
+    BACKGROUND_SYNC_INTERVAL_MS,
+    { runOnResume: false }
+  );
 }
 
 export function scheduleAutoSyncPush(immediate = false): void {

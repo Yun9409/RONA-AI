@@ -35,16 +35,17 @@ const NavigationDrawer = lazy(() =>
 );
 import type { WorkshopTab } from './components/CharacterWorkshopView';
 import type { SettingsSectionTab } from './components/EngineSettingsView';
-import {
-  DropletTransitionOverlay,
-  type DropletLaunchEvent,
-} from './components/DropletTransitionOverlay';
+import type { DropletLaunchEvent } from './components/DropletTransitionOverlay';
+const DropletTransitionOverlay = lazy(() =>
+  import('./components/DropletTransitionOverlay').then((m) => ({
+    default: m.DropletTransitionOverlay,
+  }))
+);
 import {
   DEFAULT_LTM_SETTINGS,
   INITIAL_GROUP_WORLDVIEWS,
   mergeOrInsertLtmNode,
 } from './utils/ltmEngine';
-import { syncUnifiedRagIndex } from './utils/unifiedRagEngine';
 import {
   clearTokensFromDevice,
   loadTokensFromDevice,
@@ -173,8 +174,6 @@ import {
   saveCustomSkills,
   subscribeAgentHub,
 } from './utils/agentHubStore';
-import { downloadBlobCrossPlatform } from './utils/nativeFileDownload';
-import { syncUnifiedGalleryFromNative } from './utils/imageGalleryIdb';
 import {
   getLocalEngineActivitySnapshot,
   handleRemoteApiSwitchMemoryCleanup,
@@ -182,20 +181,10 @@ import {
   prepareLocalEndpointForExternalClient,
   subscribeLocalEngineActivity,
 } from './utils/onDeviceLifecycle';
-import {
-  buildSettingsPatchForSdModelSwitch,
-  isExcludedImageModelPath,
-  resolveSdStudioSettings,
-} from './utils/sdStudioHelpers';
+import { isExcludedImageModelPath } from './utils/sdStudioHelpers';
 import type { ModelHubLaunchContext } from './utils/modelHubAndComfy';
-import {
-  bindModelHubStoreCallbacks,
-  type HubRegistrationEvent,
-} from './utils/modelHubDownloader';
-import {
-  bindSdStudioGenerationCallbacks,
-  type SdStudioCompletionEvent,
-} from './utils/imageBackends';
+import type { HubRegistrationEvent } from './utils/modelHubDownloader';
+import type { SdStudioCompletionEvent } from './utils/imageBackends';
 import {
   consumeTopOverlayBackHandler,
   dispatchActiveMiniAppBackHandler,
@@ -685,7 +674,11 @@ export default function App() {
   useEffect(() => {
     if (!isNativeAndroidApp()) return;
     const onNativeResume = () => {
-      void syncUnifiedGalleryFromNative(undefined, { drainAll: true }).catch(() => undefined);
+      void import('./utils/imageGalleryIdb')
+        .then(({ syncUnifiedGalleryFromNative }) =>
+          syncUnifiedGalleryFromNative(undefined, { drainAll: true })
+        )
+        .catch(() => undefined);
       if (!customFontDataUrlRef.current && typeof FontFace !== 'undefined' && document.fonts) {
         const prevFace = loadedSystemFontFaceRef.current;
         const freshFace = new FontFace(
@@ -1195,7 +1188,11 @@ export default function App() {
     } catch {
       // IndexedDB holds the unlimited primary copy
     }
-    syncUnifiedRagIndex(characters, groupWorldviews, ltmMemories);
+    void import('./utils/unifiedRagEngine')
+      .then(({ syncUnifiedRagIndex }) =>
+        syncUnifiedRagIndex(characters, groupWorldviews, ltmMemories)
+      )
+      .catch(() => undefined);
   }, [characters, groupWorldviews, ltmMemories, storageHydrated]);
 
   const handleAddAutoLtmMemory = useCallback((node: LtmMemoryNode) => {
@@ -2207,47 +2204,65 @@ export default function App() {
 
   // Global Model Hub background completion & auto-registration binding (never misses unmount/background completions)
   useEffect(() => {
-    return bindModelHubStoreCallbacks({
-      getSettings: () => latestSettingsRef.current,
-      getModels: () => latestModelsRef.current,
-      onAddLocalModel: (newModel) => {
-        setModels((prev) => {
-          const exists = prev.some(
-            (m) =>
-              (m.filePath &&
-                newModel.filePath &&
-                m.filePath.toLowerCase() === newModel.filePath.toLowerCase()) ||
-              m.fileName.toLowerCase() === newModel.fileName.toLowerCase()
-          );
-          return exists ? prev : [newModel, ...prev];
+    let cancelled = false;
+    let unbind: (() => void) | null = null;
+    void import('./utils/modelHubDownloader')
+      .then(({ bindModelHubStoreCallbacks }) => {
+        if (cancelled) return;
+        unbind = bindModelHubStoreCallbacks({
+          getSettings: () => latestSettingsRef.current,
+          getModels: () => latestModelsRef.current,
+          onAddLocalModel: (newModel) => {
+            setModels((prev) => {
+              const exists = prev.some(
+                (m) =>
+                  (m.filePath &&
+                    newModel.filePath &&
+                    m.filePath.toLowerCase() === newModel.filePath.toLowerCase()) ||
+                  m.fileName.toLowerCase() === newModel.fileName.toLowerCase()
+              );
+              return exists ? prev : [newModel, ...prev];
+            });
+          },
+          onUpdateSettings: updateSettings,
+          onRegisteredToast: (ev) => {
+            setHubRegisteredToast(ev);
+            if (hubToastTimerRef.current !== null) {
+              window.clearTimeout(hubToastTimerRef.current);
+            }
+            hubToastTimerRef.current = window.setTimeout(() => {
+              hubToastTimerRef.current = null;
+              setHubRegisteredToast(null);
+            }, 7000);
+          },
         });
-      },
-      onUpdateSettings: updateSettings,
-      onRegisteredToast: (ev) => {
-        setHubRegisteredToast(ev);
-        if (hubToastTimerRef.current !== null) {
-          window.clearTimeout(hubToastTimerRef.current);
-        }
-        hubToastTimerRef.current = window.setTimeout(() => {
-          hubToastTimerRef.current = null;
-          setHubRegisteredToast(null);
-        }, 7000);
-      },
-    });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      unbind?.();
+    };
   }, [updateSettings]);
 
   // Global Lana (SD Studio) background completion toast binding
   useEffect(() => {
+    let cancelled = false;
+    let unbind: (() => void) | null = null;
     const showSdToastIfAway = (ev: SdStudioCompletionEvent) => {
       if (activeTabRef.current === 'sd_studio') return;
       setSdCompletedToast(ev);
       scheduleSdToastDismiss();
     };
-    const unbind = bindSdStudioGenerationCallbacks({
-      getSettings: () => latestSettingsRef.current,
-      onUpdateSettings: updateSettings,
-      onCompletedToast: showSdToastIfAway,
-    });
+    void import('./utils/imageBackends')
+      .then(({ bindSdStudioGenerationCallbacks }) => {
+        if (cancelled) return;
+        unbind = bindSdStudioGenerationCallbacks({
+          getSettings: () => latestSettingsRef.current,
+          onUpdateSettings: updateSettings,
+          onCompletedToast: showSdToastIfAway,
+        });
+      })
+      .catch(() => undefined);
     const onBridgeSdCompleted = (event: Event) => {
       const detail = (event as CustomEvent<SdStudioCompletionEvent>).detail;
       if (detail && detail.dataUrl) {
@@ -2264,7 +2279,8 @@ export default function App() {
     };
     window.addEventListener(PC_SERVER_WARNING_EVENT, onPcServerWarning);
     return () => {
-      unbind();
+      cancelled = true;
+      unbind?.();
       window.removeEventListener('kora:sd-completed-toast', onBridgeSdCompleted);
       window.removeEventListener(PC_SERVER_WARNING_EVENT, onPcServerWarning);
     };
@@ -2333,20 +2349,25 @@ export default function App() {
         return;
       }
       if ((ev.role === 'sd_checkpoint' || ev.role === 'sd_dit') && ev.sdModelId) {
+        const sdModelId = ev.sdModelId;
         const curSettings = latestSettingsRef.current;
-        const curStudio = resolveSdStudioSettings(curSettings.sdStudio);
-        const targetModel = curStudio.models.find((m) => m.id === ev.sdModelId);
-        if (targetModel) {
-          updateSettings(buildSettingsPatchForSdModelSwitch(curSettings, targetModel));
-        } else {
-          updateSettings({
-            sdModelName: ev.filePath || ev.displayName,
-            sdStudio: {
-              ...curStudio,
-              selectedModelId: ev.sdModelId,
-            },
-          });
-        }
+        void import('./utils/sdStudioHelpers')
+          .then(({ buildSettingsPatchForSdModelSwitch, resolveSdStudioSettings }) => {
+            const curStudio = resolveSdStudioSettings(curSettings.sdStudio);
+            const targetModel = curStudio.models.find((m) => m.id === sdModelId);
+            if (targetModel) {
+              updateSettings(buildSettingsPatchForSdModelSwitch(curSettings, targetModel));
+            } else {
+              updateSettings({
+                sdModelName: ev.filePath || ev.displayName,
+                sdStudio: {
+                  ...curStudio,
+                  selectedModelId: sdModelId,
+                },
+              });
+            }
+          })
+          .catch(() => undefined);
       }
       navigateToTab('sd_studio');
     },
@@ -2744,6 +2765,7 @@ export default function App() {
       ],
       { type: 'application/json' }
     );
+    const { downloadBlobCrossPlatform } = await import('./utils/nativeFileDownload');
     await downloadBlobCrossPlatform(
       blob,
       `rona-ai-backup-${new Date().toISOString().slice(0, 10)}.json`,
@@ -4178,7 +4200,11 @@ export default function App() {
       )}
 
       {/* Home-only Water Droplet Drop & Concentric Glass Ripple Overlay */}
-      <DropletTransitionOverlay event={dropletEvent} />
+      {dropletEvent && (
+        <Suspense fallback={null}>
+          <DropletTransitionOverlay event={dropletEvent} />
+        </Suspense>
+      )}
 
       {/* Global Model Hub Auto-Registration Completion Toast */}
       <AnimatePresence>

@@ -2,6 +2,7 @@ import React, { forwardRef, memo, useEffect, useImperativeHandle, useState } fro
 import { Send } from 'lucide-react';
 import { ChatFormattedText } from './ChatFormattedText';
 import { RisuMessageView } from './RisuMessageView';
+import { createVisibilityAwareInterval } from '../utils/visibilityPolling';
 
 export interface TpsChannel {
   set: (tps: number | null) => void;
@@ -77,10 +78,13 @@ export const StreamingElapsedBadge = memo(function StreamingElapsedBadge({
     }
     setElapsedSec(0);
     const started = Date.now();
-    const timer = window.setInterval(() => {
-      setElapsedSec(Math.floor((Date.now() - started) / 1000));
-    }, 1000);
-    return () => window.clearInterval(timer);
+    return createVisibilityAwareInterval(
+      () => {
+        setElapsedSec(Math.floor((Date.now() - started) / 1000));
+      },
+      1000,
+      { runOnResume: true }
+    );
   }, [active, resetKey]);
 
   return (

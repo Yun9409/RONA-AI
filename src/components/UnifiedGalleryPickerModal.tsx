@@ -5,9 +5,13 @@ import {
   isVideoGalleryItem,
   loadGalleryImagesFromIdb,
   resolveFullGalleryItem,
-  resolveGalleryPosterUrl,
   syncUnifiedGalleryFromNative,
 } from '../utils/imageGalleryIdb';
+import {
+  GALLERY_PAGE_SIZE,
+  ensureRuntimeThumbnailForItem,
+  resolveGridThumbnailSrc,
+} from '../utils/galleryThumbnail';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import {
   getCachedGallerySemanticScores,
@@ -48,8 +52,9 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
   const [images, setImages] = useState<GeneratedImageItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState('');
-  const [visibleLimit, setVisibleLimit] = useState(40);
+  const [visibleLimit, setVisibleLimit] = useState(GALLERY_PAGE_SIZE);
   const [brokenIds, setBrokenIds] = useState<Set<string>>(() => new Set());
+  const [runtimeThumbMap, setRuntimeThumbMap] = useState<Record<string, string>>({});
   const [selectingId, setSelectingId] = useState<string | null>(null);
   const [semanticTick, setSemanticTick] = useState(0);
   const mountedRef = useRef(true);
@@ -87,13 +92,14 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
 
   useEffect(() => {
     if (isOpen) {
-      setVisibleLimit(40);
+      setVisibleLimit(GALLERY_PAGE_SIZE);
       void fetchGallery();
     } else {
       fetchSeqRef.current += 1;
       setLoading(false);
       setImages([]);
       setBrokenIds(new Set());
+      setRuntimeThumbMap({});
       setSelectingId(null);
       setQuery('');
     }
@@ -138,6 +144,30 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
     }
     return list;
   }, [imageOnly, query, semanticResult]);
+
+  const visibleFiltered = useMemo(
+    () => filtered.slice(0, visibleLimit),
+    [filtered, visibleLimit]
+  );
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    let cancelled = false;
+    const pending = visibleFiltered.filter((it) => {
+      if (runtimeThumbMap[it.id]) return false;
+      return resolveGridThumbnailSrc(it).needsAsyncThumbnail;
+    });
+    if (pending.length === 0) return undefined;
+    for (const item of pending) {
+      void ensureRuntimeThumbnailForItem(item).then((thumb) => {
+        if (cancelled || !mountedRef.current || !thumb) return;
+        setRuntimeThumbMap((prev) => (prev[item.id] === thumb ? prev : { ...prev, [item.id]: thumb }));
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, visibleFiltered, runtimeThumbMap]);
 
   if (!isOpen) return null;
 
@@ -235,10 +265,13 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
           ) : (
             <div className="space-y-3">
               <div className="columns-2 sm:columns-3 md:columns-4 gap-2.5">
-                {filtered.slice(0, visibleLimit).map((item) => {
+                {visibleFiltered.map((item) => {
                   const isSelected = Boolean(currentImageUrl && currentImageUrl === item.dataUrl);
                   const backendLabel = BACKEND_LABELS[item.backend] || item.backend;
-                  const isBroken = brokenIds.has(item.id) || !(item.dataUrl || item.thumbnailDataUrl);
+                  const gridThumb = resolveGridThumbnailSrc(item);
+                  const imgSrc = runtimeThumbMap[item.id] || gridThumb.src;
+                  const waitingThumb = !imgSrc && gridThumb.needsAsyncThumbnail;
+                  const isBroken = brokenIds.has(item.id) || (!imgSrc && !waitingThumb);
                   return (
                     <button
                       key={item.id}
@@ -272,11 +305,20 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
                           <Images className="w-5 h-5 opacity-60" />
                           <span className="text-[10px]">불러올 수 없음</span>
                         </div>
+                      ) : waitingThumb ? (
+                        <div
+                          className="w-full bg-slate-900/40 animate-pulse"
+                          style={{
+                            aspectRatio:
+                              item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : '4 / 3',
+                          }}
+                        />
                       ) : (
                         <img
-                          src={resolveGalleryPosterUrl(item) || item.dataUrl}
+                          src={imgSrc}
                           alt={item.prompt || '갤러리 이미지'}
                           loading="lazy"
+                          decoding="async"
                           onError={() =>
                             setBrokenIds((prev) => {
                               if (prev.has(item.id)) return prev;
@@ -317,7 +359,7 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
                 <div className="flex justify-center pt-1">
                   <button
                     type="button"
-                    onClick={() => setVisibleLimit((n) => n + 40)}
+                    onClick={() => setVisibleLimit((n) => n + GALLERY_PAGE_SIZE)}
                     className="kora-btn-glass h-9 px-4 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200"
                   >
                     더 보기 ({filtered.length - visibleLimit}개 남음)

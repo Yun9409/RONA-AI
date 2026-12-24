@@ -68,11 +68,16 @@ export default defineConfig(() => {
       },
     },
     build: {
+      sourcemap: false,
       rollupOptions: {
         output: {
           manualChunks(id: string) {
             if (!id.includes('node_modules')) return undefined;
-            if (id.includes('/react-dom/') || id.includes('/react/')) {
+            if (
+              id.includes('/react-dom/') ||
+              id.includes('/react/') ||
+              id.includes('/scheduler/')
+            ) {
               return 'react-vendor';
             }
             if (id.includes('/motion/') || id.includes('/framer-motion/')) {
@@ -81,8 +86,30 @@ export default defineConfig(() => {
             if (id.includes('/lucide-react/')) {
               return 'lucide-vendor';
             }
+            if (
+              id.includes('/marked/') ||
+              id.includes('/react-markdown/') ||
+              id.includes('/remark-') ||
+              id.includes('/rehype-') ||
+              id.includes('/mdast-') ||
+              id.includes('/hast-') ||
+              id.includes('/micromark') ||
+              id.includes('/unified/') ||
+              id.includes('/dompurify/')
+            ) {
+              return 'markdown-vendor';
+            }
+            if (id.includes('/@capacitor/')) {
+              return 'capacitor-vendor';
+            }
             if (id.includes('/fflate/')) {
               return 'fflate-vendor';
+            }
+            if (id.includes('/@rona/core-i18n/')) {
+              return 'rona-core-i18n';
+            }
+            if (id.includes('/@rona/core-codecs/')) {
+              return 'rona-core-codecs';
             }
             if (id.includes('/@rona/data-tags-kr/')) {
               return 'rona-tags-kr';
@@ -95,6 +122,9 @@ export default defineConfig(() => {
             }
             if (id.includes('/@rona/core-rag-ltm/')) {
               return 'rona-core-rag-ltm';
+            }
+            if (id.includes('/@rona/engine-rpgmaker-bridge/')) {
+              return 'rona-rpg-bridge';
             }
             if (id.includes('/@google/genai/')) {
               return 'google-genai-vendor';

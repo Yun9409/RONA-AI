@@ -66,6 +66,7 @@ import {
   isPcServerLlm,
 } from '../utils/pcServerClient';
 import { shouldRunSmoothMotion, stopAnime } from '../utils/animeMotion';
+import { createVisibilityAwareInterval } from '../utils/visibilityPolling';
 import type {
   ActiveLoraItem,
   AppLanguage,
@@ -436,17 +437,17 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     loadLoraMetadataMap()
   );
   const comfyWfFileRef = useRef<HTMLInputElement | null>(null);
-  const componentUpdatePollRef = useRef<number | null>(null);
-  const apkInstallPollRef = useRef<number | null>(null);
+  const componentUpdatePollRef = useRef<(() => void) | null>(null);
+  const apkInstallPollRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     return () => {
       if (componentUpdatePollRef.current !== null) {
-        window.clearInterval(componentUpdatePollRef.current);
+        componentUpdatePollRef.current();
         componentUpdatePollRef.current = null;
       }
       if (apkInstallPollRef.current !== null) {
-        window.clearInterval(apkInstallPollRef.current);
+        apkInstallPollRef.current();
         apkInstallPollRef.current = null;
       }
     };
@@ -1288,20 +1289,24 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     setUpdateProgressPct(null);
 
     if (componentUpdatePollRef.current !== null) {
-      window.clearInterval(componentUpdatePollRef.current);
+      componentUpdatePollRef.current();
       componentUpdatePollRef.current = null;
     }
     if (isNative) {
-      componentUpdatePollRef.current = window.setInterval(() => {
-        void KoraOnDevice.getComponentUpdateProgress()
-          .then((p) => {
-            if (p.active) {
-              if (p.message) setUpdateStepText(p.message);
-              if (p.percent >= 0) setUpdateProgressPct(p.percent);
-            }
-          })
-          .catch(() => {});
-      }, 400);
+      componentUpdatePollRef.current = createVisibilityAwareInterval(
+        () => {
+          void KoraOnDevice.getComponentUpdateProgress()
+            .then((p) => {
+              if (p.active) {
+                if (p.message) setUpdateStepText(p.message);
+                if (p.percent >= 0) setUpdateProgressPct(p.percent);
+              }
+            })
+            .catch(() => {});
+        },
+        400,
+        { runOnResume: true }
+      );
     }
 
     try {
@@ -1329,7 +1334,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
       );
     } finally {
       if (componentUpdatePollRef.current !== null) {
-        window.clearInterval(componentUpdatePollRef.current);
+        componentUpdatePollRef.current();
         componentUpdatePollRef.current = null;
       }
       setUpdatingComponents(false);
@@ -1346,19 +1351,23 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     setUpdateProgressPct(0);
 
     if (apkInstallPollRef.current !== null) {
-      window.clearInterval(apkInstallPollRef.current);
+      apkInstallPollRef.current();
       apkInstallPollRef.current = null;
     }
-    apkInstallPollRef.current = window.setInterval(() => {
-      void KoraOnDevice.getComponentUpdateProgress()
-        .then((p) => {
-          if (p.active) {
-            if (p.message) setUpdateStepText(p.message);
-            if (p.percent >= 0) setUpdateProgressPct(p.percent);
-          }
-        })
-        .catch(() => {});
-    }, 400);
+    apkInstallPollRef.current = createVisibilityAwareInterval(
+      () => {
+        void KoraOnDevice.getComponentUpdateProgress()
+          .then((p) => {
+            if (p.active) {
+              if (p.message) setUpdateStepText(p.message);
+              if (p.percent >= 0) setUpdateProgressPct(p.percent);
+            }
+          })
+          .catch(() => {});
+      },
+      400,
+      { runOnResume: true }
+    );
 
     try {
       const res = await KoraOnDevice.downloadAndInstallApkUpdate({
@@ -1374,7 +1383,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
       );
     } finally {
       if (apkInstallPollRef.current !== null) {
-        window.clearInterval(apkInstallPollRef.current);
+        apkInstallPollRef.current();
         apkInstallPollRef.current = null;
       }
       setInstallingApk(false);

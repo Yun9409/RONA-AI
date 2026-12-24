@@ -45,7 +45,7 @@ import { DEFAULT_MLKIT_GENAI_SETTINGS } from '../data/defaults';
 import { useI18n } from '../utils/i18n';
 import type { ModelHubLaunchContext } from '../utils/modelHubAndComfy';
 import { useHubDownloadManager } from '../utils/modelHubDownloader';
-import { getWorkspaceBadgeMeta } from './AppShellNav';
+import { getWorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
 import { CartridgeIcon } from './CartridgeIcon';
 
 export interface LaunchOrigin {

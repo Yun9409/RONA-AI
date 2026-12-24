@@ -18,6 +18,7 @@ export interface DesktopWindowBounds {
 
 export interface DesktopSettings {
   closeToTray: boolean;
+  releaseWindowOnTrayMinimize?: boolean;
   startMinimizedToTray: boolean;
   launchAtLogin: boolean;
   trayNoticeShown?: boolean;

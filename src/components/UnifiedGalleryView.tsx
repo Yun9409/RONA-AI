@@ -52,6 +52,12 @@ import {
   saveGalleryImageToIdb,
   syncUnifiedGalleryFromNative,
 } from '../utils/imageGalleryIdb';
+import {
+  GALLERY_PAGE_SIZE,
+  ensureRuntimeThumbnailForItem,
+  generateLightweightThumbnail,
+  resolveGridThumbnailSrc,
+} from '../utils/galleryThumbnail';
 import { KoraOnDevice, isNativeAndroidApp } from '../utils/nativeBridge';
 import { runWithImageBackendLifecycle } from '../utils/onDeviceLifecycle';
 import { useOverlayBackHandler } from '../utils/backNavigation';
@@ -742,8 +748,9 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchBusy, setBatchBusy] = useState(false);
-  const [visibleCount, setVisibleCount] = useState(60);
+  const [visibleCount, setVisibleCount] = useState(GALLERY_PAGE_SIZE);
   const [brokenMediaIds, setBrokenMediaIds] = useState<Set<string>>(() => new Set());
+  const [runtimeThumbMap, setRuntimeThumbMap] = useState<Record<string, string>>({});
 
   const markMediaBroken = useCallback((id: string) => {
     if (!id) return;
@@ -1082,7 +1089,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
   ]);
 
   useEffect(() => {
-    setVisibleCount(60);
+    setVisibleCount(GALLERY_PAGE_SIZE);
   }, [sourceFilter, mediaFilter, query]);
 
   const visibleItems = useMemo(
@@ -1092,13 +1099,32 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
   const hasMoreVisible = visibleCount < filteredItems.length;
 
   useEffect(() => {
+    let cancelled = false;
+    const pending = visibleItems.filter((it) => {
+      if (isVideoGalleryItem(it)) return false;
+      if (runtimeThumbMap[it.id]) return false;
+      return resolveGridThumbnailSrc(it).needsAsyncThumbnail;
+    });
+    if (pending.length === 0) return undefined;
+    for (const item of pending) {
+      void ensureRuntimeThumbnailForItem(item).then((thumb) => {
+        if (cancelled || !mountedRef.current || !thumb) return;
+        setRuntimeThumbMap((prev) => (prev[item.id] === thumb ? prev : { ...prev, [item.id]: thumb }));
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [visibleItems, runtimeThumbMap]);
+
+  useEffect(() => {
     if (!hasMoreVisible) return;
     const node = loadMoreSentinelRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') return;
     const obs = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
-          setVisibleCount((prev) => Math.min(filteredItems.length, prev + 60));
+          setVisibleCount((prev) => Math.min(filteredItems.length, prev + GALLERY_PAGE_SIZE));
         }
       },
       { rootMargin: '320px 0px' },
@@ -1205,9 +1231,11 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
           }
           if (fp) seenFingerprints.add(fp);
           const dims = await probeImageDimensions(dataUrl);
+          const thumbDataUrl = await generateLightweightThumbnail(dataUrl);
           const item: GeneratedImageItem = {
             id: `import-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             dataUrl,
+            ...(thumbDataUrl && thumbDataUrl !== dataUrl ? { thumbnailDataUrl: thumbDataUrl } : {}),
             mediaType: 'image',
             mimeType: file.type || undefined,
             prompt: file.name,
@@ -2081,10 +2109,16 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
               const meta = SOURCE_META[cat] || SOURCE_META.webui;
               const isSelected = selectionMode && selectedIds.has(item.id);
               const isVideo = isVideoGalleryItem(item);
-              const posterUrl = resolveGalleryPosterUrl(item);
+              const gridThumb = isVideo ? null : resolveGridThumbnailSrc(item);
+              const posterUrl = isVideo
+                ? resolveGalleryPosterUrl(item)
+                : runtimeThumbMap[item.id] || gridThumb?.src || '';
               const videoUrl = isVideo && !posterUrl ? resolveGalleryVideoUrl(item) : '';
-              const imgSrc = posterUrl || item.dataUrl || '';
-              const isBroken = brokenMediaIds.has(item.id) || (isVideo && !posterUrl ? !videoUrl : !imgSrc);
+              const imgSrc = posterUrl;
+              const waitingThumb = !isVideo && !imgSrc && Boolean(gridThumb?.needsAsyncThumbnail);
+              const isBroken =
+                brokenMediaIds.has(item.id) ||
+                (isVideo && !posterUrl ? !videoUrl : !imgSrc && !waitingThumb);
               const durLabel = formatDuration(item.durationSec);
               return (
                 <button
@@ -2144,6 +2178,14 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                       <Images className="w-5 h-5 opacity-60" strokeWidth={1.75} />
                       <span className="text-[10px] leading-tight">미디어를 불러올 수 없습니다</span>
                     </div>
+                  ) : waitingThumb ? (
+                    <div
+                      className="w-full bg-slate-900/40 animate-pulse"
+                      style={{
+                        aspectRatio:
+                          item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : '4 / 3',
+                      }}
+                    />
                   ) : isVideo && !posterUrl ? (
                     <video
                       src={videoUrl}
@@ -2158,6 +2200,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                       src={imgSrc}
                       alt={item.prompt || (isVideo ? '생성 영상' : '생성 이미지')}
                       loading="lazy"
+                      decoding="async"
                       draggable={false}
                       onError={() => markMediaBroken(item.id)}
                       className="block w-full h-auto object-contain transition-opacity duration-150 group-hover:opacity-95"
@@ -2213,7 +2256,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  setVisibleCount((prev) => Math.min(filteredItems.length, prev + 60))
+                  setVisibleCount((prev) => Math.min(filteredItems.length, prev + GALLERY_PAGE_SIZE))
                 }
                 className="kora-btn-glass h-9 px-4 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200"
               >

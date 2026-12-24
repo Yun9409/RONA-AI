@@ -11,6 +11,7 @@ import {
 } from '../data/koreanTagCsv';
 import { cleanSemver, compareSemver } from '../sdk/ronaExtensionStore';
 import type { RonaOtaModuleCatalogEntry } from '../sdk/ronaSdkTypes';
+import { createVisibilityAwareInterval } from './visibilityPolling';
 
 export const DEFAULT_TAGS_KR_REPO = 'Yun9409/rona-data-tags-kr';
 const TAGS_KR_META_STORAGE_KEY = 'rona_data_tags_kr_installed_v1';
@@ -63,7 +64,7 @@ const globalOtaInFlight = new Map<string, Promise<unknown>>();
 const globalOtaListeners = new Set<
   (snapshots: Record<string, GlobalOtaDownloadSnapshot>) => void
 >();
-let nativeApkPollTimer: number | null = null;
+let stopNativeApkPoll: (() => void) | null = null;
 let activeNativeApkKey: string | null = null;
 
 function buildGlobalOtaRecord(): Record<string, GlobalOtaDownloadSnapshot> {
@@ -121,9 +122,9 @@ export function clearGlobalOtaDownloadTerminalState(key: string): void {
 
 function stopNativeApkPollIfNeeded(key?: string): void {
   if (key && activeNativeApkKey && activeNativeApkKey !== key) return;
-  if (nativeApkPollTimer !== null) {
-    window.clearInterval(nativeApkPollTimer);
-    nativeApkPollTimer = null;
+  if (stopNativeApkPoll !== null) {
+    stopNativeApkPoll();
+    stopNativeApkPoll = null;
   }
   activeNativeApkKey = null;
 }
@@ -131,51 +132,55 @@ function stopNativeApkPollIfNeeded(key?: string): void {
 function ensureNativeApkPollRunning(key: string, fallbackLabel: string, fallbackTotalBytes = 0): void {
   if (!isNativeAndroidApp()) return;
   activeNativeApkKey = key;
-  if (nativeApkPollTimer !== null) return;
-  nativeApkPollTimer = window.setInterval(() => {
-    const targetKey = activeNativeApkKey;
-    if (!targetKey) {
-      stopNativeApkPollIfNeeded();
-      return;
-    }
-    void KoraOnDevice.getComponentUpdateProgress()
-      .then((p: ComponentUpdateProgress) => {
-        const cur = globalOtaSnapshots.get(targetKey);
-        if (!cur || !cur.active) {
-          stopNativeApkPollIfNeeded(targetKey);
-          return;
-        }
-        if (p.active) {
-          upsertGlobalOtaSnapshot(targetKey, {
-            ...cur,
-            status: p.stage === 'installing' ? 'installing' : 'downloading',
-            label: p.component || cur.label || fallbackLabel,
-            percent: typeof p.percent === 'number' && p.percent >= 0 ? p.percent : cur.percent,
-            downloadedBytes:
-              typeof p.downloadedBytes === 'number' ? p.downloadedBytes : cur.downloadedBytes,
-            totalBytes:
-              typeof p.totalBytes === 'number' && p.totalBytes > 0
-                ? p.totalBytes
-                : cur.totalBytes || fallbackTotalBytes,
-            message: p.message || cur.message,
-            updatedAt: Date.now(),
-          });
-        } else if (!globalOtaInFlight.has(targetKey)) {
-          // Reconciled passive poll finished on native side
-          upsertGlobalOtaSnapshot(targetKey, {
-            ...cur,
-            status: 'completed',
-            active: false,
-            percent: 100,
-            message: '다운로드가 완료되었습니다.',
-            notice: `${cur.label || fallbackLabel} 다운로드가 완료되었습니다.`,
-            updatedAt: Date.now(),
-          });
-          stopNativeApkPollIfNeeded(targetKey);
-        }
-      })
-      .catch(() => undefined);
-  }, 500);
+  if (stopNativeApkPoll !== null) return;
+  stopNativeApkPoll = createVisibilityAwareInterval(
+    () => {
+      const targetKey = activeNativeApkKey;
+      if (!targetKey) {
+        stopNativeApkPollIfNeeded();
+        return;
+      }
+      void KoraOnDevice.getComponentUpdateProgress()
+        .then((p: ComponentUpdateProgress) => {
+          const cur = globalOtaSnapshots.get(targetKey);
+          if (!cur || !cur.active) {
+            stopNativeApkPollIfNeeded(targetKey);
+            return;
+          }
+          if (p.active) {
+            upsertGlobalOtaSnapshot(targetKey, {
+              ...cur,
+              status: p.stage === 'installing' ? 'installing' : 'downloading',
+              label: p.component || cur.label || fallbackLabel,
+              percent: typeof p.percent === 'number' && p.percent >= 0 ? p.percent : cur.percent,
+              downloadedBytes:
+                typeof p.downloadedBytes === 'number' ? p.downloadedBytes : cur.downloadedBytes,
+              totalBytes:
+                typeof p.totalBytes === 'number' && p.totalBytes > 0
+                  ? p.totalBytes
+                  : cur.totalBytes || fallbackTotalBytes,
+              message: p.message || cur.message,
+              updatedAt: Date.now(),
+            });
+          } else if (!globalOtaInFlight.has(targetKey)) {
+            // Reconciled passive poll finished on native side
+            upsertGlobalOtaSnapshot(targetKey, {
+              ...cur,
+              status: 'completed',
+              active: false,
+              percent: 100,
+              message: '다운로드가 완료되었습니다.',
+              notice: `${cur.label || fallbackLabel} 다운로드가 완료되었습니다.`,
+              updatedAt: Date.now(),
+            });
+            stopNativeApkPollIfNeeded(targetKey);
+          }
+        })
+        .catch(() => undefined);
+    },
+    500,
+    { runOnResume: true }
+  );
 }
 
 export async function reconcileGlobalApkDownloadFromNative(

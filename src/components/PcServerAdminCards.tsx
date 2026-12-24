@@ -32,6 +32,7 @@ import {
   type PcServerStatus,
 } from '../utils/pcServerClient';
 import { CollapsibleBlock } from './CollapsibleBlock';
+import { createVisibilityAwareInterval } from '../utils/visibilityPolling';
 
 type DirFieldKey =
   | 'llm_dirs'
@@ -439,12 +440,12 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
   const [statusData, setStatusData] = useState<PcServerStatus | null>(null);
   const [busy, setBusy] = useState<'load' | 'ensure' | 'unload' | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
-  const pollRef = useRef<number | null>(null);
+  const pollStopRef = useRef<(() => void) | null>(null);
 
   const stopPoll = useCallback(() => {
-    if (pollRef.current !== null) {
-      window.clearInterval(pollRef.current);
-      pollRef.current = null;
+    if (pollStopRef.current !== null) {
+      pollStopRef.current();
+      pollStopRef.current = null;
     }
   }, []);
 
@@ -484,9 +485,13 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
       setRtData((prev) => (prev ? { ...prev, install: res.install } : prev));
       setNotice({ kind: 'ok', text: 'CUDA 런타임 및 엔진 바이너리 자동 준비를 시작했습니다.' });
       stopPoll();
-      pollRef.current = window.setInterval(() => {
-        void refresh();
-      }, 1500);
+      pollStopRef.current = createVisibilityAwareInterval(
+        () => {
+          void refresh();
+        },
+        1500,
+        { runOnResume: true }
+      );
     } catch (err) {
       setNotice({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
     } finally {

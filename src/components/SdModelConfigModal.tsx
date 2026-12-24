@@ -34,6 +34,7 @@ import { getDesktopBridge } from '../utils/desktopBridgeAdapter';
 import { isNativeAndroidApp, KoraOnDevice, type SdVaultCategory, type SdVaultFileEntry } from '../utils/nativeBridge';
 import type { RonaServerModelItem } from '../sdk/ronaSdkTypes';
 import { formatHubBytesLabel, type ModelHubLaunchContext } from '../utils/modelHubAndComfy';
+import { isMobileHubQ4ConvertibleFilePath } from '../utils/modelHubQ4Convert';
 import {
   autoPairFamilyEncodersAndVae,
   buildHubComponentCandidates,
@@ -393,9 +394,19 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
     const wt =
       normalizedDraftWeightType !== 'default' ? normalizedDraftWeightType : 'q4_0';
     setPickErrorMsg(null);
-    setConvertNotice(null);
+    setConvertNotice(`GGUF(${wt}) 변환 준비 중...`);
     setConvertingModel(true);
+    let subHandle: { remove: () => Promise<void> } | null = null;
     try {
+      const status = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
+      if (status && status.hasSdCliBinary === false) {
+        throw new Error('내장 GGUF 변환 바이너리(libsd_cli.so)가 현재 APK에 없거나 실행할 수 없습니다.');
+      }
+      if (typeof KoraOnDevice.addListener === 'function') {
+        subHandle = await KoraOnDevice.addListener('sdModelConvertProgress', (evt) => {
+          if (evt.line) setConvertNotice(`GGUF(${wt}) 변환 중: ${evt.line}`);
+        }).catch(() => null);
+      }
       const res = await KoraOnDevice.convertSdModel({
         modelPath: primaryModelPath,
         weightType: wt,
@@ -403,22 +414,27 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
         cpuThreads: draft.cpuThreads,
         overwrite: true,
       });
-      if (res?.ok && res.outputPath) {
-        patchDraft({
-          [primaryModelField]: res.outputPath,
-          weightType: wt,
-        });
-        setConvertNotice(`GGUF(${wt}) 변환 완료: ${res.outputPath}`);
-        onVaultFilesUpdated?.();
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
-        }
+      if (!res?.ok || !res.outputPath) {
+        throw new Error(res?.logTail || 'GGUF 변환 출력 경로를 확인하지 못했습니다.');
+      }
+      patchDraft({
+        [primaryModelField]: res.outputPath,
+        weightType: wt,
+      });
+      setConvertNotice(`GGUF(${wt}) 변환 완료: ${res.outputPath}`);
+      onVaultFilesUpdated?.();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
       }
     } catch (err) {
+      setConvertNotice(null);
       setPickErrorMsg(
         err instanceof Error ? `GGUF 변환 실패: ${err.message}` : 'GGUF 변환 실패'
       );
     } finally {
+      if (subHandle) {
+        await subHandle.remove().catch(() => undefined);
+      }
       setConvertingModel(false);
     }
   };
@@ -439,31 +455,41 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
       isNativeAndroidApp() &&
       srcPath &&
       isQuantizedSdWeightType(wt) &&
-      isSdModelConvertibleToGguf(srcPath)
+      (isSdModelConvertibleToGguf(srcPath) || isMobileHubQ4ConvertibleFilePath(srcPath))
     ) {
+      let subHandle: { remove: () => Promise<void> } | null = null;
       try {
         const status = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
-        if (status?.hasSdCliBinary) {
-          setPickErrorMsg(null);
-          setConvertingModel(true);
-          setConvertNotice(`모델을 ${wt} GGUF 포맷으로 변환 중입니다...`);
-          const conv = await KoraOnDevice.convertSdModel({
-            modelPath: srcPath,
-            weightType: wt,
-            tensorTypeRules: nextDraft.tensorTypeRules || undefined,
-            cpuThreads: nextDraft.cpuThreads,
-          });
-          if (conv?.ok && conv.outputPath) {
-            nextDraft = {
-              ...nextDraft,
-              [primaryModelField]: conv.outputPath,
-              weightType: wt,
-            };
-            onVaultFilesUpdated?.();
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
-            }
-          }
+        if (status && status.hasSdCliBinary === false) {
+          throw new Error(
+            `내장 GGUF 변환 바이너리(libsd_cli.so)가 현재 APK에 없거나 실행할 수 없어 ${wt} 변환을 시작하지 못했습니다.`
+          );
+        }
+        setPickErrorMsg(null);
+        setConvertingModel(true);
+        setConvertNotice(`모델을 ${wt} GGUF 포맷으로 변환 중입니다...`);
+        if (typeof KoraOnDevice.addListener === 'function') {
+          subHandle = await KoraOnDevice.addListener('sdModelConvertProgress', (evt) => {
+            if (evt.line) setConvertNotice(`${wt} GGUF 변환 중: ${evt.line}`);
+          }).catch(() => null);
+        }
+        const conv = await KoraOnDevice.convertSdModel({
+          modelPath: srcPath,
+          weightType: wt,
+          tensorTypeRules: nextDraft.tensorTypeRules || undefined,
+          cpuThreads: nextDraft.cpuThreads,
+        });
+        if (!conv?.ok || !conv.outputPath) {
+          throw new Error(conv?.logTail || 'GGUF 양자화 변환 출력 경로를 확인하지 못했습니다.');
+        }
+        nextDraft = {
+          ...nextDraft,
+          [primaryModelField]: conv.outputPath,
+          weightType: wt,
+        };
+        onVaultFilesUpdated?.();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
         }
       } catch (err) {
         setPickErrorMsg(
@@ -473,6 +499,9 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
         setConvertNotice(null);
         return;
       } finally {
+        if (subHandle) {
+          await subHandle.remove().catch(() => undefined);
+        }
         setConvertingModel(false);
       }
     }
@@ -2013,7 +2042,8 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                   {isNativeAndroidApp() &&
                     draft.kind !== 'api' &&
                     primaryModelPath &&
-                    isSdModelConvertibleToGguf(primaryModelPath) && (
+                    (isSdModelConvertibleToGguf(primaryModelPath) ||
+                      isMobileHubQ4ConvertibleFilePath(primaryModelPath)) && (
                       <div className="mt-2 flex flex-col sm:flex-row sm:items-center gap-2">
                         <button
                           type="button"

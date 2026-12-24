@@ -707,6 +707,19 @@ export interface ConvertSdModelParams {
   overwrite?: boolean;
 }
 
+export interface SdModelConvertProgressEvent {
+  stage?: 'started' | 'progress' | 'completed' | 'error';
+  line?: string;
+  weightType?: string;
+  inputPath?: string;
+  outputPath?: string;
+  percent?: number;
+  sizeBytes?: number;
+  sourceDeleted?: boolean;
+  freedSourceBytes?: number;
+  error?: string;
+}
+
 export interface ConvertSdModelResult {
   ok: boolean;
   converted: boolean;
@@ -908,6 +921,8 @@ export interface KoraOnDevicePlugin {
   }): Promise<{
     ok: boolean;
     deleted: boolean;
+    alreadyMissing?: boolean;
+    cleanedEmptyFastDir?: boolean;
     deletedBytes: number;
     freedMB: number;
     path?: string;
@@ -1647,6 +1662,10 @@ export interface KoraOnDevicePlugin {
   addListener?(
     eventName: 'mobileNodeStatusChanged',
     listenerFunc: (event: MobileNodeStatusResult) => void
+  ): Promise<{ remove: () => Promise<void> }>;
+  addListener?(
+    eventName: 'sdModelConvertProgress',
+    listenerFunc: (event: SdModelConvertProgressEvent) => void
   ): Promise<{ remove: () => Promise<void> }>;
 }
 

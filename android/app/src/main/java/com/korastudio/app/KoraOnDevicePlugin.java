@@ -3729,8 +3729,8 @@ public class KoraOnDevicePlugin extends Plugin {
                         for (int i = 0; i < rawPaths.length(); i++) {
                             String p = safeTrimStr(rawPaths.optString(i, ""));
                             if (p.isEmpty()) continue;
-                            File f = new File(p);
-                            if (!f.isFile() || ".nomedia".equalsIgnoreCase(f.getName())) continue;
+                            File f = resolveLocalModelDeleteTarget(ctx, p, "");
+                            if (f == null || !f.isFile() || ".nomedia".equalsIgnoreCase(f.getName())) continue;
                             boolean inVault = false;
                             for (File root : allowedRoots) {
                                 if (root != null && isWithinDirectory(f, root)) {
@@ -3754,6 +3754,8 @@ public class KoraOnDevicePlugin extends Plugin {
                             }
                         }
                     }
+
+                    cleanupEmptyFastModelsDir(ctx);
 
                     JSObject ret = new JSObject();
                     ret.put("ok", true);
@@ -3969,6 +3971,150 @@ public class KoraOnDevicePlugin extends Plugin {
         return freed;
     }
 
+    private File getLegacyFastModelsDir(Context ctx) {
+        if (ctx == null) return null;
+        File filesDir = ctx.getFilesDir();
+        return filesDir != null ? new File(filesDir, "models_fast") : null;
+    }
+
+    private File resolveLocalModelDeleteTarget(Context ctx, String rawPath, String fallbackName) {
+        if (rawPath == null) return null;
+        String trimmed = rawPath.trim();
+        if (trimmed.isEmpty() || trimmed.startsWith("content://")) return null;
+        if (trimmed.startsWith("file://")) {
+            try {
+                String uriPath = Uri.parse(trimmed).getPath();
+                if (uriPath != null && !uriPath.trim().isEmpty()) {
+                    trimmed = uriPath.trim();
+                } else {
+                    trimmed = trimmed.substring("file://".length());
+                }
+            } catch (Exception ignored) {
+                trimmed = trimmed.substring("file://".length());
+            }
+        }
+        String normalized = trimmed.replace('\\', '/');
+        File fastDir = getLegacyFastModelsDir(ctx);
+
+        // Explicitly resolve relative or virtual models_fast/... paths into context.getFilesDir()/models_fast/
+        String relNoLead = normalized;
+        while (relNoLead.startsWith("./")) {
+            relNoLead = relNoLead.substring(2);
+        }
+        String relNoSlash = relNoLead.startsWith("/") ? relNoLead.substring(1) : relNoLead;
+        if (fastDir != null && (relNoSlash.startsWith("models_fast/") || relNoSlash.equals("models_fast"))) {
+            String sub = relNoSlash.length() > "models_fast/".length()
+                ? relNoSlash.substring("models_fast/".length())
+                : "";
+            if (!sub.isEmpty()) {
+                return new File(fastDir, sub);
+            }
+        }
+
+        if (!normalized.startsWith("/")) {
+            if (ctx != null && ctx.getFilesDir() != null) {
+                File inFilesDir = new File(ctx.getFilesDir(), relNoLead);
+                if (inFilesDir.exists()) return inFilesDir;
+            }
+            File vaultLlmDir = getKoraVaultLlmModelsDir(ctx);
+            if (vaultLlmDir != null) {
+                File inVaultLlm = new File(vaultLlmDir, relNoLead);
+                if (inVaultLlm.exists()) return inVaultLlm;
+            }
+            if (fastDir != null && !relNoLead.contains("/")) {
+                File inFast = new File(fastDir, relNoLead);
+                if (inFast.exists()) return inFast;
+            }
+            return ctx != null && ctx.getFilesDir() != null
+                ? new File(ctx.getFilesDir(), relNoLead)
+                : new File(trimmed);
+        }
+
+        File direct = new File(trimmed);
+        if (direct.exists()) return direct;
+
+        // Handle /data/data/<pkg>/files/models_fast/... or stale prefix pointing into models_fast/
+        int fastIdx = normalized.toLowerCase(Locale.ROOT).indexOf("/models_fast/");
+        if (fastDir != null && fastIdx >= 0) {
+            String tail = normalized.substring(fastIdx + "/models_fast/".length());
+            if (!tail.isEmpty()) {
+                File remapped = new File(fastDir, tail);
+                if (remapped.exists()) return remapped;
+                String leaf = new File(tail).getName();
+                if (!leaf.isEmpty()) {
+                    File byLeaf = new File(fastDir, leaf);
+                    if (byLeaf.exists()) return byLeaf;
+                }
+                return remapped;
+            }
+        }
+
+        if (fastDir != null && fallbackName != null && !fallbackName.trim().isEmpty()) {
+            File byFallback = new File(fastDir, new File(fallbackName.trim()).getName());
+            if (byFallback.exists()) return byFallback;
+        }
+        return direct;
+    }
+
+    private long deleteFastModelMatchingName(File fastDir, String targetNameLower) {
+        if (fastDir == null || !fastDir.isDirectory() || targetNameLower == null || targetNameLower.isEmpty()) {
+            return 0L;
+        }
+        File[] children = fastDir.listFiles();
+        if (children == null) return 0L;
+        long freed = 0L;
+        for (File child : children) {
+            if (child == null) continue;
+            if (child.isDirectory()) {
+                freed += deleteFastModelMatchingName(child, targetNameLower);
+            } else if (child.isFile() && isAllowedLocalModelExtension(child.getName())) {
+                String n = child.getName().toLowerCase(Locale.ROOT);
+                if (n.equals(targetNameLower)
+                        || n.equals(targetNameLower + ".part")
+                        || n.equals(targetNameLower + ".tmp")) {
+                    long len = child.length();
+                    if (child.delete()) {
+                        freed += Math.max(0L, len);
+                    }
+                }
+            }
+        }
+        return freed;
+    }
+
+    private boolean cleanupEmptyFastModelsDir(Context ctx) {
+        File fastDir = getLegacyFastModelsDir(ctx);
+        if (fastDir == null || !fastDir.exists() || !fastDir.isDirectory()) return false;
+        File[] children = fastDir.listFiles();
+        if (children == null) return false;
+        boolean hasRealEntry = false;
+        for (File child : children) {
+            if (child == null) continue;
+            if (child.isDirectory()) {
+                File[] sub = child.listFiles();
+                if (sub == null || sub.length == 0) {
+                    //noinspection ResultOfMethodCallIgnored
+                    child.delete();
+                } else {
+                    hasRealEntry = true;
+                }
+            } else if (!".nomedia".equalsIgnoreCase(child.getName())) {
+                hasRealEntry = true;
+            }
+        }
+        if (hasRealEntry) return false;
+        File[] rem = fastDir.listFiles();
+        if (rem != null) {
+            for (File child : rem) {
+                if (child != null && ".nomedia".equalsIgnoreCase(child.getName())) {
+                    //noinspection ResultOfMethodCallIgnored
+                    child.delete();
+                }
+            }
+        }
+        return fastDir.delete();
+    }
+
     @PluginMethod
     public void deleteLocalModelFile(PluginCall call) {
         String rawPath = call.getString("filePath", "");
@@ -3989,25 +4135,39 @@ public class KoraOnDevicePlugin extends Plugin {
                         }
                     }
 
-                    File targetFile = !resolvedPath.isEmpty() && !resolvedPath.startsWith("content://")
-                        ? new File(resolvedPath)
-                        : null;
-                    String effectiveName = !fileName.isEmpty()
-                        ? new File(fileName).getName()
-                        : (targetFile != null ? targetFile.getName() : "");
+                    File targetFile = resolveLocalModelDeleteTarget(ctx, resolvedPath, fileName);
+                    if (targetFile != null) {
+                        resolvedPath = targetFile.getAbsolutePath();
+                    }
+                    String targetLeafName = targetFile != null ? targetFile.getName() : "";
+                    String rawNameLeaf = !fileName.isEmpty() ? new File(fileName).getName() : "";
+                    String effectiveName = !rawNameLeaf.isEmpty() && isAllowedLocalModelExtension(rawNameLeaf)
+                        ? rawNameLeaf
+                        : (!targetLeafName.isEmpty() ? targetLeafName : rawNameLeaf);
 
                     // Unload active engine first if deleting the currently loaded model file
+                    String targetCanon = targetFile != null ? canonicalPathOrAbs(targetFile) : "";
                     if ((!resolvedPath.isEmpty() && (resolvedPath.equals(llamaLoadedPath)
                             || resolvedPath.equals(llamaLoadedMmprojPath)
                             || resolvedPath.equals(llamaLoadedDraftPath)
                             || resolvedPath.equals(liteRtRuntime.getLoadedPath())))
+                        || (!targetCanon.isEmpty() && (targetCanon.equals(llamaLoadedPath)
+                            || targetCanon.equals(llamaLoadedMmprojPath)
+                            || targetCanon.equals(llamaLoadedDraftPath)
+                            || targetCanon.equals(liteRtRuntime.getLoadedPath())))
                         || (!effectiveName.isEmpty() && (effectiveName.equalsIgnoreCase(llamaLoadedModel)
                             || effectiveName.equalsIgnoreCase(liteRtRuntime.getLoadedModel())))) {
                         ensureAllLocalEnginesUnloadedInternal("deleteLocalModelFile");
                     }
 
+                    File fastModelsDir = getLegacyFastModelsDir(ctx);
+                    File vaultLlmDir = getKoraVaultLlmModelsDir(ctx);
+                    File legacyVaultLlmDir = getLegacyKoraVaultLlmModelsDir(ctx);
                     List<File> allowedModelRoots = new ArrayList<>();
-                    allowedModelRoots.add(ctx.getFilesDir());
+                    if (fastModelsDir != null) allowedModelRoots.add(fastModelsDir);
+                    if (ctx.getFilesDir() != null) allowedModelRoots.add(ctx.getFilesDir());
+                    if (vaultLlmDir != null) allowedModelRoots.add(vaultLlmDir);
+                    if (legacyVaultLlmDir != null) allowedModelRoots.add(legacyVaultLlmDir);
                     File appExt = ctx.getExternalFilesDir(null);
                     if (appExt != null) allowedModelRoots.add(appExt);
                     File extRoot = Environment.getExternalStorageDirectory();
@@ -4022,54 +4182,84 @@ public class KoraOnDevicePlugin extends Plugin {
 
                     long deletedBytes = 0L;
                     boolean deletedAny = false;
+                    boolean alreadyMissing = false;
 
                     File sdVaultRoot = getKoraVaultSdModelsDir(ctx);
                     File legacySdVaultRoot = getLegacyKoraVaultSdModelsDir(ctx);
+                    boolean targetInFastDir = targetFile != null && fastModelsDir != null
+                        && isWithinDirectory(targetFile, fastModelsDir);
+                    boolean targetInAllowedRoots = targetFile != null && (targetInFastDir
+                        || isWithinAllowedGalleryRoots(targetFile, allowedModelRoots));
                     if (targetFile != null
                             && (sdVaultRoot == null || !isWithinDirectory(targetFile, sdVaultRoot))
                             && (legacySdVaultRoot == null || !isWithinDirectory(targetFile, legacySdVaultRoot))
                             && targetFile.isFile()
                             && isAllowedLocalModelExtension(targetFile.getName())
-                            && isWithinAllowedGalleryRoots(targetFile, allowedModelRoots)) {
+                            && targetInAllowedRoots) {
                         long len = targetFile.length();
                         if (targetFile.delete()) {
                             deletedBytes += Math.max(0L, len);
                             deletedAny = true;
                         }
-                        File partSibling = new File(targetFile.getAbsolutePath() + ".part");
-                        if (partSibling.isFile()) {
-                            long pLen = partSibling.length();
-                            if (partSibling.delete()) {
-                                deletedBytes += Math.max(0L, pLen);
-                                deletedAny = true;
+                        for (String suffix : new String[] { ".part", ".tmp" }) {
+                            File sibling = new File(targetFile.getAbsolutePath() + suffix);
+                            if (sibling.isFile()) {
+                                long sLen = sibling.length();
+                                if (sibling.delete()) {
+                                    deletedBytes += Math.max(0L, sLen);
+                                    deletedAny = true;
+                                }
                             }
                         }
                     }
 
                     if (!deletedAny && !effectiveName.isEmpty() && isAllowedLocalModelExtension(effectiveName)) {
                         String targetNameLower = effectiveName.toLowerCase(Locale.ROOT);
-                        List<File> internalRoots = new ArrayList<>();
-                        if (appExt != null) internalRoots.add(appExt);
-                        internalRoots.add(ctx.getFilesDir());
-                        if (extRoot != null) {
-                            internalRoots.add(new File(extRoot, "Download/RonaAI"));
-                            internalRoots.add(new File(extRoot, "RonaAI"));
-                            internalRoots.add(new File(extRoot, "Download/KoraModels"));
-                            internalRoots.add(new File(extRoot, "Download/KoraStudio"));
-                            internalRoots.add(new File(extRoot, "KoraStudio"));
-                        }
-                        for (File r : internalRoots) {
-                            long b = deleteModelFileByNameRecursive(r, targetNameLower, 0);
-                            if (b > 0L) {
-                                deletedBytes += b;
+                        if (fastModelsDir != null && fastModelsDir.isDirectory()) {
+                            long fb = deleteFastModelMatchingName(fastModelsDir, targetNameLower);
+                            if (fb > 0L) {
+                                deletedBytes += fb;
                                 deletedAny = true;
+                            }
+                        }
+                        if (!deletedAny) {
+                            List<File> internalRoots = new ArrayList<>();
+                            if (fastModelsDir != null) internalRoots.add(fastModelsDir);
+                            if (ctx.getFilesDir() != null) internalRoots.add(ctx.getFilesDir());
+                            if (vaultLlmDir != null) internalRoots.add(vaultLlmDir);
+                            if (legacyVaultLlmDir != null) internalRoots.add(legacyVaultLlmDir);
+                            if (appExt != null) internalRoots.add(appExt);
+                            if (extRoot != null) {
+                                internalRoots.add(new File(extRoot, "Download/RonaAI"));
+                                internalRoots.add(new File(extRoot, "RonaAI"));
+                                internalRoots.add(new File(extRoot, "Download/KoraModels"));
+                                internalRoots.add(new File(extRoot, "Download/KoraStudio"));
+                                internalRoots.add(new File(extRoot, "KoraStudio"));
+                            }
+                            for (File r : internalRoots) {
+                                long b = deleteModelFileByNameRecursive(r, targetNameLower, 0);
+                                if (b > 0L) {
+                                    deletedBytes += b;
+                                    deletedAny = true;
+                                }
                             }
                         }
                     }
 
+                    // If the target was inside app-owned filesDir/models_fast/ and is already absent on disk
+                    // (e.g. previously cleaned up or relocated), allow UI to purge the stale entry cleanly.
+                    if (!deletedAny && targetInFastDir && targetFile != null && !targetFile.exists()) {
+                        alreadyMissing = true;
+                        deletedAny = true;
+                    }
+
+                    boolean cleanedEmptyFastDir = cleanupEmptyFastModelsDir(ctx);
+
                     JSObject ret = new JSObject();
                     ret.put("ok", true);
                     ret.put("deleted", deletedAny || deletedBytes > 0L);
+                    ret.put("alreadyMissing", alreadyMissing);
+                    ret.put("cleanedEmptyFastDir", cleanedEmptyFastDir);
                     ret.put("deletedBytes", deletedBytes);
                     ret.put("freedMB", Math.round((deletedBytes / 1048576.0) * 10.0) / 10.0);
                     ret.put("path", resolvedPath);
@@ -6376,6 +6566,7 @@ public class KoraOnDevicePlugin extends Plugin {
         String lower = safeTrimStr(path).toLowerCase(Locale.ROOT);
         if (lower.isEmpty() || lower.endsWith(".gguf")) return false;
         return lower.endsWith(".safetensors")
+            || lower.endsWith(".sft")
             || lower.endsWith(".ckpt")
             || lower.endsWith(".pt")
             || lower.endsWith(".pth")
@@ -6615,6 +6806,58 @@ public class KoraOnDevicePlugin extends Plugin {
             + "(^|\\.)final_layer\\.=f16";
     }
 
+    private static int parseSdConvertPercent(String line) {
+        if (line == null || line.isEmpty()) return -1;
+        Matcher pctMatcher = Pattern.compile("(\\d{1,3})(?:\\.\\d+)?\\s*%").matcher(line);
+        if (pctMatcher.find()) {
+            try {
+                int v = Integer.parseInt(pctMatcher.group(1));
+                if (v >= 0 && v <= 100) return v;
+            } catch (Exception ignored) {}
+        }
+        Matcher fracMatcher = Pattern.compile("\\b(\\d{1,5})\\s*/\\s*(\\d{1,5})\\b").matcher(line);
+        if (fracMatcher.find()) {
+            try {
+                int cur = Integer.parseInt(fracMatcher.group(1));
+                int total = Integer.parseInt(fracMatcher.group(2));
+                if (total > 0 && cur >= 0 && cur <= total) {
+                    return Math.min(100, Math.max(0, (int) Math.round((cur * 100.0) / total)));
+                }
+            } catch (Exception ignored) {}
+        }
+        return -1;
+    }
+
+    private void emitSdConvertProgress(
+        String stage,
+        String weightType,
+        String inputPath,
+        String outputPath,
+        String line,
+        int percent,
+        String error
+    ) {
+        try {
+            JSObject evt = new JSObject();
+            evt.put("stage", stage != null ? stage : "progress");
+            evt.put("weightType", weightType != null ? weightType : "");
+            evt.put("inputPath", inputPath != null ? inputPath : "");
+            if (outputPath != null && !outputPath.isEmpty()) {
+                evt.put("outputPath", outputPath);
+            }
+            if (line != null && !line.isEmpty()) {
+                evt.put("line", line);
+            }
+            if (percent >= 0) {
+                evt.put("percent", percent);
+            }
+            if (error != null && !error.isEmpty()) {
+                evt.put("error", error);
+            }
+            notifyListeners("sdModelConvertProgress", evt);
+        } catch (Exception ignored) {}
+    }
+
     private SdConvertOutcome convertSdModelInternal(
         File sdCliBin,
         File inputFile,
@@ -6624,13 +6867,19 @@ public class KoraOnDevicePlugin extends Plugin {
         int threads,
         boolean overwrite
     ) throws Exception {
+        final String inputAbsPath = canonicalPathOrAbs(inputFile);
         if (!isSupportedSdConvertWeightType(normalizedWeightType)) {
-            throw new IllegalArgumentException("GGUF 변환에 지원되지 않는 양자화 포맷입니다: " + normalizedWeightType);
+            String errMsg = "GGUF 변환에 지원되지 않는 양자화 포맷입니다: " + normalizedWeightType;
+            emitSdConvertProgress("error", normalizedWeightType, inputAbsPath, "", "", -1, errMsg);
+            throw new IllegalArgumentException(errMsg);
         }
         final long minValidBytes = Math.max(1024L * 1024L, Math.min(16L * 1024L * 1024L, inputFile.length() / 16L));
         if (!overwrite && outputFile.isFile()) {
             if (validateConvertedGgufFile(outputFile, minValidBytes)) {
                 long freedExisting = deleteConvertedSourceIfInVault(getContext(), inputFile, outputFile, minValidBytes);
+                String reusePath = canonicalPathOrAbs(outputFile);
+                emitSdConvertProgress("completed", normalizedWeightType, inputAbsPath, reusePath,
+                    "기존 변환 GGUF 파일 재사용: " + outputFile.getName(), 100, "");
                 return new SdConvertOutcome(
                     outputFile,
                     true,
@@ -6643,7 +6892,9 @@ public class KoraOnDevicePlugin extends Plugin {
             outputFile.delete();
         }
         if (sdCliBin == null || !sdCliBin.exists() || !sdCliBin.canExecute()) {
-            throw new IllegalStateException("내장 GGUF 변환 바이너리(libsd_cli.so)가 현재 APK에 포함되어 있지 않습니다.");
+            String errMsg = "내장 GGUF 변환 바이너리(libsd_cli.so)가 현재 APK에 포함되어 있지 않습니다.";
+            emitSdConvertProgress("error", normalizedWeightType, inputAbsPath, "", "", -1, errMsg);
+            throw new IllegalStateException(errMsg);
         }
         File outParent = outputFile.getParentFile();
         if (outParent != null && !outParent.exists()) {
@@ -6672,7 +6923,7 @@ public class KoraOnDevicePlugin extends Plugin {
         cmd.add("-M");
         cmd.add("convert");
         cmd.add("-m");
-        cmd.add(canonicalPathOrAbs(inputFile));
+        cmd.add(inputAbsPath);
         cmd.add("--type");
         cmd.add(normalizedWeightType);
         cmd.add("-o");
@@ -6686,88 +6937,125 @@ public class KoraOnDevicePlugin extends Plugin {
 
         ProcessBuilder pb = new ProcessBuilder(cmd);
         configureNativeAcceleratorEnv(pb, "cpu", 1, false);
+        // Disable direct Android OpenCL dlopen wrapper during CPU GGUF quantization to prevent ~300MB RAM spike / driver abort
+        pb.environment().put("KORA_OPENCL_DISABLE", "1");
         pb.redirectErrorStream(true);
         pb.directory(getContext().getCacheDir());
 
-        final Process proc = pb.start();
-        final List<String> logs = Collections.synchronizedList(new ArrayList<>());
-        final CountDownLatch logDone = new CountDownLatch(1);
-        IO_EXECUTOR.execute(() -> {
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = br.readLine()) != null) {
-                    if (!line.isEmpty()) {
-                        synchronized (logs) {
-                            if (logs.size() >= 120) {
-                                logs.remove(0);
+        KoraKeepAliveService.acquireTask(getContext(), "sd_convert");
+        emitSdConvertProgress(
+            "started",
+            normalizedWeightType,
+            inputAbsPath,
+            outputFile.getAbsolutePath(),
+            "GGUF(" + normalizedWeightType + ") 양자화 변환 시작: " + inputFile.getName(),
+            0,
+            ""
+        );
+        try {
+            final Process proc = pb.start();
+            final List<String> logs = Collections.synchronizedList(new ArrayList<>());
+            final CountDownLatch logDone = new CountDownLatch(1);
+            final String evtWeightType = normalizedWeightType;
+            final String evtInputPath = inputAbsPath;
+            IO_EXECUTOR.execute(() -> {
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        if (!line.isEmpty()) {
+                            synchronized (logs) {
+                                if (logs.size() >= 120) {
+                                    logs.remove(0);
+                                }
+                                logs.add(line);
                             }
-                            logs.add(line);
-                        }
-                        if (line.contains("%") || line.contains("convert") || line.contains("tensor") || line.contains("error") || line.contains("WARN")) {
-                            try {
-                                JSObject evt = new JSObject();
-                                evt.put("line", line);
-                                evt.put("weightType", normalizedWeightType);
-                                evt.put("inputPath", inputFile.getAbsolutePath());
-                                notifyListeners("sdModelConvertProgress", evt);
-                            } catch (Exception ignored) {}
+                            String lowerLine = line.toLowerCase(Locale.ROOT);
+                            int pct = parseSdConvertPercent(line);
+                            if (pct >= 0
+                                    || lowerLine.contains("convert")
+                                    || lowerLine.contains("tensor")
+                                    || lowerLine.contains("quant")
+                                    || lowerLine.contains("saving")
+                                    || lowerLine.contains("error")
+                                    || lowerLine.contains("warn")) {
+                                emitSdConvertProgress("progress", evtWeightType, evtInputPath, "", line, pct, "");
+                            }
                         }
                     }
+                } catch (Exception ignored) {
+                    // closed on exit
+                } finally {
+                    logDone.countDown();
                 }
-            } catch (Exception ignored) {
-                // closed on exit
-            } finally {
-                logDone.countDown();
+            });
+
+            boolean finished = proc.waitFor(1_200_000L, TimeUnit.MILLISECONDS);
+            if (!finished) {
+                try { proc.destroyForcibly(); } catch (Throwable ignored) {}
+                //noinspection ResultOfMethodCallIgnored
+                tmpOut.delete();
+                String timeoutErr = "GGUF 양자화 변환 시간이 20분을 초과하여 중단되었습니다.";
+                emitSdConvertProgress("error", normalizedWeightType, inputAbsPath, "", "", -1, timeoutErr);
+                throw new IllegalStateException(timeoutErr);
             }
-        });
-
-        boolean finished = proc.waitFor(1_200_000L, TimeUnit.MILLISECONDS);
-        if (!finished) {
-            try { proc.destroyForcibly(); } catch (Throwable ignored) {}
-            //noinspection ResultOfMethodCallIgnored
-            tmpOut.delete();
-            throw new IllegalStateException("GGUF 양자화 변환 시간이 20분을 초과하여 중단되었습니다.");
-        }
-        try {
-            logDone.await(2000L, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException ignored) {
-            Thread.currentThread().interrupt();
-        }
-        StringBuilder tailSb = new StringBuilder();
-        synchronized (logs) {
-            int start = Math.max(0, logs.size() - 25);
-            for (int i = start; i < logs.size(); i++) {
-                if (tailSb.length() > 0) tailSb.append('\n');
-                tailSb.append(logs.get(i));
-            }
-        }
-        String logTail = tailSb.toString();
-
-        int exit = proc.exitValue();
-        if (exit != 0 || !validateConvertedGgufFile(tmpOut, minValidBytes)) {
-            //noinspection ResultOfMethodCallIgnored
-            tmpOut.delete();
-            throw new IllegalStateException("sd-cli GGUF 변환 실패 또는 손상된 출력 감지 (exit " + exit + "): " + (logTail.isEmpty() ? "(출력 없음)" : logTail));
-        }
-
-        if (outputFile.exists() && !outputFile.delete()) {
-            //noinspection ResultOfMethodCallIgnored
-            tmpOut.delete();
-            throw new IOException("기존 출력 GGUF 파일을 삭제할 수 없습니다: " + outputFile.getAbsolutePath());
-        }
-        if (!tmpOut.renameTo(outputFile)) {
             try {
-                copyFileWithTempAtomic(tmpOut, outputFile);
-                //noinspection ResultOfMethodCallIgnored
-                tmpOut.delete();
-            } catch (IOException ex) {
-                //noinspection ResultOfMethodCallIgnored
-                tmpOut.delete();
-                throw ex;
+                logDone.await(2000L, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
             }
+            StringBuilder tailSb = new StringBuilder();
+            synchronized (logs) {
+                int start = Math.max(0, logs.size() - 25);
+                for (int i = start; i < logs.size(); i++) {
+                    if (tailSb.length() > 0) tailSb.append('\n');
+                    tailSb.append(logs.get(i));
+                }
+            }
+            String logTail = tailSb.toString();
+
+            int exit = proc.exitValue();
+            if (exit != 0 || !validateConvertedGgufFile(tmpOut, minValidBytes)) {
+                //noinspection ResultOfMethodCallIgnored
+                tmpOut.delete();
+                String failErr = "sd-cli GGUF 변환 실패 또는 손상된 출력 감지 (exit " + exit + "): " + (logTail.isEmpty() ? "(출력 없음)" : logTail);
+                emitSdConvertProgress("error", normalizedWeightType, inputAbsPath, "", "", -1, failErr);
+                throw new IllegalStateException(failErr);
+            }
+
+            if (outputFile.exists() && !outputFile.delete()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmpOut.delete();
+                String delErr = "기존 출력 GGUF 파일을 삭제할 수 없습니다: " + outputFile.getAbsolutePath();
+                emitSdConvertProgress("error", normalizedWeightType, inputAbsPath, "", "", -1, delErr);
+                throw new IOException(delErr);
+            }
+            if (!tmpOut.renameTo(outputFile)) {
+                try {
+                    copyFileWithTempAtomic(tmpOut, outputFile);
+                    //noinspection ResultOfMethodCallIgnored
+                    tmpOut.delete();
+                } catch (IOException ex) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmpOut.delete();
+                    emitSdConvertProgress("error", normalizedWeightType, inputAbsPath, "", "", -1,
+                        ex.getMessage() != null ? ex.getMessage() : "GGUF 출력 이동 실패");
+                    throw ex;
+                }
+            }
+            long freedSourceBytes = deleteConvertedSourceIfInVault(getContext(), inputFile, outputFile, minValidBytes);
+            emitSdConvertProgress(
+                "completed",
+                normalizedWeightType,
+                inputAbsPath,
+                canonicalPathOrAbs(outputFile),
+                "GGUF(" + normalizedWeightType + ") 변환 완료: " + outputFile.getName(),
+                100,
+                ""
+            );
+            return new SdConvertOutcome(outputFile, false, logTail, freedSourceBytes > 0L, freedSourceBytes);
+        } finally {
+            KoraKeepAliveService.releaseTask("sd_convert");
         }
-        long freedSourceBytes = deleteConvertedSourceIfInVault(getContext(), inputFile, outputFile, minValidBytes);
-        return new SdConvertOutcome(outputFile, false, logTail, freedSourceBytes > 0L, freedSourceBytes);
     }
 
     @PluginMethod
@@ -7967,8 +8255,14 @@ public class KoraOnDevicePlugin extends Plugin {
                         ? effThreads
                         : detectSdBatchCpuThreadCount(availCores, effThreads);
 
-                    if (hasSdCli && isQuantizedGgufWeightType(normWeightType)) {
-                        if (!effDiff.isEmpty() && isConvertibleSourceModelPath(effDiff)) {
+                    if (isQuantizedGgufWeightType(normWeightType)) {
+                        boolean needsDiffConvert = !effDiff.isEmpty() && isConvertibleSourceModelPath(effDiff);
+                        boolean needsCkptConvert = !needsDiffConvert && !effCkpt.isEmpty() && isConvertibleSourceModelPath(effCkpt);
+                        if ((needsDiffConvert || needsCkptConvert) && !hasSdCli) {
+                            call.reject("내장 GGUF 양자화 변환 바이너리(libsd_cli.so)가 없어 " + normWeightType + " 변환을 실행할 수 없습니다.");
+                            return;
+                        }
+                        if (needsDiffConvert) {
                             File srcFile = new File(effDiff);
                             File outFile = buildConvertedGgufTargetFile(srcFile, normWeightType, sdVaultRoot);
                             SdConvertOutcome outcome = convertSdModelInternal(
@@ -7982,7 +8276,7 @@ public class KoraOnDevicePlugin extends Plugin {
                                 sourceDeleted = true;
                                 freedSourceBytes += outcome.freedSourceBytes;
                             }
-                        } else if (!effCkpt.isEmpty() && isConvertibleSourceModelPath(effCkpt)) {
+                        } else if (needsCkptConvert) {
                             File srcFile = new File(effCkpt);
                             File outFile = buildConvertedGgufTargetFile(srcFile, normWeightType, sdVaultRoot);
                             SdConvertOutcome outcome = convertSdModelInternal(

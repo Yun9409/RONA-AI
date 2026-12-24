@@ -72,10 +72,13 @@ import {
 import {
   cancelActiveHubDownload,
   clearHubDownloadFeedback,
+  clearMobileHubQ4Feedback,
   clearQueuedHubDownloads,
   enqueueOrStartHubDownload,
   reconcileHubDownloadsNow,
   removeQueuedHubDownload,
+  retryLastMobileHubQ4Conversion,
+  setMobileHubAutoQ4Enabled,
   useHubDownloadManager,
 } from '../utils/modelHubDownloader';
 import { isImageDiffusionGgufFile } from '../utils/onDeviceLifecycle';
@@ -1095,14 +1098,23 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
   const isFileInstalled = useCallback(
     (fileName: string, targetVault?: 'sd_vault' | 'llm_vault' | 'kora_models', role?: string): boolean => {
       const lower = fileName.toLowerCase();
+      const stemLower = stripModelFileExtension(fileName).toLowerCase();
+      const q4ConvertedLower = stemLower ? `${stemLower}-q4_0.gguf` : '';
+      const matchesFileOrConverted = (candidate: string): boolean => {
+        const c = candidate.toLowerCase();
+        return (
+          c === lower ||
+          c.endsWith(`/${lower}`) ||
+          (Boolean(q4ConvertedLower) && (c === q4ConvertedLower || c.endsWith(`/${q4ConvertedLower}`)))
+        );
+      };
       if (targetVault === 'sd_vault') {
         if (role === 'sd_lora') {
-          const stem = stripModelFileExtension(fileName).toLowerCase();
           return (
             (settings.activeLoras || []).some(
               (l) =>
                 (l.filePath || '').toLowerCase().endsWith(lower) ||
-                l.name.toLowerCase() === stem
+                l.name.toLowerCase() === stemLower
             ) ||
             sdVaultFiles.some(
               (vf) => vf.category === 'loras' && vf.name.toLowerCase() === lower
@@ -1111,7 +1123,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         }
         if (
           sdVaultFiles.some(
-            (vf) => vf.name.toLowerCase() === lower || vf.path.toLowerCase().endsWith(`/${lower}`)
+            (vf) => matchesFileOrConverted(vf.name) || matchesFileOrConverted(vf.path)
           )
         ) {
           return true;
@@ -1131,7 +1143,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             m.tokenizerPath,
           ]
             .filter(Boolean)
-            .some((p) => (p || '').toLowerCase().endsWith(lower))
+            .some((p) => matchesFileOrConverted(p || ''))
         );
       }
       return models.some((m) => m.fileName.toLowerCase() === lower);
@@ -1188,7 +1200,9 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           ? 'Civitai 등록됨'
           : '미등록';
 
+  const isNative = isNativeAndroidApp();
   const activeDownloading = Boolean(dlSnap.nativeStatus?.active || dlSnap.activeItem);
+  const q4Convert = dlSnap.q4Convert;
   const totalQueueCount = (activeDownloading ? 1 : 0) + dlSnap.queue.length;
   const speedMBps =
     dlSnap.nativeStatus?.speedBytesPerSec && dlSnap.nativeStatus.speedBytesPerSec > 0
@@ -1259,6 +1273,32 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             </span>
           </button>
         </div>
+
+        {isNative && (
+          <div className="kora-glass-tile rounded-xl px-3 py-2 flex items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <p className="text-[11.5px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                다운로드 후 Q4_0 GGUF 자동 변환
+              </p>
+              <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                모바일 이미지·DiT 모델 다운로드 완료 시 내장 sd-cli로 Q4_0 GGUF 변환·등록
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={dlSnap.autoConvertQ4}
+              onClick={() => setMobileHubAutoQ4Enabled(!dlSnap.autoConvertQ4)}
+              className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                dlSnap.autoConvertQ4
+                  ? 'bg-[#3B9EFF] text-white'
+                  : 'kora-btn-glass text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {dlSnap.autoConvertQ4 ? '자동 변환 ON' : '자동 변환 OFF'}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Expandable Download Queue Panel */}
@@ -1383,6 +1423,42 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         </div>
       )}
 
+      {/* Live Q4_0 GGUF Quantization Conversion Progress Banner */}
+      {q4Convert.active && (
+        <div className="rounded-2xl border border-violet-500/40 bg-violet-500/10 p-4 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-violet-500 shrink-0" />
+                <span className="truncate">
+                  Q4_0 GGUF 변환 중: {q4Convert.displayName || q4Convert.fileName}
+                </span>
+              </p>
+              <p className="text-[10.5px] text-slate-600 dark:text-slate-300 truncate">
+                변환이 끝나면 Q4_0 GGUF 파일이 로컬 모델 목록에 자동 등록됩니다
+                {q4Convert.pendingCount > 0 ? ` · 변환 대기 ${q4Convert.pendingCount}개` : ''}
+              </p>
+            </div>
+            <span className="px-2 py-0.5 rounded-md bg-violet-500/20 text-violet-700 dark:text-violet-200 text-[10.5px] font-mono font-semibold shrink-0 tabular-nums">
+              {q4Convert.percent !== null ? `${q4Convert.percent}%` : '진행 중'}
+            </span>
+          </div>
+          <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-[#1E2430] overflow-hidden">
+            <div
+              className={`h-full bg-violet-500 transition-[width] duration-200 ${
+                q4Convert.percent === null ? 'animate-pulse' : ''
+              }`}
+              style={{ width: `${Math.max(8, q4Convert.percent ?? 28)}%` }}
+            />
+          </div>
+          {q4Convert.progressLine && (
+            <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 break-words">
+              {q4Convert.progressLine}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Notices & 401/403 Gated Model Guidance */}
       {combinedNotice && (
         <div className="px-3.5 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
@@ -1440,6 +1516,21 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               >
                 <KeyRound className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">토큰 설정 열기</span>
+              </button>
+            </div>
+          )}
+          {!combinedError.isGated && q4Convert.status === 'error' && dlSnap.canRetryQ4Convert && (
+            <div className="flex items-center gap-2 pl-6">
+              <button
+                type="button"
+                onClick={() => {
+                  clearMobileHubQ4Feedback();
+                  retryLastMobileHubQ4Conversion();
+                }}
+                className="kora-btn-primary h-8 px-3 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                <span>Q4_0 변환 다시 시도</span>
               </button>
             </div>
           )}

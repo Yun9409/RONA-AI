@@ -30,6 +30,7 @@ import { useOverlayBackHandler } from '../utils/backNavigation';
 import { isNativeAndroidApp, KoraOnDevice, type SdVaultFileEntry } from '../utils/nativeBridge';
 import { validateSdApiBodyTemplate } from '../utils/imageBackends';
 import type { ModelHubLaunchContext } from '../utils/modelHubAndComfy';
+import { isMobileHubQ4ConvertibleFilePath } from '../utils/modelHubQ4Convert';
 import {
   autoPairFamilyEncodersAndVae,
   createSdModelConfig,
@@ -457,28 +458,40 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
       isNativeAndroidApp() &&
       addPath.trim() &&
       isQuantizedSdWeightType(effectiveWeightType) &&
-      isSdModelConvertibleToGguf(addPath.trim())
+      (isSdModelConvertibleToGguf(addPath.trim()) || isMobileHubQ4ConvertibleFilePath(addPath.trim()))
     ) {
+      let subHandle: { remove: () => Promise<void> } | null = null;
       try {
         const status = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
-        if (status?.hasSdCliBinary) {
-          setPickAddError(null);
-          setConvertingAddModel(true);
-          setConvertAddProgress(
-            `선택한 모델을 ${effectiveWeightType} GGUF 포맷으로 변환 중입니다... (크기에 따라 수십 초~수 분 소요)`
+        if (status && status.hasSdCliBinary === false) {
+          throw new Error(
+            `내장 GGUF 변환 바이너리(libsd_cli.so)가 현재 APK에 없거나 실행할 수 없어 ${effectiveWeightType} 변환을 시작하지 못했습니다.`
           );
-          const conv = await KoraOnDevice.convertSdModel({
-            modelPath: addPath.trim(),
-            weightType: effectiveWeightType,
-          });
-          if (conv?.ok && conv.outputPath) {
-            finalModelPath = conv.outputPath;
-            setAddPath(conv.outputPath);
-            onVaultFilesUpdated?.();
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
+        }
+        setPickAddError(null);
+        setConvertingAddModel(true);
+        setConvertAddProgress(
+          `선택한 모델을 ${effectiveWeightType} GGUF 포맷으로 변환 중입니다... (크기에 따라 수십 초~수 분 소요)`
+        );
+        if (typeof KoraOnDevice.addListener === 'function') {
+          subHandle = await KoraOnDevice.addListener('sdModelConvertProgress', (evt) => {
+            if (evt.line) {
+              setConvertAddProgress(`${effectiveWeightType} GGUF 변환 중: ${evt.line}`);
             }
-          }
+          }).catch(() => null);
+        }
+        const conv = await KoraOnDevice.convertSdModel({
+          modelPath: addPath.trim(),
+          weightType: effectiveWeightType,
+        });
+        if (!conv?.ok || !conv.outputPath) {
+          throw new Error(conv?.logTail || 'GGUF 양자화 변환 출력 경로를 확인하지 못했습니다.');
+        }
+        finalModelPath = conv.outputPath;
+        setAddPath(conv.outputPath);
+        onVaultFilesUpdated?.();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
         }
       } catch (err) {
         setPickAddError(
@@ -488,6 +501,9 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
         );
         return;
       } finally {
+        if (subHandle) {
+          await subHandle.remove().catch(() => undefined);
+        }
         setConvertingAddModel(false);
         setConvertAddProgress(null);
       }

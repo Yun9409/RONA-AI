@@ -1,0 +1,292 @@
+import type { HubTargetRole } from '@rona/core-image-hub';
+import type { SdModelConfig, SdStudioSettings } from '../types/studio';
+import type {
+  ConvertSdModelParams,
+  ConvertSdModelResult,
+  OnDeviceEngineStatus,
+  SdModelConvertProgressEvent,
+} from './nativeBridge';
+
+export const MOBILE_HUB_AUTO_Q4_STORAGE_KEY = 'kora_hub_mobile_auto_q4_0_v1';
+
+export interface HubQ4ConvertState {
+  active: boolean;
+  status: 'idle' | 'converting' | 'completed' | 'error';
+  fileName: string;
+  displayName: string;
+  inputPath: string;
+  outputPath: string;
+  weightType: 'q4_0';
+  progressLine: string;
+  percent: number | null;
+  error: string | null;
+  pendingCount: number;
+  startedAt: number | null;
+}
+
+export interface MobileHubQ4ConvertJob {
+  role: HubTargetRole;
+  displayName: string;
+  fileName: string;
+  inputPath: string;
+  sdModelId?: string;
+}
+
+export const INITIAL_HUB_Q4_CONVERT_STATE: HubQ4ConvertState = {
+  active: false,
+  status: 'idle',
+  fileName: '',
+  displayName: '',
+  inputPath: '',
+  outputPath: '',
+  weightType: 'q4_0',
+  progressLine: '',
+  percent: null,
+  error: null,
+  pendingCount: 0,
+  startedAt: null,
+};
+
+export function isMobileHubQ4ConvertibleFilePath(filePath?: string): boolean {
+  const lower = String(filePath || '').trim().toLowerCase();
+  if (!lower || lower.endsWith('.gguf')) return false;
+  return /\.(safetensors|sft|ckpt|pt|pth|bin)$/i.test(lower);
+}
+
+export function loadMobileHubAutoQ4Preference(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return true;
+    const raw = localStorage.getItem(MOBILE_HUB_AUTO_Q4_STORAGE_KEY);
+    if (raw === 'false' || raw === '0') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function saveMobileHubAutoQ4Preference(enabled: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(MOBILE_HUB_AUTO_Q4_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function shouldTriggerMobileHubQ4Conversion(params: {
+  isNative: boolean;
+  role: HubTargetRole;
+  filePath: string;
+  autoConvertQ4Enabled: boolean;
+}): boolean {
+  if (!params.isNative || !params.autoConvertQ4Enabled) return false;
+  if (params.role !== 'sd_dit' && params.role !== 'sd_checkpoint') return false;
+  return isMobileHubQ4ConvertibleFilePath(params.filePath);
+}
+
+export function parseSdConvertProgressPercent(line?: string): number | null {
+  const text = String(line || '').trim();
+  if (!text) return null;
+  const pctMatch = text.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+  if (pctMatch) {
+    const val = Math.round(Number(pctMatch[1]));
+    if (Number.isFinite(val) && val >= 0 && val <= 100) return val;
+  }
+  const fracMatch = text.match(/\b(\d{1,5})\s*\/\s*(\d{1,5})\b/);
+  if (fracMatch) {
+    const cur = Number(fracMatch[1]);
+    const total = Number(fracMatch[2]);
+    if (Number.isFinite(cur) && Number.isFinite(total) && total > 0 && cur >= 0 && cur <= total) {
+      return Math.min(100, Math.max(0, Math.round((cur * 100) / total)));
+    }
+  }
+  return null;
+}
+
+export function applyConvertedQ4PathToSdStudio(
+  studio: SdStudioSettings,
+  params: {
+    sdModelId?: string;
+    inputPath: string;
+    outputPath: string;
+    weightType?: string;
+    currentSdModelName?: string;
+  }
+): {
+  nextStudio: SdStudioSettings;
+  updatedModel: SdModelConfig | null;
+  nextSdModelName?: string;
+} {
+  const normIn = params.inputPath.trim().toLowerCase();
+  const outPath = params.outputPath.trim();
+  const wt = (params.weightType || 'q4_0').trim() || 'q4_0';
+  if (!outPath) {
+    return { nextStudio: studio, updatedModel: null };
+  }
+
+  let updatedModel: SdModelConfig | null = null;
+  const nextModels = (studio.models || []).map((m) => {
+    const diffNorm = (m.diffusionModelPath || '').trim().toLowerCase();
+    const ckptNorm = (m.checkpointPath || '').trim().toLowerCase();
+    const matchesId = Boolean(params.sdModelId && m.id === params.sdModelId);
+    const matchesDiff = Boolean(normIn && diffNorm && diffNorm === normIn);
+    const matchesCkpt = Boolean(normIn && ckptNorm && ckptNorm === normIn);
+    if (!matchesId && !matchesDiff && !matchesCkpt) return m;
+
+    const useDiffField = m.kind === 'dit' || matchesDiff || Boolean(m.diffusionModelPath?.trim());
+    const nextTags = Array.from(new Set([...(m.tags || []), wt]));
+    const nextModel: SdModelConfig = {
+      ...m,
+      ...(useDiffField ? { diffusionModelPath: outPath } : { checkpointPath: outPath }),
+      weightType: wt,
+      tags: nextTags,
+      downloaded: true,
+    };
+    updatedModel = nextModel;
+    return nextModel;
+  });
+
+  if (!updatedModel) {
+    return { nextStudio: studio, updatedModel: null };
+  }
+
+  const resolvedModel: SdModelConfig = updatedModel;
+  const curNameNorm = (params.currentSdModelName || '').trim().toLowerCase();
+  const shouldUpdateSdModelName =
+    studio.selectedModelId === resolvedModel.id || (Boolean(normIn) && curNameNorm === normIn);
+
+  return {
+    nextStudio: {
+      ...studio,
+      models: nextModels,
+    },
+    updatedModel: resolvedModel,
+    ...(shouldUpdateSdModelName ? { nextSdModelName: outPath } : {}),
+  };
+}
+
+export interface MobileHubQ4RunnerDeps {
+  getEngineStatus: (opts?: { light?: boolean }) => Promise<Partial<OnDeviceEngineStatus> | null>;
+  convertSdModel: (opts: ConvertSdModelParams) => Promise<ConvertSdModelResult>;
+  addProgressListener?: (
+    cb: (evt: SdModelConvertProgressEvent) => void
+  ) => Promise<{ remove: () => Promise<void> }>;
+  onStateChange: (state: HubQ4ConvertState) => void;
+  onConverted: (job: MobileHubQ4ConvertJob, result: ConvertSdModelResult) => void;
+  onError?: (job: MobileHubQ4ConvertJob, message: string) => void;
+}
+
+export async function runMobileHubQ4ConversionJob(
+  deps: MobileHubQ4RunnerDeps,
+  job: MobileHubQ4ConvertJob,
+  pendingCount = 0
+): Promise<{ ok: boolean; outputPath?: string; error?: string }> {
+  const startedAt = Date.now();
+  const emit = (patch: Partial<HubQ4ConvertState>) => {
+    deps.onStateChange({
+      active: true,
+      status: 'converting',
+      fileName: job.fileName,
+      displayName: job.displayName,
+      inputPath: job.inputPath,
+      outputPath: '',
+      weightType: 'q4_0',
+      progressLine: '내장 GGUF 변환 엔진(sd-cli) 확인 중...',
+      percent: null,
+      error: null,
+      pendingCount,
+      startedAt,
+      ...patch,
+    });
+  };
+
+  emit({});
+
+  let listenerHandle: { remove: () => Promise<void> } | null = null;
+  try {
+    const engineStatus = await deps.getEngineStatus({ light: true }).catch(() => null);
+    if (engineStatus && engineStatus.hasSdCliBinary === false) {
+      throw new Error(
+        '내장 GGUF 변환 바이너리(libsd_cli.so)가 현재 APK에 없거나 실행할 수 없어 Q4_0 변환을 시작하지 못했습니다.'
+      );
+    }
+
+    if (deps.addProgressListener) {
+      const targetNorm = job.inputPath.trim().toLowerCase();
+      listenerHandle = await deps
+        .addProgressListener((evt) => {
+          const evtPath = (evt.inputPath || '').trim().toLowerCase();
+          if (evtPath && targetNorm && evtPath !== targetNorm) return;
+          const line = (evt.line || '').trim();
+          const parsedPct =
+            typeof evt.percent === 'number' && Number.isFinite(evt.percent)
+              ? Math.min(100, Math.max(0, Math.round(evt.percent)))
+              : parseSdConvertProgressPercent(line);
+          emit({
+            progressLine: line || 'Q4_0 GGUF 양자화 진행 중...',
+            ...(parsedPct !== null ? { percent: parsedPct } : {}),
+          });
+        })
+        .catch(() => null);
+    }
+
+    emit({
+      progressLine: `Q4_0 GGUF 양자화 변환 시작: ${job.fileName}`,
+      percent: 5,
+    });
+
+    const res = await deps.convertSdModel({
+      modelPath: job.inputPath,
+      weightType: 'q4_0',
+    });
+
+    if (!res?.ok || !res.outputPath) {
+      const detail = (res?.logTail || '').trim();
+      throw new Error(
+        detail
+          ? `Q4_0 GGUF 변환 결과를 확인하지 못했습니다: ${detail}`
+          : 'Q4_0 GGUF 변환 출력 파일 경로를 확인하지 못했습니다.'
+      );
+    }
+
+    deps.onConverted(job, res);
+    deps.onStateChange({
+      active: false,
+      status: 'completed',
+      fileName: res.outputPath.split(/[\\/]/).pop() || job.fileName,
+      displayName: job.displayName,
+      inputPath: job.inputPath,
+      outputPath: res.outputPath,
+      weightType: 'q4_0',
+      progressLine: `Q4_0 GGUF 변환 완료: ${res.outputPath.split(/[\\/]/).pop() || res.outputPath}`,
+      percent: 100,
+      error: null,
+      pendingCount,
+      startedAt,
+    });
+    return { ok: true, outputPath: res.outputPath };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err || '');
+    const cleanMsg = rawMsg.trim() || 'Q4_0 GGUF 변환 중 알 수 없는 오류가 발생했습니다.';
+    deps.onStateChange({
+      active: false,
+      status: 'error',
+      fileName: job.fileName,
+      displayName: job.displayName,
+      inputPath: job.inputPath,
+      outputPath: '',
+      weightType: 'q4_0',
+      progressLine: '',
+      percent: null,
+      error: cleanMsg,
+      pendingCount,
+      startedAt,
+    });
+    deps.onError?.(job, cleanMsg);
+    return { ok: false, error: cleanMsg };
+  } finally {
+    if (listenerHandle) {
+      await listenerHandle.remove().catch(() => undefined);
+    }
+  }
+}

@@ -51,6 +51,7 @@ import {
   isMmprojModelFile,
   unloadAllLocalLlm,
 } from '../utils/onDeviceLifecycle';
+import { isMobileHubQ4ConvertibleFilePath } from '../utils/modelHubQ4Convert';
 import {
   autoPairFamilyEncodersAndVae,
   buildHubComponentCandidates,
@@ -258,34 +259,43 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
-  const collectAllReferencedPaths = useCallback((): string[] => {
+  const collectAllReferencedPaths = useCallback((excludePaths?: string[]): string[] => {
     const cur = settingsRef.current;
     const curStudio = resolveSdStudioSettings(cur.sdStudio);
+    const excluded = new Set(
+      (excludePaths || []).map((p) => p.trim().toLowerCase()).filter(Boolean)
+    );
     const out = new Set<string>();
+    const addIfNotExcluded = (raw?: string) => {
+      const clean = (raw || '').trim();
+      if (!clean) return;
+      if (excluded.has(clean.toLowerCase())) return;
+      out.add(clean);
+    };
     for (const m of modelsRef.current) {
-      if (m.filePath?.trim()) out.add(m.filePath.trim());
+      addIfNotExcluded(m.filePath);
     }
-    if (cur.llamaDraftModelPath?.trim()) out.add(cur.llamaDraftModelPath.trim());
-    if (cur.llamaSpecMtpModelPath?.trim()) out.add(cur.llamaSpecMtpModelPath.trim());
+    addIfNotExcluded(cur.llamaDraftModelPath);
+    addIfNotExcluded(cur.llamaSpecMtpModelPath);
     if (cur.mlKitGenAi?.customFeatureModels) {
       for (const slot of Object.values(cur.mlKitGenAi.customFeatureModels)) {
-        if (slot?.path?.trim()) out.add(slot.path.trim());
+        addIfNotExcluded(slot?.path);
       }
     }
     for (const sm of curStudio.models) {
       for (const p of collectSdModelVaultPaths(sm)) {
-        out.add(p);
+        addIfNotExcluded(p);
       }
       for (const pl of sm.pinnedLoras || []) {
-        if (pl.filePath?.trim()) out.add(pl.filePath.trim());
+        addIfNotExcluded(pl.filePath);
       }
     }
     for (const al of cur.activeLoras || []) {
-      if (al.filePath?.trim()) out.add(al.filePath.trim());
+      addIfNotExcluded(al.filePath);
     }
     for (const ws of Object.values(curStudio.sdPerModelSettings || {})) {
       for (const l of ws?.loras || []) {
-        if (l.filePath?.trim()) out.add(l.filePath.trim());
+        addIfNotExcluded(l.filePath);
       }
     }
     return Array.from(out);
@@ -326,7 +336,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
     }
   }, [isDesktop]);
 
-  const refreshAll = useCallback(async () => {
+  const refreshAll = useCallback(async (excludePaths?: string[]) => {
     setLoraMetaMap(loadLoraMetadataMap());
     setAssetNameMap(loadVaultAssetDisplayNames());
     if (hasPcServerConfigured(settingsRef.current)) {
@@ -339,7 +349,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         KoraOnDevice.getEngineStatus({ light: true }).catch(() => null),
         KoraOnDevice.listSdVaultFiles().catch(() => ({ files: [] as SdVaultFileEntry[] })),
         KoraOnDevice.inspectVaultStorage({
-          referencedPaths: collectAllReferencedPaths(),
+          referencedPaths: collectAllReferencedPaths(excludePaths),
         }).catch(() => null),
       ]);
       if (statusRes) setEngineStatus(statusRes);
@@ -1028,6 +1038,28 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           name: picked.name,
           diffusionModelPath: picked.path,
         });
+        let effectiveModelPath = picked.path;
+        let convertedToQ4 = false;
+        if (isNative && isDit && isMobileHubQ4ConvertibleFilePath(picked.path)) {
+          const st = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
+          if (st && st.hasSdCliBinary === false) {
+            setError('내장 GGUF 변환 바이너리(libsd_cli.so)가 없어 Q4_0 변환을 실행할 수 없습니다.');
+            return;
+          }
+          setNotice(`"${cleanName}" 모델을 Q4_0 GGUF로 변환 중입니다...`);
+          const conv = await KoraOnDevice.convertSdModel({
+            modelPath: picked.path,
+            weightType: 'q4_0',
+          });
+          if (!conv?.ok || !conv.outputPath) {
+            setError(
+              `Q4_0 GGUF 변환 결과를 확인하지 못했습니다: ${conv?.logTail || '출력 경로 없음'}`
+            );
+            return;
+          }
+          effectiveModelPath = conv.outputPath;
+          convertedToQ4 = true;
+        }
         const curStudio = resolveSdStudioSettings(settingsRef.current.sdStudio);
         const candidates = buildHubComponentCandidates({
           vaultFiles,
@@ -1040,8 +1072,8 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           kind: isDit ? 'dit' : 'checkpoint',
           ditArch: isDit ? inferSdDitArchFromText(picked.name) : undefined,
           checkpointArch: !isDit ? inferSdCheckpointArchFromText(picked.name) : undefined,
-          diffusionModelPath: isDit ? picked.path : undefined,
-          checkpointPath: !isDit ? picked.path : undefined,
+          diffusionModelPath: isDit ? effectiveModelPath : undefined,
+          checkpointPath: !isDit ? effectiveModelPath : undefined,
           weightType: isDit ? 'q4_0' : 'default',
           downloaded: true,
         };
@@ -1051,7 +1083,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         });
         const linkedFieldsCount = getAutoPairedComponentFields(baseInput, paired).length;
         const existingIdx = curStudio.models.findIndex((m) => {
-          const norm = picked.path.trim().toLowerCase();
+          const norm = effectiveModelPath.trim().toLowerCase();
           return (
             (m.checkpointPath || '').trim().toLowerCase() === norm ||
             (m.diffusionModelPath || '').trim().toLowerCase() === norm
@@ -1069,7 +1101,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             : [created, ...curStudio.models];
         const shouldAutoSelect = !curStudio.selectedModelId;
         onUpdateSettings({
-          ...(shouldAutoSelect ? { sdModelName: picked.path } : {}),
+          ...(shouldAutoSelect ? { sdModelName: effectiveModelPath } : {}),
           sdStudio: {
             ...curStudio,
             models: nextModels,
@@ -1081,7 +1113,9 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         await refreshAll();
         setCategoryFilter('image');
         setNotice(
-          `이미지 모델 "${created.name}" 등록 완료 (앱 내부 보관함 저장${
+          `이미지 모델 "${created.name}" 등록 완료 (${
+            convertedToQ4 ? 'Q4_0 GGUF 변환됨' : '앱 내부 보관함 저장'
+          }${
             linkedFieldsCount > 0 ? ` · 연관 파일 ${linkedFieldsCount}개 자동 연결됨` : ''
           })`
         );
@@ -1465,6 +1499,8 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
 
       if (target.localModel) {
         const lm = target.localModel;
+        let freedMBLabel = '';
+        let wasAlreadyMissing = false;
         if (isNative) {
           if (target.isRunning) {
             await unloadAllLocalLlm().catch(() => undefined);
@@ -1477,6 +1513,10 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             if (!delRes.deleted) {
               setError('실제 디스크 파일 삭제에 실패했습니다. Android 파일 접근 권한을 확인해 주세요.');
               return;
+            }
+            wasAlreadyMissing = Boolean(delRes.alreadyMissing);
+            if (delRes.freedMB > 0) {
+              freedMBLabel = ` (${delRes.freedMB} MB 확보)`;
             }
           }
         }
@@ -1516,7 +1556,14 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         }
         if (Object.keys(patch).length > 0) onUpdateSettings(patch);
         onDeleteModel?.(lm.id);
-        setNotice(`"${target.displayName}" 모델과 디스크 파일을 삭제했습니다.`);
+        window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
+        await refreshAll(lm.filePath ? [lm.filePath] : undefined);
+        setNotice(
+          wasAlreadyMissing
+            ? `"${target.displayName}" 목록 항목을 정리했습니다 (디스크 파일은 이미 제거됨).`
+            : `"${target.displayName}" 모델과 디스크 파일을 삭제했습니다${freedMBLabel}.`
+        );
+        return;
       } else if (target.sdModel) {
         const sm = target.sdModel;
         if (isNative) {
@@ -2170,6 +2217,14 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                     );
                   }
                   const showIsolate = Boolean(isNative && item.isolation === 'external' && item.filePath);
+                  const showQ4Convert = Boolean(
+                    isNative &&
+                      item.category === 'image' &&
+                      item.sdModel &&
+                      item.sdModel.kind !== 'api' &&
+                      isMobileHubQ4ConvertibleFilePath(item.filePath)
+                  );
+                  const isConvertingQ4 = busyKey === `convert:${item.key}`;
                   const showLlmDefault = Boolean(item.category === 'llm' && item.localModel);
                   const showLlmChat = Boolean(item.category === 'llm' && onOpenChat);
                   const showImageLana = Boolean(item.category === 'image' && onOpenSdStudio);
@@ -2186,6 +2241,90 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                         : 'grid-cols-2';
                   return (
                     <div className="space-y-1.5 pt-2 border-t border-slate-200/60 dark:border-white/[0.06]">
+                      {showQ4Convert && item.sdModel && (
+                        <button
+                          type="button"
+                          disabled={Boolean(busyKey)}
+                          onClick={() => {
+                            const sm = item.sdModel!;
+                            void (async () => {
+                              setBusyKey(`convert:${item.key}`);
+                              setError(null);
+                              setNotice(`"${item.displayName}" Q4_0 GGUF 변환 중입니다...`);
+                              let subHandle: { remove: () => Promise<void> } | null = null;
+                              try {
+                                const st = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
+                                if (st && st.hasSdCliBinary === false) {
+                                  throw new Error('내장 GGUF 변환 바이너리(libsd_cli.so)가 없어 Q4_0 변환을 실행할 수 없습니다.');
+                                }
+                                if (typeof KoraOnDevice.addListener === 'function') {
+                                  subHandle = await KoraOnDevice.addListener('sdModelConvertProgress', (evt) => {
+                                    if (evt.line) {
+                                      setNotice(`"${item.displayName}" Q4_0 변환 중: ${evt.line}`);
+                                    }
+                                  }).catch(() => null);
+                                }
+                                const conv = await KoraOnDevice.convertSdModel({
+                                  modelPath: item.filePath,
+                                  weightType: 'q4_0',
+                                  tensorTypeRules: sm.tensorTypeRules || undefined,
+                                  cpuThreads: sm.cpuThreads,
+                                });
+                                if (!conv?.ok || !conv.outputPath) {
+                                  throw new Error(conv?.logTail || 'Q4_0 GGUF 출력 경로를 확인하지 못했습니다.');
+                                }
+                                const cur = settingsRef.current;
+                                const curStudio = resolveSdStudioSettings(cur.sdStudio);
+                                const useDiff = sm.kind === 'dit' || Boolean(sm.diffusionModelPath?.trim());
+                                const nextModels = curStudio.models.map((m) =>
+                                  m.id === sm.id
+                                    ? {
+                                        ...m,
+                                        ...(useDiff
+                                          ? { diffusionModelPath: conv.outputPath }
+                                          : { checkpointPath: conv.outputPath }),
+                                        weightType: 'q4_0',
+                                        tags: Array.from(new Set([...(m.tags || []), 'q4_0'])),
+                                      }
+                                    : m
+                                );
+                                onUpdateSettings({
+                                  ...(curStudio.selectedModelId === sm.id
+                                    ? { sdModelName: conv.outputPath }
+                                    : {}),
+                                  sdStudio: { ...curStudio, models: nextModels },
+                                });
+                                syncSdModelsRegistry(nextModels, cur.activeLoras || []);
+                                window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
+                                await refreshAll();
+                                const outName = conv.outputPath.split(/[\\/]/).pop() || conv.outputPath;
+                                setNotice(`"${item.displayName}" Q4_0 GGUF 변환 완료: ${outName}`);
+                              } catch (err) {
+                                setError(
+                                  err instanceof Error
+                                    ? `Q4_0 GGUF 변환 실패: ${err.message}`
+                                    : 'Q4_0 GGUF 변환 중 오류가 발생했습니다.'
+                                );
+                              } finally {
+                                if (subHandle) {
+                                  await subHandle.remove().catch(() => undefined);
+                                }
+                                setBusyKey(null);
+                              }
+                            })();
+                          }}
+                          className="kora-btn-glass w-full h-8 px-2.5 rounded-xl text-[11px] font-semibold text-violet-700 dark:text-violet-300 inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                        >
+                          {isConvertingQ4 ? (
+                            <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                          ) : (
+                            <RefreshCw className="w-3 h-3 shrink-0" />
+                          )}
+                          <span className="truncate">
+                            {isConvertingQ4 ? 'Q4_0 GGUF 변환 중...' : 'Q4_0 GGUF 변환'}
+                          </span>
+                        </button>
+                      )}
                       {showIsolate && (
                         <button
                           type="button"

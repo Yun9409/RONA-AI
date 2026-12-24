@@ -6858,6 +6858,24 @@ public class KoraOnDevicePlugin extends Plugin {
         } catch (Exception ignored) {}
     }
 
+    private static long getAvailableDiskBytesForDir(File dir) {
+        File target = dir;
+        while (target != null && !target.exists()) {
+            target = target.getParentFile();
+        }
+        if (target == null) return -1L;
+        try {
+            StatFs sf = new StatFs(target.getAbsolutePath());
+            long avail = sf.getAvailableBytes();
+            if (avail >= 0L) return avail;
+        } catch (Throwable ignored) {}
+        try {
+            long usable = target.getUsableSpace();
+            if (usable >= 0L) return usable;
+        } catch (Throwable ignored) {}
+        return -1L;
+    }
+
     private SdConvertOutcome convertSdModelInternal(
         File sdCliBin,
         File inputFile,
@@ -6905,42 +6923,45 @@ public class KoraOnDevicePlugin extends Plugin {
             ensureNoMediaFile(outParent, false);
         }
 
-        final String tmpName = ".kora_convert_" + System.currentTimeMillis() + "_" + outputFile.getName();
-        final File tmpOut = new File(outParent != null ? outParent : getContext().getCacheDir(),
+        final File workDir = outParent != null ? outParent : getContext().getCacheDir();
+        final long startTs = System.currentTimeMillis();
+        final String tmpName = ".kora_convert_" + startTs + "_" + outputFile.getName();
+        final File tmpOut = new File(workDir,
             tmpName.toLowerCase(Locale.ROOT).endsWith(".gguf") ? tmpName : (tmpName + ".gguf"));
         if (tmpOut.exists()) {
             //noinspection ResultOfMethodCallIgnored
             tmpOut.delete();
         }
 
+        // Fast header-only inspection for .safetensors / .sft inputs:
+        // zero overhead when no I8 tensors exist; strict format validation + streaming BF16 dequant when I8 is present.
+        SafetensorsInt8Dequantizer.InspectionResult int8Inspection = null;
+        if (SafetensorsInt8Dequantizer.isSafetensorsPath(inputAbsPath)) {
+            try {
+                int8Inspection = SafetensorsInt8Dequantizer.inspect(inputFile);
+            } catch (Exception ex) {
+                String inspectErr = ex.getMessage() != null && !ex.getMessage().isEmpty()
+                    ? ex.getMessage()
+                    : ("INT8 Safetensors 헤더 검사 실패: " + ex.toString());
+                emitSdConvertProgress("error", normalizedWeightType, inputAbsPath, "", "", -1, inspectErr);
+                throw ex;
+            }
+        }
+        final boolean needsInt8Preprocess = int8Inspection != null && int8Inspection.hasInt8Tensors;
+        final File dequantTmpFile = needsInt8Preprocess
+            ? new File(
+                workDir,
+                "." + sanitizeVaultModelFileName(inputFile.getName(), "model") + "_" + startTs + ".dequant_bf16.tmp.safetensors"
+            )
+            : null;
+        final String effectiveModelInputPath = dequantTmpFile != null
+            ? dequantTmpFile.getAbsolutePath()
+            : inputAbsPath;
+
         final int convThreads = Math.max(1, Math.min(4, threads));
         final String effTensorRules = (tensorTypeRules != null && !tensorTypeRules.trim().isEmpty())
             ? tensorTypeRules.trim()
             : buildDefaultSdConvertTensorRules(normalizedWeightType);
-
-        List<String> cmd = new ArrayList<>();
-        cmd.add(sdCliBin.getAbsolutePath());
-        cmd.add("-M");
-        cmd.add("convert");
-        cmd.add("-m");
-        cmd.add(inputAbsPath);
-        cmd.add("--type");
-        cmd.add(normalizedWeightType);
-        cmd.add("-o");
-        cmd.add(tmpOut.getAbsolutePath());
-        cmd.add("-t");
-        cmd.add(String.valueOf(convThreads));
-        if (!effTensorRules.isEmpty()) {
-            cmd.add("--tensor-type-rules");
-            cmd.add(effTensorRules);
-        }
-
-        ProcessBuilder pb = new ProcessBuilder(cmd);
-        configureNativeAcceleratorEnv(pb, "cpu", 1, false);
-        // Disable direct Android OpenCL dlopen wrapper during CPU GGUF quantization to prevent ~300MB RAM spike / driver abort
-        pb.environment().put("KORA_OPENCL_DISABLE", "1");
-        pb.redirectErrorStream(true);
-        pb.directory(getContext().getCacheDir());
 
         KoraKeepAliveService.acquireTask(getContext(), "sd_convert");
         emitSdConvertProgress(
@@ -6948,16 +6969,80 @@ public class KoraOnDevicePlugin extends Plugin {
             normalizedWeightType,
             inputAbsPath,
             outputFile.getAbsolutePath(),
-            "GGUF(" + normalizedWeightType + ") 양자화 변환 시작: " + inputFile.getName(),
+            needsInt8Preprocess
+                ? ("INT8 모델 감지 — BF16 역양자화 전처리 후 GGUF(" + normalizedWeightType + ") 변환 시작: " + inputFile.getName())
+                : ("GGUF(" + normalizedWeightType + ") 양자화 변환 시작: " + inputFile.getName()),
             0,
             ""
         );
         try {
+            if (needsInt8Preprocess && dequantTmpFile != null) {
+                final long availBytes = getAvailableDiskBytesForDir(workDir);
+                final AtomicInteger lastPrePct = new AtomicInteger(-1);
+                final String preWeightType = normalizedWeightType;
+                final String preInputPath = inputAbsPath;
+                try {
+                    SafetensorsInt8Dequantizer.DequantizeSummary preSummary = SafetensorsInt8Dequantizer.dequantizeToBf16(
+                        inputFile,
+                        dequantTmpFile,
+                        int8Inspection,
+                        availBytes,
+                        (pct, doneTensors, totalTensors, writtenBytes, totalBytes, status) -> {
+                            int overallPct = Math.min(50, Math.max(0, (int) Math.round(pct * 0.50)));
+                            if (overallPct != lastPrePct.getAndSet(overallPct)) {
+                                emitSdConvertProgress("progress", preWeightType, preInputPath, "", status, overallPct, "");
+                            }
+                        }
+                    );
+                    emitSdConvertProgress(
+                        "progress",
+                        normalizedWeightType,
+                        inputAbsPath,
+                        "",
+                        "INT8 → BF16 역양자화 완료 (" + preSummary.int8TensorCount + "개 텐서, "
+                            + String.join(", ", preSummary.detectedFormats) + ") — GGUF(" + normalizedWeightType + ") 변환 시작",
+                        50,
+                        ""
+                    );
+                } catch (Exception preEx) {
+                    String preErr = preEx.getMessage() != null && !preEx.getMessage().isEmpty()
+                        ? preEx.getMessage()
+                        : ("INT8 → BF16 역양자화 전처리 실패: " + preEx.toString());
+                    emitSdConvertProgress("error", normalizedWeightType, inputAbsPath, "", "", -1, preErr);
+                    throw preEx;
+                }
+            }
+
+            List<String> cmd = new ArrayList<>();
+            cmd.add(sdCliBin.getAbsolutePath());
+            cmd.add("-M");
+            cmd.add("convert");
+            cmd.add("-m");
+            cmd.add(effectiveModelInputPath);
+            cmd.add("--type");
+            cmd.add(normalizedWeightType);
+            cmd.add("-o");
+            cmd.add(tmpOut.getAbsolutePath());
+            cmd.add("-t");
+            cmd.add(String.valueOf(convThreads));
+            if (!effTensorRules.isEmpty()) {
+                cmd.add("--tensor-type-rules");
+                cmd.add(effTensorRules);
+            }
+
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            configureNativeAcceleratorEnv(pb, "cpu", 1, false);
+            // Disable direct Android OpenCL dlopen wrapper during CPU GGUF quantization to prevent ~300MB RAM spike / driver abort
+            pb.environment().put("KORA_OPENCL_DISABLE", "1");
+            pb.redirectErrorStream(true);
+            pb.directory(getContext().getCacheDir());
+
             final Process proc = pb.start();
             final List<String> logs = Collections.synchronizedList(new ArrayList<>());
             final CountDownLatch logDone = new CountDownLatch(1);
             final String evtWeightType = normalizedWeightType;
             final String evtInputPath = inputAbsPath;
+            final boolean usedInt8Preprocess = needsInt8Preprocess;
             IO_EXECUTOR.execute(() -> {
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
@@ -6970,15 +7055,18 @@ public class KoraOnDevicePlugin extends Plugin {
                                 logs.add(line);
                             }
                             String lowerLine = line.toLowerCase(Locale.ROOT);
-                            int pct = parseSdConvertPercent(line);
-                            if (pct >= 0
+                            int rawPct = parseSdConvertPercent(line);
+                            int mappedPct = rawPct >= 0
+                                ? (usedInt8Preprocess ? Math.min(99, 50 + (int) Math.round(rawPct * 0.50)) : rawPct)
+                                : -1;
+                            if (mappedPct >= 0
                                     || lowerLine.contains("convert")
                                     || lowerLine.contains("tensor")
                                     || lowerLine.contains("quant")
                                     || lowerLine.contains("saving")
                                     || lowerLine.contains("error")
                                     || lowerLine.contains("warn")) {
-                                emitSdConvertProgress("progress", evtWeightType, evtInputPath, "", line, pct, "");
+                                emitSdConvertProgress("progress", evtWeightType, evtInputPath, "", line, mappedPct, "");
                             }
                         }
                     }
@@ -6989,7 +7077,16 @@ public class KoraOnDevicePlugin extends Plugin {
                 }
             });
 
-            boolean finished = proc.waitFor(1_200_000L, TimeUnit.MILLISECONDS);
+            boolean finished;
+            try {
+                finished = proc.waitFor(1_200_000L, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ie) {
+                try { proc.destroyForcibly(); } catch (Throwable ignored) {}
+                Thread.currentThread().interrupt();
+                String cancelErr = "GGUF 양자화 변환이 중단되었습니다.";
+                emitSdConvertProgress("error", normalizedWeightType, inputAbsPath, "", "", -1, cancelErr);
+                throw new IllegalStateException(cancelErr, ie);
+            }
             if (!finished) {
                 try { proc.destroyForcibly(); } catch (Throwable ignored) {}
                 //noinspection ResultOfMethodCallIgnored
@@ -7054,6 +7151,14 @@ public class KoraOnDevicePlugin extends Plugin {
             );
             return new SdConvertOutcome(outputFile, false, logTail, freedSourceBytes > 0L, freedSourceBytes);
         } finally {
+            if (dequantTmpFile != null && dequantTmpFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                dequantTmpFile.delete();
+            }
+            if (tmpOut.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmpOut.delete();
+            }
             KoraKeepAliveService.releaseTask("sd_convert");
         }
     }

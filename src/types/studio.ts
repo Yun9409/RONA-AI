@@ -1168,6 +1168,7 @@ export interface EngineSettings {
   autoExpandThinking?: boolean;
   confirmBeforeDelete?: boolean;
   uiGlassOpacity?: 'crystal' | 'balanced' | 'solid';
+  homeTileOpacity?: number;
   liquidGlassEnabled?: boolean;
   smoothMotionEnabled?: boolean;
 

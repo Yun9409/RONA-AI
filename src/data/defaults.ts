@@ -332,6 +332,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   autoExpandThinking: false,
   confirmBeforeDelete: false,
   uiGlassOpacity: 'crystal',
+  homeTileOpacity: 80,
   liquidGlassEnabled: true,
   smoothMotionEnabled: true,
 

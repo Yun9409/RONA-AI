@@ -54,6 +54,8 @@ import {
   type SettingsCategoryGroup,
   type SettingsDetailPage,
 } from './SettingsHomeMenu';
+import { HomeTileOpacityControl } from './HomeTileOpacityControl';
+import { clampHomeTileOpacity } from '../utils/tileOpacity';
 import {
   getDesktopBridge,
   type DesktopUpdateCheckResult,
@@ -1762,8 +1764,8 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         {
           id: 'appearance',
           title: '테마 · 언어 · 배경 · 폰트',
-          summary: `${currentThemeLabel} · ${currentLangLabel}`,
-          keywords: ['theme', 'dark', 'light', 'font', 'wallpaper', 'glass', '테마', '언어', '폰트', '배경화면'],
+          summary: `${currentThemeLabel} · ${currentLangLabel} · 타일 ${clampHomeTileOpacity(settings.homeTileOpacity)}%`,
+          keywords: ['theme', 'dark', 'light', 'font', 'wallpaper', 'glass', 'opacity', 'tile', '테마', '언어', '폰트', '배경화면', '타일', '투명도', '불투명도'],
           icon: SETTINGS_DETAIL_ICONS.Palette,
         },
         {
@@ -2576,6 +2578,15 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   />
                 </button>
               </div>
+
+              {/* Home Tile Background Opacity Slider (0~100%) */}
+              <HomeTileOpacityControl
+                variant="settings"
+                value={settings.homeTileOpacity}
+                onCommit={(nextOpacity) =>
+                  onUpdateSettings({ homeTileOpacity: nextOpacity })
+                }
+              />
 
               {/* Liquid Glass Surface Opacity Mode */}
               <div className="space-y-1.5">

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Download,
+  Layers,
   PackagePlus,
   Server,
   SlidersHorizontal,
@@ -47,7 +48,9 @@ import type { ModelHubLaunchContext } from '../utils/modelHubAndComfy';
 import { useHubDownloadManager } from '../utils/modelHubDownloader';
 import { getWorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
 import { getBuiltinCartridgeIconPath } from '../utils/cartridgeStore';
-import { CartridgeIcon } from './CartridgeIcon';
+import { clampHomeTileOpacity } from '../utils/tileOpacity';
+import { CartridgeIcon, WorkspaceBrandIcon } from './CartridgeIcon';
+import { HomeTileOpacityControl } from './HomeTileOpacityControl';
 
 export interface LaunchOrigin {
   x: number;
@@ -88,6 +91,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
   activePresetName,
   presetCount = 0,
   isLaunching = false,
+  onUpdateSettings,
   onOpenApp,
   onLaunchCartridge,
   onEjectCartridge,
@@ -111,6 +115,8 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
     loadRonaSyncPrefs()
   );
   const [editMode, setEditMode] = useState(false);
+  const [opacityBarOpen, setOpacityBarOpen] = useState(false);
+  const tileOpacityPct = clampHomeTileOpacity(settings.homeTileOpacity);
 
   useEffect(() => {
     ensureMlKitCapabilitiesChecked();
@@ -316,12 +322,47 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
       <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-5 pb-12 sm:py-7 space-y-6">
         {/* Hero Intro */}
         <section className="px-0.5 space-y-3">
-          <div className="flex items-baseline justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
             <h1 className="text-[28px] sm:text-[32px] font-semibold tracking-tight leading-tight text-[var(--kora-text)]">
               Rona{' '}
               <span className="text-[var(--kora-accent)]">AI</span>
             </h1>
+            <button
+              type="button"
+              data-testid="home-tile-opacity-toggle"
+              aria-expanded={opacityBarOpen || editMode}
+              aria-label="타일 불투명도 조절"
+              onClick={() => setOpacityBarOpen((v) => !v)}
+              className={`kora-press h-8 px-2.5 rounded-xl text-[11.5px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tabular-nums ${
+                opacityBarOpen || editMode
+                  ? 'kora-glass-pill text-[var(--kora-accent-text)]'
+                  : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+              <span>타일 {tileOpacityPct}%</span>
+            </button>
           </div>
+
+          <AnimatePresence initial={false}>
+            {(opacityBarOpen || editMode) && (
+              <motion.div
+                key="home-tile-opacity-drawer"
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <HomeTileOpacityControl
+                  variant="compact"
+                  value={tileOpacityPct}
+                  onCommit={(nextOpacity) =>
+                    onUpdateSettings({ homeTileOpacity: nextOpacity })
+                  }
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
           <div className={`grid ${onOpenModelHub ? 'grid-cols-2' : 'grid-cols-1'} sm:inline-grid gap-2 w-full sm:w-auto`}>
             <button
               type="button"
@@ -385,20 +426,21 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                     whileTap={{ scale: 0.985 }}
                     transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
                     onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
-                    className="kora-surface-interactive kora-liquid-t1 rounded-[22px] p-4 flex items-center gap-4 text-left"
+                    className="kora-surface-interactive kora-liquid-t1 kora-home-tile kora-home-featured-tile rounded-[22px] p-3.5 sm:p-4 flex items-center gap-3.5 sm:gap-4 text-left"
                   >
                     {useDedicatedRoundedIcon && dedicatedIconSrc ? (
-                      <div className="w-12 h-12 rounded-[14px] shrink-0 flex items-center justify-center bg-transparent overflow-hidden">
-                        <img
-                          src={dedicatedIconSrc}
-                          alt=""
-                          draggable={false}
-                          className="w-full h-full object-contain select-none"
-                        />
-                      </div>
+                      <WorkspaceBrandIcon
+                        src={dedicatedIconSrc}
+                        variant={
+                          pack.kind === 'builtin_sd_studio' || pack.id === 'pack-sd-studio'
+                            ? 'lana'
+                            : 'risu'
+                        }
+                        size="featured"
+                      />
                     ) : (
                       <div
-                        className="w-12 h-12 rounded-[14px] flex items-center justify-center shrink-0 overflow-hidden"
+                        className="w-11 h-11 sm:w-12 sm:h-12 rounded-[14px] flex items-center justify-center shrink-0 overflow-hidden"
                         style={{
                           backgroundColor: `color-mix(in srgb, ${badge.bg} 13%, transparent)`,
                           border: `1px solid color-mix(in srgb, ${badge.bg} 24%, transparent)`,
@@ -477,7 +519,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                 layout: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
               }}
               data-testid="home-tile-server-hub"
-              className="kora-cartridge rounded-[22px] flex flex-col"
+              className="kora-cartridge kora-home-tile rounded-[22px] flex flex-col"
             >
               <button
                 type="button"
@@ -524,7 +566,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                   layout: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
                 }}
                 data-testid="home-tile-hw-accel"
-                className="kora-cartridge rounded-[22px] flex flex-col"
+                className="kora-cartridge kora-home-tile rounded-[22px] flex flex-col"
               >
                 <button
                   type="button"
@@ -590,7 +632,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                       layout: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
                     }}
                     data-testid={`home-tile-${pack.id}`}
-                    className="kora-cartridge rounded-[22px] flex flex-col"
+                    className="kora-cartridge kora-home-tile rounded-[22px] flex flex-col"
                   >
                     <div className="kora-home-stagger-card flex-1 flex flex-col">
                     <button
@@ -600,14 +642,15 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                       className="flex-1 text-left p-3.5 sm:p-4 flex flex-col justify-between min-h-[148px] sm:min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)] disabled:cursor-default"
                     >
                       {useDedicatedRoundedIcon && dedicatedIconSrc ? (
-                        <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] sm:rounded-[14px] shrink-0 flex items-center justify-center bg-transparent overflow-hidden">
-                          <img
-                            src={dedicatedIconSrc}
-                            alt=""
-                            draggable={false}
-                            className="w-full h-full object-contain select-none"
-                          />
-                        </div>
+                        <WorkspaceBrandIcon
+                          src={dedicatedIconSrc}
+                          variant={
+                            pack.kind === 'builtin_sd_studio' || pack.id === 'pack-sd-studio'
+                              ? 'lana'
+                              : 'risu'
+                          }
+                          size="tile"
+                        />
                       ) : (
                         <div
                           className="w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] sm:rounded-[14px] flex items-center justify-center shrink-0 overflow-hidden"

@@ -86,6 +86,20 @@
     --kora-glass-btn-hover: var(--kora-surface-3);
     --kora-glass-pill: var(--kora-accent-soft);
 
+    /* Home Tile Opacity & Ambient Water Surface Tokens (Light — Arona Sky Water) */
+    --rona-tile-opacity: 80%;
+    --rona-tile-bg-alpha: 0.8;
+    --rona-tile-sheen-alpha: 0.68;
+    --rona-tile-blur-px: 13px;
+    --rona-tile-rgb: 244, 249, 253;
+    --rona-tile-hover-rgb: 230, 242, 250;
+    --rona-wave-a: rgba(41, 182, 246, 0.14);
+    --rona-wave-b: rgba(56, 189, 248, 0.12);
+    --rona-wave-c: rgba(14, 165, 233, 0.09);
+    --rona-wave-crest: rgba(255, 255, 255, 0.56);
+    --rona-caustic-a: rgba(41, 182, 246, 0.22);
+    --rona-caustic-b: rgba(56, 189, 248, 0.18);
+
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
     --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -142,6 +156,16 @@
     --kora-glass-btn-hover: var(--kora-surface-3);
     --kora-glass-pill: var(--kora-accent-soft);
 
+    /* Home Tile Opacity & Ambient Water Surface Tokens (Dark — Plana Midnight Water) */
+    --rona-tile-rgb: 24, 27, 36;
+    --rona-tile-hover-rgb: 34, 38, 52;
+    --rona-wave-a: rgba(56, 189, 248, 0.10);
+    --rona-wave-b: rgba(139, 92, 246, 0.10);
+    --rona-wave-c: rgba(244, 114, 182, 0.09);
+    --rona-wave-crest: rgba(255, 255, 255, 0.08);
+    --rona-caustic-a: rgba(56, 189, 248, 0.14);
+    --rona-caustic-b: rgba(244, 114, 182, 0.13);
+
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
     --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -191,6 +215,8 @@
 
   /* Global iOS Liquid Glass Design Tokens (Light — Arona Theme) */
   :root[data-liquid-glass="on"] {
+    --rona-tile-rgb: 255, 255, 255;
+    --rona-tile-hover-rgb: 255, 255, 255;
     --lg-t1-bg: rgba(255, 255, 255, 0.56);
     --lg-header-bg: rgba(255, 255, 255, 0.60);
     --lg-drawer-bg: rgba(244, 249, 253, 0.68);
@@ -250,6 +276,8 @@
 
   /* Global iOS Liquid Glass Design Tokens (Dark — Plana Theme) */
   .dark[data-liquid-glass="on"] {
+    --rona-tile-rgb: 24, 27, 36;
+    --rona-tile-hover-rgb: 34, 38, 52;
     --lg-t1-bg: rgba(24, 27, 36, 0.44);
     --lg-header-bg: rgba(15, 17, 23, 0.48);
     --lg-drawer-bg: rgba(19, 22, 31, 0.56);
@@ -365,13 +393,164 @@
   }
 }
 
-/* Solid Matte Material 3 Canvas */
+/* Seamless 60fps GPU-Composited Ambient Water Surface Canvas */
 .kora-ambient-backdrop {
   position: fixed;
   inset: 0;
   z-index: 0;
+  overflow: hidden;
+  contain: strict;
   pointer-events: none;
   background-color: var(--kora-bg);
+}
+
+@keyframes koraWaterDriftForward {
+  from {
+    transform: translate3d(0%, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes koraWaterDriftReverse {
+  from {
+    transform: translate3d(-50%, 0, 0);
+  }
+  to {
+    transform: translate3d(0%, 0, 0);
+  }
+}
+
+@keyframes koraCausticSwayX {
+  from {
+    transform: translate3d(-4%, 0, 0);
+  }
+  to {
+    transform: translate3d(4%, 0, 0);
+  }
+}
+
+@keyframes koraCausticSwayY {
+  from {
+    transform: translate3d(0, -3.5%, 0) scale3d(0.96, 0.96, 1);
+    opacity: 0.72;
+  }
+  to {
+    transform: translate3d(0, 3.5%, 0) scale3d(1.04, 1.04, 1);
+    opacity: 0.96;
+  }
+}
+
+.kora-caustic-orbit {
+  position: absolute;
+  inset: -12%;
+  pointer-events: none;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+.kora-caustic-orbit-a {
+  animation: koraCausticSwayX 19s ease-in-out infinite alternate;
+}
+
+.kora-caustic-orbit-b {
+  animation: koraCausticSwayX 27s ease-in-out -11s infinite alternate;
+}
+
+.kora-caustic-swell {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+
+.kora-caustic-swell-a {
+  top: 4%;
+  left: 6%;
+  width: 68vmax;
+  height: 54vmax;
+  background: radial-gradient(
+    ellipse at center,
+    var(--rona-caustic-a) 0%,
+    transparent 68%
+  );
+  animation: koraCausticSwayY 19s ease-in-out -4.75s infinite alternate;
+}
+
+.kora-caustic-swell-b {
+  right: 4%;
+  bottom: 6%;
+  width: 62vmax;
+  height: 50vmax;
+  background: radial-gradient(
+    ellipse at center,
+    var(--rona-caustic-b) 0%,
+    transparent 68%
+  );
+  animation: koraCausticSwayY 27s ease-in-out -6.75s infinite alternate;
+}
+
+.kora-water-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.kora-water-band-top {
+  top: 14%;
+  height: 44%;
+  opacity: 0.78;
+}
+
+.kora-water-band-mid {
+  top: 38%;
+  height: 46%;
+  opacity: 0.86;
+}
+
+.kora-water-band-low {
+  bottom: 0;
+  height: 44%;
+  opacity: 0.92;
+}
+
+.kora-water-track {
+  width: 200%;
+  height: 100%;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+.kora-water-track-slow {
+  animation: koraWaterDriftForward 34s linear infinite;
+}
+
+.kora-water-track-mid {
+  animation: koraWaterDriftReverse 25s linear -8s infinite;
+}
+
+.kora-water-track-fast {
+  animation: koraWaterDriftForward 19s linear -5s infinite;
+}
+
+.kora-water-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Pause ambient water motion when user disables smooth motion or local SD generation runs */
+:root[data-smooth-motion="off"] .kora-caustic-orbit,
+:root[data-smooth-motion="off"] .kora-caustic-swell,
+:root[data-smooth-motion="off"] .kora-water-track,
+:root[data-sd-generating="true"] .kora-caustic-orbit,
+:root[data-sd-generating="true"] .kora-caustic-swell,
+:root[data-sd-generating="true"] .kora-water-track {
+  animation-play-state: paused !important;
 }
 
 .kora-studio-canvas {
@@ -1080,6 +1259,87 @@
   }
 }
 
+/* =====================================================================
+ * Home Launcher Tile Dynamic Opacity (0~100% via CSS custom properties)
+ * ===================================================================== */
+
+.kora-home-tile,
+:root[data-liquid-glass="on"] .kora-home-tile,
+:root[data-liquid-glass="on"] .kora-surface-interactive.kora-liquid-t1.kora-home-featured-tile {
+  background-color: rgba(var(--rona-tile-rgb), var(--rona-tile-bg-alpha, 0.8));
+}
+
+:root[data-liquid-glass="on"] .kora-home-tile,
+:root[data-liquid-glass="on"] .kora-surface-interactive.kora-liquid-t1.kora-home-featured-tile {
+  background-image: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, calc(0.46 * var(--rona-tile-sheen-alpha, 0.68))) 0%,
+    rgba(255, 255, 255, calc(0.08 * var(--rona-tile-sheen-alpha, 0.68))) 50%,
+    transparent 100%
+  );
+}
+
+.dark[data-liquid-glass="on"] .kora-home-tile,
+.dark[data-liquid-glass="on"] .kora-surface-interactive.kora-liquid-t1.kora-home-featured-tile {
+  background-image: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, calc(0.14 * var(--rona-tile-sheen-alpha, 0.68))) 0%,
+    rgba(255, 255, 255, calc(0.03 * var(--rona-tile-sheen-alpha, 0.68))) 50%,
+    transparent 100%
+  );
+}
+
+:root[data-liquid-glass="on"] .kora-surface-interactive.kora-liquid-t1.kora-home-featured-tile {
+  backdrop-filter: blur(var(--rona-tile-blur-px, 13px))
+    saturate(calc(100% + 95% * var(--rona-tile-bg-alpha, 0.8)));
+}
+
+:root[data-liquid-glass="on"][data-liquid-refract="svg"] .kora-surface-interactive.kora-liquid-t1.kora-home-featured-tile {
+  backdrop-filter: url(#kora-liquid-refract) blur(var(--rona-tile-blur-px, 13px))
+    saturate(calc(100% + 95% * var(--rona-tile-bg-alpha, 0.8)));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kora-home-tile:hover,
+  :root[data-liquid-glass="on"] .kora-home-tile:hover,
+  :root[data-liquid-glass="on"] .kora-surface-interactive.kora-liquid-t1.kora-home-featured-tile:hover {
+    background-color: rgba(
+      var(--rona-tile-hover-rgb),
+      min(1, calc(var(--rona-tile-bg-alpha, 0.8) + 0.12))
+    );
+  }
+}
+
+/* At 0~12% transparent mode: clear background waves with crisp hairline border & readable text */
+:root[data-tile-transparent="true"] .kora-home-tile,
+:root[data-tile-transparent="true"][data-liquid-glass="on"] .kora-home-tile,
+:root[data-tile-transparent="true"][data-liquid-glass="on"] .kora-surface-interactive.kora-liquid-t1.kora-home-featured-tile,
+:root[data-tile-transparent="true"][data-liquid-glass="on"][data-liquid-refract="svg"] .kora-surface-interactive.kora-liquid-t1.kora-home-featured-tile {
+  border-color: rgba(30, 41, 59, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.56),
+    0 2px 10px -4px rgba(15, 23, 42, 0.08);
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.72);
+  backdrop-filter: none;
+}
+
+.dark[data-tile-transparent="true"] .kora-home-tile,
+.dark[data-tile-transparent="true"][data-liquid-glass="on"] .kora-home-tile,
+.dark[data-tile-transparent="true"][data-liquid-glass="on"] .kora-surface-interactive.kora-liquid-t1.kora-home-featured-tile,
+.dark[data-tile-transparent="true"][data-liquid-glass="on"][data-liquid-refract="svg"] .kora-surface-interactive.kora-liquid-t1.kora-home-featured-tile {
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 4px 16px -6px rgba(0, 0, 0, 0.35);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+  backdrop-filter: none;
+}
+
+/* Zero-latency 60fps tracking while dragging opacity slider */
+:root[data-tile-opacity-dragging="true"] .kora-home-tile {
+  transition-property: transform !important;
+}
+
 /* Suspend GPU backdrop-filter blur compositing while local SD image generation is running
    so WebView Skia blur passes do not contend with Adreno OpenCL / Vulkan compute queues */
 :root[data-sd-generating="true"] .kora-header,
@@ -1168,36 +1428,51 @@ select optgroup {
   animation: koraAppSmoothIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-@keyframes koraTouchShimmer {
-  0% {
-    opacity: 0;
-    transform: scale3d(0.12, 0.12, 1);
+@keyframes koraTouchShimmerScale {
+  from {
+    transform: scale3d(0.14, 0.14, 1);
   }
-  22% {
-    opacity: 0.56;
-    transform: scale3d(0.85, 0.85, 1);
-  }
-  100% {
-    opacity: 0;
-    transform: scale3d(2.4, 2.4, 1);
+  to {
+    transform: scale3d(2.35, 2.35, 1);
   }
 }
 
-@keyframes koraRippleSmooth {
+@keyframes koraTouchShimmerFade {
   0% {
     opacity: 0;
-    transform: scale3d(0.05, 0.05, 1);
   }
-  18% {
-    opacity: var(--ring-peak, 0.65);
-    transform: scale3d(0.36, 0.36, 1);
+  20% {
+    opacity: 0.54;
   }
-  65% {
-    opacity: calc(var(--ring-peak, 0.65) * 0.35);
+  55% {
+    opacity: 0.24;
   }
   100% {
     opacity: 0;
+  }
+}
+
+@keyframes koraRippleScale {
+  from {
+    transform: scale3d(0.06, 0.06, 1);
+  }
+  to {
     transform: scale3d(var(--ring-end, 4.1), var(--ring-end, 4.1), 1);
+  }
+}
+
+@keyframes koraRippleFade {
+  0% {
+    opacity: 0;
+  }
+  16% {
+    opacity: var(--ring-peak, 0.62);
+  }
+  58% {
+    opacity: calc(var(--ring-peak, 0.62) * 0.36);
+  }
+  100% {
+    opacity: 0;
   }
 }
 
@@ -1205,22 +1480,32 @@ select optgroup {
   0% {
     opacity: 0;
   }
-  34% {
-    opacity: 0.14;
+  32% {
+    opacity: 0.13;
   }
   100% {
     opacity: 0;
   }
 }
 
-.kora-touch-shimmer {
-  will-change: transform, opacity;
-  animation: koraTouchShimmer 400ms cubic-bezier(0.12, 0.86, 0.22, 1) both;
+.kora-touch-shimmer-scale {
+  will-change: transform;
+  animation: koraTouchShimmerScale 420ms cubic-bezier(0.16, 0.84, 0.28, 1) both;
 }
 
-.kora-ripple-ring {
-  will-change: transform, opacity;
-  animation: koraRippleSmooth var(--ring-dur, 620ms) cubic-bezier(0.12, 0.86, 0.22, 1) var(--ring-delay, 0ms) both;
+.kora-touch-shimmer-fade {
+  will-change: opacity;
+  animation: koraTouchShimmerFade 420ms linear both;
+}
+
+.kora-ripple-ring-scale {
+  will-change: transform;
+  animation: koraRippleScale var(--ring-dur, 640ms) cubic-bezier(0.16, 0.84, 0.28, 1) var(--ring-delay, 0ms) both;
+}
+
+.kora-ripple-ring-fade {
+  will-change: opacity;
+  animation: koraRippleFade var(--ring-dur, 640ms) linear var(--ring-delay, 0ms) both;
 }
 
 .kora-transition-veil {
@@ -1376,5 +1661,11 @@ input[type="range"].lana-range-slider::-moz-range-thumb {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .kora-caustic-orbit,
+  .kora-caustic-swell,
+  .kora-water-track {
+    animation: none !important;
   }
 }

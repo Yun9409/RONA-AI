@@ -1,6 +1,105 @@
 import React from 'react';
 import type { CartridgeIconKey } from '../types/cartridge';
 
+export type WorkspaceBrandVariant = 'risu' | 'lana';
+export type WorkspaceBrandIconSize = 'featured' | 'tile' | 'vault' | 'nav';
+
+interface WorkspaceBrandIconProps {
+  src: string;
+  variant: WorkspaceBrandVariant;
+  size?: WorkspaceBrandIconSize;
+  alt?: string;
+}
+
+const BRAND_ICON_LAYOUT: Record<
+  WorkspaceBrandIconSize,
+  {
+    outer: string;
+    lanaPad: string;
+    risuPad: string;
+    risuInnerRadius: string;
+  }
+> = {
+  // Featured cards (rounded-[22px], p-4): 44px mobile / 48px desktop with concentric 14px radius
+  featured: {
+    outer: 'w-11 h-11 sm:w-12 sm:h-12 rounded-[14px]',
+    lanaPad: 'p-[3px]',
+    risuPad: 'p-[4px]',
+    risuInnerRadius: 'rounded-[10px]',
+  },
+  // Standard workspace grid tiles (rounded-[22px], p-3.5 sm:p-4): 40px mobile / 44px desktop
+  tile: {
+    outer: 'w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] sm:rounded-[14px]',
+    lanaPad: 'p-[2.5px] sm:p-[3px]',
+    risuPad: 'p-[3.5px] sm:p-[4px]',
+    risuInnerRadius: 'rounded-[8.5px] sm:rounded-[10px]',
+  },
+  // CartridgeVaultModal shelf items: 40px with 12px radius
+  vault: {
+    outer: 'w-10 h-10 rounded-[12px]',
+    lanaPad: 'p-[2.5px]',
+    risuPad: 'p-[3.5px]',
+    risuInnerRadius: 'rounded-[8.5px]',
+  },
+  // AppShellNav drawer items: 36px with 10px radius
+  nav: {
+    outer: 'w-9 h-9 rounded-[10px]',
+    lanaPad: 'p-[2px]',
+    risuPad: 'p-[3px]',
+    risuInnerRadius: 'rounded-[7px]',
+  },
+};
+
+/**
+ * Unified concentric medallion for dedicated raster brand icons (RisuAI & Lana).
+ * - Identical outer geometry, 1px hairline border, and clean elevation shadow.
+ * - Lana uses unclipped object-contain with balanced inner breathing room so its
+ *   built-in pink rounded border is never sliced or double-curved.
+ * - RisuAI uses a concentric inner inset to balance optical visual weight against
+ *   Lana while preserving crisp 512x512 downsampling.
+ */
+export const WorkspaceBrandIcon: React.FC<WorkspaceBrandIconProps> = ({
+  src,
+  variant,
+  size = 'featured',
+  alt = '',
+}) => {
+  const layout = BRAND_ICON_LAYOUT[size];
+  const isLana = variant === 'lana';
+
+  return (
+    <span
+      data-workspace-brand={variant}
+      data-brand-size={size}
+      className={`${layout.outer} ${
+        isLana ? layout.lanaPad : layout.risuPad
+      } inline-flex items-center justify-center shrink-0 box-border bg-white/95 dark:bg-[#1C212E]/92 border border-slate-900/[0.09] dark:border-white/[0.14] shadow-[0_2px_8px_-2px_rgba(15,23,42,0.12),0_1px_2px_rgba(15,23,42,0.06)] dark:shadow-[0_4px_12px_-3px_rgba(0,0,0,0.46),inset_0_1px_0_rgba(255,255,255,0.08)]`}
+    >
+      {isLana ? (
+        <img
+          src={src}
+          alt={alt}
+          draggable={false}
+          decoding="async"
+          className="w-full h-full object-contain select-none"
+        />
+      ) : (
+        <span
+          className={`w-full h-full ${layout.risuInnerRadius} overflow-hidden flex items-center justify-center`}
+        >
+          <img
+            src={src}
+            alt={alt}
+            draggable={false}
+            decoding="async"
+            className="w-full h-full object-contain select-none"
+          />
+        </span>
+      )}
+    </span>
+  );
+};
+
 interface CartridgeIconProps {
   icon: CartridgeIconKey;
   className?: string;

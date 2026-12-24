@@ -20,7 +20,7 @@ import {
 import { isNativeAndroidApp } from '../utils/nativeBridge';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { useI18n } from '../utils/i18n';
-import { CartridgeIcon } from './CartridgeIcon';
+import { CartridgeIcon, WorkspaceBrandIcon } from './CartridgeIcon';
 import { getBuiltinCartridgeIconPath } from '../utils/cartridgeStore';
 import { type SettingsSectionTab } from './EngineSettingsView';
 import { KoraLogo } from './KoraLogo';
@@ -352,14 +352,15 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                         }`}
                       >
                         {useDedicatedRoundedIcon && dedicatedIconSrc ? (
-                          <span className="w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 bg-transparent overflow-hidden">
-                            <img
-                              src={dedicatedIconSrc}
-                              alt=""
-                              draggable={false}
-                              className="w-full h-full object-contain select-none"
-                            />
-                          </span>
+                          <WorkspaceBrandIcon
+                            src={dedicatedIconSrc}
+                            variant={
+                              pack.kind === 'builtin_sd_studio' || pack.id === 'pack-sd-studio'
+                                ? 'lana'
+                                : 'risu'
+                            }
+                            size="nav"
+                          />
                         ) : (
                           <span
                             className="w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 overflow-hidden"

@@ -68,7 +68,7 @@ import {
   type ComponentUpdateProgress,
   type PcRuntimeStatus,
 } from '../utils/nativeBridge';
-import { CartridgeIcon } from './CartridgeIcon';
+import { CartridgeIcon, WorkspaceBrandIcon } from './CartridgeIcon';
 import { getBuiltinCartridgeIconPath } from '../utils/cartridgeStore';
 import { SegmentedControl, TactileSwitch } from './ui/RonaPrimitives';
 import {
@@ -1177,14 +1177,15 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           {useDedicatedRoundedIcon && dedicatedIconSrc ? (
-                            <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-transparent overflow-hidden">
-                              <img
-                                src={dedicatedIconSrc}
-                                alt=""
-                                draggable={false}
-                                className="w-full h-full object-contain select-none"
-                              />
-                            </div>
+                            <WorkspaceBrandIcon
+                              src={dedicatedIconSrc}
+                              variant={
+                                pack.kind === 'builtin_sd_studio' || pack.id === 'pack-sd-studio'
+                                  ? 'lana'
+                                  : 'risu'
+                              }
+                              size="vault"
+                            />
                           ) : (
                             <div className="kora-module-icon-box w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border overflow-hidden">
                               {pack.iconDataUrl ? (

@@ -35,12 +35,18 @@ const NavigationDrawer = lazy(() =>
 );
 import type { WorkshopTab } from './components/CharacterWorkshopView';
 import type { SettingsSectionTab } from './components/EngineSettingsView';
-import type { DropletLaunchEvent } from './components/DropletTransitionOverlay';
-const DropletTransitionOverlay = lazy(() =>
-  import('./components/DropletTransitionOverlay').then((m) => ({
-    default: m.DropletTransitionOverlay,
-  }))
-);
+import {
+  DROPLET_RIPPLE_CLEANUP_MS,
+  DropletTransitionOverlay,
+  type DropletLaunchEvent,
+} from './components/DropletTransitionOverlay';
+import { AmbientWaterBackdrop } from './components/AmbientWaterBackdrop';
+import {
+  applyHomeTileOpacityCssVars,
+  clampHomeTileOpacity,
+  loadPersistedHomeTileOpacity,
+  savePersistedHomeTileOpacity,
+} from './utils/tileOpacity';
 import {
   DEFAULT_LTM_SETTINGS,
   INITIAL_GROUP_WORLDVIEWS,
@@ -794,10 +800,7 @@ export default function App() {
 
   const triggerHomeDropletLaunch = useCallback(
     (origin: LaunchOrigin | undefined, accent: string, action: () => void) => {
-      const reducedMotion =
-        typeof window !== 'undefined' &&
-        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      if (!origin || reducedMotion) {
+      if (!origin || !shouldRunSmoothMotion(latestSettingsRef.current?.smoothMotionEnabled)) {
         action();
         return;
       }
@@ -828,7 +831,7 @@ export default function App() {
       dropletClearTimerRef.current = window.setTimeout(() => {
         dropletClearTimerRef.current = null;
         setDropletEvent(null);
-      }, 860);
+      }, DROPLET_RIPPLE_CLEANUP_MS);
     },
     []
   );
@@ -1249,6 +1252,9 @@ export default function App() {
       {
         ...DEFAULT_ENGINE_SETTINGS,
         ...migratedSaved,
+        homeTileOpacity: clampHomeTileOpacity(
+          migratedSaved.homeTileOpacity ?? loadPersistedHomeTileOpacity()
+        ),
         chatTextColors: {
           ...DEFAULT_ENGINE_SETTINGS.chatTextColors,
           ...(migratedSaved.chatTextColors || {}),
@@ -1417,6 +1423,9 @@ export default function App() {
               return sanitizeMmprojSettings(
                 {
                   ...baseSettings,
+                  homeTileOpacity: clampHomeTileOpacity(
+                    baseSettings.homeTileOpacity ?? loadPersistedHomeTileOpacity()
+                  ),
                   chatTextColors: {
                     ...DEFAULT_ENGINE_SETTINGS.chatTextColors,
                     ...(baseSettings.chatTextColors || {}),
@@ -2121,7 +2130,13 @@ export default function App() {
     document.documentElement.dataset.liquidRefract = glassOn
       ? detectLiquidGlassRefractionSupport()
       : 'css';
-  }, [settings.uiGlassOpacity, settings.liquidGlassEnabled, settings.smoothMotionEnabled]);
+    applyHomeTileOpacityCssVars(settings.homeTileOpacity);
+  }, [
+    settings.uiGlassOpacity,
+    settings.homeTileOpacity,
+    settings.liquidGlassEnabled,
+    settings.smoothMotionEnabled,
+  ]);
 
   const brandHaloRef = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
@@ -2141,6 +2156,11 @@ export default function App() {
   const updateSettings = useCallback((rawPatch: Partial<EngineSettings>) => {
     // Server 모드(PC 서버)는 core 값('api' / 'custom_api') + 플래그로 표현하므로 패치를 한 곳에서 정규화합니다.
     const patch = normalizePcServerSettingsPatch(rawPatch);
+    if (patch.homeTileOpacity !== undefined) {
+      const clampedTileOpacity = savePersistedHomeTileOpacity(patch.homeTileOpacity);
+      patch.homeTileOpacity = clampedTileOpacity;
+      applyHomeTileOpacityCssVars(clampedTileOpacity);
+    }
     const prev = latestSettingsRef.current;
     if (
       typeof patch.userPersonaName === 'string' &&
@@ -3157,7 +3177,7 @@ export default function App() {
           />
         </div>
       ) : (
-        <div aria-hidden="true" className="kora-ambient-backdrop" />
+        <AmbientWaterBackdrop />
       )}
 
       {/* Edge Gallery Seamless Top Header (Home: ≡ + Center Brand + Theme; Sub-views: ← + Title) */}
@@ -4214,11 +4234,7 @@ export default function App() {
       )}
 
       {/* Home-only Water Droplet Drop & Concentric Glass Ripple Overlay */}
-      {dropletEvent && (
-        <Suspense fallback={null}>
-          <DropletTransitionOverlay event={dropletEvent} />
-        </Suspense>
-      )}
+      {dropletEvent && <DropletTransitionOverlay event={dropletEvent} />}
 
       {/* Global Model Hub Auto-Registration Completion Toast */}
       <AnimatePresence>

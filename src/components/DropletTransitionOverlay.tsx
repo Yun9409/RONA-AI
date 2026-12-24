@@ -11,10 +11,18 @@ interface DropletTransitionOverlayProps {
   event: DropletLaunchEvent | null;
 }
 
+export const DROPLET_RIPPLE_CLEANUP_MS = 960;
+
+const RIPPLE_RINGS = [
+  { delay: '0ms', dur: '640ms', end: 4.2, peak: 0.62 },
+  { delay: '85ms', dur: '660ms', end: 3.35, peak: 0.44 },
+  { delay: '170ms', dur: '680ms', end: 2.55, peak: 0.28 },
+] as const;
+
 /**
- * Home-only silky touch-triggered liquid ripple overlay (no falling droplet).
- * Finger touch directly initiates soft, feathered concentric water waves on the GPU
- * compositor thread while a whisper-light glass veil bridges the screen transition seamlessly.
+ * Home-only silky touch-triggered liquid ripple overlay.
+ * Separates single-curve GPU scale expansion from opacity envelope so every ring
+ * decelerates monotonically with zero mid-keyframe velocity kink or early cutoff.
  */
 export const DropletTransitionOverlay: React.FC<DropletTransitionOverlayProps> = ({
   event,
@@ -31,7 +39,7 @@ export const DropletTransitionOverlay: React.FC<DropletTransitionOverlayProps> =
       <div
         className="kora-transition-veil absolute inset-0"
         style={{
-          background: `radial-gradient(circle 660px at ${event.x}px ${event.y}px, ${event.accent}24 0%, rgba(255,255,255,0.06) 48%, transparent 100%)`,
+          background: `radial-gradient(circle 660px at ${event.x}px ${event.y}px, ${event.accent}22 0%, rgba(255,255,255,0.06) 48%, transparent 100%)`,
         }}
       />
 
@@ -39,37 +47,44 @@ export const DropletTransitionOverlay: React.FC<DropletTransitionOverlayProps> =
       <div
         className="absolute"
         style={{
-          left: event.x,
-          top: event.y,
+          transform: `translate3d(${event.x}px, ${event.y}px, 0)`,
         }}
       >
-        {/* 1. Soft Water-Surface Touch Glow Bloom */}
-        <div
-          className="kora-touch-shimmer absolute -left-24 -top-24 w-48 h-48 rounded-full"
-          style={{
-            background: `radial-gradient(circle, rgba(255,255,255,0.34) 0%, ${event.accent}28 38%, transparent 74%)`,
-          }}
-        />
+        {/* 1. Soft Water-Surface Touch Glow Bloom (separated scale + opacity tracks) */}
+        <div className="kora-touch-shimmer-scale absolute -left-24 -top-24 w-48 h-48 rounded-full">
+          <div
+            className="kora-touch-shimmer-fade w-full h-full rounded-full"
+            style={{
+              background: `radial-gradient(circle, rgba(255,255,255,0.34) 0%, ${event.accent}28 38%, transparent 74%)`,
+            }}
+          />
+        </div>
 
-        {/* 2. Three Feathered, Silky Concentric Liquid Ripples (0ms start, GPU-composited) */}
-        {[
-          { delay: '0ms', dur: '660ms', end: 4.3, peak: 0.64 },
-          { delay: '95ms', dur: '690ms', end: 3.4, peak: 0.44 },
-          { delay: '195ms', dur: '710ms', end: 2.5, peak: 0.28 },
-        ].map((ring, idx) => (
+        {/* 2. Three Feathered Concentric Liquid Ripples (0ms start, GPU-composited) */}
+        {RIPPLE_RINGS.map((ring, idx) => (
           <div
             key={idx}
-            className="kora-ripple-ring absolute -left-[140px] -top-[140px] w-[280px] h-[280px] rounded-full"
+            className="kora-ripple-ring-scale absolute -left-[140px] -top-[140px] w-[280px] h-[280px] rounded-full"
             style={
               {
                 '--ring-delay': ring.delay,
                 '--ring-dur': ring.dur,
                 '--ring-end': ring.end,
-                '--ring-peak': ring.peak,
-                background: `radial-gradient(circle, transparent 48%, ${event.accent}18 57%, rgba(255,255,255,0.44) 63.5%, ${event.accent}2C 67.5%, transparent 76%)`,
               } as React.CSSProperties
             }
-          />
+          >
+            <div
+              className="kora-ripple-ring-fade w-full h-full rounded-full"
+              style={
+                {
+                  '--ring-delay': ring.delay,
+                  '--ring-dur': ring.dur,
+                  '--ring-peak': ring.peak,
+                  background: `radial-gradient(circle, transparent 48%, ${event.accent}18 57%, rgba(255,255,255,0.44) 63.5%, ${event.accent}2C 67.5%, transparent 76%)`,
+                } as React.CSSProperties
+              }
+            />
+          </div>
         ))}
       </div>
     </div>

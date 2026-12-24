@@ -23,7 +23,13 @@ export type PcKvCacheType =
   | 'iq4_nl'
   | 'f8_e4m3';
 
+export type PcServerLlmEngineKind = 'llama' | 'bmoe';
+
 export interface PcServerLlmPreset {
+  llm_engine?: PcServerLlmEngineKind;
+  bmoe_cache_mb?: number;
+  bmoe_prefill_device?: 'auto' | 'cpu' | 'gpu';
+  bmoe_auto_plan?: boolean;
   fit: 'on' | 'off';
   fit_ctx: number;
   n_gpu_layers: 'auto' | number;
@@ -172,9 +178,9 @@ export interface PcServerStatus {
     smArch: string;
   };
   cuda: { source: 'system' | 'bundled' | 'none'; path: string; version: string };
-  runtime: { llamaReady: boolean; sdReady: boolean };
+  runtime: { llamaReady: boolean; bmoeReady?: boolean; sdReady: boolean };
   engine: {
-    llm: { running: boolean; modelName: string; idleRemainingSec: number | null };
+    llm: { running: boolean; engineKind?: PcServerLlmEngineKind; modelName: string; idleRemainingSec: number | null };
     sd: { running: boolean; modelName: string };
   };
   models: { counts: Record<string, number> };
@@ -457,6 +463,8 @@ export interface PcServerRuntimeResponse {
       notes: string[];
     };
     llamaServerPath: string;
+    bmoeServerPath?: string;
+    bmoeCliPath?: string;
     sdServerPath: string;
     notes: string[];
   };
@@ -495,14 +503,15 @@ export function fetchPcServerRuntime(settings: PcSettings, signal?: AbortSignal)
 
 export function ensurePcServerRuntime(
   settings: PcSettings,
-  force = false
+  force = false,
+  target?: 'all' | 'bmoe'
 ): Promise<{ ok: boolean; install: PcServerRuntimeResponse['install'] }> {
   return pcJson<{ ok: boolean; install: PcServerRuntimeResponse['install'] }>(
     settings,
-    '/api/runtime/ensure',
+    target === 'bmoe' ? '/api/runtime/ensure-bmoe' : '/api/runtime/ensure',
     {
       method: 'POST',
-      body: JSON.stringify({ force }),
+      body: JSON.stringify({ force, ...(target ? { target } : {}) }),
       timeoutMs: 30000,
     }
   );

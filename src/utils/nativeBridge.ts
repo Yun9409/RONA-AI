@@ -54,6 +54,14 @@ export interface CleanupMemoryResult extends DeviceHardwareMetrics {
 
 export interface OnDeviceEngineStatus {
   hasLlamaBinary: boolean;
+  hasBmoeBinary?: boolean;
+  bmoeBinaryPath?: string;
+  bmoeAppInstalled?: boolean;
+  bmoeRunning?: boolean;
+  bmoeExternalActive?: boolean;
+  bmoeBaseUrl?: string;
+  llamaEngineKind?: 'llama' | 'bmoe' | 'bmoe_external' | '';
+  llamaSupportsNoRepack?: boolean;
   hasLiteRtEngine: boolean;
   llamaBinaryPath: string;
   nativeLibDir: string;
@@ -112,6 +120,9 @@ export interface OnDeviceEngineStatus {
   localApiToken?: string;
   sdHasHexagon?: boolean;
   sdDetectedHtpDevices?: string[];
+  effectiveHtpDevices?: string[];
+  detectedCDSPCount?: number;
+  physicalCdspCount?: number;
   sdHexagonArch?: number;
   hasSdBinary?: boolean;
   sdBinaryPath?: string;
@@ -242,6 +253,12 @@ export interface StartLlamaParams {
   specMtpDraftMax?: number;
   draftModelPath?: string;
   extraArgs?: string;
+  localEngine?: 'llama' | 'bmoe';
+  bmoeServerUrl?: string;
+  bmoeApiKey?: string;
+  bmoeCacheMb?: number;
+  bmoePrefillDevice?: 'auto' | 'cpu' | 'npu' | 'gpu';
+  bmoeAutoFallbackToLlama?: boolean;
 }
 
 export interface StartLlamaResult {
@@ -253,6 +270,9 @@ export interface StartLlamaResult {
   localApiToken?: string;
   backend?: string;
   backendKind?: string;
+  engineKind?: 'llama' | 'bmoe' | 'bmoe_external';
+  bmoeConnectedExternal?: boolean;
+  noRepackInjected?: boolean;
   fallbackReason?: string;
   memoryPressureWarning?: string;
   mmprojPath?: string;
@@ -619,7 +639,9 @@ export interface SdServerRuntimeStatus {
   logTail: string;
   hasHexagon?: boolean;
   detectedHtpDevices?: string[];
+  effectiveHtpDevices?: string[];
   hexagonArch?: number;
+  detectedCDSPCount?: number;
   physicalCdspCount?: number;
   liveStep?: number;
   liveTotalSteps?: number;
@@ -907,6 +929,22 @@ export interface KoraOnDevicePlugin {
   }>;
   startLlamaServer(options: StartLlamaParams): Promise<StartLlamaResult>;
   stopLlamaServer(): Promise<{ ok: boolean }>;
+  probeBmoeServer?(options?: { serverUrl?: string; apiKey?: string }): Promise<{
+    ok: boolean;
+    reachable: boolean;
+    ready: boolean;
+    rootUrl: string;
+    baseUrl: string;
+    version: string;
+    state: string;
+    modelName: string;
+    modelPath: string;
+    hasEmbeddedBinary: boolean;
+    embeddedBinaryPath: string;
+    appInstalled: boolean;
+    error: string;
+  }>;
+  stopBmoeServer?(): Promise<{ ok: boolean }>;
   startSdServer(options: StartSdServerParams): Promise<StartSdServerResult>;
   stopSdServer(): Promise<{ ok: boolean }>;
   getSdServerStatus(options?: {
@@ -1824,5 +1862,14 @@ export function buildStartLlamaParams(
     specMtpDraftMax: effMtpDraftMax,
     draftModelPath: safeDraft,
     extraArgs: (settings.llamaExtraArgs || '').trim() || undefined,
+    localEngine: settings.localLlmEngine === 'bmoe' ? 'bmoe' : 'llama',
+    bmoeServerUrl: (settings.bmoeServerUrl || 'http://127.0.0.1:8765').trim(),
+    bmoeApiKey: (settings.bmoeApiKey || '').trim() || undefined,
+    bmoeCacheMb:
+      typeof settings.bmoeCacheMb === 'number' && Number.isFinite(settings.bmoeCacheMb)
+        ? Math.max(0, Math.round(settings.bmoeCacheMb))
+        : 0,
+    bmoePrefillDevice: settings.bmoePrefillDevice || 'auto',
+    bmoeAutoFallbackToLlama: settings.bmoeAutoFallbackToLlama !== false,
   };
 }

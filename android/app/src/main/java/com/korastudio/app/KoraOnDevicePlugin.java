@@ -512,8 +512,12 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile boolean llamaSupportsSlotSavePathFlag = false;
     private volatile boolean llamaSupportsCpuMoeFlag = false;
     private volatile boolean llamaSupportsNCpuMoeFlag = false;
+    private volatile boolean llamaSupportsNoRepackFlag = false;
     private volatile String llamaActiveMoeMode = "auto";
     private volatile int llamaActiveNCpuMoe = 0;
+    private volatile String llamaEngineKind = "";
+    private volatile boolean bmoeExternalActive = false;
+    private volatile String bmoeExternalBaseUrl = "";
     private volatile String localLlmApiToken = "";
 
     // Embedded stable-diffusion.cpp (sd-server) process state
@@ -2071,9 +2075,12 @@ public class KoraOnDevicePlugin extends Plugin {
         final boolean light = safeBool(call, "light", false);
         Runnable resolveStatus = () -> {
             try {
-                boolean llamaAlive = llamaProcess != null && llamaProcess.isAlive();
+                boolean llamaAlive = (llamaProcess != null && llamaProcess.isAlive()) || bmoeExternalActive;
                 boolean sdAlive = sdProcess != null && sdProcess.isAlive();
                 boolean liteRtReady = liteRtRuntime.isLoaded();
+                File bmoeBin = findBmoeServerBinary();
+                boolean hasBmoeBin = bmoeBin != null && bmoeBin.exists() && bmoeBin.canExecute();
+                boolean bmoeRunningNow = llamaAlive && ("bmoe".equals(llamaEngineKind) || "bmoe_external".equals(llamaEngineKind));
 
                 JSObject ret = new JSObject();
                 if (!light) {
@@ -2088,14 +2095,21 @@ public class KoraOnDevicePlugin extends Plugin {
                     if (hasSdBin && !sdHtpDevicesProbed && hasSdHexagonSupport(getContext().getApplicationInfo().nativeLibraryDir)) {
                         probeSdHexagonDevices(sdBin);
                     }
+                    List<String> effectiveHtp = getEffectiveSdHtpDevices();
                     ret.put("hasLlamaBinary", hasLlamaBin);
                     ret.put("llamaBinaryPath", llamaBin.getAbsolutePath());
+                    ret.put("hasBmoeBinary", hasBmoeBin);
+                    ret.put("bmoeBinaryPath", bmoeBin != null ? bmoeBin.getAbsolutePath() : "");
+                    ret.put("bmoeAppInstalled", isBmoeAppInstalled());
                     ret.put("hasSdBinary", hasSdBin);
                     ret.put("sdBinaryPath", sdBin.getAbsolutePath());
                     ret.put("hasSdCliBinary", sdCliBin.exists() && sdCliBin.canExecute());
                     ret.put("sdCliBinaryPath", sdCliBin.getAbsolutePath());
                     ret.put("sdHasHexagon", hasSdHexagonSupport(getContext().getApplicationInfo().nativeLibraryDir));
-                    ret.put("sdDetectedHtpDevices", new JSONArray(sdDetectedHtpDevices));
+                    ret.put("sdDetectedHtpDevices", new JSONArray(effectiveHtp));
+                    ret.put("effectiveHtpDevices", new JSONArray(effectiveHtp));
+                    ret.put("detectedCDSPCount", sdDetectedPhysicalCdspCount);
+                    ret.put("physicalCdspCount", sdDetectedPhysicalCdspCount);
                     ret.put("sdHexagonArch", sdDetectedHexagonArch);
                     ret.put("nativeLibDir", getContext().getApplicationInfo().nativeLibraryDir);
                     ret.put("hasAllFilesAccess", hasAllFilesAccess());
@@ -2105,13 +2119,20 @@ public class KoraOnDevicePlugin extends Plugin {
                 } else {
                     File sdBinLight = getNativeBinary("libsd_server.so");
                     File sdCliBinLight = getNativeBinary("libsd_cli.so");
+                    List<String> effectiveHtpLight = getEffectiveSdHtpDevices();
                     ret.put("hasLlamaBinary", llamaAlive);
                     ret.put("llamaBinaryPath", "");
+                    ret.put("hasBmoeBinary", hasBmoeBin);
+                    ret.put("bmoeBinaryPath", "");
+                    ret.put("bmoeAppInstalled", false);
                     ret.put("hasSdBinary", sdAlive || (sdBinLight.exists() && sdBinLight.canExecute()));
                     ret.put("sdBinaryPath", "");
                     ret.put("hasSdCliBinary", sdCliBinLight.exists() && sdCliBinLight.canExecute());
                     ret.put("sdHasHexagon", hasSdHexagonSupport(getContext().getApplicationInfo().nativeLibraryDir));
-                    ret.put("sdDetectedHtpDevices", new JSONArray(sdDetectedHtpDevices));
+                    ret.put("sdDetectedHtpDevices", new JSONArray(effectiveHtpLight));
+                    ret.put("effectiveHtpDevices", new JSONArray(effectiveHtpLight));
+                    ret.put("detectedCDSPCount", sdDetectedPhysicalCdspCount);
+                    ret.put("physicalCdspCount", sdDetectedPhysicalCdspCount);
                     ret.put("sdHexagonArch", sdDetectedHexagonArch);
                     ret.put("nativeLibDir", "");
                     ret.put("hasAllFilesAccess", true);
@@ -2153,6 +2174,13 @@ public class KoraOnDevicePlugin extends Plugin {
                 ret.put("llamaHasHexagon", hasHexagonSupport(getContext().getApplicationInfo().nativeLibraryDir));
                 ret.put("llamaSupportsCpuMoe", llamaCapsProbed && llamaSupportsCpuMoeFlag);
                 ret.put("llamaSupportsNCpuMoe", llamaCapsProbed && llamaSupportsNCpuMoeFlag);
+                ret.put("llamaSupportsNoRepack", llamaCapsProbed && llamaSupportsNoRepackFlag);
+                ret.put("llamaEngineKind", llamaAlive ? (llamaEngineKind.isEmpty() ? "llama" : llamaEngineKind) : "");
+                ret.put("bmoeRunning", bmoeRunningNow);
+                ret.put("bmoeExternalActive", bmoeExternalActive);
+                ret.put("bmoeBaseUrl", bmoeExternalActive && !bmoeExternalBaseUrl.isEmpty()
+                    ? bmoeExternalBaseUrl
+                    : ("http://127.0.0.1:" + llamaPort + "/v1"));
                 ret.put("llamaExtraArgsFallback", llamaAlive && llamaExtraArgsFallback);
                 ret.put("llamaDraftFallback", llamaAlive && llamaDraftFallback);
                 ret.put("llamaActiveBackend", llamaAlive ? llamaActiveBackend : "");
@@ -2164,7 +2192,9 @@ public class KoraOnDevicePlugin extends Plugin {
                 ret.put("llamaThreadsBatch", llamaAlive ? llamaEffectiveThreadsBatch : 0);
                 ret.put("llamaBatchSize", llamaAlive ? llamaEffectiveBatchSize : 0);
                 ret.put("llamaUbatchSize", llamaAlive ? llamaEffectiveUbatchSize : 0);
-                ret.put("llamaBaseUrl", "http://127.0.0.1:" + llamaPort + "/v1");
+                ret.put("llamaBaseUrl", (bmoeExternalActive && !bmoeExternalBaseUrl.isEmpty())
+                    ? bmoeExternalBaseUrl
+                    : ("http://127.0.0.1:" + llamaPort + "/v1"));
                 ret.put("liteRtLoaded", liteRtReady);
                 ret.put("liteRtRuntime.getLoadedModel()", liteRtReady ? liteRtRuntime.getLoadedModel() : "");
                 ret.put("liteRtRuntime.getLoadedPath()", liteRtReady ? liteRtRuntime.getLoadedPath() : "");
@@ -2372,6 +2402,158 @@ public class KoraOnDevicePlugin extends Plugin {
             sdDetectedHexagonArch = detectedArch;
         }
         return sdDetectedHtpDevices;
+    }
+
+    private List<String> getEffectiveSdHtpDevices() {
+        String nativeDir = getContext() != null ? getContext().getApplicationInfo().nativeLibraryDir : "";
+        if (!hasSdHexagonSupport(nativeDir)) {
+            return Collections.emptyList();
+        }
+        int physCount = Math.max(1, sdDetectedPhysicalCdspCount);
+        if (physCount <= 1) {
+            return Collections.singletonList("HTP0");
+        }
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < Math.min(4, physCount); i++) {
+            out.add("HTP" + i);
+        }
+        return Collections.unmodifiableList(out);
+    }
+
+    private File findBmoeServerBinary() {
+        File primary = getNativeBinary("libbmoe_server.so");
+        if (primary != null && primary.exists() && primary.canExecute()) {
+            return primary;
+        }
+        File hyphenated = getNativeBinary("libbmoe-server.so");
+        if (hyphenated != null && hyphenated.exists() && hyphenated.canExecute()) {
+            return hyphenated;
+        }
+        Context ctx = getContext();
+        if (ctx != null) {
+            File filesDir = ctx.getFilesDir();
+            for (String rel : new String[] { "bmoe/bmoe-server", "bmoe/libbmoe_server.so", "bmoe/libbmoe-server.so" }) {
+                File staged = new File(filesDir, rel);
+                if (staged.exists() && staged.canExecute()) {
+                    return staged;
+                }
+            }
+        }
+        return primary;
+    }
+
+    private boolean isBmoeAppInstalled() {
+        Context ctx = getContext();
+        if (ctx == null) return false;
+        PackageManager pm = ctx.getPackageManager();
+        if (pm == null) return false;
+        for (String pkg : new String[] {
+            "com.bigmoeonedge",
+            "com.bigmoeonedge.dev",
+            "io.github.helldez.bigmoeonedge",
+            "com.helldez.bigmoeonedge",
+            "com.bmoe.app"
+        }) {
+            try {
+                pm.getPackageInfo(pkg, 0);
+                return true;
+            } catch (Throwable ignored) {
+                // Not installed
+            }
+        }
+        return false;
+    }
+
+    private static String normalizeBmoeRootUrl(String rawUrl) {
+        String s = safeTrimStr(rawUrl);
+        if (s.isEmpty()) {
+            return "http://127.0.0.1:8765";
+        }
+        if (!s.startsWith("http://") && !s.startsWith("https://")) {
+            s = "http://" + s;
+        }
+        while (s.endsWith("/")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        if (s.endsWith("/v1")) {
+            s = s.substring(0, s.length() - 3);
+        }
+        while (s.endsWith("/")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        return s.isEmpty() ? "http://127.0.0.1:8765" : s;
+    }
+
+    private JSObject probeExternalBmoeInfo(String rawRootUrl, String apiKey, int timeoutMs) {
+        JSObject out = new JSObject();
+        String root = normalizeBmoeRootUrl(rawRootUrl);
+        out.put("reachable", false);
+        out.put("ready", false);
+        out.put("rootUrl", root);
+        out.put("baseUrl", root + "/v1");
+        out.put("version", "");
+        out.put("state", "");
+        out.put("modelName", "");
+        out.put("modelPath", "");
+        out.put("error", "");
+
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(root + "/api/info").openConnection();
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(timeoutMs);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Connection", "close");
+            if (apiKey != null && !apiKey.isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+            }
+            int code = conn.getResponseCode();
+            if (code >= 200 && code < 300) {
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                }
+                JSONObject info = new JSONObject(sb.toString());
+                String st = info.optString("state", "");
+                JSONObject modelObj = info.optJSONObject("model");
+                out.put("reachable", true);
+                out.put("ready", "ready".equalsIgnoreCase(st));
+                out.put("version", info.optString("version", ""));
+                out.put("state", st);
+                out.put("modelName", modelObj != null ? modelObj.optString("name", "") : "");
+                out.put("modelPath", modelObj != null ? modelObj.optString("path", "") : "");
+                return out;
+            }
+        } catch (Throwable ignored) {
+            // Fall through to /health check
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+
+        HttpURLConnection healthConn = null;
+        try {
+            healthConn = (HttpURLConnection) new URL(root + "/health").openConnection();
+            healthConn.setConnectTimeout(timeoutMs);
+            healthConn.setReadTimeout(timeoutMs);
+            healthConn.setRequestProperty("Connection", "close");
+            if (apiKey != null && !apiKey.isEmpty()) {
+                healthConn.setRequestProperty("Authorization", "Bearer " + apiKey);
+            }
+            int hCode = healthConn.getResponseCode();
+            if (hCode == 200 || hCode == 503) {
+                out.put("reachable", true);
+                out.put("ready", hCode == 200);
+                out.put("state", hCode == 200 ? "ready" : "loading");
+                return out;
+            }
+            out.put("error", "HTTP " + hCode);
+        } catch (Throwable t) {
+            out.put("error", t.getMessage() != null ? t.getMessage() : "연결할 수 없음");
+        } finally {
+            if (healthConn != null) healthConn.disconnect();
+        }
+        return out;
     }
 
     private static int parseQualcommFlagshipSeries(String socUpper) {
@@ -4428,6 +4610,15 @@ public class KoraOnDevicePlugin extends Plugin {
         final String rawExtraArgs = call.getString("extraArgs", "");
         final String rawMoeMode = call.getString("moeMode", "auto");
         final int rawNCpuMoe = Math.max(0, Math.min(128, safeInt(call, "nCpuMoe", 0)));
+        final String rawLocalEngine = safeTrimStr(call.getString("localEngine", "llama")).toLowerCase(Locale.ROOT);
+        final boolean wantBmoe = "bmoe".equals(rawLocalEngine)
+            || "bigmoe".equals(rawLocalEngine)
+            || "bigmoeonedge".equals(rawLocalEngine);
+        final String bmoeServerUrl = normalizeBmoeRootUrl(call.getString("bmoeServerUrl", "http://127.0.0.1:8765"));
+        final String bmoeApiKey = safeTrimStr(call.getString("bmoeApiKey", ""));
+        final int bmoeCacheMb = Math.max(0, safeInt(call, "bmoeCacheMb", 0));
+        final String bmoePrefillDevice = safeTrimStr(call.getString("bmoePrefillDevice", "auto")).toLowerCase(Locale.ROOT);
+        final boolean bmoeAutoFallbackToLlama = safeBool(call, "bmoeAutoFallbackToLlama", true);
 
         if (modelPath == null || modelPath.trim().isEmpty()) {
             call.reject("실행할 GGUF 모델 파일 경로를 먼저 선택해 주세요.");
@@ -4513,8 +4704,11 @@ public class KoraOnDevicePlugin extends Plugin {
                 mtpInvalidFlag = true;
             }
         }
-        File llamaBin = getNativeBinary("libllama_server.so");
-        if (!llamaBin.exists() || !llamaBin.canExecute()) {
+        final File llamaBin = getNativeBinary("libllama_server.so");
+        final File bmoeBin = findBmoeServerBinary();
+        final boolean hasLlamaBinReady = llamaBin != null && llamaBin.exists() && llamaBin.canExecute();
+        final boolean hasBmoeBinReady = bmoeBin != null && bmoeBin.exists() && bmoeBin.canExecute();
+        if (!wantBmoe && !hasLlamaBinReady) {
             call.reject("내장 llama.cpp 바이너리(libllama_server.so)가 APK에 포함되어 있지 않습니다.");
             return;
         }
@@ -4533,12 +4727,127 @@ public class KoraOnDevicePlugin extends Plugin {
         IO_EXECUTOR.execute(() -> {
             synchronized (engineSwitchLock) {
                 try {
-                    // Strictly unload ALL competing local engines (LiteRT-LM, previous llama.cpp)
+                    // Strictly unload ALL competing local engines (LiteRT-LM, previous llama.cpp/bmoe-server)
                     // and confirm native memory release BEFORE loading a new GGUF model.
-                    ensureAllLocalEnginesUnloadedInternal("startLlamaServer");
-                    probeLlamaCapabilities(llamaBin);
+                    ensureAllLocalEnginesUnloadedInternal(wantBmoe ? "startBmoeServer" : "startLlamaServer");
 
                     List<String> fallbackNotes = new ArrayList<>();
+
+                    if (wantBmoe) {
+                        int bmoeCtx = Math.max(512, contextSize);
+                        long bmoeBootTimeoutMs = modelFile.length() > 5L * 1024L * 1024L * 1024L ? 240_000L : 120_000L;
+                        String bmoeLaunchErr = null;
+                        if (hasBmoeBinReady) {
+                            bmoeLaunchErr = launchBmoeAttempt(
+                                bmoeBin,
+                                modelFile,
+                                resolvedMmproj,
+                                port,
+                                bmoeCtx,
+                                effThreads,
+                                effThreadsBatch,
+                                accelerator,
+                                bmoeCacheMb,
+                                bmoePrefillDevice,
+                                bmoeBootTimeoutMs,
+                                sanitizedExtraArgs
+                            );
+                            if (bmoeLaunchErr == null) {
+                                llamaEngineKind = "bmoe";
+                                bmoeExternalActive = false;
+                                bmoeExternalBaseUrl = "";
+                                llamaActiveBackend = "BigMoeOnEdge (MoE 스트리밍)";
+                                llamaBackendKind = "bmoe";
+                                llamaFallbackReason = "";
+                                JSObject bmoeRet = new JSObject();
+                                bmoeRet.put("ok", true);
+                                bmoeRet.put("baseUrl", "http://127.0.0.1:" + port + "/v1");
+                                bmoeRet.put("modelName", modelFile.getName());
+                                bmoeRet.put("modelPath", modelFile.getAbsolutePath());
+                                bmoeRet.put("mmprojPath", resolvedMmproj != null ? resolvedMmproj.getAbsolutePath() : "");
+                                bmoeRet.put("hasVision", resolvedMmproj != null);
+                                bmoeRet.put("port", port);
+                                bmoeRet.put("localApiToken", getOrCreateLocalLlmApiToken());
+                                bmoeRet.put("backend", llamaActiveBackend);
+                                bmoeRet.put("backendKind", "bmoe");
+                                bmoeRet.put("engineKind", "bmoe");
+                                bmoeRet.put("bmoeConnectedExternal", false);
+                                bmoeRet.put("fallbackReason", "");
+                                bmoeRet.put("memoryRescueMode", false);
+                                bmoeRet.put("contextSize", bmoeCtx);
+                                bmoeRet.put("requestedContextSize", bmoeCtx);
+                                bmoeRet.put("threads", effThreads);
+                                bmoeRet.put("threadsBatch", effThreadsBatch);
+                                bmoeRet.put("batchSize", batchSize);
+                                bmoeRet.put("ubatchSize", ubatchSize);
+                                call.resolve(bmoeRet);
+                                return;
+                            }
+                            stopLlamaInternal();
+                        }
+
+                        // Path B: Connect to already running BigMoeOnEdge Android app / local bmoe-server
+                        JSObject extProbe = probeExternalBmoeInfo(bmoeServerUrl, bmoeApiKey, 1800);
+                        if (extProbe.optBoolean("reachable", false)) {
+                            String extBaseUrl = extProbe.optString("baseUrl", bmoeServerUrl + "/v1");
+                            String extModelName = safeTrimStr(extProbe.optString("modelName", ""));
+                            String extVersion = safeTrimStr(extProbe.optString("version", ""));
+                            bmoeExternalActive = true;
+                            bmoeExternalBaseUrl = extBaseUrl;
+                            llamaEngineKind = "bmoe_external";
+                            llamaLoadedModel = !extModelName.isEmpty() ? extModelName : modelFile.getName();
+                            llamaLoadedPath = modelFile.getAbsolutePath();
+                            llamaLoadedContextSize = bmoeCtx;
+                            llamaRequestedContextSize = bmoeCtx;
+                            llamaActiveBackend = extVersion.isEmpty()
+                                ? "BigMoeOnEdge (로컬 앱/서버 연결)"
+                                : ("BigMoeOnEdge v" + extVersion + " (로컬 앱/서버)");
+                            llamaBackendKind = "bmoe";
+                            llamaFallbackReason = hasBmoeBinReady
+                                ? "내장 bmoe-server 실행 실패 → 로컬 BigMoeOnEdge 서버 연결"
+                                : "내장 bmoe-server 미포함 → 로컬 BigMoeOnEdge 앱/서버(" + bmoeServerUrl + ") 연결";
+                            JSObject extRet = new JSObject();
+                            extRet.put("ok", true);
+                            extRet.put("baseUrl", extBaseUrl);
+                            extRet.put("modelName", llamaLoadedModel);
+                            extRet.put("modelPath", modelFile.getAbsolutePath());
+                            extRet.put("hasVision", resolvedMmproj != null);
+                            extRet.put("port", port);
+                            extRet.put("localApiToken", bmoeApiKey);
+                            extRet.put("backend", llamaActiveBackend);
+                            extRet.put("backendKind", "bmoe");
+                            extRet.put("engineKind", "bmoe_external");
+                            extRet.put("bmoeConnectedExternal", true);
+                            extRet.put("fallbackReason", llamaFallbackReason);
+                            extRet.put("memoryRescueMode", false);
+                            extRet.put("contextSize", bmoeCtx);
+                            extRet.put("requestedContextSize", bmoeCtx);
+                            extRet.put("threads", effThreads);
+                            extRet.put("threadsBatch", effThreadsBatch);
+                            extRet.put("batchSize", batchSize);
+                            extRet.put("ubatchSize", ubatchSize);
+                            call.resolve(extRet);
+                            return;
+                        }
+
+                        // Path C: Auto-fallback to bundled llama-server if allowed
+                        if (!bmoeAutoFallbackToLlama) {
+                            String reason = hasBmoeBinReady
+                                ? ("bmoe-server 실행 실패: " + (bmoeLaunchErr != null ? bmoeLaunchErr : "알 수 없는 오류"))
+                                : ("내장 bmoe-server 바이너리가 없고 로컬 BigMoeOnEdge 앱(" + bmoeServerUrl + ")에도 연결할 수 없습니다.");
+                            call.reject(reason);
+                            return;
+                        }
+                        if (!hasLlamaBinReady) {
+                            call.reject("BigMoeOnEdge 바이너리/로컬 서버와 내장 llama-server를 모두 찾을 수 없습니다.");
+                            return;
+                        }
+                        fallbackNotes.add(hasBmoeBinReady
+                            ? "bmoe-server 실행 실패 → llama-server 자동 안전 폴백"
+                            : "bmoe-server 미내장/외부 앱 미실행 → llama-server 자동 안전 폴백");
+                    }
+
+                    probeLlamaCapabilities(llamaBin);
 
                     // Resolve MTP / Draft / N-gram priority before weight & OOM pressure calculations
                     boolean activeSpecMtp = specMtpEnabled;
@@ -4627,6 +4936,7 @@ public class KoraOnDevicePlugin extends Plugin {
 
                     boolean noMmprojOffload = false;
                     boolean appliedAutoTightFit = false;
+                    boolean autoCpuMmapNoRepack = false;
                     String memoryPressureWarningText = "";
 
                     // Mobile RAM-aware sizing: keep 1024/512 prompt throughput under headroom and throttle on long ctx or RAM pressure.
@@ -4661,18 +4971,21 @@ public class KoraOnDevicePlugin extends Plugin {
                             : 0.78;
                         if (pressure > cpuFallbackThreshold && isGpuOrNpuAcc && !userForcedNgl) {
                             // Offloading >76-78% of available unified RAM to Hexagon/Vulkan/OpenCL duplicates weights into
-                            // non-evictable DMA/ION RAM and triggers Android LMK/OOM kill. Fall back to CPU mmap (-ngl 0).
+                            // non-evictable DMA/ION RAM and triggers Android LMK/OOM kill. Fall back to CPU mmap (-ngl 0)
+                            // and inject --no-repack when supported to avoid ARM64 CPU weight repack OOM.
                             String prevAccLabel = effAcc;
                             nglArg = "0";
                             effAcc = "cpu";
                             effMmap = true;
                             effMlock = false;
                             appliedAutoTightFit = true;
+                            autoCpuMmapNoRepack = llamaSupportsNoRepackFlag;
                             fallbackNotes.add(String.format(
                                 Locale.US,
-                                "가용 RAM 압박(%.0f%%)으로 %s → CPU mmap(-ngl 0) 자동 전환",
+                                "가용 RAM 압박(%.0f%%)으로 %s → CPU mmap(-ngl 0%s) 자동 전환",
                                 pressure * 100.0,
-                                prevAccLabel
+                                prevAccLabel,
+                                autoCpuMmapNoRepack ? " --no-repack" : ""
                             ));
                         }
                         if (pressure > 0.95) {
@@ -4759,7 +5072,8 @@ public class KoraOnDevicePlugin extends Plugin {
                         contextShift, useJinja, chatTemplateMode, customChatTemplate,
                         ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
                         bootTimeoutMs, initialHtpDevices, parallelSlots, reasoningFormat, stage1RunsCheck, false,
-                        activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs
+                        activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs,
+                        autoCpuMmapNoRepack
                     );
 
                     // If multi-session HTP fails, retry cleanly with 1 HTP session
@@ -4771,7 +5085,8 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
                             bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
-                            activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs
+                            activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs,
+                            autoCpuMmapNoRepack
                         );
                     }
 
@@ -4786,7 +5101,8 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
                             bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
-                            activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs
+                            activeSpecNgram, activeSpecMtp, activeMtpModelFile, specMtpDraftMax, activeExtraArgs,
+                            autoCpuMmapNoRepack
                         );
                         if (extraRetryErr == null) {
                             firstErr = null;
@@ -4812,7 +5128,8 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
                             bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
-                            false, false, null, specMtpDraftMax, activeExtraArgs
+                            false, false, null, specMtpDraftMax, activeExtraArgs,
+                            autoCpuMmapNoRepack
                         );
                         if (mtpRetryErr == null) {
                             firstErr = null;
@@ -4837,7 +5154,8 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
                             bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
-                            activeSpecNgram, false, null, specMtpDraftMax, activeExtraArgs
+                            activeSpecNgram, false, null, specMtpDraftMax, activeExtraArgs,
+                            autoCpuMmapNoRepack
                         );
                         if (draftRetryErr == null) {
                             firstErr = null;
@@ -4857,7 +5175,8 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, effAcc, maxMemoryMode, noMmprojOffload,
                             bootTimeoutMs, 1, parallelSlots, reasoningFormat, true, false,
-                            false, false, null, specMtpDraftMax, activeExtraArgs
+                            false, false, null, specMtpDraftMax, activeExtraArgs,
+                            autoCpuMmapNoRepack
                         );
                         if (ngramRetryErr == null) {
                             firstErr = null;
@@ -5028,7 +5347,8 @@ public class KoraOnDevicePlugin extends Plugin {
                             contextShift, useJinja, chatTemplateMode, customChatTemplate,
                             ropeFreqBase, ropeFreqScale, "cpu", true, resolvedMmproj != null,
                             Math.max(bootTimeoutMs, 150_000L), 1, parallelSlots, reasoningFormat, false, false,
-                            false, false, null, specMtpDraftMax, Collections.emptyList()
+                            false, false, null, specMtpDraftMax, Collections.emptyList(),
+                            llamaSupportsNoRepackFlag
                         );
                         if (rescueErr == null) {
                             firstErr = null;
@@ -5123,6 +5443,9 @@ public class KoraOnDevicePlugin extends Plugin {
                     String fallbackReasonJoined = String.join(" · ", fallbackNotes);
                     llamaActiveBackend = detected;
                     llamaBackendKind = backendKind;
+                    llamaEngineKind = "llama";
+                    bmoeExternalActive = false;
+                    bmoeExternalBaseUrl = "";
                     llamaFallbackReason = fallbackReasonJoined;
                     llamaExtraArgsFallback = extraArgsFallbackUsed;
                     llamaDraftFallback = draftFallbackUsed;
@@ -5153,6 +5476,8 @@ public class KoraOnDevicePlugin extends Plugin {
                     ret.put("localApiToken", getOrCreateLocalLlmApiToken());
                     ret.put("backend", detected);
                     ret.put("backendKind", backendKind);
+                    ret.put("engineKind", "llama");
+                    ret.put("noRepackInjected", autoCpuMmapNoRepack);
                     ret.put("fallbackReason", fallbackReasonJoined);
                     ret.put("memoryRescueMode", memoryRescueUsed);
                     ret.put("contextSize", llamaLoadedContextSize);
@@ -5238,6 +5563,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 llamaSupportsSlotSavePathFlag = helpOut.contains("--slot-save-path");
                 llamaSupportsCpuMoeFlag = helpOut.contains("--cpu-moe") || helpOut.contains("-cmoe");
                 llamaSupportsNCpuMoeFlag = helpOut.contains("--n-cpu-moe") || helpOut.contains("-ncmoe");
+                llamaSupportsNoRepackFlag = helpOut.contains("--no-repack");
                 llamaCapsProbed = true;
             }
         } catch (Exception ignored) {
@@ -5367,6 +5693,56 @@ public class KoraOnDevicePlugin extends Plugin {
         int specMtpDraftMax,
         List<String> extraArgs
     ) throws Exception {
+        return launchLlamaAttempt(
+            llamaBin, modelFile, mmprojFile, draftFile, port, contextSize, threads, threadsBatch,
+            batchSize, ubatchSize, nglArg, safeK, safeV, faMode, useMmap, useMlock,
+            contextShift, useJinja, chatTemplateMode, customChatTemplate,
+            ropeFreqBase, ropeFreqScale, accelerator, maxMemoryMode, noMmprojOffload,
+            timeoutMs, hexagonDevices, parallelSlots, reasoningFormat, runInferenceSmokeTest,
+            vulkanDisableF16, specNgramActive, specMtpActive, mtpModelFile, specMtpDraftMax,
+            extraArgs, false
+        );
+    }
+
+    private String launchLlamaAttempt(
+        File llamaBin,
+        File modelFile,
+        File mmprojFile,
+        File draftFile,
+        int port,
+        int contextSize,
+        int threads,
+        int threadsBatch,
+        int batchSize,
+        int ubatchSize,
+        String nglArg,
+        String safeK,
+        String safeV,
+        String faMode,
+        boolean useMmap,
+        boolean useMlock,
+        boolean contextShift,
+        boolean useJinja,
+        String chatTemplateMode,
+        String customChatTemplate,
+        double ropeFreqBase,
+        double ropeFreqScale,
+        String accelerator,
+        boolean maxMemoryMode,
+        boolean noMmprojOffload,
+        long timeoutMs,
+        int hexagonDevices,
+        int parallelSlots,
+        String reasoningFormat,
+        boolean runInferenceSmokeTest,
+        boolean vulkanDisableF16,
+        boolean specNgramActive,
+        boolean specMtpActive,
+        File mtpModelFile,
+        int specMtpDraftMax,
+        List<String> extraArgs,
+        boolean injectNoRepack
+    ) throws Exception {
         int effContextSize = Math.max(512, contextSize);
         int effThreadsVal = Math.max(1, threads);
         int effThreadsBatchVal = Math.max(1, threadsBatch);
@@ -5469,6 +5845,9 @@ public class KoraOnDevicePlugin extends Plugin {
         if (llamaSupportsDeviceFlag && ("cpu".equalsIgnoreCase(accelerator) || "0".equals(nglArg))) {
             cmd.add("--device");
             cmd.add("none");
+        }
+        if (injectNoRepack && llamaSupportsNoRepackFlag && !hasCliFlag(extraArgs, "--no-repack")) {
+            cmd.add("--no-repack");
         }
         if (!"cpu".equalsIgnoreCase(accelerator)
                 && !"0".equals(nglArg)
@@ -5684,6 +6063,183 @@ public class KoraOnDevicePlugin extends Plugin {
         return "내장 llama.cpp 모델 로딩 시간 초과 (" + (timeoutMs / 1000L) + "초). 로그: " + getLlamaLogTail();
     }
 
+    private String launchBmoeAttempt(
+        File bmoeBin,
+        File modelFile,
+        File mmprojFile,
+        int port,
+        int contextSize,
+        int threads,
+        int threadsBatch,
+        String accelerator,
+        int cacheMb,
+        String prefillDevice,
+        long timeoutMs,
+        List<String> extraArgs
+    ) throws Exception {
+        int effCtx = Math.max(512, contextSize);
+        int effThreadsVal = Math.max(1, threads);
+        int effThreadsBatchVal = Math.max(1, threadsBatch);
+        llamaPort = port;
+        llamaLoadedModel = modelFile.getName();
+        llamaLoadedPath = modelFile.getAbsolutePath();
+        llamaLoadedMmprojPath = mmprojFile != null ? mmprojFile.getAbsolutePath() : "";
+        llamaLoadedDraftPath = "";
+        llamaSpecNgramActive = false;
+        llamaActiveSpecNgramType = "";
+        llamaSpecMtpActive = false;
+        llamaActiveSpecMtpType = "";
+        llamaLoadedMtpModelPath = "";
+        llamaActiveSpecMtpDraftMax = 0;
+        llamaExtraArgsFallback = false;
+        llamaDraftFallback = false;
+        llamaMtpFallback = false;
+        llamaMemoryPressureWarning = "";
+        llamaActiveBackend = "BigMoeOnEdge (MoE 스트리밍)";
+        llamaBackendKind = "bmoe";
+        llamaEngineKind = "bmoe";
+        bmoeExternalActive = false;
+        bmoeExternalBaseUrl = "";
+        llamaFallbackReason = "";
+        llamaLoadedContextSize = effCtx;
+        llamaRequestedContextSize = effCtx;
+        llamaEffectiveThreads = effThreadsVal;
+        llamaEffectiveThreadsBatch = effThreadsBatchVal;
+        llamaEffectiveBatchSize = 512;
+        llamaEffectiveUbatchSize = 256;
+        synchronized (llamaLogRing) {
+            llamaLogRing.clear();
+        }
+
+        File dataDir = new File(getContext().getCacheDir(), "bmoe-data");
+        if (!dataDir.exists()) {
+            dataDir.mkdirs();
+        }
+        File modelsParent = modelFile.getParentFile();
+
+        List<String> cmd = new ArrayList<>();
+        cmd.add(bmoeBin.getAbsolutePath());
+        cmd.add("-m");
+        cmd.add(modelFile.getAbsolutePath());
+        if (mmprojFile != null) {
+            cmd.add("--mmproj");
+            cmd.add(mmprojFile.getAbsolutePath());
+        }
+        cmd.add("--host");
+        cmd.add("127.0.0.1");
+        cmd.add("--port");
+        cmd.add(String.valueOf(port));
+        cmd.add("-c");
+        cmd.add(String.valueOf(effCtx));
+        cmd.add("-t");
+        cmd.add(String.valueOf(effThreadsVal));
+        cmd.add("--threads-batch");
+        cmd.add(String.valueOf(effThreadsBatchVal));
+        cmd.add("--chat-only");
+        cmd.add("--data-dir");
+        cmd.add(dataDir.getAbsolutePath());
+        if (modelsParent != null && modelsParent.isDirectory()) {
+            cmd.add("--models-dir");
+            cmd.add(modelsParent.getAbsolutePath());
+        }
+        cmd.add("--allow-origin");
+        cmd.add("https://localhost");
+        cmd.add("--allow-origin");
+        cmd.add("http://localhost");
+        cmd.add("--allow-origin");
+        cmd.add("capacitor://localhost");
+        cmd.add("--api-key");
+        cmd.add(getOrCreateLocalLlmApiToken());
+        cmd.add("--auto");
+        if (cacheMb > 0) {
+            cmd.add("--cache-mb");
+            cmd.add(String.valueOf(cacheMb));
+        }
+        if ("cpu".equalsIgnoreCase(accelerator)) {
+            cmd.add("--devices");
+            cmd.add("cpu");
+            cmd.add("--prefill-device");
+            cmd.add("cpu");
+        } else if ("cpu".equalsIgnoreCase(prefillDevice)) {
+            cmd.add("--prefill-device");
+            cmd.add("cpu");
+        }
+        if (extraArgs != null && !extraArgs.isEmpty()) {
+            for (String tok : extraArgs) {
+                if (tok != null && !tok.isEmpty()) {
+                    cmd.add(tok);
+                }
+            }
+        }
+
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        String accForEnv = "cpu".equalsIgnoreCase(accelerator) ? "cpu" : "auto";
+        configureNativeAcceleratorEnv(pb, accForEnv, 1, false);
+        pb.redirectErrorStream(true);
+        pb.directory(bmoeBin.getParentFile() != null ? bmoeBin.getParentFile() : getContext().getCacheDir());
+        Process proc = pb.start();
+        llamaProcess = proc;
+
+        final CountDownLatch logDoneLatch = new CountDownLatch(1);
+        IO_EXECUTOR.execute(() -> {
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (!line.isEmpty()) {
+                        pushLlamaLog(line);
+                    }
+                }
+            } catch (Exception ignored) {
+                // stream closed on shutdown
+            } finally {
+                logDoneLatch.countDown();
+            }
+        });
+
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            if (!proc.isAlive()) {
+                try {
+                    logDoneLatch.await(1500L, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                String tail = getLlamaLogTail();
+                stopLlamaInternal();
+                return "bmoe-server 프로세스 종료 (exit " + proc.exitValue() + "): "
+                    + (tail.isEmpty() ? "(출력 로그 없음)" : tail);
+            }
+            if (checkLocalHttpOk("http://127.0.0.1:" + port + "/health")) {
+                return null;
+            }
+            Thread.sleep(100);
+        }
+
+        stopLlamaInternal();
+        return "BigMoeOnEdge(bmoe-server) 모델 로딩 시간 초과 (" + (timeoutMs / 1000L) + "초). 로그: " + getLlamaLogTail();
+    }
+
+    @PluginMethod
+    public void probeBmoeServer(PluginCall call) {
+        final String url = normalizeBmoeRootUrl(call.getString("serverUrl", "http://127.0.0.1:8765"));
+        final String apiKey = safeTrimStr(call.getString("apiKey", ""));
+        IO_EXECUTOR.execute(() -> {
+            File bmoeBin = findBmoeServerBinary();
+            boolean hasBin = bmoeBin != null && bmoeBin.exists() && bmoeBin.canExecute();
+            JSObject res = probeExternalBmoeInfo(url, apiKey, 2000);
+            res.put("ok", true);
+            res.put("hasEmbeddedBinary", hasBin);
+            res.put("embeddedBinaryPath", bmoeBin != null ? bmoeBin.getAbsolutePath() : "");
+            res.put("appInstalled", isBmoeAppInstalled());
+            call.resolve(res);
+        });
+    }
+
+    @PluginMethod
+    public void stopBmoeServer(PluginCall call) {
+        stopLlamaServer(call);
+    }
+
     @PluginMethod
     public void stopLlamaServer(PluginCall call) {
         IO_EXECUTOR.execute(() -> {
@@ -5780,7 +6336,7 @@ public class KoraOnDevicePlugin extends Plugin {
     ) {
         List<String> unloaded = new ArrayList<>();
         synchronized (engineSwitchLock) {
-            final boolean hasLlama = !excludeLlama && llamaProcess != null && llamaProcess.isAlive();
+            final boolean hasLlama = !excludeLlama && ((llamaProcess != null && llamaProcess.isAlive()) || bmoeExternalActive);
             final boolean hasSd = !excludeSd && sdProcess != null && sdProcess.isAlive();
             final boolean hasLiteRt = !excludeLiteRt && liteRtRuntime.isLoaded();
             final boolean hasEmbedding = !excludeEmbedding && !isEmbeddingGemmaBusy() && embeddingGemmaEngine.isLoaded();
@@ -6982,9 +7538,12 @@ public class KoraOnDevicePlugin extends Plugin {
             ret.put("recentLogs", "");
             ret.put("logTail", "");
         }
+        List<String> effectiveHtp = getEffectiveSdHtpDevices();
         ret.put("hasHexagon", hasSdHexagonSupport(getContext().getApplicationInfo().nativeLibraryDir));
-        ret.put("detectedHtpDevices", new JSONArray(sdDetectedHtpDevices));
+        ret.put("detectedHtpDevices", new JSONArray(effectiveHtp));
+        ret.put("effectiveHtpDevices", new JSONArray(effectiveHtp));
         ret.put("hexagonArch", sdDetectedHexagonArch);
+        ret.put("detectedCDSPCount", sdDetectedPhysicalCdspCount);
         ret.put("physicalCdspCount", sdDetectedPhysicalCdspCount);
         ret.put("liveStep", neoDiagMode ? (effAlive ? neoJob.step : 0) : (alive ? sdLiveStep : 0));
         ret.put("liveTotalSteps", neoDiagMode ? (effAlive ? neoJob.totalSteps : 0) : (alive ? sdLiveTotalSteps : 0));
@@ -9572,8 +10131,11 @@ public class KoraOnDevicePlugin extends Plugin {
 
     private boolean stopLlamaInternal() {
         Process p = llamaProcess;
-        boolean wasRunning = p != null && p.isAlive();
+        boolean wasRunning = (p != null && p.isAlive()) || bmoeExternalActive;
         llamaProcess = null;
+        llamaEngineKind = "";
+        bmoeExternalActive = false;
+        bmoeExternalBaseUrl = "";
         llamaLoadedModel = "";
         llamaLoadedPath = "";
         llamaLoadedMmprojPath = "";

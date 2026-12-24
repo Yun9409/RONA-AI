@@ -544,6 +544,8 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
   }> = [];
   let hasHexagon: boolean | undefined;
   let detectedHtpDevices: string[] | undefined;
+  let effectiveHtpDevices: string[] | undefined;
+  let detectedCDSPCount: number | undefined;
   if (isNativeAndroidApp()) {
     const [res, sdSt] = await Promise.all([
       KoraOnDevice.listSdVaultFiles().catch(() => null),
@@ -572,7 +574,17 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
     }
     if (sdSt) {
       if (typeof sdSt.hasHexagon === 'boolean') hasHexagon = sdSt.hasHexagon;
-      if (Array.isArray(sdSt.detectedHtpDevices)) detectedHtpDevices = sdSt.detectedHtpDevices;
+      const cdsp = sdSt.detectedCDSPCount ?? sdSt.physicalCdspCount;
+      if (typeof cdsp === 'number' && Number.isFinite(cdsp)) detectedCDSPCount = Math.max(1, Math.round(cdsp));
+      const eff = Array.isArray(sdSt.effectiveHtpDevices)
+        ? sdSt.effectiveHtpDevices
+        : Array.isArray(sdSt.detectedHtpDevices)
+          ? sdSt.detectedHtpDevices
+          : undefined;
+      if (eff) {
+        effectiveHtpDevices = detectedCDSPCount && detectedCDSPCount <= 1 ? (eff.length > 0 ? ['HTP0'] : []) : eff;
+        detectedHtpDevices = effectiveHtpDevices;
+      }
     }
   }
   const loraMetadata: Record<
@@ -703,6 +715,8 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
     backendAccelerator: selected?.backend || (isDesktopApp() ? 'cuda' : 'auto'),
     hexagonDevices: selected?.devices || '',
     detectedHtpDevices,
+    effectiveHtpDevices,
+    detectedCDSPCount,
     hasHexagon: isDesktopApp() ? false : hasHexagon,
     isDesktop: isDesktopApp(),
     desktopImageTarget: settings.desktopImageTarget === 'mobile_node' ? 'mobile_node' : 'local_cuda',

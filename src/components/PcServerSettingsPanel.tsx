@@ -261,6 +261,56 @@ const SD_ADVANCED_SECTIONS: SectionDef[] = [
 
 const LLM_SECTIONS: SectionDef[] = [
   {
+    title: '추론 엔진 선택',
+    fields: [
+      {
+        key: 'llm_engine',
+        label: 'PC LLM 실행 엔진',
+        kind: 'select',
+        opts: [
+          ['llama', 'llama.cpp (표준 llama-server)'],
+          ['bmoe', 'BigMoeOnEdge (대용량 MoE 스트리밍)'],
+        ],
+        hint: 'BigMoeOnEdge(bmoe-server)는 고정 크기 전문가 LRU 캐시와 디스크 직접 스트리밍으로 RAM을 초과하는 대형 MoE GGUF를 안정 실행합니다.',
+      },
+      {
+        key: 'bmoe_auto_plan',
+        label: 'BigMoeOnEdge 자동 하드웨어 플래닝 (--auto)',
+        kind: 'bool',
+        hint: '실행 시 장치와 모델을 실측해 최적의 캐시·장치 배치를 자동 계산합니다.',
+        visibleWhen: (v) => v.llm_engine === 'bmoe',
+      },
+      {
+        key: 'bmoe_cache_mb',
+        label: '전문가 LRU 캐시 상한 (MiB)',
+        kind: 'number',
+        min: 0,
+        max: 524288,
+        fallbackOnEmpty: 0,
+        chips: [
+          ['자동 (0)', 0],
+          ['4 GB', 4096],
+          ['8 GB', 8192],
+          ['16 GB', 16384],
+        ],
+        hint: '0이면 가용 메모리에 맞춰 자동으로 크기를 정합니다.',
+        visibleWhen: (v) => v.llm_engine === 'bmoe',
+      },
+      {
+        key: 'bmoe_prefill_device',
+        label: '프리필 가속 장치',
+        kind: 'select',
+        opts: [
+          ['auto', '자동 (GPU/NPU 우선)'],
+          ['gpu', 'GPU 우선'],
+          ['cpu', 'CPU 전용'],
+        ],
+        hint: '프롬프트 프리필 연산을 수행할 장치를 지정합니다.',
+        visibleWhen: (v) => v.llm_engine === 'bmoe',
+      },
+    ],
+  },
+  {
     title: '메모리 · 장치 배치',
     fields: [
       {

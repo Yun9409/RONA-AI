@@ -47,6 +47,14 @@ import {
 import { motion } from 'motion/react';
 import { animate } from 'animejs';
 import { HexagonMoeSettingsModule } from './HexagonMoeSettingsModule';
+import { BigMoeEngineSettingsCard } from './BigMoeEngineSettingsCard';
+import {
+  SETTINGS_DETAIL_ICONS,
+  SettingsDetailHeader,
+  SettingsHomeMenu,
+  type SettingsCategoryGroup,
+  type SettingsDetailPage,
+} from './SettingsHomeMenu';
 import {
   getDesktopBridge,
   type DesktopUpdateCheckResult,
@@ -302,12 +310,33 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   const { t } = useI18n();
   const isNative = isNativeAndroidApp();
   const ltmSettings = ltmSettingsProp ?? DEFAULT_LTM_SETTINGS;
-  const [activeSection, setActiveSection] = useState<SettingsSectionTab>(
-    initialSection || 'general'
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapInitialSectionToPage = (sec?: SettingsSectionTab): SettingsDetailPage | null => {
+    if (sec === 'ai_engine') return 'ai_api';
+    if (sec === 'image') return 'image';
+    if (sec === 'memory_rag') return 'memory_rag';
+    if (sec === 'data_backup') return 'data_backup';
+    return null;
+  };
+  const [activeDetailPage, setActiveDetailPage] = useState<SettingsDetailPage | null>(() =>
+    focusHubTokens ? 'ai_api' : mapInitialSectionToPage(initialSection)
   );
   useEffect(() => {
-    if (initialSection) setActiveSection(initialSection);
-  }, [initialSection]);
+    if (focusHubTokens) {
+      setActiveDetailPage('ai_api');
+      return;
+    }
+    if (initialSection) {
+      setActiveDetailPage(mapInitialSectionToPage(initialSection));
+    }
+  }, [initialSection, focusHubTokens]);
+
+  const handleBackToSettingsHome = () => {
+    setActiveDetailPage(null);
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  useOverlayBackHandler(activeDetailPage !== null, handleBackToSettingsHome);
 
   const [copiedPositivePlaceholder, setCopiedPositivePlaceholder] = useState(false);
 
@@ -721,18 +750,53 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     }
   };
 
-  const sectionBlockKeys: Record<SettingsSectionTab, Array<keyof typeof openBlocks>> = {
-    general: ['systemPrefs', 'chatDisplay', 'personas', 'chatColors', 'updates'],
-    ai_engine: ['api', 'auxRouting', 'loader', 'template', 'samplingBasic', 'samplingAdv', 'streamDiag'],
+  const detailPageBlockKeys: Record<SettingsDetailPage, Array<keyof typeof openBlocks>> = {
+    ai_api: ['api'],
+    local_engine: ['loader'],
+    sampling_template: ['template', 'samplingBasic', 'samplingAdv'],
+    aux_routing: ['auxRouting'],
+    stream_diag: ['streamDiag'],
     image: ['imageApi'],
     memory_rag: ['ltmSettings', 'ragSettings'],
+    appearance: ['systemPrefs'],
+    chat_display: ['chatDisplay'],
+    persona_colors: ['personas', 'chatColors'],
     data_backup: ['backup'],
+    updates: ['updates'],
   };
 
-  const currentKeys = sectionBlockKeys[activeSection];
-  const allOpen = currentKeys.every((k) => openBlocks[k]);
+  const openDetailPage = (page: SettingsDetailPage) => {
+    const keys = detailPageBlockKeys[page];
+    setOpenBlocks((prev) => {
+      const next = { ...prev };
+      for (const k of keys) next[k] = true;
+      return next;
+    });
+    setActiveDetailPage(page);
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    if (!activeDetailPage) return;
+    const keys = detailPageBlockKeys[activeDetailPage];
+    setOpenBlocks((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const k of keys) {
+        if (!next[k]) {
+          next[k] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [activeDetailPage]);
+
+  const currentKeys = activeDetailPage ? detailPageBlockKeys[activeDetailPage] : [];
+  const allOpen = currentKeys.length > 0 && currentKeys.every((k) => openBlocks[k]);
 
   const toggleAllBlocks = () => {
+    if (!activeDetailPage) return;
     const next = !allOpen;
     setOpenBlocks((prev) => {
       const updated = { ...prev };
@@ -956,7 +1020,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
 
   const enginePulseRef = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
-    if (activeSection !== 'ai_engine' || !isLocalRuntimeActive || !enginePulseRef.current) {
+    if (activeDetailPage !== null || !isLocalRuntimeActive || !enginePulseRef.current) {
       return;
     }
     if (!shouldRunSmoothMotion(settings.smoothMotionEnabled)) return;
@@ -969,7 +1033,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
       ease: 'inOutSine',
     });
     return () => stopAnime(anim);
-  }, [activeSection, isLocalRuntimeActive, settings.smoothMotionEnabled]);
+  }, [activeDetailPage, isLocalRuntimeActive, settings.smoothMotionEnabled]);
   const isRemoteApiConfigured = Boolean(settings.llmBaseUrl.trim());
   const isRemoteApiActive = settings.activeLlmRuntime === 'api' && !isPcServerLlm(settings);
   const pcServerHost = (settings.pcServerBaseUrl || '').replace(/^https?:\/\//, '').split('/')[0];
@@ -1279,8 +1343,12 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           res.memoryPressureWarning && (!res.fallbackReason || !res.fallbackReason.includes('메모리 부족 위험'))
             ? ` · ${res.memoryPressureWarning}`
             : '';
+        const engineLabel =
+          res.engineKind === 'bmoe' || res.engineKind === 'bmoe_external'
+            ? 'BigMoeOnEdge'
+            : 'RONA llama.cpp';
         setLoaderNotice(
-          `RONA llama.cpp 재시작 완료: ${res.modelName}${backendNote}${visionNote}${mtpNote}${draftNote}${ngramNote}${rescueNote}${fallbackNote}${pressureNote} (K:${settings.kvCacheTypeK} / V:${settings.kvCacheTypeV} · FA:${settings.flashAttn} · ctx:${res.contextSize || settings.contextSize})`
+          `${engineLabel} 재시작 완료: ${res.modelName}${backendNote}${visionNote}${mtpNote}${draftNote}${ngramNote}${rescueNote}${fallbackNote}${pressureNote} (K:${settings.kvCacheTypeK} / V:${settings.kvCacheTypeV} · FA:${settings.flashAttn} · ctx:${res.contextSize || settings.contextSize})`
         );
       }
       void KoraOnDevice.getEngineStatus()
@@ -1526,8 +1594,237 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   const numInputClass =
     'kora-input w-full h-10 px-3 rounded-xl text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100';
 
+  const activeHeadline =
+    activeEngineTab === 'aicore'
+      ? `Android AICore (${aiCoreInfo?.modelName || 'Gemini Nano'})`
+      : activeEngineTab === 'server'
+        ? pcServerSummary
+        : activeEngineTab === 'local'
+          ? activeLocalModel
+            ? activeLocalModel.name || activeLocalModel.fileName
+            : fallbackSwitchLocalModel
+              ? fallbackSwitchLocalModel.name || fallbackSwitchLocalModel.fileName
+              : '기본 로컬 모델 선택 필요'
+          : isRemoteApiConfigured
+            ? `${settings.llmModelName || '모델 미선택'} · ${settings.llmBaseUrl
+                .replace(/^https?:\/\//, '')
+                .split('/')[0]}`
+            : '원격 API 미설정';
+
+  const ramBadgeText =
+    isNative && isAnyLocalLoadedInRam
+      ? engineStatus?.liteRtLoaded && engineStatus.liteRtMaxTokens
+        ? `RAM 로드됨 · ${engineStatus.liteRtMaxTokens} ctx`
+        : engineStatus?.bmoeRunning
+          ? `BigMoeOnEdge 활성`
+          : engineStatus?.llamaContextSize
+            ? `RAM 로드됨 · ${engineStatus.llamaContextSize} ctx`
+            : 'RAM 로드됨'
+      : undefined;
+
+  const aiCoreBadge =
+    activeEngineTab === 'aicore' && aiCoreInfo
+      ? {
+          label:
+            aiCoreInfo.status === 'available'
+              ? '준비 완료'
+              : aiCoreInfo.status === 'downloading'
+                ? '다운로드 중'
+                : aiCoreInfo.status === 'downloadable'
+                  ? '다운로드 필요'
+                  : '미지원',
+          tone:
+            aiCoreInfo.status === 'available'
+              ? ('ok' as const)
+              : aiCoreInfo.status === 'downloading'
+                ? ('info' as const)
+                : ('warn' as const),
+        }
+      : null;
+
+  const effectiveImageBackendLabel =
+    (
+      {
+        sd: '로컬 SD',
+        comfyui: 'ComfyUI',
+        forge: 'Forge Neo',
+        openrouter: 'OpenRouter',
+        novelai: 'NovelAI V5',
+        custom_api: '커스텀 API',
+        server: 'PC 서버',
+      } as Record<string, string>
+    )[getEffectiveImageBackend(settings)] || settings.imageBackend;
+
+  const localEngineShortLabel =
+    settings.localLlmEngine === 'bmoe' ? 'BigMoeOnEdge' : 'llama.cpp';
+
+  const currentLangLabel =
+    APP_LANGUAGE_OPTIONS.find(
+      (o) => o.code === normalizeAppLanguage(settings.language)
+    )?.nativeLabel || '한국어';
+
+  const currentThemeLabel =
+    settings.theme === 'system'
+      ? t('theme.system')
+      : settings.theme === 'dark'
+        ? t('theme.dark')
+        : t('theme.light');
+
+  const homeCategoryGroups: SettingsCategoryGroup[] = [
+    {
+      id: 'ai',
+      label: 'AI 모델 · 추론',
+      items: [
+        {
+          id: 'ai_api',
+          title: '원격 API · 엔드포인트',
+          summary: isRemoteApiConfigured
+            ? `${settings.llmBaseUrl.replace(/^https?:\/\//, '').split('/')[0]} · ${settings.llmModelName || '모델 미선택'}`
+            : 'OpenRouter · OpenAI · 커스텀 API 연결',
+          badge: isRemoteApiActive ? '활성' : undefined,
+          keywords: ['api', 'openrouter', 'openai', 'gemini', 'deepseek', '토큰', '키', '모델'],
+          icon: SETTINGS_DETAIL_ICONS.Globe,
+        },
+        {
+          id: 'local_engine',
+          title: '로컬 엔진 · 메모리 · 가속',
+          summary: `${localEngineShortLabel} · ctx ${settings.contextSize} · KV ${settings.kvCacheTypeK}/${settings.kvCacheTypeV}`,
+          badge: settings.localLlmEngine === 'bmoe' ? 'MoE' : undefined,
+          keywords: ['local', 'llama', 'bmoe', 'bigmoe', 'moe', 'litert', 'hexagon', 'npu', 'vulkan', 'kv', 'mtp', '스레드', '메모리', '컨텍스트', '로컬'],
+          icon: SETTINGS_DETAIL_ICONS.Cpu,
+        },
+        {
+          id: 'sampling_template',
+          title: '샘플링 · 템플릿 · 추론',
+          summary: `Temp ${settings.temperature} · ${settings.maxTokens <= 0 ? '토큰 무제한' : `${settings.maxTokens} tok`} · Thinking ${settings.enableThinking ? 'ON' : 'OFF'}`,
+          keywords: ['sampling', 'temperature', 'top-p', 'dry', 'xtc', 'mirostat', 'jinja', 'template', 'thinking', '샘플링', '온도', '추론'],
+          icon: SETTINGS_DETAIL_ICONS.Sliders,
+        },
+        {
+          id: 'aux_routing',
+          title: '보조 모델 · RAM 자동 전환',
+          summary:
+            settings.auxiliaryModelRouting?.autoRamGuard === false
+              ? '수동 RAM 관리'
+              : `RAM 보호 ON (${settings.auxiliaryModelRouting?.ramThresholdGB ?? 3.5} GB)`,
+          keywords: ['aux', 'ram', 'guard', 'aicore', '보조', '자동', '전환', '메모리'],
+          icon: SETTINGS_DETAIL_ICONS.Layers,
+        },
+        {
+          id: 'stream_diag',
+          title: '스트리밍 · 연결 진단',
+          summary: `SSE ${settings.streamEnabled !== false ? 'ON' : 'OFF'} · 타임아웃 ${settings.requestTimeoutSec ?? 180}초`,
+          keywords: ['stream', 'sse', 'timeout', 'vulkan', '진단', '스트리밍', '타임아웃'],
+          icon: SETTINGS_DETAIL_ICONS.Activity,
+        },
+      ],
+    },
+    {
+      id: 'media_memory',
+      label: '이미지 · 기억 · 연동',
+      items: [
+        {
+          id: 'image',
+          title: '이미지 생성 엔진 · API',
+          summary: `${effectiveImageBackendLabel}${selectedSdModel?.name ? ` · ${selectedSdModel.name}` : ''}`,
+          keywords: ['image', 'sd', 'comfyui', 'forge', 'novelai', 'lora', 'htp', '이미지', '화풍', '프롬프트'],
+          icon: SETTINGS_DETAIL_ICONS.ImageIcon,
+        },
+        {
+          id: 'memory_rag',
+          title: '장기기억 (LTM) · 시맨틱 RAG',
+          summary: `기억 ${ltmMemoryCount}개 · ${clampLtmTurnInterval(ltmSettings.turnInterval)}턴 주기 · ${ltmSettings.enabled ? '주입 ON' : '주입 OFF'}`,
+          keywords: ['ltm', 'rag', 'memory', '장기기억', '기억', '검색', '로어북'],
+          icon: SETTINGS_DETAIL_ICONS.Brain,
+        },
+        ...(onOpenServerHub
+          ? [
+              {
+                id: 'server_hub' as const,
+                title: '서버 · 기기 동기화',
+                summary: hasPcServerConfigured(settings)
+                  ? `PC 서버 연결 (${pcServerHost})`
+                  : 'PC GPU 서버 · 모바일 노드 · 양방향 동기화',
+                badge: isPcServerLlm(settings) ? '활성' : undefined,
+                keywords: ['server', 'pc', 'sync', '동기화', '서버', '데스크톱', '모바일 노드'],
+                icon: SETTINGS_DETAIL_ICONS.Server,
+              },
+            ]
+          : []),
+      ],
+    },
+    {
+      id: 'personalization',
+      label: '화면 · 대화 · 페르소나',
+      items: [
+        {
+          id: 'appearance',
+          title: '테마 · 언어 · 배경 · 폰트',
+          summary: `${currentThemeLabel} · ${currentLangLabel}`,
+          keywords: ['theme', 'dark', 'light', 'font', 'wallpaper', 'glass', '테마', '언어', '폰트', '배경화면'],
+          icon: SETTINGS_DETAIL_ICONS.Palette,
+        },
+        {
+          id: 'chat_display',
+          title: '채팅 화면 · 입력 동작',
+          summary: `글자 ${settings.chatFontSize ?? 15}px · 줄간격 ${settings.chatLineHeight ?? 1.65} · ${settings.enterToSend !== false ? 'Enter 전송' : '버튼 전송'}`,
+          keywords: ['chat', 'display', 'font', 'enter', '채팅', '입력', '말풍선', '스크롤'],
+          icon: SETTINGS_DETAIL_ICONS.MessageSquare,
+        },
+        {
+          id: 'persona_colors',
+          title: '페르소나 · 채팅 출력 색상',
+          summary: `${activePersona?.name || settings.userPersonaName || '사용자'} · 색상 구분 ${chatColors.enabled ? 'ON' : 'OFF'}`,
+          keywords: ['persona', 'color', 'risu', '페르소나', '색상', '출력', '사칭'],
+          icon: SETTINGS_DETAIL_ICONS.Users,
+        },
+      ],
+    },
+    {
+      id: 'system',
+      label: '데이터 · 앱 정보',
+      items: [
+        {
+          id: 'data_backup',
+          title: '저장소 · 백업 · 초기화',
+          summary: storageDiag
+            ? `${(storageDiag.usageBytes / (1024 * 1024)).toFixed(1)} MB · 대화 ${messageCount}건 · 모델 ${modelCount}개`
+            : `대화 ${messageCount}건 · 등록 모델 ${modelCount}개`,
+          keywords: ['backup', 'storage', 'reset', 'cache', 'json', '백업', '저장소', '캐시', '초기화'],
+          icon: SETTINGS_DETAIL_ICONS.Database,
+        },
+        {
+          id: 'updates',
+          title: '앱 버전 · 업데이트',
+          summary: isDesktop
+            ? desktopVersion
+              ? `RONA Desktop v${desktopVersion}`
+              : 'RONA Desktop'
+            : installedOverview,
+          keywords: ['update', 'version', 'ota', 'apk', '업데이트', '버전', '릴리스'],
+          icon: SETTINGS_DETAIL_ICONS.Info,
+        },
+      ],
+    },
+  ];
+
+  const DETAIL_PAGE_META: Record<SettingsDetailPage, { title: string; subtitle: string }> = {
+    ai_api: { title: '원격 API · 엔드포인트', subtitle: 'OpenRouter · OpenAI · 커스텀 LLM 연결' },
+    local_engine: { title: '로컬 엔진 · 메모리 · 가속', subtitle: 'llama.cpp · BigMoeOnEdge · LiteRT-LM · KV · MTP' },
+    sampling_template: { title: '샘플링 · 템플릿 · 추론', subtitle: '대화 템플릿 · Thinking · 기본/고급 샘플러' },
+    aux_routing: { title: '보조 모델 · RAM 자동 전환', subtitle: '작업별 보조 모델 라우팅과 RAM 보호' },
+    stream_diag: { title: '스트리밍 · 연결 진단', subtitle: 'SSE 스트리밍 · 타임아웃 · 안전 모드' },
+    image: { title: '이미지 생성 엔진 · API', subtitle: '로컬 SD · ComfyUI · Forge · 원격 이미지 API' },
+    memory_rag: { title: '장기기억 (LTM) · 시맨틱 RAG', subtitle: '자동 요약 · 기억 주입 · 시맨틱 검색 연동' },
+    appearance: { title: '테마 · 언어 · 배경 · 폰트', subtitle: '앱 테마 · 언어 · 배경화면 · 커스텀 글꼴' },
+    chat_display: { title: '채팅 화면 · 입력 동작', subtitle: '글자 크기 · 줄간격 · 말풍선 · 전송 단축키' },
+    persona_colors: { title: '페르소나 · 채팅 출력 색상', subtitle: '사용자 페르소나 관리 및 RisuAI 스타일 서술 색상' },
+    data_backup: { title: '저장소 · 백업 · 초기화', subtitle: 'IndexedDB 저장소 · JSON 백업 · 캐시 및 기록 관리' },
+    updates: { title: '앱 버전 · 업데이트', subtitle: '컴포넌트 버전 확인 및 OTA/설치 업데이트' },
+  };
+
   return (
-    <div className="kora-studio-canvas flex-1 overflow-y-auto overscroll-contain">
+    <div ref={scrollContainerRef} className="kora-studio-canvas flex-1 overflow-y-auto overscroll-contain">
       <input
         ref={backupInputRef}
         type="file"
@@ -1535,325 +1832,94 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         onChange={handleImportBackupFile}
       />
 
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-5 sm:py-7 pb-[max(3rem,var(--safe-bottom))] space-y-4">
-        {/* Top Control Row */}
-        <div className="flex items-center justify-between gap-3 px-1">
-          <div>
-            <p className="text-[11px] font-semibold tracking-wide text-[var(--kora-accent-text)]">
-              {t('brand')}
-            </p>
-            <h1 className="text-base sm:text-lg font-bold text-[#1E293B] dark:text-[#F1F5F9]">
-              {t('settings.title')}
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {t('settings.subtitle')}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={toggleAllBlocks}
-            className="kora-btn-glass min-h-[40px] px-3 rounded-xl text-xs font-semibold leading-none text-slate-700 dark:text-slate-100 flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            {allOpen ? (
-              <>
-                <ChevronsDownUp className="w-3.5 h-3.5 shrink-0" />
-                {t('settings.collapseAll')}
-              </>
-            ) : (
-              <>
-                <ChevronsUpDown className="w-3.5 h-3.5 shrink-0" />
-                {t('settings.expandAll')}
-              </>
-            )}
-          </button>
-        </div>
-
-        {/* Modern 5-Category Segmented Tab Switcher */}
-        <div
-          role="tablist"
-          aria-label="설정 섹션"
-          className="kora-surface p-1 rounded-2xl grid grid-cols-5 items-center gap-1 w-full overflow-hidden"
-        >
-          {(
-            [
-              { id: 'general', label: t('settings.tab.general'), icon: Settings },
-              { id: 'ai_engine', label: t('settings.tab.ai_engine'), icon: Cpu },
-              { id: 'image', label: t('settings.tab.image'), icon: ImageIcon },
-              { id: 'memory_rag', label: t('settings.tab.memory_rag'), icon: Brain },
-              { id: 'data_backup', label: t('settings.tab.data_backup'), icon: Database },
-            ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            const selected = activeSection === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => setActiveSection(item.id)}
-                className={`relative min-w-0 w-full h-10 px-0.5 sm:px-2.5 rounded-xl text-[10px] sm:text-xs font-semibold leading-none tracking-tight sm:tracking-normal flex items-center justify-center whitespace-nowrap overflow-hidden transition-colors ${
-                  selected
-                    ? 'text-[var(--kora-accent-text)]'
-                    : 'text-slate-500 dark:text-[#9AA0A6] hover:text-slate-800 dark:hover:text-[#E3E3E3]'
-                }`}
-              >
-                {selected && (
-                  <motion.span
-                    layoutId="settings-section-pill"
-                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                    className="kora-glass-pill absolute inset-0 rounded-xl z-0"
-                  />
-                )}
-                <span className="relative z-10 inline-flex items-center justify-center gap-1 min-w-0 max-w-full">
-                  <Icon className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
-                  <span className="truncate">{item.label}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* AI ENGINE TAB — Unified 3-Way Active Engine Switcher */}
-        {activeSection === 'ai_engine' && (
-          <section className="kora-surface rounded-3xl p-4 sm:p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold leading-none whitespace-nowrap shrink-0 ${
-                      activeEngineTab === 'local'
-                        ? 'bg-[#3B9EFF]/16 text-[#1A7FE8] dark:text-[#7CC4FF]'
-                        : activeEngineTab === 'server'
-                          ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                          : activeEngineTab === 'aicore'
-                          ? 'bg-violet-500/16 text-violet-700 dark:text-violet-300'
-                          : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                    }`}
-                  >
-                    {activeEngineTab === 'local' ? (
-                      <>
-                        <span ref={enginePulseRef} className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
-                        <Cpu className="w-3 h-3 shrink-0" />
-                        로컬 모델 활성
-                      </>
-                    ) : activeEngineTab === 'server' ? (
-                      <>
-                        <span ref={enginePulseRef} className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
-                        <Server className="w-3 h-3 shrink-0" />
-                        PC 서버 활성
-                      </>
-                    ) : activeEngineTab === 'aicore' ? (
-                      <>
-                        <span ref={enginePulseRef} className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
-                        <Sparkles className="w-3 h-3 shrink-0" />
-                        AICore 활성
-                      </>
-                    ) : (
-                      <>
-                        <Globe className="w-3 h-3 shrink-0" />
-                        원격 API 활성
-                      </>
-                    )}
-                  </span>
-                  {isNative && isAnyLocalLoadedInRam && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-mono font-semibold leading-none whitespace-nowrap shrink-0">
-                      RAM 로드됨
-                      {engineStatus?.liteRtLoaded && engineStatus.liteRtMaxTokens
-                        ? ` · ${engineStatus.liteRtMaxTokens} ctx`
-                        : ''}
-                    </span>
-                  )}
-                  {activeEngineTab === 'aicore' && aiCoreInfo && (
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold leading-none whitespace-nowrap shrink-0 ${
-                        aiCoreInfo.status === 'available'
-                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                          : aiCoreInfo.status === 'downloading'
-                            ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                      }`}
-                    >
-                      {aiCoreInfo.status === 'available'
-                        ? '준비 완료'
-                        : aiCoreInfo.status === 'downloading'
-                          ? '다운로드 중'
-                          : aiCoreInfo.status === 'downloadable'
-                            ? '다운로드 필요'
-                            : '미지원'}
-                    </span>
-                  )}
-                </div>
-                <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                  {activeEngineTab === 'aicore'
-                    ? `Android AICore (${aiCoreInfo?.modelName || 'Gemini Nano'})`
-                    : activeEngineTab === 'server'
-                      ? pcServerSummary
-                      : activeEngineTab === 'local'
-                      ? activeLocalModel
-                        ? activeLocalModel.name || activeLocalModel.fileName
-                        : fallbackSwitchLocalModel
-                          ? fallbackSwitchLocalModel.name || fallbackSwitchLocalModel.fileName
-                          : '기본 로컬 모델 선택 필요'
-                      : isRemoteApiConfigured
-                        ? `${settings.llmModelName || '모델 미선택'} · ${settings.llmBaseUrl
-                            .replace(/^https?:\/\//, '')
-                            .split('/')[0]}`
-                        : '원격 API 미설정'}
-                </p>
-              </div>
-
-              {isNative && isAnyLocalLoadedInRam && (
-                <button
-                  type="button"
-                  disabled={unloadingRam || Boolean(switchingRuntime)}
-                  onClick={() => void handleUnloadLocalRamOnly()}
-                  className="kora-btn-glass min-h-[34px] px-3 rounded-full text-xs font-medium leading-none text-rose-500 hover:bg-rose-500/10 inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-50"
-                >
-                  <Square className="w-3 h-3 shrink-0" />
-                  {unloadingRam ? '해제 중...' : '로컬 RAM 해제'}
-                </button>
-              )}
-            </div>
-
-            {/* Segmented Engine Switcher: Desktop 3-way (API | Server | Local) / Mobile 4-way (+ AICore) */}
-            <div className={`grid ${isDesktop ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'} gap-1.5 p-1 rounded-2xl bg-slate-900/[0.06] dark:bg-white/[0.05] border border-slate-200/70 dark:border-white/[0.08]`}>
-              <button
-                type="button"
-                disabled={Boolean(switchingRuntime)}
-                onClick={() => void handleActivateRemoteApi()}
-                className={`min-h-[38px] px-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap disabled:opacity-60 ${
-                  activeEngineTab === 'api'
-                    ? 'bg-emerald-500 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {switchingRuntime === 'api' ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                ) : (
-                  <Globe className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span>원격 API</span>
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(switchingRuntime)}
-                onClick={() => void handleActivatePcServer()}
-                className={`min-h-[38px] px-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap disabled:opacity-60 ${
-                  activeEngineTab === 'server'
-                    ? 'bg-sky-500 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {switchingRuntime === 'server' ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                ) : (
-                  <Server className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span>Server</span>
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(switchingRuntime)}
-                onClick={() => void handleActivateLocalQuick()}
-                className={`min-h-[38px] px-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap disabled:opacity-60 ${
-                  activeEngineTab === 'local'
-                    ? 'bg-[#3B9EFF] text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {switchingRuntime === 'local' ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                ) : (
-                  <Cpu className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span>로컬 모델</span>
-              </button>
-              {!isDesktop && (
-                <button
-                  type="button"
-                  disabled={Boolean(switchingRuntime)}
-                  onClick={() => void handleActivateAiCore()}
-                  className={`min-h-[38px] px-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap disabled:opacity-60 ${
-                    activeEngineTab === 'aicore'
-                      ? 'bg-violet-500 text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  {switchingRuntime === 'aicore' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  <span>AICore</span>
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-              <span className="truncate">
-                {fallbackSwitchLocalModel
-                  ? `기본 로컬 모델: ${fallbackSwitchLocalModel.name || fallbackSwitchLocalModel.fileName}`
-                  : '등록된 로컬 채팅 모델이 없습니다.'}
-              </span>
-              {onOpenModelHub && (
-                <button
-                  type="button"
-                  onClick={() =>
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-4 sm:py-6 pb-[max(3rem,var(--safe-bottom))] space-y-4">
+        {activeDetailPage === null ? (
+          <SettingsHomeMenu
+            title={t('settings.title')}
+            subtitle={t('settings.subtitle')}
+            versionBadge={
+              isDesktop
+                ? desktopVersion
+                  ? `v${desktopVersion}`
+                  : undefined
+                : installedOverview && !installedOverview.includes('확인')
+                  ? installedOverview.split(' ')[0]
+                  : undefined
+            }
+            hero={{
+              activeEngineTab,
+              isDesktop,
+              isNative,
+              isAnyLocalLoadedInRam,
+              activeHeadline,
+              ramBadgeText,
+              aiCoreBadge,
+              localModelHint: fallbackSwitchLocalModel
+                ? `기본 로컬 모델: ${fallbackSwitchLocalModel.name || fallbackSwitchLocalModel.fileName}`
+                : '등록된 로컬 채팅 모델이 없습니다',
+              hasLocalModel: Boolean(fallbackSwitchLocalModel),
+              switchingRuntime,
+              unloadingRam,
+              runtimeSwitchStatus,
+              runtimeSwitchNotice,
+              runtimeSwitchError,
+              enginePulseRef,
+              onDismissNotice: () => setRuntimeSwitchNotice(null),
+              onDismissError: () => setRuntimeSwitchError(null),
+              onActivateApi: () => void handleActivateRemoteApi(),
+              onActivateServer: () => void handleActivatePcServer(),
+              onActivateLocal: () => void handleActivateLocalQuick(),
+              onActivateAiCore: () => void handleActivateAiCore(),
+              onUnloadLocalRam: () => void handleUnloadLocalRamOnly(),
+              onOpenModelHub: onOpenModelHub
+                ? () =>
                     onOpenModelHub({
                       tab: 'manage',
                       manageCategory: 'llm',
                       nonce: Date.now(),
                     })
-                  }
-                  className="font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:underline whitespace-nowrap shrink-0"
-                >
-                  {fallbackSwitchLocalModel ? '[모델 관리에서 변경]' : '[모델 허브에서 등록]'}
-                </button>
-              )}
-            </div>
-
-            {runtimeSwitchStatus && (
-              <div className="rounded-xl bg-[#3B9EFF]/10 border border-[#3B9EFF]/30 px-3 py-2 text-[11.5px] text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center gap-2">
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                <span className="truncate">{runtimeSwitchStatus}</span>
-              </div>
-            )}
-            {runtimeSwitchNotice && (
-              <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 text-[11.5px] text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Check className="w-3.5 h-3.5 shrink-0" />
-                  <span className="break-words">{runtimeSwitchNotice}</span>
-                </div>
+                : undefined,
+            }}
+            groups={homeCategoryGroups}
+            onSelectItem={(id) => {
+              if (id === 'server_hub') {
+                onOpenServerHub?.();
+                return;
+              }
+              openDetailPage(id);
+            }}
+          />
+        ) : (
+          <SettingsDetailHeader
+            title={DETAIL_PAGE_META[activeDetailPage].title}
+            subtitle={DETAIL_PAGE_META[activeDetailPage].subtitle}
+            onBack={handleBackToSettingsHome}
+            rightSlot={
+              currentKeys.length > 1 ? (
                 <button
                   type="button"
-                  onClick={() => setRuntimeSwitchNotice(null)}
-                  className="text-[10.5px] shrink-0"
+                  onClick={toggleAllBlocks}
+                  className="kora-btn-glass h-9 px-2.5 rounded-xl text-xs font-medium text-[var(--kora-text)] flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  닫기
+                  {allOpen ? (
+                    <>
+                      <ChevronsDownUp className="w-3.5 h-3.5 shrink-0" />
+                      {t('settings.collapseAll')}
+                    </>
+                  ) : (
+                    <>
+                      <ChevronsUpDown className="w-3.5 h-3.5 shrink-0" />
+                      {t('settings.expandAll')}
+                    </>
+                  )}
                 </button>
-              </div>
-            )}
-            {runtimeSwitchError && (
-              <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-[11.5px] text-rose-600 dark:text-rose-300 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span className="break-words">{runtimeSwitchError}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setRuntimeSwitchError(null)}
-                  className="text-[10.5px] shrink-0"
-                >
-                  닫기
-                </button>
-              </div>
-            )}
-          </section>
+              ) : undefined
+            }
+          />
         )}
 
         {/* INFERENCE TAB — Task-Specific Auxiliary Model Routing & RAM Guard */}
-        {activeSection === 'ai_engine' && (
+        {activeDetailPage === 'aux_routing' && (
           <CollapsibleBlock
             title="보조 모델 · RAM 자동 전환"
             subtitle={
@@ -1877,7 +1943,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         )}
 
         {/* SYSTEM TAB — App Version & Update (Desktop .exe / Android APK) */}
-        {activeSection === 'general' && (
+        {activeDetailPage === 'updates' && (
           <CollapsibleBlock
             title="앱 버전 · 업데이트"
             subtitle={
@@ -2151,7 +2217,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         )}
 
         {/* SYSTEM TAB — Core App, Theme (System/Light/Dark) & Language Preferences */}
-        {activeSection === 'general' && (
+        {activeDetailPage === 'appearance' && (
           <CollapsibleBlock
             title={t('settings.systemPrefs.title')}
             subtitle={`${t('settings.themeLabel')}: ${
@@ -2560,7 +2626,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         )}
 
         {/* SYSTEM TAB — Granular Chat Display & Input Behavior */}
-        {activeSection === 'general' && (
+        {activeDetailPage === 'chat_display' && (
           <CollapsibleBlock
             title="채팅 화면 · 입력"
             subtitle={`글자 ${settings.chatFontSize ?? 15}px · 줄간격 ${settings.chatLineHeight ?? 1.65} · ${
@@ -2767,7 +2833,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         )}
 
         {/* SYSTEM TAB — User Persona Management (Synced with Chat, Group Chat & LTM) */}
-        {activeSection === 'general' && (
+        {activeDetailPage === 'persona_colors' && (
           <CollapsibleBlock
             title={t('persona.sectionTitle')}
             subtitle={`${t('persona.activeLabel')}: ${activePersona?.name || settings.userPersonaName || '사용자'} · ${personas.length}`}
@@ -2975,7 +3041,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         )}
 
         {/* SYSTEM TAB — RisuAI-Style Chat Output Color Settings */}
-        {activeSection === 'general' && (
+        {activeDetailPage === 'persona_colors' && (
           <CollapsibleBlock
             title="채팅 텍스트 색상"
             subtitle={`${
@@ -3283,7 +3349,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         )}
 
         {/* Block 1: API Connection (Inference Tab) */}
-        {activeSection === 'ai_engine' && (
+        {activeDetailPage === 'ai_api' && (
         <CollapsibleBlock
           title="API 연결"
           subtitle={
@@ -3710,7 +3776,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         )}
 
         {/* Block 1B: Default Image Generation Tool & Centralized API Keys (Image Tab) */}
-        {activeSection === 'image' && (
+        {activeDetailPage === 'image' && (
         <CollapsibleBlock
           title="이미지 생성"
           subtitle={
@@ -4048,29 +4114,32 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                           </div>
                         </div>
                         {selectedSdModel.backend === 'hexagon' && (() => {
-                          const reqList = String(selectedSdModel.devices || 'HTP0')
-                            .split(/[,\s]+/)
-                            .map((s) => s.trim())
-                            .filter(Boolean);
                           const physicalCdspCount = Math.max(
                             1,
-                            engineStatus?.sdDetectedHtpDevices?.length || 1
+                            engineStatus?.detectedCDSPCount ?? engineStatus?.physicalCdspCount ?? 1
                           );
-                          const useParamsEviction =
-                            String(selectedSdModel.offloadParamsToCpu || 'default').toLowerCase() !==
-                            'off';
-                          const collapsedToSingle =
-                            reqList.length > 1 && physicalCdspCount <= 1 && useParamsEviction;
-                          const cappedToTwo =
-                            reqList.length > 2 && physicalCdspCount <= 1 && !useParamsEviction;
+                          const effectiveHtp =
+                            physicalCdspCount <= 1
+                              ? ['HTP0']
+                              : (engineStatus?.effectiveHtpDevices && engineStatus.effectiveHtpDevices.length > 0
+                                  ? engineStatus.effectiveHtpDevices
+                                  : engineStatus?.sdDetectedHtpDevices || ['HTP0']
+                                ).slice(0, physicalCdspCount);
                           return (
-                            <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                              {collapsedToSingle
-                                ? '파라미터 오프로드 활성 상태에서는 단일 HTP(HTP0)로 자동 조정됩니다.'
-                                : cappedToTwo
-                                  ? '단일 CDSP 기기에서는 최대 2개 HTP 세션으로 자동 제한됩니다.'
-                                  : 'Hexagon NPU 가속을 사용합니다.'}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              {physicalCdspCount <= 1 ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10.5px] font-mono font-semibold bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF]">
+                                  HTP0 · 단일 CDSP
+                                </span>
+                              ) : (
+                                <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                                  감지된 HTP ({physicalCdspCount} CDSP): {effectiveHtp.join(', ')}
+                                </span>
+                              )}
+                              <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                                Hexagon NPU 가속을 사용합니다
+                              </p>
+                            </div>
                           );
                         })()}
                       </div>
@@ -5349,14 +5418,22 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         )}
 
         {/* Block 2: On-Device Loader, Context Size, KV Cache Quantization & Hardware Acceleration (Advanced Tab) */}
-        {activeSection === 'ai_engine' && (
+        {activeDetailPage === 'local_engine' && (
         <CollapsibleBlock
           title="로컬 엔진 · 메모리"
-          subtitle={`컨텍스트 ${settings.contextSize} · KV(${settings.kvCacheTypeK}/${settings.kvCacheTypeV}, ~${estimatedKvMB}MB) · FA ${settings.flashAttn.toUpperCase()}`}
+          subtitle={`${localEngineShortLabel} · 컨텍스트 ${settings.contextSize} · KV(${settings.kvCacheTypeK}/${settings.kvCacheTypeV}, ~${estimatedKvMB}MB) · FA ${settings.flashAttn.toUpperCase()}`}
           open={openBlocks.loader}
           onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, loader: v }))}
         >
           <div className="space-y-4 pt-2">
+            {/* Local GGUF Engine Selector: llama.cpp vs BigMoeOnEdge (MoE Streaming) */}
+            <BigMoeEngineSettingsCard
+              settings={settings}
+              engineStatus={engineStatus}
+              isNative={isNative}
+              onUpdateSettings={onUpdateSettings}
+            />
+
             {/* llama.cpp (.gguf) Hardware Accelerator (Hexagon NPU · Vulkan GPU · CPU) */}
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -6676,7 +6753,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         )}
 
         {/* Block 3: Chat Template & Reasoning / Thinking Controls (Advanced Tab) */}
-        {activeSection === 'ai_engine' && (
+        {activeDetailPage === 'sampling_template' && (
         <CollapsibleBlock
           title="대화 형식 · 추론"
           subtitle={`템플릿: ${settings.chatTemplateMode} · Jinja ${settings.useJinja ? 'ON' : 'OFF'} · Thinking ${settings.enableThinking ? 'ON' : 'OFF'}`}
@@ -6858,7 +6935,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         )}
 
         {/* Block 4: Core Sampling & Max Output Tokens (Advanced Tab) */}
-        {activeSection === 'ai_engine' && (
+        {activeDetailPage === 'sampling_template' && (
         <CollapsibleBlock
           title="응답 스타일"
           subtitle={`최대 토큰: ${
@@ -7098,7 +7175,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         )}
 
         {/* Block 5: Advanced Samplers (Advanced Tab) */}
-        {activeSection === 'ai_engine' && (
+        {activeDetailPage === 'sampling_template' && (
         <CollapsibleBlock
           title="세부 응답 제어"
           subtitle={`DRY ${settings.dryMultiplier} · XTC ${settings.xtcProbability} · Mirostat ${settings.mirostat}`}
@@ -7330,7 +7407,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         </CollapsibleBlock>
         )}
 
-        {activeSection === 'ai_engine' && (
+        {activeDetailPage === 'stream_diag' && (
         <CollapsibleBlock
           title="연결 · 진단"
           subtitle={`SSE ${settings.streamEnabled !== false ? 'ON' : 'OFF'} · 대기 ${settings.requestTimeoutSec ?? 180}s · Vulkan 안전모드 ${settings.llamaVulkanSafeMode !== false ? 'ON' : 'OFF'}`}
@@ -7536,7 +7613,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         )}
 
         {/* MEMORY & RAG TAB */}
-        {activeSection === 'memory_rag' && (
+        {activeDetailPage === 'memory_rag' && (
           <>
             <CollapsibleBlock
               title="장기기억 (LTM) 자동 요약 · 주입"
@@ -7684,7 +7761,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => setActiveSection('ai_engine')}
+                    onClick={() => openDetailPage('aux_routing')}
                     className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200"
                   >
                     보조 모델 라우팅 설정 ({settings.auxiliaryModelRouting?.ltm?.engine || 'main'})
@@ -7786,7 +7863,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         )}
 
         {/* Block 6: Backup, Storage & App Data vs. Cache Management (Data & Backup Tab) */}
-        {activeSection === 'data_backup' && (
+        {activeDetailPage === 'data_backup' && (
         <CollapsibleBlock
           title="백업 · 초기화"
           subtitle={`대화 ${messageCount}건 · 등록 모델 ${modelCount}개 · 상한선 없음`}

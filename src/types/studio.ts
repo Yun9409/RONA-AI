@@ -75,7 +75,7 @@ export type ImageBaseArch =
   | 'MiniMax H3'
   | 'Neodragon';
 
-export type LocalLlmEngine = 'llama.cpp' | 'litert';
+export type LocalLlmEngine = 'llama.cpp' | 'litert' | 'bmoe';
 
 export type KvCacheQuantType =
   | 'f16'
@@ -1086,6 +1086,18 @@ export interface EngineSettings {
   ubatchSize: number;
   /** -1 = auto/all layers, 0 = CPU only, N = offload N layers */
   nGpuLayers: number;
+  /** Local GGUF engine backend: standard llama.cpp or BigMoeOnEdge (bmoe-server) MoE streaming */
+  localLlmEngine?: 'llama.cpp' | 'bmoe';
+  /** External / companion BigMoeOnEdge local app or server URL (default http://127.0.0.1:8765) */
+  bmoeServerUrl?: string;
+  /** Optional API key for external BigMoeOnEdge server */
+  bmoeApiKey?: string;
+  /** BigMoeOnEdge expert LRU cache budget in MiB (0 = auto) */
+  bmoeCacheMb?: number;
+  /** BigMoeOnEdge prefill accelerator preference */
+  bmoePrefillDevice?: 'auto' | 'cpu' | 'npu' | 'gpu';
+  /** Fall back to embedded llama-server automatically when bmoe-server binary/app is unavailable (default: true) */
+  bmoeAutoFallbackToLlama?: boolean;
   llamaAccelerator: 'auto' | 'vulkan' | 'opencl' | 'hexagon' | 'cpu';
   llamaMoeMode?: 'auto' | 'all_cpu' | 'partial_cpu' | 'off';
   llamaNCpuMoe?: number;

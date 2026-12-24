@@ -49,6 +49,25 @@ import {
 type Rest<F extends (...args: never[]) => unknown> = F extends (first: never, ...rest: infer R) => unknown ? R : never;
 
 let lastDesktopServerSettings: Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken'> | null = null;
+let activeExternalBmoeRoute: { baseUrl: string; apiKey: string } | null = null;
+
+function resolveExternalBmoeSettings(settings: EngineSettings): EngineSettings {
+  if (
+    settings.activeLlmRuntime === 'llama_native' &&
+    settings.localLlmEngine === 'bmoe' &&
+    activeExternalBmoeRoute?.baseUrl
+  ) {
+    return {
+      ...settings,
+      activeLlmRuntime: 'api',
+      pcServerLlmActive: false,
+      llmBaseUrl: activeExternalBmoeRoute.baseUrl,
+      llmAccessToken: activeExternalBmoeRoute.apiKey || settings.bmoeApiKey || '',
+      llmModelName: settings.llmModelName || 'local',
+    };
+  }
+  return settings;
+}
 
 function isDesktopMobileLlm(settings: Pick<EngineSettings, 'desktopLlmTarget'>): boolean {
   return isDesktopApp() && settings.desktopLlmTarget === 'mobile_node';
@@ -78,14 +97,20 @@ export function sendLocalLlmChat(
       return chatViaMobileNode(settings, systemInstruction, messages, signal, onStream);
     }
   }
-  return coreSendLocalLlmChat(isPcServerLlm(settings) ? buildServerLlmSettings(settings) : settings, ...rest);
+  const routed = isPcServerLlm(settings)
+    ? buildServerLlmSettings(settings)
+    : resolveExternalBmoeSettings(settings);
+  return coreSendLocalLlmChat(routed, ...rest);
 }
 
 export function sendVisionLlmPrompt(
   settings: EngineSettings,
   ...rest: Rest<typeof coreSendVisionLlmPrompt>
 ): ReturnType<typeof coreSendVisionLlmPrompt> {
-  return coreSendVisionLlmPrompt(isPcServerLlm(settings) ? buildServerLlmSettings(settings) : settings, ...rest);
+  const routed = isPcServerLlm(settings)
+    ? buildServerLlmSettings(settings)
+    : resolveExternalBmoeSettings(settings);
+  return coreSendVisionLlmPrompt(routed, ...rest);
 }
 
 export function resolveLocalExecutionModelLabel(
@@ -116,19 +141,41 @@ export function resolveLocalExecutionModelLabel(
   return coreResolveLocalExecutionModelLabel(settings, serverModel, explicitLocalName);
 }
 
-let lastAppliedMtpSignature = '';
+let lastAppliedEngineSignature = '';
 
 export async function ensureLocalLlmLoaded(
   settings: EngineSettings,
   ...rest: Rest<typeof coreEnsureLocalLlmLoaded>
 ): Promise<void> {
   if (isPcServerLlm(settings) || isDesktopMobileLlm(settings)) return;
-  const mtpSig = `${Boolean(settings.llamaSpecMtpEnabled)}|${(settings.llamaSpecMtpModelPath || '').trim()}|${settings.llamaSpecMtpDraftMax ?? 2}`;
-  if (lastAppliedMtpSignature && lastAppliedMtpSignature !== mtpSig) {
+  const engineSig = [
+    settings.localLlmEngine || 'llama.cpp',
+    (settings.bmoeServerUrl || 'http://127.0.0.1:8765').trim(),
+    settings.bmoeCacheMb ?? 0,
+    settings.bmoePrefillDevice || 'auto',
+    Boolean(settings.llamaSpecMtpEnabled),
+    (settings.llamaSpecMtpModelPath || '').trim(),
+    settings.llamaSpecMtpDraftMax ?? 2,
+  ].join('|');
+  if (lastAppliedEngineSignature && lastAppliedEngineSignature !== engineSig) {
+    activeExternalBmoeRoute = null;
     await KoraOnDevice.stopLlamaServer().catch(() => {});
   }
   await coreEnsureLocalLlmLoaded(settings, ...rest);
-  lastAppliedMtpSignature = mtpSig;
+  lastAppliedEngineSignature = engineSig;
+  if (settings.activeLlmRuntime === 'llama_native' && settings.localLlmEngine === 'bmoe') {
+    const st = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
+    if (st?.bmoeExternalActive && st.bmoeBaseUrl) {
+      activeExternalBmoeRoute = {
+        baseUrl: st.bmoeBaseUrl,
+        apiKey: (settings.bmoeApiKey || '').trim(),
+      };
+    } else {
+      activeExternalBmoeRoute = null;
+    }
+  } else {
+    activeExternalBmoeRoute = null;
+  }
 }
 
 export function runWithLocalLlmLifecycle<T>(

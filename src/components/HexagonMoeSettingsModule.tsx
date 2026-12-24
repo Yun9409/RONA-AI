@@ -64,7 +64,19 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
 
   const llamaHasHexagon = Boolean(engineStatus?.llamaHasHexagon);
   const sdHasHexagon = Boolean(engineStatus?.sdHasHexagon);
-  const detectedHtpDevices = engineStatus?.sdDetectedHtpDevices || [];
+  const detectedCdspCount = Math.max(
+    1,
+    engineStatus?.detectedCDSPCount ?? engineStatus?.physicalCdspCount ?? 1
+  );
+  const rawEffectiveHtp =
+    engineStatus?.effectiveHtpDevices && engineStatus.effectiveHtpDevices.length > 0
+      ? engineStatus.effectiveHtpDevices
+      : engineStatus?.sdDetectedHtpDevices || [];
+  const effectiveHtpDevices =
+    detectedCdspCount <= 1
+      ? (sdHasHexagon || rawEffectiveHtp.length > 0 ? ['HTP0'] : [])
+      : rawEffectiveHtp.slice(0, detectedCdspCount);
+  const supportsMultiHtp = detectedCdspCount >= 2 && effectiveHtpDevices.length >= 2;
   const hexagonArch = engineStatus?.sdHexagonArch || 0;
   const isLlamaHexagon = settings.llamaAccelerator === 'hexagon';
 
@@ -151,14 +163,20 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
 
         {selectedSdModel && selectedSdModel.kind !== 'api' && onSelectSdBackend && (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/60 dark:border-white/[0.06]">
-            <div className="min-w-0">
+            <div className="min-w-0 space-y-0.5">
               <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300 block truncate">
                 이미지 모델 · {selectedSdModel.name}
               </span>
-              {detectedHtpDevices.length > 0 && (
-                <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
-                  감지된 HTP: {detectedHtpDevices.join(', ')}
-                </span>
+              {effectiveHtpDevices.length > 0 && (
+                supportsMultiHtp ? (
+                  <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                    감지된 HTP ({detectedCdspCount} CDSP): {effectiveHtpDevices.join(', ')}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF]">
+                    HTP0 · 단일 CDSP
+                  </span>
+                )
               )}
             </div>
             <div className="flex items-center gap-1.5">
@@ -179,14 +197,23 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
                   ? '이미지 Hexagon 켜짐'
                   : '이미지 Hexagon 켜기'}
               </button>
-              {selectedSdModel.backend === 'hexagon' && onUpdateSdDevices && (
+              {selectedSdModel.backend === 'hexagon' && supportsMultiHtp && onUpdateSdDevices && (
                 <select
                   value={selectedSdModel.devices || 'HTP0'}
                   onChange={(e) => onUpdateSdDevices(e.target.value)}
                   className="px-2 py-1 rounded-lg text-[11px] bg-white/80 dark:bg-white/[0.08] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200"
                 >
                   <option value="HTP0">HTP0</option>
-                  <option value="HTP0,HTP1">HTP0,HTP1</option>
+                  {effectiveHtpDevices.length >= 2 && (
+                    <option value={effectiveHtpDevices.slice(0, 2).join(',')}>
+                      {effectiveHtpDevices.slice(0, 2).join(',')}
+                    </option>
+                  )}
+                  {effectiveHtpDevices.length >= 3 && (
+                    <option value={effectiveHtpDevices.join(',')}>
+                      {effectiveHtpDevices.join(',')}
+                    </option>
+                  )}
                 </select>
               )}
             </div>

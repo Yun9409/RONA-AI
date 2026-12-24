@@ -190,6 +190,8 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
   const [pickErrorMsg, setPickErrorMsg] = useState<string | null>(null);
   const [convertingModel, setConvertingModel] = useState(false);
   const [convertNotice, setConvertNotice] = useState<string | null>(null);
+  const [modalCdspCount, setModalCdspCount] = useState<number>(1);
+  const [modalEffectiveHtp, setModalEffectiveHtp] = useState<string[]>(['HTP0']);
 
   useEffect(() => {
     const syncMeta = () => setLoraMetaMap(loadLoraMetadataMap());
@@ -214,10 +216,20 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
     void Promise.all([
       KoraOnDevice.listSdVaultFiles().catch(() => null),
       KoraOnDevice.inspectVaultStorage().catch(() => null),
-    ]).then(([sdRes, storageRes]) => {
+      KoraOnDevice.getEngineStatus({ light: true }).catch(() => null),
+    ]).then(([sdRes, storageRes, engSt]) => {
       if (cancelled) return;
       if (sdRes?.files) setModalVaultFiles(sdRes.files);
       if (storageRes?.llmFiles) setModalLlmVaultFiles(storageRes.llmFiles);
+      if (engSt) {
+        const cdsp = Math.max(1, engSt.detectedCDSPCount ?? engSt.physicalCdspCount ?? 1);
+        setModalCdspCount(cdsp);
+        const eff =
+          engSt.effectiveHtpDevices && engSt.effectiveHtpDevices.length > 0
+            ? engSt.effectiveHtpDevices
+            : engSt.sdDetectedHtpDevices || [];
+        setModalEffectiveHtp(cdsp <= 1 ? ['HTP0'] : eff.slice(0, cdsp));
+      }
     });
     return () => {
       cancelled = true;
@@ -1881,13 +1893,42 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                     <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
                       Devices
                     </label>
-                    <input
-                      type="text"
-                      value={draft.devices || ''}
-                      onChange={(e) => patchDraft({ devices: e.target.value })}
-                      placeholder="auto / cuda:0"
-                      className={inputCls}
-                    />
+                    {draft.backend === 'hexagon' ? (
+                      modalCdspCount >= 2 && modalEffectiveHtp.length >= 2 ? (
+                        <select
+                          value={draft.devices || 'HTP0'}
+                          onChange={(e) => patchDraft({ devices: e.target.value })}
+                          className={inputCls}
+                        >
+                          <option value="HTP0">HTP0</option>
+                          <option value={modalEffectiveHtp.slice(0, 2).join(',')}>
+                            {modalEffectiveHtp.slice(0, 2).join(',')}
+                          </option>
+                          {modalEffectiveHtp.length >= 3 && (
+                            <option value={modalEffectiveHtp.join(',')}>
+                              {modalEffectiveHtp.join(',')}
+                            </option>
+                          )}
+                        </select>
+                      ) : (
+                        <div className="h-9 px-3 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.04] dark:bg-white/[0.05] flex items-center justify-between gap-2 text-xs">
+                          <span className="font-mono font-semibold text-[#1A7FE8] dark:text-[#7CC4FF]">
+                            HTP0
+                          </span>
+                          <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                            단일 CDSP
+                          </span>
+                        </div>
+                      )
+                    ) : (
+                      <input
+                        type="text"
+                        value={draft.devices || ''}
+                        onChange={(e) => patchDraft({ devices: e.target.value })}
+                        placeholder="auto / cuda:0"
+                        className={inputCls}
+                      />
+                    )}
                   </div>
                   <div>
                     <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">

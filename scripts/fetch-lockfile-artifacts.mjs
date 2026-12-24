@@ -253,7 +253,13 @@ async function main() {
       unzipArchive(cached, outDir);
       if (process.platform !== 'win32') {
         for (const f of fs.readdirSync(outDir)) {
-          if (f === 'libllama_server.so' || f === 'libsd_server.so' || f === 'libsd_cli.so') {
+          if (
+            f === 'libllama_server.so' ||
+            f === 'libbmoe_server.so' ||
+            f === 'libbmoe-server.so' ||
+            f === 'libsd_server.so' ||
+            f === 'libsd_cli.so'
+          ) {
             try { fs.chmodSync(path.join(outDir, f), 0o755); } catch {}
           }
         }

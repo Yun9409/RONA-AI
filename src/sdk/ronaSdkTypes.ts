@@ -658,6 +658,8 @@ export interface RonaSdStudioSnapshot {
   backendAccelerator?: string;
   hexagonDevices?: string;
   detectedHtpDevices?: string[];
+  effectiveHtpDevices?: string[];
+  detectedCDSPCount?: number;
   hasHexagon?: boolean;
   isDesktop?: boolean;
   desktopImageTarget?: 'local_cuda' | 'mobile_node';

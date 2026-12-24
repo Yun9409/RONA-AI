@@ -438,7 +438,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
   const configured = hasPcServerConfigured(settings);
   const [rtData, setRtData] = useState<PcServerRuntimeResponse | null>(null);
   const [statusData, setStatusData] = useState<PcServerStatus | null>(null);
-  const [busy, setBusy] = useState<'load' | 'ensure' | 'unload' | null>(null);
+  const [busy, setBusy] = useState<'load' | 'ensure' | 'ensure-bmoe' | 'unload' | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const pollStopRef = useRef<(() => void) | null>(null);
 
@@ -476,14 +476,20 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
 
   useEffect(() => () => stopPoll(), [stopPoll]);
 
-  const handleEnsureRuntime = async (force = false) => {
+  const handleEnsureRuntime = async (force = false, target: 'all' | 'bmoe' = 'all') => {
     if (!configured) return;
-    setBusy('ensure');
+    setBusy(target === 'bmoe' ? 'ensure-bmoe' : 'ensure');
     setNotice(null);
     try {
-      const res = await ensurePcServerRuntime(settings, force);
+      const res = await ensurePcServerRuntime(settings, force, target);
       setRtData((prev) => (prev ? { ...prev, install: res.install } : prev));
-      setNotice({ kind: 'ok', text: 'CUDA 런타임 및 엔진 바이너리 자동 준비를 시작했습니다.' });
+      setNotice({
+        kind: 'ok',
+        text:
+          target === 'bmoe'
+            ? 'BigMoeOnEdge (bmoe-server v0.59.0) 다운로드 및 SHA256 검증을 시작했습니다.'
+            : 'CUDA 런타임 및 엔진 바이너리 자동 준비를 시작했습니다.',
+      });
       stopPoll();
       pollStopRef.current = createVisibilityAwareInterval(
         () => {
@@ -517,12 +523,13 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
   const rt = rtData?.runtime;
   const install = rtData?.install;
   const llamaReady = Boolean(rt?.llamaServerPath);
+  const bmoeReady = Boolean(rt?.bmoeServerPath);
   const sdReady = Boolean(rt?.sdServerPath);
   const subtitle = !configured
     ? 'PC 서버 주소를 먼저 연결해 주세요'
     : rt
-      ? `${(rt.backend || 'cuda').toUpperCase()}${rt.cuda?.version ? ` ${rt.cuda.version}` : ''} · llama ${llamaReady ? '준비됨' : '미설치'} · sd ${sdReady ? '준비됨' : '미설치'}`
-      : 'GPU/CUDA 감지 · llama-server · sd-server 준비 및 VRAM 해제';
+      ? `${(rt.backend || 'cuda').toUpperCase()}${rt.cuda?.version ? ` ${rt.cuda.version}` : ''} · llama ${llamaReady ? '준비됨' : '미설치'} · bmoe ${bmoeReady ? '준비됨' : '미설치'} · sd ${sdReady ? '준비됨' : '미설치'}`
+      : 'GPU/CUDA 감지 · llama-server · bmoe-server · sd-server 준비 및 VRAM 해제';
 
   return (
     <CollapsibleBlock
@@ -602,6 +609,17 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                   </p>
                 )}
                 <div className="flex items-center justify-between gap-2 pt-1">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">bmoe-server (BigMoeOnEdge)</span>
+                  <span className={bmoeReady ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-500 dark:text-slate-400 font-semibold'}>
+                    {bmoeReady ? '준비됨' : '선택 미설치'}
+                  </span>
+                </div>
+                {rt?.bmoeServerPath && (
+                  <p className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                    {rt.bmoeServerPath}
+                  </p>
+                )}
+                <div className="flex items-center justify-between gap-2 pt-1">
                   <span className="font-semibold text-slate-700 dark:text-slate-200">sd-server</span>
                   <span className={sdReady ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 dark:text-amber-300 font-semibold'}>
                     {sdReady ? '준비됨' : '미설치'}
@@ -658,7 +676,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
               <button
                 type="button"
                 disabled={Boolean(busy) || Boolean(install?.running)}
-                onClick={() => void handleEnsureRuntime(false)}
+                onClick={() => void handleEnsureRuntime(false, 'all')}
                 className={`${btnPrimaryCls} flex-1 min-w-[160px]`}
               >
                 {busy === 'ensure' || install?.running ? (
@@ -667,6 +685,19 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                   <Download className="w-3.5 h-3.5" />
                 )}
                 {install?.running ? '런타임 준비 중...' : '원클릭 런타임 자동 준비'}
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busy) || Boolean(install?.running)}
+                onClick={() => void handleEnsureRuntime(false, 'bmoe')}
+                className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+              >
+                {busy === 'ensure-bmoe' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                {bmoeReady ? 'BigMoeOnEdge 재설치' : 'BigMoeOnEdge 설치'}
               </button>
               <button
                 type="button"

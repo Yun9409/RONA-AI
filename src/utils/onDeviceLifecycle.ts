@@ -3,6 +3,7 @@ export * from '@rona/core-ai';
 export {
   ensureLocalLlmLoaded,
   isOnDeviceLocalImageBackend,
+  reloadLocalLlmWithLifecycle,
   runWithAuxiliaryRouting,
   runWithImageBackendLifecycle,
   runWithLocalLlmLifecycle,

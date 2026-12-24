@@ -17,7 +17,12 @@ import {
   saveRonaSyncPrefs,
   scheduleAutoSyncPush,
   selectUnsyncedGalleryItemsNewestFirst,
+  syncRisuDataWithHub,
 } from '../src/utils/ronaSyncClient.ts';
+import {
+  buildRisuSyncRecordId,
+  isSyncableRisuKey,
+} from '../src/utils/risuSyncStorage.ts';
 import { prepareLocalSdExecutionSettings } from '../src/utils/pcServerRouting.ts';
 import { DEFAULT_CUSTOM_AGENTS, DEFAULT_CUSTOM_SKILLS } from '../src/utils/agentHubStore.ts';
 import { INITIAL_CHARACTERS } from '../src/data/defaults.ts';
@@ -656,5 +661,187 @@ describe('RONA Sync LWW · 미수정 플레이스홀더 차단 · 툼스톤 · �
     assert.ok(syncedHashes['galleryMeta:gal-ok-1'], '성공 항목만 syncedHashes에 기록되어야 함');
     assert.equal(syncedHashes['galleryMeta:gal-miss-blob'], undefined, '실패 항목은 재시도를 위해 syncedHashes에 기록되면 안 됨');
     assert.equal(syncedHashes['galleryMeta:gal-idb-fail'], undefined, 'IDB 실패 항목은 재시도를 위해 syncedHashes에 기록되면 안 됨');
+  });
+
+  it('⑩ RisuAI 자체 동기화: 키 필터·Push/Pull/Reconcile·블롭 스트리밍·최신 LWW 충돌 정책 및 database.bin 안전 백업을 검증한다', async () => {
+    assert.ok(ALL_SYNC_NAMESPACES.includes('risuData'), 'ALL_SYNC_NAMESPACES에 risuData가 포함되어야 함');
+    assert.equal(isSyncableRisuKey('main', 'database/database.bin'), true);
+    assert.equal(isSyncableRisuKey('main', 'assets/char_portrait.webp'), true);
+    assert.equal(isSyncableRisuKey('main', 'coldstorage/chat-01'), true);
+    assert.equal(isSyncableRisuKey('main', 'remotes/char-01.local.bin'), true);
+    assert.equal(isSyncableRisuKey('inlay', 'inlay-img-1'), true);
+    assert.equal(isSyncableRisuKey('main', 'database/dbbackup-123456'), false);
+    assert.equal(isSyncableRisuKey('main', 'accountst'), false);
+    assert.equal(isSyncableRisuKey('main', 'fallbackRisuToken'), false);
+
+    // 메모리 허브 시뮬레이터 (blobs + risuData records)
+    const hubBlobs = new Map();
+    const hubRecords = new Map();
+    let hubCursor = 0;
+
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      const method = (init.method || 'GET').toUpperCase();
+      const blobMatch = u.match(/\/api\/sync\/blobs\/([a-f0-9]{64})$/i);
+      if (blobMatch) {
+        const sha = blobMatch[1].toLowerCase();
+        if (method === 'HEAD') {
+          return new Response('', { status: hubBlobs.has(sha) ? 200 : 404 });
+        }
+        if (method === 'PUT') {
+          const bytes = init.body instanceof Uint8Array ? new Uint8Array(init.body) : new Uint8Array(await new Response(init.body).arrayBuffer());
+          const ct = (init.headers && (init.headers['Content-Type'] || init.headers['content-type'])) || 'application/octet-stream';
+          hubBlobs.set(sha, { bytes, mimeType: ct });
+          return new Response(JSON.stringify({ ok: true, sha256: sha, deduplicated: false, sizeBytes: bytes.byteLength }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (method === 'GET') {
+          const found = hubBlobs.get(sha);
+          if (!found) return new Response('', { status: 404 });
+          return new Response(found.bytes, {
+            status: 200,
+            headers: { 'Content-Type': found.mimeType },
+          });
+        }
+      }
+      if (u.endsWith('/api/sync/push') && method === 'POST') {
+        const body = JSON.parse(String(init.body || '{}'));
+        for (const ch of body.changes || []) {
+          hubCursor += 1;
+          hubRecords.set(ch.id, { ...ch, deviceId: body.deviceId || 'dev', cursor: hubCursor });
+        }
+        return new Response(JSON.stringify({ ok: true, cursor: hubCursor, applied: (body.changes || []).length, merged: 0, skipped: 0, records: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u.endsWith('/api/sync/pull') && method === 'POST') {
+        return new Response(JSON.stringify({ ok: true, cursor: hubCursor, sinceCursor: 0, records: Array.from(hubRecords.values()) }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('', { status: 404 });
+    };
+
+    const makeMemoryRisuAdapter = (initialEntries = {}) => {
+      const storeMap = new Map(Object.entries(initialEntries));
+      const backups = [];
+      return {
+        storeMap,
+        backups,
+        async listKeys(store) {
+          const prefix = `${store}::`;
+          return Array.from(storeMap.keys())
+            .filter((k) => k.startsWith(prefix))
+            .map((k) => k.slice(prefix.length));
+        },
+        async readEntry(store, storageKey) {
+          return storeMap.get(`${store}::${storageKey}`) ?? null;
+        },
+        async writeEntry(store, storageKey, bytes, valueType) {
+          storeMap.set(`${store}::${storageKey}`, {
+            bytes: new Uint8Array(bytes),
+            valueType,
+            mimeType: valueType === 'json' ? 'application/json' : 'application/octet-stream',
+          });
+        },
+        async deleteEntry(store, storageKey) {
+          storeMap.delete(`${store}::${storageKey}`);
+        },
+        async saveSafetyBackup(bak) {
+          backups.push(bak);
+        },
+      };
+    };
+
+    const settings = { pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' };
+    const dbV1 = new TextEncoder().encode('RISUSAVE-V1-PHONE-CHARACTERS-AND-CHATS');
+    const assetBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4, 5, 6]);
+    const phoneAdapter = makeMemoryRisuAdapter({
+      'main::database/database.bin': { bytes: dbV1, valueType: 'binary', mimeType: 'application/octet-stream' },
+      'main::assets/char_aria.png': { bytes: assetBytes, valueType: 'binary', mimeType: 'image/png' },
+    });
+
+    // 1) 폰에서 RisuAI DB + 에셋 Push
+    const phoneTombs = {};
+    const phoneHashes = {};
+    const pushRes = await syncRisuDataWithHub(settings, 'phone-1', [], phoneTombs, phoneHashes, {
+      now: 100_000,
+      adapter: phoneAdapter,
+    });
+    assert.equal(pushRes.pushed, 2);
+    assert.equal(pushRes.failedPush, 0);
+    assert.equal(hubRecords.size, 2);
+    assert.equal(hubBlobs.size, 2);
+
+    // 2) 새 PC(빈 RisuAI 저장소)가 Reconcile Pull로 DB + 에셋을 그대로 복원
+    globalThis.localStorage = createMemoryStorage();
+    const pcAdapter = makeMemoryRisuAdapter({});
+    const pcTombs = {};
+    const pcHashes = {};
+    const pullRes = await syncRisuDataWithHub(settings, 'pc-1', [], pcTombs, pcHashes, {
+      now: 105_000,
+      preStatusRisuCount: 2,
+      adapter: pcAdapter,
+    });
+    assert.equal(pullRes.pulled, 2);
+    assert.equal(pullRes.dbUpdated, true);
+    assert.equal(pullRes.failedPull, 0);
+    assert.deepEqual(
+      Array.from(pcAdapter.storeMap.get('main::database/database.bin').bytes),
+      Array.from(dbV1)
+    );
+    assert.deepEqual(
+      Array.from(pcAdapter.storeMap.get('main::assets/char_aria.png').bytes),
+      Array.from(assetBytes)
+    );
+
+    // 3) PC에서 최신 database.bin 수정 후 Push (t=200_000) -> 폰이 구버전(t=100_000)을 보유한 상태에서 Pull 시
+    //    안전 백업을 먼저 저장하고 최신 PC DB로 교체해야 함
+    const dbV2 = new TextEncoder().encode('RISUSAVE-V2-PC-UPDATED-LOREBOOK-AND-PRESET');
+    pcAdapter.storeMap.set('main::database/database.bin', {
+      bytes: dbV2,
+      valueType: 'binary',
+      mimeType: 'application/octet-stream',
+    });
+    const pcPushRes = await syncRisuDataWithHub(settings, 'pc-1', [], pcTombs, pcHashes, {
+      now: 200_000,
+      adapter: pcAdapter,
+    });
+    assert.equal(pcPushRes.pushed, 1);
+
+    // 폰 상태로 복귀해 Pull: 구버전(t=100_000) 로컬 DB는 백업에 보관되고 최신 V2가 적용됨
+    globalThis.localStorage = createMemoryStorage();
+    const dbRecId = buildRisuSyncRecordId('main', 'database/database.bin');
+    const hubDbRec = hubRecords.get(dbRecId);
+    assert.ok(hubDbRec && hubDbRec.updatedAt === 200_000);
+    // 폰의 기존 원장에 t=100_000 + dbV1 해시를 기록해 구버전 상태를 정확히 재현
+    const phoneConflictAdapter = makeMemoryRisuAdapter({
+      'main::database/database.bin': { bytes: dbV1, valueType: 'binary', mimeType: 'application/octet-stream' },
+    });
+    // 먼저 t=100_000으로 원장 동기화 (pushOnly=true, pullOnly=false 대신 직접 old ledger 상태)
+    await syncRisuDataWithHub(settings, 'phone-1', [], {}, {}, {
+      now: 100_000,
+      pushOnly: true,
+      adapter: phoneConflictAdapter,
+    });
+    // 허브에는 여전히 PC의 t=200_000 최신본 유지
+    hubRecords.set(dbRecId, hubDbRec);
+    const conflictPull = await syncRisuDataWithHub(settings, 'phone-1', [hubDbRec], {}, {}, {
+      now: 205_000,
+      pullOnly: true,
+      adapter: phoneConflictAdapter,
+    });
+    assert.equal(conflictPull.pulled, 1);
+    assert.equal(conflictPull.dbUpdated, true);
+    assert.equal(phoneConflictAdapter.backups.length, 1, '기존 database.bin 덮어쓰기 전 안전 백업이 반드시 생성되어야 함');
+    assert.deepEqual(Array.from(phoneConflictAdapter.backups[0].bytes), Array.from(dbV1));
+    assert.deepEqual(
+      Array.from(phoneConflictAdapter.storeMap.get('main::database/database.bin').bytes),
+      Array.from(dbV2)
+    );
   });
 });

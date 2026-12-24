@@ -29,6 +29,7 @@ const NAMESPACE_ITEMS: Array<{ id: SyncNamespace; label: string }> = [
   { id: 'ltm', label: '장기기억' },
   { id: 'presets', label: '프리셋 · 에이전트' },
   { id: 'galleryMeta', label: '갤러리 이미지' },
+  { id: 'risuData', label: 'RisuAI 데이터' },
 ];
 
 const SYNC_MODE_ITEMS: Array<{ id: RonaSyncMode; label: string }> = [
@@ -130,12 +131,14 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
     }
   };
 
+  const risuHubCount = state.counts.risuData ?? 0;
   const totalCount =
     state.counts.characters +
     state.counts.chats +
     state.counts.ltm +
     state.counts.presets +
-    state.counts.galleryMeta;
+    state.counts.galleryMeta +
+    risuHubCount;
 
   const badgeText = !prefs.enabled
     ? '끔'
@@ -154,11 +157,25 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
       })()
     : null;
 
+  const risuSummaryText = state.lastRisuSummary
+    ? (() => {
+        const rs = state.lastRisuSummary;
+        const failTotal = rs.failedPush + rs.failedPull;
+        const countTag = `허브 ${risuHubCount}건`;
+        if (failTotal > 0) {
+          return `RisuAI (${countTag}): 송신 ${rs.pushed}건 · 수신 ${rs.pulled}건 (실패 ${failTotal}건${rs.failureReason ? `: ${rs.failureReason}` : ''})`;
+        }
+        return `RisuAI (${countTag}): 송신 ${rs.pushed}건 · 수신 ${rs.pulled}건`;
+      })()
+    : prefs.namespaces.includes('risuData') && risuHubCount > 0
+      ? `RisuAI 동기화 항목 ${risuHubCount}건`
+      : null;
+
   const subtitleText = !prefs.enabled
     ? '꺼짐 · PC 로컬 허브 양방향 병합'
     : state.syncing
       ? state.progressText || '기기 간 데이터 병합 중...'
-      : `${state.connected ? '연결됨' : '대기 중'} · 총 ${totalCount}개 항목${gallerySummaryText ? ` · ${gallerySummaryText}` : ''} · ${formatLastSynced(state.lastSyncedAt)}`;
+      : `${state.connected ? '연결됨' : '대기 중'} · 총 ${totalCount}개 항목${risuHubCount > 0 ? ` (RisuAI ${risuHubCount}건)` : ''}${gallerySummaryText ? ` · ${gallerySummaryText}` : ''} · ${formatLastSynced(state.lastSyncedAt)}`;
 
   return (
     <CollapsibleBlock
@@ -290,6 +307,18 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
                 }
               >
                 {gallerySummaryText}
+              </div>
+            )}
+            {risuSummaryText && (
+              <div
+                className={
+                  state.lastRisuSummary &&
+                  state.lastRisuSummary.failedPush + state.lastRisuSummary.failedPull > 0
+                    ? 'text-amber-600 dark:text-amber-300 font-medium'
+                    : 'text-sky-600 dark:text-sky-400 font-medium'
+                }
+              >
+                {risuSummaryText}
               </div>
             )}
             {state.preSyncSnapshotCount > 0 && state.lastPreSyncSnapshotAt && (

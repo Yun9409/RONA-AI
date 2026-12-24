@@ -283,17 +283,17 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
 
   const featuredCards = useMemo(() => {
     const risu = cartridges.find((c) => c.id === 'pack-risu') || null;
-    const chat = cartridges.find((c) => c.id === 'pack-chat') || null;
+    const lana = cartridges.find((c) => c.id === 'pack-sd-studio') || null;
     return [
       risu ? { pack: risu, badgeText: '추천' } : null,
-      chat ? { pack: chat, badgeText: '1:1' } : null,
+      lana ? { pack: lana, badgeText: '이미지' } : null,
     ].filter((x): x is { pack: KoraCartridge; badgeText: string } => Boolean(x));
   }, [cartridges]);
 
   const otherMountedCartridges = useMemo(
     () =>
       mountedCartridges.filter(
-        (c) => c.id !== 'pack-risu' && c.id !== 'pack-chat'
+        (c) => c.id !== 'pack-risu' && c.id !== 'pack-sd-studio'
       ),
     [mountedCartridges]
   );
@@ -377,32 +377,54 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                 주요 워크스페이스
               </h2>
               <p className="text-xs text-[var(--kora-text-muted)]">
-                자주 사용하는 핵심 대화 워크스페이스를 바로 엽니다.
+                자주 사용하는 핵심 워크스페이스를 바로 엽니다.
               </p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {featuredCards.map(({ pack, badgeText }) => {
                 const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
+                const isLanaFeatured =
+                  pack.kind === 'builtin_sd_studio' || pack.id === 'pack-sd-studio';
                 return (
                   <motion.button
                     key={pack.id}
                     type="button"
+                    data-testid={`home-featured-${pack.id}`}
                     whileTap={{ scale: 0.985 }}
                     transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
                     onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
                     className="kora-surface-interactive kora-liquid-t1 rounded-[22px] p-4 flex items-center gap-4 text-left"
                   >
-                    <div
-                      className="w-12 h-12 rounded-[14px] flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: `color-mix(in srgb, ${badge.bg} 13%, transparent)`,
-                        border: `1px solid color-mix(in srgb, ${badge.bg} 24%, transparent)`,
-                        color: badge.bg,
-                      }}
-                    >
-                      <CartridgeIcon icon={pack.icon} className="w-5 h-5" />
-                    </div>
+                    {isLanaFeatured && !pack.iconDataUrl ? (
+                      <div className="w-12 h-12 shrink-0 flex items-center justify-center bg-transparent">
+                        <img
+                          src="/icons/lana-ribbon-plana.webp"
+                          alt=""
+                          draggable={false}
+                          className="w-full h-full object-contain select-none"
+                        />
+                      </div>
+                    ) : (
+                      <div
+                        className="w-12 h-12 rounded-[14px] flex items-center justify-center shrink-0 overflow-hidden"
+                        style={{
+                          backgroundColor: `color-mix(in srgb, ${badge.bg} 13%, transparent)`,
+                          border: `1px solid color-mix(in srgb, ${badge.bg} 24%, transparent)`,
+                          color: badge.bg,
+                        }}
+                      >
+                        {pack.iconDataUrl ? (
+                          <img
+                            src={pack.iconDataUrl}
+                            alt=""
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <CartridgeIcon icon={pack.icon} className="w-5 h-5" />
+                        )}
+                      </div>
+                    )}
 
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <h3 className="text-[15px] font-semibold tracking-tight text-[var(--kora-text)] truncate">

@@ -28,9 +28,11 @@ import {
 import {
   isMmprojModelFile,
   reloadLocalLlmWithLifecycle,
+  runWithLocalLlmLifecycle,
   syncActiveLlamaRuntimeFromStatus,
   syncActiveLiteRtRuntimeFromStatus,
 } from '../utils/onDeviceLifecycle';
+import { sendLocalLlmChat } from '../utils/pcServerRouting';
 import { isSdVaultModelPath } from '../utils/sdStudioHelpers';
 
 interface HexagonMoeSettingsModuleProps {
@@ -199,6 +201,17 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
   const [clearingPlan, setClearingPlan] = useState(false);
   const [engineNotice, setEngineNotice] = useState<string | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
+  const [testingToken, setTestingToken] = useState(false);
+  const [tokenTestStatus, setTokenTestStatus] = useState<string | null>(null);
+  const [tokenTestResult, setTokenTestResult] = useState<{
+    ok: boolean;
+    httpStatus: string;
+    latencyMs: number;
+    tokPerSec: number | null;
+    replyPreview: string;
+    endpoint: string;
+    error?: string;
+  } | null>(null);
   const fastStorageSectionRef = useRef<HTMLDivElement | null>(null);
 
   const targetModelPath = activeGgufModel?.filePath || engineStatus?.llamaLoadedPath || '';
@@ -361,6 +374,86 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
     }
   };
 
+  const handleQuickTokenTest = async () => {
+    if (!isNative || testingToken || reloadingEngine) return;
+    setTestingToken(true);
+    setTokenTestStatus('채팅 경로로 1토큰 응답 확인 중...');
+    setTokenTestResult(null);
+    const t0 = performance.now();
+    let streamedTps: number | null = null;
+    let streamedChunks = 0;
+    try {
+      const testSettings: EngineSettings = {
+        ...settings,
+        activeLlmRuntime: 'llama_native',
+        pcServerLlmActive: false,
+        maxTokens: 16,
+        enableThinking: false,
+        streamEnabled: true,
+        requestTimeoutSec: 90,
+      };
+      const res = await runWithLocalLlmLifecycle(
+        testSettings,
+        models,
+        () =>
+          sendLocalLlmChat(
+            testSettings,
+            'Reply concisely.',
+            [{ role: 'user', content: 'Say OK.' }],
+            undefined,
+            undefined,
+            (upd) => {
+              streamedChunks += 1;
+              if (typeof upd.tokensPerSec === 'number' && Number.isFinite(upd.tokensPerSec) && upd.tokensPerSec > 0) {
+                streamedTps = upd.tokensPerSec;
+              }
+            },
+            {
+              activeLocalModelName: activeGgufModel?.fileName || engineStatus?.llamaLoadedModel || undefined,
+            }
+          ),
+        {
+          onStatus: (msg) => setTokenTestStatus(msg),
+        }
+      );
+      const elapsedMs = Math.max(1, Math.round(performance.now() - t0));
+      const snap = typeof KoraOnDevice.getBmoeDiagnostics === 'function'
+        ? await KoraOnDevice.getBmoeDiagnostics({ modelPath: targetModelPath || undefined }).catch(() => null)
+        : null;
+      if (snap) setBmoeDiag(snap);
+      onRefreshEngineStatus?.();
+      const estTokens = Math.max(1, streamedChunks, Math.round((res.text || '').trim().length / 3));
+      const computedTps =
+        streamedTps ?? (elapsedMs > 0 ? Math.round(((estTokens * 1000) / elapsedMs) * 10) / 10 : null);
+      const boundPort = snap?.port || bmoeDiag?.port || 8080;
+      setTokenTestResult({
+        ok: true,
+        httpStatus: 'HTTP 200',
+        latencyMs: elapsedMs,
+        tokPerSec: computedTps,
+        replyPreview: (res.text || '').trim().replace(/\s+/g, ' ').slice(0, 64) || '(빈 응답)',
+        endpoint: `127.0.0.1:${boundPort}`,
+      });
+    } catch (err) {
+      const elapsedMs = Math.max(1, Math.round(performance.now() - t0));
+      await refreshDiagnostics();
+      const rawMsg = err instanceof Error ? err.message : String(err || '연결 테스트 실패');
+      const httpMatch = rawMsg.match(/HTTP\s+(\d{3})/i);
+      setTokenTestResult({
+        ok: false,
+        httpStatus: httpMatch ? `HTTP ${httpMatch[1]}` : '연결 오류',
+        latencyMs: elapsedMs,
+        tokPerSec: null,
+        replyPreview: '',
+        endpoint: `127.0.0.1:${bmoeDiag?.port || 8080}`,
+        error: rawMsg,
+      });
+    } finally {
+      setTokenTestStatus(null);
+      setTestingToken(false);
+    }
+  };
+
   const actualRunningBadge = useMemo(() => {
     if (bmoeRunning || bmoeDiag?.running) {
       return {
@@ -392,6 +485,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
       : typeof engineStatus?.bmoeODirect === 'number'
         ? engineStatus.bmoeODirect
         : -1;
+  const effectiveODirectLine = bmoeDiag?.oDirectLine || engineStatus?.bmoeODirectLine || '';
   const effectiveStreamLine = bmoeDiag?.moeStreamLine || engineStatus?.bmoeStreamLine || '';
   const effectiveCacheLine = bmoeDiag?.moeCacheLine || engineStatus?.bmoeCacheLine || '';
   const effectiveIoThreads = bmoeDiag?.ioThreads || engineStatus?.bmoeIoThreads || 0;
@@ -795,7 +889,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
 
       {/* 2. Real-time Diagnostics Card (o_direct, moe-stream, moe-cache + live 5~8 line boot log) */}
       <div className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-3 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <Activity className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
             <span className="text-xs font-semibold text-[var(--kora-text)]">
@@ -803,19 +897,67 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
             </span>
           </div>
           {isNative && (
-            <button
-              type="button"
-              onClick={() => {
-                void refreshDiagnostics();
-                void refreshFastStorageInfo();
-              }}
-              className="kora-btn-glass h-7 px-2 rounded-lg text-[10.5px] font-medium text-[var(--kora-text-secondary)] inline-flex items-center gap-1"
-            >
-              <RefreshCw className="w-3 h-3" />
-              <span>새로고침</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={testingToken || reloadingEngine || !activeGgufModel}
+                onClick={() => void handleQuickTokenTest()}
+                className="kora-btn-primary h-7 px-2.5 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+              >
+                {testingToken ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Zap className="w-3 h-3" />
+                )}
+                <span>{testingToken ? '테스트 중...' : '연결·속도 1토큰 테스트'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void refreshDiagnostics();
+                  void refreshFastStorageInfo();
+                }}
+                className="kora-btn-glass h-7 px-2 rounded-lg text-[10.5px] font-medium text-[var(--kora-text-secondary)] inline-flex items-center gap-1"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>새로고침</span>
+              </button>
+            </div>
           )}
         </div>
+
+        {tokenTestStatus && (
+          <div className="rounded-xl border border-sky-500/25 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-mono text-sky-700 dark:text-sky-300 flex items-center gap-1.5">
+            <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+            <span className="truncate">{tokenTestStatus}</span>
+          </div>
+        )}
+
+        {tokenTestResult && (
+          <div
+            className={`rounded-xl border px-2.5 py-2 text-[11px] space-y-1 ${
+              tokenTestResult.ok
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                : 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-200'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono font-semibold">
+              <span>{tokenTestResult.httpStatus}</span>
+              <span>{tokenTestResult.endpoint}</span>
+              {tokenTestResult.tokPerSec !== null && <span>{tokenTestResult.tokPerSec} tok/s</span>}
+              <span>{tokenTestResult.latencyMs}ms</span>
+            </div>
+            {tokenTestResult.ok ? (
+              <div className="text-[10.5px] font-mono opacity-90 truncate">
+                응답: {tokenTestResult.replyPreview}
+              </div>
+            ) : (
+              <div className="text-[10.5px] font-mono break-all whitespace-pre-wrap">
+                {tokenTestResult.error}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* 3 Key Telemetry Pills */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
@@ -840,6 +982,11 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
               <span className="text-[10px] font-mono text-[var(--kora-text-muted)] block">
                 lanes={effectiveIoThreads}
                 {effectiveExpertCount > 0 ? ` · experts=${effectiveExpertCount}` : ''}
+              </span>
+            )}
+            {effectiveODirectLine && (
+              <span className="text-[9.5px] font-mono text-[var(--kora-text-muted)] block truncate" title={effectiveODirectLine}>
+                {effectiveODirectLine}
               </span>
             )}
           </div>

@@ -30,8 +30,16 @@ import {
 import { resolvePcServerBase } from './pcServerClient';
 import { createVisibilityAwareInterval } from './visibilityPolling';
 import { idbGetValue, idbSetValue } from './studioPersistenceIdb';
+import {
+  buildRisuSyncRecordId,
+  createDefaultRisuStorageAdapter,
+  isSyncableRisuKey,
+  type RisuStorageAdapter,
+  type RisuStorageStoreKind,
+  type RisuSyncEntryPayload,
+} from './risuSyncStorage';
 
-export type SyncNamespace = 'characters' | 'chats' | 'ltm' | 'presets' | 'galleryMeta';
+export type SyncNamespace = 'characters' | 'chats' | 'ltm' | 'presets' | 'galleryMeta' | 'risuData';
 
 export const ALL_SYNC_NAMESPACES: readonly SyncNamespace[] = [
   'characters',
@@ -39,6 +47,7 @@ export const ALL_SYNC_NAMESPACES: readonly SyncNamespace[] = [
   'ltm',
   'presets',
   'galleryMeta',
+  'risuData',
 ];
 
 export type RonaSyncMode = 'auto_2m' | 'on_change' | 'manual';
@@ -78,6 +87,15 @@ export interface RonaSyncGallerySummary {
   failureReason: string | null;
 }
 
+export interface RonaSyncRisuSummary {
+  pushed: number;
+  pulled: number;
+  failedPush: number;
+  failedPull: number;
+  localTotal: number;
+  failureReason: string | null;
+}
+
 export interface RonaSyncRuntimeState {
   connected: boolean;
   syncing: boolean;
@@ -90,6 +108,7 @@ export interface RonaSyncRuntimeState {
   preSyncSnapshotCount: number;
   counts: Record<SyncNamespace, number> & { blobs: number };
   lastGallerySummary: RonaSyncGallerySummary | null;
+  lastRisuSummary: RonaSyncRisuSummary | null;
 }
 
 export interface RonaPreSyncSnapshot {
@@ -153,6 +172,8 @@ const USER_PROFILE_UPDATED_AT_KEY = 'rona_sync_user_profile_updated_at_v1';
 const PRE_SYNC_SNAPSHOT_META_KEY = 'rona_sync_pre_pull_snapshot_meta_v1';
 const PRE_SYNC_SNAPSHOTS_IDB_KEY = 'rona_sync_pre_pull_snapshots_v1';
 const PENDING_QUEUE_IDB_KEY = 'rona_sync_pending_queue_v1';
+const RISU_LEDGER_KEY = 'rona_sync_risu_ledger_v1';
+const RISU_OPTIN_MIGRATED_KEY = 'rona_sync_risu_optin_migrated_v1';
 
 const MAX_PRE_SYNC_SNAPSHOTS = 3;
 const AUTO_PUSH_DEBOUNCE_MS = 3_000;
@@ -465,6 +486,7 @@ const DEFAULT_COUNTS: RonaSyncRuntimeState['counts'] = {
   ltm: 0,
   presets: 0,
   galleryMeta: 0,
+  risuData: 0,
   blobs: 0,
 };
 
@@ -482,6 +504,7 @@ let runtimeState: RonaSyncRuntimeState = {
   preSyncSnapshotCount: initialSnapshotMeta.length,
   counts: { ...DEFAULT_COUNTS },
   lastGallerySummary: null,
+  lastRisuSummary: null,
 };
 
 const stateListeners = new Set<(st: RonaSyncRuntimeState) => void>();
@@ -581,6 +604,26 @@ export function loadRonaSyncPrefs(): RonaSyncPrefs {
           (ALL_SYNC_NAMESPACES as readonly string[]).includes(n)
         )
       : fallback.namespaces;
+    if (
+      Array.isArray(parsed.namespaces) &&
+      namespaces.length > 0 &&
+      !namespaces.includes('risuData') &&
+      localStorage.getItem(RISU_OPTIN_MIGRATED_KEY) !== '1'
+    ) {
+      namespaces.push('risuData');
+      try {
+        localStorage.setItem(RISU_OPTIN_MIGRATED_KEY, '1');
+        localStorage.setItem(
+          PREFS_KEY,
+          JSON.stringify({
+            ...parsed,
+            namespaces: [...new Set(namespaces)],
+          })
+        );
+      } catch {
+        /* 무시 */
+      }
+    }
     const syncMode: RonaSyncMode =
       parsed.syncMode === 'auto_2m' || parsed.syncMode === 'on_change' || parsed.syncMode === 'manual'
         ? parsed.syncMode
@@ -610,6 +653,9 @@ export function saveRonaSyncPrefs(patch: Partial<RonaSyncPrefs>): RonaSyncPrefs 
   };
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+    if (Array.isArray(patch.namespaces)) {
+      localStorage.setItem(RISU_OPTIN_MIGRATED_KEY, '1');
+    }
   } catch {
     /* 무시 */
   }
@@ -1099,6 +1145,7 @@ function countLocalEntitiesByNamespace(snap: RonaLocalSyncSnapshot): Record<Sync
       (snap.customAgents || []).length +
       (snap.customSkills || []).length,
     galleryMeta: 0,
+    risuData: 0,
   };
 }
 
@@ -1205,6 +1252,530 @@ export async function downloadBlobAsDataUrlDetailed(
 async function downloadBlobAsDataUrl(settings: PcConnSettings, sha256: string, fallbackMime = 'image/png'): Promise<string | null> {
   const res = await downloadBlobAsDataUrlDetailed(settings, sha256, fallbackMime);
   return res.ok ? res.dataUrl : null;
+}
+
+async function ensureRawBytesUploadedDetailed(
+  settings: PcConnSettings,
+  bytes: Uint8Array,
+  mimeType = 'application/octet-stream',
+  stageLabel = '/api/sync/blobs (RisuAI)'
+): Promise<BlobUploadOutcome> {
+  if (!bytes || bytes.byteLength === 0) {
+    return { ok: false, reason: '빈 바이너리 데이터(0B)' };
+  }
+  const sha = await sha256Hex(bytes);
+  const head = await syncFetch(settings, `/api/sync/blobs/${sha}`, {
+    method: 'HEAD',
+    timeoutMs: 12_000,
+    stageLabel: `${stageLabel} 확인`,
+  }).catch(() => null);
+  if (head && head.ok) {
+    return { ok: true, sha256: sha, mimeType };
+  }
+  try {
+    const putRes = await syncFetch(
+      settings,
+      `/api/sync/blobs/${sha}`,
+      buildRawBlobUploadInit(bytes, mimeType, stageLabel)
+    );
+    if (!putRes.ok) {
+      let detail = `HTTP ${putRes.status}`;
+      try {
+        const errJson = (await putRes.json()) as { error?: { message?: string } };
+        if (errJson?.error?.message) detail = `HTTP ${putRes.status}: ${errJson.error.message}`;
+      } catch {
+        /* 본문 없음 */
+      }
+      return { ok: false, reason: detail };
+    }
+    return { ok: true, sha256: sha, mimeType };
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function downloadBlobAsBytesDetailed(
+  settings: PcConnSettings,
+  sha256: string
+): Promise<{ ok: true; bytes: Uint8Array; mimeType: string } | { ok: false; reason: string }> {
+  const expected = (sha256 || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(expected)) {
+    return { ok: false, reason: '올바르지 않은 블롭 SHA-256 해시' };
+  }
+  try {
+    const res = await syncFetch(settings, `/api/sync/blobs/${expected}`, {
+      method: 'GET',
+      timeoutMs: 180_000,
+      stageLabel: `/api/sync/blobs/${expected.slice(0, 12)} 다운로드`,
+    });
+    if (!res.ok) {
+      return { ok: false, reason: `블롭 다운로드 HTTP ${res.status}` };
+    }
+    const mimeType = (res.headers.get('content-type') || '').split(';')[0]?.trim() || 'application/octet-stream';
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.byteLength === 0) {
+      return { ok: false, reason: '빈 바이너리 응답(0B)' };
+    }
+    const actual = await sha256Hex(bytes);
+    if (actual !== expected) {
+      return {
+        ok: false,
+        reason: `블롭 무결성 불일치 (${actual.slice(0, 8)} != ${expected.slice(0, 8)})`,
+      };
+    }
+    return { ok: true, bytes, mimeType };
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+interface RisuLedgerEntry {
+  store: RisuStorageStoreKind;
+  storageKey: string;
+  sha256: string;
+  updatedAt: number;
+  sizeBytes: number;
+  deletedAt?: number;
+}
+
+function loadRisuLedger(): Record<string, RisuLedgerEntry> {
+  try {
+    const raw = localStorage.getItem(RISU_LEDGER_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, RisuLedgerEntry>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveRisuLedger(ledger: Record<string, RisuLedgerEntry>): void {
+  try {
+    localStorage.setItem(RISU_LEDGER_KEY, JSON.stringify(ledger));
+  } catch {
+    /* 무시 */
+  }
+}
+
+function isValidRisuEntryPayload(v: unknown): v is RisuSyncEntryPayload {
+  if (!v || typeof v !== 'object') return false;
+  const o = v as Record<string, unknown>;
+  return (
+    o.kind === 'risuEntry' &&
+    (o.store === 'main' || o.store === 'inlay') &&
+    typeof o.storageKey === 'string' &&
+    o.storageKey.trim().length > 0 &&
+    typeof o.blobSha256 === 'string' &&
+    /^[a-fA-F0-9]{64}$/.test(o.blobSha256)
+  );
+}
+
+export async function syncRisuDataWithHub(
+  settings: PcConnSettings,
+  deviceId: string,
+  pulledRisuRecords: SyncRecord[],
+  tombstones: Record<string, SyncTombstoneEntry>,
+  syncedHashes: Record<string, SyncedHashEntry>,
+  opts?: {
+    pullOnly?: boolean;
+    pushOnly?: boolean;
+    forceFullPull?: boolean;
+    retryFailed?: boolean;
+    preStatusRisuCount?: number;
+    now?: number;
+    adapter?: RisuStorageAdapter;
+    onProgress?: (text: string) => void;
+  }
+): Promise<RonaSyncRisuSummary & { dbUpdated: boolean; tombstonesMutated: boolean }> {
+  const adapter = opts?.adapter ?? createDefaultRisuStorageAdapter();
+  const now = opts?.now ?? Date.now();
+  const ledger = loadRisuLedger();
+  let ledgerDirty = false;
+  let tombstonesMutated = false;
+  let pushed = 0;
+  let pulled = 0;
+  let failedPush = 0;
+  let failedPull = 0;
+  let dbUpdated = false;
+  const failureReasons: string[] = [];
+  const pushReason = (r: string) => {
+    if (r && !failureReasons.includes(r) && failureReasons.length < 3) {
+      failureReasons.push(r);
+    }
+  };
+
+  await adapter.flushLiveIframe?.().catch(() => undefined);
+
+  const listAllLocalKeys = async (): Promise<Array<{ store: RisuStorageStoreKind; storageKey: string; recordId: string }>> => {
+    const out: Array<{ store: RisuStorageStoreKind; storageKey: string; recordId: string }> = [];
+    for (const store of ['main', 'inlay'] as const) {
+      const keys = await adapter.listKeys(store).catch(() => []);
+      for (const storageKey of keys) {
+        if (!isSyncableRisuKey(store, storageKey)) continue;
+        out.push({ store, storageKey, recordId: buildRisuSyncRecordId(store, storageKey) });
+      }
+    }
+    // Put database/database.bin first so main DB is always prioritized cleanly
+    out.sort((a, b) => {
+      const aMain = a.store === 'main' && a.storageKey === 'database/database.bin' ? 0 : 1;
+      const bMain = b.store === 'main' && b.storageKey === 'database/database.bin' ? 0 : 1;
+      if (aMain !== bMain) return aMain - bMain;
+      return a.recordId.localeCompare(b.recordId);
+    });
+    return out;
+  };
+
+  const initialLocalList = await listAllLocalKeys();
+  const hubById = new Map<string, SyncRecord>();
+  const ingestHubRecords = (list: SyncRecord[]) => {
+    for (const r of list) {
+      if (!r || r.namespace !== 'risuData' || !r.id) continue;
+      const prev = hubById.get(r.id);
+      if (!prev || (r.cursor || 0) >= (prev.cursor || 0)) {
+        hubById.set(r.id, r);
+      }
+    }
+  };
+  ingestHubRecords(pulledRisuRecords);
+
+  // Full Reconcile pull when hub has more RisuAI records than local, or on forced/retry sync
+  const preHubCount = opts?.preStatusRisuCount ?? -1;
+  const needReconcilePull =
+    !opts?.pushOnly &&
+    (Boolean(opts?.forceFullPull) ||
+      Boolean(opts?.retryFailed) ||
+      (preHubCount > 0 && preHubCount > initialLocalList.length) ||
+      (preHubCount > 0 && pulledRisuRecords.length === 0));
+
+  if (needReconcilePull) {
+    const recRes = await syncFetch(settings, '/api/sync/pull', {
+      method: 'POST',
+      stageLabel: '/api/sync/pull (RisuAI 보정)',
+      body: JSON.stringify({ sinceCursor: 0, namespaces: ['risuData'] }),
+    }).catch(() => null);
+    if (recRes && recRes.ok) {
+      const recJson = (await recRes.json()) as { records?: SyncRecord[] };
+      if (Array.isArray(recJson.records)) {
+        ingestHubRecords(recJson.records);
+      }
+    }
+  }
+
+  // 1) Pull & Reconcile remote -> local (with LWW timestamp check + safety backup for database.bin)
+  if (!opts?.pushOnly && hubById.size > 0) {
+    const remoteRecords = Array.from(hubById.values());
+    for (let i = 0; i < remoteRecords.length; i += 1) {
+      const rec = remoteRecords[i];
+      const recKey = `risuData:${rec.id}`;
+      const isDeleted = rec.deleted === true || (typeof rec.deletedAt === 'number' && rec.deletedAt > 0);
+      const remoteTs =
+        typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) && rec.updatedAt > 0
+          ? Math.round(rec.updatedAt)
+          : 0;
+
+      if (isDeleted) {
+        const delTs =
+          typeof rec.deletedAt === 'number' && Number.isFinite(rec.deletedAt) && rec.deletedAt > 0
+            ? Math.round(rec.deletedAt)
+            : remoteTs || now;
+        const prevTomb = tombstones[recKey];
+        if (!prevTomb || delTs > prevTomb.deletedAt) {
+          tombstones[recKey] = { deleted: true, deletedAt: delTs };
+          tombstonesMutated = true;
+        }
+        const led = ledger[rec.id];
+        if (led && !led.deletedAt && delTs >= led.updatedAt) {
+          if (led.storageKey !== 'database/database.bin') {
+            await adapter.deleteEntry(led.store, led.storageKey).catch(() => undefined);
+          }
+          ledger[rec.id] = { ...led, deletedAt: delTs, updatedAt: delTs };
+          ledgerDirty = true;
+        }
+        delete syncedHashes[recKey];
+        continue;
+      }
+
+      if (!isValidRisuEntryPayload(rec.payload)) continue;
+      const payload = rec.payload;
+      const remoteSha = payload.blobSha256.toLowerCase();
+
+      const localTomb = tombstones[recKey];
+      if (localTomb?.deleted && remoteTs <= localTomb.deletedAt) {
+        continue;
+      }
+
+      const existingLocal = await adapter.readEntry(payload.store, payload.storageKey).catch(() => null);
+      let localSha = '';
+      let localUpdatedAt = 0;
+      if (existingLocal && existingLocal.bytes.byteLength > 0) {
+        localSha = await sha256Hex(existingLocal.bytes);
+        const led = ledger[rec.id];
+        if (led && led.sha256 === localSha) {
+          localUpdatedAt = led.updatedAt;
+        } else {
+          // Local entry modified after last sync (or first-time local data)
+          localUpdatedAt = now;
+          ledger[rec.id] = {
+            store: payload.store,
+            storageKey: payload.storageKey,
+            sha256: localSha,
+            updatedAt: localUpdatedAt,
+            sizeBytes: existingLocal.bytes.byteLength,
+          };
+          ledgerDirty = true;
+        }
+      }
+
+      if (localSha && localSha === remoteSha) {
+        // Already byte-identical
+        const nextTs = Math.max(localUpdatedAt, remoteTs);
+        if (!ledger[rec.id] || ledger[rec.id].sha256 !== remoteSha || ledger[rec.id].updatedAt < nextTs) {
+          ledger[rec.id] = {
+            store: payload.store,
+            storageKey: payload.storageKey,
+            sha256: remoteSha,
+            updatedAt: nextTs,
+            sizeBytes: payload.sizeBytes,
+          };
+          ledgerDirty = true;
+        }
+        syncedHashes[recKey] = { hash: remoteSha, updatedAt: nextTs };
+        continue;
+      }
+
+      // LWW conflict check: if local exists and is strictly newer, keep local (will be pushed in step 2)
+      if (localSha && localUpdatedAt > remoteTs) {
+        continue;
+      }
+
+      opts?.onProgress?.(`RisuAI 데이터 수신 중 (${i + 1}/${remoteRecords.length})...`);
+      // Safety backup before overwriting an existing local database.bin
+      if (
+        existingLocal &&
+        existingLocal.bytes.byteLength > 0 &&
+        payload.store === 'main' &&
+        payload.storageKey === 'database/database.bin'
+      ) {
+        await adapter
+          .saveSafetyBackup?.({
+            createdAt: now,
+            reason: 'sync-pull-conflict',
+            store: payload.store,
+            storageKey: payload.storageKey,
+            sha256: localSha,
+            bytes: existingLocal.bytes,
+          })
+          .catch(() => undefined);
+      }
+
+      const dl = await downloadBlobAsBytesDetailed(settings, remoteSha);
+      if (!dl.ok) {
+        failedPull += 1;
+        pushReason(dl.reason);
+        continue;
+      }
+      try {
+        await adapter.writeEntry(payload.store, payload.storageKey, dl.bytes, payload.valueType || 'binary');
+        ledger[rec.id] = {
+          store: payload.store,
+          storageKey: payload.storageKey,
+          sha256: remoteSha,
+          updatedAt: remoteTs || now,
+          sizeBytes: dl.bytes.byteLength,
+        };
+        ledgerDirty = true;
+        syncedHashes[recKey] = { hash: remoteSha, updatedAt: remoteTs || now };
+        if (localTomb) {
+          delete tombstones[recKey];
+          tombstonesMutated = true;
+        }
+        pulled += 1;
+        if (payload.store === 'main' && payload.storageKey === 'database/database.bin') {
+          dbUpdated = true;
+        }
+      } catch (writeErr) {
+        failedPull += 1;
+        pushReason(writeErr instanceof Error ? writeErr.message : String(writeErr));
+      }
+    }
+  }
+
+  // 2) Push local RisuAI entries & deletions -> hub (raw binary blob streaming)
+  const currentLocalList = await listAllLocalKeys();
+  const currentLocalIdSet = new Set(currentLocalList.map((e) => e.recordId));
+  const hasLocalMainDb = currentLocalList.some(
+    (e) => e.store === 'main' && e.storageKey === 'database/database.bin'
+  );
+
+  if (!opts?.pullOnly) {
+    const pendingRisuChanges: SyncPushChange[] = [];
+    const flushRisuChanges = async (batch: SyncPushChange[]) => {
+      if (batch.length === 0) return;
+      const chunks = splitPushChangesIntoChunks(batch);
+      for (let cIdx = 0; cIdx < chunks.length; cIdx += 1) {
+        const body = JSON.stringify({ deviceId, changes: chunks[cIdx] });
+        const pushRes = await syncFetch(settings, '/api/sync/push', {
+          method: 'POST',
+          stageLabel: `/api/sync/push RisuAI ${cIdx + 1}/${chunks.length}`,
+          body,
+        });
+        if (pushRes.ok) {
+          pushed += chunks[cIdx].length;
+          for (const ch of chunks[cIdx]) {
+            const key = `risuData:${ch.id}`;
+            if (ch.deleted || ch.deletedAt) {
+              delete syncedHashes[key];
+            } else if (isValidRisuEntryPayload(ch.payload)) {
+              const sha = ch.payload.blobSha256.toLowerCase();
+              syncedHashes[key] = { hash: sha, updatedAt: ch.updatedAt };
+              ledger[ch.id] = {
+                store: ch.payload.store,
+                storageKey: ch.payload.storageKey,
+                sha256: sha,
+                updatedAt: ch.updatedAt,
+                sizeBytes: ch.payload.sizeBytes,
+              };
+              ledgerDirty = true;
+            }
+          }
+        } else {
+          failedPush += chunks[cIdx].length;
+          pushReason(`RisuAI 메타 전송 HTTP ${pushRes.status}`);
+        }
+      }
+    };
+
+    // Propagate deletions of previously-synced non-DB assets/inlays when main DB still exists locally
+    if (hasLocalMainDb) {
+      for (const [recordId, led] of Object.entries(ledger)) {
+        if (led.deletedAt || led.storageKey === 'database/database.bin') continue;
+        if (currentLocalIdSet.has(recordId)) continue;
+        const hubRec = hubById.get(recordId);
+        if (hubRec?.deleted || (hubRec?.deletedAt && hubRec.deletedAt > 0)) {
+          ledger[recordId] = { ...led, deletedAt: hubRec.deletedAt || now, updatedAt: hubRec.deletedAt || now };
+          ledgerDirty = true;
+          continue;
+        }
+        const delTs = now;
+        tombstones[`risuData:${recordId}`] = { deleted: true, deletedAt: delTs };
+        tombstonesMutated = true;
+        ledger[recordId] = { ...led, deletedAt: delTs, updatedAt: delTs };
+        ledgerDirty = true;
+        pendingRisuChanges.push({
+          id: recordId,
+          namespace: 'risuData',
+          updatedAt: delTs,
+          deleted: true,
+          deletedAt: delTs,
+        });
+      }
+    }
+
+    for (let i = 0; i < currentLocalList.length; i += 1) {
+      const { store, storageKey, recordId } = currentLocalList[i];
+      const recKey = `risuData:${recordId}`;
+      const hubRec = hubById.get(recordId);
+      const hubDeleted = Boolean(hubRec?.deleted || (hubRec?.deletedAt && hubRec.deletedAt > 0));
+      if (tombstones[recKey]?.deleted || hubDeleted) {
+        continue;
+      }
+
+      const entry = await adapter.readEntry(store, storageKey).catch(() => null);
+      if (!entry || entry.bytes.byteLength === 0) continue;
+      const sha = await sha256Hex(entry.bytes);
+      const led = ledger[recordId];
+      const entryUpdatedAt = led && !led.deletedAt && led.sha256 === sha ? led.updatedAt : now;
+
+      const hubSha =
+        hubRec && isValidRisuEntryPayload(hubRec.payload)
+          ? hubRec.payload.blobSha256.toLowerCase()
+          : '';
+      const hubTs =
+        hubRec && typeof hubRec.updatedAt === 'number' && Number.isFinite(hubRec.updatedAt)
+          ? hubRec.updatedAt
+          : 0;
+
+      // Skip if hub already has exact same SHA-256 and ledger/hashes are already up-to-date
+      if (hubSha === sha) {
+        if (!led || led.sha256 !== sha || led.updatedAt < hubTs) {
+          ledger[recordId] = {
+            store,
+            storageKey,
+            sha256: sha,
+            updatedAt: Math.max(entryUpdatedAt, hubTs),
+            sizeBytes: entry.bytes.byteLength,
+          };
+          ledgerDirty = true;
+        }
+        syncedHashes[recKey] = { hash: sha, updatedAt: Math.max(entryUpdatedAt, hubTs) };
+        continue;
+      }
+
+      // If no hub record was fetched during delta sync, check syncedHashes fast path
+      if (!hubRec && !opts?.forceFullPull && !opts?.retryFailed && syncedHashes[recKey]?.hash === sha) {
+        continue;
+      }
+
+      // Never overwrite a strictly newer remote record with an older local copy
+      if (hubRec && hubTs > entryUpdatedAt) {
+        continue;
+      }
+
+      opts?.onProgress?.(`RisuAI 데이터 전송 중 (${i + 1}/${currentLocalList.length})...`);
+      const uploaded = await ensureRawBytesUploadedDetailed(
+        settings,
+        entry.bytes,
+        entry.mimeType,
+        `RisuAI ${storageKey}`
+      );
+      if (!uploaded.ok) {
+        failedPush += 1;
+        pushReason(uploaded.reason);
+        continue;
+      }
+
+      const payload: RisuSyncEntryPayload = {
+        kind: 'risuEntry',
+        store,
+        storageKey,
+        valueType: entry.valueType,
+        blobSha256: uploaded.sha256,
+        mimeType: uploaded.mimeType,
+        sizeBytes: entry.bytes.byteLength,
+        updatedAt: entryUpdatedAt,
+      };
+      pendingRisuChanges.push({
+        id: recordId,
+        namespace: 'risuData',
+        updatedAt: entryUpdatedAt,
+        payload,
+      });
+      if (pendingRisuChanges.length >= GALLERY_META_FLUSH_BATCH) {
+        const batch = pendingRisuChanges.splice(0, pendingRisuChanges.length);
+        await flushRisuChanges(batch);
+      }
+    }
+
+    if (pendingRisuChanges.length > 0) {
+      await flushRisuChanges(pendingRisuChanges);
+    }
+  }
+
+  if (ledgerDirty) {
+    saveRisuLedger(ledger);
+  }
+  saveSyncedHashes(syncedHashes);
+
+  return {
+    pushed,
+    pulled,
+    failedPush,
+    failedPull,
+    localTotal: currentLocalList.length,
+    failureReason: failureReasons.length > 0 ? failureReasons.join(', ') : null,
+    dbUpdated,
+    tombstonesMutated,
+  };
 }
 
 // ───────────── 충돌 안전 로컬 병합 유틸 ─────────────
@@ -2222,6 +2793,7 @@ export async function runRonaSyncNow(
     pullOnly?: boolean;
     pushOnly?: boolean;
     overrideSnapshot?: RonaLocalSyncSnapshot;
+    risuAdapter?: RisuStorageAdapter;
   }
 ): Promise<boolean> {
   if (syncInFlight) return syncInFlight;
@@ -2240,7 +2812,7 @@ export async function runRonaSyncNow(
     const now = Date.now();
     const nsSet = new Set(prefs.namespaces);
     const entityNsSet = new Set<SyncNamespace>(
-      prefs.namespaces.filter((ns) => ns !== 'galleryMeta')
+      prefs.namespaces.filter((ns) => ns !== 'galleryMeta' && ns !== 'risuData')
     );
     const syncedHashes = loadSyncedHashes();
     if (opts?.retryFailed || opts?.forceFullPull) {
@@ -2270,6 +2842,8 @@ export async function runRonaSyncNow(
     let hubActiveGalleryIds: Set<string> | null = null;
     let hubDeletedGalleryIds: Set<string> | null = null;
     let preStatusGalleryCount = -1;
+    let preStatusRisuCount = -1;
+    let pulledRisuRecords: SyncRecord[] = [];
     let deltaEntityChanges: SyncPushChange[] = [];
     const hashByKey = new Map<string, { hash: string; updatedAt: number }>();
     let reassertedTombstones: SyncPushChange[] = [];
@@ -2304,6 +2878,7 @@ export async function runRonaSyncNow(
           };
           if (preSt.counts) {
             preStatusGalleryCount = Number(preSt.counts.galleryMeta ?? 0);
+            preStatusRisuCount = Number(preSt.counts.risuData ?? 0);
           }
           if (preSt.counts && initialSnap) {
             const localCounts = countLocalEntitiesByNamespace(initialSnap);
@@ -2344,8 +2919,13 @@ export async function runRonaSyncNow(
         }
         const pullJson = (await pullRes.json()) as { cursor: number; records: SyncRecord[] };
         const snapForMerge = activeSnapshotProvider?.() ?? initialSnap;
-        if (shouldFullPull && nsSet.has('galleryMeta') && Array.isArray(pullJson.records)) {
-          recordHubGalleryInventory(pullJson.records);
+        if (Array.isArray(pullJson.records)) {
+          if (shouldFullPull && nsSet.has('galleryMeta')) {
+            recordHubGalleryInventory(pullJson.records);
+          }
+          if (nsSet.has('risuData')) {
+            pulledRisuRecords = pullJson.records.filter((r) => r.namespace === 'risuData');
+          }
         }
 
         if (snapForMerge && Array.isArray(pullJson.records) && pullJson.records.length > 0) {
@@ -2794,6 +3374,68 @@ export async function runRonaSyncNow(
         galleryWarning = `갤러리: 송신 ${totalGalleryPushed}건 · 수신 ${totalGalleryPulled}건 · ${failParts.join(', ')}${reasonSuffix}`;
       }
 
+      // 3b) Isolated RisuAI data sync (IndexedDB/OPFS DB + assets + coldstorage + inlays; never breaks gallery sync)
+      let lastRisuSummary: RonaSyncRisuSummary | null = null;
+      let risuWarning: string | null = null;
+      if (nsSet.has('risuData')) {
+        try {
+          const risuRes = await syncRisuDataWithHub(
+            settings,
+            deviceId,
+            pulledRisuRecords,
+            tombstones,
+            syncedHashes,
+            {
+              pullOnly: opts?.pullOnly,
+              pushOnly: opts?.pushOnly,
+              forceFullPull: opts?.forceFullPull,
+              retryFailed: opts?.retryFailed,
+              preStatusRisuCount,
+              now,
+              adapter: opts?.risuAdapter,
+              onProgress: (text) => emitState({ progressText: text }),
+            }
+          );
+          if (risuRes.tombstonesMutated) {
+            saveSyncTombstones(tombstones);
+          }
+          lastRisuSummary = {
+            pushed: risuRes.pushed,
+            pulled: risuRes.pulled,
+            failedPush: risuRes.failedPush,
+            failedPull: risuRes.failedPull,
+            localTotal: risuRes.localTotal,
+            failureReason: risuRes.failureReason,
+          };
+          if (risuRes.pulled > 0 && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(
+              new CustomEvent('kora:risu-sync-updated', {
+                detail: { pulledCount: risuRes.pulled, dbUpdated: risuRes.dbUpdated },
+              })
+            );
+          }
+          if (risuRes.failedPush > 0 || risuRes.failedPull > 0) {
+            const rFails: string[] = [];
+            if (risuRes.failedPush > 0) rFails.push(`송신 실패 ${risuRes.failedPush}건`);
+            if (risuRes.failedPull > 0) rFails.push(`수신 실패 ${risuRes.failedPull}건`);
+            const suffix = risuRes.failureReason ? ` (${risuRes.failureReason})` : '';
+            risuWarning = `RisuAI: 송신 ${risuRes.pushed}건 · 수신 ${risuRes.pulled}건 · ${rFails.join(', ')}${suffix}`;
+          }
+        } catch (risuErr) {
+          const rMsg = risuErr instanceof Error ? risuErr.message : String(risuErr);
+          console.warn('[RONA Sync] RisuAI 데이터 동기화 오류:', rMsg);
+          lastRisuSummary = {
+            pushed: 0,
+            pulled: 0,
+            failedPush: 1,
+            failedPull: 0,
+            localTotal: 0,
+            failureReason: rMsg,
+          };
+          risuWarning = `RisuAI 동기화 오류: ${rMsg}`;
+        }
+      }
+
       // 4) Refresh status counts ONLY (NEVER overwrite pulledCursor from stJson.cursor!)
       const statusRes = await syncFetch(settings, '/api/sync/status', {
         timeoutMs: 12_000,
@@ -2802,10 +3444,17 @@ export async function runRonaSyncNow(
       let counts = runtimeState.counts;
       if (statusRes && statusRes.ok) {
         const stJson = (await statusRes.json()) as {
-          counts?: RonaSyncRuntimeState['counts'];
+          counts?: Partial<RonaSyncRuntimeState['counts']>;
         };
-        if (stJson.counts) counts = stJson.counts;
+        if (stJson.counts) {
+          counts = {
+            ...DEFAULT_COUNTS,
+            ...stJson.counts,
+          };
+        }
       }
+
+      const combinedWarning = [galleryWarning, risuWarning].filter(Boolean).join(' / ') || null;
 
       saveLastSyncedAt(now);
       emitState({
@@ -2814,9 +3463,10 @@ export async function runRonaSyncNow(
         progressText: null,
         cursor: pulledCursor,
         lastSyncedAt: now,
-        lastError: galleryWarning,
+        lastError: combinedWarning,
         counts,
         lastGallerySummary,
+        lastRisuSummary,
       });
       return true;
     } catch (err) {

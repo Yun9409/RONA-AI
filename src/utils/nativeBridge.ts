@@ -62,6 +62,7 @@ export interface OnDeviceEngineStatus {
   bmoeLoading?: boolean;
   bmoePlanReused?: boolean;
   bmoeODirect?: number;
+  bmoeODirectLine?: string;
   bmoeIoThreads?: number;
   bmoeCacheAllocatedMb?: number;
   bmoeExpertCount?: number;
@@ -284,11 +285,15 @@ export interface BmoeDiagnosticsSnapshot {
   engineKind: 'llama' | 'bmoe' | 'bmoe_external' | '';
   activeBackend: string;
   port: number;
+  baseUrl?: string;
+  internalPort?: number;
+  proxyActive?: boolean;
   dataDir: string;
   planCached: boolean;
   planReused: boolean;
   planSummary: string;
   oDirect: number;
+  oDirectLine?: string;
   ioThreads: number;
   cacheAllocatedMb: number;
   expertCount: number;
@@ -342,6 +347,10 @@ export interface StartLlamaResult {
   backendKind?: string;
   engineKind?: 'llama' | 'bmoe' | 'bmoe_external';
   bmoeConnectedExternal?: boolean;
+  bmoeODirect?: number;
+  bmoeODirectLine?: string;
+  bmoeInternalPort?: number;
+  bmoeProxyActive?: boolean;
   noRepackInjected?: boolean;
   fallbackReason?: string;
   memoryPressureWarning?: string;

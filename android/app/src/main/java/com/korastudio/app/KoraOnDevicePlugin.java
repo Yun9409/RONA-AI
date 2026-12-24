@@ -136,6 +136,11 @@ import org.json.JSONObject;
 )
 public class KoraOnDevicePlugin extends Plugin {
     private static final ExecutorService IO_EXECUTOR = newBoundedDaemonPool("kora-io-pool-", 24, 256);
+    private static final ExecutorService BMOE_PROXY_EXECUTOR = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "kora-bmoe-proxy");
+        t.setDaemon(true);
+        return t;
+    });
     private static final ExecutorService ENGINE_LIFECYCLE_EXECUTOR = newLifecycleDaemonPool("kora-engine-lifecycle-", 2);
     private static final ExecutorService FILE_SAVE_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Pattern UNIX_PROC_PID_PATTERN = Pattern.compile("\\bpid=(\\d+)");
@@ -322,6 +327,18 @@ public class KoraOnDevicePlugin extends Plugin {
     private boolean isLlamaServerSlotsBusy() {
         Process p = llamaProcess;
         if (p == null || !p.isAlive()) return false;
+        if ("bmoe".equals(llamaEngineKind)) {
+            int port = bmoeInternalPort > 0 ? bmoeInternalPort : (llamaPort > 0 ? llamaPort : 8080);
+            LocalHttpProbe info = probeLocalHttpJson("http://127.0.0.1:" + port + "/api/info", "GET", null, 700);
+            if (info.code == 200 && !info.body.isEmpty()) {
+                try {
+                    return new JSONObject(info.body).optBoolean("generating", false);
+                } catch (Throwable ignored) {
+                    return false;
+                }
+            }
+            return false;
+        }
         int port = llamaPort > 0 ? llamaPort : 8080;
         HttpURLConnection conn = null;
         try {
@@ -522,13 +539,18 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile boolean bmoeLoading = false;
     private volatile boolean bmoePlanReused = false;
     private volatile int bmoeODirect = -1;
+    private volatile String bmoeODirectLine = "";
     private volatile int bmoeIoThreads = 0;
     private volatile int bmoeCacheAllocatedMb = 0;
     private volatile int bmoeExpertCount = 0;
     private volatile String bmoeStreamLine = "";
     private volatile String bmoeCacheLine = "";
     private volatile String bmoePlanSummary = "";
-    private static final Pattern BMOE_ODIRECT_PAT = Pattern.compile("\\bo_direct=(\\d)");
+    private volatile int bmoeInternalPort = 0;
+    private volatile int bmoeProxyPort = 0;
+    private volatile ServerSocket bmoeProxyServer = null;
+    private final Object bmoeProxyLock = new Object();
+    private static final Pattern BMOE_ODIRECT_PAT = Pattern.compile("\\bo_direct\\s*=\\s*(1|0|true|false)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern BMOE_IO_THREADS_PAT = Pattern.compile("\\bio_threads=(\\d+)");
     private static final Pattern BMOE_CACHE_MIB_PAT = Pattern.compile("\\bcache=(\\d+)\\s*MiB", Pattern.CASE_INSENSITIVE);
     private static final Pattern BMOE_EXPERT_PAT = Pattern.compile("\\bn_expert=(\\d+)");
@@ -2217,6 +2239,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 ret.put("bmoeLoading", bmoeLoading);
                 ret.put("bmoePlanReused", bmoeRunningNow && bmoePlanReused);
                 ret.put("bmoeODirect", bmoeRunningNow || bmoeLoading ? bmoeODirect : -1);
+                ret.put("bmoeODirectLine", bmoeRunningNow || bmoeLoading ? bmoeODirectLine : "");
                 ret.put("bmoeIoThreads", bmoeRunningNow || bmoeLoading ? bmoeIoThreads : 0);
                 ret.put("bmoeCacheAllocatedMb", bmoeRunningNow || bmoeLoading ? bmoeCacheAllocatedMb : 0);
                 ret.put("bmoeExpertCount", bmoeRunningNow || bmoeLoading ? bmoeExpertCount : 0);
@@ -4858,6 +4881,9 @@ public class KoraOnDevicePlugin extends Plugin {
                                     bmoeRet.put("bmoeConnectedExternal", false);
                                     bmoeRet.put("bmoePlanReused", bmoePlanReused);
                                     bmoeRet.put("bmoeODirect", bmoeODirect);
+                                    bmoeRet.put("bmoeODirectLine", bmoeODirectLine);
+                                    bmoeRet.put("bmoeInternalPort", bmoeInternalPort);
+                                    bmoeRet.put("bmoeProxyActive", bmoeProxyServer != null && !bmoeProxyServer.isClosed());
                                     bmoeRet.put("bmoeIoThreads", bmoeIoThreads);
                                     bmoeRet.put("bmoeCacheAllocatedMb", bmoeCacheAllocatedMb);
                                     bmoeRet.put("bmoeStreamLine", bmoeStreamLine);
@@ -6358,6 +6384,413 @@ public class KoraOnDevicePlugin extends Plugin {
         );
     }
 
+    private static int allocateBmoeInternalPort(int publicPort) {
+        for (int attempt = 0; attempt < 6; attempt++) {
+            try (ServerSocket probe = new ServerSocket()) {
+                probe.setReuseAddress(true);
+                probe.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0));
+                int candidate = probe.getLocalPort();
+                if (candidate >= 1024 && candidate <= 65535 && candidate != publicPort) {
+                    return candidate;
+                }
+            } catch (Throwable ignored) {
+                // retry
+            }
+        }
+        int fallback = publicPort + 10;
+        return (fallback >= 1024 && fallback <= 65535) ? fallback : 18765;
+    }
+
+    private void stopBmoeCorsProxy() {
+        ServerSocket srv;
+        synchronized (bmoeProxyLock) {
+            srv = bmoeProxyServer;
+            bmoeProxyServer = null;
+            bmoeProxyPort = 0;
+        }
+        if (srv != null) {
+            try {
+                srv.close();
+            } catch (Throwable ignored) {
+                // ignore
+            }
+        }
+    }
+
+    private int startBmoeCorsProxy(int preferredPort, final int upstreamPort) {
+        stopBmoeCorsProxy();
+        ServerSocket server = null;
+        int boundPort = 0;
+        int[] candidates = new int[] {
+            preferredPort,
+            preferredPort + 1,
+            preferredPort + 2,
+            preferredPort + 3,
+            0
+        };
+        for (int candidate : candidates) {
+            if (candidate < 0 || candidate > 65535) continue;
+            if (candidate != 0 && candidate == upstreamPort) continue;
+            try {
+                ServerSocket s = new ServerSocket();
+                s.setReuseAddress(true);
+                s.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), candidate));
+                int actual = s.getLocalPort();
+                if (actual == upstreamPort) {
+                    try { s.close(); } catch (Throwable ignored) {}
+                    continue;
+                }
+                server = s;
+                boundPort = actual;
+                break;
+            } catch (Throwable ignored) {
+                // try next candidate port
+            }
+        }
+        if (server == null || boundPort <= 0) {
+            return 0;
+        }
+        final ServerSocket boundServer = server;
+        synchronized (bmoeProxyLock) {
+            bmoeProxyServer = boundServer;
+            bmoeProxyPort = boundPort;
+        }
+        Thread acceptThread = new Thread(() -> {
+            try {
+                while (bmoeProxyServer == boundServer && !boundServer.isClosed()) {
+                    try {
+                        final Socket client = boundServer.accept();
+                        BMOE_PROXY_EXECUTOR.execute(() -> handleBmoeProxyClient(client, upstreamPort));
+                    } catch (IOException acceptErr) {
+                        if (boundServer.isClosed() || bmoeProxyServer != boundServer) {
+                            break;
+                        }
+                    }
+                }
+            } finally {
+                try { boundServer.close(); } catch (Throwable ignored) {}
+            }
+        }, "kora-bmoe-cors-accept");
+        acceptThread.setDaemon(true);
+        acceptThread.start();
+        return boundPort;
+    }
+
+    private static String readBmoeProxyLine(InputStream in) throws IOException {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream(128);
+        int b;
+        boolean sawAny = false;
+        while ((b = in.read()) != -1) {
+            sawAny = true;
+            if (b == '\n') {
+                break;
+            }
+            if (b != '\r') {
+                buf.write(b);
+                if (buf.size() > 16384) {
+                    throw new IOException("HTTP header line too long");
+                }
+            }
+        }
+        if (!sawAny && buf.size() == 0) {
+            return null;
+        }
+        return new String(buf.toByteArray(), StandardCharsets.ISO_8859_1);
+    }
+
+    private static byte[] readBmoeChunkedBody(InputStream in, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        while (true) {
+            String sizeLine = readBmoeProxyLine(in);
+            if (sizeLine == null) break;
+            int semi = sizeLine.indexOf(';');
+            String clean = (semi >= 0 ? sizeLine.substring(0, semi) : sizeLine).trim();
+            if (clean.isEmpty()) continue;
+            int chunkSize = Integer.parseInt(clean, 16);
+            if (chunkSize <= 0) {
+                while (true) {
+                    String trailer = readBmoeProxyLine(in);
+                    if (trailer == null || trailer.isEmpty()) break;
+                }
+                break;
+            }
+            if (out.size() + chunkSize > maxBytes) {
+                throw new IOException("Request body too large");
+            }
+            byte[] buf = new byte[Math.min(chunkSize, 8192)];
+            int rem = chunkSize;
+            while (rem > 0) {
+                int n = in.read(buf, 0, Math.min(buf.length, rem));
+                if (n == -1) throw new IOException("Unexpected EOF in chunked body");
+                out.write(buf, 0, n);
+                rem -= n;
+            }
+            // consume trailing CRLF after chunk data
+            readBmoeProxyLine(in);
+        }
+        return out.toByteArray();
+    }
+
+    private static void appendBmoeCorsHeaders(StringBuilder sb, String corsOrigin) {
+        String allowOrigin = (corsOrigin != null && !corsOrigin.isEmpty()) ? corsOrigin : "*";
+        sb.append("Access-Control-Allow-Origin: ").append(allowOrigin).append("\r\n");
+        if (!"*".equals(allowOrigin)) {
+            sb.append("Vary: Origin\r\n");
+        }
+        sb.append("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n");
+        sb.append("Access-Control-Allow-Headers: Authorization, Content-Type, Accept, X-Api-Key, Cache-Control, X-Requested-With\r\n");
+        sb.append("Access-Control-Max-Age: 86400\r\n");
+    }
+
+    private static void writeBmoeProxySimpleResponse(
+        OutputStream out,
+        int status,
+        String reason,
+        String contentType,
+        byte[] body,
+        String corsOrigin
+    ) throws IOException {
+        byte[] safeBody = body != null ? body : new byte[0];
+        StringBuilder sb = new StringBuilder(256);
+        sb.append("HTTP/1.1 ").append(status).append(' ').append(reason != null && !reason.isEmpty() ? reason : "OK").append("\r\n");
+        sb.append("Content-Type: ").append(contentType != null && !contentType.isEmpty() ? contentType : "application/json; charset=utf-8").append("\r\n");
+        sb.append("Content-Length: ").append(safeBody.length).append("\r\n");
+        sb.append("Cache-Control: no-cache\r\n");
+        appendBmoeCorsHeaders(sb, corsOrigin);
+        sb.append("Connection: close\r\n\r\n");
+        out.write(sb.toString().getBytes(StandardCharsets.ISO_8859_1));
+        if (safeBody.length > 0) {
+            out.write(safeBody);
+        }
+        out.flush();
+    }
+
+    private void handleBmoeProxyClient(Socket client, int upstreamPort) {
+        HttpURLConnection conn = null;
+        try {
+            client.setSoTimeout(30_000);
+            client.setTcpNoDelay(true);
+            InputStream rawIn = new BufferedInputStream(client.getInputStream(), 8192);
+            OutputStream rawOut = new BufferedOutputStream(client.getOutputStream(), 8192);
+
+            String reqLine = readBmoeProxyLine(rawIn);
+            if (reqLine == null || reqLine.trim().isEmpty()) {
+                return;
+            }
+            String[] parts = reqLine.trim().split(" ");
+            if (parts.length < 2) {
+                writeBmoeProxySimpleResponse(rawOut, 400, "Bad Request", "application/json",
+                    "{\"error\":\"Malformed HTTP request line\"}".getBytes(StandardCharsets.UTF_8), null);
+                return;
+            }
+            String method = parts[0].trim().toUpperCase(Locale.ROOT);
+            String target = parts[1].trim();
+            if (!target.startsWith("/")) {
+                target = "/" + target;
+            }
+
+            String hostHeader = "";
+            String originHeader = "";
+            String contentTypeHeader = "";
+            String acceptHeader = "";
+            String transferEncoding = "";
+            int contentLength = 0;
+
+            String headerLine;
+            while ((headerLine = readBmoeProxyLine(rawIn)) != null && !headerLine.isEmpty()) {
+                int colon = headerLine.indexOf(':');
+                if (colon <= 0) continue;
+                String name = headerLine.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+                String val = headerLine.substring(colon + 1).trim();
+                if ("host".equals(name)) hostHeader = val;
+                else if ("origin".equals(name)) originHeader = val;
+                else if ("content-type".equals(name)) contentTypeHeader = val;
+                else if ("accept".equals(name)) acceptHeader = val;
+                else if ("transfer-encoding".equals(name)) transferEncoding = val.toLowerCase(Locale.ROOT);
+                else if ("content-length".equals(name)) {
+                    try { contentLength = Integer.parseInt(val); } catch (NumberFormatException ignored) {}
+                }
+            }
+
+            if (!isAllowedLocalHttpHostHeader(hostHeader)) {
+                writeBmoeProxySimpleResponse(rawOut, 403, "Forbidden", "application/json",
+                    "{\"error\":\"Loopback host only\"}".getBytes(StandardCharsets.UTF_8), null);
+                return;
+            }
+
+            String corsOrigin = resolveSafeLocalCorsOrigin(originHeader);
+            if ("OPTIONS".equals(method)) {
+                writeBmoeProxySimpleResponse(rawOut, 204, "No Content", "text/plain", new byte[0], corsOrigin);
+                return;
+            }
+
+            final int maxBodyBytes = 32 * 1024 * 1024;
+            byte[] reqBody = new byte[0];
+            if (transferEncoding.contains("chunked")) {
+                reqBody = readBmoeChunkedBody(rawIn, maxBodyBytes);
+            } else if (contentLength > 0) {
+                if (contentLength > maxBodyBytes) {
+                    writeBmoeProxySimpleResponse(rawOut, 413, "Payload Too Large", "application/json",
+                        "{\"error\":\"Payload too large\"}".getBytes(StandardCharsets.UTF_8), corsOrigin);
+                    return;
+                }
+                reqBody = new byte[contentLength];
+                int off = 0;
+                while (off < contentLength) {
+                    int n = rawIn.read(reqBody, off, contentLength - off);
+                    if (n == -1) break;
+                    off += n;
+                }
+                if (off < contentLength) {
+                    reqBody = Arrays.copyOf(reqBody, off);
+                }
+            }
+
+            // Disable socket read timeout while waiting for potentially long MoE prefill / SSE decode
+            client.setSoTimeout(0);
+
+            URL upstreamUrl = new URL("http://127.0.0.1:" + upstreamPort + target);
+            conn = (HttpURLConnection) upstreamUrl.openConnection();
+            conn.setRequestMethod(method);
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(0);
+            conn.setUseCaches(false);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("Connection", "close");
+            if (!acceptHeader.isEmpty()) {
+                conn.setRequestProperty("Accept", acceptHeader);
+            }
+            boolean hasBodyMethod = "POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method);
+            if (hasBodyMethod || reqBody.length > 0) {
+                String effContentType = !contentTypeHeader.isEmpty() ? contentTypeHeader : "application/json";
+                conn.setRequestProperty("Content-Type", effContentType);
+                conn.setDoOutput(true);
+                conn.setFixedLengthStreamingMode(reqBody.length);
+                try (OutputStream upOut = conn.getOutputStream()) {
+                    if (reqBody.length > 0) {
+                        upOut.write(reqBody);
+                    }
+                    upOut.flush();
+                }
+            }
+
+            int status = conn.getResponseCode();
+            String reason = conn.getResponseMessage();
+            String respCt = conn.getContentType();
+            if (respCt == null || respCt.isEmpty()) {
+                respCt = "application/json; charset=utf-8";
+            }
+            if ("HEAD".equals(method) || status == 204 || status == 304) {
+                writeBmoeProxySimpleResponse(rawOut, status, reason, respCt, new byte[0], corsOrigin);
+                return;
+            }
+
+            InputStream upIn = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            boolean isSse = respCt.toLowerCase(Locale.ROOT).contains("text/event-stream");
+            if (isSse && upIn != null) {
+                StringBuilder sb = new StringBuilder(320);
+                sb.append("HTTP/1.1 ").append(status).append(' ').append(reason != null && !reason.isEmpty() ? reason : "OK").append("\r\n");
+                sb.append("Content-Type: ").append(respCt).append("\r\n");
+                sb.append("Cache-Control: no-cache\r\n");
+                sb.append("X-Accel-Buffering: no\r\n");
+                sb.append("Transfer-Encoding: chunked\r\n");
+                appendBmoeCorsHeaders(sb, corsOrigin);
+                sb.append("Connection: close\r\n\r\n");
+                rawOut.write(sb.toString().getBytes(StandardCharsets.ISO_8859_1));
+                rawOut.flush();
+
+                byte[] buf = new byte[1024];
+                int n;
+                try {
+                    while ((n = upIn.read(buf)) != -1) {
+                        if (n <= 0) continue;
+                        rawOut.write((Integer.toHexString(n) + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                        rawOut.write(buf, 0, n);
+                        rawOut.write("\r\n".getBytes(StandardCharsets.ISO_8859_1));
+                        rawOut.flush();
+                    }
+                    rawOut.write("0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+                    rawOut.flush();
+                } finally {
+                    try { upIn.close(); } catch (Throwable ignored) {}
+                }
+                return;
+            }
+
+            ByteArrayOutputStream respBuf = new ByteArrayOutputStream();
+            if (upIn != null) {
+                try {
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = upIn.read(buf)) != -1) {
+                        respBuf.write(buf, 0, n);
+                    }
+                } finally {
+                    try { upIn.close(); } catch (Throwable ignored) {}
+                }
+            }
+            writeBmoeProxySimpleResponse(rawOut, status, reason, respCt, respBuf.toByteArray(), corsOrigin);
+        } catch (Throwable err) {
+            try {
+                OutputStream errOut = client.getOutputStream();
+                String msg = err.getMessage() != null ? err.getMessage() : "bmoe proxy upstream error";
+                byte[] payload = ("{\"error\":" + JSONObject.quote(msg) + "}").getBytes(StandardCharsets.UTF_8);
+                writeBmoeProxySimpleResponse(errOut, 502, "Bad Gateway", "application/json; charset=utf-8", payload, null);
+            } catch (Throwable ignored) {
+                // client already closed
+            }
+        } finally {
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Throwable ignored) {}
+            }
+            try { client.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void probeBmoeBootTelemetryFromEvents(int internalPort) {
+        if (bmoeODirect >= 0) return;
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL("http://127.0.0.1:" + internalPort + "/api/events").openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(600);
+            conn.setReadTimeout(350);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Accept", "text/event-stream");
+            conn.setRequestProperty("Connection", "close");
+            if (conn.getResponseCode() != 200) return;
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                long until = System.currentTimeMillis() + 350L;
+                int lines = 0;
+                String line;
+                while (lines < 160 && System.currentTimeMillis() < until && (line = br.readLine()) != null) {
+                    lines++;
+                    String candidate = line;
+                    if (line.startsWith("data:")) {
+                        String jsonPart = line.substring(5).trim();
+                        if (jsonPart.startsWith("{")) {
+                            try {
+                                JSONObject obj = new JSONObject(jsonPart);
+                                String msg = obj.optString("message", "");
+                                if (!msg.isEmpty()) candidate = msg;
+                            } catch (Throwable ignored) {
+                                // keep raw line
+                            }
+                        }
+                    }
+                    if (candidate.contains("o_direct") || candidate.contains("expert streaming") || candidate.contains("buffered I/O") || candidate.contains("moe-stream:") || candidate.contains("moe-cache:")) {
+                        parseBmoeTelemetryLine(candidate);
+                        if (bmoeODirect >= 0) break;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // read timeout is expected on SSE stream
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     private String launchBmoeProcessOnce(
         File bmoeBin,
         File modelFile,
@@ -6376,6 +6809,9 @@ public class KoraOnDevicePlugin extends Plugin {
     ) throws Exception {
         final boolean replaySavedPlan = savedRunIdToReplay != null && !savedRunIdToReplay.isEmpty();
         final int effCtx = Math.max(512, contextSize);
+        stopBmoeCorsProxy();
+        final int internalRequestedPort = allocateBmoeInternalPort(requestedPort);
+        bmoeInternalPort = internalRequestedPort;
         llamaPort = requestedPort;
         llamaLoadedModel = modelFile.getName();
         llamaLoadedPath = modelFile.getAbsolutePath();
@@ -6398,6 +6834,7 @@ public class KoraOnDevicePlugin extends Plugin {
         bmoeExternalBaseUrl = "";
         bmoePlanReused = replaySavedPlan;
         bmoeODirect = -1;
+        bmoeODirectLine = "";
         bmoeIoThreads = 0;
         bmoeCacheAllocatedMb = 0;
         bmoeExpertCount = 0;
@@ -6439,7 +6876,7 @@ public class KoraOnDevicePlugin extends Plugin {
         cmd.add("--host");
         cmd.add("127.0.0.1");
         cmd.add("--port");
-        cmd.add(String.valueOf(requestedPort));
+        cmd.add(String.valueOf(internalRequestedPort));
         cmd.add("--port-fallback");
         cmd.add("--port-file");
         cmd.add(portFile.getAbsolutePath());
@@ -6465,8 +6902,7 @@ public class KoraOnDevicePlugin extends Plugin {
         cmd.add("http://localhost");
         cmd.add("--allow-origin");
         cmd.add("capacitor://localhost");
-        cmd.add("--api-key");
-        cmd.add(getOrCreateLocalLlmApiToken());
+        cmd.add("--no-api-key");
         cmd.add(replaySavedPlan ? "--no-auto" : "--auto");
         if (cacheMb > 0) {
             cmd.add("--cache-mb");
@@ -6550,7 +6986,7 @@ public class KoraOnDevicePlugin extends Plugin {
             }
         });
 
-        int activePort = requestedPort;
+        int activeInternalPort = internalRequestedPort;
         boolean portFileDetected = false;
         boolean replayTriggered = !replaySavedPlan;
         long deadline = System.currentTimeMillis() + timeoutMs;
@@ -6575,16 +7011,16 @@ public class KoraOnDevicePlugin extends Plugin {
             if (!portFileDetected) {
                 int bound = readPortFileInt(portFile);
                 if (bound > 0) {
-                    activePort = bound;
-                    llamaPort = bound;
+                    activeInternalPort = bound;
+                    bmoeInternalPort = bound;
                     portFileDetected = true;
                 }
             }
             if (portFileDetected && !replayTriggered) {
-                LocalHttpProbe infoProbe = probeLocalHttpJson("http://127.0.0.1:" + activePort + "/api/info", "GET", null, 1200);
+                LocalHttpProbe infoProbe = probeLocalHttpJson("http://127.0.0.1:" + activeInternalPort + "/api/info", "GET", null, 1200);
                 if (infoProbe.code == 200) {
                     String payload = "{\"id\":" + JSONObject.quote(savedRunIdToReplay) + "}";
-                    LocalHttpProbe loadRes = probeLocalHttpJson("http://127.0.0.1:" + activePort + "/api/runs/load", "POST", payload, 5000);
+                    LocalHttpProbe loadRes = probeLocalHttpJson("http://127.0.0.1:" + activeInternalPort + "/api/runs/load", "POST", payload, 5000);
                     if (loadRes.code >= 200 && loadRes.code < 300) {
                         replayTriggered = true;
                     } else {
@@ -6593,12 +7029,27 @@ public class KoraOnDevicePlugin extends Plugin {
                     }
                 }
             }
-            if (replayTriggered && checkBmoeReadyOnModelsEndpoint(activePort)) {
-                llamaPort = activePort;
+            if (replayTriggered && checkBmoeReadyOnModelsEndpoint(activeInternalPort)) {
+                // Allow initial stderr lines (e.g. expert streaming ON ... o_direct=1) to flush into telemetry cache
+                for (int w = 0; w < 4 && bmoeODirect < 0; w++) {
+                    Thread.sleep(50);
+                }
+                if (bmoeODirect < 0) {
+                    probeBmoeBootTelemetryFromEvents(activeInternalPort);
+                }
+                int boundProxyPort = startBmoeCorsProxy(requestedPort, activeInternalPort);
+                if (boundProxyPort <= 0) {
+                    forceKillProcessNow(proc);
+                    stopLlamaInternal();
+                    return "BigMoeOnEdge 로컬 CORS 브릿지 포트 바인딩에 실패했습니다.";
+                }
+                bmoeInternalPort = activeInternalPort;
+                bmoeProxyPort = boundProxyPort;
+                llamaPort = boundProxyPort;
                 return null;
             }
             if (portFileDetected && replayTriggered) {
-                String fastErr = checkBmoeLoadFailedFast(activePort);
+                String fastErr = checkBmoeLoadFailedFast(activeInternalPort);
                 if (fastErr != null) {
                     String tail30 = getLlamaLogTailLines(30);
                     forceKillProcessNow(proc);
@@ -6716,11 +7167,15 @@ public class KoraOnDevicePlugin extends Plugin {
             ret.put("engineKind", alive ? llamaEngineKind : (bmoeLoading ? "bmoe" : ""));
             ret.put("activeBackend", isBmoeActive ? llamaActiveBackend : "");
             ret.put("port", llamaPort);
+            ret.put("baseUrl", "http://127.0.0.1:" + llamaPort + "/v1");
+            ret.put("internalPort", bmoeInternalPort);
+            ret.put("proxyActive", bmoeProxyServer != null && !bmoeProxyServer.isClosed());
             ret.put("dataDir", dataDir.getAbsolutePath());
             ret.put("planCached", hasCachedPlan);
             ret.put("planReused", isBmoeActive && bmoePlanReused);
             ret.put("planSummary", isBmoeActive ? bmoePlanSummary : "");
             ret.put("oDirect", isBmoeActive ? bmoeODirect : -1);
+            ret.put("oDirectLine", isBmoeActive ? bmoeODirectLine : "");
             ret.put("ioThreads", isBmoeActive ? bmoeIoThreads : 0);
             ret.put("cacheAllocatedMb", isBmoeActive ? bmoeCacheAllocatedMb : 0);
             ret.put("expertCount", isBmoeActive ? bmoeExpertCount : 0);
@@ -10922,6 +11377,7 @@ public class KoraOnDevicePlugin extends Plugin {
     }
 
     private boolean stopLlamaInternal() {
+        stopBmoeCorsProxy();
         Process p = llamaProcess;
         boolean wasRunning = (p != null && p.isAlive()) || bmoeExternalActive;
         llamaProcess = null;
@@ -10931,6 +11387,9 @@ public class KoraOnDevicePlugin extends Plugin {
         bmoeLoading = false;
         bmoePlanReused = false;
         bmoeODirect = -1;
+        bmoeODirectLine = "";
+        bmoeInternalPort = 0;
+        bmoeProxyPort = 0;
         bmoeIoThreads = 0;
         bmoeCacheAllocatedMb = 0;
         bmoeExpertCount = 0;
@@ -10988,15 +11447,24 @@ public class KoraOnDevicePlugin extends Plugin {
 
     private void parseBmoeTelemetryLine(String line) {
         if (line == null || line.isEmpty()) return;
-        String lower = line.toLowerCase(Locale.ROOT);
+        String trimmed = line.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
         if (lower.contains("o_direct returns wrong data") || lower.contains("using buffered i/o")) {
             bmoeODirect = 0;
+            if (bmoeODirectLine.isEmpty() || !bmoeODirectLine.toLowerCase(Locale.ROOT).contains("o_direct=")) {
+                bmoeODirectLine = trimmed;
+            }
         }
-        Matcher mDirect = BMOE_ODIRECT_PAT.matcher(line);
+        Matcher mDirect = BMOE_ODIRECT_PAT.matcher(trimmed);
         if (mDirect.find()) {
-            try {
-                bmoeODirect = Integer.parseInt(mDirect.group(1));
-            } catch (NumberFormatException ignored) {}
+            String rawVal = mDirect.group(1);
+            if ("1".equals(rawVal) || "true".equalsIgnoreCase(rawVal)) {
+                bmoeODirect = 1;
+                bmoeODirectLine = trimmed;
+            } else if ("0".equals(rawVal) || "false".equalsIgnoreCase(rawVal)) {
+                bmoeODirect = 0;
+                bmoeODirectLine = trimmed;
+            }
         }
         Matcher mIo = BMOE_IO_THREADS_PAT.matcher(line);
         if (mIo.find()) {

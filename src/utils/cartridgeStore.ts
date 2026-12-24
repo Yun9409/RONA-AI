@@ -237,7 +237,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_chat',
     icon: 'message',
     accent: '#3B82F6',
-    mounted: false,
+    mounted: true,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -355,6 +355,19 @@ function mergeCartridgesList(savedList: KoraCartridge[]): KoraCartridge[] {
       }
       merged.push({ ...b });
     }
+  }
+  // One-time migration: when 채팅 moves from featured cards down into 다른 워크스페이스,
+  // ensure existing profiles mount pack-chat once so it stays immediately accessible.
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('rona_home_chat_demoted_v1') !== '1') {
+      const chatEntry = merged.find((m) => m.id === 'pack-chat');
+      if (chatEntry && !chatEntry.mounted) {
+        chatEntry.mounted = true;
+      }
+      localStorage.setItem('rona_home_chat_demoted_v1', '1');
+    }
+  } catch {
+    // ignore storage errors
   }
   return merged;
 }

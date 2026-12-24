@@ -56,6 +56,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
   );
   const [reloadNonce, setReloadNonce] = useState(0);
   const [updatePendingReload, setUpdatePendingReload] = useState(false);
+  const [syncPendingReload, setSyncPendingReload] = useState(false);
 
   const pendingFlushAckRef = useRef<{ requestId: string; onAck: () => void } | null>(null);
 
@@ -394,6 +395,23 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
     };
   }, [isNative, reloadNonce]);
 
+  useEffect(() => {
+    const onRisuSyncUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ pulledCount?: number; dbUpdated?: boolean }>).detail;
+      if (!detail?.dbUpdated) return;
+      if (!isActiveRef.current) {
+        // Reload dormant iframe immediately so synced RisuAI DB is visible on next open
+        iframeLoadedRef.current = false;
+        setSyncPendingReload(false);
+        setReloadNonce((n) => n + 1);
+      } else {
+        setSyncPendingReload(true);
+      }
+    };
+    window.addEventListener('kora:risu-sync-updated', onRisuSyncUpdated);
+    return () => window.removeEventListener('kora:risu-sync-updated', onRisuSyncUpdated);
+  }, []);
+
   // Run silent OTA update check in the background when enabled
   useEffect(() => {
     if (bundleStatus !== 'ready' || !isNative || !settings.risuAutoUpdate) return;
@@ -438,19 +456,34 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
 
   return (
     <div className="kora-studio-canvas relative flex-1 flex flex-col min-h-0 w-full overflow-hidden">
-      {updatePendingReload && (
-        <div className="absolute top-2.5 right-3 z-20">
-          <button
-            type="button"
-            onClick={() => {
-              setUpdatePendingReload(false);
-              scheduleDelayedReload();
-            }}
-            className="kora-btn-primary h-8 px-3 rounded-full text-[11px] font-semibold shadow-lg flex items-center justify-center gap-1.5 whitespace-nowrap"
-          >
-            <RefreshCw className="w-3 h-3" />
-            새 버전 적용
-          </button>
+      {(updatePendingReload || syncPendingReload) && (
+        <div className="absolute top-2.5 right-3 z-20 flex items-center gap-1.5">
+          {syncPendingReload && (
+            <button
+              type="button"
+              onClick={() => {
+                setSyncPendingReload(false);
+                scheduleDelayedReload();
+              }}
+              className="kora-btn-primary h-8 px-3 rounded-full text-[11px] font-semibold shadow-lg flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <RefreshCw className="w-3 h-3" />
+              동기화 데이터 반영
+            </button>
+          )}
+          {updatePendingReload && (
+            <button
+              type="button"
+              onClick={() => {
+                setUpdatePendingReload(false);
+                scheduleDelayedReload();
+              }}
+              className="kora-btn-primary h-8 px-3 rounded-full text-[11px] font-semibold shadow-lg flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <RefreshCw className="w-3 h-3" />
+              새 버전 적용
+            </button>
+          )}
         </div>
       )}
 

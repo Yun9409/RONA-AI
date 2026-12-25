@@ -308,7 +308,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                    작가의 노트 깊이 (Depth)
+                    작가의 노트 깊이
                   </label>
                   <NumericInput
                     value={session.authorNoteDepth}
@@ -323,7 +323,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                  작가의 노트 (Author&apos;s Note — 최근 N번째 턴 깊이에 강제 주입)
+                  작가의 노트 · 최근 턴 깊이 주입
                 </label>
                 <textarea
                   rows={3}
@@ -337,7 +337,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                    장기기억 / 대화 요약 메모리 (HypaMemory / SupaMemory 역할)
+                    장기 기억 · 대화 요약 메모리
                   </label>
                   <button
                     type="button"
@@ -370,7 +370,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
               <label className="kora-glass-tile flex items-center justify-between gap-3 p-3 rounded-xl cursor-pointer">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                    첫 인사말 프롬프트 전송 제외 (firstMessageDisabled)
+                    첫 인사말 프롬프트 전송 제외
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
                     채팅창 화면에는 첫 인사말을 유지하되 LLM 컨텍스트 전송 시 제외합니다
@@ -471,7 +471,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                    별칭 / {'{{char}}'} 치환명 (Nickname · 선택)
+                    별칭 · {'{{char}}'} 치환명
                   </label>
                   <input
                     type="text"
@@ -529,7 +529,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                  제작자 노트 (Creator&apos;s Notes — 참고용, LLM 미전송)
+                  제작자 노트 · 참고용
                 </label>
                 <textarea
                   rows={3}
@@ -555,7 +555,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                    기본 첫 인사말 (First Message #1)
+                    기본 첫 인사말
                   </label>
                   <button
                     type="button"
@@ -578,7 +578,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
               <div className="space-y-2 pt-2 border-t border-slate-200/60 dark:border-white/[0.08]">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    대체 인사말 (Alternate Greetings · {card.alternateGreetings.length}개)
+                    대체 인사말 · {card.alternateGreetings.length}개
                   </span>
                   <button
                     type="button"
@@ -677,7 +677,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                  글로벌 노트 덮어쓰기 (Replace Global Note / {'{{ujb}}'})
+                  글로벌 노트 덮어쓰기 · {'{{ujb}}'}
                 </label>
                 <textarea
                   rows={3}
@@ -853,7 +853,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                 <label className="kora-glass-tile flex items-center justify-between gap-3 p-3 rounded-xl cursor-pointer">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                      큰 초상화 표시 (largePortrait)
+                      큰 초상화 표시
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       캐릭터 일러스트 에셋 크기 확대
@@ -872,7 +872,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                 <label className="kora-glass-tile flex items-center justify-between gap-3 p-3 rounded-xl cursor-pointer">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                      큰따옴표 자동 제거 (removedQuotes)
+                      큰따옴표 자동 제거
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       출력 화면에서 &quot; &quot; 따옴표 제거
@@ -946,7 +946,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                   </div>
                   <div>
                     <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                      토큰 예산 (Budget)
+                      토큰 예산
                     </label>
                     <NumericInput
                       value={loreSettings.tokenBudget}
@@ -1146,7 +1146,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                                   }
                                   className="accent-[#3B9EFF]"
                                 />
-                                2차 키워드 AND 조건 (Selective)
+                                2차 키워드 AND 조건
                               </label>
 
                               <label className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
@@ -1338,9 +1338,10 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                             </div>
                             <div>
                               <label className="block text-[11px] text-slate-500 mb-1">
-                                실행 단계 (Phase)
+                                실행 단계
                               </label>
                               <select
+                                aria-label="정규식 실행 단계"
                                 value={rx.phase}
                                 onChange={(e) =>
                                   handleUpdateRegexScript(rx.id, {
@@ -1349,15 +1350,15 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                                 }
                                 className="kora-input w-full h-9 px-2 rounded-lg text-xs font-mono text-slate-900 dark:text-slate-100"
                               >
-                                <option value="editdisplay">editdisplay (화면 표시)</option>
-                                <option value="editoutput">editoutput (모델 응답)</option>
-                                <option value="editinput">editinput (내 입력)</option>
-                                <option value="editprocess">editprocess (프롬프트 전송)</option>
+                                <option value="editdisplay">화면 표시 · editdisplay</option>
+                                <option value="editoutput">모델 응답 · editoutput</option>
+                                <option value="editinput">내 입력 · editinput</option>
+                                <option value="editprocess">프롬프트 전송 · editprocess</option>
                               </select>
                             </div>
                             <div>
                               <label className="block text-[11px] text-slate-500 mb-1">
-                                정규식 플래그 (Flags)
+                                정규식 플래그
                               </label>
                               <input
                                 type="text"
@@ -1373,7 +1374,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
 
                           <div>
                             <label className="block text-[11px] text-slate-500 mb-1">
-                              패턴 (Pattern / In)
+                              검색 패턴
                             </label>
                             <textarea
                               rows={2}
@@ -1387,7 +1388,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
 
                           <div>
                             <label className="block text-[11px] text-slate-500 mb-1">
-                              치환 문자열 (Out — CBS·HTML 태그 사용 가능)
+                              치환 문자열 · CBS·HTML 지원
                             </label>
                             <textarea
                               rows={4}
@@ -1422,7 +1423,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
 
           {/* Block 8: CBS Variables (scriptState / defaultVariables) & Background HTML */}
           <CollapsibleBlock
-            title="CBS 변수 상태 (scriptState) · 백그라운드 HTML/CSS"
+            title="CBS 변수 상태 · 배경 HTML/CSS"
             subtitle={`활성 변수 ${Object.keys(mergedScriptState).length}개 · ${
               card.backgroundHTML ? '커스텀 CSS 있음' : '커스텀 CSS 없음'
             }`}
@@ -1503,7 +1504,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
 
               <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.08]">
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                  카드 기본 변수 선언 (defaultVariables · 줄바꿈 `key=value`)
+                  카드 기본 변수 선언 · 줄바꿈 `key=value`
                 </label>
                 <textarea
                   rows={3}

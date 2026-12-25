@@ -7,7 +7,7 @@
 @font-face {
   font-family: "KoraSystemFont";
   src: url("/_kora_system_font");
-  font-weight: 100 900;
+  font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
@@ -70,12 +70,12 @@
     --kora-accent: #29B6F6;
     --kora-accent-hover: #38BDF8;
     --kora-accent-ink: #FFFFFF;
-    --kora-accent-text: #0284C7;
+    --kora-accent-text: #0369A1;
     --kora-accent-soft: rgba(41, 182, 246, 0.14);
     --kora-tonal-bg: #E0F4FE;
     --kora-tonal-text: #0369A1;
     --kora-badge-new-bg: #E0F4FE;
-    --kora-badge-new-text: #0284C7;
+    --kora-badge-new-text: #0369A1;
     --kora-cyan: #38BDF8;
     --kora-danger: #FB7185;
     --kora-surface-glow: #29B6F6;
@@ -112,6 +112,25 @@
     --safe-bottom: 0px;
     --safe-left: 0px;
     --safe-right: 0px;
+  }
+
+  html,
+  body,
+  strong,
+  b,
+  em,
+  i {
+    font-synthesis: weight style;
+  }
+
+  strong,
+  b {
+    font-weight: 700;
+  }
+
+  em,
+  i {
+    font-style: italic;
   }
 
   .dark {
@@ -543,13 +562,16 @@
   height: 100%;
 }
 
-/* Pause ambient water motion when user disables smooth motion or local SD generation runs */
+/* Pause ambient water motion when off home, smooth motion disabled, or inference runs */
 :root[data-smooth-motion="off"] .kora-caustic-orbit,
 :root[data-smooth-motion="off"] .kora-caustic-swell,
 :root[data-smooth-motion="off"] .kora-water-track,
 :root[data-sd-generating="true"] .kora-caustic-orbit,
 :root[data-sd-generating="true"] .kora-caustic-swell,
-:root[data-sd-generating="true"] .kora-water-track {
+:root[data-sd-generating="true"] .kora-water-track,
+:root[data-ambient-paused="true"] .kora-caustic-orbit,
+:root[data-ambient-paused="true"] .kora-caustic-swell,
+:root[data-ambient-paused="true"] .kora-water-track {
   animation-play-state: paused !important;
 }
 
@@ -713,6 +735,13 @@
   .kora-btn-primary:hover:not(:disabled) {
     background-color: var(--kora-accent-hover);
   }
+}
+
+:root:not(.dark) .kora-btn-primary {
+  background-color: #0369A1;
+}
+:root:not(.dark) .kora-btn-primary:hover:not(:disabled) {
+  background-color: #0284C7;
 }
 
 .kora-btn-primary:active:not(:disabled) {

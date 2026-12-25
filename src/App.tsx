@@ -20,9 +20,11 @@ import type {
 } from './types/studio';
 import {
   DEFAULT_ENGINE_SETTINGS,
+  GENERATED_ASSETS,
   INITIAL_CHARACTERS,
   INITIAL_MODELS,
   INITIAL_PRESETS,
+  LEGACY_CHAR_ARIA_AVATAR_PATH,
 } from './data/defaults';
 import { HomeLauncher, type LaunchOrigin } from './components/HomeLauncher';
 import { KoraLogo } from './components/KoraLogo';
@@ -47,6 +49,7 @@ import {
   loadPersistedHomeTileOpacity,
   savePersistedHomeTileOpacity,
 } from './utils/tileOpacity';
+import { dataUrlToUint8Array, hasOpenTypeFvarTable } from './utils/fontUtils';
 import {
   DEFAULT_LTM_SETTINGS,
   INITIAL_GROUP_WORLDVIEWS,
@@ -217,6 +220,7 @@ import {
   isPcServerFeatureEnabled,
   normalizePcServerSettingsPatch,
   PC_SERVER_WARNING_EVENT,
+  resolveOfflineFallbackLlmSettings,
   type PcServerWarningEventDetail,
 } from './utils/pcServerClient';
 
@@ -233,6 +237,36 @@ const GROUP_WORLDVIEWS_KEY = 'kora_group_worldviews_v1';
 const GROUP_SESSIONS_KEY = 'kora_group_sessions_v1';
 const LTM_MEMORIES_KEY = 'kora_ltm_memories_v1';
 const LTM_SETTINGS_KEY = 'kora_ltm_settings_v1';
+const MAX_SYNC_LOCAL_STORAGE_MIRROR_CHARS = 196_608;
+
+function writeBoundedLocalStorageMirror(storageKey: string, value: unknown): void {
+  try {
+    const serialized = JSON.stringify(value);
+    if (serialized.length > MAX_SYNC_LOCAL_STORAGE_MIRROR_CHARS) {
+      return;
+    }
+    localStorage.setItem(storageKey, serialized);
+  } catch {
+    // IndexedDB holds the unlimited primary copy
+  }
+}
+
+function migrateLegacyCharacterDefaults(list: CharacterCard[]): CharacterCard[] {
+  let changed = false;
+  const next = list.map((c) => {
+    if (!c) return c;
+    const nextAvatar =
+      c.avatar === LEGACY_CHAR_ARIA_AVATAR_PATH ? GENERATED_ASSETS.charAria : c.avatar;
+    const nextName =
+      c.id === 'char-aria-01' && c.name === '아리아 (샘플 캐릭터)' ? '아리아' : c.name;
+    if (nextAvatar !== c.avatar || nextName !== c.name) {
+      changed = true;
+      return { ...c, avatar: nextAvatar, name: nextName };
+    }
+    return c;
+  });
+  return changed ? next : list;
+}
 
 interface FastSettingsEnvelope {
   savedAt: number;
@@ -615,6 +649,7 @@ export default function App() {
   });
   const loadedCustomFontFaceRef = useRef<FontFace | null>(null);
   const loadedSystemFontFaceRef = useRef<FontFace | null>(null);
+  const loadedSystemBoldFontFaceRef = useRef<FontFace | null>(null);
   const customFontDataUrlRef = useRef('');
   customFontDataUrlRef.current = customFont.dataUrl;
   const [dropletEvent, setDropletEvent] = useState<DropletLaunchEvent | null>(null);
@@ -734,43 +769,86 @@ export default function App() {
     });
   }, [installedRonaModules]);
 
+  const refreshNativeSystemFontFaces = useCallback(async (cacheBust?: number) => {
+    if (customFontDataUrlRef.current || typeof FontFace === 'undefined' || !document.fonts) {
+      return;
+    }
+    const qs = cacheBust ? `?v=${cacheBust}` : '';
+    try {
+      const regRes = await fetch(`/_kora_system_font${qs}`);
+      if (!regRes.ok) return;
+      const regBuf = await regRes.arrayBuffer();
+      if (regBuf.byteLength <= 1024) return;
+      const isVariable = hasOpenTypeFvarTable(regBuf);
+      const prevReg = loadedSystemFontFaceRef.current;
+      const prevBold = loadedSystemBoldFontFaceRef.current;
+      const freshReg = new FontFace('KoraSystemFont', regBuf, {
+        weight: isVariable ? '100 900' : '400',
+        style: 'normal',
+        display: 'swap',
+      });
+      const loadedReg = await freshReg.load();
+      if (prevReg) {
+        try {
+          document.fonts.delete(prevReg);
+        } catch {
+          // Ignore
+        }
+      }
+      document.fonts.add(loadedReg);
+      loadedSystemFontFaceRef.current = loadedReg;
+
+      if (prevBold) {
+        try {
+          document.fonts.delete(prevBold);
+        } catch {
+          // Ignore
+        }
+        loadedSystemBoldFontFaceRef.current = null;
+      }
+
+      if (!isVariable) {
+        try {
+          const boldRes = await fetch(`/_kora_system_font_bold${qs}`);
+          if (boldRes.ok && boldRes.status === 200) {
+            const boldBuf = await boldRes.arrayBuffer();
+            if (boldBuf.byteLength > 1024) {
+              const freshBold = new FontFace('KoraSystemFont', boldBuf, {
+                weight: '700',
+                style: 'normal',
+                display: 'swap',
+              });
+              const loadedBold = await freshBold.load();
+              document.fonts.add(loadedBold);
+              loadedSystemBoldFontFaceRef.current = loadedBold;
+            }
+          }
+        } catch {
+          // Companion bold font is optional; Chromium synthesizes bold from weight 400
+        }
+      }
+    } catch {
+      // Ignore transient system font fetch errors
+    }
+  }, []);
+
   // Auto-sync newly generated WebUI images & refresh system font whenever returning from native Activity
   useEffect(() => {
     if (!isNativeAndroidApp()) return;
+    void refreshNativeSystemFontFaces();
     const onNativeResume = () => {
       void import('./utils/imageGalleryIdb')
         .then(({ syncUnifiedGalleryFromNative }) =>
           syncUnifiedGalleryFromNative(undefined, { drainAll: true })
         )
         .catch(() => undefined);
-      if (!customFontDataUrlRef.current && typeof FontFace !== 'undefined' && document.fonts) {
-        const prevFace = loadedSystemFontFaceRef.current;
-        const freshFace = new FontFace(
-          'KoraSystemFont',
-          `url("/_kora_system_font?v=${Date.now()}")`,
-          { weight: '100 900', style: 'normal', display: 'swap' }
-        );
-        void freshFace
-          .load()
-          .then((loaded) => {
-            if (prevFace) {
-              try {
-                document.fonts.delete(prevFace);
-              } catch {
-                // Ignore
-              }
-            }
-            document.fonts.add(loaded);
-            loadedSystemFontFaceRef.current = loaded;
-          })
-          .catch(() => undefined);
-      }
+      void refreshNativeSystemFontFaces(Date.now());
     };
     window.addEventListener('kora:native-resume', onNativeResume);
     return () => window.removeEventListener('kora:native-resume', onNativeResume);
-  }, []);
+  }, [refreshNativeSystemFontFaces]);
 
-  // Dynamically load/unload user custom font file via FontFace API
+  // Dynamically load/unload user custom font file via FontFace API (fvar-aware weight registration)
   useEffect(() => {
     if (typeof FontFace === 'undefined' || !document.fonts) return;
     const prevFace = loadedCustomFontFaceRef.current;
@@ -786,10 +864,12 @@ export default function App() {
       return;
     }
     let cancelled = false;
+    const fontBytes = dataUrlToUint8Array(customFont.dataUrl);
+    const isVariable = fontBytes ? hasOpenTypeFvarTable(fontBytes) : false;
     const face = new FontFace(
       'KoraCustomFont',
       `url("${customFont.dataUrl}")`,
-      { weight: '100 900', style: 'normal', display: 'swap' }
+      { weight: isVariable ? '100 900' : '400', style: 'normal', display: 'swap' }
     );
     void face
       .load()
@@ -1089,8 +1169,10 @@ export default function App() {
   }, [stepBackNavigation]);
 
   const [characters, setCharacters] = useState<CharacterCard[]>(() =>
-    loadSavedState('characters', INITIAL_CHARACTERS).filter(
-      (c) => c && !isSyncTombstonedAt('characters', `char:${c.id}`, readEntityTimestampMs(c, 0))
+    migrateLegacyCharacterDefaults(
+      loadSavedState('characters', INITIAL_CHARACTERS).filter(
+        (c) => c && !isSyncTombstonedAt('characters', `char:${c.id}`, readEntityTimestampMs(c, 0))
+      )
     )
   );
   const charactersRef = useRef<CharacterCard[]>(characters);
@@ -1219,10 +1301,8 @@ export default function App() {
   useEffect(() => {
     if (!storageHydrated) return;
     schedulePersistedWrite(PERSIST_KEYS.GROUP_WORLDVIEWS, groupWorldviews);
-    try {
-      localStorage.setItem(GROUP_WORLDVIEWS_KEY, JSON.stringify(groupWorldviews));
-    } catch {
-      // IndexedDB holds the unlimited primary copy
+    if (groupWorldviews.length <= 30) {
+      writeBoundedLocalStorageMirror(GROUP_WORLDVIEWS_KEY, groupWorldviews);
     }
     if (immediatePersistFlushRef.current) {
       immediatePersistFlushRef.current = false;
@@ -1241,10 +1321,9 @@ export default function App() {
     const snap = pendingGroupMirrorRef.current;
     if (!snap) return;
     pendingGroupMirrorRef.current = null;
-    try {
-      localStorage.setItem(GROUP_SESSIONS_KEY, JSON.stringify(snap));
-    } catch {
-      // IndexedDB holds the unlimited primary copy
+    const totalMsgs = snap.reduce((acc, s) => acc + (s.messages?.length || 0), 0);
+    if (totalMsgs <= 250) {
+      writeBoundedLocalStorageMirror(GROUP_SESSIONS_KEY, snap);
     }
   }, []);
 
@@ -1280,10 +1359,8 @@ export default function App() {
   useEffect(() => {
     if (!storageHydrated) return;
     schedulePersistedWrite(PERSIST_KEYS.LTM_MEMORIES, ltmMemories);
-    try {
-      localStorage.setItem(LTM_MEMORIES_KEY, JSON.stringify(ltmMemories));
-    } catch {
-      // IndexedDB holds the unlimited primary copy
+    if (ltmMemories.length <= 200) {
+      writeBoundedLocalStorageMirror(LTM_MEMORIES_KEY, ltmMemories);
     }
     if (immediatePersistFlushRef.current) {
       immediatePersistFlushRef.current = false;
@@ -1451,15 +1528,19 @@ export default function App() {
         if (core) {
           const coreCharMap = new Map<string, CharacterCard>();
           if (Array.isArray(core.characters)) {
-            const visibleChars = core.characters.filter(
-              (c) => c && !isSyncTombstonedAt('characters', `char:${c.id}`, readEntityTimestampMs(c, 0))
+            const visibleChars = migrateLegacyCharacterDefaults(
+              core.characters.filter(
+                (c) => c && !isSyncTombstonedAt('characters', `char:${c.id}`, readEntityTimestampMs(c, 0))
+              )
             );
             for (const c of visibleChars) coreCharMap.set(c.id, c);
             setCharacters(mergeAvatars(visibleChars));
           } else if (Object.keys(storedAvatarMap).length > 0) {
             setCharacters((prev) =>
-              mergeAvatars(
-                prev.filter((c) => c && !isSyncTombstonedAt('characters', `char:${c.id}`, readEntityTimestampMs(c, 0)))
+              migrateLegacyCharacterDefaults(
+                mergeAvatars(
+                  prev.filter((c) => c && !isSyncTombstonedAt('characters', `char:${c.id}`, readEntityTimestampMs(c, 0)))
+                )
               )
             );
           }
@@ -1964,6 +2045,13 @@ export default function App() {
     if (!snap) return;
     pendingCoreMirrorRef.current = null;
     try {
+      let totalCoreMessages = 0;
+      for (const sessions of Object.values(snap.sessionsByChar)) {
+        for (const s of sessions) totalCoreMessages += s.messages?.length || 0;
+      }
+      if (snap.characters.length > 40 || totalCoreMessages > 300) {
+        return;
+      }
       const compactCharacters = snap.characters.map((c) => ({
         ...c,
         avatar: c.avatar.length > 220_000 ? '' : c.avatar,
@@ -1986,14 +2074,11 @@ export default function App() {
           ),
         }));
       }
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          ...snap.fullPayload,
-          characters: compactCharacters,
-          sessionsByChar: compactSessionsByChar,
-        })
-      );
+      writeBoundedLocalStorageMirror(STORAGE_KEY, {
+        ...snap.fullPayload,
+        characters: compactCharacters,
+        sessionsByChar: compactSessionsByChar,
+      });
     } catch {
       // IndexedDB safely holds the full unlimited dataset regardless of localStorage size
     }
@@ -2132,8 +2217,9 @@ export default function App() {
       }),
       onApplyPulled: (patch) => {
         if (patch.characters) {
-          setCharacters(patch.characters);
-          for (const card of patch.characters) {
+          const migratedPulled = migrateLegacyCharacterDefaults(patch.characters);
+          setCharacters(migratedPulled);
+          for (const card of migratedPulled) {
             if (card.avatar) {
               void updateCharAvatarInIdb(card.id, card.avatar);
             }
@@ -2302,13 +2388,22 @@ export default function App() {
 
   const updateSettings = useCallback((rawPatch: Partial<EngineSettings>) => {
     // Server 모드(PC 서버)는 core 값('api' / 'custom_api') + 플래그로 표현하므로 패치를 한 곳에서 정규화합니다.
-    const patch = normalizePcServerSettingsPatch(rawPatch);
+    let patch = normalizePcServerSettingsPatch(rawPatch);
     if (patch.homeTileOpacity !== undefined) {
       const clampedTileOpacity = savePersistedHomeTileOpacity(patch.homeTileOpacity);
       patch.homeTileOpacity = clampedTileOpacity;
       applyHomeTileOpacityCssVars(clampedTileOpacity);
     }
     const prev = latestSettingsRef.current;
+    if (patch.pcServerEnabled === false) {
+      const fallbackPatch = resolveOfflineFallbackLlmSettings(
+        { ...prev, ...patch },
+        latestModelsRef.current
+      );
+      if (Object.keys(fallbackPatch).length > 0) {
+        patch = { ...patch, ...fallbackPatch };
+      }
+    }
     if (
       typeof patch.userPersonaName === 'string' &&
       patch.userPersonaName !== prev.userPersonaName &&
@@ -2482,6 +2577,27 @@ export default function App() {
       window.removeEventListener(PC_SERVER_WARNING_EVENT, onPcServerWarning);
     };
   }, [updateSettings, scheduleSdToastDismiss, schedulePcWarningDismiss, scheduleFlatDecodeDismiss]);
+
+  // Pause continuous ambient water CSS animations whenever off Home or inference is running
+  const [localInferenceBusy, setLocalInferenceBusy] = useState<boolean>(() => {
+    const snap = getLocalEngineActivitySnapshot();
+    return snap.busy || snap.activeLlmRequests > 0 || snap.activeImageRequests > 0;
+  });
+
+  useEffect(() => {
+    const unsub = subscribeLocalEngineActivity((snap) => {
+      setLocalInferenceBusy(
+        snap.busy || snap.activeLlmRequests > 0 || snap.activeImageRequests > 0
+      );
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.ambientPaused =
+      activeTab !== 'home' || localInferenceBusy ? 'true' : 'false';
+  }, [activeTab, localInferenceBusy]);
 
   // Bridge local LLM / image generation activity counts into native KoraKeepAliveService locks
   useEffect(() => {
@@ -4383,6 +4499,13 @@ export default function App() {
             onOpenSettings={(section) => {
               setSettingsInitialSection(section);
               navigateToTab('settings');
+            }}
+            onOpenServerHub={() => navigateToTab('server_hub')}
+            onOpenHwAccel={() => {
+              if (!getHwAccelModuleState().installed) {
+                installHwAccelModule();
+              }
+              navigateToTab('hw_accel');
             }}
             onOpenVault={() => setVaultOpen(true)}
             onCycleTheme={handleCycleTheme}

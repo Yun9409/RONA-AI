@@ -57,6 +57,7 @@ export interface SettingsCategoryGroup {
 
 export interface SettingsStatusHeroProps {
   activeEngineTab: 'api' | 'server' | 'local' | 'aicore';
+  isRemoteApiReady?: boolean;
   isDesktop: boolean;
   isNative: boolean;
   isAnyLocalLoadedInRam: boolean;
@@ -118,12 +119,14 @@ export const SettingsHomeMenu: React.FC<SettingsHomeMenuProps> = ({
 
   const activeEngineLabel =
     hero.activeEngineTab === 'local'
-      ? '로컬 엔진 활성'
+      ? '이 기기 엔진 활성'
       : hero.activeEngineTab === 'server'
         ? 'PC 서버 활성'
         : hero.activeEngineTab === 'aicore'
-          ? 'AICore 활성'
-          : '원격 API 활성';
+          ? 'AI Core 활성'
+          : hero.isRemoteApiReady === false
+            ? '외부 API 미설정'
+            : '외부 API 활성';
 
   return (
     <div className="space-y-5">
@@ -210,7 +213,7 @@ export const SettingsHomeMenu: React.FC<SettingsHomeMenuProps> = ({
             ) : (
               <Globe className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
             )}
-            <span className="truncate">원격 API</span>
+            <span className="truncate">외부 API</span>
           </button>
 
           <button
@@ -228,7 +231,7 @@ export const SettingsHomeMenu: React.FC<SettingsHomeMenuProps> = ({
             ) : (
               <Server className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
             )}
-            <span className="truncate">Server</span>
+            <span className="truncate">PC 서버</span>
           </button>
 
           <button
@@ -246,7 +249,7 @@ export const SettingsHomeMenu: React.FC<SettingsHomeMenuProps> = ({
             ) : (
               <Cpu className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
             )}
-            <span className="truncate">로컬</span>
+            <span className="truncate">이 기기</span>
           </button>
 
           {!hero.isDesktop && (
@@ -265,7 +268,7 @@ export const SettingsHomeMenu: React.FC<SettingsHomeMenuProps> = ({
               ) : (
                 <Sparkles className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
               )}
-              <span className="truncate">AICore</span>
+              <span className="truncate">AI Core</span>
             </button>
           )}
         </div>

@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { sanitizeRisuHtml } from '../utils/risuRenderer';
-import type { AppThemeMode } from '../types/studio';
+import type { AppThemeMode, ChatTextColorSettings } from '../types/studio';
 import { resolveEffectiveTheme } from '../utils/i18n';
+import {
+  DEFAULT_CHAT_TEXT_COLORS,
+  resolveChatColorsForTheme,
+} from '../utils/chatFormatting';
 
 export interface RisuCardButtonEvent {
   trigger: string;
@@ -13,6 +17,8 @@ interface RisuMessageViewProps {
   html: string;
   backgroundHTML?: string;
   theme: AppThemeMode;
+  chatTextColors?: ChatTextColorSettings;
+  isUser?: boolean;
   largePortrait?: boolean;
   chatFontSize?: number;
   chatLineHeight?: number;
@@ -30,6 +36,8 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
   html,
   backgroundHTML,
   theme,
+  chatTextColors,
+  isUser = false,
   largePortrait = false,
   chatFontSize = 15,
   chatLineHeight = 1.65,
@@ -62,12 +70,25 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
 
   const srcDoc = useMemo(() => {
     const isDark = resolveEffectiveTheme(theme) === 'dark';
-    const textColor = isDark ? '#ECEFF4' : '#1E293B';
+    const cfg = chatTextColors || DEFAULT_CHAT_TEXT_COLORS;
+    const colorActive = cfg.enabled && (!isUser || cfg.applyToUserMessages);
+    const resolvedPalette = resolveChatColorsForTheme(cfg, !isDark, isUser);
+    const textColor =
+      (colorActive && resolvedPalette.plainColor) || (isDark ? '#ECEFF4' : '#1E293B');
+    const boldColor = colorActive && resolvedPalette.boldColor ? resolvedPalette.boldColor : '';
+    const asteriskColor =
+      colorActive && resolvedPalette.asteriskColor ? resolvedPalette.asteriskColor : '';
     const mutedColor = isDark ? '#94A3B8' : '#64748B';
     const surfaceBg = isDark ? '#1A1E28' : '#F1F5F9';
     const borderColor = isDark ? '#2B3242' : '#CBD5E1';
     const portraitMaxWidth = largePortrait ? '460px' : '300px';
     const portraitMaxHeight = largePortrait ? '540px' : '360px';
+    const originPrefix =
+      typeof window !== 'undefined' &&
+      window.location?.origin &&
+      window.location.origin !== 'null'
+        ? window.location.origin
+        : '';
 
     return `<!doctype html>
 <html lang="ko">
@@ -76,6 +97,24 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data: blob: https: http:; media-src data: blob: https: http:; font-src data: https: http:;" />
 <style>
+  ${
+    originPrefix
+      ? `@font-face {
+    font-family: "KoraSystemFont";
+    src: url("${originPrefix}/_kora_system_font");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "KoraSystemFont";
+    src: url("${originPrefix}/_kora_system_font_bold");
+    font-weight: 700;
+    font-style: normal;
+    font-display: swap;
+  }`
+      : ''
+  }
   *, *::before, *::after { box-sizing: border-box; }
   :root {
     color-scheme: ${isDark ? 'dark' : 'light'};
@@ -88,12 +127,21 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
     min-height: 0 !important;
     background: transparent;
     color: ${textColor};
-    font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Noto Sans KR", system-ui, sans-serif;
+    font-family: "KoraCustomFont", "KoraSystemFont", "One UI Sans APP VF", "SamsungOne", -apple-system, BlinkMacSystemFont, "Pretendard", "Noto Sans KR", system-ui, sans-serif;
+    font-synthesis: weight style;
     font-size: ${chatFontSize}px;
     line-height: ${chatLineHeight};
     word-break: keep-all;
     overflow-wrap: break-word;
     overflow: hidden !important;
+  }
+  strong, b {
+    font-weight: 700;
+    font-synthesis: weight style;${boldColor ? `\n    color: ${boldColor};` : ''}
+  }
+  em, i {
+    font-style: ${colorActive && !resolvedPalette.asteriskItalic ? 'normal' : 'italic'};
+    font-synthesis: weight style;${asteriskColor ? `\n    color: ${asteriskColor};` : ''}
   }
   img, video {
     max-width: 100%;
@@ -339,7 +387,7 @@ ${cardStyles}
   <div id="kora-risu-root" class="chattext risu-chat">${html}</div>
 </body>
 </html>`;
-  }, [html, cardStyles, hasCardStyles, theme, largePortrait, chatFontSize, chatLineHeight]);
+  }, [html, cardStyles, hasCardStyles, theme, chatTextColors, isUser, largePortrait, chatFontSize, chatLineHeight, Boolean(onGenerateCodePrompt)]);
 
   useEffect(() => {
     const iframe = iframeRef.current;

@@ -699,6 +699,7 @@ const PresetForm: React.FC<PresetFormProps> = ({ sections, values, catalog, rec,
                 const opts = hasCurrent || !curStr ? baseOpts : [...baseOpts, [curStr, curStr] as [string, string]];
                 control = (
                   <select
+                    aria-label={f.label}
                     value={curStr}
                     onChange={(e) => onChange(f.key, f.numeric ? Number(e.target.value) : e.target.value)}
                     className={inputCls}
@@ -763,7 +764,7 @@ const PresetForm: React.FC<PresetFormProps> = ({ sections, values, catalog, rec,
               } else if (f.kind === 'model') {
                 const models = (catalog?.models || []).filter((m) => (f.cats || []).includes(m.category));
                 control = (
-                  <select value={String(cur || '')} onChange={(e) => onChange(f.key, e.target.value)} className={inputCls}>
+                  <select aria-label={f.label} value={String(cur || '')} onChange={(e) => onChange(f.key, e.target.value)} className={inputCls}>
                     <option value="">선택 안 함</option>
                     {models.map((m) => (
                       <option key={m.id} value={m.id}>
@@ -1009,6 +1010,13 @@ export const PcServerConnectionCard: React.FC<PcServerConnectionCardProps> = ({
             VRAM 해제
           </button>
         </div>
+        {!configured && (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+            {settings.pcServerEnabled === false
+              ? '서버 연동이 꺼져 있어 폴더 재스캔과 VRAM 해제를 사용할 수 없습니다.'
+              : 'PC 서버 주소를 입력하면 연결 확인, 폴더 재스캔, VRAM 해제를 사용할 수 있습니다.'}
+          </p>
+        )}
         {probe && (
           <div
             className={`rounded-xl px-3 py-2 text-[11.5px] break-words border ${
@@ -1305,6 +1313,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
     emptyLabel: string
   ) => (
     <select
+      aria-label={emptyLabel}
       value={value}
       onChange={(e) => onPick(list.find((m) => m.id === e.target.value) || null)}
       className={inputCls}
@@ -1534,6 +1543,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                 <div className="space-y-1 min-w-0">
                   <label className={labelCls}>업스케일러</label>
                   <select
+                    aria-label="업스케일러 선택"
                     value={settings.pcServerSdUpscalerModel || ''}
                     onChange={(e) => onUpdateSettings({ pcServerSdUpscalerModel: e.target.value })}
                     className={numCls}

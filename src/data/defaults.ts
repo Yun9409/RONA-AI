@@ -31,8 +31,11 @@ export const DEFAULT_MLKIT_GENAI_SETTINGS: MlKitGenAiSettings = {
   preferredTtsPitch: 1.0,
 };
 
+export const LEGACY_CHAR_ARIA_AVATAR_PATH =
+  '/src/assets/images/char_aria_portrait_1795584847344.jpg';
+
 export const GENERATED_ASSETS = {
-  charAria: '/src/assets/images/char_aria_portrait_1795584847344.jpg',
+  charAria: '/icons/char-aria-avatar.webp',
 };
 
 /**
@@ -63,7 +66,7 @@ export const INITIAL_CHARACTERS: CharacterCard[] = [
   {
     id: 'char-aria-01',
     spec: 'charx',
-    name: '아리아 (샘플 캐릭터)',
+    name: '아리아',
     subtitle: 'RisuAI 채팅 테스트용 기본 카드 · 상단 버튼으로 .charx / .risup / .risum 불러오기',
     creator: 'RONA',
     version: '1.0',

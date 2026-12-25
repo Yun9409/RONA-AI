@@ -20,7 +20,8 @@ import {
   loadAgentBindingsUpdatedAt,
   saveAgentBindingsUpdatedAt,
 } from './agentHubStore';
-import { isDesktopApp } from './desktopBridgeAdapter';
+import { isDesktopApp } from './desktopEnv';
+import { registerGallerySyncHooks } from './gallerySyncBridge';
 import {
   deleteGalleryItemsCompletely,
   loadGalleryImagesFromIdb,
@@ -1988,7 +1989,18 @@ export async function syncRisuDataWithHub(
 // ───────────── 충돌 안전 로컬 병합 유틸 ─────────────
 
 const LEGACY_UTC_MINUTE_RE = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/;
+const LEGACY_MSG_ID_TS_RE = /^msg-(\d{13})(?:[^0-9]|$)/;
 const MAX_DELETED_MESSAGES_PER_SESSION = 500;
+
+export function inferLegacyMessageIdTimestampMs(id: unknown): number {
+  if (typeof id !== 'string') return 0;
+  const match = id.trim().match(LEGACY_MSG_ID_TS_RE);
+  if (!match) return 0;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) && parsed >= 1_000_000_000_000 && parsed <= 9_999_999_999_999
+    ? Math.round(parsed)
+    : 0;
+}
 
 export function parseEntityTimestampMs(v: unknown): number {
   if (typeof v === 'number' && Number.isFinite(v) && v > 0) return Math.round(v);
@@ -2014,14 +2026,14 @@ export function readEntityTimestampMs(item: unknown, fallback: number): number {
   return fallback;
 }
 
-function readMessageEffectiveTs(m: unknown): number {
+export function readMessageEffectiveTs(m: unknown): number {
   if (!m || typeof m !== 'object') return 0;
   const obj = m as Record<string, unknown>;
   for (const k of ['updatedAt', 'deletedAt', 'timestamp', 'createdAt']) {
     const parsed = parseEntityTimestampMs(obj[k]);
     if (parsed > 0) return parsed;
   }
-  return 0;
+  return inferLegacyMessageIdTimestampMs(obj.id);
 }
 
 function readMessageSortTs(m: unknown, fallbackOrder: number): number {
@@ -2031,7 +2043,8 @@ function readMessageSortTs(m: unknown, fallbackOrder: number): number {
     const parsed = parseEntityTimestampMs(obj[k]);
     if (parsed > 0) return parsed;
   }
-  return fallbackOrder;
+  const inferred = inferLegacyMessageIdTimestampMs(obj.id);
+  return inferred > 0 ? inferred : fallbackOrder;
 }
 
 function readDeletedMessagesMap(obj: unknown): Record<string, number> {
@@ -2238,17 +2251,18 @@ export interface BuiltLocalChange {
 export function isSampleOrDefaultCharacter(charId: string, name?: string | null): boolean {
   if (charId === 'char-aria-01') return true;
   const cleanName = (name || '').trim();
-  return cleanName === '아리아 (샘플 캐릭터)' || cleanName === '새 캐릭터';
+  return cleanName === '아리아' || cleanName === '아리아 (샘플 캐릭터)' || cleanName === '새 캐릭터';
 }
 
 export function isUnmodifiedDefaultCharacter(c?: CharacterCard | null): boolean {
   if (!c) return false;
   const cleanName = (c.name || '').trim();
-  if (c.id === 'char-aria-01' || cleanName === '아리아 (샘플 캐릭터)') {
+  if (c.id === 'char-aria-01' || cleanName === '아리아' || cleanName === '아리아 (샘플 캐릭터)') {
     const desc = (c.description || '').trim();
     const creator = (c.creator || '').trim();
     const subtitle = (c.subtitle || '').trim();
-    const looksDefaultName = cleanName === '' || cleanName === '아리아 (샘플 캐릭터)';
+    const looksDefaultName =
+      cleanName === '' || cleanName === '아리아' || cleanName === '아리아 (샘플 캐릭터)';
     const looksDefaultDesc =
       !desc || desc.startsWith('심야 도서관 열람실에서 이야기를 나누는 차분하고 재치 있는 대화 파트너');
     const looksDefaultMeta =
@@ -4490,3 +4504,14 @@ export function attachRonaSyncHost(opts: {
     }
   };
 }
+
+registerGallerySyncHooks({
+  onGalleryMutated: () => {
+    if (!isEchoSuppressed()) {
+      scheduleAutoSyncPush(true);
+    }
+  },
+  onGalleryDeleted: (ids) => {
+    recordSyncDeletions(ids.map((id) => ({ namespace: 'galleryMeta' as const, id })));
+  },
+});

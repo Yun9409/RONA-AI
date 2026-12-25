@@ -434,7 +434,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
             {
               definition: {
                 name: 'search_ltm',
-                description: '장기 기억(LTM) 검색 (에이전트 테스트 샌드박스)',
+                description: '장기 기억 검색 · 테스트 샌드박스',
                 parameters: {
                   query: { type: 'string', description: '검색 키워드' },
                 },
@@ -726,6 +726,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
                   </div>
                   {agentDraft.engineMode === 'local' && (
                     <select
+                      aria-label="에이전트 로컬 모델 선택"
                       value={agentDraft.localModelId || ''}
                       onChange={(e) =>
                         setAgentDraft((prev) => ({ ...prev, localModelId: e.target.value }))
@@ -1172,7 +1173,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
 
                 <label className="space-y-1 block">
                   <span className="text-[11.5px] font-semibold text-slate-700 dark:text-slate-200">
-                    본문 지침 (Markdown / SKILL.md 본문)
+                    본문 지침 · Markdown
                   </span>
                   <textarea
                     rows={5}

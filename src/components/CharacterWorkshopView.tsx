@@ -3335,17 +3335,6 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     입력한 요청이 전체 생성과 항목별 수정에 함께 반영됩니다.
                   </p>
                 </div>
-                <RagContextBadge
-                  result={lastWorkshopRagResult}
-                  ragEnabled={ragEnabled}
-                  label="통합 RAG"
-                  compact
-                  onToggleRag={handleToggleGlobalRag}
-                  onOpenLogs={() => {
-                    setManageMenuOpen(true);
-                    setRagDebugOpen(true);
-                  }}
-                />
               </div>
 
               <div className="relative">
@@ -3542,6 +3531,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                       응답 언어
                     </label>
                     <select
+                      aria-label="응답 언어"
                       value={String(activeChar.responseLang) === '원문 유지' ? '자동 (원문 유지)' : activeChar.responseLang}
                       onChange={(e) =>
                         updateCharField({

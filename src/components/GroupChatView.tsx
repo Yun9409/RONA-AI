@@ -1719,6 +1719,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                     </button>
                   </label>
                   <select
+                    aria-label="그룹 공유 세계관 선택"
                     value={activeGroup.worldviewId || ''}
                     onChange={(e) =>
                       onUpdateGroup({
@@ -1743,6 +1744,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                     발언 순서 방식
                   </label>
                   <select
+                    aria-label="그룹 대화 차례 모드 선택"
                     value={activeGroup.turnMode}
                     onChange={(e) =>
                       onUpdateGroup({
@@ -1763,6 +1765,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                     한 턴에 이어 말할 캐릭터 수
                   </label>
                   <select
+                    aria-label="자동 연속 응답 횟수 선택"
                     value={activeGroup.autoChainReplies}
                     onChange={(e) =>
                       onUpdateGroup({
@@ -1784,6 +1787,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                   전역 프리셋 (모든 RONA 채팅 공통)
                 </label>
                 <select
+                  aria-label="그룹 채팅 프리셋 선택"
                   value={activePreset?.id || ''}
                   onChange={(e) => onSelectPreset?.(e.target.value)}
                   disabled={!onSelectPreset}
@@ -1870,6 +1874,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                 />
                 <div className="flex items-center gap-1.5">
                   <select
+                    aria-label="새 대화방 세계관 선택"
                     value={newRoomWorldId}
                     onChange={(e) => setNewRoomWorldId(e.target.value)}
                     className="kora-input flex-1 min-w-0 h-10 px-3 rounded-xl text-xs text-slate-900 dark:text-white"
@@ -2286,7 +2291,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                     </button>
                   </div>
                   <span className="text-[11px] text-[var(--kora-accent-text)] font-semibold truncate">
-                    이미지 첨부됨 · 비전(mmproj · LiteRT · API) 전송
+                    이미지 첨부됨 · 비전 모델 전송
                   </span>
                 </div>
                 <MlKitImageDescribeButton
@@ -2412,7 +2417,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                     pendingImage ? 'text-[var(--kora-accent-text)]' : 'text-slate-700 dark:text-[#E3E3E3]'
                   }`}
                   aria-label="비전 이미지 첨부"
-                  title="비전 모델(mmproj · LiteRT · API)용 이미지 첨부"
+                  title="비전 모델용 이미지 첨부"
                 >
                   <ImagePlus className="w-4 h-4 shrink-0" />
                 </button>

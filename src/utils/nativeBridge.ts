@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { getDesktopKoraOnDeviceMethod, isDesktopApp } from './desktopBridgeAdapter';
+import { isDesktopApp } from './desktopEnv';
+import { getDesktopKoraOnDeviceMethod } from './desktopNativeShim';
 import type {
   EngineSettings,
   MlKitFeatureAvailabilityStatus,

@@ -826,8 +826,17 @@ export interface ChatSession {
   clearedBeforeTs?: number;
 }
 
+export type ChatColorPresetId =
+  | 'risu_classic'
+  | 'risu_mono'
+  | 'risu_warm'
+  | 'risu_light'
+  | 'custom';
+
 export interface ChatTextColorSettings {
   enabled: boolean;
+  /** Selected dual-theme preset identifier ('custom' when manually edited) */
+  presetId?: ChatColorPresetId;
   /** Plain narration text color (empty string = theme default) */
   plainColor: string;
   /** *asterisk* action / narration color */

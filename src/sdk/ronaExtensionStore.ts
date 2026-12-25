@@ -1,5 +1,5 @@
 import { strFromU8, unzipSync } from 'fflate';
-import { getDesktopBridge } from '../utils/desktopBridgeAdapter';
+import { getDesktopBridge } from '../utils/desktopEnv';
 import { isNativeAndroidApp, KoraOnDevice } from '../utils/nativeBridge';
 import {
   RONA_BRIDGE_VERSION,

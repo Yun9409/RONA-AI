@@ -74,6 +74,8 @@ public class MainActivity extends BridgeActivity {
     private volatile long currentApkUpdateTime = 0L;
     private volatile byte[] cachedSystemFontBytes = null;
     private volatile String cachedSystemFontMime = "font/ttf";
+    private volatile byte[] cachedSystemBoldFontBytes = null;
+    private volatile String cachedSystemBoldFontMime = "font/ttf";
     private volatile boolean systemFontResolved = false;
     private static final Object RENDER_CRASH_LOCK = new Object();
     private static volatile long lastRenderCrashRecreateAt = 0L;
@@ -568,6 +570,65 @@ public class MainActivity extends BridgeActivity {
         return fallback;
     }
 
+    private static String extractFontFamilyStem(String fileName) {
+        if (fileName == null) return "";
+        String lower = fileName.toLowerCase(Locale.ROOT);
+        int dot = lower.lastIndexOf('.');
+        if (dot > 0) lower = lower.substring(0, dot);
+        int dash = lower.indexOf('-');
+        if (dash > 0) lower = lower.substring(0, dash);
+        int under = lower.indexOf('_');
+        if (under > 0) lower = lower.substring(0, under);
+        return lower.replace("regular", "").replace("normal", "").replace("400", "").trim();
+    }
+
+    private File findBoldFontFileInDir(File dir, String regularFileName) {
+        if (dir == null || !dir.isDirectory()) return null;
+        File[] files = dir.listFiles();
+        if (files == null) return null;
+        String regLower = regularFileName != null ? regularFileName.toLowerCase(Locale.ROOT) : "";
+        String stem = extractFontFamilyStem(regularFileName);
+        File best = null;
+        int bestScore = -1;
+        for (File f : files) {
+            if (!f.isFile() || !f.canRead() || f.length() < 1024L) continue;
+            String lower = f.getName().toLowerCase(Locale.ROOT);
+            if (lower.equals(regLower)) continue;
+            if (!lower.endsWith(".ttf") && !lower.endsWith(".otf")) continue;
+            if (lower.contains("italic") || lower.contains("oblique")) continue;
+            boolean isBoldName = lower.contains("bold") || lower.contains("-700") || lower.contains("_700")
+                || lower.contains("-600") || lower.contains("_600") || lower.contains("semibold");
+            if (!isBoldName) continue;
+            if (!stem.isEmpty() && !lower.contains(stem)) continue;
+            int score = lower.contains("-bold") || lower.contains("_bold") || lower.contains("700") ? 100
+                : (lower.contains("semibold") || lower.contains("600") ? 80 : 60);
+            if (score > bestScore) {
+                bestScore = score;
+                best = f;
+            }
+        }
+        return best;
+    }
+
+    private void tryLoadCompanionBoldFontFile(File regularFile) {
+        if (regularFile == null) return;
+        File dir = regularFile.isDirectory() ? regularFile : regularFile.getParentFile();
+        String regName = regularFile.isDirectory() ? null : regularFile.getName();
+        File boldFile = findBoldFontFileInDir(dir, regName);
+        if (boldFile == null || !boldFile.isFile() || !boldFile.canRead()) return;
+        try (InputStream is = new FileInputStream(boldFile)) {
+            byte[] data = readAllBytesLimited(is, 256 * 1024 * 1024);
+            if (data != null && data.length > 1024) {
+                cachedSystemBoldFontBytes = data;
+                cachedSystemBoldFontMime = boldFile.getName().toLowerCase(Locale.ROOT).endsWith(".otf")
+                    ? "font/otf"
+                    : "font/ttf";
+            }
+        } catch (Throwable ignored) {
+            // Optional bold companion font
+        }
+    }
+
     private byte[] readFontBytesFromFile(File f) {
         if (f == null) return null;
         if (f.isDirectory()) {
@@ -629,17 +690,34 @@ public class MainActivity extends BridgeActivity {
                     AssetManager am = pm.getResourcesForApplication(pkg).getAssets();
                     String[] fontAssets = am.list("fonts");
                     if (fontAssets != null) {
+                        byte[] regularData = null;
+                        String regularMime = "font/ttf";
                         for (String name : fontAssets) {
                             String lower = name.toLowerCase(Locale.ROOT);
-                            if (lower.endsWith(".ttf") || lower.endsWith(".otf")) {
-                                try (InputStream is = am.open("fonts/" + name)) {
-                                    byte[] data = readAllBytesLimited(is, 256 * 1024 * 1024);
-                                    if (data != null && data.length > 1024) {
-                                        cachedSystemFontMime = lower.endsWith(".otf") ? "font/otf" : "font/ttf";
-                                        return data;
+                            if (!lower.endsWith(".ttf") && !lower.endsWith(".otf")) continue;
+                            boolean isItalic = lower.contains("italic") || lower.contains("oblique");
+                            boolean isBold = lower.contains("bold") || lower.contains("700") || lower.contains("600");
+                            try (InputStream is = am.open("fonts/" + name)) {
+                                byte[] data = readAllBytesLimited(is, 256 * 1024 * 1024);
+                                if (data == null || data.length <= 1024) continue;
+                                String mime = lower.endsWith(".otf") ? "font/otf" : "font/ttf";
+                                if (isBold && !isItalic) {
+                                    if (cachedSystemBoldFontBytes == null) {
+                                        cachedSystemBoldFontBytes = data;
+                                        cachedSystemBoldFontMime = mime;
                                     }
+                                } else if (!isItalic && regularData == null) {
+                                    regularData = data;
+                                    regularMime = mime;
+                                } else if (regularData == null) {
+                                    regularData = data;
+                                    regularMime = mime;
                                 }
                             }
+                        }
+                        if (regularData != null) {
+                            cachedSystemFontMime = regularMime;
+                            return regularData;
                         }
                     }
                 } catch (Throwable ignored) {
@@ -657,6 +735,8 @@ public class MainActivity extends BridgeActivity {
         systemFontResolved = true;
         cachedSystemFontBytes = null;
         cachedSystemFontMime = "font/ttf";
+        cachedSystemBoldFontBytes = null;
+        cachedSystemBoldFontMime = "font/ttf";
 
         // 0. Samsung One UI FlipFont active pointer (/data/app_fonts/0/sans.loc -> "<path>#<name>")
         try {
@@ -669,9 +749,11 @@ public class MainActivity extends BridgeActivity {
                         int hashIdx = line.indexOf('#');
                         String targetPath = (hashIdx >= 0 ? line.substring(0, hashIdx) : line).trim();
                         if (!targetPath.isEmpty() && !"default".equalsIgnoreCase(targetPath)) {
-                            byte[] locFont = readFontBytesFromFile(new File(targetPath));
+                            File targetFile = new File(targetPath);
+                            byte[] locFont = readFontBytesFromFile(targetFile);
                             if (locFont != null) {
                                 cachedSystemFontBytes = locFont;
+                                tryLoadCompanionBoldFontFile(targetFile);
                                 return;
                             }
                         }
@@ -692,9 +774,11 @@ public class MainActivity extends BridgeActivity {
                     if (res instanceof String) {
                         String path = ((String) res).trim();
                         if (!path.isEmpty() && !"default".equalsIgnoreCase(path)) {
-                            byte[] fData = readFontBytesFromFile(new File(path));
+                            File targetFile = new File(path);
+                            byte[] fData = readFontBytesFromFile(targetFile);
                             if (fData != null) {
                                 cachedSystemFontBytes = fData;
+                                tryLoadCompanionBoldFontFile(targetFile);
                                 return;
                             }
                         }
@@ -784,6 +868,40 @@ public class MainActivity extends BridgeActivity {
                     byte[] sysData = readFontBytesFromFile(picked);
                     if (sysData != null) {
                         cachedSystemFontBytes = sysData;
+                        String pickedStem = extractFontFamilyStem(picked.getName());
+                        File bestBold = null;
+                        int bestBoldScore = -1;
+                        for (Font bFont : availFonts) {
+                            if (bFont == null) continue;
+                            File bf = bFont.getFile();
+                            if (bf == null || !bf.isFile() || !bf.canRead() || bf.equals(picked)) continue;
+                            if (bf.length() < 150_000L) continue;
+                            int bw = bFont.getStyle().getWeight();
+                            if (bw < 600 || bFont.getStyle().getSlant() != android.graphics.fonts.FontStyle.FONT_SLANT_UPRIGHT) {
+                                continue;
+                            }
+                            String bLower = bf.getName().toLowerCase(Locale.ROOT);
+                            if (!bLower.endsWith(".ttf") && !bLower.endsWith(".otf")) continue;
+                            if (!pickedStem.isEmpty() && !bLower.contains(pickedStem)) continue;
+                            int bScore = bw == 700 ? 100 : (bw == 600 ? 80 : 60);
+                            if (bScore > bestBoldScore) {
+                                bestBoldScore = bScore;
+                                bestBold = bf;
+                            }
+                        }
+                        if (bestBold != null) {
+                            try (InputStream bis = new FileInputStream(bestBold)) {
+                                byte[] bData = readAllBytesLimited(bis, 256 * 1024 * 1024);
+                                if (bData != null && bData.length > 1024) {
+                                    cachedSystemBoldFontBytes = bData;
+                                    cachedSystemBoldFontMime = bestBold.getName().toLowerCase(Locale.ROOT).endsWith(".otf")
+                                        ? "font/otf"
+                                        : "font/ttf";
+                                }
+                            } catch (Throwable ignored) {}
+                        } else {
+                            tryLoadCompanionBoldFontFile(picked);
+                        }
                         return;
                     }
                 }
@@ -813,6 +931,7 @@ public class MainActivity extends BridgeActivity {
             byte[] fData = readFontBytesFromFile(f);
             if (fData != null) {
                 cachedSystemFontBytes = fData;
+                tryLoadCompanionBoldFontFile(f);
                 return;
             }
         }
@@ -860,21 +979,25 @@ public class MainActivity extends BridgeActivity {
         Uri uri = request.getUrl();
         if (!isAllowedLocalHost(uri)) return null;
         String path = uri.getPath();
-        if (!"/_kora_system_font".equals(path)) return null;
+        boolean isRegular = "/_kora_system_font".equals(path);
+        boolean isBold = "/_kora_system_font_bold".equals(path);
+        if (!isRegular && !isBold) return null;
 
         ensureSystemFontResolved();
         Map<String, String> headers = new HashMap<>();
         String scheme = uri.getScheme() != null ? uri.getScheme() : "http";
         headers.put("Access-Control-Allow-Origin", scheme + "://" + uri.getHost());
         headers.put("Cache-Control", "no-cache");
-        if (cachedSystemFontBytes != null && cachedSystemFontBytes.length > 0) {
+        byte[] targetBytes = isBold ? cachedSystemBoldFontBytes : cachedSystemFontBytes;
+        String targetMime = isBold ? cachedSystemBoldFontMime : cachedSystemFontMime;
+        if (targetBytes != null && targetBytes.length > 0) {
             return new WebResourceResponse(
-                cachedSystemFontMime,
+                targetMime,
                 null,
                 200,
                 "OK",
                 headers,
-                new ByteArrayInputStream(cachedSystemFontBytes)
+                new ByteArrayInputStream(targetBytes)
             );
         }
         return new WebResourceResponse(
@@ -1891,6 +2014,9 @@ public class MainActivity extends BridgeActivity {
 
     private synchronized void clearSystemFontCache() {
         cachedSystemFontBytes = null;
+        cachedSystemFontMime = "font/ttf";
+        cachedSystemBoldFontBytes = null;
+        cachedSystemBoldFontMime = "font/ttf";
         systemFontResolved = false;
     }
 

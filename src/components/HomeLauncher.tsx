@@ -140,6 +140,12 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
     : 'PC 서버 · 노드 공유 · 동기화';
 
   const serverHubBadge = useMemo(() => {
+    if (!isDesktop && settings.pcServerEnabled === false) {
+      return {
+        label: '꺼짐',
+        tone: 'bg-slate-500/12 text-slate-600 dark:text-[#9AA0A6]',
+      };
+    }
     if (syncState.syncing) {
       return {
         label: '동기화 중',
@@ -173,7 +179,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
       label: '미연결',
       tone: 'bg-slate-500/12 text-slate-600 dark:text-[#9AA0A6]',
     };
-  }, [isDesktop, pcConfigured, syncPrefs.enabled, syncState.connected, syncState.syncing]);
+  }, [isDesktop, pcConfigured, settings.pcServerEnabled, syncPrefs.enabled, syncState.connected, syncState.syncing]);
 
   const hwAccelBadge = useMemo(() => {
     if (!hwAccelMod.enabled) {
@@ -325,7 +331,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
           <div className="flex items-center justify-between gap-2">
             <h1 className="text-[28px] sm:text-[32px] font-semibold tracking-tight leading-tight text-[var(--kora-text)]">
               Rona{' '}
-              <span className="text-[var(--kora-accent)]">AI</span>
+              <span className="text-[var(--kora-accent-text)]">AI</span>
             </h1>
             <button
               type="button"
@@ -333,7 +339,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
               aria-expanded={opacityBarOpen || editMode}
               aria-label="타일 불투명도 조절"
               onClick={() => setOpacityBarOpen((v) => !v)}
-              className={`kora-press h-8 px-2.5 rounded-xl text-[11.5px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tabular-nums ${
+              className={`kora-press min-h-[36px] px-3 rounded-xl text-[11.5px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tabular-nums ${
                 opacityBarOpen || editMode
                   ? 'kora-glass-pill text-[var(--kora-accent-text)]'
                   : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'

@@ -34,11 +34,19 @@ export interface RisuStorageReadResult {
 export interface RisuLocalMtimeEntry {
   sha256: string;
   modifiedAt: number;
+  sizeBytes?: number;
+  fileLastModified?: number;
+}
+
+export interface RisuStorageStatResult {
+  sizeBytes: number;
+  lastModified?: number;
 }
 
 export interface RisuStorageAdapter {
   flushLiveIframe?: () => Promise<void>;
   listKeys: (store: RisuStorageStoreKind) => Promise<string[]>;
+  statEntry?: (store: RisuStorageStoreKind, storageKey: string) => Promise<RisuStorageStatResult | null>;
   readEntry: (store: RisuStorageStoreKind, storageKey: string) => Promise<RisuStorageReadResult | null>;
   writeEntry: (
     store: RisuStorageStoreKind,
@@ -86,8 +94,17 @@ export function loadRisuLocalMtimeMap(): Record<string, RisuLocalMtimeEntry> {
             ? (v as { sha256: string }).sha256.trim().toLowerCase()
             : '';
         const mod = Number((v as { modifiedAt?: unknown }).modifiedAt) || 0;
+        const sizeBytes = Number((v as { sizeBytes?: unknown }).sizeBytes);
+        const fileLastModified = Number((v as { fileLastModified?: unknown }).fileLastModified);
         if (sha && Number.isFinite(mod) && mod > 0) {
-          out[k] = { sha256: sha, modifiedAt: Math.round(mod) };
+          out[k] = {
+            sha256: sha,
+            modifiedAt: Math.round(mod),
+            ...(Number.isFinite(sizeBytes) && sizeBytes >= 0 ? { sizeBytes: Math.round(sizeBytes) } : {}),
+            ...(Number.isFinite(fileLastModified) && fileLastModified > 0
+              ? { fileLastModified: Math.round(fileLastModified) }
+              : {}),
+          };
         }
       }
     }
@@ -123,9 +140,14 @@ export function recordRisuLocalMtime(
 
 async function computeBytesSha256Hex(bytes: Uint8Array): Promise<string> {
   if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    const digest = await crypto.subtle.digest('SHA-256', copy.buffer);
+    const isStandaloneArrayBuffer =
+      bytes.byteOffset === 0 &&
+      bytes.byteLength === bytes.buffer.byteLength &&
+      !(typeof SharedArrayBuffer !== 'undefined' && bytes.buffer instanceof SharedArrayBuffer);
+    const input = isStandaloneArrayBuffer
+      ? (bytes as Uint8Array<ArrayBuffer>)
+      : new Uint8Array(bytes);
+    const digest = await crypto.subtle.digest('SHA-256', input);
     return Array.from(new Uint8Array(digest))
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
@@ -165,23 +187,61 @@ export async function detectAndRecordRisuLocalChanges(opts?: {
     const keys = await adapter.listKeys(store).catch(() => []);
     for (const storageKey of keys) {
       if (!isSyncableRisuKey(store, storageKey)) continue;
+      const recordId = buildRisuSyncRecordId(store, storageKey);
+      const prevMtime = mtimeMap[recordId];
+      if (adapter.statEntry && prevMtime?.sha256) {
+        const stat = await adapter.statEntry(store, storageKey).catch(() => null);
+        if (
+          stat &&
+          stat.sizeBytes > 0 &&
+          typeof stat.lastModified === 'number' &&
+          stat.lastModified > 0 &&
+          prevMtime.sizeBytes === stat.sizeBytes &&
+          prevMtime.fileLastModified === stat.lastModified
+        ) {
+          continue;
+        }
+      }
       const entry = await adapter.readEntry(store, storageKey).catch(() => null);
       if (!entry || entry.bytes.byteLength === 0) continue;
       const sha = await computeBytesSha256Hex(entry.bytes);
-      const recordId = buildRisuSyncRecordId(store, storageKey);
-      const prevMtime = mtimeMap[recordId];
-      if (prevMtime && prevMtime.sha256 === sha) continue;
+      const entrySize = entry.bytes.byteLength;
+      const entryLastMod =
+        typeof entry.lastModified === 'number' && Number.isFinite(entry.lastModified) && entry.lastModified > 0
+          ? Math.round(entry.lastModified)
+          : undefined;
+      if (prevMtime && prevMtime.sha256 === sha) {
+        if (
+          (entrySize > 0 && prevMtime.sizeBytes !== entrySize) ||
+          (entryLastMod !== undefined && prevMtime.fileLastModified !== entryLastMod)
+        ) {
+          mtimeMap[recordId] = {
+            ...prevMtime,
+            sizeBytes: entrySize,
+            ...(entryLastMod !== undefined ? { fileLastModified: entryLastMod } : {}),
+          };
+          dirty = true;
+        }
+        continue;
+      }
       const led = syncedLedger[recordId];
       if (led && led.sha256 === sha && typeof led.updatedAt === 'number' && led.updatedAt > 0) {
-        mtimeMap[recordId] = { sha256: sha, modifiedAt: Math.round(led.updatedAt) };
+        mtimeMap[recordId] = {
+          sha256: sha,
+          modifiedAt: Math.round(led.updatedAt),
+          sizeBytes: entrySize,
+          ...(entryLastMod !== undefined ? { fileLastModified: entryLastMod } : {}),
+        };
         dirty = true;
         continue;
       }
-      const effectiveTs =
-        typeof entry.lastModified === 'number' && Number.isFinite(entry.lastModified) && entry.lastModified > 0
-          ? Math.round(entry.lastModified)
-          : now;
-      mtimeMap[recordId] = { sha256: sha, modifiedAt: effectiveTs };
+      const effectiveTs = entryLastMod ?? now;
+      mtimeMap[recordId] = {
+        sha256: sha,
+        modifiedAt: effectiveTs,
+        sizeBytes: entrySize,
+        ...(entryLastMod !== undefined ? { fileLastModified: entryLastMod } : {}),
+      };
       dirty = true;
       changedIds.push(recordId);
     }
@@ -630,6 +690,26 @@ export function createDefaultRisuStorageAdapter(): RisuStorageAdapter {
       const rawKeys = await idbListStoreKeys(dbName, storeName);
       return rawKeys.filter((k) => isSyncableRisuKey(store, k));
     },
+    async statEntry(store, storageKey) {
+      if (store === 'main' && isUsingOpfsMainStorage()) {
+        try {
+          const root = await navigator.storage.getDirectory();
+          const handle = await root.getFileHandle(hexEncodeUtf8(storageKey), { create: false });
+          const file = await handle.getFile();
+          const lastModified =
+            typeof file.lastModified === 'number' && Number.isFinite(file.lastModified) && file.lastModified > 0
+              ? Math.round(file.lastModified)
+              : undefined;
+          return {
+            sizeBytes: file.size,
+            ...(lastModified !== undefined ? { lastModified } : {}),
+          };
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    },
     async readEntry(store, storageKey) {
       if (store === 'main' && isUsingOpfsMainStorage()) {
         try {
@@ -661,9 +741,14 @@ export function createDefaultRisuStorageAdapter(): RisuStorageAdapter {
         const root = await navigator.storage.getDirectory();
         const handle = await root.getFileHandle(hexEncodeUtf8(storageKey), { create: true });
         const writable = await handle.createWritable();
-        const copy = new Uint8Array(bytes.byteLength);
-        copy.set(bytes);
-        await writable.write(copy);
+        const isStandaloneArrayBuffer =
+          bytes.byteOffset === 0 &&
+          bytes.byteLength === bytes.buffer.byteLength &&
+          !(typeof SharedArrayBuffer !== 'undefined' && bytes.buffer instanceof SharedArrayBuffer);
+        const payload = isStandaloneArrayBuffer
+          ? (bytes as Uint8Array<ArrayBuffer>)
+          : new Uint8Array(bytes);
+        await writable.write(payload);
         await writable.close();
         return;
       }

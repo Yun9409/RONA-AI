@@ -208,7 +208,7 @@ function getSystemStatusBadge(
 ): { label: string; cls: string } {
   if (!isAndroid) {
     return {
-      label: 'Android APK 전용',
+      label: '모바일 기기 전용',
       cls: 'bg-zinc-500/15 text-zinc-600 dark:text-zinc-300',
     };
   }
@@ -251,7 +251,7 @@ function getFeatureBadge(
       };
     }
     return {
-      label: 'Android APK 전용',
+      label: '미지원',
       cls: 'bg-zinc-500/15 text-zinc-600 dark:text-zinc-300',
     };
   }
@@ -424,7 +424,7 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
           // Fallback to notice
         }
       }
-      setNotice('실기기 Android APK에서 선택한 ML Kit TTS 음성으로 재생됩니다.');
+      setNotice('모바일 기기에서 선택한 TTS 음성으로 재생됩니다.');
       return;
     }
     try {
@@ -1197,15 +1197,17 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                         )
                       )}
 
-                      <button
-                        type="button"
-                        data-testid={`aicore-register-model-${item.id}`}
-                        onClick={() => setSlotModalTarget({ id: item.id, label: item.title })}
-                        className="kora-btn-glass kora-press inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl text-[11px] font-semibold leading-none whitespace-nowrap text-slate-700 dark:text-slate-200"
-                      >
-                        <FolderOpen className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
-                        <span className="truncate">{customModel ? '모델 교체' : '모델 등록'}</span>
-                      </button>
+                      {customModel && (
+                        <button
+                          type="button"
+                          data-testid={`aicore-register-model-${item.id}`}
+                          onClick={() => setSlotModalTarget({ id: item.id, label: item.title })}
+                          className="kora-btn-glass kora-press inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl text-[11px] font-semibold leading-none whitespace-nowrap text-slate-700 dark:text-slate-200"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+                          <span className="truncate">모델 교체</span>
+                        </button>
+                      )}
 
                       {customModel && (
                         <button
@@ -1414,6 +1416,7 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                   음성 인식 · 합성 기본 언어
                 </span>
                 <select
+                  aria-label="음성 인식 및 합성 기본 언어"
                   value={cfg.preferredSpeechLocale || 'ko-KR'}
                   onChange={(e) => updateMlKit({ preferredSpeechLocale: e.target.value })}
                   className="kora-input h-9 px-3 rounded-xl text-xs font-medium text-slate-900 dark:text-[#E3E3E3]"
@@ -1668,6 +1671,7 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                 </button>
 
                 <select
+                  aria-label="문장 변환 어조 선택"
                   value={rewriteTone}
                   onChange={(e) => setRewriteTone(e.target.value as MlKitRewriteTone)}
                   className="kora-input h-9 w-full min-w-0 px-2.5 rounded-xl text-xs font-medium text-slate-800 dark:text-[#E3E3E3]"

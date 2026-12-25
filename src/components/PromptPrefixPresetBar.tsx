@@ -96,13 +96,14 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
               <button
                 type="button"
                 onClick={() => onChangePrefix(preset.prefix)}
-                className="h-8 flex-1 min-w-0 px-2.5 rounded-l-lg text-left truncate hover:opacity-85 transition-opacity"
+                className="min-h-[36px] flex-1 min-w-0 px-2.5 rounded-l-lg text-left truncate hover:opacity-85 transition-opacity"
               >
                 {preset.label}
               </button>
               <button
                 type="button"
                 title="프리셋 수정"
+                aria-label="프리셋 수정"
                 onClick={() =>
                   setEditor({
                     mode: 'edit',
@@ -111,14 +112,15 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
                     prefix: preset.prefix,
                   })
                 }
-                className="h-8 w-6 shrink-0 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-[var(--kora-accent)] transition-colors"
+                className="min-h-[36px] min-w-[36px] shrink-0 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-[var(--kora-accent-text)] transition-colors"
               >
-                <Edit3 className="w-3 h-3" />
+                <Edit3 className="w-3.5 h-3.5" />
               </button>
               {effectivePresets.length > 1 && (
                 <button
                   type="button"
                   title="프리셋 삭제"
+                  aria-label="프리셋 삭제"
                   onClick={() => {
                     const nextPresets = effectivePresets.filter((p) => p.id !== preset.id);
                     onChangePresets(nextPresets);
@@ -126,9 +128,9 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
                       setEditor(null);
                     }
                   }}
-                  className="h-8 w-6 shrink-0 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-rose-500 transition-colors"
+                  className="min-h-[36px] min-w-[36px] shrink-0 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-rose-500 transition-colors"
                 >
-                  <Trash2 className="w-3 h-3" />
+                  <Trash2 className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>

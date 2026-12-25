@@ -1273,7 +1273,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           >
             <Download
               className={`w-3.5 h-3.5 shrink-0 ${
-                activeDownloading ? 'text-[var(--kora-accent)]' : ''
+                activeDownloading ? 'text-[var(--kora-accent-text)]' : ''
               }`}
               strokeWidth={1.75}
             />
@@ -1684,8 +1684,8 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                   onClick={() => handleSwitchPrimaryTab('manage')}
                   className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 min-w-0"
                 >
-                  <Layers className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
-                  <span className="truncate">로컬 관리</span>
+                  <Layers className="w-3.5 h-3.5 text-[#0369A1] dark:text-[#3B9EFF] shrink-0" />
+                  <span className="truncate">모델 관리</span>
                 </button>
               </div>
             </div>

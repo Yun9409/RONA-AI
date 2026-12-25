@@ -311,47 +311,47 @@
       ]
     },
     "rona-core-ai": {
-      "version": "1.0.5",
-      "tag": "v1.0.5",
+      "version": "1.0.6",
+      "tag": "v1.0.6",
       "repo": "Yun9409/rona-core-ai",
       "kind": "npm-tgz",
       "npmName": "@rona/core-ai",
       "assets": [
         {
-          "name": "rona-core-ai-1.0.5.tgz",
-          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.5/rona-core-ai-1.0.5.tgz",
-          "size": 72335,
-          "sha256": "cb4ae8ecfbb3161e3617316840183e9b94b6491bda05cd8452edd020b9786b1b"
+          "name": "rona-core-ai-1.0.6.tgz",
+          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.6/rona-core-ai-1.0.6.tgz",
+          "size": 72751,
+          "sha256": "532c344d636f9505775ecd5f71f7ab64418176ec775699e3a6c9790914f1e53d"
         }
       ]
     },
     "rona-core-image-hub": {
-      "version": "1.0.13",
-      "tag": "v1.0.13",
+      "version": "1.0.14",
+      "tag": "v1.0.14",
       "repo": "Yun9409/rona-core-image-hub",
       "kind": "npm-tgz",
       "npmName": "@rona/core-image-hub",
       "assets": [
         {
-          "name": "rona-core-image-hub-1.0.13.tgz",
-          "url": "https://github.com/Yun9409/rona-core-image-hub/releases/download/v1.0.13/rona-core-image-hub-1.0.13.tgz",
-          "size": 172351,
-          "sha256": "12e6b7b84676a9dcb4c0b7e813ddc17ce0cd368d033fe02c00915af10548f84c"
+          "name": "rona-core-image-hub-1.0.14.tgz",
+          "url": "https://github.com/Yun9409/rona-core-image-hub/releases/download/v1.0.14/rona-core-image-hub-1.0.14.tgz",
+          "size": 173160,
+          "sha256": "577f48b1cdd53c93b8b7c5aed366d1e40bde285a779d3e7a0d6ab513782d5e83"
         }
       ]
     },
     "rona-core-codecs": {
-      "version": "1.0.1",
-      "tag": "v1.0.1",
+      "version": "1.0.2",
+      "tag": "v1.0.2",
       "repo": "Yun9409/rona-core-codecs",
       "kind": "npm-tgz",
       "npmName": "@rona/core-codecs",
       "assets": [
         {
-          "name": "rona-core-codecs-1.0.1.tgz",
-          "url": "https://github.com/Yun9409/rona-core-codecs/releases/download/v1.0.1/rona-core-codecs-1.0.1.tgz",
-          "size": 66615,
-          "sha256": "bc0614ed3cb581f439635b7e88ecbdac345d4ab33a525d0dbd645e0e3366666a"
+          "name": "rona-core-codecs-1.0.2.tgz",
+          "url": "https://github.com/Yun9409/rona-core-codecs/releases/download/v1.0.2/rona-core-codecs-1.0.2.tgz",
+          "size": 67594,
+          "sha256": "a1a479c4a09c9d777c0983ef5899e96026e419b539e9df9eb4c17f864c81f5dc"
         }
       ]
     },

@@ -186,16 +186,16 @@ describe('RONA-AI KV prefix preservation, chat preload, BMoE UI, and mobile GGUF
     assert.ok(javaSrc.includes('ModelFileIntegrityValidator'));
   });
 
-  it('lockfile and android/app/build.gradle pin rona-core-ai v1.0.5 and rona-engine-litertlm v1.1.1 without altering sibling locks', () => {
+  it('lockfile and android/app/build.gradle pin rona-core-ai v1.0.6 and rona-engine-litertlm v1.1.1 without altering sibling locks', () => {
     const lock = JSON.parse(readFileSync(path.join(repoRoot, 'rona-artifacts.lock.json'), 'utf8'));
-    assert.equal(lock.artifacts['rona-core-ai'].version, '1.0.5');
+    assert.equal(lock.artifacts['rona-core-ai'].version, '1.0.6');
     assert.equal(lock.artifacts['rona-engine-litertlm'].version, '1.1.1');
     assert.equal(lock.artifacts['rona-engine-litertlm'].liteRtLmVersion, '0.21.0');
     // Guard rail sibling versions preserved
     assert.equal(lock.artifacts['rona-engine-sdcpp'].version, '1.0.5');
     assert.equal(lock.artifacts['rona-engine-llamacpp'].version, '1.0.3');
     assert.equal(lock.artifacts['rona-engine-ime'].version, '1.0.0');
-    assert.equal(lock.artifacts['rona-core-image-hub'].version, '1.0.13');
+    assert.equal(lock.artifacts['rona-core-image-hub'].version, '1.0.14');
     assert.equal(lock.artifacts['rona-mod-risu-bridge'].version, '1.0.0');
 
     const gradle = readFileSync(path.join(repoRoot, 'android/app/build.gradle'), 'utf8');

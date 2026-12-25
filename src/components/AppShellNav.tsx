@@ -5,9 +5,11 @@ import {
   Monitor,
   Moon,
   PackagePlus,
+  Server,
   Settings,
   Sun,
   X,
+  Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { KoraCartridge } from '../types/cartridge';
@@ -17,7 +19,7 @@ import {
   subscribeMlKitCapabilities,
   type MlKitCapabilitiesSnapshot,
 } from '../utils/mlKitGenAiService';
-import { isNativeAndroidApp } from '../utils/nativeBridge';
+import { isDesktopApp, isNativeAndroidApp } from '../utils/nativeBridge';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { useI18n } from '../utils/i18n';
 import { WorkspaceBrandIcon, WorkspaceOutlineIcon } from './CartridgeIcon';
@@ -84,6 +86,8 @@ interface NavigationDrawerProps {
   onSelectHome: () => void;
   onLaunchCartridge: (pack: KoraCartridge) => void;
   onOpenSettings: (section: SettingsSectionTab) => void;
+  onOpenServerHub?: () => void;
+  onOpenHwAccel?: () => void;
   onOpenVault: () => void;
   onCycleTheme: () => void;
 }
@@ -104,10 +108,13 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
     onSelectHome,
     onLaunchCartridge,
     onOpenSettings,
+    onOpenServerHub,
+    onOpenHwAccel,
     onOpenVault,
     onCycleTheme,
   }) => {
     const { t } = useI18n();
+    const isDesktop = isDesktopApp();
     useOverlayBackHandler(open, onClose);
     const [mlKitSnap, setMlKitSnap] = useState<MlKitCapabilitiesSnapshot | null>(null);
     useEffect(() => subscribeMlKitCapabilities(setMlKitSnap), []);
@@ -293,6 +300,58 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                       </p>
                     </div>
                   </button>
+
+                  {onOpenServerHub && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenServerHub();
+                      }}
+                      aria-current={activeTab === 'server_hub' ? 'page' : undefined}
+                      className={`kora-press w-full min-h-[48px] px-2.5 py-2 rounded-[14px] flex items-center gap-3 text-left transition-colors ${
+                        activeTab === 'server_hub'
+                          ? 'kora-glass-pill text-[var(--kora-accent-text)] font-semibold'
+                          : 'text-[var(--kora-text)] hover:bg-[var(--kora-surface-2)]'
+                      }`}
+                    >
+                      <WorkspaceOutlineIcon accent="#0284C7" size="nav">
+                        <Server className="w-4 h-4" strokeWidth={1.85} />
+                      </WorkspaceOutlineIcon>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[13px] font-semibold truncate">서버 · 기기 연동</p>
+                        <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
+                          {isDesktop ? '내장 CUDA · 모바일 노드 · 동기화' : 'PC 서버 · 노드 공유 · 동기화'}
+                        </p>
+                      </div>
+                    </button>
+                  )}
+
+                  {!isDesktop && onOpenHwAccel && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenHwAccel();
+                      }}
+                      aria-current={activeTab === 'hw_accel' ? 'page' : undefined}
+                      className={`kora-press w-full min-h-[48px] px-2.5 py-2 rounded-[14px] flex items-center gap-3 text-left transition-colors ${
+                        activeTab === 'hw_accel'
+                          ? 'kora-glass-pill text-[var(--kora-accent-text)] font-semibold'
+                          : 'text-[var(--kora-text)] hover:bg-[var(--kora-surface-2)]'
+                      }`}
+                    >
+                      <WorkspaceOutlineIcon accent="#7C3AED" size="nav">
+                        <Zap className="w-4 h-4" strokeWidth={1.85} />
+                      </WorkspaceOutlineIcon>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[13px] font-semibold truncate">Hexagon NPU</p>
+                        <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
+                          하드웨어 가속 설정
+                        </p>
+                      </div>
+                    </button>
+                  )}
 
                   {cartridges.map((pack) => {
                     const active = isCartridgeTabActive(pack, activeTab, activePackId);

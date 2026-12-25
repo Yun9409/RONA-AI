@@ -14,8 +14,8 @@ import type {
   RonaVideoGenerateResponse,
   RonaVideoProgress,
 } from '../sdk/ronaSdkTypes';
-import type { ActiveLlmRuntime, EngineSettings, ImageBackendMode } from '../types/studio';
-import { isDesktopApp } from './desktopBridgeAdapter';
+import type { ActiveLlmRuntime, EngineSettings, ImageBackendMode, LocalModel } from '../types/studio';
+import { isDesktopApp } from './desktopEnv';
 
 // ───────────── 서버 프리셋 타입 (rona-pc-server 의 /api/presets 와 1:1) ─────────────
 
@@ -391,6 +391,79 @@ export function normalizePcServerSettingsPatch<T extends Partial<EngineSettings>
     out.pcServerImageActive = false;
   }
   return out as T;
+}
+
+/**
+ * When PC server integration is disabled (`pcServerEnabled === false`), falls back from
+ * PC-server-bound LLM settings to an available on-device runtime (`litert_native` -> `llama_native` -> `aicore`).
+ */
+export function resolveOfflineFallbackLlmSettings(
+  settings: Pick<
+    EngineSettings,
+    | 'activeLlmRuntime'
+    | 'activeLocalModelId'
+    | 'llmBaseUrl'
+    | 'pcServerBaseUrl'
+    | 'pcServerEnabled'
+    | 'pcServerLlmActive'
+  >,
+  models: ReadonlyArray<Pick<LocalModel, 'id' | 'category' | 'format' | 'fileName' | 'filePath'>>
+): Partial<EngineSettings> {
+  if (isDesktopApp() || settings.pcServerEnabled !== false) {
+    return {};
+  }
+
+  const pcBase = resolvePcServerBase(settings);
+  const llmBaseClean = (settings.llmBaseUrl || '')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/(v1|api)$/i, '');
+  const pointsToPcServerUrl =
+    settings.activeLlmRuntime === 'api' &&
+    (!llmBaseClean || (Boolean(pcBase) && llmBaseClean.toLowerCase() === pcBase.toLowerCase()));
+
+  if (!settings.pcServerLlmActive && !pointsToPcServerUrl) {
+    return {};
+  }
+
+  const realLlmModels = (models || []).filter(
+    (m) =>
+      m &&
+      m.category === 'llm' &&
+      Boolean(m.filePath) &&
+      !/mmproj/i.test(m.fileName || '')
+  );
+
+  const liteRtModels = realLlmModels.filter(
+    (m) => m.format === 'LITERT' || /\.(litertlm|task)$/i.test(m.fileName || '')
+  );
+  if (liteRtModels.length > 0) {
+    const picked =
+      liteRtModels.find((m) => m.id === settings.activeLocalModelId) || liteRtModels[0];
+    return {
+      pcServerLlmActive: false,
+      activeLlmRuntime: 'litert_native',
+      activeLocalModelId: picked.id,
+    };
+  }
+
+  const ggufModels = realLlmModels.filter(
+    (m) => m.format === 'GGUF' || /\.gguf$/i.test(m.fileName || '')
+  );
+  if (ggufModels.length > 0) {
+    const picked =
+      ggufModels.find((m) => m.id === settings.activeLocalModelId) || ggufModels[0];
+    return {
+      pcServerLlmActive: false,
+      activeLlmRuntime: 'llama_native',
+      activeLocalModelId: picked.id,
+    };
+  }
+
+  return {
+    pcServerLlmActive: false,
+    activeLlmRuntime: 'aicore',
+  };
 }
 
 // ───────────── 연결 ─────────────

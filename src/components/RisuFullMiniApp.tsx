@@ -320,11 +320,25 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
 
   useEffect(() => {
     if (!isActive || bundleStatus !== 'ready') return;
-    const timer = window.setInterval(() => {
-      notifyLocalRisuChangesAfterFlush();
-    }, 15_000);
-    return () => window.clearInterval(timer);
-  }, [bundleStatus, isActive, notifyLocalRisuChangesAfterFlush]);
+    const onHiddenOrLeave = () => {
+      if (document.visibilityState === 'hidden') {
+        flushRisuIframe(() => {
+          notifyLocalRisuChangesAfterFlush();
+        });
+      }
+    };
+    const onPageHide = () => {
+      flushRisuIframe(() => {
+        notifyLocalRisuChangesAfterFlush();
+      });
+    };
+    document.addEventListener('visibilitychange', onHiddenOrLeave);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHiddenOrLeave);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [bundleStatus, flushRisuIframe, isActive, notifyLocalRisuChangesAfterFlush]);
 
   const loadLocalRisuMeta = useCallback(async (): Promise<RisuMeta | null> => {
     let otaSha = '';

@@ -173,6 +173,8 @@ import {
   CHAT_COLOR_PRESETS,
   ChatFormattedText,
   DEFAULT_CHAT_TEXT_COLORS,
+  inferChatColorPresetId,
+  resolveChatColorsForTheme,
 } from './ChatFormattedText';
 import { CollapsibleBlock } from './CollapsibleBlock';
 import { ImagePromptRefineControl } from './ImagePromptRefineControl';
@@ -1028,7 +1030,9 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     });
     return () => stopAnime(anim);
   }, [activeDetailPage, isLocalRuntimeActive, settings.smoothMotionEnabled]);
-  const isRemoteApiConfigured = Boolean(settings.llmBaseUrl.trim());
+  const isRemoteApiConfigured = Boolean(
+    settings.llmBaseUrl.trim() && settings.llmModelName.trim()
+  );
   const isRemoteApiActive = settings.activeLlmRuntime === 'api' && !isPcServerLlm(settings);
   const pcServerHost = (settings.pcServerBaseUrl || '').replace(/^https?:\/\//, '').split('/')[0];
   const pcServerSummary =
@@ -1596,10 +1600,12 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               ? fallbackSwitchLocalModel.name || fallbackSwitchLocalModel.fileName
               : '기본 로컬 모델 선택 필요'
           : isRemoteApiConfigured
-            ? `${settings.llmModelName || '모델 미선택'} · ${settings.llmBaseUrl
+            ? `${settings.llmModelName} · ${settings.llmBaseUrl
                 .replace(/^https?:\/\//, '')
                 .split('/')[0]}`
-            : '원격 API 미설정';
+            : settings.llmBaseUrl.trim()
+              ? `모델 미선택 · ${settings.llmBaseUrl.replace(/^https?:\/\//, '').split('/')[0]}`
+              : '엔드포인트와 모델을 설정해 주세요';
 
   const ramBadgeText =
     isNative && isAnyLocalLoadedInRam
@@ -1856,6 +1862,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
             }
             hero={{
               activeEngineTab,
+              isRemoteApiReady: isRemoteApiConfigured,
               isDesktop,
               isNative,
               isAnyLocalLoadedInRam,
@@ -3206,132 +3213,169 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                    <Palette className="w-3.5 h-3.5 text-[#3B9EFF]" />
+                    <Palette className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#3B9EFF]" />
                     RisuAI 스타일 프리셋
                   </span>
                   <button
                     type="button"
-                    onClick={() => updateChatColors({ ...DEFAULT_CHAT_TEXT_COLORS })}
-                    className="text-[11px] font-medium text-[#3B9EFF] hover:underline"
+                    onClick={() => updateChatColors({ ...DEFAULT_CHAT_TEXT_COLORS, presetId: 'risu_classic' })}
+                    className="min-h-[36px] px-2 rounded-lg text-[11px] font-semibold text-[#0369A1] dark:text-[#7DD3FC] hover:underline"
                   >
                     기본값 복원
                   </button>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {CHAT_COLOR_PRESETS.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() =>
-                        updateChatColors({
-                          enabled: true,
-                          ...preset.colors,
-                        })
-                      }
-                      className="kora-glass-tile min-h-[48px] px-3 py-2 rounded-xl hover:border-[#3B9EFF]/60 text-left transition-colors"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: preset.colors.doubleQuoteColor }}
-                        />
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: preset.colors.singleQuoteColor }}
-                        />
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: preset.colors.asteriskColor }}
-                        />
-                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
-                          {preset.label}
-                        </span>
-                      </div>
-                      <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 truncate">
-                        {preset.desc}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Per-Token Color Pickers */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {(
-                  [
-                    {
-                      key: 'plainColor',
-                      label: '일반 서술 텍스트',
-                      hint: '비우면 테마 기본색',
-                      fallbackHex: effectiveIsDark ? '#ECEFF4' : '#1E293B',
-                    },
-                    {
-                      key: 'asteriskColor',
-                      label: '*별표 입력* (행동 · 지문)',
-                      hint: '예: *고개를 끄덕인다*',
-                      fallbackHex: '#8B95A7',
-                    },
-                    {
-                      key: 'doubleQuoteColor',
-                      label: '"큰 따옴표" (대사 · 「」)',
-                      hint: '예: "여기서 기다리고 있었어."',
-                      fallbackHex: '#7DD3FC',
-                    },
-                    {
-                      key: 'singleQuoteColor',
-                      label: "'작은 따옴표' (속마음 · 『』)",
-                      hint: "예: '조금 긴장되는데...'",
-                      fallbackHex: '#FCD34D',
-                    },
-                    {
-                      key: 'boldColor',
-                      label: '**굵은 별표** (강조)',
-                      hint: '비우면 테마 기본색',
-                      fallbackHex: effectiveIsDark ? '#F8FAFC' : '#0F172A',
-                    },
-                  ] as const
-                ).map((item) => {
-                  const val = chatColors[item.key] || '';
-                  const pickerHex = /^#[0-9a-fA-F]{6}$/.test(val)
-                    ? val
-                    : item.fallbackHex;
+                {(() => {
+                  const activePresetId = inferChatColorPresetId(chatColors);
+                  const resolvedPreview = resolveChatColorsForTheme(chatColors, !effectiveIsDark, false);
                   return (
-                    <div
-                      key={item.key}
-                      className="kora-glass-tile flex items-center justify-between gap-2.5 p-2.5 rounded-xl"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
-                          {item.label}
-                        </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                          {item.hint}
-                        </div>
+                    <>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {CHAT_COLOR_PRESETS.map((preset) => {
+                          const swatchPalette = effectiveIsDark
+                            ? preset.darkColors
+                            : preset.lightColors;
+                          const isSelected = activePresetId === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() =>
+                                updateChatColors({
+                                  enabled: true,
+                                  presetId: preset.id,
+                                  ...preset.darkColors,
+                                })
+                              }
+                              aria-pressed={isSelected}
+                              className={`kora-glass-tile min-h-[48px] px-3 py-2 rounded-xl text-left transition-colors ${
+                                isSelected
+                                  ? 'ring-2 ring-[var(--kora-accent)] border-[var(--kora-accent)]'
+                                  : 'hover:border-[var(--kora-border-hover)]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: swatchPalette.doubleQuoteColor }}
+                                />
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: swatchPalette.singleQuoteColor }}
+                                />
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: swatchPalette.asteriskColor }}
+                                />
+                                <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                  {preset.label}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 truncate">
+                                {preset.desc}
+                              </p>
+                            </button>
+                          );
+                        })}
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <input
-                          type="color"
-                          value={pickerHex}
-                          onChange={(e) =>
-                            updateChatColors({ [item.key]: e.target.value })
-                          }
-                          aria-label={`${item.label} 색상 선택`}
-                          className="w-8 h-8 rounded-lg border border-slate-300 dark:border-white/15 bg-transparent cursor-pointer p-0.5"
-                        />
-                        <input
-                          type="text"
-                          value={val}
-                          onChange={(e) =>
-                            updateChatColors({ [item.key]: e.target.value })
-                          }
-                          placeholder="자동"
-                          spellCheck={false}
-                          className="kora-input w-[78px] h-8 px-2 rounded-lg text-[11px] font-mono tabular-nums text-slate-800 dark:text-slate-100"
-                        />
+
+                      {/* Per-Token Color Pickers */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                        {(
+                          [
+                            {
+                              key: 'plainColor',
+                              label: '일반 서술 텍스트',
+                              hint: '비우면 테마 기본색',
+                              effectiveHex:
+                                resolvedPreview.plainColor ||
+                                (effectiveIsDark ? '#ECEFF4' : '#1E293B'),
+                            },
+                            {
+                              key: 'asteriskColor',
+                              label: '*별표 입력* · 행동 · 지문',
+                              hint: '예: *고개를 끄덕인다*',
+                              effectiveHex: resolvedPreview.asteriskColor,
+                            },
+                            {
+                              key: 'doubleQuoteColor',
+                              label: '"큰 따옴표" · 대사 · 「」',
+                              hint: '예: "여기서 기다리고 있었어."',
+                              effectiveHex: resolvedPreview.doubleQuoteColor,
+                            },
+                            {
+                              key: 'singleQuoteColor',
+                              label: "'작은 따옴표' · 속마음 · 『』",
+                              hint: "예: '조금 긴장되는데...'",
+                              effectiveHex: resolvedPreview.singleQuoteColor,
+                            },
+                            {
+                              key: 'boldColor',
+                              label: '**굵은 별표** · 강조',
+                              hint: '비우면 테마 기본색',
+                              effectiveHex:
+                                resolvedPreview.boldColor ||
+                                (effectiveIsDark ? '#F8FAFC' : '#0F172A'),
+                            },
+                          ] as const
+                        ).map((item) => {
+                          const rawVal = chatColors[item.key] || '';
+                          const displayedVal =
+                            activePresetId === 'custom'
+                              ? rawVal
+                              : item.key === 'plainColor' && !resolvedPreview.plainColor
+                                ? ''
+                                : item.effectiveHex;
+                          const pickerHex = /^#[0-9a-fA-F]{6}$/.test(displayedVal)
+                            ? displayedVal
+                            : item.effectiveHex;
+                          return (
+                            <div
+                              key={item.key}
+                              className="kora-glass-tile flex items-center justify-between gap-2.5 p-2.5 rounded-xl"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                  {item.label}
+                                </div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                  {item.hint}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <input
+                                  type="color"
+                                  value={pickerHex}
+                                  onChange={(e) =>
+                                    updateChatColors({
+                                      presetId: 'custom',
+                                      [item.key]: e.target.value,
+                                    })
+                                  }
+                                  aria-label={`${item.label} 색상 선택`}
+                                  className="w-9 h-9 rounded-lg border border-slate-300 dark:border-white/15 bg-transparent cursor-pointer p-0.5"
+                                />
+                                <input
+                                  type="text"
+                                  value={displayedVal}
+                                  onChange={(e) =>
+                                    updateChatColors({
+                                      presetId: 'custom',
+                                      [item.key]: e.target.value,
+                                    })
+                                  }
+                                  placeholder="자동"
+                                  aria-label={`${item.label} HEX 코드`}
+                                  spellCheck={false}
+                                  className="kora-input w-[78px] h-9 px-2 rounded-lg text-[11px] font-mono tabular-nums text-slate-800 dark:text-slate-100"
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
-                    </div>
+                    </>
                   );
-                })}
+                })()}
               </div>
 
               {/* Live Preview Box */}
@@ -5508,6 +5552,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <select
+                  aria-label="커스텀 이미지 API 프로토콜"
                   value={settings.customImageApiProtocol}
                   onChange={(e) =>
                     onUpdateSettings({
@@ -6076,6 +6121,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   KV 캐시 K 양자화 (-ctk)
                 </label>
                 <select
+                  aria-label="KV 캐시 K 양자화"
                   value={settings.kvCacheTypeK}
                   onChange={(e) =>
                     onUpdateSettings({
@@ -6097,6 +6143,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   KV 캐시 V 양자화 (-ctv)
                 </label>
                 <select
+                  aria-label="KV 캐시 V 양자화"
                   value={settings.kvCacheTypeV}
                   onChange={(e) =>
                     onUpdateSettings({
@@ -6747,6 +6794,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   {t('loader.idleUnloadLabel')}
                 </label>
                 <select
+                  aria-label="유휴 모델 자동 언로드 시간"
                   value={
                     typeof settings.llmIdleUnloadSec === 'number'
                       ? settings.llmIdleUnloadSec
@@ -6776,6 +6824,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   {t('loader.mmprojLabel')} ({installedMmprojModels.length})
                 </label>
                 <select
+                  aria-label="비전 mmproj 모델 선택"
                   value={settings.llamaMmprojModelId || ''}
                   onChange={(e) =>
                     onUpdateSettings({ llamaMmprojModelId: e.target.value })
@@ -6926,6 +6975,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 llama.cpp 챗 템플릿 (--chat-template)
               </label>
               <select
+                aria-label="llama.cpp 챗 템플릿"
                 value={settings.chatTemplateMode}
                 onChange={(e) => {
                   const nextMode = e.target.value as ChatTemplatePreset;
@@ -6977,6 +7027,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 시스템 프롬프트 역할 전달 방식
               </label>
               <select
+                aria-label="시스템 프롬프트 역할 전달 방식"
                 value={settings.systemRoleMode}
                 onChange={(e) =>
                   onUpdateSettings({
@@ -7464,6 +7515,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                       모드
                     </label>
                     <select
+                      aria-label="Mirostat 샘플링 모드"
                       value={settings.mirostat}
                       onChange={(e) =>
                         onUpdateSettings({

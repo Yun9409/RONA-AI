@@ -7,27 +7,17 @@ import {
   saveGalleryImagesBatchToIdb as coreSaveGalleryImagesBatchToIdb,
 } from '@rona/core-image-hub';
 import type { GeneratedImageItem } from '../types/studio';
+import { notifyGalleryDeleted, notifyGalleryMutated } from './gallerySyncBridge';
 export * from '@rona/core-image-hub';
 
-function triggerGalleryAutoSyncPush(): void {
-  void import('./ronaSyncClient')
-    .then(({ isEchoSuppressed, scheduleAutoSyncPush }) => {
-      if (!isEchoSuppressed()) {
-        scheduleAutoSyncPush(true);
-      }
-    })
-    .catch(() => undefined);
+function scheduleAutoSyncPush(): void {
+  notifyGalleryMutated();
 }
 
 async function recordGallerySyncDeletions(ids: string[]): Promise<void> {
   const uniqueIds = Array.from(new Set(ids.map((id) => (id || '').trim()).filter(Boolean)));
   if (uniqueIds.length === 0) return;
-  try {
-    const { recordSyncDeletions } = await import('./ronaSyncClient');
-    recordSyncDeletions(uniqueIds.map((id) => ({ namespace: 'galleryMeta' as const, id })));
-  } catch {
-    // Ignore sync hook failure so local gallery deletion always completes
-  }
+  notifyGalleryDeleted(uniqueIds);
 }
 
 export async function saveGalleryImageToIdb(
@@ -36,7 +26,7 @@ export async function saveGalleryImageToIdb(
 ): Promise<GeneratedImageItem> {
   const saved = await coreSaveGalleryImageToIdb(item, opts);
   if (!opts?.skipSyncTrigger && saved?.id) {
-    triggerGalleryAutoSyncPush();
+    scheduleAutoSyncPush();
   }
   return saved;
 }
@@ -47,7 +37,7 @@ export async function saveGalleryImagesBatchToIdb(
 ): Promise<GeneratedImageItem[]> {
   const saved = await coreSaveGalleryImagesBatchToIdb(items, opts);
   if (!opts?.skipSyncTrigger && saved.length > 0) {
-    triggerGalleryAutoSyncPush();
+    scheduleAutoSyncPush();
   }
   return saved;
 }

@@ -4084,6 +4084,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               html={processed.html}
                               backgroundHTML={processed.backgroundHtml}
                               theme={settings.theme}
+                              chatTextColors={settings.chatTextColors}
+                              isUser={isUser}
                               largePortrait={activeChar?.largePortrait}
                               chatFontSize={settings.chatFontSize ?? 15}
                               chatLineHeight={settings.chatLineHeight ?? 1.65}
@@ -4456,7 +4458,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 </div>
                 <div className="min-w-0 text-[11px] text-slate-600 dark:text-slate-300">
                   <p className="font-semibold text-[#1A7FE8] dark:text-[#7CC4FF]">
-                    이미지 첨부됨 · 비전(mmproj · LiteRT · API) &amp; 메타데이터 분석
+                    이미지 첨부됨 · 비전 및 메타데이터 분석
                   </p>
                   <p className="text-slate-500 dark:text-slate-400 truncate">
                     메시지와 함께 전송하거나 아래 카드에서 바로 이미지를 생성·적용할 수 있습니다.
@@ -4642,7 +4644,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     : 'text-slate-700 dark:text-slate-200'
                 }`}
                 aria-label="비전 이미지 첨부"
-                title="비전 모델(mmproj · LiteRT · API)용 이미지 첨부"
+                title="비전 모델용 이미지 첨부"
               >
                 <ImagePlus className="w-4 h-4 text-[#3B9EFF] shrink-0" />
               </button>
@@ -4771,7 +4773,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             onClick={onOpenSdStudio}
                             className="text-[11px] font-semibold text-[var(--kora-accent-text)] hover:underline"
                           >
-                            Lana (이미지 생성)
+                            Lana 이미지 생성
                           </button>
                         )}
                       </div>
@@ -4801,6 +4803,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         </div>
                       )}
                       <select
+                        aria-label="ComfyUI 워크플로 선택"
                         value={settings.comfySelectedWorkflowId || '__last__'}
                         onChange={(e) =>
                           onUpdateSettings({ comfySelectedWorkflowId: e.target.value })
@@ -5102,6 +5105,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     프리셋
                   </span>
                   <select
+                    aria-label="채팅 프리셋 선택"
                     value={activePreset?.id || ''}
                     onChange={(e) => onSelectPreset(e.target.value)}
                     className="kora-input flex-1 min-w-0 h-10 px-3 rounded-xl text-sm text-slate-900 dark:text-slate-100"
@@ -5332,7 +5336,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
                   <div>
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                      이름 (LLM에 {'{{user}}'}로 전달)
+                      이름 · {'{{user}}'} 치환
                     </label>
                     <input
                       type="text"
@@ -5345,7 +5349,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
                   <div>
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                      메모 (목록 구분용 · LLM에 전달되지 않음)
+                      목록 구분 메모 · 프롬프트 미전송
                     </label>
                     <input
                       type="text"
@@ -5358,7 +5362,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
                   <div>
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                      내용 (LLM에 전달되는 페르소나 설정)
+                      페르소나 설명 · 프롬프트 전송
                     </label>
                     <textarea
                       rows={5}
@@ -5760,7 +5764,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               {applyToCharModalState.positivePrompt.trim() && (
                 <div className="space-y-2">
                   <p className="font-semibold text-slate-700 dark:text-slate-200">
-                    고정 외형 프롬프트 (visualAppearance)
+                    고정 외형 프롬프트
                   </p>
                   <div className="grid grid-cols-3 gap-1.5">
                     {(
@@ -5792,7 +5796,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       onChange={(e) => setApplyAddOutfit(e.target.checked)}
                     />
                     <span className="font-semibold text-slate-700 dark:text-slate-200">
-                      새 의상 프리셋(visualOutfits)으로도 추가
+                      새 의상 프리셋으로도 추가
                     </span>
                   </label>
                   {applyAddOutfit && (
@@ -6244,7 +6248,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-800 dark:text-[#E3E3E3] flex items-center gap-1.5">
                     <Bot className="w-3.5 h-3.5 text-violet-500 shrink-0" />
-                    커스텀 에이전트 (AgentRunner)
+                    커스텀 에이전트
                   </span>
                   {activeCustomAgent && (
                     <span className="text-[10px] font-mono text-violet-600 dark:text-violet-300">

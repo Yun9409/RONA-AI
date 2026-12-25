@@ -39,6 +39,7 @@ export interface PcServerLlmPreset {
   bmoe_cache_mb?: number;
   bmoe_prefill_device?: 'auto' | 'cpu' | 'gpu';
   bmoe_auto_plan?: boolean;
+  bmoe_ctx_checkpoints?: number;
   fit: 'on' | 'off';
   fit_ctx: number;
   n_gpu_layers: 'auto' | number;
@@ -512,6 +513,44 @@ export interface PcServerRuntimeResponse {
     error: string | null;
     finishedAt: number | null;
   };
+}
+
+export interface PcServerPreloadResult {
+  ok: boolean;
+  alreadyReady?: boolean;
+  skipped?: string;
+  state?: string;
+  modelId?: string;
+  engineKind?: PcServerActiveLlmEngineKind;
+}
+
+/** 채팅방 진입 시 PC 서버에 활성 LLM 백그라운드 프리로드를 요청합니다 (구버전 404 및 오류는 조용히 무시). */
+export async function preloadPcServerLlm(
+  settings: PcSettings & Partial<Pick<EngineSettings, 'pcServerLlmModelId'>>,
+  signal?: AbortSignal
+): Promise<PcServerPreloadResult> {
+  if (!hasPcServerConfigured(settings)) {
+    return { ok: false, skipped: 'unconfigured' };
+  }
+  try {
+    const model = (settings.pcServerLlmModelId || '').trim() || undefined;
+    const res = await pcFetch(settings, '/api/llm/preload', {
+      method: 'POST',
+      body: JSON.stringify(model ? { model } : {}),
+      signal,
+      timeoutMs: 8000,
+    });
+    if (res.status === 404) {
+      return { ok: false, skipped: 'unsupported' };
+    }
+    if (!res.ok) {
+      return { ok: false, skipped: `http_${res.status}` };
+    }
+    const data = (await res.json().catch(() => null)) as PcServerPreloadResult | null;
+    return data && typeof data === 'object' ? data : { ok: true };
+  } catch {
+    return { ok: false, skipped: 'network_or_timeout' };
+  }
 }
 
 export function fetchPcServerStatus(settings: PcSettings, signal?: AbortSignal): Promise<PcServerStatus> {

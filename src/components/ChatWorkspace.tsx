@@ -156,7 +156,9 @@ import { CharacterAvatar, getAvatarImageStyle } from './CharacterAvatar';
 import {
   abortBackgroundLlm,
   getEffectiveContextSizeForRuntime,
+  hasActiveLocalImageSlot,
   isMmprojModelFile,
+  preloadActiveLlm,
   registerBackgroundLlmController,
   runWithAuxiliaryRouting,
   runWithImageBackendLifecycle,
@@ -169,6 +171,12 @@ import {
   unregisterBackgroundLlmController,
   type LocalEngineActivitySnapshot,
 } from '../utils/onDeviceLifecycle';
+import {
+  applyDynamicTurnContextForKvPrefix,
+  isKvPrefixCachedRuntime,
+  isOnDeviceLocalRuntime,
+  stabilizeStaticPrefixMacros,
+} from '../utils/kvPrefixPolicy';
 import {
   detectMaxFirstMsgIndex,
   evaluateRisuCbs,
@@ -746,6 +754,29 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   });
 
   const sendingLockRef = useRef(false);
+  const latestModelsRef = useRef(models);
+  latestModelsRef.current = models;
+
+  useEffect(() => {
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (ac.signal.aborted) return;
+      if (sendingLockRef.current || hasActiveLocalImageSlot()) return;
+      void preloadActiveLlm(latestSettingsRef.current, latestModelsRef.current, ac.signal).catch(
+        () => undefined
+      );
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      ac.abort();
+    };
+  }, [
+    settings.activeLlmRuntime,
+    settings.activeLocalModelId,
+    settings.pcServerLlmActive,
+    settings.pcServerLlmModelId,
+    settings.pcServerBaseUrl,
+  ]);
   const abortControllerRef = useRef<AbortController | null>(null);
   const summarizeAbortRef = useRef<AbortController | null>(null);
   const generationRunIdRef = useRef(0);
@@ -1049,19 +1080,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             ? activeModelChipLabel
             : settings.llmModelName
           : settings.llmModelName;
-    const isLocalRuntime =
-      settings.activeLlmRuntime === 'llama_native' ||
-      settings.activeLlmRuntime === 'litert_native' ||
-      settings.activeLlmRuntime === 'aicore';
+    const isLocalRuntime = isOnDeviceLocalRuntime(settings);
+    const isKvCachedRuntime = isKvPrefixCachedRuntime(settings);
 
-    const stabilizeStaticMacros = (raw: string): string => {
-      if (!isLocalRuntime || !raw) return raw;
-      const anchor = sessionKvAnchorRef.current;
-      return raw
-        .replace(/\{\{\s*(?:time|isotime)\s*\}\}/gi, anchor.time)
-        .replace(/\{\{\s*(?:date|isodate)\s*\}\}/gi, anchor.date)
-        .replace(/\{\{\s*(?:lastmessageid|lastmessage|idle_duration)\s*\}\}/gi, '');
-    };
+    const stabilizeStaticMacros = (raw: string): string =>
+      stabilizeStaticPrefixMacros(raw, sessionKvAnchorRef.current, isKvCachedRuntime);
 
     const evalPromptCbs = (raw: string, forStaticPrefix = false) =>
       evaluateRisuCbs(forStaticPrefix ? stabilizeStaticMacros(raw) : raw, {
@@ -1069,8 +1092,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         userName: effectiveUserName,
         assets: activeChar.assets,
         vars: cbsVars,
-        messageIndex: forStaticPrefix && isLocalRuntime ? 0 : Math.max(0, historySource.length - 1),
-        lastMessageId: forStaticPrefix && isLocalRuntime ? 0 : Math.max(0, historySource.length - 1),
+        messageIndex: forStaticPrefix && isKvCachedRuntime ? 0 : Math.max(0, historySource.length - 1),
+        lastMessageId: forStaticPrefix && isKvCachedRuntime ? 0 : Math.max(0, historySource.length - 1),
         firstMsgIndex: greetingIdxForHistory,
         role: 'system',
         card: activeChar,
@@ -1215,13 +1238,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       activeChar.postHistoryInstructions?.trim()
         ? `[대화 후 지시문]\n${evalPromptCbs(activeChar.postHistoryInstructions, true)}`
         : '',
-      !isLocalRuntime ? memorySummaryBlock : '',
+      !isKvCachedRuntime ? memorySummaryBlock : '',
       staticLoreSection ? `[핵심 고정 설정 · 로어북]\n${staticLoreSection}` : '',
       ...buildChatStyleRuleBlocks(settings, { compact: isLocalRuntime }),
     ].filter(Boolean);
 
     const dynamicBlocks = [
-      isLocalRuntime ? memorySummaryBlock : '',
+      isKvCachedRuntime ? memorySummaryBlock : '',
       ltmPromptBlock,
       dynamicLoreSection ? `[활성 로어북 · RAG 컨텍스트]\n${dynamicLoreSection}` : '',
     ].filter(Boolean);
@@ -1888,10 +1911,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       const customAgentPromptBlock = activeCustomAgent
         ? composeAgentSystemPrompt(activeCustomAgent, customSkills)
         : '';
-      const isLocalRuntimeForRun =
-        effectiveChatSettings.activeLlmRuntime === 'llama_native' ||
-        effectiveChatSettings.activeLlmRuntime === 'litert_native' ||
-        effectiveChatSettings.activeLlmRuntime === 'aicore';
+      const isLocalRuntimeForRun = isOnDeviceLocalRuntime(effectiveChatSettings);
+      const isKvCachedRuntimeForRun = isKvPrefixCachedRuntime(effectiveChatSettings);
       const activeLocalModelObj =
         effectiveChatSettings.activeLlmRuntime === 'llama_native' ||
         effectiveChatSettings.activeLlmRuntime === 'litert_native'
@@ -1914,32 +1935,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             activeLocalDisplayName
           )
         : effectiveChatSettings.llmModelName || '';
-      let systemPromptForRun = [
+      const kvPromptApplied = applyDynamicTurnContextForKvPrefix({
+        isKvPrefixCached: isKvCachedRuntimeForRun,
         customAgentPromptBlock,
-        promptBundleForRun.staticSystemPrompt,
-        promptBundleForRun.dynamicTurnContext,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-
-      if (isLocalRuntimeForRun && promptBundleForRun.dynamicTurnContext) {
-        let lastUserApiIdx = -1;
-        for (let i = apiMessages.length - 1; i >= 0; i--) {
-          if (apiMessages[i].role === 'user') {
-            lastUserApiIdx = i;
-            break;
-          }
-        }
-        if (lastUserApiIdx >= 0) {
-          systemPromptForRun = [customAgentPromptBlock, promptBundleForRun.staticSystemPrompt]
-            .filter(Boolean)
-            .join('\n\n');
-          apiMessages[lastUserApiIdx] = {
-            ...apiMessages[lastUserApiIdx],
-            content: `${promptBundleForRun.dynamicTurnContext}\n\n${apiMessages[lastUserApiIdx].content}`,
-          };
-        }
-      }
+        staticSystemPrompt: promptBundleForRun.staticSystemPrompt,
+        dynamicTurnContext: promptBundleForRun.dynamicTurnContext,
+        apiMessages,
+      });
+      const systemPromptForRun = kvPromptApplied.systemPromptForRun;
+      apiMessages.splice(0, apiMessages.length, ...kvPromptApplied.apiMessages);
       const localRes = await runWithLocalLlmLifecycle(
         effectiveChatSettings,
         models,

@@ -58,7 +58,9 @@ import {
 import {
   abortBackgroundLlm,
   getEffectiveContextSizeForRuntime,
+  hasActiveLocalImageSlot,
   isMmprojModelFile,
+  preloadActiveLlm,
   registerBackgroundLlmController,
   runWithAuxiliaryRouting,
   runWithLocalLlmLifecycle,
@@ -66,6 +68,11 @@ import {
   unloadAllLocalLlm,
   unregisterBackgroundLlmController,
 } from '../utils/onDeviceLifecycle';
+import {
+  isKvPrefixCachedRuntime,
+  isOnDeviceLocalRuntime,
+  stabilizeStaticPrefixMacros,
+} from '../utils/kvPrefixPolicy';
 import { isNativeAndroidApp } from '../utils/nativeBridge';
 import { appLanguageToTargetName } from '../utils/i18n';
 import { useOverlayBackHandler } from '../utils/backNavigation';
@@ -466,6 +473,42 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
 
   const latestSettingsRef = useRef(settings);
   latestSettingsRef.current = settings;
+  const latestModelsRef = useRef(models);
+  latestModelsRef.current = models;
+  const groupKvAnchorRef = useRef<{ groupId: string; date: string; time: string }>({
+    groupId: '',
+    date: new Date().toISOString().slice(0, 10),
+    time: new Date().toTimeString().slice(0, 5),
+  });
+  if (groupKvAnchorRef.current.groupId !== (activeGroupId || '')) {
+    const now = new Date();
+    groupKvAnchorRef.current = {
+      groupId: activeGroupId || '',
+      date: now.toISOString().slice(0, 10),
+      time: now.toTimeString().slice(0, 5),
+    };
+  }
+
+  useEffect(() => {
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (ac.signal.aborted) return;
+      if (sendingLockRef.current || hasActiveLocalImageSlot()) return;
+      void preloadActiveLlm(latestSettingsRef.current, latestModelsRef.current, ac.signal).catch(
+        () => undefined
+      );
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      ac.abort();
+    };
+  }, [
+    settings.activeLlmRuntime,
+    settings.activeLocalModelId,
+    settings.pcServerLlmActive,
+    settings.pcServerLlmModelId,
+    settings.pcServerBaseUrl,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -849,13 +892,11 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       ...(speaker.regexScripts || []),
     ];
 
-    const isLocalRuntime =
-      settings.activeLlmRuntime === 'llama_native' ||
-      settings.activeLlmRuntime === 'litert_native' ||
-      settings.activeLlmRuntime === 'aicore';
+    const isLocalRuntime = isOnDeviceLocalRuntime(settings);
+    const isKvCachedRuntime = isKvPrefixCachedRuntime(settings);
 
     // Invariant group prefix: keep world setting and all participating character base sheets
-    // fixed in systemPrompt so local llama.cpp / LiteRT-LM Prefix KV cache stays hot across turns & speakers.
+    // fixed in systemPrompt so local llama.cpp / LiteRT-LM / PC Server Prefix KV cache stays hot across turns & speakers.
     const staticRosterSheets = members
       .map((c) => {
         const display = c.nickname?.trim() || c.name;
@@ -869,10 +910,30 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       })
       .join('\n\n');
 
-    const staticPresetGuide = buildPresetGuidanceText(activePreset, {
+    const staticPresetForPrefix =
+      activePreset && isKvCachedRuntime
+        ? {
+            ...activePreset,
+            postHistory: activePreset.postHistory
+              ? stabilizeStaticPrefixMacros(
+                  activePreset.postHistory,
+                  groupKvAnchorRef.current,
+                  true
+                )
+              : activePreset.postHistory,
+            promptBlocks: activePreset.promptBlocks?.map((b) => ({
+              ...b,
+              content: stabilizeStaticPrefixMacros(b.content, groupKvAnchorRef.current, true),
+            })),
+          }
+        : activePreset;
+    const stablePrefixModelName = isPcServerLlm(settings)
+      ? settings.pcServerLlmModelId || settings.llmModelName
+      : settings.llmModelName;
+    const staticPresetGuide = buildPresetGuidanceText(staticPresetForPrefix, {
       charName: members.map((c) => c.name).join(', ') || speakerDisplayName,
       userName,
-      modelName: settings.llmModelName,
+      modelName: stablePrefixModelName,
       maxContext: effectiveRuntimeCtx,
     });
 

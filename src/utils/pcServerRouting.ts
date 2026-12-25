@@ -1,6 +1,7 @@
 import {
   ensureLocalLlmLoaded as coreEnsureLocalLlmLoaded,
   isOnDeviceLocalImageBackend as coreIsOnDeviceLocalImageBackend,
+  preloadLocalLlm as corePreloadLocalLlm,
   reloadLocalLlmWithLifecycle as coreReloadLocalLlmWithLifecycle,
   resolveLocalExecutionModelLabel as coreResolveLocalExecutionModelLabel,
   runWithAuxiliaryRouting as coreRunWithAuxiliaryRouting,
@@ -25,7 +26,6 @@ import {
   resolveHiresFixSteps,
   resolveHiresFixTargetDimensions,
 } from './galleryRemixHelpers';
-import { KoraOnDevice } from './nativeBridge';
 import {
   cancelMobileNodeWork,
   chatViaMobileNode,
@@ -37,8 +37,10 @@ import {
   buildServerLlmSettings,
   cancelActivePcServerImageJob,
   generatePcServerImage,
+  hasPcServerConfigured,
   isPcServerImage,
   isPcServerLlm,
+  preloadPcServerLlm,
   testPcServerConnection,
 } from './pcServerClient';
 
@@ -50,14 +52,6 @@ import {
 type Rest<F extends (...args: never[]) => unknown> = F extends (first: never, ...rest: infer R) => unknown ? R : never;
 
 let lastDesktopServerSettings: Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken'> | null = null;
-
-function buildEngineRoutingSignature(settings: EngineSettings): string {
-  return [
-    Boolean(settings.llamaSpecMtpEnabled),
-    (settings.llamaSpecMtpModelPath || '').trim(),
-    settings.llamaSpecMtpDraftMax ?? 2,
-  ].join('|');
-}
 
 function isDesktopMobileLlm(settings: Pick<EngineSettings, 'desktopLlmTarget'>): boolean {
   return isDesktopApp() && settings.desktopLlmTarget === 'mobile_node';
@@ -127,19 +121,32 @@ export function resolveLocalExecutionModelLabel(
   return coreResolveLocalExecutionModelLabel(settings, serverModel, explicitLocalName);
 }
 
-let lastAppliedEngineSignature = '';
-
 export async function ensureLocalLlmLoaded(
   settings: EngineSettings,
   ...rest: Rest<typeof coreEnsureLocalLlmLoaded>
 ): Promise<void> {
   if (isPcServerLlm(settings) || isDesktopMobileLlm(settings)) return;
-  const engineSig = buildEngineRoutingSignature(settings);
-  if (lastAppliedEngineSignature && lastAppliedEngineSignature !== engineSig) {
-    await KoraOnDevice.stopLlamaServer().catch(() => {});
-  }
   await coreEnsureLocalLlmLoaded(settings, ...rest);
-  lastAppliedEngineSignature = engineSig;
+}
+
+export async function preloadActiveLlm(
+  settings: EngineSettings,
+  models: LocalModel[],
+  signal?: AbortSignal
+): Promise<boolean> {
+  if (isDesktopMobileLlm(settings)) return false;
+  if (isPcServerLlm(settings)) {
+    if (!hasPcServerConfigured(settings)) return false;
+    const res = await preloadPcServerLlm(settings, signal);
+    return Boolean(res.ok);
+  }
+  if (
+    settings.activeLlmRuntime === 'llama_native' ||
+    settings.activeLlmRuntime === 'litert_native'
+  ) {
+    return corePreloadLocalLlm(settings, models);
+  }
+  return false;
 }
 
 export async function reloadLocalLlmWithLifecycle(
@@ -147,9 +154,7 @@ export async function reloadLocalLlmWithLifecycle(
   models: LocalModel[],
   targetModel: LocalModel
 ): ReturnType<typeof coreReloadLocalLlmWithLifecycle> {
-  const result = await coreReloadLocalLlmWithLifecycle(settings, models, targetModel);
-  lastAppliedEngineSignature = buildEngineRoutingSignature(settings);
-  return result;
+  return coreReloadLocalLlmWithLifecycle(settings, models, targetModel);
 }
 
 export async function runWithLocalLlmLifecycle<T>(

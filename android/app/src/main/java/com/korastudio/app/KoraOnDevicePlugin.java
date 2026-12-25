@@ -109,6 +109,7 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -2646,6 +2647,7 @@ public class KoraOnDevicePlugin extends Plugin {
         env.remove("GGML_HEXAGON_OPFUSION");
         env.remove("GGML_HEXAGON_HOSTBUF");
         env.remove("GGML_OPENCL_DEVICE");
+        env.remove("GGML_OPENCL_KERNEL_CACHE_DIR");
 
         int htpCount = Math.max(1, Math.min(4, hexagonDevices));
         String acc = accelerator != null ? accelerator.trim().toLowerCase(Locale.ROOT) : "auto";
@@ -2663,6 +2665,12 @@ public class KoraOnDevicePlugin extends Plugin {
             env.put("GGML_VK_VISIBLE_DEVICES", "");
             env.put("GGML_HEXAGON_DEVICES", "none");
             env.put("OCL_ICD_VENDORS", ensureOpenClIcdDir(true).getAbsolutePath());
+            File openClCacheDir = new File(getContext().getFilesDir(), "opencl_cache");
+            if (!openClCacheDir.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                openClCacheDir.mkdirs();
+            }
+            env.put("GGML_OPENCL_KERNEL_CACHE_DIR", openClCacheDir.getAbsolutePath());
             env.remove("GGML_VK_DISABLE_COOPMAT");
             env.remove("GGML_VK_DISABLE_COOPMAT2");
             env.remove("GGML_VK_DISABLE_F16");
@@ -5131,6 +5139,9 @@ public class KoraOnDevicePlugin extends Plugin {
                     String stage1Fa = faMode;
                     boolean hasHexagonBackend = hasHexagonSupport(getContext().getApplicationInfo().nativeLibraryDir);
                     boolean startedOnCpuSafePath = "cpu".equalsIgnoreCase(effAcc) || "0".equals(nglArg);
+                    if (startedOnCpuSafePath && effMmap && weightRamPressure > 0.58 && llamaSupportsNoRepackFlag) {
+                        autoCpuMmapNoRepack = true;
+                    }
                     boolean isLargeCpuMmapPath = startedOnCpuSafePath && (autoCpuMmapFallback || weightRamPressure > 0.76);
                     boolean stage1RunsCheck = !isLargeCpuMmapPath;
                     boolean usedVulkanFp32Fallback = false;
@@ -6160,11 +6171,28 @@ public class KoraOnDevicePlugin extends Plugin {
                     return "모델 로딩이 취소되었습니다.";
                 }
                 if (runInferenceSmokeTest) {
-                    String smokeErr = probeLlamaInferenceReady(port, proc, 30_000L, parallelSlots);
-                    if (smokeErr != null) {
-                        String tail = getLlamaLogTail();
-                        stopLlamaInternal();
-                        return "추론 무결성 검증 실패 (" + smokeErr + "): " + tail;
+                    String probeCacheKey = buildLlamaProbeCacheKey(
+                        resolveCanonicalPath(modelFile),
+                        modelFile.length(),
+                        modelFile.lastModified(),
+                        llamaBin.length(),
+                        llamaBin.lastModified(),
+                        accelerator,
+                        nglArg,
+                        safeK,
+                        safeV,
+                        faMode
+                    );
+                    if (isLlamaProbeVerified(probeCacheKey)) {
+                        pushLlamaLog("[KORA] 검증 캐시 일치 — 부팅 스모크 프로브 생략");
+                    } else {
+                        String smokeErr = probeLlamaInferenceReady(port, proc, 30_000L, parallelSlots);
+                        if (smokeErr != null) {
+                            String tail = getLlamaLogTail();
+                            stopLlamaInternal();
+                            return "추론 무결성 검증 실패 (" + smokeErr + "): " + tail;
+                        }
+                        recordLlamaProbeVerified(probeCacheKey);
                     }
                 }
                 return null;
@@ -10698,6 +10726,125 @@ public class KoraOnDevicePlugin extends Plugin {
             return "출력 오염 감지";
         }
         return null;
+    }
+
+    private static final String PREFS_LLAMA_VERIFIED_PROBES = "kora_llama_verified_probes_v1";
+    private static final String KEY_LLAMA_VERIFIED_PROBES_JSON = "entries_json";
+    private static final int MAX_LLAMA_VERIFIED_PROBES = 64;
+    private static final Object LLAMA_PROBE_CACHE_LOCK = new Object();
+
+    private static String resolveCanonicalPath(File file) {
+        if (file == null) return "";
+        try {
+            return file.getCanonicalPath();
+        } catch (Exception ignored) {
+            return file.getAbsolutePath();
+        }
+    }
+
+    static String buildLlamaProbeCacheKey(
+        String canonicalModelPath,
+        long modelSize,
+        long modelLastModified,
+        long llamaBinSize,
+        long llamaBinLastModified,
+        String accelerator,
+        String nglArg,
+        String safeK,
+        String safeV,
+        String faMode
+    ) {
+        String raw = "v1|"
+            + (canonicalModelPath != null ? canonicalModelPath : "") + "|"
+            + modelSize + "|"
+            + modelLastModified + "|"
+            + llamaBinSize + "|"
+            + llamaBinLastModified + "|"
+            + (accelerator != null ? accelerator.trim().toLowerCase(Locale.ROOT) : "") + "|"
+            + (nglArg != null ? nglArg.trim() : "") + "|"
+            + (safeK != null ? safeK.trim().toLowerCase(Locale.ROOT) : "") + "|"
+            + (safeV != null ? safeV.trim().toLowerCase(Locale.ROOT) : "") + "|"
+            + (faMode != null ? faMode.trim().toLowerCase(Locale.ROOT) : "");
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] dig = md.digest(raw.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(dig.length * 2);
+            for (byte b : dig) {
+                sb.append(String.format(Locale.US, "%02x", b & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception ignored) {
+            return raw;
+        }
+    }
+
+    static void pruneVerifiedProbeMap(Map<String, Long> entries, int maxEntries) {
+        if (entries == null || maxEntries <= 0 || entries.size() <= maxEntries) return;
+        List<Map.Entry<String, Long>> list = new ArrayList<>(entries.entrySet());
+        list.sort(Comparator.comparingLong(e -> e.getValue() != null ? e.getValue() : 0L));
+        int removeCount = list.size() - maxEntries;
+        for (int i = 0; i < removeCount; i++) {
+            entries.remove(list.get(i).getKey());
+        }
+    }
+
+    static void pruneVerifiedProbeEntries(JSONObject entries, int maxEntries) {
+        if (entries == null || maxEntries <= 0 || entries.length() <= maxEntries) return;
+        Map<String, Long> map = new HashMap<>();
+        Iterator<String> it = entries.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            map.put(k, entries.optLong(k, 0L));
+        }
+        pruneVerifiedProbeMap(map, maxEntries);
+        List<String> toRemove = new ArrayList<>();
+        Iterator<String> it2 = entries.keys();
+        while (it2.hasNext()) {
+            String k = it2.next();
+            if (!map.containsKey(k)) {
+                toRemove.add(k);
+            }
+        }
+        for (String k : toRemove) {
+            entries.remove(k);
+        }
+    }
+
+    private boolean isLlamaProbeVerified(String probeKey) {
+        if (probeKey == null || probeKey.isEmpty()) return false;
+        Context ctx = getContext();
+        if (ctx == null) return false;
+        synchronized (LLAMA_PROBE_CACHE_LOCK) {
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(PREFS_LLAMA_VERIFIED_PROBES, Context.MODE_PRIVATE);
+                JSONObject entries = new JSONObject(prefs.getString(KEY_LLAMA_VERIFIED_PROBES_JSON, "{}"));
+                if (!entries.has(probeKey)) {
+                    return false;
+                }
+                entries.put(probeKey, System.currentTimeMillis());
+                prefs.edit().putString(KEY_LLAMA_VERIFIED_PROBES_JSON, entries.toString()).apply();
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+    }
+
+    private void recordLlamaProbeVerified(String probeKey) {
+        if (probeKey == null || probeKey.isEmpty()) return;
+        Context ctx = getContext();
+        if (ctx == null) return;
+        synchronized (LLAMA_PROBE_CACHE_LOCK) {
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(PREFS_LLAMA_VERIFIED_PROBES, Context.MODE_PRIVATE);
+                JSONObject entries = new JSONObject(prefs.getString(KEY_LLAMA_VERIFIED_PROBES_JSON, "{}"));
+                entries.put(probeKey, System.currentTimeMillis());
+                pruneVerifiedProbeEntries(entries, MAX_LLAMA_VERIFIED_PROBES);
+                prefs.edit().putString(KEY_LLAMA_VERIFIED_PROBES_JSON, entries.toString()).apply();
+            } catch (Exception ignored) {
+                // Non-fatal cache write failure
+            }
+        }
     }
 
     private String probeLlamaInferenceReady(int port, Process proc, long timeoutMs, int parallelSlots) {

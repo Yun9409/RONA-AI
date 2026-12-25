@@ -76,7 +76,7 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     // Modular prebuilt Android AARs fetched & SHA256-verified from rona-artifacts.lock.json into android/.rona-m2
-    implementation "com.rona:rona-engine-litertlm:1.1.0"
+    implementation "com.rona:rona-engine-litertlm:1.1.1"
     // Compile-time LiteRT CompiledModel API (shares YNNPACK libLiteRt.so from rona-engine-litertlm -> litert-ynnpack:2.5.0)
     implementation "com.google.ai.edge.litert:litert-api:2.5.0"
     implementation "com.rona:rona-engine-mlkit-genai:1.0.1"

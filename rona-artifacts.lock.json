@@ -73,8 +73,8 @@
       ]
     },
     "rona-engine-litertlm": {
-      "version": "1.1.0",
-      "tag": "v1.1.0",
+      "version": "1.1.1",
+      "tag": "v1.1.1",
       "repo": "Yun9409/rona-engine-litertlm",
       "kind": "android-aar",
       "groupId": "com.rona",
@@ -82,22 +82,16 @@
       "liteRtLmVersion": "0.21.0",
       "assets": [
         {
-          "name": "litertlm-version.json",
-          "url": "https://github.com/Yun9409/rona-engine-litertlm/releases/download/v1.1.0/litertlm-version.json",
-          "size": 195,
-          "sha256": "fac2e4336092c4fa8d7e8e4c1e86dbf8dd8083faa7b361e574778b4fb950b7a8"
+          "name": "rona-engine-litertlm-1.1.1.aar",
+          "url": "https://github.com/Yun9409/rona-engine-litertlm/releases/download/v1.1.1/rona-engine-litertlm-1.1.1.aar",
+          "size": 61090,
+          "sha256": "809f4efb55c74c3b7613071ab693eeb15f8a94b2308bbedcafff1d6be3540178"
         },
         {
-          "name": "rona-engine-litertlm-1.1.0.aar",
-          "url": "https://github.com/Yun9409/rona-engine-litertlm/releases/download/v1.1.0/rona-engine-litertlm-1.1.0.aar",
-          "size": 60148,
-          "sha256": "550307c465ba995ae1dd5e0ae62cde019d6f8723b0a20637a2450eb3c7767cff"
-        },
-        {
-          "name": "rona-engine-litertlm-1.1.0.pom",
-          "url": "https://github.com/Yun9409/rona-engine-litertlm/releases/download/v1.1.0/rona-engine-litertlm-1.1.0.pom",
-          "size": 1234,
-          "sha256": "271ee157880e22ebdd42bb8333f51a53cd88be170a6803e01ee8e4b9a6c84cce"
+          "name": "rona-engine-litertlm-1.1.1.pom",
+          "url": "https://github.com/Yun9409/rona-engine-litertlm/releases/download/v1.1.1/rona-engine-litertlm-1.1.1.pom",
+          "size": 1206,
+          "sha256": "9c92ac03b9118b9559174e2232f7dca183e05c21a60318bc4632eb3d92d6ba25"
         }
       ]
     },
@@ -317,17 +311,17 @@
       ]
     },
     "rona-core-ai": {
-      "version": "1.0.4",
-      "tag": "v1.0.4",
+      "version": "1.0.5",
+      "tag": "v1.0.5",
       "repo": "Yun9409/rona-core-ai",
       "kind": "npm-tgz",
       "npmName": "@rona/core-ai",
       "assets": [
         {
-          "name": "rona-core-ai-1.0.4.tgz",
-          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.4/rona-core-ai-1.0.4.tgz",
-          "size": 71726,
-          "sha256": "3aabcdd58aa91ddfd27adbc77c128f3c4149192069664ba954a59eb5cc89f439"
+          "name": "rona-core-ai-1.0.5.tgz",
+          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.5/rona-core-ai-1.0.5.tgz",
+          "size": 72335,
+          "sha256": "cb4ae8ecfbb3161e3617316840183e9b94b6491bda05cd8452edd020b9786b1b"
         }
       ]
     },

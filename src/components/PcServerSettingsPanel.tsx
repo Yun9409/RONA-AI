@@ -317,11 +317,24 @@ const LLM_SECTIONS: SectionDef[] = [
         label: '프리필 가속 장치',
         kind: 'select',
         opts: [
-          ['auto', '자동 (GPU 우선)'],
-          ['gpu', 'GPU 우선'],
-          ['cpu', 'CPU 전용'],
+          ['auto', '자동 · 메인 CUDA GPU 우선'],
+          ['cpu', 'CPU / 기본 장치 고정'],
         ],
         hint: '프롬프트 프리필 연산을 수행할 장치를 지정합니다.',
+        visibleWhen: (v) => v.llm_engine === 'bmoe' || v.llm_engine === 'auto' || !v.llm_engine,
+      },
+      {
+        key: 'bmoe_ctx_checkpoints',
+        label: 'SWA 장문 컨텍스트 체크포인트',
+        kind: 'select',
+        opts: [
+          ['16', '기본 (16)'],
+          ['32', '32'],
+          ['8', '8'],
+          ['0', '끄기 (0)'],
+        ],
+        numeric: true,
+        hint: 'Gemma 4 등 SWA 장문 대화의 프롬프트 캐시 체크포인트 수입니다.',
         visibleWhen: (v) => v.llm_engine === 'bmoe' || v.llm_engine === 'auto' || !v.llm_engine,
       },
     ],
@@ -554,6 +567,12 @@ const V_CACHE_FA_FREE = ['f16', 'f32', 'bf16'];
 function applyLlmGuards<T extends PcServerLlmPreset>(preset: T): { preset: T; notes: string[] } {
   const p: T = { ...preset };
   const notes: string[] = [];
+  if (p.bmoe_prefill_device === 'gpu' || !p.bmoe_prefill_device) {
+    p.bmoe_prefill_device = 'auto';
+  }
+  if (typeof p.bmoe_ctx_checkpoints !== 'number' || !Number.isFinite(p.bmoe_ctx_checkpoints)) {
+    p.bmoe_ctx_checkpoints = 16;
+  }
   if (!V_CACHE_FA_FREE.includes(p.cache_type_v) && p.flash_attn === 'off') {
     p.flash_attn = 'on';
     notes.push('V 캐시 양자화는 Flash Attention이 필요해 Flash Attention을 자동으로 켰습니다.');

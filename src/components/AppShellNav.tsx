@@ -20,7 +20,7 @@ import {
 import { isNativeAndroidApp } from '../utils/nativeBridge';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { useI18n } from '../utils/i18n';
-import { CartridgeIcon, WorkspaceBrandIcon } from './CartridgeIcon';
+import { WorkspaceBrandIcon, WorkspaceOutlineIcon } from './CartridgeIcon';
 import { getBuiltinCartridgeIconPath } from '../utils/cartridgeStore';
 import { type SettingsSectionTab } from './EngineSettingsView';
 import { KoraLogo } from './KoraLogo';
@@ -184,16 +184,9 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                     }}
                     className="kora-press kora-glass-tile rounded-[18px] p-3 text-left flex flex-col gap-2.5 transition-colors hover:border-[var(--kora-border-strong)]"
                   >
-                    <span
-                      className="w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: 'color-mix(in srgb, #4285F4 13%, transparent)',
-                        border: '1px solid color-mix(in srgb, #4285F4 24%, transparent)',
-                        color: '#4285F4',
-                      }}
-                    >
-                      <Settings className="w-4 h-4" strokeWidth={1.75} />
-                    </span>
+                    <WorkspaceOutlineIcon accent="#4285F4" size="nav">
+                      <Settings className="w-4 h-4" strokeWidth={1.85} />
+                    </WorkspaceOutlineIcon>
                     <div className="min-w-0 space-y-0.5">
                       <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
                         {t('nav.settings')}
@@ -212,16 +205,9 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                     }}
                     className="kora-press kora-glass-tile rounded-[18px] p-3 text-left flex flex-col gap-2.5 transition-colors hover:border-[var(--kora-border-strong)]"
                   >
-                    <span
-                      className="w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: 'color-mix(in srgb, #1E8E3E 13%, transparent)',
-                        border: '1px solid color-mix(in srgb, #1E8E3E 24%, transparent)',
-                        color: '#1E8E3E',
-                      }}
-                    >
-                      <Cpu className="w-4 h-4" strokeWidth={1.75} />
-                    </span>
+                    <WorkspaceOutlineIcon accent="#1E8E3E" size="nav">
+                      <Cpu className="w-4 h-4" strokeWidth={1.85} />
+                    </WorkspaceOutlineIcon>
                     <div className="min-w-0 space-y-0.5">
                       <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
                         모델
@@ -240,16 +226,9 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                     }}
                     className="kora-press kora-glass-tile rounded-[18px] p-3 text-left flex flex-col gap-2.5 transition-colors hover:border-[var(--kora-border-strong)]"
                   >
-                    <span
-                      className="w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: 'color-mix(in srgb, #EA4335 13%, transparent)',
-                        border: '1px solid color-mix(in srgb, #EA4335 24%, transparent)',
-                        color: '#EA4335',
-                      }}
-                    >
-                      <PackagePlus className="w-4 h-4" strokeWidth={1.75} />
-                    </span>
+                    <WorkspaceOutlineIcon accent="#EA4335" size="nav">
+                      <PackagePlus className="w-4 h-4" strokeWidth={1.85} />
+                    </WorkspaceOutlineIcon>
                     <div className="min-w-0 space-y-0.5">
                       <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
                         {t('nav.apps')}
@@ -265,22 +244,15 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                     onClick={onCycleTheme}
                     className="kora-press kora-glass-tile rounded-[18px] p-3 text-left flex flex-col gap-2.5 transition-colors hover:border-[var(--kora-border-strong)]"
                   >
-                    <span
-                      className="w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: 'color-mix(in srgb, #E5A00D 13%, transparent)',
-                        border: '1px solid color-mix(in srgb, #E5A00D 24%, transparent)',
-                        color: '#E5A00D',
-                      }}
-                    >
+                    <WorkspaceOutlineIcon accent="#E5A00D" size="nav">
                       {theme === 'system' ? (
-                        <Monitor className="w-4 h-4" strokeWidth={1.75} />
+                        <Monitor className="w-4 h-4" strokeWidth={1.85} />
                       ) : theme === 'light' ? (
-                        <Sun className="w-4 h-4" strokeWidth={1.75} />
+                        <Sun className="w-4 h-4" strokeWidth={1.85} />
                       ) : (
-                        <Moon className="w-4 h-4" strokeWidth={1.75} />
+                        <Moon className="w-4 h-4" strokeWidth={1.85} />
                       )}
-                    </span>
+                    </WorkspaceOutlineIcon>
                     <div className="min-w-0 space-y-0.5">
                       <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
                         테마
@@ -311,16 +283,9 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                         : 'text-[var(--kora-text)] hover:bg-[var(--kora-surface-2)]'
                     }`}
                   >
-                    <span
-                      className="w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: 'color-mix(in srgb, #64748B 13%, transparent)',
-                        border: '1px solid color-mix(in srgb, #64748B 24%, transparent)',
-                        color: '#64748B',
-                      }}
-                    >
-                      <Home className="w-4 h-4" strokeWidth={1.75} />
-                    </span>
+                    <WorkspaceOutlineIcon accent="#64748B" size="nav">
+                      <Home className="w-4 h-4" strokeWidth={1.85} />
+                    </WorkspaceOutlineIcon>
                     <div className="min-w-0 flex-1">
                       <p className="text-[13px] font-semibold truncate">{t('nav.home')}</p>
                       <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
@@ -362,25 +327,12 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                             size="nav"
                           />
                         ) : (
-                          <span
-                            className="w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 overflow-hidden"
-                            style={{
-                              backgroundColor: `color-mix(in srgb, ${badge.bg} 13%, transparent)`,
-                              border: `1px solid color-mix(in srgb, ${badge.bg} 24%, transparent)`,
-                              color: badge.bg,
-                            }}
-                          >
-                            {pack.iconDataUrl ? (
-                              <img
-                                src={pack.iconDataUrl}
-                                alt=""
-                                draggable={false}
-                                className="w-full h-full object-cover select-none"
-                              />
-                            ) : (
-                              <CartridgeIcon icon={pack.icon} className="w-4 h-4" />
-                            )}
-                          </span>
+                          <WorkspaceOutlineIcon
+                            accent={badge.bg}
+                            size="nav"
+                            icon={pack.icon}
+                            customImageSrc={pack.iconDataUrl}
+                          />
                         )}
                         <div className="min-w-0 flex-1">
                           <p className="text-[13px] font-semibold truncate">{pack.name}</p>

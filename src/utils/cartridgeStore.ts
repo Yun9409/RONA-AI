@@ -44,7 +44,7 @@ export interface StoredWebAppBundle {
 }
 
 export const RISU_ICON_PATH = '/icons/risuai-logo.png';
-export const LANA_ICON_PATH = '/icons/lana-ribbon-plana.webp';
+export const LANA_ICON_PATH = '/icons/lana-ribbon-plana.png';
 
 export function getBuiltinCartridgeIconPath(
   pack: Pick<KoraCartridge, 'id' | 'kind'>

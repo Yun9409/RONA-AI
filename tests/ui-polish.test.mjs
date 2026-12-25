@@ -121,20 +121,82 @@ describe('타일 투명도(0~100%) 클램프 · 기본값 · CSS 변수 · 영�
   });
 });
 
-describe('RisuAI·Lana 아이콘 동심원 교정 및 60fps 심리스 배경 물결 정적 검증', () => {
-  it('WorkspaceBrandIcon이 동심원 곡률·균일 1px 보더·Lana 무클리핑·RisuAI 시각 균형을 통일 적용한다', () => {
+describe('RisuAI·Lana 투명 아이콘 · 테두리 심볼 통일 및 60fps 심리스 배경 물결 정적 검증', () => {
+  it('WorkspaceBrandIcon은 투명 배경을 유지하고 WorkspaceOutlineIcon이 홈·드로어·앱 관리·서브 헤더에 일괄 연결된다', () => {
     const iconSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'CartridgeIcon.tsx'), 'utf8');
     const homeSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'HomeLauncher.tsx'), 'utf8');
     const navSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'AppShellNav.tsx'), 'utf8');
     const vaultSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'CartridgeVaultModal.tsx'), 'utf8');
+    const serverHubSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'ServerHubView.tsx'), 'utf8');
+    const hwAccelSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'HwAccelHubView.tsx'), 'utf8');
+    const cartridgeStoreSrc = readFileSync(path.join(repoRoot, 'src', 'utils', 'cartridgeStore.ts'), 'utf8');
+    const cssSrc = readFileSync(path.join(repoRoot, 'src', 'index.css'), 'utf8');
 
+    // ① WorkspaceBrandIcon 불투명 배경·외곽 보더 제거 및 bg-transparent 확인
     assert.ok(iconSrc.includes('export const WorkspaceBrandIcon'));
-    assert.ok(iconSrc.includes('w-11 h-11 sm:w-12 sm:h-12 rounded-[14px]'));
+    assert.ok(iconSrc.includes('bg-transparent'));
     assert.ok(iconSrc.includes('object-contain'));
-    assert.ok(iconSrc.includes('border border-slate-900/[0.09]'));
+    assert.equal(iconSrc.includes('bg-white'), false, 'WorkspaceBrandIcon에 bg-white가 남으면 안 됨');
+    assert.equal(iconSrc.includes('bg-[#1C212E]'), false, 'WorkspaceBrandIcon에 bg-[#1C212E]가 남으면 안 됨');
+    assert.equal(iconSrc.includes('border-slate-900'), false, 'WorkspaceBrandIcon에 border-slate-900가 남으면 안 됨');
+    assert.equal(iconSrc.includes('fillOpacity'), false, 'CartridgeIcon SVG에 fillOpacity 면 채움이 남으면 안 됨');
+
+    // ② WorkspaceOutlineIcon 신설 및 전 화면 연결 · 파스텔 배경 칠 제거 확인
+    assert.ok(iconSrc.includes('export const WorkspaceOutlineIcon'));
+    assert.ok(iconSrc.includes("backgroundColor: 'transparent'"));
     assert.ok(homeSrc.includes('WorkspaceBrandIcon'));
+    assert.ok(homeSrc.includes('WorkspaceOutlineIcon'));
     assert.ok(navSrc.includes('WorkspaceBrandIcon'));
+    assert.ok(navSrc.includes('WorkspaceOutlineIcon'));
     assert.ok(vaultSrc.includes('WorkspaceBrandIcon'));
+    assert.ok(vaultSrc.includes('WorkspaceOutlineIcon'));
+    assert.ok(serverHubSrc.includes('WorkspaceOutlineIcon'));
+    assert.ok(hwAccelSrc.includes('WorkspaceOutlineIcon'));
+
+    assert.equal(
+      homeSrc.includes('color-mix(in srgb, ${badge.bg} 13%, transparent)'),
+      false,
+      'HomeLauncher.tsx에 구형 파스텔 배경 칠이 남으면 안 됨'
+    );
+    assert.equal(
+      homeSrc.includes('13%, transparent'),
+      false,
+      'HomeLauncher.tsx에 13% 파스텔 배경 칠이 남으면 안 됨'
+    );
+    assert.equal(
+      navSrc.includes('color-mix(in srgb, ${badge.bg} 13%, transparent)'),
+      false,
+      'AppShellNav.tsx에 구형 파스텔 배경 칠이 남으면 안 됨'
+    );
+    assert.equal(
+      navSrc.includes('13%, transparent'),
+      false,
+      'AppShellNav.tsx에 13% 파스텔 배경 칠이 남으면 안 됨'
+    );
+    assert.equal(
+      vaultSrc.includes('kora-module-icon-box'),
+      false,
+      'CartridgeVaultModal.tsx에 구형 단색 박스 클래스가 남으면 안 됨'
+    );
+    assert.equal(
+      /\.kora-module-icon-box\s*\{[^}]*background-color:\s*var\(--pack-accent/.test(cssSrc),
+      false,
+      '.kora-module-icon-box는 단색 배경 채움 대신 투명 배경을 사용해야 함'
+    );
+
+    // ③ 256x256 RGBA 투명 Lana PNG 에셋 및 경로 정합 검증
+    const lanaIconPath = path.join(repoRoot, 'public', 'icons', 'lana-ribbon-plana.png');
+    const lanaBytes = readFileSync(lanaIconPath);
+    assert.deepEqual(
+      Array.from(lanaBytes.subarray(0, 8)),
+      [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+      'lana-ribbon-plana.png는 유효한 PNG여야 함'
+    );
+    assert.ok(lanaBytes.readUInt32BE(16) >= 256, 'Lana 아이콘 가로 해상도는 256px 이상이어야 함');
+    assert.ok(lanaBytes.readUInt32BE(20) >= 256, 'Lana 아이콘 세로 해상도는 256px 이상이어야 함');
+    assert.equal(lanaBytes[25], 6, 'Lana 아이콘은 RGBA 알파 채널(colorType=6)을 유지해야 함');
+    assert.ok(cartridgeStoreSrc.includes("LANA_ICON_PATH = '/icons/lana-ribbon-plana.png'"));
+
     assert.ok(homeSrc.includes('kora-home-tile'));
     assert.ok(homeSrc.includes('kora-home-featured-tile'));
     assert.ok(homeSrc.includes('HomeTileOpacityControl'));

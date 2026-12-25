@@ -68,8 +68,9 @@ import {
   type ComponentUpdateProgress,
   type PcRuntimeStatus,
 } from '../utils/nativeBridge';
-import { CartridgeIcon, WorkspaceBrandIcon } from './CartridgeIcon';
+import { CartridgeIcon, WorkspaceBrandIcon, WorkspaceOutlineIcon } from './CartridgeIcon';
 import { getBuiltinCartridgeIconPath } from '../utils/cartridgeStore';
+import { getWorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
 import { SegmentedControl, TactileSwitch } from './ui/RonaPrimitives';
 import {
   getHwAccelModuleState,
@@ -1160,6 +1161,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
               {tab === 'shelf' && (
                 <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
                   {cartridges.map((pack) => {
+                    const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
                     const mappedSlot = BUILTIN_ID_TO_SLOT[pack.id];
                     const activeSlotMod = mappedSlot
                       ? installedModules.find(
@@ -1187,17 +1189,12 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                               size="vault"
                             />
                           ) : (
-                            <div className="kora-module-icon-box w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border overflow-hidden">
-                              {pack.iconDataUrl ? (
-                                <img
-                                  src={pack.iconDataUrl}
-                                  alt=""
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <CartridgeIcon icon={pack.icon} className="w-5 h-5" />
-                              )}
-                            </div>
+                            <WorkspaceOutlineIcon
+                              accent={badge.bg}
+                              size="vault"
+                              icon={pack.icon}
+                              customImageSrc={pack.iconDataUrl}
+                            />
                           )}
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 flex-wrap">
@@ -1309,9 +1306,9 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                     <div className="kora-glass-tile rounded-2xl p-3.5 space-y-2.5">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="kora-module-icon-box w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border text-amber-500">
-                            <Gamepad2 className="w-5 h-5" />
-                          </div>
+                          <WorkspaceOutlineIcon accent="#F59E0B" size="vault">
+                            <Gamepad2 className="w-5 h-5" strokeWidth={1.85} />
+                          </WorkspaceOutlineIcon>
                           <div className="min-w-0">
                             <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                               GameNative PC 런타임 (Windows .exe)

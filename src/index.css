@@ -666,11 +666,12 @@
   display: none;
 }
 
-/* Vivid Solid Workspace Icon Medallion */
+/* Transparent Outline Workspace Icon Frame */
 .kora-module-icon-box {
-  background-color: var(--pack-accent, #4285F4);
-  border: none;
-  color: #FFFFFF;
+  background-color: transparent;
+  border: 2px solid var(--pack-accent, #4285F4);
+  color: var(--pack-accent, #4285F4);
+  box-sizing: border-box;
 }
 
 /* Active Tonal Pill */

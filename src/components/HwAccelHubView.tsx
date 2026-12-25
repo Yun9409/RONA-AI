@@ -20,6 +20,7 @@ import {
   syncSdModelsRegistry,
 } from '../utils/sdStudioHelpers';
 import { HexagonMoeSettingsModule } from './HexagonMoeSettingsModule';
+import { WorkspaceOutlineIcon } from './CartridgeIcon';
 
 interface HwAccelHubViewProps {
   settings: EngineSettings;
@@ -109,16 +110,9 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
     <div className="kora-studio-canvas flex-1 overflow-y-auto overscroll-contain">
       <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-5 pb-12 sm:py-7 space-y-4">
         <div className="flex items-center gap-3 px-0.5">
-          <div
-            className="w-10 h-10 rounded-[13px] flex items-center justify-center shrink-0"
-            style={{
-              backgroundColor: 'color-mix(in srgb, #3B9EFF 14%, transparent)',
-              border: '1px solid color-mix(in srgb, #3B9EFF 26%, transparent)',
-              color: '#3B9EFF',
-            }}
-          >
-            <Zap className="w-5 h-5" strokeWidth={1.75} />
-          </div>
+          <WorkspaceOutlineIcon accent="#3B9EFF" size="vault">
+            <Zap className="w-5 h-5" strokeWidth={1.85} />
+          </WorkspaceOutlineIcon>
           <div className="min-w-0">
             <h1 className="text-base sm:text-lg font-semibold tracking-tight text-[var(--kora-text)] truncate">
               Hexagon NPU

@@ -49,7 +49,7 @@ import { useHubDownloadManager } from '../utils/modelHubDownloader';
 import { getWorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
 import { getBuiltinCartridgeIconPath } from '../utils/cartridgeStore';
 import { clampHomeTileOpacity } from '../utils/tileOpacity';
-import { CartridgeIcon, WorkspaceBrandIcon } from './CartridgeIcon';
+import { WorkspaceBrandIcon, WorkspaceOutlineIcon } from './CartridgeIcon';
 import { HomeTileOpacityControl } from './HomeTileOpacityControl';
 
 export interface LaunchOrigin {
@@ -439,24 +439,12 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                         size="featured"
                       />
                     ) : (
-                      <div
-                        className="w-11 h-11 sm:w-12 sm:h-12 rounded-[14px] flex items-center justify-center shrink-0 overflow-hidden"
-                        style={{
-                          backgroundColor: `color-mix(in srgb, ${badge.bg} 13%, transparent)`,
-                          border: `1px solid color-mix(in srgb, ${badge.bg} 24%, transparent)`,
-                          color: badge.bg,
-                        }}
-                      >
-                        {pack.iconDataUrl ? (
-                          <img
-                            src={pack.iconDataUrl}
-                            alt=""
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <CartridgeIcon icon={pack.icon} className="w-5 h-5" />
-                        )}
-                      </div>
+                      <WorkspaceOutlineIcon
+                        accent={badge.bg}
+                        size="featured"
+                        icon={pack.icon}
+                        customImageSrc={pack.iconDataUrl}
+                      />
                     )}
 
                     <div className="min-w-0 flex-1 space-y-0.5">
@@ -527,16 +515,9 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                 className="flex-1 text-left p-3.5 sm:p-4 flex flex-col justify-between min-h-[148px] sm:min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)]"
               >
                 <div className="flex items-start justify-between gap-2 w-full">
-                  <div
-                    className="w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] sm:rounded-[14px] flex items-center justify-center shrink-0"
-                    style={{
-                      backgroundColor: 'color-mix(in srgb, #0284C7 13%, transparent)',
-                      border: '1px solid color-mix(in srgb, #0284C7 24%, transparent)',
-                      color: '#0284C7',
-                    }}
-                  >
-                    <Server className="w-5 h-5" strokeWidth={1.75} />
-                  </div>
+                  <WorkspaceOutlineIcon accent="#0284C7" size="tile">
+                    <Server className="w-5 h-5" strokeWidth={1.85} />
+                  </WorkspaceOutlineIcon>
                   <span
                     className={`px-2 py-0.5 rounded-full text-[10px] font-semibold leading-tight whitespace-nowrap shrink-0 max-w-[96px] truncate ${serverHubBadge.tone}`}
                   >
@@ -574,16 +555,9 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                   className="flex-1 text-left p-3.5 sm:p-4 flex flex-col justify-between min-h-[148px] sm:min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)]"
                 >
                   <div className="flex items-start justify-between gap-2 w-full">
-                    <div
-                      className="w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] sm:rounded-[14px] flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: 'color-mix(in srgb, #3B9EFF 13%, transparent)',
-                        border: '1px solid color-mix(in srgb, #3B9EFF 24%, transparent)',
-                        color: '#3B9EFF',
-                      }}
-                    >
-                      <Zap className="w-5 h-5" strokeWidth={1.75} />
-                    </div>
+                    <WorkspaceOutlineIcon accent="#3B9EFF" size="tile">
+                      <Zap className="w-5 h-5" strokeWidth={1.85} />
+                    </WorkspaceOutlineIcon>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-semibold leading-tight whitespace-nowrap shrink-0 max-w-[96px] truncate ${hwAccelBadge.tone}`}
                     >
@@ -652,24 +626,12 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                           size="tile"
                         />
                       ) : (
-                        <div
-                          className="w-10 h-10 sm:w-11 sm:h-11 rounded-[12px] sm:rounded-[14px] flex items-center justify-center shrink-0 overflow-hidden"
-                          style={{
-                            backgroundColor: `color-mix(in srgb, ${badge.bg} 13%, transparent)`,
-                            border: `1px solid color-mix(in srgb, ${badge.bg} 24%, transparent)`,
-                            color: badge.bg,
-                          }}
-                        >
-                          {pack.iconDataUrl ? (
-                            <img
-                              src={pack.iconDataUrl}
-                              alt=""
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <CartridgeIcon icon={pack.icon} className="w-5 h-5" />
-                          )}
-                        </div>
+                        <WorkspaceOutlineIcon
+                          accent={badge.bg}
+                          size="tile"
+                          icon={pack.icon}
+                          customImageSrc={pack.iconDataUrl}
+                        />
                       )}
 
                       <div className="mt-4 space-y-1 min-w-0 w-full">

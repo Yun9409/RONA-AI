@@ -4,6 +4,7 @@ import type { EngineSettings } from '../types/studio';
 import { isDesktopApp } from '../utils/desktopBridgeAdapter';
 import { hasPcServerConfigured, isPcServerFeatureEnabled } from '../utils/pcServerClient';
 import { CollapsibleBlock } from './CollapsibleBlock';
+import { WorkspaceOutlineIcon } from './CartridgeIcon';
 import { DesktopSettingsCard } from './DesktopSettingsCard';
 import { MobileNodeSettingsCard } from './MobileNodeSettingsCard';
 import { DataSyncSettingsCard } from './DataSyncSettingsCard';
@@ -86,16 +87,9 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
       <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-5 pb-12 sm:py-7 space-y-4">
         <div className="flex items-center justify-between gap-3 px-0.5">
           <div className="flex items-center gap-3 min-w-0">
-            <div
-              className="w-10 h-10 rounded-[13px] flex items-center justify-center shrink-0"
-              style={{
-                backgroundColor: 'color-mix(in srgb, #0284C7 14%, transparent)',
-                border: '1px solid color-mix(in srgb, #0284C7 26%, transparent)',
-                color: '#0284C7',
-              }}
-            >
-              <Server className="w-5 h-5" strokeWidth={1.75} />
-            </div>
+            <WorkspaceOutlineIcon accent="#0284C7" size="vault">
+              <Server className="w-5 h-5" strokeWidth={1.85} />
+            </WorkspaceOutlineIcon>
             <div className="min-w-0">
               <h1 className="text-base sm:text-lg font-semibold tracking-tight text-[var(--kora-text)] truncate">
                 서버 · 기기 연동

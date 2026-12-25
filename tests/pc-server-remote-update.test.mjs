@@ -46,16 +46,18 @@ describe('RONA-AI PC 서버 원격 업데이트 조건부 노출 및 흐름', ()
     assert.equal(describeRemoteUpdatePhase('applying', null), '업데이트 적용 및 서버 재시작 중...');
   });
 
-  it('APK 업데이트 카드 바로 아래에 배치되고 PC 서버 설정 패널에는 중복 버튼이 없다', () => {
+  it('APK 업데이트 카드가 설정에 존재하고 PC 서버 원격 업데이트 카드는 ServerHubView에 배치되며 PC 서버 설정 패널에는 중복 버튼이 없다', () => {
     const settingsSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'EngineSettingsView.tsx'), 'utf8');
     const apkIdx = settingsSrc.indexOf('APK 업데이트 확인');
-    const remoteCardIdx = settingsSrc.indexOf('<PcServerRemoteUpdateCard');
-    const systemPrefsIdx = settingsSrc.indexOf("t('settings.systemPrefs.title')");
-    assert.ok(apkIdx > 0, 'APK 업데이트 카드가 존재해야 함');
-    assert.ok(remoteCardIdx > apkIdx, 'PC 서버 원격 업데이트 카드는 APK 업데이트 카드 아래에 있어야 함');
+    assert.ok(apkIdx > 0, 'APK 업데이트 카드가 설정 화면에 존재해야 함');
+
+    const serverHubSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'ServerHubView.tsx'), 'utf8');
+    const networkCardIdx = serverHubSrc.indexOf('<PcServerNetworkCard');
+    const remoteCardIdx = serverHubSrc.indexOf('<PcServerRemoteUpdateCard');
+    assert.ok(networkCardIdx > 0, 'ServerHubView에 PC 서버 네트워크 카드가 존재해야 함');
     assert.ok(
-      remoteCardIdx < systemPrefsIdx,
-      'PC 서버 원격 업데이트 카드는 APK 업데이트 카드 바로 아래에 배치되어야 함'
+      remoteCardIdx > networkCardIdx,
+      'PC 서버 원격 업데이트 카드는 ServerHubView의 네트워크 카드 아래에 배치되어야 함'
     );
 
     const pcPanelSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'PcServerSettingsPanel.tsx'), 'utf8');

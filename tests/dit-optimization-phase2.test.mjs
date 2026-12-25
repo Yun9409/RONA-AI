@@ -62,7 +62,7 @@ describe('RONA-AI DiT optimization phase 2 regressions', () => {
     assert.equal(lock.artifacts['rona-engine-llamacpp'].version, '1.0.3');
     assert.equal(lock.artifacts['rona-engine-ime'].version, '1.0.0');
     assert.equal(lock.artifacts['rona-engine-litertlm'].version, '1.1.0');
-    assert.equal(lock.artifacts['rona-core-image-hub'].version, '1.0.11');
+    assert.equal(lock.artifacts['rona-core-image-hub'].version, '1.0.12');
 
     const pkgLock = JSON.parse(readFileSync(path.join(repoRoot, 'package-lock.json'), 'utf8'));
     const packages = pkgLock.packages || {};

@@ -18,7 +18,7 @@ describe('모델허브 영상 모델 검색 · 작업 태그 · 딥링크 전달
       'litert-community/Neo_Dragon',
       'Qualcomm-AI-Research/Neodragon',
       'QuantStack/Wan2.2-TI2V-5B-GGUF',
-      'isfs/wan-2.2-5b-ti2v-gguf-stable-diffusion-cpp',
+      'unsloth/Wan2.2-TI2V-5B-GGUF',
       'QuantStack/Wan2.2-I2V-A14B-GGUF',
       'MiniMaxAI/MiniMax-H3',
     ]);

@@ -143,7 +143,11 @@ async function serverJson<T>(
     const msg =
       (typeof errObj?.message === 'string' && errObj.message) ||
       (typeof parsed?.message === 'string' && parsed.message) ||
-      `요청 실패 (HTTP ${res.status})`;
+      (res.status === 401 || res.status === 403
+        ? '서버 인증 토큰을 확인해 주세요.'
+        : res.status >= 500
+          ? '서버 처리 중 오류가 발생했습니다.'
+          : '요청을 처리하지 못했습니다.');
     throw new Error(msg);
   }
   return (parsed ?? {}) as T;
@@ -216,7 +220,12 @@ export async function chatViaMobileNode(
 
   if (!res.ok) {
     const errText = await res.text();
-    let msg = `모바일 LLM 요청 실패 (HTTP ${res.status})`;
+    let msg =
+      res.status === 401 || res.status === 403
+        ? '모바일 노드 인증에 실패했습니다.'
+        : res.status >= 500
+          ? '모바일 LLM 처리 중 오류가 발생했습니다.'
+          : '모바일 LLM 요청에 실패했습니다.';
     try {
       const j = JSON.parse(errText) as { error?: { message?: string } };
       if (j?.error?.message) msg = j.error.message;

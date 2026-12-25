@@ -1400,7 +1400,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
     if (/^data:/i.test(targetUrl)) return targetUrl;
     const res = await fetch(targetUrl);
     if (!res.ok) {
-      throw new Error(`미디어 데이터를 불러오지 못했습니다. HTTP ${res.status}`);
+      throw new Error('미디어 파일을 불러오지 못했습니다.');
     }
     const blob = await res.blob();
     if (!blob || blob.size <= 0) {

@@ -3,6 +3,7 @@ import {
   buildActiveSdPayloadExtensions,
   captureImageGenerationSnapshot,
   resolveSdStudioSettings,
+  sanitizeSdCppPromptAttention,
   type GenerateImageParams,
   type GenerateImageResult,
 } from '@rona/core-image-hub';
@@ -438,7 +439,10 @@ async function readError(res: Response): Promise<string> {
   } catch {
     /* 본문 없음 */
   }
-  return `PC 서버 요청에 실패했습니다. 응답 코드: ${res.status}`;
+  if (res.status >= 500) {
+    return 'PC 서버 내부 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
+  }
+  return 'PC 서버 요청에 실패했습니다. 서버 상태를 확인해 주세요.';
 }
 
 async function pcJson<T>(
@@ -1113,9 +1117,19 @@ export async function generatePcServerImage(
         enabled: true,
       };
     });
+  const resolvedFlowShift =
+    typeof sd.advancedSampling?.flowShift === 'number' && Number.isFinite(sd.advancedSampling.flowShift)
+      ? sd.advancedSampling.flowShift
+      : typeof sdExtensions.topLevel.flow_shift === 'number' &&
+          Number.isFinite(sdExtensions.topLevel.flow_shift)
+        ? sdExtensions.topLevel.flow_shift
+        : undefined;
+  const resolvedCustomSigmas =
+    sd.advancedSampling?.customSigmas?.trim() ||
+    (sdExtensions.topLevel.custom_sigmas !== undefined ? sdExtensions.topLevel.custom_sigmas : undefined);
   const body = {
-    prompt: joinPrompt(settings.imgPromptPrefix, params.prompt),
-    negative_prompt: params.negativePrompt ?? settings.imgNegativePrompt,
+    prompt: sanitizeSdCppPromptAttention(joinPrompt(settings.imgPromptPrefix, params.prompt)),
+    negative_prompt: sanitizeSdCppPromptAttention(params.negativePrompt ?? settings.imgNegativePrompt),
     width: settings.imgWidth,
     height: settings.imgHeight,
     steps: settings.imgSteps,
@@ -1124,15 +1138,12 @@ export async function generatePcServerImage(
     sampler: settings.imgSampler && settings.imgSampler !== 'default' ? settings.imgSampler : undefined,
     scheduler: settings.imgScheduler && settings.imgScheduler !== 'default' ? settings.imgScheduler : undefined,
     clip_skip: (sd.generationOptions?.clipSkip ?? 0) > 0 ? sd.generationOptions?.clipSkip : undefined,
-    flow_shift:
-      typeof sd.advancedSampling?.flowShift === 'number' && Number.isFinite(sd.advancedSampling.flowShift)
-        ? sd.advancedSampling.flowShift
-        : undefined,
+    flow_shift: resolvedFlowShift,
     timestep_shift:
       typeof sd.advancedSampling?.timestepShift === 'number' && Number.isFinite(sd.advancedSampling.timestepShift)
         ? sd.advancedSampling.timestepShift
         : undefined,
-    custom_sigmas: sd.advancedSampling?.customSigmas?.trim() || undefined,
+    custom_sigmas: resolvedCustomSigmas,
     eta:
       typeof sd.advancedSampling?.eta === 'number' && Number.isFinite(sd.advancedSampling.eta)
         ? sd.advancedSampling.eta
@@ -1298,7 +1309,7 @@ async function pcUpdateJson(
     parsed = null;
   }
   if (!res.ok) {
-    throw classifyUpdateError(res.status, parsed, `PC 서버 업데이트 요청에 실패했습니다. (HTTP ${res.status})`);
+    throw classifyUpdateError(res.status, parsed, 'PC 서버 업데이트 요청에 실패했습니다. 잠시 후 다시 시도해 주세요.');
   }
   if (!parsed || !parsed.update) {
     throw new PcServerUpdateError('PC 서버의 업데이트 응답 형식을 읽지 못했습니다.', { status: res.status });

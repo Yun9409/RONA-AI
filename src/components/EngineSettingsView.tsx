@@ -120,11 +120,13 @@ import {
   buildModelLatestImageMap,
   cleanupUnusedSdVaultFiles,
   collectSdModelVaultPaths,
+  computeAdaptiveDitFlowShift,
   findLatestGalleryImageForModel,
   getLoraMetadata,
   getSelectedSdModelConfig,
   isExcludedImageModelPath,
   loadLoraMetadataMap,
+  MOSS_RECOMMENDED_SLG,
   normalizeModelMatchKey,
   normalizeSdStepCacheMode,
   resolveLoraVariantTag,
@@ -5153,6 +5155,120 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                           8스텝 이하 고속 모델에서는 화질 보호를 위해 스텝 캐시가 자동 생략됩니다
                         </p>
                       )}
+                      {(() => {
+                        const adv = sdStudio.advancedSampling || {};
+                        const slg = sdStudio.slg || {};
+                        const autoFlowShiftOn = adv.autoFlowShift === true;
+                        const hasManualFlowShift =
+                          typeof adv.flowShift === 'number' && Number.isFinite(adv.flowShift);
+                        const adaptivePreview = computeAdaptiveDitFlowShift(
+                          Number(settings.imgWidth) || 1024,
+                          Number(settings.imgHeight) || 1024
+                        );
+                        const isMossSlgApplied =
+                          slg.scale === MOSS_RECOMMENDED_SLG.scale &&
+                          (slg.skipLayers || '').replace(/\s+/g, '') ===
+                            MOSS_RECOMMENDED_SLG.skipLayers.replace(/\s+/g, '');
+                        return (
+                          <div
+                            data-testid="dit-advanced-sampling-helpers"
+                            className="mt-2.5 p-2.5 rounded-xl border border-slate-200/75 dark:border-white/[0.08] bg-slate-900/[0.025] dark:bg-white/[0.025] space-y-2.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                                  해상도 비례 Flow Shift 자동 보정
+                                </div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                  {hasManualFlowShift
+                                    ? `수동 Flow Shift(${adv.flowShift})가 우선 적용됩니다`
+                                    : autoFlowShiftOn
+                                      ? `현재 해상도 계산값: ${adaptivePreview} (DiT 계열 자동 적용)`
+                                      : `비활성 · 켜면 현재 해상도 기준 ${adaptivePreview}로 자동 보정`}
+                                </div>
+                              </div>
+                              <label className="inline-flex items-center gap-1.5 shrink-0 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  data-testid="dit-auto-flow-shift-toggle"
+                                  checked={autoFlowShiftOn}
+                                  onChange={(e) => {
+                                    onUpdateSettings({
+                                      sdStudio: {
+                                        ...sdStudio,
+                                        advancedSampling: {
+                                          ...adv,
+                                          autoFlowShift: e.target.checked,
+                                        },
+                                      },
+                                    });
+                                  }}
+                                  className="h-4 w-4 rounded accent-[#3B9EFF]"
+                                />
+                                <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                  자동
+                                </span>
+                              </label>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/60 dark:border-white/[0.06]">
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                                  SLG (Skip Layer Guidance)
+                                </div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                  {typeof slg.scale === 'number' && slg.scale > 0
+                                    ? `적용됨 · scale ${slg.scale} · layers ${slg.skipLayers || '기본'} (${slg.layerStart ?? 0.01}~${slg.layerEnd ?? 0.2})`
+                                    : 'MOSS-Image(CFG > 1.0) 세부 묘사를 높이는 권장 SLG 프리셋'}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  data-testid="dit-moss-slg-apply-btn"
+                                  onClick={() => {
+                                    onUpdateSettings({
+                                      sdStudio: {
+                                        ...sdStudio,
+                                        slg: {
+                                          scale: MOSS_RECOMMENDED_SLG.scale,
+                                          skipLayers: MOSS_RECOMMENDED_SLG.skipLayers,
+                                          layerStart: MOSS_RECOMMENDED_SLG.layerStart,
+                                          layerEnd: MOSS_RECOMMENDED_SLG.layerEnd,
+                                        },
+                                      },
+                                    });
+                                  }}
+                                  className={`px-2.5 h-7 rounded-lg text-[10.5px] font-semibold border transition-colors whitespace-nowrap ${
+                                    isMossSlgApplied
+                                      ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
+                                      : 'kora-btn-glass text-slate-700 dark:text-slate-200'
+                                  }`}
+                                >
+                                  MOSS 권장 SLG (scale 2.5 · layers 22, 24, 26)
+                                </button>
+                                {typeof slg.scale === 'number' && slg.scale > 0 && (
+                                  <button
+                                    type="button"
+                                    data-testid="dit-slg-reset-btn"
+                                    onClick={() => {
+                                      onUpdateSettings({
+                                        sdStudio: {
+                                          ...sdStudio,
+                                          slg: {},
+                                        },
+                                      });
+                                    }}
+                                    className="px-2 h-7 rounded-lg text-[10.5px] font-medium kora-btn-glass text-slate-500 dark:text-slate-400 whitespace-nowrap"
+                                  >
+                                    해제
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })()}

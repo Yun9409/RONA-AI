@@ -667,8 +667,13 @@ describe('RONA Sync LWW · 미수정 플레이스홀더 차단 · 툼스톤 · �
     assert.equal(res.pulledGalleryCount, 1);
     assert.equal(res.pulledGalleryFailedCount, 2);
     assert.ok(
-      res.pulledGalleryFailedReasons.some((r) => r.includes('HTTP 404')),
-      '블롭 다운로드 404 사유가 기록되어야 함'
+      res.pulledGalleryFailedReasons.some((r) => r.includes('원격 미디어 파일을 찾을 수 없습니다')),
+      '블롭 다운로드 404 사유가 자연스러운 한국어 안내로 기록되어야 함'
+    );
+    assert.equal(
+      res.pulledGalleryFailedReasons.some((r) => /\bHTTP\s+\d+/i.test(r)),
+      false,
+      '표면 실패 사유에 원시 HTTP 코드가 노출되면 안 됨'
     );
     assert.ok(
       res.pulledGalleryFailedReasons.some((r) => r.includes('QuotaExceededError')),

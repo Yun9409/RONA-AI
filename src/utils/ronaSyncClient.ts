@@ -372,7 +372,7 @@ async function pushTombstonesImmediately(changes: SyncPushChange[]): Promise<boo
     const res = await syncFetch(settings, '/api/sync/push', {
       method: 'POST',
       timeoutMs: 15_000,
-      stageLabel: '/api/sync/push (삭제 툼스톤 최우선 전송)',
+      stageLabel: '삭제 내역 우선 전송',
       body: JSON.stringify({ deviceId, changes }),
     });
     if (!res.ok) return false;
@@ -422,9 +422,18 @@ export function recordSyncDeletion(namespace: SyncNamespace, id: string): void {
   recordSyncDeletions([{ namespace, id }]);
 }
 
+function formatSyncHttpReason(action: string, status: number): string {
+  if (status === 401 || status === 403) return 'PC 서버 인증 토큰을 확인해 주세요.';
+  if (status === 404) return `${action} 대상을 찾을 수 없습니다`;
+  if (status === 413) return `${action} 데이터 크기가 서버 제한을 초과했습니다`;
+  if (status === 408 || status === 504) return `${action} 응답 시간이 초과되었습니다`;
+  if (status >= 500) return `${action} 중 서버 오류가 발생했습니다`;
+  return `${action}에 실패했습니다`;
+}
+
 function isPermanentMissingBlobReason(reason?: string | null): boolean {
   if (!reason) return false;
-  return /HTTP\s*404|파일\s*미존재|ENOENT|not\s*found|빈\s*이미지\s*파일\(0B\)|이미지\s*경로\s*없음/i.test(
+  return /HTTP\s*404|파일\s*미존재|원격\s*미디어\s*파일을\s*찾을\s*수\s*없|파일을\s*찾을\s*수\s*없|ENOENT|not\s*found|빈\s*이미지\s*파일\(0B\)|이미지\s*경로\s*없음/i.test(
     reason
   );
 }
@@ -825,15 +834,16 @@ async function syncFetch(
     else outer.addEventListener('abort', onOuterAbort, { once: true });
   }
   const { timeoutMs: _tm, stageLabel, ...fetchInit } = init;
+  const displayStage = stageLabel || '동기화 요청';
   try {
     return await doFetch(`${base}${path}`, { ...fetchInit, headers, signal: ctrl.signal });
   } catch (err) {
     if (timedOut) {
-      throw new Error(`동기화 시간 초과 (${stageLabel || path})`);
+      throw new Error(`동기화 시간 초과 (${displayStage})`);
     }
     const rawMsg = err instanceof Error ? err.message : String(err);
     if (/aborted without reason|AbortError/i.test(rawMsg)) {
-      throw new Error(`동기화 요청 중단 (${stageLabel || path})`);
+      throw new Error(`동기화 요청 중단 (${displayStage})`);
     }
     throw err;
   } finally {
@@ -940,7 +950,7 @@ async function resolveImageSourceToBytes(
       const fetcher: typeof fetch = isExternalHttp ? getNativeWebViewFetch() || fetch : fetch;
       const res = await fetcher(url);
       if (!res.ok) {
-        lastReason = res.status === 404 ? '파일 미존재(HTTP 404)' : `파일 읽기 실패(HTTP ${res.status})`;
+        lastReason = res.status === 404 ? '파일 미존재' : '로컬 미디어 파일을 읽을 수 없습니다';
         continue;
       }
       const blob = await res.blob();
@@ -972,7 +982,7 @@ async function resolveImageSourceToBytes(
 export function buildRawBlobUploadInit(
   bytes: Uint8Array,
   mimeType: string,
-  stageLabel = '/api/sync/blobs'
+  stageLabel = '미디어 파일'
 ): RequestInit & { timeoutMs: number; stageLabel: string } {
   const cleanMime = (mimeType || '').trim() || 'application/octet-stream';
   return {
@@ -1043,7 +1053,7 @@ type BlobUploadOutcome =
 async function ensureBlobUploadedDetailed(
   settings: PcConnSettings,
   source: string,
-  stageLabel = '/api/sync/blobs',
+  stageLabel = '미디어 파일',
   item?: Partial<GeneratedImageItem>
 ): Promise<BlobUploadOutcome> {
   const resolved = await resolveImageSourceToBytes(source, item);
@@ -1067,16 +1077,16 @@ async function ensureBlobUploadedDetailed(
       buildRawBlobUploadInit(resolved.bytes, resolved.mimeType, stageLabel)
     );
     if (!putRes.ok) {
-      let detail = `HTTP ${putRes.status}`;
+      let detail = formatSyncHttpReason('미디어 파일 업로드', putRes.status);
       try {
         const errJson = (await putRes.json()) as { error?: { message?: string } };
-        if (errJson?.error?.message) detail = `HTTP ${putRes.status}: ${errJson.error.message}`;
+        if (errJson?.error?.message) detail = errJson.error.message;
       } catch {
         /* 본문 없음 */
       }
       if (putRes.status === 413) {
         const mb = (resolved.bytes.byteLength / (1024 * 1024)).toFixed(1);
-        detail = `크기 초과(${mb}MB, HTTP 413)`;
+        detail = `파일 크기 제한 초과 (${mb}MB)`;
       }
       console.warn(`[RONA Sync] ${stageLabel} 업로드 실패:`, detail);
       return { ok: false, reason: detail };
@@ -1092,7 +1102,7 @@ async function ensureBlobUploadedDetailed(
 async function ensureBlobUploaded(
   settings: PcConnSettings,
   dataUrl: string,
-  stageLabel = '/api/sync/blobs',
+  stageLabel = '미디어 파일',
   item?: Partial<GeneratedImageItem>
 ): Promise<{ sha256: string; mimeType: string } | null> {
   const res = await ensureBlobUploadedDetailed(settings, dataUrl, stageLabel, item);
@@ -1277,10 +1287,16 @@ export async function downloadBlobAsDataUrlDetailed(
     const res = await syncFetch(settings, `/api/sync/blobs/${sha256}`, {
       method: 'GET',
       timeoutMs: 180_000,
-      stageLabel: `/api/sync/blobs/${sha256.slice(0, 12)} 다운로드`,
+      stageLabel: '원격 미디어 파일 다운로드',
     });
     if (!res.ok) {
-      return { ok: false, reason: `블롭 다운로드 HTTP ${res.status}` };
+      return {
+        ok: false,
+        reason:
+          res.status === 404
+            ? '원격 미디어 파일을 찾을 수 없습니다'
+            : formatSyncHttpReason('원격 미디어 파일 다운로드', res.status),
+      };
     }
     const rawCt = (res.headers.get('content-type') || '').split(';')[0]?.trim() || '';
     const mime = rawCt && rawCt !== 'application/octet-stream' ? rawCt : fallbackMime || 'image/png';
@@ -1308,7 +1324,7 @@ async function ensureRawBytesUploadedDetailed(
   settings: PcConnSettings,
   bytes: Uint8Array,
   mimeType = 'application/octet-stream',
-  stageLabel = '/api/sync/blobs (RisuAI)'
+  stageLabel = 'RisuAI 파일'
 ): Promise<BlobUploadOutcome> {
   if (!bytes || bytes.byteLength === 0) {
     return { ok: false, reason: '빈 바이너리 데이터(0B)' };
@@ -1329,10 +1345,10 @@ async function ensureRawBytesUploadedDetailed(
       buildRawBlobUploadInit(bytes, mimeType, stageLabel)
     );
     if (!putRes.ok) {
-      let detail = `HTTP ${putRes.status}`;
+      let detail = formatSyncHttpReason('RisuAI 파일 업로드', putRes.status);
       try {
         const errJson = (await putRes.json()) as { error?: { message?: string } };
-        if (errJson?.error?.message) detail = `HTTP ${putRes.status}: ${errJson.error.message}`;
+        if (errJson?.error?.message) detail = errJson.error.message;
       } catch {
         /* 본문 없음 */
       }
@@ -1356,10 +1372,16 @@ export async function downloadBlobAsBytesDetailed(
     const res = await syncFetch(settings, `/api/sync/blobs/${expected}`, {
       method: 'GET',
       timeoutMs: 180_000,
-      stageLabel: `/api/sync/blobs/${expected.slice(0, 12)} 다운로드`,
+      stageLabel: '원격 동기화 파일 다운로드',
     });
     if (!res.ok) {
-      return { ok: false, reason: `블롭 다운로드 HTTP ${res.status}` };
+      return {
+        ok: false,
+        reason:
+          res.status === 404
+            ? '원격 동기화 파일을 찾을 수 없습니다'
+            : formatSyncHttpReason('원격 동기화 파일 다운로드', res.status),
+      };
     }
     const mimeType = (res.headers.get('content-type') || '').split(';')[0]?.trim() || 'application/octet-stream';
     const bytes = new Uint8Array(await res.arrayBuffer());
@@ -1500,7 +1522,7 @@ export async function syncRisuDataWithHub(
   if (needReconcilePull) {
     const recRes = await syncFetch(settings, '/api/sync/pull', {
       method: 'POST',
-      stageLabel: '/api/sync/pull (RisuAI 보정)',
+      stageLabel: 'RisuAI 데이터 보정',
       body: JSON.stringify({ sinceCursor: 0, namespaces: ['risuData'] }),
     }).catch(() => null);
     if (recRes && recRes.ok) {
@@ -1666,7 +1688,7 @@ export async function syncRisuDataWithHub(
         const body = JSON.stringify({ deviceId, changes: chunks[cIdx] });
         const pushRes = await syncFetch(settings, '/api/sync/push', {
           method: 'POST',
-          stageLabel: `/api/sync/push RisuAI ${cIdx + 1}/${chunks.length}`,
+          stageLabel: `RisuAI 데이터 전송 (${cIdx + 1}/${chunks.length} 구간)`,
           body,
         });
         if (pushRes.ok) {
@@ -1690,7 +1712,7 @@ export async function syncRisuDataWithHub(
           }
         } else {
           failedPush += chunks[cIdx].length;
-          pushReason(`RisuAI 메타 전송 HTTP ${pushRes.status}`);
+          pushReason(formatSyncHttpReason('RisuAI 메타데이터 전송', pushRes.status));
         }
       }
     };
@@ -2995,11 +3017,11 @@ export async function runRonaSyncNow(
           const tRes = await syncFetch(settings, '/api/sync/push', {
             method: 'POST',
             timeoutMs: 30_000,
-            stageLabel: `/api/sync/push (삭제 툼스톤 우선 반영 ${tIdx + 1}/${tombChunks.length})`,
+            stageLabel: `삭제 내역 반영 (${tIdx + 1}/${tombChunks.length} 구간)`,
             body: JSON.stringify({ deviceId, changes: chunk }),
           });
           if (!tRes.ok) {
-            throw new Error(`삭제 동기화 전송 실패 (HTTP ${tRes.status})`);
+            throw new Error(formatSyncHttpReason('삭제 동기화 전송', tRes.status));
           }
           await tRes.json().catch(() => null);
           const chunkSentKeys = new Set<string>();
@@ -3019,7 +3041,7 @@ export async function runRonaSyncNow(
         let shouldFullPull = Boolean(opts?.forceFullPull) || runtimeState.cursor <= 0;
         const preStatusRes = await syncFetch(settings, '/api/sync/status', {
           timeoutMs: 12_000,
-          stageLabel: '/api/sync/status',
+          stageLabel: '동기화 상태 확인',
         }).catch(() => null);
         if (preStatusRes && preStatusRes.ok) {
           const preSt = (await preStatusRes.json()) as {
@@ -3053,7 +3075,7 @@ export async function runRonaSyncNow(
         emitState({ progressText: shouldFullPull ? '전체 데이터 수신 중...' : '변경 사항 조회 중...' });
         const pullRes = await syncFetch(settings, '/api/sync/pull', {
           method: 'POST',
-          stageLabel: '/api/sync/pull',
+          stageLabel: '변경 사항 조회',
           body: JSON.stringify({
             sinceCursor: shouldFullPull ? 0 : runtimeState.cursor,
             namespaces: prefs.namespaces,
@@ -3063,7 +3085,7 @@ export async function runRonaSyncNow(
           throw new Error(
             pullRes.status === 401
               ? 'PC 서버 인증 토큰을 확인해 주세요.'
-              : `동기화 조회 실패 (HTTP ${pullRes.status})`
+              : formatSyncHttpReason('동기화 데이터 조회', pullRes.status)
           );
         }
         const pullJson = (await pullRes.json()) as { cursor: number; records: SyncRecord[] };
@@ -3169,7 +3191,7 @@ export async function runRonaSyncNow(
         ) {
           const reconcileRes = await syncFetch(settings, '/api/sync/pull', {
             method: 'POST',
-            stageLabel: '/api/sync/pull (갤러리 누락 보정)',
+            stageLabel: '갤러리 누락 보정',
             body: JSON.stringify({
               sinceCursor: 0,
               namespaces: ['galleryMeta'],
@@ -3306,12 +3328,12 @@ export async function runRonaSyncNow(
         });
         const pushRes = await syncFetch(settings, '/api/sync/push', {
           method: 'POST',
-          stageLabel: `/api/sync/push ${stepNo}/${totalChunks} 청크 · ${chunkKb}KB`,
+          stageLabel: `동기화 데이터 전송 (${stepNo}/${totalChunks} 구간)`,
           body: bodyText,
         });
         if (!pushRes.ok) {
           throw new Error(
-            `동기화 전송 실패 (/api/sync/push ${stepNo}/${totalChunks} 청크 · ${chunkKb}KB · HTTP ${pushRes.status})`
+            `동기화 데이터 전송에 실패했습니다 (${stepNo}/${totalChunks} 구간)`
           );
         }
         await pushRes.json().catch(() => null);
@@ -3353,7 +3375,7 @@ export async function runRonaSyncNow(
           if ((opts?.forceFullPull || opts?.retryFailed) && hubActiveGalleryIds === null) {
             const invRes = await syncFetch(settings, '/api/sync/pull', {
               method: 'POST',
-              stageLabel: '/api/sync/pull (갤러리 허브 대조)',
+              stageLabel: '갤러리 목록 대조',
               body: JSON.stringify({ sinceCursor: 0, namespaces: ['galleryMeta'] }),
             }).catch(() => null);
             if (invRes && invRes.ok) {
@@ -3387,7 +3409,7 @@ export async function runRonaSyncNow(
               });
               const gRes = await syncFetch(settings, '/api/sync/push', {
                 method: 'POST',
-                stageLabel: `/api/sync/push 갤러리 ${gStep}/${galleryChunks.length} 청크 · ${gKb}KB`,
+                stageLabel: `갤러리 메타데이터 전송 (${gStep}/${galleryChunks.length} 구간)`,
                 body: gBody,
               });
               if (gRes.ok) {
@@ -3408,7 +3430,10 @@ export async function runRonaSyncNow(
                 saveSyncedHashes(syncedHashes);
               } else {
                 failedBlobs += galleryChunks[gIdx].length;
-                const r = `메타 저장 HTTP ${gRes.status}`;
+                const r =
+                  gRes.status >= 500
+                    ? '갤러리 메타데이터 저장 중 서버 오류가 발생했습니다'
+                    : formatSyncHttpReason('갤러리 메타데이터 저장', gRes.status);
                 if (!failedReasons.includes(r) && failedReasons.length < 3) failedReasons.push(r);
               }
             }
@@ -3625,7 +3650,7 @@ export async function runRonaSyncNow(
       // 4) Refresh status counts ONLY (NEVER overwrite pulledCursor from stJson.cursor!)
       const statusRes = await syncFetch(settings, '/api/sync/status', {
         timeoutMs: 12_000,
-        stageLabel: '/api/sync/status',
+        stageLabel: '동기화 상태 확인',
       }).catch(() => null);
       let counts = runtimeState.counts;
       if (statusRes && statusRes.ok) {
@@ -3738,9 +3763,10 @@ function restartSyncEventStream(): void {
         method: 'GET',
         signal: ctrl.signal,
         timeoutMs: 0,
+        stageLabel: '실시간 동기화 연결',
       });
       if (!res.ok || !res.body) {
-        throw new Error(`SSE 연결 실패 (HTTP ${res.status})`);
+        throw new Error(formatSyncHttpReason('실시간 동기화 연결', res.status));
       }
       emitState({ connected: true, lastError: null });
       const reader = res.body.getReader();

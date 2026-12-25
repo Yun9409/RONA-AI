@@ -4,6 +4,7 @@ import {
   fetchCivitaiModelVersionDetail as coreFetchCivitaiModelVersionDetail,
   fetchHuggingFaceModelPageDetail as coreFetchHuggingFaceModelPageDetail,
   fetchHuggingFaceRepoFiles as coreFetchHuggingFaceRepoFiles,
+  formatHttpStatusErrorMessage,
   isGatedAccessErrorMessage,
   isTrustedHuggingFaceAuthHost,
   rewriteHuggingFaceMirrorUrl,
@@ -248,7 +249,7 @@ async function executeDesktopImageProxyViaIpc(
   if (!out.ok) {
     const preview = (out.text || out.error || out.statusText || '').slice(0, 260);
     return new Response(
-      JSON.stringify({ error: `HTTP ${out.status || 502}${preview ? `: ${preview}` : ''}` }),
+      JSON.stringify({ error: formatHttpStatusErrorMessage(out.status || 502, preview) }),
       {
         status: safeResponseStatus(out.status, 502),
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
@@ -526,7 +527,9 @@ async function desktopIpcFetchJson(
     ok: res.ok,
     status: res.status,
     data,
-    error: res.error || (res.ok ? undefined : (res.text || res.statusText || `HTTP ${res.status}`).slice(0, 260)),
+    error:
+      res.error ||
+      (res.ok ? undefined : formatHttpStatusErrorMessage(res.status, res.text || res.statusText)),
   };
 }
 
@@ -566,7 +569,7 @@ export async function verifyHuggingFaceToken(
       return {
         ok: false,
         status: res.status,
-        message: `HuggingFace 토큰 검증 실패: ${res.error || `HTTP ${res.status}`}`,
+        message: `HuggingFace 토큰 검증 실패: ${res.error || formatHttpStatusErrorMessage(res.status)}`,
       };
     }
     const data = res.data as {
@@ -620,7 +623,7 @@ export async function verifyCivitaiApiKey(
       return {
         ok: false,
         status: res.status,
-        message: `Civitai 키 검증 실패: ${res.error || `HTTP ${res.status}`}`,
+        message: `Civitai 키 검증 실패: ${res.error || formatHttpStatusErrorMessage(res.status)}`,
       };
     }
     const data = res.data as {

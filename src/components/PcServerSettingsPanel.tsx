@@ -298,18 +298,38 @@ const LLM_SECTIONS: SectionDef[] = [
       },
       {
         key: 'bmoe_cache_mb',
-        label: '전문가 LRU 캐시 상한 · MiB',
+        label: '전문가 고정 캐시 · MiB',
         kind: 'number',
         min: 0,
         max: 524288,
         fallbackOnEmpty: 0,
         chips: [
           ['자동', 0],
-          ['4 GB', 4096],
+          ['6 GB', 6144],
           ['8 GB', 8192],
+          ['10 GB', 10240],
+          ['12 GB', 12288],
           ['16 GB', 16384],
         ],
-        hint: '0이면 가용 메모리에 맞춰 자동으로 크기를 정합니다.',
+        hint: '0이면 자동 플래닝을 사용하며 아래 자동 캐시 상한 보호가 함께 적용됩니다. 직접 지정하면 해당 크기만 RAM에 유지하고 나머지 전문가는 SSD에서 읽습니다.',
+        visibleWhen: (v) => v.llm_engine === 'bmoe' || v.llm_engine === 'auto' || !v.llm_engine,
+      },
+      {
+        key: 'bmoe_cache_ceil_mb',
+        label: '자동 캐시 상한 · MiB',
+        kind: 'number',
+        min: -1,
+        max: 524288,
+        fallbackOnEmpty: 0,
+        chips: [
+          ['자동 보호', 0],
+          ['8 GB', 8192],
+          ['10 GB', 10240],
+          ['12 GB', 12288],
+          ['16 GB', 16384],
+          ['상한 해제', -1],
+        ],
+        hint: '0이면 물리 RAM과 컨텍스트 길이에 맞춰 전문가 캐시 상한을 자동 제한해 Windows mmap 이중 점유와 장문 RAM 포화를 막습니다. -1이면 상한을 해제합니다.',
         visibleWhen: (v) => v.llm_engine === 'bmoe' || v.llm_engine === 'auto' || !v.llm_engine,
       },
       {
@@ -324,13 +344,21 @@ const LLM_SECTIONS: SectionDef[] = [
         visibleWhen: (v) => v.llm_engine === 'bmoe' || v.llm_engine === 'auto' || !v.llm_engine,
       },
       {
+        key: 'bmoe_row_stream',
+        label: '임베딩 테이블 SSD 직독',
+        kind: 'bool',
+        hint: '토큰 임베딩 등 행 조회 테이블을 RAM에 상주시키지 않고 SSD에서 필요한 행만 직접 읽어 메모리를 절약합니다.',
+        visibleWhen: (v) => v.llm_engine === 'bmoe' || v.llm_engine === 'auto' || !v.llm_engine,
+      },
+      {
         key: 'bmoe_ctx_checkpoints',
-        label: 'SWA 장문 컨텍스트 체크포인트',
+        label: '장문 상태 체크포인트',
         kind: 'select',
         opts: [
           ['16', '16 · 기본'],
+          ['8', '8 · 64K 권장'],
+          ['4', '4 · 128K 이상 권장'],
           ['32', '32'],
-          ['8', '8'],
           ['0', '끄기'],
         ],
         numeric: true,
@@ -357,6 +385,22 @@ const LLM_SECTIONS: SectionDef[] = [
       { key: 'cpu_moe', label: 'MoE 전문가 전체 CPU 배치', kind: 'bool' },
       { key: 'n_cpu_moe', label: 'CPU로 보낼 MoE 레이어 수', kind: 'number', min: 0, max: 999 },
       {
+        key: 'moe_cache_mb',
+        label: 'GPU 전문가 캐시 · MiB',
+        kind: 'number',
+        min: 0,
+        max: 524288,
+        fallbackOnEmpty: 0,
+        chips: [
+          ['끄기', 0],
+          ['2 GB', 2048],
+          ['3 GB', 3072],
+          ['4 GB', 4096],
+          ['6 GB', 6144],
+        ],
+        hint: 'llama.cpp --moe-cache-mib 옵션입니다. 자주 호출되는 핫 전문가만 VRAM에 캐싱하고 나머지 전문가는 호스트와 SSD에 유지합니다.',
+      },
+      {
         key: 'override_tensor',
         label: '텐서 단위 배치 규칙',
         kind: 'lines',
@@ -364,6 +408,7 @@ const LLM_SECTIONS: SectionDef[] = [
         chips: [
           ['MoE 전문가 CPU', '.ffn_.*_exps.=CPU'],
           ['FFN 전체 CPU', '.ffn_.*=CPU'],
+          ['Qwen4 Engram SSD·CPU 고정', 'per_layer_token_embd=CPU'],
         ],
       },
       {
@@ -381,6 +426,17 @@ const LLM_SECTIONS: SectionDef[] = [
           ['no-mmap', '직접 읽기'],
           ['mlock', '메모리 고정'],
         ],
+      },
+      {
+        key: 'lazy_mode',
+        label: 'SSD 지연 로딩',
+        kind: 'select',
+        opts: [
+          ['auto', '자동'],
+          ['on', '켬 · SSD 온디맨드'],
+          ['off', '끔'],
+        ],
+        hint: '켬으로 두면 대용량 Engram 및 전문가 텐서를 시작 시 RAM에 모두 올리지 않고 SSD에서 필요할 때만 읽습니다.',
       },
       {
         key: 'split_mode',
@@ -573,6 +629,17 @@ function applyLlmGuards<T extends PcServerLlmPreset>(preset: T): { preset: T; no
   if (typeof p.bmoe_ctx_checkpoints !== 'number' || !Number.isFinite(p.bmoe_ctx_checkpoints)) {
     p.bmoe_ctx_checkpoints = 16;
   }
+  p.bmoe_cache_ceil_mb =
+    typeof p.bmoe_cache_ceil_mb === 'number' && Number.isFinite(p.bmoe_cache_ceil_mb)
+      ? Math.max(-1, Math.round(p.bmoe_cache_ceil_mb))
+      : 0;
+  p.bmoe_row_stream = Boolean(p.bmoe_row_stream);
+  p.moe_cache_mb =
+    typeof p.moe_cache_mb === 'number' && Number.isFinite(p.moe_cache_mb) && p.moe_cache_mb >= 0
+      ? Math.round(p.moe_cache_mb)
+      : 0;
+  p.lazy_mode =
+    p.lazy_mode === 'auto' || p.lazy_mode === 'on' || p.lazy_mode === 'off' ? p.lazy_mode : 'auto';
   if (!V_CACHE_FA_FREE.includes(p.cache_type_v) && p.flash_attn === 'off') {
     p.flash_attn = 'on';
     notes.push('V 캐시 양자화는 Flash Attention이 필요해 Flash Attention을 자동으로 켰습니다.');

@@ -141,10 +141,12 @@ import {
 } from '../utils/mlKitGenAiService';
 import {
   composeAgentSystemPrompt,
+  formatAgentEngineModeLabel,
   hydrateAgentHubFromIdb,
   loadActiveChatAgentId,
   loadCustomAgents,
   loadCustomSkills,
+  resolveEffectiveSettingsForCustomAgent,
   saveActiveChatAgentId,
   subscribeAgentHub,
 } from '../utils/agentHubStore';
@@ -1471,10 +1473,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       effectiveMaxHistoryTurns > 0 && activeCount > effectiveMaxHistoryTurns
         ? activeCount - effectiveMaxHistoryTurns
         : 0;
+    const effectiveMeterSettings = resolveEffectiveSettingsForCustomAgent(
+      resolveEffectiveSoloSettings(),
+      activeCustomAgent,
+      models
+    );
     const fit = fitMessagesToContextBudget(
       compiledSystemPrompt,
       preparedMsgs,
-      resolveEffectiveSoloSettings()
+      effectiveMeterSettings
     );
     return { ...fit, windowedOutCount };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1490,6 +1497,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     mergedToggleValues,
     allRegexScripts,
     settings,
+    activeCustomAgent,
+    models,
     liteRtRuntimeVersion,
   ]);
 
@@ -1934,43 +1943,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         (m) => Boolean(m.images && m.images.length > 0)
       );
       const baseChatSettings = applyPresetSampling(settings, activePreset);
-      const effectiveChatSettings: EngineSettings = (() => {
-        if (!activeCustomAgent) return baseChatSettings;
-        const next: EngineSettings = {
-          ...baseChatSettings,
-          ...(typeof activeCustomAgent.temperature === 'number'
-            ? { temperature: activeCustomAgent.temperature }
-            : {}),
-        };
-        if (activeCustomAgent.engineMode === 'aicore') {
-          next.activeLlmRuntime = 'aicore';
-          next.mlKitGenAi = {
-            ...(next.mlKitGenAi || {
-              enabled: true,
-              disabledFeatures: [],
-              enableAgentToolsInChat: true,
-              enableSemanticGallerySearch: true,
-              enableSemanticRagRerank: true,
-            }),
-            enabled: true,
-            enableAgentToolsInChat: true,
-          };
-        } else if (activeCustomAgent.engineMode === 'local') {
-          const pickedLocal =
-            localLlms.find((m) => m.id === activeCustomAgent.localModelId) || localLlms[0];
-          const isLiteRtPicked =
-            pickedLocal &&
-            ((pickedLocal.format || '').toUpperCase() === 'LITERT' ||
-              /\.(litertlm|task)$/i.test(pickedLocal.fileName));
-          next.activeLlmRuntime = isLiteRtPicked ? 'litert_native' : 'llama_native';
-          if (pickedLocal) {
-            next.activeLocalModelId = pickedLocal.id;
-          }
-        } else if (activeCustomAgent.engineMode === 'api') {
-          next.activeLlmRuntime = 'api';
-        }
-        return next;
-      })();
+      const effectiveChatSettings: EngineSettings = resolveEffectiveSettingsForCustomAgent(
+        baseChatSettings,
+        activeCustomAgent,
+        localLlms
+      );
       const customAgentPromptBlock = activeCustomAgent
         ? composeAgentSystemPrompt(activeCustomAgent, customSkills)
         : '';
@@ -3827,7 +3804,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 에이전트 활성: {activeCustomAgent.icon || '🤖'} {activeCustomAgent.name}
               </span>
               <span className="text-[10px] opacity-80 shrink-0">
-                ({activeCustomAgent.engineMode.toUpperCase()})
+                ({formatAgentEngineModeLabel(activeCustomAgent.engineMode)})
               </span>
             </div>
             <button
@@ -6252,7 +6229,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   </span>
                   {activeCustomAgent && (
                     <span className="text-[10px] font-mono text-violet-600 dark:text-violet-300">
-                      {activeCustomAgent.engineMode.toUpperCase()}
+                      {formatAgentEngineModeLabel(activeCustomAgent.engineMode)}
                     </span>
                   )}
                 </div>
@@ -6265,7 +6242,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <option value="">사용 안 함 (기본 캐릭터 채팅)</option>
                   {customAgents.map((ag) => (
                     <option key={ag.id} value={ag.id}>
-                      {ag.icon || '🤖'} {ag.name} ({ag.engineMode.toUpperCase()})
+                      {ag.icon || '🤖'} {ag.name} ({formatAgentEngineModeLabel(ag.engineMode)})
                     </option>
                   ))}
                 </select>

@@ -2267,7 +2267,9 @@ export function isUnmodifiedDefaultCharacter(c?: CharacterCard | null): boolean 
       !desc || desc.startsWith('심야 도서관 열람실에서 이야기를 나누는 차분하고 재치 있는 대화 파트너');
     const looksDefaultMeta =
       (!creator || creator === 'RONA') &&
-      (!subtitle || subtitle.includes('RisuAI 채팅 테스트용 기본 카드'));
+      (!subtitle ||
+        subtitle === '심야 도서관 열람실의 대화 파트너' ||
+        subtitle.includes('RisuAI 채팅 테스트용 기본 카드'));
     return looksDefaultName && looksDefaultDesc && looksDefaultMeta;
   }
   if (cleanName === '새 캐릭터') {
@@ -2311,11 +2313,20 @@ export function isUnmodifiedDefaultAgent(a?: KoraCustomAgent | null): boolean {
   if (!a) return false;
   const def = DEFAULT_CUSTOM_AGENTS.find((d) => d.id === a.id);
   if (!def) return false;
+  const modeMatchesDefault =
+    a.engineMode === def.engineMode ||
+    (def.id === 'agent-story-assistant' && a.engineMode === 'aicore');
   return (
     a.name === def.name &&
-    a.description === def.description &&
-    a.systemPrompt === def.systemPrompt &&
-    a.engineMode === def.engineMode &&
+    (a.description === def.description ||
+      (def.id === 'agent-story-assistant' &&
+        a.description ===
+          '로어북과 장기기억 도구를 연결해 캐릭터 설정과 문맥을 정밀하게 유지하는 기본 에이전트')) &&
+    (a.systemPrompt === def.systemPrompt ||
+      (def.id === 'agent-story-assistant' &&
+        a.systemPrompt ===
+          '당신은 KORA의 지능형 스토리·롤플레이 보조 에이전트입니다. 필요한 경우 연결된 도구(로어북 검색, 장기기억 검색, 장면 태그 준비)를 활용해 정확한 맥락을 바탕으로 자연스러운 한국어 응답을 작성하세요.')) &&
+    modeMatchesDefault &&
     JSON.stringify(a.toolIds || []) === JSON.stringify(def.toolIds || []) &&
     JSON.stringify(a.skillIds || []) === JSON.stringify(def.skillIds || [])
   );

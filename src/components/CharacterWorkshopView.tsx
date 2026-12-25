@@ -73,10 +73,12 @@ import {
 } from '../utils/mlKitGenAiService';
 import {
   composeAgentSystemPrompt,
+  formatAgentEngineModeLabel,
   hydrateAgentHubFromIdb,
   loadActiveWorkshopAgentId,
   loadCustomAgents,
   loadCustomSkills,
+  resolveEffectiveSettingsForCustomAgent,
   saveActiveWorkshopAgentId,
   subscribeAgentHub,
 } from '../utils/agentHubStore';
@@ -1291,44 +1293,11 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
         ? applyPresetSampling(settings, activePreset)
         : settings;
 
-    const effectiveSettings: EngineSettings = (() => {
-      if (!activeWorkshopAgent) return baseEffectiveSettings;
-      const next: EngineSettings = {
-        ...baseEffectiveSettings,
-        ...(typeof activeWorkshopAgent.temperature === 'number'
-          ? { temperature: activeWorkshopAgent.temperature }
-          : {}),
-      };
-      if (activeWorkshopAgent.engineMode === 'aicore') {
-        next.activeLlmRuntime = 'aicore';
-        next.mlKitGenAi = {
-          ...(next.mlKitGenAi || {
-            enabled: true,
-            disabledFeatures: [],
-            enableAgentToolsInChat: true,
-            enableSemanticGallerySearch: true,
-            enableSemanticRagRerank: true,
-          }),
-          enabled: true,
-          enableAgentToolsInChat: true,
-        };
-      } else if (activeWorkshopAgent.engineMode === 'local') {
-        const picked =
-          models.find((m) => m.id === activeWorkshopAgent.localModelId) ||
-          models.find((m) => m.category === 'llm');
-        const isLiteRtPicked =
-          picked &&
-          ((picked.format || '').toUpperCase() === 'LITERT' ||
-            /\.(litertlm|task)$/i.test(picked.fileName));
-        next.activeLlmRuntime = isLiteRtPicked ? 'litert_native' : 'llama_native';
-        if (picked) {
-          next.activeLocalModelId = picked.id;
-        }
-      } else if (activeWorkshopAgent.engineMode === 'api') {
-        next.activeLlmRuntime = 'api';
-      }
-      return next;
-    })();
+    const effectiveSettings: EngineSettings = resolveEffectiveSettingsForCustomAgent(
+      baseEffectiveSettings,
+      activeWorkshopAgent,
+      models
+    );
 
     const presetGuidance =
       usePresetForAi && !opts?.skipPreset && activePreset
@@ -5300,7 +5269,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     </span>
                     {activeWorkshopAgent && (
                       <span className="text-[10px] font-mono text-violet-600 dark:text-violet-300">
-                        {activeWorkshopAgent.engineMode.toUpperCase()}
+                        {formatAgentEngineModeLabel(activeWorkshopAgent.engineMode)}
                       </span>
                     )}
                   </div>
@@ -5313,7 +5282,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     <option value="">사용 안 함 (기본 공방 AI)</option>
                     {customAgents.map((ag) => (
                       <option key={ag.id} value={ag.id}>
-                        {ag.icon || '🤖'} {ag.name} ({ag.engineMode.toUpperCase()})
+                        {ag.icon || '🤖'} {ag.name} ({formatAgentEngineModeLabel(ag.engineMode)})
                       </option>
                     ))}
                   </select>

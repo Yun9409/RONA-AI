@@ -148,6 +148,7 @@ import {
   ensureLocalLlmLoaded,
   getActiveLlamaRuntimeInfo,
   getActiveLiteRtRuntimeInfo,
+  getEffectiveContextSizeForRuntime,
   getInstalledMmprojModels,
   getRequestedLiteRtContextSize,
   isDraftEligibleGgufModel,
@@ -5960,7 +5961,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
 
               {/* Context Overflow Protection & Response Reservation */}
               {(() => {
-                const effCtx = Math.max(1024, Math.round(settings.contextSize || 8192));
+                const effCtx = getEffectiveContextSizeForRuntime(settings);
                 const effReserve = Math.min(
                   Math.max(256, Math.round(settings.contextReserveTokens ?? 1024)),
                   Math.floor(effCtx * 0.55)

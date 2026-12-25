@@ -34,6 +34,89 @@ export const DEFAULT_MLKIT_GENAI_SETTINGS: MlKitGenAiSettings = {
 export const LEGACY_CHAR_ARIA_AVATAR_PATH =
   '/src/assets/images/char_aria_portrait_1795584847344.jpg';
 
+export const LEGACY_CHAR_ARIA_SUBTITLE =
+  'RisuAI 채팅 테스트용 기본 카드 · 상단 버튼으로 .charx / .risup / .risum 불러오기';
+
+export const LEGACY_CHAR_ARIA_DESCRIPTION =
+  '심야 도서관 열람실에서 이야기를 나누는 차분하고 재치 있는 대화 파트너. 사용자가 .charx 캐릭터 카드를 불러오기 전, 모델 연결과 응답 속도를 바로 테스트할 수 있도록 제공되는 기본 카드입니다.';
+
+export const LEGACY_CHAR_ARIA_FIRST_MESSAGE =
+  '따뜻한 스탠드 불빛 아래 노트 페이지가 조용히 넘어갑니다. 아리아가 부드럽게 미소 지으며 인사합니다.\n\n"안녕하세요! 상단에서 폰에 있는 로컬 모델(.gguf / .litertlm)이나 OpenRouter 모델을 고르시면 바로 대화를 시작할 수 있어요. 원하시는 .charx 캐릭터나 .risup 프리셋도 상단 버튼으로 바로 불러와 보세요."';
+
+export const LEGACY_CHAR_ARIA_ALT_GREETING =
+  '도서관 창밖으로 잔잔한 밤비가 내립니다. 아리아가 머그잔을 밀어놓으며 말합니다.\n\n"테스트 준비 완료됐어요. 오늘은 어떤 이야기로 시작해 볼까요?"';
+
+export function migrateLegacyAriaCharacter(card: CharacterCard): CharacterCard {
+  if (!card) return card;
+  const nextAvatar =
+    card.avatar === LEGACY_CHAR_ARIA_AVATAR_PATH ? GENERATED_ASSETS.charAria : card.avatar;
+  if (card.id !== 'char-aria-01') {
+    return nextAvatar !== card.avatar ? { ...card, avatar: nextAvatar } : card;
+  }
+  const defaultAria = INITIAL_CHARACTERS[0];
+  const nextName = card.name === '아리아 (샘플 캐릭터)' ? defaultAria.name : card.name;
+  const nextSubtitle =
+    card.subtitle === LEGACY_CHAR_ARIA_SUBTITLE ? defaultAria.subtitle : card.subtitle;
+  const nextDescription =
+    card.description === LEGACY_CHAR_ARIA_DESCRIPTION
+      ? defaultAria.description
+      : card.description;
+  const nextFirstMessage =
+    card.firstMessage === LEGACY_CHAR_ARIA_FIRST_MESSAGE
+      ? defaultAria.firstMessage
+      : card.firstMessage;
+  const nextAlternateGreetings =
+    Array.isArray(card.alternateGreetings) &&
+    card.alternateGreetings.length === 1 &&
+    card.alternateGreetings[0] === LEGACY_CHAR_ARIA_ALT_GREETING
+      ? [...defaultAria.alternateGreetings]
+      : card.alternateGreetings;
+
+  if (
+    nextAvatar === card.avatar &&
+    nextName === card.name &&
+    nextSubtitle === card.subtitle &&
+    nextDescription === card.description &&
+    nextFirstMessage === card.firstMessage &&
+    nextAlternateGreetings === card.alternateGreetings
+  ) {
+    return card;
+  }
+  return {
+    ...card,
+    avatar: nextAvatar,
+    name: nextName,
+    subtitle: nextSubtitle,
+    description: nextDescription,
+    firstMessage: nextFirstMessage,
+    alternateGreetings: nextAlternateGreetings,
+  };
+}
+
+export function migrateLegacyAriaGreetingMessages<
+  T extends { id?: string; role?: string; content: string; createdAt?: string; greetingIndex?: number },
+>(charId: string, messages: T[]): T[] {
+  if (charId !== 'char-aria-01' || !Array.isArray(messages) || messages.length === 0) {
+    return messages;
+  }
+  const defaultFirstMessage = INITIAL_CHARACTERS[0].firstMessage;
+  let changed = false;
+  const next = messages.map((m) => {
+    if (
+      m &&
+      m.role === 'assistant' &&
+      m.content === LEGACY_CHAR_ARIA_FIRST_MESSAGE &&
+      (m.id === 'init-char-aria-01' ||
+        (m.greetingIndex === 0 && (m.createdAt || '').trim() === '시작'))
+    ) {
+      changed = true;
+      return { ...m, content: defaultFirstMessage };
+    }
+    return m;
+  });
+  return changed ? next : messages;
+}
+
 export const GENERATED_ASSETS = {
   charAria: '/icons/char-aria-avatar.webp',
 };
@@ -67,18 +150,18 @@ export const INITIAL_CHARACTERS: CharacterCard[] = [
     id: 'char-aria-01',
     spec: 'charx',
     name: '아리아',
-    subtitle: 'RisuAI 채팅 테스트용 기본 카드 · 상단 버튼으로 .charx / .risup / .risum 불러오기',
+    subtitle: '심야 도서관 열람실의 대화 파트너',
     creator: 'RONA',
     version: '1.0',
     avatar: GENERATED_ASSETS.charAria,
     description:
-      '심야 도서관 열람실에서 이야기를 나누는 차분하고 재치 있는 대화 파트너. 사용자가 .charx 캐릭터 카드를 불러오기 전, 모델 연결과 응답 속도를 바로 테스트할 수 있도록 제공되는 기본 카드입니다.',
+      '심야 도서관 열람실에서 이야기를 나누는 차분하고 재치 있는 대화 파트너. 책과 일상 이야기, 창작 세계관 대화를 즐기며 상대의 말에 깊이 귀를 기울입니다.',
     personality: '차분함, 친절함, 자연스러운 한국어 대화',
     scenario: '늦은 밤 조용한 도서관 열람실, 따뜻한 스탠드 불빛 아래에서 대화를 시작합니다.',
     firstMessage:
-      '따뜻한 스탠드 불빛 아래 노트 페이지가 조용히 넘어갑니다. 아리아가 부드럽게 미소 지으며 인사합니다.\n\n"안녕하세요! 상단에서 폰에 있는 로컬 모델(.gguf / .litertlm)이나 OpenRouter 모델을 고르시면 바로 대화를 시작할 수 있어요. 원하시는 .charx 캐릭터나 .risup 프리셋도 상단 버튼으로 바로 불러와 보세요."',
+      '따뜻한 스탠드 불빛 아래 노트 페이지가 조용히 넘어갑니다. 아리아가 책갈피를 꽂고 부드럽게 미소 지으며 인사합니다.\n\n"어서 오세요. 늦은 시간인데 도서관까지 발걸음해 주셨네요. 오늘은 어떤 이야기를 나누어 볼까요?"',
     alternateGreetings: [
-      '도서관 창밖으로 잔잔한 밤비가 내립니다. 아리아가 머그잔을 밀어놓으며 말합니다.\n\n"테스트 준비 완료됐어요. 오늘은 어떤 이야기로 시작해 볼까요?"',
+      '도서관 창밖으로 잔잔한 밤비가 내립니다. 아리아가 머그잔을 밀어놓으며 말합니다.\n\n"비 오는 밤에는 조용히 이야기 나누기 좋죠. 오늘은 어떤 이야기로 시작해 볼까요?"',
     ],
     mesExample: '',
     systemPrompt:

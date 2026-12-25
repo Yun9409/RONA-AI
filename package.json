@@ -20,7 +20,7 @@
     "@capacitor/cli": "^9.1.0",
     "@capacitor/core": "^9.1.0",
     "@google/genai": "^3.7.0",
-    "@rona/core-ai": "file:.rona-packages/rona-core-ai-1.0.6.tgz",
+    "@rona/core-ai": "file:.rona-packages/rona-core-ai-1.0.7.tgz",
     "@rona/core-codecs": "file:.rona-packages/rona-core-codecs-1.0.2.tgz",
     "@rona/core-i18n": "file:.rona-packages/rona-core-i18n-1.0.2.tgz",
     "@rona/core-image-hub": "file:.rona-packages/rona-core-image-hub-1.0.14.tgz",

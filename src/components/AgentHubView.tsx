@@ -32,6 +32,7 @@ import {
   loadCustomAgents,
   loadCustomSkills,
   parseSkillMarkdown,
+  resolveEffectiveSettingsForCustomAgent,
   saveActiveChatAgentId,
   saveActiveWorkshopAgentId,
   saveCustomAgents,
@@ -61,6 +62,10 @@ type HubTab = 'agents' | 'skills';
 const AGENT_ICON_CHOICES = ['🤖', '🧭', '✨', '📚', '🎭', '🛠️', '🧠', '🎨', '⚡', '🔮'];
 
 const ENGINE_LABELS: Record<CustomAgentEngineMode, { label: string; desc: string }> = {
+  inherit: {
+    label: '현재 메인 모델 따름',
+    desc: '상단/설정에서 선택한 외부 API · PC 서버 · 로컬 모델을 그대로 사용',
+  },
   aicore: {
     label: 'AICore (Gemini Nano)',
     desc: '온디바이스 AgentRunner · 네이티브 도구 호출',
@@ -81,7 +86,7 @@ function createEmptyAgentDraft(): Omit<KoraCustomAgent, 'id' | 'updatedAt'> {
     icon: '🤖',
     description: '',
     systemPrompt: '',
-    engineMode: 'aicore',
+    engineMode: 'inherit',
     localModelId: '',
     toolIds: ['search_lorebook', 'search_ltm'],
     skillIds: [],
@@ -175,7 +180,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
       icon: agent.icon || '🤖',
       description: agent.description || '',
       systemPrompt: agent.systemPrompt || '',
-      engineMode: agent.engineMode || 'aicore',
+      engineMode: agent.engineMode || 'inherit',
       localModelId: agent.localModelId || '',
       toolIds: [...(agent.toolIds || [])],
       skillIds: [...(agent.skillIds || [])],
@@ -376,8 +381,9 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
     setTestOutput('');
     setTestLogs([]);
     const composedSystem = composeAgentSystemPrompt(agent, skills);
+    const resolvedMode: CustomAgentEngineMode = agent.engineMode || 'inherit';
     const logs: string[] = [
-      `엔진: ${ENGINE_LABELS[agent.engineMode].label}`,
+      `엔진: ${ENGINE_LABELS[resolvedMode].label}`,
       `장착 도구: ${agent.toolIds.length > 0 ? agent.toolIds.join(', ') : '없음'}`,
       `활성 스킬: ${
         agent.skillIds
@@ -390,7 +396,8 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
     setTestLogs(logs);
 
     try {
-      if (agent.engineMode === 'aicore') {
+      const overrideSettings = resolveEffectiveSettingsForCustomAgent(settings, agent, models);
+      if (overrideSettings.activeLlmRuntime === 'aicore') {
         if (!isAndroid) {
           setTestOutput(
             `[웹 미리보기 시뮬레이션]\n에이전트 "${agent.name}" 구성 검증 완료.\n\n적용 시스템 프롬프트:\n${composedSystem.slice(0, 600)}\n\n실기기 Android APK에서는 AICore AgentRunner 세션과 선택한 도구(${agent.toolIds.join(', ') || '없음'})로 즉시 실행됩니다.`
@@ -494,22 +501,6 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
         });
         setTestOutput(res.text || '(빈 응답)');
       } else {
-        const matchedLocal = models.find((m) => m.id === agent.localModelId);
-        const overrideSettings: EngineSettings = {
-          ...settings,
-          activeLlmRuntime:
-            agent.engineMode === 'local'
-              ? (matchedLocal?.format || '').toUpperCase() === 'LITERT' ||
-                /\.(litertlm|task)$/i.test(matchedLocal?.fileName || '')
-                ? 'litert_native'
-                : 'llama_native'
-              : 'api',
-          activeLocalModelId:
-            agent.engineMode === 'local' && agent.localModelId
-              ? agent.localModelId
-              : settings.activeLocalModelId,
-          temperature: agent.temperature ?? settings.temperature,
-        };
         const res = await sendLocalLlmChat(
           overrideSettings,
           composedSystem,
@@ -698,8 +689,8 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
                   <span className="text-[11.5px] font-semibold text-slate-700 dark:text-slate-200 block">
                     사용 모델 / 엔진
                   </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {(['aicore', 'local', 'api'] as const).map((mode) => {
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {(['inherit', 'aicore', 'local', 'api'] as const).map((mode) => {
                       const active = agentDraft.engineMode === mode;
                       return (
                         <button
@@ -890,7 +881,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
                                 {agent.name}
                               </h3>
                               <span className="inline-flex items-center text-[10.5px] font-medium leading-none whitespace-nowrap shrink-0 px-2 py-0.5 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]">
-                                {ENGINE_LABELS[agent.engineMode].label}
+                                {ENGINE_LABELS[agent.engineMode || 'inherit'].label}
                               </span>
                               {isChatActive && (
                                 <span className="inline-flex items-center text-[10.5px] font-medium leading-none whitespace-nowrap shrink-0 px-2 py-0.5 rounded-lg bg-emerald-500/14 text-emerald-700 dark:text-emerald-300">

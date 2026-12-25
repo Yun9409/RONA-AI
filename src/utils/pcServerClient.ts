@@ -382,6 +382,10 @@ export function normalizePcServerSettingsPatch<T extends Partial<EngineSettings>
   const out: Partial<EngineSettings> = { ...patch };
   if (out.pcServerLlmActive === true) {
     out.activeLlmRuntime = 'api';
+    out.desktopLlmTarget = 'pc_cuda';
+  } else if (out.activeLlmRuntime === 'api' && out.desktopLlmTarget === undefined) {
+    out.pcServerLlmActive = false;
+    out.desktopLlmTarget = 'cloud_api';
   } else if (out.activeLlmRuntime !== undefined && out.pcServerLlmActive === undefined) {
     out.pcServerLlmActive = false;
   }
@@ -395,7 +399,8 @@ export function normalizePcServerSettingsPatch<T extends Partial<EngineSettings>
 
 /**
  * When PC server integration is disabled (`pcServerEnabled === false`), falls back from
- * PC-server-bound LLM settings to an available on-device runtime (`litert_native` -> `llama_native` -> `aicore`).
+ * PC-server-bound LLM settings (`pcServerLlmActive === true`) to an available on-device runtime
+ * (`litert_native` -> `llama_native` -> `aicore`). Never alters regular external API settings.
  */
 export function resolveOfflineFallbackLlmSettings(
   settings: Pick<
@@ -413,16 +418,7 @@ export function resolveOfflineFallbackLlmSettings(
     return {};
   }
 
-  const pcBase = resolvePcServerBase(settings);
-  const llmBaseClean = (settings.llmBaseUrl || '')
-    .trim()
-    .replace(/\/+$/, '')
-    .replace(/\/(v1|api)$/i, '');
-  const pointsToPcServerUrl =
-    settings.activeLlmRuntime === 'api' &&
-    (!llmBaseClean || (Boolean(pcBase) && llmBaseClean.toLowerCase() === pcBase.toLowerCase()));
-
-  if (!settings.pcServerLlmActive && !pointsToPcServerUrl) {
+  if (settings.pcServerLlmActive !== true) {
     return {};
   }
 

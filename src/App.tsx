@@ -20,11 +20,11 @@ import type {
 } from './types/studio';
 import {
   DEFAULT_ENGINE_SETTINGS,
-  GENERATED_ASSETS,
   INITIAL_CHARACTERS,
   INITIAL_MODELS,
   INITIAL_PRESETS,
-  LEGACY_CHAR_ARIA_AVATAR_PATH,
+  migrateLegacyAriaCharacter,
+  migrateLegacyAriaGreetingMessages,
 } from './data/defaults';
 import { HomeLauncher, type LaunchOrigin } from './components/HomeLauncher';
 import { KoraLogo } from './components/KoraLogo';
@@ -187,6 +187,7 @@ import {
   loadAgentBindingsUpdatedAt,
   loadCustomAgents,
   loadCustomSkills,
+  reconcileActiveAgentsForExternalApiSelection,
   saveActiveChatAgentId,
   saveActiveWorkshopAgentId,
   saveCustomAgents,
@@ -254,16 +255,9 @@ function writeBoundedLocalStorageMirror(storageKey: string, value: unknown): voi
 function migrateLegacyCharacterDefaults(list: CharacterCard[]): CharacterCard[] {
   let changed = false;
   const next = list.map((c) => {
-    if (!c) return c;
-    const nextAvatar =
-      c.avatar === LEGACY_CHAR_ARIA_AVATAR_PATH ? GENERATED_ASSETS.charAria : c.avatar;
-    const nextName =
-      c.id === 'char-aria-01' && c.name === '아리아 (샘플 캐릭터)' ? '아리아' : c.name;
-    if (nextAvatar !== c.avatar || nextName !== c.name) {
-      changed = true;
-      return { ...c, avatar: nextAvatar, name: nextName };
-    }
-    return c;
+    const migrated = migrateLegacyAriaCharacter(c);
+    if (migrated !== c) changed = true;
+    return migrated;
   });
   return changed ? next : list;
 }
@@ -443,7 +437,7 @@ function createInitialSessionForChar(
   const effectiveLegacy = fixedTombstoned ? undefined : existingMessages;
   const msgs: ChatMessage[] =
     effectiveLegacy && effectiveLegacy.length > 0
-      ? dedupeGreetingMessages(effectiveLegacy)
+      ? migrateLegacyAriaGreetingMessages(card.id, dedupeGreetingMessages(effectiveLegacy))
       : [
           {
             id: `init-${card.id}`,
@@ -1197,8 +1191,10 @@ export default function App() {
 
   // Multi-session state per character (seamlessly migrates legacy `messagesByChar` on upgrade)
   const [sessionsByChar, setSessionsByChar] = useState<Record<string, ChatSession[]>>(() => {
-    const savedChars = loadSavedState('characters', INITIAL_CHARACTERS).filter(
-      (c) => c && !isSyncTombstonedAt('characters', `char:${c.id}`, readEntityTimestampMs(c, 0))
+    const savedChars = migrateLegacyCharacterDefaults(
+      loadSavedState('characters', INITIAL_CHARACTERS).filter(
+        (c) => c && !isSyncTombstonedAt('characters', `char:${c.id}`, readEntityTimestampMs(c, 0))
+      )
     );
     const savedCharMap = new Map(savedChars.map((c) => [c.id, c]));
     const legacyMsgs = loadSavedState<Record<string, ChatMessage[]> | undefined>(
@@ -1216,7 +1212,10 @@ export default function App() {
         if (isSyncTombstonedAt('characters', `char:${cid}`, readEntityTimestampMs(charObj, 0))) continue;
         merged[cid] = (list || [])
           .filter((s) => s && !isSyncTombstonedAt('chats', `solo:${cid}:${s.id}`, readEntityTimestampMs(s, 0)))
-          .map((s) => ({ ...s, messages: dedupeGreetingMessages(s.messages || []) }));
+          .map((s) => ({
+            ...s,
+            messages: migrateLegacyAriaGreetingMessages(cid, dedupeGreetingMessages(s.messages || [])),
+          }));
       }
       for (const c of savedChars) {
         if (!merged[c.id] || merged[c.id].length === 0) {
@@ -1579,7 +1578,13 @@ export default function App() {
               if (isSyncTombstonedAt('characters', `char:${cid}`, readEntityTimestampMs(cObj, 0))) continue;
               cleanedSessions[cid] = (list || [])
                 .filter((s) => s && !isSyncTombstonedAt('chats', `solo:${cid}:${s.id}`, readEntityTimestampMs(s, 0)))
-                .map((s) => ({ ...s, messages: dedupeGreetingMessages(s.messages || []) }));
+                .map((s) => ({
+                  ...s,
+                  messages: migrateLegacyAriaGreetingMessages(
+                    cid,
+                    dedupeGreetingMessages(s.messages || [])
+                  ),
+                }));
             }
             setSessionsByChar(cleanedSessions);
           }
@@ -2259,7 +2264,10 @@ export default function App() {
           for (const [cid, list] of Object.entries(patch.sessionsByChar)) {
             cleaned[cid] = (list || []).map((s) => ({
               ...s,
-              messages: dedupeGreetingMessages(s.messages || []),
+              messages: migrateLegacyAriaGreetingMessages(
+                cid,
+                dedupeGreetingMessages(s.messages || [])
+              ),
             }));
           }
           setSessionsByChar(cleaned);
@@ -2389,6 +2397,14 @@ export default function App() {
   const updateSettings = useCallback((rawPatch: Partial<EngineSettings>) => {
     // Server 모드(PC 서버)는 core 값('api' / 'custom_api') + 플래그로 표현하므로 패치를 한 곳에서 정규화합니다.
     let patch = normalizePcServerSettingsPatch(rawPatch);
+    if (
+      rawPatch.activeLlmRuntime === 'api' &&
+      rawPatch.pcServerLlmActive !== true &&
+      rawPatch.desktopLlmTarget !== 'pc_cuda' &&
+      rawPatch.desktopLlmTarget !== 'mobile_node'
+    ) {
+      reconcileActiveAgentsForExternalApiSelection();
+    }
     if (patch.homeTileOpacity !== undefined) {
       const clampedTileOpacity = savePersistedHomeTileOpacity(patch.homeTileOpacity);
       patch.homeTileOpacity = clampedTileOpacity;

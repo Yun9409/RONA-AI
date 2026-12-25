@@ -1,5 +1,6 @@
 import {
   ensureLocalLlmLoaded as coreEnsureLocalLlmLoaded,
+  isLocalOrLanUrl,
   isOnDeviceLocalImageBackend as coreIsOnDeviceLocalImageBackend,
   preloadLocalLlm as corePreloadLocalLlm,
   reloadLocalLlmWithLifecycle as coreReloadLocalLlmWithLifecycle,
@@ -61,12 +62,34 @@ function isDesktopMobileImage(settings: Pick<EngineSettings, 'desktopImageTarget
   return isDesktopApp() && settings.desktopImageTarget === 'mobile_node';
 }
 
+export function isExternalCloudApiLlm(
+  settings: Pick<
+    EngineSettings,
+    'activeLlmRuntime' | 'llmBaseUrl' | 'pcServerLlmActive' | 'pcServerEnabled' | 'desktopLlmTarget'
+  >
+): boolean {
+  if (settings.activeLlmRuntime !== 'api' || isPcServerLlm(settings)) {
+    return false;
+  }
+  if (settings.desktopLlmTarget === 'cloud_api') {
+    return true;
+  }
+  return (
+    settings.desktopLlmTarget !== 'mobile_node' &&
+    Boolean(settings.llmBaseUrl?.trim()) &&
+    !isLocalOrLanUrl(settings.llmBaseUrl.trim())
+  );
+}
+
 // ───────────── LLM ─────────────
 
 export async function sendLocalLlmChat(
   settings: EngineSettings,
   ...rest: Rest<typeof coreSendLocalLlmChat>
 ): ReturnType<typeof coreSendLocalLlmChat> {
+  if (isExternalCloudApiLlm(settings)) {
+    return coreSendLocalLlmChat(settings, ...rest);
+  }
   if (isDesktopApp()) {
     lastDesktopServerSettings = {
       pcServerBaseUrl: settings.pcServerBaseUrl,
@@ -169,7 +192,11 @@ export async function runWithLocalLlmLifecycle<T>(
 
 export const runWithAuxiliaryRouting: typeof coreRunWithAuxiliaryRouting = (options) => {
   const base = options.baseSettings as EngineSettings;
-  if (isDesktopApp() && base.pcServerBaseUrl) {
+  if (
+    isDesktopApp() &&
+    base.pcServerBaseUrl &&
+    (isPcServerLlm(base) || isDesktopMobileLlm(base))
+  ) {
     const auxSettings: EngineSettings = {
       ...base,
       desktopAuxiliaryRoute: true,
@@ -197,24 +224,30 @@ export const runWithAuxiliaryRouting: typeof coreRunWithAuxiliaryRouting = (opti
         outer?.removeEventListener('abort', onAbort);
       });
   }
-  if (!isPcServerLlm(base)) return coreRunWithAuxiliaryRouting(options);
-  // Server 모드에서는 보조 작업도 항상 같은 서버 모델(main)로 실행합니다.
+  const isRemoteApiMain =
+    base.activeLlmRuntime === 'api' && !isPcServerLlm(base) && !isDesktopMobileLlm(base);
+  if (!isPcServerLlm(base) && !isRemoteApiMain) {
+    return coreRunWithAuxiliaryRouting(options);
+  }
+  // Server 모드 또는 외부 원격 API 모드에서는 로컬 엔진을 깨우지 않고 현재 활성 메인 모델(main)로 실행합니다.
   const prev = base.auxiliaryModelRouting;
+  const cleanedBase: EngineSettings = {
+    ...base,
+    desktopAuxiliaryRoute: false,
+    auxiliaryModelRouting: {
+      autoRamGuard: false,
+      ramThresholdGB: 3.5,
+      auxIdleUnloadSec: 0,
+      allowAiCoreCoexistWhenRamHigh: true,
+      ...(prev || {}),
+      ltm: { engine: 'main' },
+      scenePrompt: { engine: 'main' },
+      utility: { engine: 'main' },
+    },
+  };
   return coreRunWithAuxiliaryRouting({
     ...options,
-    baseSettings: {
-      ...base,
-      auxiliaryModelRouting: {
-        autoRamGuard: false,
-        ramThresholdGB: 3.5,
-        auxIdleUnloadSec: 0,
-        allowAiCoreCoexistWhenRamHigh: true,
-        ...(prev || {}),
-        ltm: { engine: 'main' },
-        scenePrompt: { engine: 'main' },
-        utility: { engine: 'main' },
-      },
-    },
+    baseSettings: cleanedBase,
   });
 };
 

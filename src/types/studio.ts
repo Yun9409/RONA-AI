@@ -917,7 +917,7 @@ export interface MlKitGenAiSettings {
   customFeatureModels?: Partial<Record<MlKitGenAiFeatureId, MlKitCustomSlotModel>>;
 }
 
-export type CustomAgentEngineMode = 'aicore' | 'local' | 'api';
+export type CustomAgentEngineMode = 'inherit' | 'aicore' | 'local' | 'api';
 
 export interface KoraCustomSkill {
   id: string;

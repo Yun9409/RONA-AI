@@ -1,8 +1,13 @@
+import { getActiveAiCoreRuntimeInfo } from '@rona/core-ai';
 import type {
+  CustomAgentEngineMode,
+  EngineSettings,
   KoraCustomAgent,
   KoraCustomSkill,
+  LocalModel,
   MlKitAgentToolId,
 } from '../types/studio';
+import { isNativeAndroidApp } from './nativeBridge';
 import {
   idbGetValue,
   PERSIST_KEYS,
@@ -82,16 +87,65 @@ export const DEFAULT_CUSTOM_AGENTS: KoraCustomAgent[] = [
     id: 'agent-story-assistant',
     name: '로어북·기억 보조 에이전트',
     icon: '🧭',
-    description: '로어북과 장기기억 도구를 연결해 캐릭터 설정과 문맥을 정밀하게 유지하는 기본 에이전트',
+    description: '로어북과 장기기억 도구를 연결해 캐릭터 설정과 문맥을 유지하는 기본 에이전트',
     systemPrompt:
-      '당신은 KORA의 지능형 스토리·롤플레이 보조 에이전트입니다. 필요한 경우 연결된 도구(로어북 검색, 장기기억 검색, 장면 태그 준비)를 활용해 정확한 맥락을 바탕으로 자연스러운 한국어 응답을 작성하세요.',
-    engineMode: 'aicore',
+      '당신은 KORA의 스토리·롤플레이 보조 에이전트입니다. 필요한 경우 연결된 도구(로어북 검색, 장기기억 검색, 장면 태그 준비)를 활용해 정확한 맥락을 바탕으로 자연스러운 한국어 응답을 작성하세요.',
+    engineMode: 'inherit',
     toolIds: ['search_lorebook', 'search_ltm', 'prepare_scene_prompt', 'search_worldview_lore'],
     skillIds: ['skill-lore-keeper'],
     temperature: 0.7,
     updatedAt: DEFAULT_SEED_UPDATED_AT,
   },
 ];
+
+const LEGACY_SEED_STORY_ASSISTANT_DESC =
+  '로어북과 장기기억 도구를 연결해 캐릭터 설정과 문맥을 정밀하게 유지하는 기본 에이전트';
+const LEGACY_SEED_STORY_ASSISTANT_PROMPT =
+  '당신은 KORA의 지능형 스토리·롤플레이 보조 에이전트입니다. 필요한 경우 연결된 도구(로어북 검색, 장기기억 검색, 장면 태그 준비)를 활용해 정확한 맥락을 바탕으로 자연스러운 한국어 응답을 작성하세요.';
+
+export function normalizeCustomAgent(agent: KoraCustomAgent): KoraCustomAgent {
+  if (!agent) return agent;
+  const def = DEFAULT_CUSTOM_AGENTS.find((d) => d.id === agent.id);
+  if (
+    def &&
+    agent.id === 'agent-story-assistant' &&
+    agent.engineMode === 'aicore' &&
+    agent.name === def.name &&
+    (agent.description === def.description ||
+      agent.description === LEGACY_SEED_STORY_ASSISTANT_DESC) &&
+    (agent.systemPrompt === def.systemPrompt ||
+      agent.systemPrompt === LEGACY_SEED_STORY_ASSISTANT_PROMPT) &&
+    JSON.stringify(agent.toolIds || []) === JSON.stringify(def.toolIds || []) &&
+    JSON.stringify(agent.skillIds || []) === JSON.stringify(def.skillIds || [])
+  ) {
+    return {
+      ...agent,
+      engineMode: 'inherit',
+    };
+  }
+  if (!agent.engineMode) {
+    return {
+      ...agent,
+      engineMode: 'inherit',
+    };
+  }
+  return agent;
+}
+
+export function formatAgentEngineModeLabel(mode?: CustomAgentEngineMode): string {
+  switch (mode || 'inherit') {
+    case 'inherit':
+      return '메인 모델';
+    case 'aicore':
+      return 'AICore';
+    case 'local':
+      return '로컬 모델';
+    case 'api':
+      return '원격 API';
+    default:
+      return '메인 모델';
+  }
+}
 
 type AgentHubListener = () => void;
 const listeners = new Set<AgentHubListener>();
@@ -125,9 +179,9 @@ export function loadCustomAgents(): KoraCustomAgent[] {
     if (!raw) return defaultList();
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return defaultList();
-    return (parsed as KoraCustomAgent[]).filter(
-      (a) => a && !isAgentOrSkillTombstonedAt(`presets:agent:${a.id}`, a.updatedAt)
-    );
+    return (parsed as KoraCustomAgent[])
+      .filter((a) => a && !isAgentOrSkillTombstonedAt(`presets:agent:${a.id}`, a.updatedAt))
+      .map(normalizeCustomAgent);
   } catch {
     return defaultList();
   }
@@ -188,7 +242,9 @@ export async function hydrateAgentHubFromIdb(): Promise<{
     idbGetValue<KoraCustomSkill[]>(PERSIST_KEYS.CUSTOM_SKILLS),
   ]);
   const agents = Array.isArray(idbAgents)
-    ? idbAgents.filter((a) => a && !isAgentOrSkillTombstonedAt(`presets:agent:${a.id}`, a.updatedAt))
+    ? idbAgents
+        .filter((a) => a && !isAgentOrSkillTombstonedAt(`presets:agent:${a.id}`, a.updatedAt))
+        .map(normalizeCustomAgent)
     : loadCustomAgents();
   const skills = Array.isArray(idbSkills)
     ? idbSkills.filter((s) => s && !isAgentOrSkillTombstonedAt(`presets:skill:${s.id}`, s.updatedAt))
@@ -369,4 +425,125 @@ export function composeAgentSystemPrompt(
 
 export function getAgentEnabledTools(agent: KoraCustomAgent): MlKitAgentToolId[] {
   return Array.isArray(agent.toolIds) ? agent.toolIds : [];
+}
+
+/**
+ * Resolves effective EngineSettings when a custom agent is active.
+ * - `'inherit'` always preserves the currently selected main runtime.
+ * - When the user is using remote API (`activeLlmRuntime === 'api'`), never overrides into an
+ *   unregistered or unloadable local/AICore runtime.
+ */
+export function resolveEffectiveSettingsForCustomAgent(
+  baseSettings: EngineSettings,
+  agent: KoraCustomAgent | null | undefined,
+  models: ReadonlyArray<LocalModel>,
+  opts?: { isNativeAndroid?: boolean; aiCoreAvailable?: boolean }
+): EngineSettings {
+  if (!agent) return baseSettings;
+  const next: EngineSettings = {
+    ...baseSettings,
+    ...(typeof agent.temperature === 'number' ? { temperature: agent.temperature } : {}),
+  };
+  const mode: CustomAgentEngineMode = agent.engineMode || 'inherit';
+  if (mode === 'inherit') {
+    return next;
+  }
+
+  const isNative = opts?.isNativeAndroid ?? isNativeAndroidApp();
+  const baseIsApi = baseSettings.activeLlmRuntime === 'api';
+
+  if (mode === 'aicore') {
+    const aiCoreReady =
+      typeof opts?.aiCoreAvailable === 'boolean'
+        ? opts.aiCoreAvailable
+        : Boolean(getActiveAiCoreRuntimeInfo()?.available);
+    if (baseIsApi && (!isNative || !aiCoreReady)) {
+      return next;
+    }
+    next.activeLlmRuntime = 'aicore';
+    next.pcServerLlmActive = false;
+    next.mlKitGenAi = {
+      ...(next.mlKitGenAi || {
+        enabled: true,
+        disabledFeatures: [],
+        enableAgentToolsInChat: true,
+        enableSemanticGallerySearch: true,
+        enableSemanticRagRerank: true,
+      }),
+      enabled: true,
+      enableAgentToolsInChat: true,
+    };
+    return next;
+  }
+
+  if (mode === 'local') {
+    const validLocalLlms = (models || []).filter(
+      (m) =>
+        m &&
+        m.category === 'llm' &&
+        Boolean(m.filePath?.trim()) &&
+        !/mmproj/i.test(m.fileName || '')
+    );
+    const explicitId = (agent.localModelId || '').trim();
+    const pickedLocal = explicitId
+      ? validLocalLlms.find((m) => m.id === explicitId)
+      : validLocalLlms.find((m) => m.id === baseSettings.activeLocalModelId) || validLocalLlms[0];
+
+    if (baseIsApi && (!isNative || !pickedLocal)) {
+      return next;
+    }
+    if (pickedLocal) {
+      const isLiteRtPicked =
+        (pickedLocal.format || '').toUpperCase() === 'LITERT' ||
+        /\.(litertlm|task)$/i.test(pickedLocal.fileName);
+      next.activeLlmRuntime = isLiteRtPicked ? 'litert_native' : 'llama_native';
+      next.pcServerLlmActive = false;
+      next.activeLocalModelId = pickedLocal.id;
+    } else if (!baseIsApi) {
+      next.activeLlmRuntime = 'llama_native';
+      next.pcServerLlmActive = false;
+    }
+    return next;
+  }
+
+  if (mode === 'api') {
+    next.activeLlmRuntime = 'api';
+    next.pcServerLlmActive = false;
+    next.desktopLlmTarget = 'cloud_api';
+    return next;
+  }
+
+  return next;
+}
+
+/**
+ * When the user explicitly switches the main model to external API (`activeLlmRuntime: 'api'`,
+ * `pcServerLlmActive: false`), relaxes any currently active chat/workshop agent locked to
+ * `'local'` or `'aicore'` back to `'inherit'` so the user's explicit API choice takes precedence.
+ */
+export function reconcileActiveAgentsForExternalApiSelection(): boolean {
+  const activeIds = new Set(
+    [loadActiveChatAgentId(), loadActiveWorkshopAgentId()].filter(Boolean)
+  );
+  if (activeIds.size === 0) return false;
+  const agents = loadCustomAgents();
+  let changed = false;
+  const next = agents.map((a) => {
+    if (
+      activeIds.has(a.id) &&
+      (a.engineMode === 'local' || a.engineMode === 'aicore')
+    ) {
+      changed = true;
+      return {
+        ...a,
+        engineMode: 'inherit' as const,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    return a;
+  });
+  if (changed) {
+    saveCustomAgents(next);
+  }
+  return changed;
 }

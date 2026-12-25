@@ -311,17 +311,17 @@
       ]
     },
     "rona-core-ai": {
-      "version": "1.0.6",
-      "tag": "v1.0.6",
+      "version": "1.0.7",
+      "tag": "v1.0.7",
       "repo": "Yun9409/rona-core-ai",
       "kind": "npm-tgz",
       "npmName": "@rona/core-ai",
       "assets": [
         {
-          "name": "rona-core-ai-1.0.6.tgz",
-          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.6/rona-core-ai-1.0.6.tgz",
-          "size": 72751,
-          "sha256": "532c344d636f9505775ecd5f71f7ab64418176ec775699e3a6c9790914f1e53d"
+          "name": "rona-core-ai-1.0.7.tgz",
+          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.7/rona-core-ai-1.0.7.tgz",
+          "size": 73599,
+          "sha256": "11ba0a27ab356fccba2492a52d144ec8c1d67407701a422174a156ce01bf2e69"
         }
       ]
     },

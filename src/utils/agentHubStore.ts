@@ -17,12 +17,38 @@ const AGENT_BINDINGS_UPDATED_AT_LS_KEY = 'kora_agent_bindings_updated_at_v1';
 const SYNC_TOMBSTONES_LS_KEY = 'rona_sync_tombstones_v1';
 const DEFAULT_SEED_UPDATED_AT = '1970-01-01T00:00:00.000Z';
 
-function isAgentOrSkillTombstoned(key: string): boolean {
+const LEGACY_UTC_MINUTE_RE = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/;
+
+function parseAgentTimestampMs(v: unknown): number {
+  if (typeof v === 'number' && Number.isFinite(v) && v > 0) return Math.round(v);
+  if (typeof v === 'string') {
+    const trimmed = v.trim();
+    if (!trimmed) return 0;
+    const normalized = LEGACY_UTC_MINUTE_RE.test(trimmed)
+      ? `${trimmed.replace(' ', 'T')}Z`
+      : trimmed;
+    const parsed = Date.parse(normalized);
+    if (Number.isFinite(parsed) && parsed > 0) return Math.round(parsed);
+  }
+  return 0;
+}
+
+function isAgentOrSkillTombstonedAt(key: string, entityUpdatedAt?: unknown): boolean {
   try {
     const raw = localStorage.getItem(SYNC_TOMBSTONES_LS_KEY);
     if (!raw) return false;
-    const parsed = JSON.parse(raw) as Record<string, { deleted?: boolean }>;
-    return Boolean(parsed?.[key]?.deleted);
+    const parsed = JSON.parse(raw) as Record<string, { deleted?: boolean; deletedAt?: number } | number>;
+    const entry = parsed?.[key];
+    if (!entry) return false;
+    const deletedAt =
+      typeof entry === 'number'
+        ? entry
+        : entry.deleted
+          ? Number(entry.deletedAt) || 0
+          : 0;
+    if (deletedAt <= 0) return false;
+    const entityTs = parseAgentTimestampMs(entityUpdatedAt);
+    return deletedAt >= entityTs;
   } catch {
     return false;
   }
@@ -89,7 +115,7 @@ export function subscribeAgentHub(listener: AgentHubListener): () => void {
 
 export function loadCustomAgents(): KoraCustomAgent[] {
   const defaultList = () =>
-    DEFAULT_CUSTOM_AGENTS.filter((a) => !isAgentOrSkillTombstoned(`presets:agent:${a.id}`)).map((a) => ({
+    DEFAULT_CUSTOM_AGENTS.filter((a) => !isAgentOrSkillTombstonedAt(`presets:agent:${a.id}`, a.updatedAt)).map((a) => ({
       ...a,
       toolIds: [...a.toolIds],
       skillIds: [...a.skillIds],
@@ -99,7 +125,9 @@ export function loadCustomAgents(): KoraCustomAgent[] {
     if (!raw) return defaultList();
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return defaultList();
-    return (parsed as KoraCustomAgent[]).filter((a) => !isAgentOrSkillTombstoned(`presets:agent:${a.id}`));
+    return (parsed as KoraCustomAgent[]).filter(
+      (a) => a && !isAgentOrSkillTombstonedAt(`presets:agent:${a.id}`, a.updatedAt)
+    );
   } catch {
     return defaultList();
   }
@@ -122,13 +150,15 @@ export function saveCustomAgents(
 
 export function loadCustomSkills(): KoraCustomSkill[] {
   const defaultList = () =>
-    DEFAULT_CUSTOM_SKILLS.filter((s) => !isAgentOrSkillTombstoned(`presets:skill:${s.id}`)).map((s) => ({ ...s }));
+    DEFAULT_CUSTOM_SKILLS.filter((s) => !isAgentOrSkillTombstonedAt(`presets:skill:${s.id}`, s.updatedAt)).map((s) => ({ ...s }));
   try {
     const raw = localStorage.getItem(SKILLS_LS_KEY);
     if (!raw) return defaultList();
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return defaultList();
-    return (parsed as KoraCustomSkill[]).filter((s) => !isAgentOrSkillTombstoned(`presets:skill:${s.id}`));
+    return (parsed as KoraCustomSkill[]).filter(
+      (s) => s && !isAgentOrSkillTombstonedAt(`presets:skill:${s.id}`, s.updatedAt)
+    );
   } catch {
     return defaultList();
   }
@@ -157,11 +187,15 @@ export async function hydrateAgentHubFromIdb(): Promise<{
     idbGetValue<KoraCustomAgent[]>(PERSIST_KEYS.CUSTOM_AGENTS),
     idbGetValue<KoraCustomSkill[]>(PERSIST_KEYS.CUSTOM_SKILLS),
   ]);
-  const agents = Array.isArray(idbAgents) ? idbAgents : loadCustomAgents();
-  const skills = Array.isArray(idbSkills) ? idbSkills : loadCustomSkills();
+  const agents = Array.isArray(idbAgents)
+    ? idbAgents.filter((a) => a && !isAgentOrSkillTombstonedAt(`presets:agent:${a.id}`, a.updatedAt))
+    : loadCustomAgents();
+  const skills = Array.isArray(idbSkills)
+    ? idbSkills.filter((s) => s && !isAgentOrSkillTombstonedAt(`presets:skill:${s.id}`, s.updatedAt))
+    : loadCustomSkills();
   try {
-    if (Array.isArray(idbAgents)) localStorage.setItem(AGENTS_LS_KEY, JSON.stringify(idbAgents));
-    if (Array.isArray(idbSkills)) localStorage.setItem(SKILLS_LS_KEY, JSON.stringify(idbSkills));
+    if (Array.isArray(idbAgents)) localStorage.setItem(AGENTS_LS_KEY, JSON.stringify(agents));
+    if (Array.isArray(idbSkills)) localStorage.setItem(SKILLS_LS_KEY, JSON.stringify(skills));
   } catch {
     // ignore
   }

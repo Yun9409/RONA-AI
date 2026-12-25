@@ -255,7 +255,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
       participants,
       interactions,
       sourceExcerpt: '사용자가 직접 기록한 장기기억입니다.',
-      createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      createdAt: new Date().toISOString(),
     };
 
     onAddMemory(created);

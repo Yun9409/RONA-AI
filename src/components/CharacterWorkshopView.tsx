@@ -774,7 +774,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
     onUpdateWorldview({
       ...cur,
       ...patch,
-      updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      updatedAt: new Date().toISOString(),
     });
   };
 
@@ -797,7 +797,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
           insertionOrder: 10,
         },
       ],
-      updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      updatedAt: new Date().toISOString(),
     };
     onAddWorldview(fresh);
     onSelectWorldview(fresh.id);
@@ -2521,7 +2521,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
     const patch = proposal.worldview;
     if (!patch) return { nextWorlds: worldviewsRef.current, targetWorld: activeWorldview };
     const isCreate = patch.mode === 'create' || !activeWorldview;
-    const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const now = new Date().toISOString();
 
     if (isCreate) {
       const fresh: GroupWorldview = {
@@ -2579,7 +2579,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
           [lore],
           'wlore-cop'
         ),
-        updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+        updatedAt: new Date().toISOString(),
       };
       onUpdateWorldview(updated);
       syncUnifiedRagIndex(
@@ -2679,7 +2679,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
           worldLores,
           'wlore-cop'
         ),
-        updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+        updatedAt: new Date().toISOString(),
       };
       onUpdateWorldview(updatedWorld);
       nextWorlds = nextWorlds.map((w) =>

@@ -28,6 +28,12 @@ export interface RisuStorageReadResult {
   bytes: Uint8Array;
   valueType: 'binary' | 'json';
   mimeType: string;
+  lastModified?: number;
+}
+
+export interface RisuLocalMtimeEntry {
+  sha256: string;
+  modifiedAt: number;
 }
 
 export interface RisuStorageAdapter {
@@ -52,6 +58,139 @@ const RISU_INLAY_STORE_NAME = 'inlay';
 const RISU_PRE_SYNC_BACKUPS_IDB_KEY = 'rona_risu_pre_sync_backups_v1';
 const MAX_RISU_SAFETY_BACKUPS = 2;
 const U8_TAG_KEY = '__ronaRisuU8B64';
+export const RISU_LOCAL_MTIME_KEY = 'rona_sync_risu_local_mtime_v1';
+const RISU_SYNC_LEDGER_KEY = 'rona_sync_risu_ledger_v1';
+
+let risuRemoteDbPendingReload = false;
+
+export function isRisuRemoteDbPendingReload(): boolean {
+  return risuRemoteDbPendingReload;
+}
+
+export function setRisuRemoteDbPendingReload(pending: boolean): void {
+  risuRemoteDbPendingReload = Boolean(pending);
+}
+
+export function loadRisuLocalMtimeMap(): Record<string, RisuLocalMtimeEntry> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(RISU_LOCAL_MTIME_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, RisuLocalMtimeEntry> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v === 'object') {
+        const sha =
+          typeof (v as { sha256?: unknown }).sha256 === 'string'
+            ? (v as { sha256: string }).sha256.trim().toLowerCase()
+            : '';
+        const mod = Number((v as { modifiedAt?: unknown }).modifiedAt) || 0;
+        if (sha && Number.isFinite(mod) && mod > 0) {
+          out[k] = { sha256: sha, modifiedAt: Math.round(mod) };
+        }
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveRisuLocalMtimeMap(map: Record<string, RisuLocalMtimeEntry>): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(RISU_LOCAL_MTIME_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function recordRisuLocalMtime(
+  recordId: string,
+  sha256: string,
+  modifiedAt = Date.now()
+): void {
+  if (!recordId || !sha256) return;
+  const cleanSha = sha256.trim().toLowerCase();
+  const cleanTs = Number.isFinite(modifiedAt) && modifiedAt > 0 ? Math.round(modifiedAt) : Date.now();
+  const map = loadRisuLocalMtimeMap();
+  const prev = map[recordId];
+  if (prev && prev.sha256 === cleanSha && prev.modifiedAt === cleanTs) return;
+  map[recordId] = { sha256: cleanSha, modifiedAt: cleanTs };
+  saveRisuLocalMtimeMap(map);
+}
+
+async function computeBytesSha256Hex(bytes: Uint8Array): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const digest = await crypto.subtle.digest('SHA-256', copy.buffer);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  const mod = await import('node:crypto');
+  return mod.createHash('sha256').update(bytes).digest('hex');
+}
+
+export async function detectAndRecordRisuLocalChanges(opts?: {
+  adapter?: RisuStorageAdapter;
+  now?: number;
+}): Promise<{ changed: boolean; changedIds: string[] }> {
+  if (risuRemoteDbPendingReload) {
+    return { changed: false, changedIds: [] };
+  }
+  const adapter = opts?.adapter ?? createDefaultRisuStorageAdapter();
+  const now = opts?.now ?? Date.now();
+  const mtimeMap = loadRisuLocalMtimeMap();
+  let syncedLedger: Record<string, { sha256?: string; updatedAt?: number }> = {};
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(RISU_SYNC_LEDGER_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          syncedLedger = parsed as Record<string, { sha256?: string; updatedAt?: number }>;
+        }
+      }
+    }
+  } catch {
+    syncedLedger = {};
+  }
+
+  let dirty = false;
+  const changedIds: string[] = [];
+  for (const store of ['main', 'inlay'] as const) {
+    const keys = await adapter.listKeys(store).catch(() => []);
+    for (const storageKey of keys) {
+      if (!isSyncableRisuKey(store, storageKey)) continue;
+      const entry = await adapter.readEntry(store, storageKey).catch(() => null);
+      if (!entry || entry.bytes.byteLength === 0) continue;
+      const sha = await computeBytesSha256Hex(entry.bytes);
+      const recordId = buildRisuSyncRecordId(store, storageKey);
+      const prevMtime = mtimeMap[recordId];
+      if (prevMtime && prevMtime.sha256 === sha) continue;
+      const led = syncedLedger[recordId];
+      if (led && led.sha256 === sha && typeof led.updatedAt === 'number' && led.updatedAt > 0) {
+        mtimeMap[recordId] = { sha256: sha, modifiedAt: Math.round(led.updatedAt) };
+        dirty = true;
+        continue;
+      }
+      const effectiveTs =
+        typeof entry.lastModified === 'number' && Number.isFinite(entry.lastModified) && entry.lastModified > 0
+          ? Math.round(entry.lastModified)
+          : now;
+      mtimeMap[recordId] = { sha256: sha, modifiedAt: effectiveTs };
+      dirty = true;
+      changedIds.push(recordId);
+    }
+  }
+  if (dirty) {
+    saveRisuLocalMtimeMap(mtimeMap);
+  }
+  return { changed: changedIds.length > 0, changedIds };
+}
 
 const EXCLUDED_MAIN_KEYS = new Set<string>([
   'migrated',
@@ -411,6 +550,7 @@ async function normalizeValueToReadResult(
 }
 
 export async function flushMountedRisuIframe(): Promise<void> {
+  if (risuRemoteDbPendingReload) return;
   if (typeof document === 'undefined') return;
   try {
     const iframe = document.querySelector('iframe[title="RisuAI"]') as HTMLIFrameElement | null;
@@ -497,10 +637,15 @@ export function createDefaultRisuStorageAdapter(): RisuStorageAdapter {
           const handle = await root.getFileHandle(hexEncodeUtf8(storageKey), { create: false });
           const file = await handle.getFile();
           const bytes = new Uint8Array(await file.arrayBuffer());
+          const lastModified =
+            typeof file.lastModified === 'number' && Number.isFinite(file.lastModified) && file.lastModified > 0
+              ? Math.round(file.lastModified)
+              : undefined;
           return {
             bytes,
             valueType: 'binary',
             mimeType: inferRisuMimeType(storageKey, bytes),
+            ...(lastModified !== undefined ? { lastModified } : {}),
           };
         } catch {
           return null;

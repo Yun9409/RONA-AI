@@ -148,6 +148,7 @@ import {
   saveActiveChatAgentId,
   subscribeAgentHub,
 } from '../utils/agentHubStore';
+import { isSyncTombstoned } from '../utils/ronaSyncClient';
 import {
   ImageMetaGenerateModal,
   type MetaGenerateSubmission,
@@ -278,6 +279,57 @@ function nowTimeStamp(): string {
   return new Date().toISOString();
 }
 
+function appendDeletedMessageIds(
+  existing: Record<string, number> | undefined,
+  removedIds: string[],
+  nowMs = Date.now()
+): Record<string, number> {
+  const next: Record<string, number> = { ...(existing || {}) };
+  for (const id of removedIds) {
+    if (id) next[id] = Math.max(next[id] || 0, nowMs);
+  }
+  const entries = Object.entries(next);
+  if (entries.length > 500) {
+    entries.sort((a, b) => b[1] - a[1]);
+    return Object.fromEntries(entries.slice(0, 500));
+  }
+  return next;
+}
+
+function createFreshEmptySession(card: CharacterCard): ChatSession {
+  const nowMs = Date.now();
+  const rand4 = Math.random().toString(36).slice(2, 6);
+  return {
+    id: `session-${card.id}-${nowMs}-${rand4}`,
+    name: '기본 채팅 #1',
+    updatedAt: new Date(1000).toISOString(),
+    messages: [
+      {
+        id: `init-${card.id}-${nowMs}`,
+        role: 'assistant',
+        content: card.firstMessage,
+        createdAt: '시작',
+        greetingIndex: 0,
+      },
+    ],
+    authorNote: '',
+    authorNoteDepth: 2,
+    memorySummary: '',
+    firstMessageDisabled: false,
+    scriptState: card.risuVars ? { ...card.risuVars } : {},
+  };
+}
+
+function formatSessionUpdatedAt(raw?: string): string {
+  if (!raw) return '';
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) return raw;
+  if (parsed <= 1000) return '새 대화';
+  const d = new Date(parsed);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   characters,
   activeCharId,
@@ -346,31 +398,24 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     [models]
   );
 
+  const fallbackSessionByCharRef = useRef<Record<string, ChatSession>>({});
+
   const charSessions: ChatSession[] = useMemo(() => {
     if (!activeChar) return [];
     const list = sessionsByChar[activeChar.id];
     if (list && list.length > 0) return list;
-    return [
-      {
-        id: `session-${activeChar.id}-fallback`,
-        name: '기본 채팅 #1',
-        updatedAt: nowTimeStamp(),
-        messages: [
-          {
-            id: `init-${activeChar.id}`,
-            role: 'assistant',
-            content: activeChar.firstMessage,
-            createdAt: '시작',
-            greetingIndex: 0,
-          },
-        ],
-        authorNote: '',
-        authorNoteDepth: 2,
-        memorySummary: '',
-        firstMessageDisabled: false,
-        scriptState: activeChar.risuVars ? { ...activeChar.risuVars } : {},
-      },
-    ];
+    const cached = fallbackSessionByCharRef.current[activeChar.id];
+    const fixedDefaultId = `session-${activeChar.id}-1`;
+    if (
+      cached &&
+      cached.id !== fixedDefaultId &&
+      !isSyncTombstoned('chats', `solo:${activeChar.id}:${cached.id}`)
+    ) {
+      return [cached];
+    }
+    const fresh = createFreshEmptySession(activeChar);
+    fallbackSessionByCharRef.current[activeChar.id] = fresh;
+    return [fresh];
   }, [sessionsByChar, activeChar]);
 
   const activeSession: ChatSession = useMemo(() => {
@@ -1539,6 +1584,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       ...firstMsg,
       content: nextContent,
       greetingIndex: nextIdx,
+      updatedAt: Date.now(),
     };
     updateMessagesInActiveSession(updated);
   };
@@ -1575,6 +1621,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         ...messages[0],
         content: nextContent,
         greetingIndex: targetIdx,
+        updatedAt: Date.now(),
       };
       updateMessagesInActiveSession(updated);
       return;
@@ -1589,13 +1636,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const handleCreateNewSession = () => {
     if (!activeChar) return;
     const nextNum = charSessions.length + 1;
+    const nowMs = Date.now();
+    const rand4 = Math.random().toString(36).slice(2, 6);
     const created: ChatSession = {
-      id: `session-${activeChar.id}-${Date.now()}`,
+      id: `session-${activeChar.id}-${nowMs}-${rand4}`,
       name: `채팅 #${nextNum}`,
-      updatedAt: nowTimeStamp(),
+      updatedAt: new Date(1000).toISOString(),
       messages: [
         {
-          id: `init-${activeChar.id}-${Date.now()}`,
+          id: `init-${activeChar.id}-${nowMs}`,
           role: 'assistant',
           content: activeChar.firstMessage,
           createdAt: '시작',
@@ -1637,8 +1686,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   };
 
   const handleDeleteSession = (sessionId: string) => {
-    if (!activeChar || charSessions.length <= 1) return;
+    if (!activeChar) return;
     const remaining = charSessions.filter((s) => s.id !== sessionId);
+    if (remaining.length === 0) {
+      let fresh = createFreshEmptySession(activeChar);
+      if (fresh.id === sessionId) {
+        fresh = createFreshEmptySession(activeChar);
+      }
+      fallbackSessionByCharRef.current[activeChar.id] = fresh;
+      onUpdateSessions(activeChar.id, [fresh], fresh.id);
+      return;
+    }
     const nextActive =
       activeSession.id === sessionId ? remaining[0].id : activeSession.id;
     onUpdateSessions(activeChar.id, remaining, nextActive);
@@ -1754,6 +1812,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 ? [m.thinking, partialThinking].filter(Boolean).join('\n\n---\n\n')
                 : m.thinking,
               modelUsed: stoppedModelBadge || m.modelUsed || '중단됨',
+              updatedAt: Date.now(),
             };
           });
           return {
@@ -1763,16 +1822,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           };
         });
       } else {
-        const partialId = `msg-${Date.now()}-a`;
+        const partialTs = Date.now();
+        const partialId = `msg-${partialTs}-a`;
         const partialMsg: ChatMessage = {
           id: partialId,
           role: 'assistant',
           content: displayContent,
           ...(partialThinking ? { thinking: partialThinking } : {}),
-          createdAt: new Date().toLocaleTimeString('ko-KR', {
+          createdAt: new Date(partialTs).toLocaleTimeString('ko-KR', {
             hour: '2-digit',
             minute: '2-digit',
           }),
+          timestamp: partialTs,
           modelUsed: stoppedModelBadge,
         };
         patchTargetSession(targetSnap.charId, targetSnap.sessionId, (sess) => ({
@@ -2236,6 +2297,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   ? [m.thinking, localRes.thinking].filter(Boolean).join('\n\n---\n\n')
                   : m.thinking,
                 modelUsed: localRes.model,
+                updatedAt: Date.now(),
               };
             });
             return {
@@ -2256,16 +2318,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         }
       }
 
-      const assistantId = `msg-${Date.now()}-a`;
+      const assistantTs = Date.now();
+      const assistantId = `msg-${assistantTs}-a`;
       const assistantMsg: ChatMessage = {
         id: assistantId,
         role: 'assistant',
         content: finalAssistantContent,
         ...(localRes.thinking ? { thinking: localRes.thinking } : {}),
-        createdAt: new Date().toLocaleTimeString('ko-KR', {
+        createdAt: new Date(assistantTs).toLocaleTimeString('ko-KR', {
           hour: '2-digit',
           minute: '2-digit',
         }),
+        timestamp: assistantTs,
         modelUsed: localRes.model,
       };
       if (localRes.thinking && (thinkingOnly || settings.autoExpandThinking)) {
@@ -2547,17 +2611,19 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const attachedForTurn = pendingChatImage || undefined;
     const metaForTurn = attachedForTurn ? pendingChatImageMeta || undefined : undefined;
     const visionForTurn = attachedForTurn ? pendingChatVisionAnalysis || undefined : undefined;
+    const userTs = Date.now();
     const userMsg: ChatMessage = {
-      id: `msg-${Date.now()}-u`,
+      id: `msg-${userTs}-u`,
       role: 'user',
       content: processedInput,
       ...(attachedForTurn ? { attachedImage: attachedForTurn } : {}),
       ...(metaForTurn ? { imageMeta: metaForTurn } : {}),
       ...(visionForTurn ? { visionAnalysis: visionForTurn } : {}),
-      createdAt: new Date().toLocaleTimeString('ko-KR', {
+      createdAt: new Date(userTs).toLocaleTimeString('ko-KR', {
         hour: '2-digit',
         minute: '2-digit',
       }),
+      timestamp: userTs,
     };
 
     const nextHistory = [...messages, userMsg];
@@ -2605,12 +2671,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       return;
     }
     const remaining = messages.filter((m) => m.id !== msgId);
-    updateMessagesInActiveSession(remaining, undefined, clampLtmPatchForMessages(remaining));
+    const deletedMessages = appendDeletedMessageIds(activeSession?.deletedMessages, [msgId]);
+    updateMessagesInActiveSession(remaining, undefined, {
+      ...(clampLtmPatchForMessages(remaining) || {}),
+      deletedMessages,
+    });
   };
 
   const handleToggleDisableMessage = (msgId: string) => {
+    const nowMs = Date.now();
     const toggled = messages.map((m) =>
-      m.id === msgId ? { ...m, disabled: !m.disabled } : m
+      m.id === msgId ? { ...m, disabled: !m.disabled, updatedAt: nowMs } : m
     );
     updateMessagesInActiveSession(toggled, undefined, clampLtmPatchForMessages(toggled));
   };
@@ -2621,21 +2692,41 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   ) => {
     const idx = messages.findIndex((m) => m.id === msgId);
     if (idx === -1) return;
+    const nowMs = Date.now();
     const updated = messages.map((m) =>
-      m.id === msgId ? { ...m, content: editingMsgDraft } : m
+      m.id === msgId ? { ...m, content: editingMsgDraft, updatedAt: nowMs } : m
     );
     setEditingMsgId(null);
     setEditingMsgDraft('');
 
     if (regenerateAfter) {
-      const sliced =
-        updated[idx].role === 'user'
-          ? updated.slice(0, idx + 1)
-          : updated.slice(0, idx);
-      updateMessagesInActiveSession(sliced, undefined, clampLtmPatchForMessages(sliced));
+      const sliceEnd = updated[idx].role === 'user' ? idx + 1 : idx;
+      const sliced = updated.slice(0, sliceEnd);
+      const removedIds = updated.slice(sliceEnd).map((m) => m.id);
+      const deletedMessages = appendDeletedMessageIds(
+        activeSession?.deletedMessages,
+        removedIds,
+        nowMs
+      );
+      if (updated[idx].role === 'user' && msgId in deletedMessages) {
+        delete deletedMessages[msgId];
+      }
+      updateMessagesInActiveSession(sliced, undefined, {
+        ...(clampLtmPatchForMessages(sliced) || {}),
+        deletedMessages,
+      });
       await runCompletionForHistory(sliced);
     } else {
-      updateMessagesInActiveSession(updated);
+      let nextDeleted = activeSession?.deletedMessages;
+      if (nextDeleted && msgId in nextDeleted) {
+        nextDeleted = { ...nextDeleted };
+        delete nextDeleted[msgId];
+      }
+      updateMessagesInActiveSession(
+        updated,
+        undefined,
+        nextDeleted ? { deletedMessages: nextDeleted } : undefined
+      );
     }
   };
 
@@ -2654,7 +2745,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const last = messages[messages.length - 1];
     if (last.role !== 'assistant') return;
     const trimmed = messages.slice(0, -1);
-    updateMessagesInActiveSession(trimmed, undefined, clampLtmPatchForMessages(trimmed));
+    const deletedMessages = appendDeletedMessageIds(activeSession?.deletedMessages, [last.id]);
+    updateMessagesInActiveSession(trimmed, undefined, {
+      ...(clampLtmPatchForMessages(trimmed) || {}),
+      deletedMessages,
+    });
     await runCompletionForHistory(trimmed);
   };
 
@@ -2826,7 +2921,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       patchTargetSession(targetCharId, targetSessionId, (sess) => ({
         ...sess,
         messages: sess.messages.map((m) =>
-          m.id === targetMsg.id ? { ...m, attachedImage: res.dataUrl } : m
+          m.id === targetMsg.id ? { ...m, attachedImage: res.dataUrl, updatedAt: Date.now() } : m
         ),
         updatedAt: nowTimeStamp(),
       }));
@@ -2950,20 +3045,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         patchTargetSession(targetCharId, targetSessionId, (sess) => ({
           ...sess,
           messages: sess.messages.map((m) =>
-            m.id === targetMsgId ? { ...m, attachedImage: res.dataUrl } : m
+            m.id === targetMsgId ? { ...m, attachedImage: res.dataUrl, updatedAt: Date.now() } : m
           ),
           updatedAt: nowTimeStamp(),
         }));
       } else {
+        const imgTs = Date.now();
         const assistantImageMsg: ChatMessage = {
-          id: `msg-${Date.now()}-a-gen`,
+          id: `msg-${imgTs}-a-gen`,
           role: 'assistant',
           content: `프롬프트를 바탕으로 이미지를 생성했습니다.\n\n\`\`\`prompt\n${finalPrompt}\n\`\`\``,
           attachedImage: res.dataUrl,
-          createdAt: new Date().toLocaleTimeString('ko-KR', {
+          createdAt: new Date(imgTs).toLocaleTimeString('ko-KR', {
             hour: '2-digit',
             minute: '2-digit',
           }),
+          timestamp: imgTs,
         };
         patchTargetSession(targetCharId, targetSessionId, (sess) => ({
           ...sess,
@@ -3212,16 +3309,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               seed: res.seed,
             };
 
+      const genImgTs = Date.now();
       const generatedMsg: ChatMessage = {
-        id: `msg-${Date.now()}-img`,
+        id: `msg-${genImgTs}-img`,
         role: 'assistant',
         content: spec.sourceLabel || `${activeToolLabel} 참조 설정으로 생성한 이미지입니다.`,
         attachedImage: res.dataUrl,
         imageMeta: fallbackResultMeta,
-        createdAt: new Date().toLocaleTimeString('ko-KR', {
+        createdAt: new Date(genImgTs).toLocaleTimeString('ko-KR', {
           hour: '2-digit',
           minute: '2-digit',
         }),
+        timestamp: genImgTs,
         modelUsed: res.model,
       };
 
@@ -4951,22 +5050,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         {lastPreview}
                       </p>
                       <p className="text-[10px] font-mono text-slate-400 mt-1">
-                        최근 수정: {sess.updatedAt}
+                        최근 수정: {formatSessionUpdatedAt(sess.updatedAt)}
                       </p>
                     </div>
-                    {charSessions.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteSession(sess.id);
-                        }}
-                        className="p-2 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 shrink-0"
-                        aria-label="채팅방 삭제"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteSession(sess.id);
+                      }}
+                      className="p-2 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 shrink-0"
+                      aria-label="채팅방 삭제"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   </div>
                 );
               })}
@@ -5181,6 +5278,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               ...next[0],
               content: activeChar.firstMessage,
               greetingIndex: 0,
+              updatedAt: Date.now(),
             };
             updateMessagesInActiveSession(next);
             setImportNotice('첫 인사말 변경사항을 현재 대화에 반영했습니다.');
@@ -5566,7 +5664,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     updateMessagesInActiveSession(
                       messages.map((m) =>
                         m.id === previewChatImage.msgId
-                          ? { ...m, attachedImage: undefined }
+                          ? { ...m, attachedImage: undefined, updatedAt: Date.now() }
                           : m
                       )
                     );

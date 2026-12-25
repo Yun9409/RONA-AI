@@ -35,6 +35,9 @@ import {
   buildRisuSyncRecordId,
   createDefaultRisuStorageAdapter,
   isSyncableRisuKey,
+  loadRisuLocalMtimeMap,
+  saveRisuLocalMtimeMap,
+  setRisuRemoteDbPendingReload,
   type RisuStorageAdapter,
   type RisuStorageStoreKind,
   type RisuSyncEntryPayload,
@@ -354,6 +357,18 @@ function saveSyncTombstones(map: Record<string, SyncTombstoneEntry>): void {
 export function isSyncTombstoned(namespace: SyncNamespace, id: string): boolean {
   const map = loadSyncTombstones();
   return Boolean(map[`${namespace}:${id}`]?.deleted);
+}
+
+export function isSyncTombstonedAt(
+  namespace: SyncNamespace,
+  id: string,
+  entityUpdatedAtMs: number
+): boolean {
+  const map = loadSyncTombstones();
+  const tomb = map[`${namespace}:${id}`];
+  if (!tomb?.deleted) return false;
+  const ts = Number.isFinite(entityUpdatedAtMs) && entityUpdatedAtMs > 0 ? Math.round(entityUpdatedAtMs) : 0;
+  return tomb.deletedAt >= ts;
 }
 
 export function clearSyncTombstone(namespace: SyncNamespace, id: string): void {
@@ -1193,21 +1208,38 @@ async function restoreInlineBlobsInValue(
 }
 
 function countLocalEntitiesByNamespace(snap: RonaLocalSyncSnapshot): Record<SyncNamespace, number> {
-  let chatCount = (snap.groupSessions || []).length;
+  const charCount =
+    (snap.characters || []).filter((c) => c?.id && !isUnmodifiedDefaultCharacter(c)).length +
+    (snap.personas || []).filter((p) => p?.id && !isUnmodifiedDefaultPersona(p)).length +
+    (snap.groupWorldviews || []).filter((w) => Boolean(w?.id)).length +
+    (isUnmodifiedDefaultUserProfile(
+      snap.activePersonaId || '',
+      snap.userPersonaName || '',
+      snap.personas || []
+    )
+      ? 0
+      : 1);
+
+  let chatCount = (snap.groupSessions || []).filter((g) => Boolean(g?.id)).length;
   for (const list of Object.values(snap.sessionsByChar || {})) {
-    chatCount += (list || []).length;
+    for (const s of list || []) {
+      if (s?.id && !isUnmodifiedInitialSoloSession(s)) {
+        chatCount += 1;
+      }
+    }
   }
+
+  const presetCount =
+    (snap.presets || []).filter((p) => Boolean(p?.id)).length +
+    (snap.customAgents || []).filter((a) => a?.id && !isUnmodifiedDefaultAgent(a)).length +
+    (snap.customSkills || []).filter((s) => s?.id && !isUnmodifiedDefaultSkill(s)).length +
+    (snap.activeChatAgentId || snap.activeWorkshopAgentId ? 1 : 0);
+
   return {
-    characters:
-      (snap.characters || []).length +
-      (snap.personas || []).length +
-      (snap.groupWorldviews || []).length,
+    characters: charCount,
     chats: chatCount,
-    ltm: (snap.ltmMemories || []).length,
-    presets:
-      (snap.presets || []).length +
-      (snap.customAgents || []).length +
-      (snap.customSkills || []).length,
+    ltm: (snap.ltmMemories || []).filter((m) => Boolean(m?.id)).length,
+    presets: presetCount,
     galleryMeta: 0,
     risuData: 0,
   };
@@ -1466,8 +1498,32 @@ export async function syncRisuDataWithHub(
   const adapter = opts?.adapter ?? createDefaultRisuStorageAdapter();
   const now = opts?.now ?? Date.now();
   const ledger = loadRisuLedger();
+  const localMtimeMap = loadRisuLocalMtimeMap();
   let ledgerDirty = false;
+  let localMtimeDirty = false;
   let tombstonesMutated = false;
+
+  const resolveLocalRisuMtime = (
+    recordId: string,
+    localSha: string,
+    opfsLastModified?: number
+  ): number => {
+    const opfsTs =
+      typeof opfsLastModified === 'number' && Number.isFinite(opfsLastModified) && opfsLastModified > 0
+        ? Math.round(opfsLastModified)
+        : 0;
+    if (opfsTs > 0) return opfsTs;
+    const tracked = localMtimeMap[recordId];
+    if (
+      tracked &&
+      tracked.sha256 === localSha &&
+      Number.isFinite(tracked.modifiedAt) &&
+      tracked.modifiedAt > 0
+    ) {
+      return Math.round(tracked.modifiedAt);
+    }
+    return 0;
+  };
   let pushed = 0;
   let pulled = 0;
   let failedPush = 0;
@@ -1514,13 +1570,13 @@ export async function syncRisuDataWithHub(
   };
   ingestHubRecords(pulledRisuRecords);
 
-  // Full Reconcile pull when hub has more RisuAI records than local, or on forced/retry sync
+  // Full Reconcile pull when hub RisuAI record count differs from local (added or deleted), or on forced/retry sync
   const preHubCount = opts?.preStatusRisuCount ?? -1;
   const needReconcilePull =
     !opts?.pushOnly &&
     (Boolean(opts?.forceFullPull) ||
       Boolean(opts?.retryFailed) ||
-      (preHubCount > 0 && preHubCount > initialLocalList.length) ||
+      (preHubCount >= 0 && preHubCount !== initialLocalList.length) ||
       (preHubCount > 0 && pulledRisuRecords.length === 0));
 
   if (needReconcilePull) {
@@ -1554,18 +1610,44 @@ export async function syncRisuDataWithHub(
           typeof rec.deletedAt === 'number' && Number.isFinite(rec.deletedAt) && rec.deletedAt > 0
             ? Math.round(rec.deletedAt)
             : remoteTs || now;
+        const led = ledger[rec.id];
+        let localSurvivesDelete = false;
+        if (led && led.storageKey && led.storageKey !== 'database/database.bin') {
+          const localEntry = await adapter.readEntry(led.store, led.storageKey).catch(() => null);
+          if (localEntry && localEntry.bytes.byteLength > 0) {
+            const curSha = await sha256Hex(localEntry.bytes);
+            const localTs =
+              led.sha256 === curSha
+                ? led.updatedAt
+                : resolveLocalRisuMtime(rec.id, curSha, localEntry.lastModified) || led.updatedAt;
+            if (localTs > delTs) {
+              localSurvivesDelete = true;
+            }
+          }
+        }
+        if (localSurvivesDelete) {
+          if (tombstones[recKey] && tombstones[recKey].deletedAt <= delTs) {
+            delete tombstones[recKey];
+            tombstonesMutated = true;
+          }
+          delete syncedHashes[recKey];
+          continue;
+        }
         const prevTomb = tombstones[recKey];
         if (!prevTomb || delTs > prevTomb.deletedAt) {
           tombstones[recKey] = { deleted: true, deletedAt: delTs };
           tombstonesMutated = true;
         }
-        const led = ledger[rec.id];
         if (led && !led.deletedAt && delTs >= led.updatedAt) {
           if (led.storageKey !== 'database/database.bin') {
             await adapter.deleteEntry(led.store, led.storageKey).catch(() => undefined);
           }
           ledger[rec.id] = { ...led, deletedAt: delTs, updatedAt: delTs };
           ledgerDirty = true;
+        }
+        if (rec.id in localMtimeMap) {
+          delete localMtimeMap[rec.id];
+          localMtimeDirty = true;
         }
         delete syncedHashes[recKey];
         continue;
@@ -1586,19 +1668,21 @@ export async function syncRisuDataWithHub(
       if (existingLocal && existingLocal.bytes.byteLength > 0) {
         localSha = await sha256Hex(existingLocal.bytes);
         const led = ledger[rec.id];
-        if (led && led.sha256 === localSha) {
+        const recordedModifiedAt = resolveLocalRisuMtime(
+          rec.id,
+          localSha,
+          existingLocal.lastModified
+        );
+        if (led && !led.deletedAt && led.sha256 === localSha) {
+          localUpdatedAt = led.updatedAt;
+        } else if (recordedModifiedAt > 0) {
+          // 실제 파일 수정 시각(OPFS lastModified 또는 mtime 원장)만 신뢰합니다.
+          localUpdatedAt = recordedModifiedAt;
+        } else if (led && led.updatedAt > 0 && remoteTs > led.updatedAt) {
+          // 미추적 로컬 변경본은 Pull 시각(now)으로 부풀리지 않고 마지막 동기화 시각으로 비교합니다.
           localUpdatedAt = led.updatedAt;
         } else {
-          // Local entry modified after last sync (or first-time local data)
-          localUpdatedAt = now;
-          ledger[rec.id] = {
-            store: payload.store,
-            storageKey: payload.storageKey,
-            sha256: localSha,
-            updatedAt: localUpdatedAt,
-            sizeBytes: existingLocal.bytes.byteLength,
-          };
-          ledgerDirty = true;
+          localUpdatedAt = led?.updatedAt || 0;
         }
       }
 
@@ -1615,12 +1699,26 @@ export async function syncRisuDataWithHub(
           };
           ledgerDirty = true;
         }
+        if (!localMtimeMap[rec.id] || localMtimeMap[rec.id].sha256 !== remoteSha || localMtimeMap[rec.id].modifiedAt < nextTs) {
+          localMtimeMap[rec.id] = { sha256: remoteSha, modifiedAt: nextTs };
+          localMtimeDirty = true;
+        }
         syncedHashes[recKey] = { hash: remoteSha, updatedAt: nextTs };
         continue;
       }
 
-      // LWW conflict check: if local exists and is strictly newer, keep local (will be pushed in step 2)
+      // LWW conflict check: only when local has a genuinely newer real modification timestamp
       if (localSha && localUpdatedAt > remoteTs) {
+        ledger[rec.id] = {
+          store: payload.store,
+          storageKey: payload.storageKey,
+          sha256: localSha,
+          updatedAt: localUpdatedAt,
+          sizeBytes: existingLocal!.bytes.byteLength,
+        };
+        ledgerDirty = true;
+        localMtimeMap[rec.id] = { sha256: localSha, modifiedAt: localUpdatedAt };
+        localMtimeDirty = true;
         continue;
       }
 
@@ -1652,15 +1750,18 @@ export async function syncRisuDataWithHub(
       }
       try {
         await adapter.writeEntry(payload.store, payload.storageKey, dl.bytes, payload.valueType || 'binary');
+        const appliedTs = remoteTs || now;
         ledger[rec.id] = {
           store: payload.store,
           storageKey: payload.storageKey,
           sha256: remoteSha,
-          updatedAt: remoteTs || now,
+          updatedAt: appliedTs,
           sizeBytes: dl.bytes.byteLength,
         };
         ledgerDirty = true;
-        syncedHashes[recKey] = { hash: remoteSha, updatedAt: remoteTs || now };
+        localMtimeMap[rec.id] = { sha256: remoteSha, modifiedAt: appliedTs };
+        localMtimeDirty = true;
+        syncedHashes[recKey] = { hash: remoteSha, updatedAt: appliedTs };
         if (localTomb) {
           delete tombstones[recKey];
           tombstonesMutated = true;
@@ -1712,6 +1813,8 @@ export async function syncRisuDataWithHub(
                 sizeBytes: ch.payload.sizeBytes,
               };
               ledgerDirty = true;
+              localMtimeMap[ch.id] = { sha256: sha, modifiedAt: ch.updatedAt };
+              localMtimeDirty = true;
             }
           }
         } else {
@@ -1752,15 +1855,11 @@ export async function syncRisuDataWithHub(
       const recKey = `risuData:${recordId}`;
       const hubRec = hubById.get(recordId);
       const hubDeleted = Boolean(hubRec?.deleted || (hubRec?.deletedAt && hubRec.deletedAt > 0));
-      if (tombstones[recKey]?.deleted || hubDeleted) {
-        continue;
-      }
-
       const entry = await adapter.readEntry(store, storageKey).catch(() => null);
       if (!entry || entry.bytes.byteLength === 0) continue;
       const sha = await sha256Hex(entry.bytes);
       const led = ledger[recordId];
-      const entryUpdatedAt = led && !led.deletedAt && led.sha256 === sha ? led.updatedAt : now;
+      const recordedModifiedAt = resolveLocalRisuMtime(recordId, sha, entry.lastModified);
 
       const hubSha =
         hubRec && isValidRisuEntryPayload(hubRec.payload)
@@ -1770,6 +1869,35 @@ export async function syncRisuDataWithHub(
         hubRec && typeof hubRec.updatedAt === 'number' && Number.isFinite(hubRec.updatedAt)
           ? hubRec.updatedAt
           : 0;
+      const hubDelTs =
+        hubRec && typeof hubRec.deletedAt === 'number' && hubRec.deletedAt > 0
+          ? hubRec.deletedAt
+          : hubDeleted
+            ? hubTs
+            : 0;
+
+      let entryUpdatedAt: number;
+      if (led && !led.deletedAt && led.sha256 === sha) {
+        entryUpdatedAt = led.updatedAt;
+      } else if (recordedModifiedAt > 0) {
+        entryUpdatedAt = recordedModifiedAt;
+      } else if (hubRec && hubTs > 0) {
+        entryUpdatedAt = led?.updatedAt || 0;
+      } else {
+        entryUpdatedAt = now;
+      }
+
+      const localTomb = tombstones[recKey];
+      const effectiveDelTs = Math.max(localTomb?.deleted ? localTomb.deletedAt : 0, hubDelTs);
+      if (effectiveDelTs > 0) {
+        if (entryUpdatedAt <= effectiveDelTs) {
+          continue;
+        }
+        if (localTomb?.deleted) {
+          delete tombstones[recKey];
+          tombstonesMutated = true;
+        }
+      }
 
       // Skip if hub already has exact same SHA-256 and ledger/hashes are already up-to-date
       if (hubSha === sha) {
@@ -1840,6 +1968,9 @@ export async function syncRisuDataWithHub(
   if (ledgerDirty) {
     saveRisuLedger(ledger);
   }
+  if (localMtimeDirty) {
+    saveRisuLocalMtimeMap(localMtimeMap);
+  }
   saveSyncedHashes(syncedHashes);
 
   return {
@@ -1856,18 +1987,105 @@ export async function syncRisuDataWithHub(
 
 // ───────────── 충돌 안전 로컬 병합 유틸 ─────────────
 
-function readEntityTimestampMs(item: unknown, fallback: number): number {
+const LEGACY_UTC_MINUTE_RE = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/;
+const MAX_DELETED_MESSAGES_PER_SESSION = 500;
+
+export function parseEntityTimestampMs(v: unknown): number {
+  if (typeof v === 'number' && Number.isFinite(v) && v > 0) return Math.round(v);
+  if (typeof v === 'string') {
+    const trimmed = v.trim();
+    if (!trimmed) return 0;
+    const normalized = LEGACY_UTC_MINUTE_RE.test(trimmed)
+      ? `${trimmed.replace(' ', 'T')}Z`
+      : trimmed;
+    const parsed = Date.parse(normalized);
+    if (Number.isFinite(parsed) && parsed > 0) return Math.round(parsed);
+  }
+  return 0;
+}
+
+export function readEntityTimestampMs(item: unknown, fallback: number): number {
   if (!item || typeof item !== 'object') return fallback;
   const obj = item as Record<string, unknown>;
   for (const k of ['updatedAt', 'timestamp', 'createdAt']) {
-    const v = obj[k];
-    if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v;
-    if (typeof v === 'string' && v.trim()) {
-      const parsed = Date.parse(v);
-      if (Number.isFinite(parsed) && parsed > 0) return parsed;
-    }
+    const parsed = parseEntityTimestampMs(obj[k]);
+    if (parsed > 0) return parsed;
   }
   return fallback;
+}
+
+function readMessageEffectiveTs(m: unknown): number {
+  if (!m || typeof m !== 'object') return 0;
+  const obj = m as Record<string, unknown>;
+  for (const k of ['updatedAt', 'deletedAt', 'timestamp', 'createdAt']) {
+    const parsed = parseEntityTimestampMs(obj[k]);
+    if (parsed > 0) return parsed;
+  }
+  return 0;
+}
+
+function readMessageSortTs(m: unknown, fallbackOrder: number): number {
+  if (!m || typeof m !== 'object') return fallbackOrder;
+  const obj = m as Record<string, unknown>;
+  for (const k of ['timestamp', 'createdAt', 'updatedAt']) {
+    const parsed = parseEntityTimestampMs(obj[k]);
+    if (parsed > 0) return parsed;
+  }
+  return fallbackOrder;
+}
+
+function readDeletedMessagesMap(obj: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!obj || typeof obj !== 'object') return out;
+  const src = obj as Record<string, unknown>;
+  const candidates: unknown[] = [src.deletedMessages];
+  if (src.session && typeof src.session === 'object' && !Array.isArray(src.session)) {
+    candidates.push((src.session as Record<string, unknown>).deletedMessages);
+  }
+  for (const cand of candidates) {
+    if (!cand || typeof cand !== 'object' || Array.isArray(cand)) continue;
+    for (const [rawId, rawTs] of Object.entries(cand as Record<string, unknown>)) {
+      const id = rawId.trim();
+      const ts = typeof rawTs === 'number' && Number.isFinite(rawTs) && rawTs > 0 ? Math.round(rawTs) : 0;
+      if (id && ts > 0) {
+        out[id] = Math.max(out[id] || 0, ts);
+      }
+    }
+  }
+  return out;
+}
+
+function readClearedBeforeTs(obj: unknown): number {
+  if (!obj || typeof obj !== 'object') return 0;
+  const src = obj as Record<string, unknown>;
+  const top =
+    typeof src.clearedBeforeTs === 'number' && Number.isFinite(src.clearedBeforeTs) && src.clearedBeforeTs > 0
+      ? Math.round(src.clearedBeforeTs)
+      : 0;
+  const nestedObj =
+    src.session && typeof src.session === 'object' && !Array.isArray(src.session)
+      ? (src.session as Record<string, unknown>)
+      : null;
+  const nested =
+    nestedObj &&
+    typeof nestedObj.clearedBeforeTs === 'number' &&
+    Number.isFinite(nestedObj.clearedBeforeTs) &&
+    nestedObj.clearedBeforeTs > 0
+      ? Math.round(nestedObj.clearedBeforeTs)
+      : 0;
+  return Math.max(top, nested);
+}
+
+function trimDeletedMessagesMap(
+  map: Record<string, number>,
+  maxEntries = MAX_DELETED_MESSAGES_PER_SESSION
+): Record<string, number> {
+  const entries = Object.entries(map).filter(
+    ([id, ts]) => Boolean(id) && typeof ts === 'number' && Number.isFinite(ts) && ts > 0
+  );
+  if (entries.length <= maxEntries) return Object.fromEntries(entries);
+  entries.sort((a, b) => b[1] - a[1]);
+  return Object.fromEntries(entries.slice(0, maxEntries));
 }
 
 function isGreetingLikeMessage(m: ChatMessage | Record<string, unknown>): boolean {
@@ -1915,10 +2133,32 @@ export function dedupeGreetingMessages<T extends ChatMessage>(messages: T[]): T[
   return out;
 }
 
-function mergeMessagesUnion(localMsgs: ChatMessage[], remoteMsgs: ChatMessage[]): ChatMessage[] {
-  const byId = new Map<string, { msg: ChatMessage; order: number }>();
+export function mergeMessagesWithTombstones<T extends ChatMessage>(
+  localMsgs: T[],
+  remoteMsgs: T[],
+  localDeleted?: Record<string, number>,
+  remoteDeleted?: Record<string, number>,
+  localClearedBeforeTs = 0,
+  remoteClearedBeforeTs = 0
+): {
+  messages: T[];
+  deletedMessages?: Record<string, number>;
+  clearedBeforeTs?: number;
+} {
+  const mergedDeleted: Record<string, number> = { ...(localDeleted || {}) };
+  for (const [id, ts] of Object.entries(remoteDeleted || {})) {
+    if (id && typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
+      mergedDeleted[id] = Math.max(mergedDeleted[id] || 0, Math.round(ts));
+    }
+  }
+  const mergedClearedBeforeTs = Math.max(
+    Number.isFinite(localClearedBeforeTs) && localClearedBeforeTs > 0 ? Math.round(localClearedBeforeTs) : 0,
+    Number.isFinite(remoteClearedBeforeTs) && remoteClearedBeforeTs > 0 ? Math.round(remoteClearedBeforeTs) : 0
+  );
+
+  const byId = new Map<string, { msg: T; order: number }>();
   let order = 0;
-  const ingest = (list: ChatMessage[]) => {
+  const ingest = (list: T[]) => {
     for (const m of list || []) {
       if (!m || !m.id) continue;
       const prev = byId.get(m.id);
@@ -1926,8 +2166,8 @@ function mergeMessagesUnion(localMsgs: ChatMessage[], remoteMsgs: ChatMessage[])
         byId.set(m.id, { msg: m, order: order++ });
         continue;
       }
-      const prevTs = readEntityTimestampMs(prev.msg, 0);
-      const nextTs = readEntityTimestampMs(m, 0);
+      const prevTs = readMessageEffectiveTs(prev.msg);
+      const nextTs = readMessageEffectiveTs(m);
       if (nextTs >= prevTs) {
         byId.set(m.id, { msg: { ...prev.msg, ...m }, order: prev.order });
       }
@@ -1935,15 +2175,59 @@ function mergeMessagesUnion(localMsgs: ChatMessage[], remoteMsgs: ChatMessage[])
   };
   ingest(localMsgs);
   ingest(remoteMsgs);
-  return dedupeGreetingMessages(
-    Array.from(byId.values())
+
+  const surviving: Array<{ msg: T; order: number }> = [];
+  for (const [id, entry] of byId.entries()) {
+    const msgTs = readMessageEffectiveTs(entry.msg);
+    const delTs = mergedDeleted[id] || 0;
+    if (delTs > 0) {
+      if (delTs >= msgTs) {
+        continue;
+      }
+      delete mergedDeleted[id];
+    }
+    if (
+      mergedClearedBeforeTs > 0 &&
+      !isGreetingLikeMessage(entry.msg) &&
+      msgTs > 0 &&
+      msgTs <= mergedClearedBeforeTs
+    ) {
+      continue;
+    }
+    surviving.push(entry);
+  }
+
+  const messages = dedupeGreetingMessages(
+    surviving
       .sort((a, b) => {
-        const ta = readEntityTimestampMs(a.msg, a.order);
-        const tb = readEntityTimestampMs(b.msg, b.order);
+        const ta = readMessageSortTs(a.msg, a.order);
+        const tb = readMessageSortTs(b.msg, b.order);
         return ta !== tb ? ta - tb : a.order - b.order;
       })
       .map((x) => x.msg)
   );
+  const trimmedDeleted = trimDeletedMessagesMap(mergedDeleted);
+  return {
+    messages,
+    ...(Object.keys(trimmedDeleted).length > 0 ? { deletedMessages: trimmedDeleted } : {}),
+    ...(mergedClearedBeforeTs > 0 ? { clearedBeforeTs: mergedClearedBeforeTs } : {}),
+  };
+}
+
+export function isUnmodifiedInitialSoloSession(s?: ChatSession | null): boolean {
+  if (!s) return true;
+  const msgs = Array.isArray(s.messages) ? s.messages : [];
+  const onlyGreetingOrEmpty = msgs.every(
+    (m) => m && m.role === 'assistant' && isGreetingLikeMessage(m)
+  );
+  if (!onlyGreetingOrEmpty) return false;
+  if (s.deletedMessages && Object.keys(s.deletedMessages).length > 0) return false;
+  if (typeof s.clearedBeforeTs === 'number' && s.clearedBeforeTs > 0) return false;
+  if ((s.memorySummary || '').trim().length > 0) return false;
+  if ((s.authorNote || '').trim().length > 0) return false;
+  if (s.firstMessageDisabled) return false;
+  if (s.bindedPersonaId || s.bindedPresetId) return false;
+  return true;
 }
 
 export interface BuiltLocalChange {
@@ -2054,11 +2338,18 @@ export function buildLocalChangesFromSnapshot(
     explicitOverrideTs = 0
   ) => {
     const key = `${namespace}:${id}`;
-    // 삭제 툼스톤이 영구 기록된 항목은 절대 다시 밀어 올리지 않습니다.
-    if (tombstones[key]?.deleted) return;
     const hash = hashSyncPayload(payload);
     const prev = syncedHashes[key];
     const explicitTs = explicitOverrideTs > 0 ? explicitOverrideTs : readEntityTimestampMs(sourceObj, 0);
+    // 삭제 툼스톤이 기록된 항목은 삭제 시각보다 더 최근에 실제로 수정·재생성된 경우에만 툼스톤을 해제하고 동기화합니다.
+    const tomb = tombstones[key];
+    if (tomb?.deleted) {
+      if (explicitTs <= 0 || explicitTs <= tomb.deletedAt) {
+        return;
+      }
+      delete tombstones[key];
+      clearSyncTombstone(namespace, id);
+    }
     // 실제 사용자 수정 시각(explicitTs)이 있으면 그대로 유지하고,
     // 기동/초기 로드 시에는 절대 Date.now()로 덮어쓰지 않습니다.
     const stableTs =
@@ -2124,32 +2415,58 @@ export function buildLocalChangesFromSnapshot(
 
   if (nsSet.has('chats')) {
     for (const [charId, sessions] of Object.entries(snap.sessionsByChar || {})) {
-      if (tombstones[`characters:char:${charId}`]?.deleted) continue;
+      const charTomb = tombstones[`characters:char:${charId}`];
       const charObj = (snap.characters || []).find((c) => c.id === charId);
-      const isDefaultCharOnly = Boolean(charObj && isUnmodifiedDefaultCharacter(charObj));
+      if (charTomb?.deleted) {
+        const charTs = charObj && !isUnmodifiedDefaultCharacter(charObj) ? readEntityTimestampMs(charObj, 0) : 0;
+        if (charTs <= charTomb.deletedAt) continue;
+      }
       for (const s of sessions || []) {
         if (!s?.id) continue;
-        // 미수정 기본 샘플 캐릭터의 초기 첫인사만 있는 빈 채팅 세션은 불필요하게 PUSH하지 않습니다.
-        if (
-          isDefaultCharOnly &&
-          (s.messages || []).every((m) => m.role === 'assistant' && isGreetingLikeMessage(m))
-        ) {
+        // 사용자 메시지·삭제 툼스톤·노트 수정이 전혀 없는 순수 자동 생성 초기 빈 세션은 허브로 PUSH하지 않습니다.
+        if (isUnmodifiedInitialSoloSession(s)) {
           continue;
         }
+        const trimmedDel = s.deletedMessages ? trimDeletedMessagesMap(s.deletedMessages) : {};
+        const hasDel = Object.keys(trimmedDel).length > 0;
+        const clearedTs =
+          typeof s.clearedBeforeTs === 'number' && Number.isFinite(s.clearedBeforeTs) && s.clearedBeforeTs > 0
+            ? Math.round(s.clearedBeforeTs)
+            : 0;
+        const sessionMeta: Record<string, unknown> = { ...s, messages: undefined };
+        if (hasDel) sessionMeta.deletedMessages = trimmedDel;
+        else delete sessionMeta.deletedMessages;
+        if (clearedTs > 0) sessionMeta.clearedBeforeTs = clearedTs;
+        else delete sessionMeta.clearedBeforeTs;
         pushEntity('chats', `solo:${charId}:${s.id}`, s, {
           kind: 'solo',
           charId,
-          session: { ...s, messages: undefined },
+          session: sessionMeta,
           messages: dedupeGreetingMessages(s.messages || []),
+          ...(hasDel ? { deletedMessages: trimmedDel } : {}),
+          ...(clearedTs > 0 ? { clearedBeforeTs: clearedTs } : {}),
         });
       }
     }
     for (const gs of snap.groupSessions || []) {
       if (!gs?.id) continue;
+      const trimmedDel = gs.deletedMessages ? trimDeletedMessagesMap(gs.deletedMessages) : {};
+      const hasDel = Object.keys(trimmedDel).length > 0;
+      const clearedTs =
+        typeof gs.clearedBeforeTs === 'number' && Number.isFinite(gs.clearedBeforeTs) && gs.clearedBeforeTs > 0
+          ? Math.round(gs.clearedBeforeTs)
+          : 0;
+      const sessionMeta: Record<string, unknown> = { ...gs, messages: undefined };
+      if (hasDel) sessionMeta.deletedMessages = trimmedDel;
+      else delete sessionMeta.deletedMessages;
+      if (clearedTs > 0) sessionMeta.clearedBeforeTs = clearedTs;
+      else delete sessionMeta.clearedBeforeTs;
       pushEntity('chats', `group:${gs.id}`, gs, {
         kind: 'group',
-        session: { ...gs, messages: undefined },
+        session: sessionMeta,
         messages: dedupeGreetingMessages((gs.messages || []) as unknown as ChatMessage[]),
+        ...(hasDel ? { deletedMessages: trimmedDel } : {}),
+        ...(clearedTs > 0 ? { clearedBeforeTs: clearedTs } : {}),
       });
     }
   }
@@ -2224,6 +2541,7 @@ export async function applyPulledRecordsToLocal(
 ): Promise<{
   patch: RonaPulledMergePatch;
   reassertTombstones: SyncPushChange[];
+  localWonKeys: string[];
   tombstonesMutated: boolean;
   pulledGalleryCount: number;
   deletedGalleryCount: number;
@@ -2233,11 +2551,13 @@ export async function applyPulledRecordsToLocal(
 }> {
   const patch: RonaPulledMergePatch = {};
   const reassertTombstones: SyncPushChange[] = [];
+  const localWonKeySet = new Set<string>();
   let tombstonesMutated = false;
   if (records.length === 0) {
     return {
       patch,
       reassertTombstones,
+      localWonKeys: [],
       tombstonesMutated,
       pulledGalleryCount: 0,
       deletedGalleryCount: 0,
@@ -2347,19 +2667,55 @@ export async function applyPulledRecordsToLocal(
     const recUpdatedIso = recUpdatedAt > 0 ? new Date(recUpdatedAt).toISOString() : undefined;
 
     if (isDeleted) {
-      recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
+      const shouldLocalSurvive = (localEntity: unknown, isPlaceholder: boolean): boolean => {
+        if (!localEntity || isPlaceholder) return false;
+        const localTs = readEntityTimestampMs(localEntity, 0);
+        return localTs > deletedTs;
+      };
+      const markLocalSurvivor = () => {
+        localWonKeySet.add(recKey);
+        delete syncedHashes[recKey];
+        const prevTomb = tombstones[recKey];
+        if (prevTomb?.deleted && prevTomb.deletedAt <= deletedTs) {
+          delete tombstones[recKey];
+          tombstonesMutated = true;
+        }
+      };
+
       if (rawRec.namespace === 'characters') {
         if (rawRec.id.startsWith('char:')) {
           const cid = rawRec.id.slice(5);
+          const existing = charMap.get(cid);
+          if (shouldLocalSurvive(existing, isUnmodifiedDefaultCharacter(existing))) {
+            markLocalSurvivor();
+            continue;
+          }
+          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
           if (charMap.delete(cid)) charDirty = true;
           if (cid in sessionsByChar) {
             delete sessionsByChar[cid];
             soloDirty = true;
           }
         } else if (rawRec.id.startsWith('persona:')) {
-          if (personaMap.delete(rawRec.id.slice(8))) personaDirty = true;
+          const pid = rawRec.id.slice(8);
+          const existing = personaMap.get(pid);
+          if (shouldLocalSurvive(existing, isUnmodifiedDefaultPersona(existing))) {
+            markLocalSurvivor();
+            continue;
+          }
+          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
+          if (personaMap.delete(pid)) personaDirty = true;
         } else if (rawRec.id.startsWith('worldview:')) {
-          if (worldMap.delete(rawRec.id.slice(10))) worldDirty = true;
+          const wid = rawRec.id.slice(10);
+          const existing = worldMap.get(wid);
+          if (shouldLocalSurvive(existing, false)) {
+            markLocalSurvivor();
+            continue;
+          }
+          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
+          if (worldMap.delete(wid)) worldDirty = true;
+        } else {
+          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
         }
       } else if (rawRec.namespace === 'chats') {
         if (rawRec.id.startsWith('solo:')) {
@@ -2369,6 +2725,12 @@ export async function applyPulledRecordsToLocal(
             const cid = rest.slice(0, sepIdx);
             const sid = rest.slice(sepIdx + 1);
             const list = sessionsByChar[cid];
+            const existing = list?.find((s) => s.id === sid);
+            if (shouldLocalSurvive(existing, isUnmodifiedInitialSoloSession(existing))) {
+              markLocalSurvivor();
+              continue;
+            }
+            recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
             if (list) {
               const filtered = list.filter((s) => s.id !== sid);
               if (filtered.length !== list.length) {
@@ -2376,25 +2738,68 @@ export async function applyPulledRecordsToLocal(
                 soloDirty = true;
               }
             }
+          } else {
+            recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
           }
         } else if (rawRec.id.startsWith('group:')) {
-          if (groupMap.delete(rawRec.id.slice(6))) groupDirty = true;
+          const gid = rawRec.id.slice(6);
+          const existing = groupMap.get(gid);
+          if (shouldLocalSurvive(existing, false)) {
+            markLocalSurvivor();
+            continue;
+          }
+          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
+          if (groupMap.delete(gid)) groupDirty = true;
+        } else {
+          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
         }
       } else if (rawRec.namespace === 'ltm') {
+        const existing = ltmMap.get(rawRec.id);
+        if (shouldLocalSurvive(existing, false)) {
+          markLocalSurvivor();
+          continue;
+        }
+        recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
         if (ltmMap.delete(rawRec.id)) ltmDirty = true;
       } else if (rawRec.namespace === 'presets') {
         if (rawRec.id.startsWith('agent:')) {
           const aid = rawRec.id.slice(6);
+          const existing = agentMap.get(aid);
+          if (shouldLocalSurvive(existing, isUnmodifiedDefaultAgent(existing))) {
+            markLocalSurvivor();
+            continue;
+          }
+          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
           if (agentMap.delete(aid)) agentDirty = true;
           if (snap.activeChatAgentId === aid) pulledActiveChatAgentId = '';
           if (snap.activeWorkshopAgentId === aid) pulledActiveWorkshopAgentId = '';
         } else if (rawRec.id.startsWith('skill:')) {
-          if (skillMap.delete(rawRec.id.slice(6))) skillDirty = true;
-        } else if (presetMap.delete(rawRec.id)) {
-          presetDirty = true;
+          const sid = rawRec.id.slice(6);
+          const existing = skillMap.get(sid);
+          if (shouldLocalSurvive(existing, isUnmodifiedDefaultSkill(existing))) {
+            markLocalSurvivor();
+            continue;
+          }
+          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
+          if (skillMap.delete(sid)) skillDirty = true;
+        } else {
+          const existing = presetMap.get(rawRec.id);
+          if (shouldLocalSurvive(existing, false)) {
+            markLocalSurvivor();
+            continue;
+          }
+          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
+          if (presetMap.delete(rawRec.id)) {
+            presetDirty = true;
+          }
         }
       } else if (rawRec.namespace === 'galleryMeta') {
         const target = existingLocalGalleryById.get(rawRec.id);
+        if (shouldLocalSurvive(target, false)) {
+          markLocalSurvivor();
+          continue;
+        }
+        recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
         existingLocalGalleryIds.delete(rawRec.id);
         existingLocalGalleryById.delete(rawRec.id);
         delete syncedHashes[recKey];
@@ -2410,28 +2815,58 @@ export async function applyPulledRecordsToLocal(
             endEchoSuppression();
           }
         }
+      } else {
+        recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
       }
       continue;
     }
 
-    // 로컬에 영구 삭제 툼스톤이 기록된 항목은 좀비 부활을 차단하고 툼스톤을 재전파합니다.
+    // 로컬에 삭제 툼스톤이 기록된 항목: deletedAt >= recUpdatedAt(또는 기본 플레이스홀더)이면 부활 차단,
+    // recUpdatedAt > deletedAt인 정식 최신 수정본이면 구형 툼스톤을 자동 해제하고 반영합니다.
     const localTomb = tombstones[recKey];
     if (localTomb?.deleted) {
-      const payloadData = (rawRec.payload as { data?: { id?: string; name?: string } } | null)?.data;
+      const payloadObj = (rawRec.payload && typeof rawRec.payload === 'object' ? rawRec.payload : null) as
+        | { kind?: string; data?: Record<string, unknown>; session?: Record<string, unknown>; messages?: ChatMessage[] }
+        | null;
+      const payloadData = payloadObj?.data;
       const isSampleChar =
         rawRec.namespace === 'characters' &&
         rawRec.id.startsWith('char:') &&
-        isSampleOrDefaultCharacter(rawRec.id.slice(5), payloadData?.name);
-      if (isSampleChar || localTomb.deletedAt >= recUpdatedAt) {
+        isSampleOrDefaultCharacter(rawRec.id.slice(5), typeof payloadData?.name === 'string' ? payloadData.name : undefined);
+      const incomingIsDefaultPlaceholder =
+        isSampleChar ||
+        recUpdatedAt <= 1 ||
+        (rawRec.namespace === 'characters' &&
+          payloadObj?.kind === 'persona' &&
+          isUnmodifiedDefaultPersona(payloadData as unknown as UserPersona)) ||
+        (rawRec.namespace === 'presets' &&
+          payloadObj?.kind === 'customAgent' &&
+          isUnmodifiedDefaultAgent(payloadData as unknown as KoraCustomAgent)) ||
+        (rawRec.namespace === 'presets' &&
+          payloadObj?.kind === 'customSkill' &&
+          isUnmodifiedDefaultSkill(payloadData as unknown as KoraCustomSkill)) ||
+        (rawRec.namespace === 'chats' &&
+          payloadObj?.kind === 'solo' &&
+          isUnmodifiedInitialSoloSession({
+            ...((payloadObj.session || {}) as unknown as ChatSession),
+            messages: Array.isArray(payloadObj.messages) ? payloadObj.messages : [],
+          }));
+      if (incomingIsDefaultPlaceholder || localTomb.deletedAt >= recUpdatedAt) {
+        const reassertTs = incomingIsDefaultPlaceholder
+          ? Math.max(localTomb.deletedAt, recUpdatedAt + 1)
+          : localTomb.deletedAt;
         reassertTombstones.push({
           id: rawRec.id,
           namespace: rawRec.namespace,
-          updatedAt: Math.max(localTomb.deletedAt, recUpdatedAt + 1),
-          deletedAt: Math.max(localTomb.deletedAt, recUpdatedAt + 1),
+          updatedAt: reassertTs,
+          deletedAt: reassertTs,
           deleted: true,
         });
         continue;
       }
+      // 더 최근에 수정·재생성된 정식 원격 레코드 승리 -> 구형 툼스톤 해제
+      delete tombstones[recKey];
+      tombstonesMutated = true;
     }
 
     const rec: SyncRecord =
@@ -2455,6 +2890,8 @@ export async function applyPulledRecordsToLocal(
         }
         const localTs = existing ? readEntityTimestampMs(existing, 0) : 0;
         if (existing && !isUnmodifiedDefaultCharacter(existing) && localTs > recUpdatedAt) {
+          localWonKeySet.add(recKey);
+          delete syncedHashes[recKey];
           continue;
         }
         charMap.set(incoming.id, {
@@ -2475,6 +2912,8 @@ export async function applyPulledRecordsToLocal(
         }
         const localTs = existingPersona ? readEntityTimestampMs(existingPersona, 0) : 0;
         if (existingPersona && !isUnmodifiedDefaultPersona(existingPersona) && localTs > recUpdatedAt) {
+          localWonKeySet.add(recKey);
+          delete syncedHashes[recKey];
           continue;
         }
         personaMap.set(incomingPersona.id, {
@@ -2493,6 +2932,8 @@ export async function applyPulledRecordsToLocal(
           continue;
         }
         if (!localProfileIsPlaceholder && localProfileTs > recUpdatedAt) {
+          localWonKeySet.add(recKey);
+          delete syncedHashes[recKey];
           continue;
         }
         if (recUpdatedAt >= pulledProfileTs) {
@@ -2509,6 +2950,8 @@ export async function applyPulledRecordsToLocal(
         const existingW = worldMap.get(incomingW.id);
         const localTs = existingW ? readEntityTimestampMs(existingW, 0) : 0;
         if (existingW && localTs > recUpdatedAt) {
+          localWonKeySet.add(recKey);
+          delete syncedHashes[recKey];
           continue;
         }
         worldMap.set(incomingW.id, {
@@ -2523,55 +2966,136 @@ export async function applyPulledRecordsToLocal(
         charId?: string;
         session?: Record<string, unknown>;
         messages?: ChatMessage[];
+        deletedMessages?: Record<string, number>;
+        clearedBeforeTs?: number;
       } | null;
+      const remoteDeletedMsgs = readDeletedMessagesMap(p);
+      const remoteClearedTs = readClearedBeforeTs(p);
       if (p?.kind === 'solo' && p.charId && p.session && typeof p.session.id === 'string') {
-        if (tombstones[`characters:char:${p.charId}`]?.deleted) continue;
+        const charTomb = tombstones[`characters:char:${p.charId}`];
+        if (charTomb?.deleted && charTomb.deletedAt >= recUpdatedAt) continue;
         const list = sessionsByChar[p.charId] ? [...sessionsByChar[p.charId]] : [];
         const idx = list.findIndex((s) => s.id === p.session!.id);
-        const incomingMsgs = dedupeGreetingMessages(Array.isArray(p.messages) ? p.messages : []);
+        const incomingMsgs = Array.isArray(p.messages) ? p.messages : [];
         if (idx >= 0) {
-          const localTs = readEntityTimestampMs(list[idx], 0);
-          const mergedMsgs = mergeMessagesUnion(list[idx].messages || [], incomingMsgs);
+          const localSess = list[idx];
+          const localTs = readEntityTimestampMs(localSess, 0);
+          const merged = mergeMessagesWithTombstones(
+            localSess.messages || [],
+            incomingMsgs,
+            readDeletedMessagesMap(localSess),
+            remoteDeletedMsgs,
+            readClearedBeforeTs(localSess),
+            remoteClearedTs
+          );
           const mergedTs = Math.max(localTs, recUpdatedAt);
           const winnerMeta =
             recUpdatedAt >= localTs
-              ? { ...list[idx], ...(p.session as unknown as Partial<ChatSession>) }
-              : { ...(p.session as unknown as Partial<ChatSession>), ...list[idx] };
-          list[idx] = {
+              ? { ...localSess, ...(p.session as unknown as Partial<ChatSession>) }
+              : { ...(p.session as unknown as Partial<ChatSession>), ...localSess };
+          const nextSess: ChatSession = {
             ...(winnerMeta as ChatSession),
-            messages: mergedMsgs,
-            updatedAt: mergedTs > 0 ? new Date(mergedTs).toISOString() : list[idx].updatedAt,
+            messages: merged.messages,
+            updatedAt: mergedTs > 0 ? new Date(mergedTs).toISOString() : localSess.updatedAt,
           };
+          if (merged.deletedMessages) nextSess.deletedMessages = merged.deletedMessages;
+          else delete nextSess.deletedMessages;
+          if (merged.clearedBeforeTs) nextSess.clearedBeforeTs = merged.clearedBeforeTs;
+          else delete nextSess.clearedBeforeTs;
+          list[idx] = nextSess;
+          if (
+            localTs > recUpdatedAt ||
+            JSON.stringify(merged.messages) !== JSON.stringify(dedupeGreetingMessages(incomingMsgs)) ||
+            JSON.stringify(merged.deletedMessages || {}) !== JSON.stringify(remoteDeletedMsgs) ||
+            (merged.clearedBeforeTs || 0) > remoteClearedTs
+          ) {
+            localWonKeySet.add(recKey);
+            delete syncedHashes[recKey];
+          }
         } else {
-          list.push({
+          const merged = mergeMessagesWithTombstones(
+            [],
+            incomingMsgs,
+            undefined,
+            remoteDeletedMsgs,
+            0,
+            remoteClearedTs
+          );
+          const nextSess: ChatSession = {
             ...(p.session as unknown as ChatSession),
-            messages: incomingMsgs,
-            updatedAt: recUpdatedIso || (p.session.updatedAt as string) || new Date(LEGACY_ENTITY_BASELINE_TS).toISOString(),
-          });
+            messages: merged.messages,
+            updatedAt:
+              recUpdatedIso ||
+              (p.session.updatedAt as string) ||
+              new Date(LEGACY_ENTITY_BASELINE_TS).toISOString(),
+          };
+          if (merged.deletedMessages) nextSess.deletedMessages = merged.deletedMessages;
+          else delete nextSess.deletedMessages;
+          if (merged.clearedBeforeTs) nextSess.clearedBeforeTs = merged.clearedBeforeTs;
+          else delete nextSess.clearedBeforeTs;
+          list.push(nextSess);
         }
         sessionsByChar[p.charId] = list;
         soloDirty = true;
       } else if (p?.kind === 'group' && p.session && typeof p.session.id === 'string') {
         const existing = groupMap.get(p.session.id);
-        const incomingMsgs = dedupeGreetingMessages(Array.isArray(p.messages) ? p.messages : []);
+        const incomingMsgs = Array.isArray(p.messages) ? p.messages : [];
         if (existing) {
           const localTs = readEntityTimestampMs(existing, 0);
           const mergedTs = Math.max(localTs, recUpdatedAt);
+          const merged = mergeMessagesWithTombstones(
+            (existing.messages || []) as unknown as ChatMessage[],
+            incomingMsgs,
+            readDeletedMessagesMap(existing),
+            remoteDeletedMsgs,
+            readClearedBeforeTs(existing),
+            remoteClearedTs
+          );
           const winnerMeta =
             recUpdatedAt >= localTs
               ? { ...existing, ...(p.session as unknown as Partial<GroupChatSession>) }
               : { ...(p.session as unknown as Partial<GroupChatSession>), ...existing };
-          groupMap.set(existing.id, {
+          const nextGroup: GroupChatSession = {
             ...(winnerMeta as GroupChatSession),
-            messages: mergeMessagesUnion(existing.messages || [], incomingMsgs) as unknown as GroupChatSession['messages'],
+            messages: merged.messages as unknown as GroupChatSession['messages'],
             updatedAt: mergedTs > 0 ? new Date(mergedTs).toISOString() : existing.updatedAt,
-          });
+          };
+          if (merged.deletedMessages) nextGroup.deletedMessages = merged.deletedMessages;
+          else delete nextGroup.deletedMessages;
+          if (merged.clearedBeforeTs) nextGroup.clearedBeforeTs = merged.clearedBeforeTs;
+          else delete nextGroup.clearedBeforeTs;
+          groupMap.set(existing.id, nextGroup);
+          if (
+            localTs > recUpdatedAt ||
+            JSON.stringify(merged.messages) !== JSON.stringify(dedupeGreetingMessages(incomingMsgs)) ||
+            JSON.stringify(merged.deletedMessages || {}) !== JSON.stringify(remoteDeletedMsgs) ||
+            (merged.clearedBeforeTs || 0) > remoteClearedTs
+          ) {
+            localWonKeySet.add(recKey);
+            delete syncedHashes[recKey];
+          }
         } else {
-          groupMap.set(p.session.id, {
+          const merged = mergeMessagesWithTombstones(
+            [],
+            incomingMsgs,
+            undefined,
+            remoteDeletedMsgs,
+            0,
+            remoteClearedTs
+          );
+          const nextGroup: GroupChatSession = {
             ...(p.session as unknown as GroupChatSession),
-            messages: incomingMsgs as unknown as GroupChatSession['messages'],
-            updatedAt: recUpdatedIso || (p.session.updatedAt as string) || new Date(LEGACY_ENTITY_BASELINE_TS).toISOString(),
-          });
+            messages: merged.messages as unknown as GroupChatSession['messages'],
+            updatedAt:
+              recUpdatedIso ||
+              (p.session.updatedAt as string) ||
+              new Date(LEGACY_ENTITY_BASELINE_TS).toISOString(),
+          };
+          if (merged.deletedMessages) nextGroup.deletedMessages = merged.deletedMessages;
+          else delete nextGroup.deletedMessages;
+          if (merged.clearedBeforeTs) nextGroup.clearedBeforeTs = merged.clearedBeforeTs;
+          else delete nextGroup.clearedBeforeTs;
+          groupMap.set(p.session.id, nextGroup);
         }
         groupDirty = true;
       }
@@ -2582,6 +3106,8 @@ export async function applyPulledRecordsToLocal(
           const existingNode = ltmMap.get(node.id);
           const localTs = existingNode ? readEntityTimestampMs(existingNode, 0) : 0;
           if (existingNode && localTs > recUpdatedAt) {
+            localWonKeySet.add(recKey);
+            delete syncedHashes[recKey];
             continue;
           }
           ltmMap.set(node.id, {
@@ -2611,6 +3137,8 @@ export async function applyPulledRecordsToLocal(
           }
           const localTs = existingAgent ? readEntityTimestampMs(existingAgent, 0) : 0;
           if (existingAgent && !isUnmodifiedDefaultAgent(existingAgent) && localTs > recUpdatedAt) {
+            localWonKeySet.add(recKey);
+            delete syncedHashes[recKey];
             continue;
           }
           agentMap.set(incomingAgent.id, {
@@ -2630,6 +3158,8 @@ export async function applyPulledRecordsToLocal(
           }
           const localTs = existingSkill ? readEntityTimestampMs(existingSkill, 0) : 0;
           if (existingSkill && !isUnmodifiedDefaultSkill(existingSkill) && localTs > recUpdatedAt) {
+            localWonKeySet.add(recKey);
+            delete syncedHashes[recKey];
             continue;
           }
           skillMap.set(incomingSkill.id, {
@@ -2643,6 +3173,8 @@ export async function applyPulledRecordsToLocal(
             typeof obj.activeWorkshopAgentId === 'string' ? obj.activeWorkshopAgentId.trim() : '';
           const localHasBindings = Boolean(snap.activeChatAgentId || snap.activeWorkshopAgentId);
           if (localHasBindings && localBindingsTs > recUpdatedAt) {
+            localWonKeySet.add(recKey);
+            delete syncedHashes[recKey];
             continue;
           }
           if (recUpdatedAt >= pulledBindingsTs && (recUpdatedAt > 1 || !localHasBindings)) {
@@ -2656,6 +3188,8 @@ export async function applyPulledRecordsToLocal(
             const existingPr = presetMap.get(pr.id);
             const localTs = existingPr ? readEntityTimestampMs(existingPr, 0) : 0;
             if (existingPr && localTs > recUpdatedAt) {
+              localWonKeySet.add(recKey);
+              delete syncedHashes[recKey];
               continue;
             }
             presetMap.set(pr.id, {
@@ -2784,6 +3318,7 @@ export async function applyPulledRecordsToLocal(
   return {
     patch,
     reassertTombstones,
+    localWonKeys: Array.from(localWonKeySet),
     tombstonesMutated,
     pulledGalleryCount,
     deletedGalleryCount,
@@ -3067,18 +3602,16 @@ export async function runRonaSyncNow(
             const localCounts = countLocalEntitiesByNamespace(initialSnap);
             for (const ns of entityNsSet) {
               const srvCount = Number(preSt.counts[ns] ?? 0);
-              if (srvCount > localCounts[ns]) {
+              if (srvCount !== localCounts[ns]) {
                 shouldFullPull = true;
                 break;
               }
             }
             if (!shouldFullPull && nsSet.has('galleryMeta') && prefs.syncGalleryBlobs) {
               const srvGalleryCount = Number(preSt.counts.galleryMeta ?? 0);
-              if (srvGalleryCount > 0) {
-                const localGallery = await loadGalleryFn().catch(() => []);
-                if (srvGalleryCount > localGallery.length) {
-                  shouldFullPull = true;
-                }
+              const localGallery = await loadGalleryFn().catch(() => []);
+              if (srvGalleryCount !== localGallery.length) {
+                shouldFullPull = true;
               }
             }
           }
@@ -3161,10 +3694,11 @@ export async function runRonaSyncNow(
             agentBindingsUpdatedAt: loadAgentBindingsUpdatedAt(),
           };
           const pulledIdSet = new Set(pullJson.records.map((r) => `${r.namespace}:${r.id}`));
+          const localWonKeySet = new Set(appliedResult.localWonKeys || []);
           const postPullBuilt = buildLocalChangesFromSnapshot(mergedSnap, prefs, now, syncedHashes, tombstones);
           for (const item of postPullBuilt) {
             const key = `${item.change.namespace}:${item.change.id}`;
-            if (pulledIdSet.has(key)) {
+            if (pulledIdSet.has(key) && !localWonKeySet.has(key)) {
               syncedHashes[key] = { hash: item.hash, updatedAt: item.change.updatedAt };
             }
           }
@@ -3630,6 +4164,9 @@ export async function runRonaSyncNow(
             localTotal: risuRes.localTotal,
             failureReason: risuRes.failureReason,
           };
+          if (risuRes.dbUpdated) {
+            setRisuRemoteDbPendingReload(true);
+          }
           if (risuRes.pulled > 0 && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
             window.dispatchEvent(
               new CustomEvent('kora:risu-sync-updated', {

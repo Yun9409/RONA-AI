@@ -168,13 +168,16 @@ import {
   dedupeGreetingMessages,
   isEchoSuppressed,
   isSyncTombstoned,
+  isSyncTombstonedAt,
   loadUserProfileUpdatedAt,
+  readEntityTimestampMs,
   recordSyncDeletion,
   recordSyncDeletions,
   scheduleAutoSyncPush,
   stopRonaSyncRuntime,
   touchUserProfileUpdatedAt,
 } from './utils/ronaSyncClient';
+import { isRisuRemoteDbPendingReload } from './utils/risuSyncStorage';
 import {
   loadActiveChatAgentId,
   loadActiveWorkshopAgentId,
@@ -387,13 +390,26 @@ function sanitizeMmprojSettings(
   return next;
 }
 
+function isGreetingLikeBootMessage(m?: ChatMessage | null): boolean {
+  if (!m || m.role !== 'assistant') return false;
+  return (
+    (typeof m.id === 'string' && m.id.startsWith('init-')) ||
+    (typeof m.createdAt === 'string' && m.createdAt.trim() === '시작') ||
+    (typeof m.greetingIndex === 'number' && Number.isFinite(m.greetingIndex))
+  );
+}
+
 function createInitialSessionForChar(
   card: CharacterCard,
-  existingMessages?: ChatMessage[]
+  existingMessages?: ChatMessage[],
+  opts?: { forceUniqueId?: boolean }
 ): ChatSession {
+  const fixedId = `session-${card.id}-1`;
+  const fixedTombstoned = isSyncTombstoned('chats', `solo:${card.id}:${fixedId}`);
+  const effectiveLegacy = fixedTombstoned ? undefined : existingMessages;
   const msgs: ChatMessage[] =
-    existingMessages && existingMessages.length > 0
-      ? dedupeGreetingMessages(existingMessages)
+    effectiveLegacy && effectiveLegacy.length > 0
+      ? dedupeGreetingMessages(effectiveLegacy)
       : [
           {
             id: `init-${card.id}`,
@@ -403,10 +419,16 @@ function createInitialSessionForChar(
             greetingIndex: 0,
           },
         ];
+  const hasRealHistory = msgs.some((m) => !isGreetingLikeBootMessage(m));
+  const useUniqueId = Boolean(opts?.forceUniqueId || fixedTombstoned);
+  const nowMs = Date.now();
+  const sessionId = useUniqueId
+    ? `session-${card.id}-${nowMs}-${Math.random().toString(36).slice(2, 6)}`
+    : fixedId;
   return {
-    id: `session-${card.id}-1`,
+    id: sessionId,
     name: '기본 채팅 #1',
-    updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    updatedAt: hasRealHistory ? new Date().toISOString() : new Date(1000).toISOString(),
     messages: msgs,
     authorNote: '',
     authorNoteDepth: 2,
@@ -1068,22 +1090,24 @@ export default function App() {
 
   const [characters, setCharacters] = useState<CharacterCard[]>(() =>
     loadSavedState('characters', INITIAL_CHARACTERS).filter(
-      (c) => !isSyncTombstoned('characters', `char:${c.id}`)
+      (c) => c && !isSyncTombstonedAt('characters', `char:${c.id}`, readEntityTimestampMs(c, 0))
     )
   );
   const charactersRef = useRef<CharacterCard[]>(characters);
   charactersRef.current = characters;
   const [activeCharId, setActiveCharId] = useState<string>(() => {
+    const visible = loadSavedState('characters', INITIAL_CHARACTERS).filter(
+      (c) => c && !isSyncTombstonedAt('characters', `char:${c.id}`, readEntityTimestampMs(c, 0))
+    );
     const saved = loadSavedState('activeCharId', INITIAL_CHARACTERS[0].id);
-    if (saved && !isSyncTombstoned('characters', `char:${saved}`)) return saved;
-    const firstValid = INITIAL_CHARACTERS.find((c) => !isSyncTombstoned('characters', `char:${c.id}`));
-    return firstValid?.id || '';
+    if (saved && visible.some((c) => c.id === saved)) return saved;
+    return visible[0]?.id || '';
   });
   activeCharIdRef.current = activeCharId;
   const [presets, setPresets] = useState<RisuPreset[]>(() =>
     normalizePresetList(loadSavedState('presets', INITIAL_PRESETS), {
       captureOriginalIfMissing: true,
-    })
+    }).filter((p) => p && !isSyncTombstonedAt('presets', p.id, readEntityTimestampMs(p, 0)))
   );
   const [activePresetId, setActivePresetId] = useState<string>(() =>
     loadSavedState('activePresetId', INITIAL_PRESETS[0].id)
@@ -1092,8 +1116,9 @@ export default function App() {
   // Multi-session state per character (seamlessly migrates legacy `messagesByChar` on upgrade)
   const [sessionsByChar, setSessionsByChar] = useState<Record<string, ChatSession[]>>(() => {
     const savedChars = loadSavedState('characters', INITIAL_CHARACTERS).filter(
-      (c) => !isSyncTombstoned('characters', `char:${c.id}`)
+      (c) => c && !isSyncTombstonedAt('characters', `char:${c.id}`, readEntityTimestampMs(c, 0))
     );
+    const savedCharMap = new Map(savedChars.map((c) => [c.id, c]));
     const legacyMsgs = loadSavedState<Record<string, ChatMessage[]> | undefined>(
       'messagesByChar',
       undefined
@@ -1105,14 +1130,16 @@ export default function App() {
     if (savedSessions && Object.keys(savedSessions).length > 0) {
       const merged: Record<string, ChatSession[]> = {};
       for (const [cid, list] of Object.entries(savedSessions)) {
-        if (isSyncTombstoned('characters', `char:${cid}`)) continue;
+        const charObj = savedCharMap.get(cid);
+        if (isSyncTombstonedAt('characters', `char:${cid}`, readEntityTimestampMs(charObj, 0))) continue;
         merged[cid] = (list || [])
-          .filter((s) => s && !isSyncTombstoned('chats', `solo:${cid}:${s.id}`))
+          .filter((s) => s && !isSyncTombstonedAt('chats', `solo:${cid}:${s.id}`, readEntityTimestampMs(s, 0)))
           .map((s) => ({ ...s, messages: dedupeGreetingMessages(s.messages || []) }));
       }
       for (const c of savedChars) {
         if (!merged[c.id] || merged[c.id].length === 0) {
-          merged[c.id] = [createInitialSessionForChar(c, legacyMsgs?.[c.id])];
+          // 이미 sessionsByChar가 존재하는 상태에서는 legacyMsgs나 고정 ID를 되살리지 않음
+          merged[c.id] = [createInitialSessionForChar(c, undefined, { forceUniqueId: true })];
         }
       }
       return merged;
@@ -1133,7 +1160,7 @@ export default function App() {
         description: '',
         updatedAt: '기본값',
       },
-    ])
+    ]).filter((p) => p && !isSyncTombstonedAt('characters', `persona:${p.id}`, readEntityTimestampMs(p, 0)))
   );
   const [activePersonaId, setActivePersonaId] = useState<string>(() =>
     loadSavedState('activePersonaId', 'persona-default')
@@ -1148,28 +1175,46 @@ export default function App() {
       GROUP_WORLDVIEWS_KEY,
       INITIAL_GROUP_WORLDVIEWS
     );
-    return Array.isArray(loaded) && loaded.length > 0
-      ? loaded
-      : INITIAL_GROUP_WORLDVIEWS;
+    const source = Array.isArray(loaded) ? loaded : INITIAL_GROUP_WORLDVIEWS;
+    return source.filter(
+      (w) => w && !isSyncTombstonedAt('characters', `worldview:${w.id}`, readEntityTimestampMs(w, 0))
+    );
   });
   const [activeWorldviewId, setActiveWorldviewId] = useState<string>(
-    () => groupWorldviews[0]?.id || INITIAL_GROUP_WORLDVIEWS[0].id
+    () => groupWorldviews[0]?.id || ''
   );
   const [groupSessions, setGroupSessions] = useState<GroupChatSession[]>(() => {
     const loaded = loadStandaloneJson<GroupChatSession[]>(GROUP_SESSIONS_KEY, []);
-    return Array.isArray(loaded) ? loaded : [];
+    return Array.isArray(loaded)
+      ? loaded.filter((g) => g && !isSyncTombstonedAt('chats', `group:${g.id}`, readEntityTimestampMs(g, 0)))
+      : [];
   });
   const [activeGroupId, setActiveGroupId] = useState<string>(
     () => groupSessions[0]?.id || ''
   );
   const [ltmMemories, setLtmMemories] = useState<LtmMemoryNode[]>(() => {
     const loaded = loadStandaloneJson<LtmMemoryNode[]>(LTM_MEMORIES_KEY, []);
-    return Array.isArray(loaded) ? loaded : [];
+    return Array.isArray(loaded)
+      ? loaded.filter((m) => m && !isSyncTombstonedAt('ltm', m.id, readEntityTimestampMs(m, 0)))
+      : [];
   });
   const [ltmSettings, setLtmSettings] = useState<LtmSettings>(() => ({
     ...DEFAULT_LTM_SETTINGS,
     ...loadStandaloneJson<Partial<LtmSettings>>(LTM_SETTINGS_KEY, {}),
   }));
+
+  const immediatePersistFlushRef = useRef(false);
+  const scheduleImmediateDeleteFlush = useCallback(() => {
+    immediatePersistFlushRef.current = true;
+    queueMicrotask(() => {
+      window.setTimeout(() => {
+        if (immediatePersistFlushRef.current) {
+          immediatePersistFlushRef.current = false;
+        }
+        flushAllPendingPersistedWrites();
+      }, 30);
+    });
+  }, []);
 
   useEffect(() => {
     if (!storageHydrated) return;
@@ -1178,6 +1223,10 @@ export default function App() {
       localStorage.setItem(GROUP_WORLDVIEWS_KEY, JSON.stringify(groupWorldviews));
     } catch {
       // IndexedDB holds the unlimited primary copy
+    }
+    if (immediatePersistFlushRef.current) {
+      immediatePersistFlushRef.current = false;
+      flushAllPendingPersistedWrites();
     }
   }, [groupWorldviews, storageHydrated]);
 
@@ -1210,6 +1259,12 @@ export default function App() {
     if (groupMirrorTimerRef.current !== null) {
       window.clearTimeout(groupMirrorTimerRef.current);
     }
+    if (immediatePersistFlushRef.current) {
+      immediatePersistFlushRef.current = false;
+      flushGroupLocalMirror();
+      flushAllPendingPersistedWrites();
+      return;
+    }
     groupMirrorTimerRef.current = window.setTimeout(() => {
       groupMirrorTimerRef.current = null;
       flushGroupLocalMirror();
@@ -1229,6 +1284,10 @@ export default function App() {
       localStorage.setItem(LTM_MEMORIES_KEY, JSON.stringify(ltmMemories));
     } catch {
       // IndexedDB holds the unlimited primary copy
+    }
+    if (immediatePersistFlushRef.current) {
+      immediatePersistFlushRef.current = false;
+      flushAllPendingPersistedWrites();
     }
     void import('./utils/unifiedRagEngine')
       .then(({ syncUnifiedRagIndex }) =>
@@ -1390,29 +1449,44 @@ export default function App() {
         }
 
         if (core) {
+          const coreCharMap = new Map<string, CharacterCard>();
           if (Array.isArray(core.characters)) {
             const visibleChars = core.characters.filter(
-              (c) => !isSyncTombstoned('characters', `char:${c.id}`)
+              (c) => c && !isSyncTombstonedAt('characters', `char:${c.id}`, readEntityTimestampMs(c, 0))
             );
+            for (const c of visibleChars) coreCharMap.set(c.id, c);
             setCharacters(mergeAvatars(visibleChars));
           } else if (Object.keys(storedAvatarMap).length > 0) {
             setCharacters((prev) =>
-              mergeAvatars(prev.filter((c) => !isSyncTombstoned('characters', `char:${c.id}`)))
+              mergeAvatars(
+                prev.filter((c) => c && !isSyncTombstonedAt('characters', `char:${c.id}`, readEntityTimestampMs(c, 0)))
+              )
             );
           }
           if (typeof core.activeCharId === 'string') {
-            setActiveCharId(core.activeCharId);
+            if (coreCharMap.size === 0 || coreCharMap.has(core.activeCharId)) {
+              setActiveCharId(core.activeCharId);
+            } else {
+              const firstVisible = Array.from(coreCharMap.values())[0];
+              setActiveCharId(firstVisible?.id || '');
+            }
           }
           if (Array.isArray(core.presets)) {
             setPresets(
-              normalizePresetList(core.presets, { captureOriginalIfMissing: true })
+              normalizePresetList(core.presets, { captureOriginalIfMissing: true }).filter(
+                (p) => p && !isSyncTombstonedAt('presets', p.id, readEntityTimestampMs(p, 0))
+              )
             );
           }
           if (typeof core.activePresetId === 'string') {
             setActivePresetId(core.activePresetId);
           }
           if (Array.isArray(core.personas)) {
-            setPersonas(core.personas);
+            setPersonas(
+              core.personas.filter(
+                (p) => p && !isSyncTombstonedAt('characters', `persona:${p.id}`, readEntityTimestampMs(p, 0))
+              )
+            );
           }
           if (typeof core.activePersonaId === 'string') {
             setActivePersonaId(core.activePersonaId);
@@ -1420,9 +1494,10 @@ export default function App() {
           if (core.sessionsByChar && typeof core.sessionsByChar === 'object') {
             const cleanedSessions: Record<string, ChatSession[]> = {};
             for (const [cid, list] of Object.entries(core.sessionsByChar)) {
-              if (isSyncTombstoned('characters', `char:${cid}`)) continue;
+              const cObj = coreCharMap.get(cid);
+              if (isSyncTombstonedAt('characters', `char:${cid}`, readEntityTimestampMs(cObj, 0))) continue;
               cleanedSessions[cid] = (list || [])
-                .filter((s) => s && !isSyncTombstoned('chats', `solo:${cid}:${s.id}`))
+                .filter((s) => s && !isSyncTombstonedAt('chats', `solo:${cid}:${s.id}`, readEntityTimestampMs(s, 0)))
                 .map((s) => ({ ...s, messages: dedupeGreetingMessages(s.messages || []) }));
             }
             setSessionsByChar(cleanedSessions);
@@ -1485,13 +1560,17 @@ export default function App() {
 
         const savedWorldviews = idbValues[PERSIST_KEYS.GROUP_WORLDVIEWS];
         if (Array.isArray(savedWorldviews)) {
-          setGroupWorldviews(savedWorldviews as GroupWorldview[]);
+          setGroupWorldviews(
+            (savedWorldviews as GroupWorldview[]).filter(
+              (w) => w && !isSyncTombstonedAt('characters', `worldview:${w.id}`, readEntityTimestampMs(w, 0))
+            )
+          );
         }
         const savedGroupSessions = idbValues[PERSIST_KEYS.GROUP_SESSIONS];
         if (Array.isArray(savedGroupSessions)) {
           setGroupSessions(
             (savedGroupSessions as GroupChatSession[])
-              .filter((g) => g && !isSyncTombstoned('chats', `group:${g.id}`))
+              .filter((g) => g && !isSyncTombstonedAt('chats', `group:${g.id}`, readEntityTimestampMs(g, 0)))
               .map((g) => ({
                 ...g,
                 messages: dedupeGreetingMessages(
@@ -1502,7 +1581,11 @@ export default function App() {
         }
         const savedLtm = idbValues[PERSIST_KEYS.LTM_MEMORIES];
         if (Array.isArray(savedLtm)) {
-          setLtmMemories(savedLtm as LtmMemoryNode[]);
+          setLtmMemories(
+            (savedLtm as LtmMemoryNode[]).filter(
+              (m) => m && !isSyncTombstonedAt('ltm', m.id, readEntityTimestampMs(m, 0))
+            )
+          );
         }
         const savedLtmSettings = idbValues[PERSIST_KEYS.LTM_SETTINGS];
         if (savedLtmSettings && typeof savedLtmSettings === 'object') {
@@ -1807,7 +1890,9 @@ export default function App() {
               textareas.some((ta) => !ta.readOnly && !ta.disabled && ta.value.trim().length > 0);
             if (hasChatComposerDraft) {
               try {
-                void win?.__koraFlushRisuDb?.();
+                if (!isRisuRemoteDbPendingReload()) {
+                  void win?.__koraFlushRisuDb?.();
+                }
               } catch {
                 // Ignore cross-frame timing errors
               }
@@ -1829,7 +1914,7 @@ export default function App() {
       };
 
       try {
-        if (win && typeof win.__koraFlushRisuDb === 'function') {
+        if (!isRisuRemoteDbPendingReload() && win && typeof win.__koraFlushRisuDb === 'function') {
           const guardTimer = window.setTimeout(finalizeUnmount, 450);
           void Promise.resolve(win.__koraFlushRisuDb()).finally(() => {
             window.clearTimeout(guardTimer);
@@ -1949,6 +2034,13 @@ export default function App() {
     pendingCoreMirrorRef.current = { characters, sessionsByChar, fullPayload };
     if (coreMirrorTimerRef.current !== null) {
       window.clearTimeout(coreMirrorTimerRef.current);
+      coreMirrorTimerRef.current = null;
+    }
+    if (immediatePersistFlushRef.current) {
+      immediatePersistFlushRef.current = false;
+      flushCoreLocalMirror();
+      flushAllPendingPersistedWrites();
+      return;
     }
     coreMirrorTimerRef.current = window.setTimeout(() => {
       coreMirrorTimerRef.current = null;
@@ -2709,7 +2801,8 @@ export default function App() {
     const idSet = new Set(ids);
     setLtmMemories((prev) => prev.filter((m) => !idSet.has(m.id)));
     recordSyncDeletions(ids.map((id) => ({ namespace: 'ltm' as const, id })));
-  }, []);
+    scheduleImmediateDeleteFlush();
+  }, [scheduleImmediateDeleteFlush]);
 
   const handleOpenMiniAppById = useCallback(
     (extensionId: string) => {
@@ -2807,6 +2900,7 @@ export default function App() {
         setPersonas([fallback]);
         setActivePersonaId(fallback.id);
         updateSettings({ userPersonaName: fallback.name });
+        scheduleImmediateDeleteFlush();
         return;
       }
       setPersonas(remaining);
@@ -2815,8 +2909,9 @@ export default function App() {
         updateSettings({ userPersonaName: remaining[0].name });
         touchUserProfileUpdatedAt();
       }
+      scheduleImmediateDeleteFlush();
     },
-    [personas, activePersonaId, updateSettings]
+    [personas, activePersonaId, updateSettings, scheduleImmediateDeleteFlush]
   );
 
   const handleExportBackup = async () => {
@@ -3113,8 +3208,9 @@ export default function App() {
         delete next[id];
         return next;
       });
+      scheduleImmediateDeleteFlush();
     },
-    [characters, activeCharId]
+    [characters, activeCharId, scheduleImmediateDeleteFlush]
   );
 
   const persistCharacterUpdate = useCallback((rawCard: CharacterCard) => {
@@ -3464,6 +3560,7 @@ export default function App() {
                     if (activePresetId === id) setActivePresetId(next[0]?.id || '');
                     return next;
                   });
+                  scheduleImmediateDeleteFlush();
                 }}
                 sessionsByChar={sessionsByChar}
                 activeSessionByChar={activeSessionByChar}
@@ -3485,6 +3582,9 @@ export default function App() {
                       ...prev,
                       [charId]: nextActiveId,
                     }));
+                  }
+                  if (removed.length > 0) {
+                    scheduleImmediateDeleteFlush();
                   }
                 }}
                 onPatchSession={handlePatchSession}
@@ -3558,6 +3658,7 @@ export default function App() {
                     if (activeGroupId === id) setActiveGroupId(next[0]?.id || '');
                     return next;
                   });
+                  scheduleImmediateDeleteFlush();
                 }}
                 ltmMemories={ltmMemories}
                 ltmSettings={ltmSettings}
@@ -3620,6 +3721,7 @@ export default function App() {
                 onDeleteMemory={(id) => {
                   recordSyncDeletion('ltm', id);
                   setLtmMemories((prev) => prev.filter((m) => m.id !== id));
+                  scheduleImmediateDeleteFlush();
                 }}
                 onImportMemories={(nodes) =>
                   setLtmMemories((prev) => {
@@ -3791,15 +3893,20 @@ export default function App() {
                   )
                 }
                 onDeleteWorldview={(id) => {
+                  let deleted = false;
                   setGroupWorldviews((prev) => {
                     const next = prev.filter((x) => x.id !== id);
                     if (next.length === 0) return prev;
+                    deleted = true;
                     recordSyncDeletion('characters', `worldview:${id}`);
                     if (activeWorldviewId === id && next[0]) {
                       setActiveWorldviewId(next[0].id);
                     }
                     return next;
                   });
+                  if (deleted) {
+                    scheduleImmediateDeleteFlush();
+                  }
                 }}
                 presets={presets}
                 activePresetId={activePresetId}
@@ -4097,6 +4204,7 @@ export default function App() {
                     if (activePresetId === id) setActivePresetId(next[0]?.id || '');
                     return next;
                   });
+                  scheduleImmediateDeleteFlush();
                 }}
                 settings={settings}
                 onUpdateSettings={updateSettings}

@@ -2,6 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MessageSquare, RefreshCw } from 'lucide-react';
 import type { EngineSettings } from '../types/studio';
 import { isDesktopApp, isNativeAndroidApp, KoraOnDevice } from '../utils/nativeBridge';
+import {
+  detectAndRecordRisuLocalChanges,
+  isRisuRemoteDbPendingReload,
+  setRisuRemoteDbPendingReload,
+} from '../utils/risuSyncStorage';
+import { scheduleAutoSyncPush } from '../utils/ronaSyncClient';
 import { registerGlobalFlushHook } from '../utils/studioPersistenceIdb';
 
 export interface PendingRisuCardImport {
@@ -61,8 +67,23 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
 
   const pendingFlushAckRef = useRef<{ requestId: string; onAck: () => void } | null>(null);
 
+  const notifyLocalRisuChangesAfterFlush = useCallback(() => {
+    if (isRisuRemoteDbPendingReload()) return;
+    void detectAndRecordRisuLocalChanges()
+      .then((res) => {
+        if (res.changed) {
+          scheduleAutoSyncPush();
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
   const flushRisuIframe = useCallback(
     (onDone?: () => void) => {
+      if (isRisuRemoteDbPendingReload()) {
+        onDone?.();
+        return;
+      }
       try {
         const win = iframeRef.current?.contentWindow as
           | (Window & { __koraFlushRisuDb?: () => Promise<unknown> | void })
@@ -73,9 +94,11 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
           return;
         }
         const requestId = `flush-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        if (onDone) {
-          pendingFlushAckRef.current = { requestId, onAck: onDone };
-        }
+        const doneWrapper = () => {
+          notifyLocalRisuChangesAfterFlush();
+          onDone?.();
+        };
+        pendingFlushAckRef.current = { requestId, onAck: doneWrapper };
         if (typeof win.__koraFlushRisuDb === 'function') {
           Promise.resolve(win.__koraFlushRisuDb()).finally(() => {
             if (pendingFlushAckRef.current?.requestId === requestId) {
@@ -91,7 +114,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
         onDone?.();
       }
     },
-    []
+    [notifyLocalRisuChangesAfterFlush]
   );
 
   const syncRisuLanguage = useCallback(() => {
@@ -127,6 +150,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
   isActiveRef.current = isActive;
   useEffect(() => {
     return () => {
+      setRisuRemoteDbPendingReload(false);
       if (reloadTimerRef.current !== null) {
         window.clearTimeout(reloadTimerRef.current);
       }
@@ -149,6 +173,10 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
       iframeLoadedRef.current = false;
       setReloadNonce((n) => n + 1);
     };
+    if (isRisuRemoteDbPendingReload()) {
+      triggerReload();
+      return;
+    }
     if (reloadTimerRef.current !== null) {
       window.clearTimeout(reloadTimerRef.current);
     }
@@ -258,6 +286,8 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
   }, [bundleStatus, deliverPendingCardImport, pendingCardImport, isActive]);
 
   const handleIframeLoad = useCallback(() => {
+    setRisuRemoteDbPendingReload(false);
+    setSyncPendingReload(false);
     iframeLoadedRef.current = true;
     lastSentCardKeyRef.current = null;
     syncRisuLanguage();
@@ -277,9 +307,24 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
     const wasActive = prevActiveRef.current;
     prevActiveRef.current = isActive;
     if (wasActive && !isActive) {
-      flushRisuIframe();
+      if (isRisuRemoteDbPendingReload()) {
+        pendingFlushAckRef.current = null;
+        iframeLoadedRef.current = false;
+        setSyncPendingReload(false);
+        setReloadNonce((n) => n + 1);
+      } else {
+        flushRisuIframe();
+      }
     }
   }, [flushRisuIframe, isActive]);
+
+  useEffect(() => {
+    if (!isActive || bundleStatus !== 'ready') return;
+    const timer = window.setInterval(() => {
+      notifyLocalRisuChangesAfterFlush();
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [bundleStatus, isActive, notifyLocalRisuChangesAfterFlush]);
 
   const loadLocalRisuMeta = useCallback(async (): Promise<RisuMeta | null> => {
     let otaSha = '';
@@ -405,13 +450,34 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
     const onRisuSyncUpdated = (ev: Event) => {
       const detail = (ev as CustomEvent<{ pulledCount?: number; dbUpdated?: boolean }>).detail;
       if (!detail?.dbUpdated) return;
+      setRisuRemoteDbPendingReload(true);
       if (!isActiveRef.current) {
-        // Reload dormant iframe immediately so synced RisuAI DB is visible on next open
+        // Reload dormant iframe immediately without flushing stale memory
+        pendingFlushAckRef.current = null;
         iframeLoadedRef.current = false;
         setSyncPendingReload(false);
         setReloadNonce((n) => n + 1);
       } else {
-        setSyncPendingReload(true);
+        let hasUnsentDraft = false;
+        try {
+          const doc = iframeRef.current?.contentDocument;
+          if (doc) {
+            const textareas = Array.from(doc.querySelectorAll('textarea'));
+            hasUnsentDraft = textareas.some(
+              (ta) => !ta.readOnly && !ta.disabled && ta.value.trim().length > 0
+            );
+          }
+        } catch {
+          hasUnsentDraft = false;
+        }
+        if (!hasUnsentDraft) {
+          pendingFlushAckRef.current = null;
+          iframeLoadedRef.current = false;
+          setSyncPendingReload(false);
+          setReloadNonce((n) => n + 1);
+        } else {
+          setSyncPendingReload(true);
+        }
       }
     };
     window.addEventListener('kora:risu-sync-updated', onRisuSyncUpdated);

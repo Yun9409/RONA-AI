@@ -39,6 +39,7 @@ import {
   subscribeAgentHub,
 } from '../utils/agentHubStore';
 import { recordSyncDeletion } from '../utils/ronaSyncClient';
+import { flushAllPendingPersistedWrites } from '../utils/studioPersistenceIdb';
 import {
   formatMlKitError,
   MLKIT_AGENT_TOOLS,
@@ -234,6 +235,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
     setAgents(next);
     saveCustomAgents(next);
     recordSyncDeletion('presets', `agent:${agent.id}`);
+    flushAllPendingPersistedWrites();
     if (activeChatAgentId === agent.id) saveActiveChatAgentId('');
     if (activeWorkshopAgentId === agent.id) saveActiveWorkshopAgentId('');
     if (testingAgentId === agent.id) setTestingAgentId(null);
@@ -337,6 +339,7 @@ export const AgentHubView: React.FC<AgentHubViewProps> = ({
     }));
     setAgents(nextAgents);
     saveCustomAgents(nextAgents);
+    flushAllPendingPersistedWrites();
     setNotice(`스킬 "${skill.name}"을(를) 삭제했습니다.`);
   };
 

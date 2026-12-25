@@ -203,15 +203,16 @@ describe('RONA Sync LWW · 미수정 플레이스홀더 차단 · 툼스톤 · �
     });
     const peerTombs = {};
     const peerHashes = {};
+    const delTs = Date.parse('2026-12-23T10:00:00.000Z');
     const pulledDel = await applyPulledRecordsToLocal(
       { pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' },
       [
         {
           id: 'char:char-del-1',
           namespace: 'characters',
-          updatedAt: 500_000,
+          updatedAt: delTs,
           deleted: true,
-          deletedAt: 500_000,
+          deletedAt: delTs,
           deviceId: 'phone-a',
           cursor: 10,
           payload: null,
@@ -232,7 +233,7 @@ describe('RONA Sync LWW · 미수정 플레이스홀더 차단 · 툼스톤 · �
         {
           id: 'char:char-del-1',
           namespace: 'characters',
-          updatedAt: 400_000,
+          updatedAt: Date.parse('2026-12-23T09:30:00.000Z'),
           deviceId: 'stale-pc',
           cursor: 11,
           payload: { kind: 'character', data: { id: 'char-del-1', name: '좀비 캐릭터' } },
@@ -989,15 +990,16 @@ describe('RONA Sync LWW · 미수정 플레이스홀더 차단 · 툼스톤 · �
       syncMode: 'on_change',
     };
 
+    const galleryDelTs = Date.parse('2026-12-24T06:00:00.000Z');
     const res = await applyPulledRecordsToLocal(
       { pcServerBaseUrl: 'http://127.0.0.1:8787', pcServerAccessToken: 'tok' },
       [
         {
           id: 'gal-remote-del',
           namespace: 'galleryMeta',
-          updatedAt: 600_000,
+          updatedAt: galleryDelTs,
           deleted: true,
-          deletedAt: 600_000,
+          deletedAt: galleryDelTs,
           deviceId: 'pc-peer',
           cursor: 12,
           payload: null,

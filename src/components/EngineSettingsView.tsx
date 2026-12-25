@@ -551,7 +551,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   const handleSavePersonaForm = () => {
     const trimmedName = personaName.trim();
     if (!trimmedName) return;
-    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const stamp = new Date().toISOString();
     if (editingPersonaId) {
       const existing = personas.find((p) => p.id === editingPersonaId);
       if (existing) {
@@ -4926,7 +4926,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                       id: `wf-${Date.now()}`,
                       name,
                       workflowJson: pretty,
-                      updatedAt: new Date().toISOString().slice(0, 10),
+                      updatedAt: new Date().toISOString(),
                     };
                     onUpdateSettings({
                       comfyCustomWorkflowJson: pretty,

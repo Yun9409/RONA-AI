@@ -159,7 +159,24 @@ function nowTimeLabel(): string {
 }
 
 function nowStamp(): string {
-  return new Date().toISOString().slice(0, 16).replace('T', ' ');
+  return new Date().toISOString();
+}
+
+function appendDeletedGroupMessageIds(
+  existing: Record<string, number> | undefined,
+  removedIds: string[],
+  nowMs = Date.now()
+): Record<string, number> {
+  const next: Record<string, number> = { ...(existing || {}) };
+  for (const id of removedIds) {
+    if (id) next[id] = Math.max(next[id] || 0, nowMs);
+  }
+  const entries = Object.entries(next);
+  if (entries.length > 500) {
+    entries.sort((a, b) => b[1] - a[1]);
+    return Object.fromEntries(entries.slice(0, 500));
+  }
+  return next;
 }
 
 export const GroupChatView: React.FC<GroupChatViewProps> = ({
@@ -616,14 +633,16 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       ? activeGroup.memberCharIds.filter((id) => id !== charId)
       : [...activeGroup.memberCharIds, charId];
 
+    const nowMs = Date.now();
     const eventMsg: GroupChatMessage = {
-      id: `gmsg-roster-${Date.now()}`,
+      id: `gmsg-roster-${nowMs}`,
       role: 'system',
       speakerName: '시스템',
       content: exists
         ? `${targetChar.name}이(가) 대화에서 자리를 비웠습니다.`
         : `${targetChar.name}이(가) 대화에 합류했습니다.`,
       createdAt: nowTimeLabel(),
+      timestamp: nowMs,
     };
 
     onUpdateGroup({
@@ -1240,6 +1259,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       setExpandedThinkingIds((prev) => ({ ...prev, [msgId]: true }));
     }
 
+    const replyTs = Date.now();
     return {
       id: msgId,
       role: 'assistant',
@@ -1250,6 +1270,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
         : cleaned || res.text.trim(),
       ...(res.thinking ? { thinking: res.thinking } : {}),
       createdAt: nowTimeLabel(),
+      timestamp: replyTs,
       modelUsed: res.model,
     };
   };
@@ -1438,13 +1459,15 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     setInputText('');
     setPendingImage(null);
 
+    const userMsgTs = Date.now();
     const userMsg: GroupChatMessage = {
-      id: `gmsg-u-${Date.now()}`,
+      id: `gmsg-u-${userMsgTs}`,
       role: 'user',
       speakerName: userName,
       content: text,
       ...(imgData ? { attachedImage: imgData } : {}),
       createdAt: nowTimeLabel(),
+      timestamp: userMsgTs,
     };
 
     const updated: GroupChatSession = {
@@ -1489,11 +1512,14 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     if (settings.confirmBeforeDelete && !window.confirm('이 메시지를 삭제할까요?')) {
       return;
     }
+    const nowMs = Date.now();
     const remaining = activeGroup.messages.filter((m) => m.id !== msgId);
     const remDialogCount = remaining.filter((m) => m.role !== 'system' && !m.disabled).length;
+    const deletedMessages = appendDeletedGroupMessageIds(activeGroup.deletedMessages, [msgId], nowMs);
     onUpdateGroup({
       ...activeGroup,
       messages: remaining,
+      deletedMessages,
       ltmLastSummarizedCount: Math.min(activeGroup.ltmLastSummarizedCount || 0, remDialogCount),
       updatedAt: nowStamp(),
     });
@@ -1501,11 +1527,18 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
 
   const handleSaveEditMsg = (msgId: string) => {
     if (!activeGroup || isSending || sendingLockRef.current) return;
+    const nowMs = Date.now();
+    let nextDeleted = activeGroup.deletedMessages;
+    if (nextDeleted && msgId in nextDeleted) {
+      nextDeleted = { ...nextDeleted };
+      delete nextDeleted[msgId];
+    }
     onUpdateGroup({
       ...activeGroup,
       messages: activeGroup.messages.map((m) =>
-        m.id === msgId ? { ...m, content: editingContent } : m
+        m.id === msgId ? { ...m, content: editingContent, updatedAt: nowMs } : m
       ),
+      ...(nextDeleted ? { deletedMessages: nextDeleted } : {}),
       updatedAt: nowStamp(),
     });
     setEditingMsgId(null);

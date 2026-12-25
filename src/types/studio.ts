@@ -776,6 +776,10 @@ export interface ChatMessage {
   /** Optional reasoning / <think> trace kept separate from character dialogue */
   thinking?: string;
   createdAt: string;
+  /** Millisecond creation timestamp for LWW message sync */
+  timestamp?: number;
+  /** Millisecond edit timestamp for LWW message sync */
+  updatedAt?: number;
   modelUsed?: string;
   greetingIndex?: number;
   attachedImage?: string;
@@ -816,6 +820,10 @@ export interface ChatSession {
   bindedPresetId?: string;
   /** Number of non-system turns already crystallized into LTM */
   ltmLastSummarizedCount?: number;
+  /** Per-message deletion tombstones (`msgId -> deletedAtMs`) for LWW sync */
+  deletedMessages?: Record<string, number>;
+  /** Conversation clear cutoff timestamp (ms) for LWW sync */
+  clearedBeforeTs?: number;
 }
 
 export interface ChatTextColorSettings {
@@ -1225,6 +1233,10 @@ export interface GroupChatMessage {
   /** Optional captured chain-of-thought / reasoning process */
   thinking?: string;
   createdAt: string;
+  /** Millisecond creation timestamp for LWW message sync */
+  timestamp?: number;
+  /** Millisecond edit timestamp for LWW message sync */
+  updatedAt?: number;
   modelUsed?: string;
   attachedImage?: string;
   disabled?: boolean;
@@ -1242,6 +1254,10 @@ export interface GroupChatSession {
   messages: GroupChatMessage[];
   /** Number of non-system turns already crystallized into LTM */
   ltmLastSummarizedCount: number;
+  /** Per-message deletion tombstones (`msgId -> deletedAtMs`) for LWW sync */
+  deletedMessages?: Record<string, number>;
+  /** Conversation clear cutoff timestamp (ms) for LWW sync */
+  clearedBeforeTs?: number;
   updatedAt: string;
 }
 

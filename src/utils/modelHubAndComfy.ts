@@ -5,6 +5,8 @@ import {
   fetchHuggingFaceModelPageDetail as coreFetchHuggingFaceModelPageDetail,
   fetchHuggingFaceRepoFiles as coreFetchHuggingFaceRepoFiles,
   isGatedAccessErrorMessage,
+  isTrustedHuggingFaceAuthHost,
+  rewriteHuggingFaceMirrorUrl,
   searchCivitaiModelsPage as coreSearchCivitaiModelsPage,
   searchHuggingFaceModelsPage as coreSearchHuggingFaceModelsPage,
   searchHuggingFaceVideoModelsPage as coreSearchHuggingFaceVideoModelsPage,
@@ -354,6 +356,7 @@ ensureDesktopModelHubFetchBridge();
 export async function searchHuggingFaceModelsPage(options: {
   query: string;
   hfToken?: string;
+  hfMirrorBaseUrl?: string;
   limit?: number;
   filter?: HuggingFaceSearchFilter;
   sort?: HuggingFaceSortOption;
@@ -372,6 +375,7 @@ export async function searchHuggingFaceModelsPage(options: {
 export async function searchHuggingFaceVideoModelsPage(options: {
   query: string;
   hfToken?: string;
+  hfMirrorBaseUrl?: string;
   limit?: number;
   sort?: HuggingFaceSortOption;
   cursor?: string | null;
@@ -391,11 +395,13 @@ export async function searchHuggingFaceModels(
   hfToken?: string,
   limit = 20,
   filter: HuggingFaceSearchFilter = 'all',
-  sort: HuggingFaceSortOption = 'downloads'
+  sort: HuggingFaceSortOption = 'downloads',
+  hfMirrorBaseUrl?: string
 ): Promise<HuggingFaceRepoSearchItem[]> {
   const page = await searchHuggingFaceModelsPage({
     query,
     hfToken,
+    hfMirrorBaseUrl,
     limit,
     filter,
     sort,
@@ -409,19 +415,29 @@ export async function fetchHuggingFaceRepoFiles(
   filter: HuggingFaceSearchFilter = 'all',
   hintTags: string[] = [],
   fetcher?: typeof fetch,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  hfMirrorBaseUrl?: string
 ): Promise<HuggingFaceRepoFile[]> {
   ensureDesktopModelHubFetchBridge();
   const ipcFetcher = fetcher ?? createDesktopIpcFetcher();
-  return coreFetchHuggingFaceRepoFiles(repoId, hfToken, filter, hintTags, ipcFetcher, signal);
+  return coreFetchHuggingFaceRepoFiles(
+    repoId,
+    hfToken,
+    filter,
+    hintTags,
+    ipcFetcher,
+    signal,
+    hfMirrorBaseUrl
+  );
 }
 
 export async function fetchHuggingFaceModelPageDetail(
   repoId: string,
-  hfToken?: string
+  hfToken?: string,
+  hfMirrorBaseUrl?: string
 ): Promise<HuggingFaceModelPageDetail> {
   ensureDesktopModelHubFetchBridge();
-  return coreFetchHuggingFaceModelPageDetail(repoId, hfToken);
+  return coreFetchHuggingFaceModelPageDetail(repoId, hfToken, hfMirrorBaseUrl);
 }
 
 export async function searchCivitaiModelsPage(options: {
@@ -515,7 +531,8 @@ async function desktopIpcFetchJson(
 }
 
 export async function verifyHuggingFaceToken(
-  hfToken: string
+  hfToken: string,
+  hfMirrorBaseUrl?: string
 ): Promise<HubTokenVerificationResult> {
   const clean = (hfToken || '').trim().replace(/^Bearer\s+/i, '').trim();
   if (!clean) {
@@ -523,11 +540,21 @@ export async function verifyHuggingFaceToken(
   }
   const bridge = getDesktopBridge();
   if (!bridge?.httpFetch) {
-    return coreVerifyHuggingFaceToken(clean);
+    return coreVerifyHuggingFaceToken(clean, hfMirrorBaseUrl);
+  }
+  const whoamiUrl = rewriteHuggingFaceMirrorUrl(
+    'https://huggingface.co/api/whoami-v2',
+    hfMirrorBaseUrl
+  );
+  if (!isTrustedHuggingFaceAuthHost(whoamiUrl, hfMirrorBaseUrl)) {
+    return {
+      ok: false,
+      message: '신뢰할 수 없는 HuggingFace 미러 주소에는 인증 토큰을 전송할 수 없습니다.',
+    };
   }
   try {
-    const res = await desktopIpcFetchJson('https://huggingface.co/api/whoami-v2', clean, 12000);
-    if (!res) return coreVerifyHuggingFaceToken(clean);
+    const res = await desktopIpcFetchJson(whoamiUrl, clean, 12000);
+    if (!res) return coreVerifyHuggingFaceToken(clean, hfMirrorBaseUrl);
     if (!res.ok) {
       if (res.status === 401 || res.status === 403 || isGatedAccessErrorMessage(res.error, res.status)) {
         return {

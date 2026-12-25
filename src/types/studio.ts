@@ -153,6 +153,7 @@ export type SdDitArch =
   | 'other_dit';
 export type SdCheckpointArch = 'sdxl' | 'sd15';
 export type SdLoraApplyMode = 'default' | 'auto' | 'immediately' | 'at_runtime';
+export type SdTaeDecodeMode = 'preview_only' | 'fast_decode';
 
 export interface SdApiBodyTemplatePreset {
   id: string;
@@ -194,6 +195,7 @@ export interface SdModelConfig {
   vaePath?: string;
   audioVaePath?: string;
   taePath?: string;
+  taeDecodeMode?: SdTaeDecodeMode;
 
   // Text & Vision Encoders
   clipLPath?: string;
@@ -417,6 +419,8 @@ export interface GeneratedImageItem {
   steps: number;
   cfgScale: number;
   sampler: string;
+  scheduler?: string;
+  stepCacheMode?: string;
   seed: number;
   model: string;
   backend: ImageBackendMode;
@@ -1057,6 +1061,7 @@ export interface EngineSettings {
   comfyAccessToken: string;
   customImageAccessToken: string;
   hfToken: string;
+  hfMirrorBaseUrl?: string;
   civitaiToken: string;
 
   imgWidth: number;

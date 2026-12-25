@@ -23,7 +23,7 @@
     "@rona/core-ai": "file:.rona-packages/rona-core-ai-1.0.4.tgz",
     "@rona/core-codecs": "file:.rona-packages/rona-core-codecs-1.0.1.tgz",
     "@rona/core-i18n": "file:.rona-packages/rona-core-i18n-1.0.2.tgz",
-    "@rona/core-image-hub": "file:.rona-packages/rona-core-image-hub-1.0.10.tgz",
+    "@rona/core-image-hub": "file:.rona-packages/rona-core-image-hub-1.0.11.tgz",
     "@rona/core-rag-ltm": "file:.rona-packages/rona-core-rag-ltm-1.0.3.tgz",
     "@rona/data-tags-kr": "file:.rona-packages/rona-data-tags-kr-1.0.0.tgz",
     "@rona/engine-rpgmaker-bridge": "file:.rona-packages/rona-engine-rpgmaker-bridge-1.0.1.tgz",

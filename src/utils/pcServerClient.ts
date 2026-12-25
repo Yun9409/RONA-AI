@@ -1,6 +1,7 @@
 import { getNativeWebViewFetch, normalizeUrl, sanitizeBearerToken } from '@rona/core-ai';
 import {
   buildActiveSdPayloadExtensions,
+  captureImageGenerationSnapshot,
   resolveSdStudioSettings,
   type GenerateImageParams,
   type GenerateImageResult,
@@ -1090,6 +1091,7 @@ export async function generatePcServerImage(
       },
     },
   };
+  const entrySnapshot = captureImageGenerationSnapshot(effectiveSettingsForExt, params);
   const sdExtensions = buildActiveSdPayloadExtensions(effectiveSettingsForExt, {
     controlNetImageDataUrl: params.sdControlNetImageDataUrl,
     ipAdapterImageDataUrl: params.sdIpAdapterImageDataUrl,
@@ -1208,16 +1210,25 @@ export async function generatePcServerImage(
     const bytes = new Uint8Array(await res.arrayBuffer());
     const dataUrl = `data:image/png;base64,${bytesToBase64(bytes)}`;
     const elapsed = job.elapsedMs || Date.now() - startedAt;
+    const resolvedModel = job.model || settings.pcServerSdModelLabel || 'PC 서버';
     return {
       dataUrl,
       seed: job.seed,
-      model: job.model || settings.pcServerSdModelLabel || 'PC 서버',
+      model: resolvedModel,
       backend: 'custom_api',
       timingSummary: `총 ${(elapsed / 1000).toFixed(1)}초 (PC 서버)`,
       width: job.width,
       height: job.height,
       fileSize: bytes.length,
       mimeType: 'image/png',
+      generationSnapshot: Object.freeze({
+        ...entrySnapshot,
+        seed: job.seed,
+        model: resolvedModel,
+        backend: 'custom_api',
+        width: job.width || entrySnapshot.width,
+        height: job.height || entrySnapshot.height,
+      }),
     };
   } catch (err) {
     if (jobId && ctrl.signal.aborted) {

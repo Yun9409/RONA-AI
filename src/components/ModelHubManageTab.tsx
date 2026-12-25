@@ -33,6 +33,7 @@ import {
   KoraOnDevice,
   type OnDeviceEngineStatus,
   type SdVaultFileEntry,
+  type SdVaultPartialFileEntry,
   type VaultStorageInspectionResult,
 } from '../utils/nativeBridge';
 import {
@@ -120,6 +121,7 @@ interface UnifiedManageItem {
   modelVariant?: SdModelVariantTag;
   isRunning?: boolean;
   isActive?: boolean;
+  incomplete?: boolean;
   localModel?: LocalModel;
   sdModel?: SdModelConfig;
   serverModel?: RonaServerModelItem;
@@ -209,6 +211,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [engineStatus, setEngineStatus] = useState<OnDeviceEngineStatus | null>(null);
   const [vaultFiles, setVaultFiles] = useState<SdVaultFileEntry[]>([]);
+  const [partialVaultFiles, setPartialVaultFiles] = useState<SdVaultPartialFileEntry[]>([]);
   const [storageInfo, setStorageInfo] = useState<VaultStorageInspectionResult | null>(null);
   const [loraMetaMap, setLoraMetaMap] = useState<Record<string, LoraMetadataEntry>>(() =>
     loadLoraMetadataMap()
@@ -347,13 +350,17 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
     try {
       const [statusRes, sdVaultRes, storageRes] = await Promise.all([
         KoraOnDevice.getEngineStatus({ light: true }).catch(() => null),
-        KoraOnDevice.listSdVaultFiles().catch(() => ({ files: [] as SdVaultFileEntry[] })),
+        KoraOnDevice.listSdVaultFiles().catch(() => ({
+          files: [] as SdVaultFileEntry[],
+          partialFiles: [] as SdVaultPartialFileEntry[],
+        })),
         KoraOnDevice.inspectVaultStorage({
           referencedPaths: collectAllReferencedPaths(excludePaths),
         }).catch(() => null),
       ]);
       if (statusRes) setEngineStatus(statusRes);
       if (sdVaultRes?.files) setVaultFiles(sdVaultRes.files);
+      setPartialVaultFiles(Array.isArray(sdVaultRes?.partialFiles) ? sdVaultRes.partialFiles : []);
       if (storageRes) setStorageInfo(storageRes);
     } finally {
       setRefreshing(false);
@@ -681,6 +688,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           isolation: getVaultIsolationStatus(vf.path),
           subtitle: '업스케일러 (ESRGAN)',
           isActive: isActiveUpscaler,
+          ...(vf.incomplete ? { incomplete: true } : {}),
         });
         continue;
       }
@@ -706,6 +714,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         sizeBytes: vf.sizeBytes || 0,
         isolation: getVaultIsolationStatus(vf.path),
         subtitle,
+        ...(vf.incomplete ? { incomplete: true } : {}),
       });
     }
     for (const sm of sdStudio.models) {
@@ -1896,6 +1905,58 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           </div>
         </div>
 
+        {/* Detected Incomplete Resumable .part Downloads */}
+        {isNative && partialVaultFiles.length > 0 && (
+          <div className="rounded-xl bg-sky-500/10 border border-sky-500/30 px-3 py-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-sky-800 dark:text-sky-200">
+                  이어받기 대기 중인 미완료 다운로드 {partialVaultFiles.length}개
+                </p>
+                <p className="text-[10.5px] text-sky-700/85 dark:text-sky-300/80">
+                  모델 허브에서 같은 파일을 다시 다운로드하면 끊긴 지점부터 이어받습니다. 필요 없다면 임시 파일을 정리할 수 있습니다.
+                </p>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              {partialVaultFiles.map((pf) => (
+                <div
+                  key={pf.path}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-white/60 dark:bg-white/[0.04] px-2.5 py-1.5"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-100 truncate">
+                      {pf.targetName}
+                    </p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                      임시 저장됨: {formatHubBytesLabel(pf.partBytes)} · {pf.category}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyKey === `part:${pf.path}`}
+                    onClick={async () => {
+                      setBusyKey(`part:${pf.path}`);
+                      try {
+                        await KoraOnDevice.deleteSdVaultFile({ filePath: pf.path });
+                        await refreshAll();
+                        setNotice(`임시 파일(${pf.name})을 정리했습니다.`);
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : '임시 파일 정리에 실패했습니다.');
+                      } finally {
+                        setBusyKey(null);
+                      }
+                    }}
+                    className="h-7 px-2.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-300 text-[10.5px] font-semibold whitespace-nowrap shrink-0"
+                  >
+                    임시 삭제
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Detected Leftover Originals / Temp Files Banner */}
         {storageInfo && storageInfo.junkFiles.length > 0 && (
           <div className="rounded-xl bg-amber-500/12 border border-amber-500/35 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -2117,6 +2178,11 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                     ) : (
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 font-semibold">
                         외부 경로 (미격리)
+                      </span>
+                    )}
+                    {item.incomplete && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-500/15 text-rose-600 dark:text-rose-300 font-semibold">
+                        미완료 · 헤더 손상
                       </span>
                     )}
                   </div>

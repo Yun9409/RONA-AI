@@ -516,7 +516,29 @@ export default function App() {
   const [pcWarningToast, setPcWarningToast] =
     useState<PcServerWarningEventDetail | null>(null);
   const pcWarningTimerRef = useRef<number | null>(null);
+  const [flatDecodeToast, setFlatDecodeToast] = useState<{
+    id: string;
+    message: string;
+    model?: string;
+    seed?: number;
+  } | null>(null);
+  const flatDecodeTimerRef = useRef<number | null>(null);
   const [headerActionsEl, setHeaderActionsEl] = useState<HTMLDivElement | null>(null);
+
+  const clearFlatDecodeTimer = useCallback(() => {
+    if (flatDecodeTimerRef.current !== null) {
+      window.clearTimeout(flatDecodeTimerRef.current);
+      flatDecodeTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleFlatDecodeDismiss = useCallback(() => {
+    clearFlatDecodeTimer();
+    flatDecodeTimerRef.current = window.setTimeout(() => {
+      flatDecodeTimerRef.current = null;
+      setFlatDecodeToast(null);
+    }, 9000);
+  }, [clearFlatDecodeTimer]);
 
   const clearPcWarningTimer = useCallback(() => {
     if (pcWarningTimerRef.current !== null) {
@@ -791,6 +813,9 @@ export default function App() {
       }
       if (sdToastTimerRef.current !== null) {
         window.clearTimeout(sdToastTimerRef.current);
+      }
+      if (flatDecodeTimerRef.current !== null) {
+        window.clearTimeout(flatDecodeTimerRef.current);
       }
       if (pcWarningTimerRef.current !== null) {
         window.clearTimeout(pcWarningTimerRef.current);
@@ -2272,11 +2297,36 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     let unbind: (() => void) | null = null;
+    const showFlatDecodeWarning = (detail?: {
+      message?: string;
+      model?: string;
+      seed?: number;
+    }) => {
+      setFlatDecodeToast({
+        id: `flat-${Date.now()}`,
+        message:
+          detail?.message ||
+          '단색(빈 화면) 출력이 감지되었습니다. 모델 정밀도·VAE 또는 CFG 설정을 확인해 주세요.',
+        model: detail?.model,
+        seed: detail?.seed,
+      });
+      scheduleFlatDecodeDismiss();
+    };
     const showSdToastIfAway = (ev: SdStudioCompletionEvent) => {
+      if (ev.flatDecodeDetected) {
+        showFlatDecodeWarning({ model: ev.modelName, seed: ev.seed });
+      }
       if (activeTabRef.current === 'sd_studio') return;
       setSdCompletedToast(ev);
       scheduleSdToastDismiss();
     };
+    const onFlatDecodeEvent = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ message?: string; model?: string; seed?: number }>
+      ).detail;
+      showFlatDecodeWarning(detail);
+    };
+    window.addEventListener('kora:sd-flat-decode-warning', onFlatDecodeEvent);
     void import('./utils/imageBackends')
       .then(({ bindSdStudioGenerationCallbacks }) => {
         if (cancelled) return;
@@ -2306,9 +2356,10 @@ export default function App() {
       cancelled = true;
       unbind?.();
       window.removeEventListener('kora:sd-completed-toast', onBridgeSdCompleted);
+      window.removeEventListener('kora:sd-flat-decode-warning', onFlatDecodeEvent);
       window.removeEventListener(PC_SERVER_WARNING_EVENT, onPcServerWarning);
     };
-  }, [updateSettings, scheduleSdToastDismiss, schedulePcWarningDismiss]);
+  }, [updateSettings, scheduleSdToastDismiss, schedulePcWarningDismiss, scheduleFlatDecodeDismiss]);
 
   // Bridge local LLM / image generation activity counts into native KoraKeepAliveService locks
   useEffect(() => {
@@ -4350,6 +4401,55 @@ export default function App() {
                   <X className="w-4 h-4" />
                 </button>
               </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Global Flat/Blank Decode Detection Warning Toast */}
+      <AnimatePresence>
+        {flatDecodeToast && (
+          <motion.div
+            key={flatDecodeToast.id}
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 10 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            role="alert"
+            aria-live="assertive"
+            onMouseEnter={clearFlatDecodeTimer}
+            onMouseLeave={scheduleFlatDecodeDismiss}
+            className={`fixed inset-x-0 z-[68] flex justify-center px-4 pointer-events-none ${
+              sdCompletedToast || hubRegisteredToast || pcWarningToast
+                ? 'bottom-[max(6.25rem,calc(var(--safe-bottom)+5rem))]'
+                : 'bottom-[max(1.25rem,var(--safe-bottom))]'
+            }`}
+          >
+            <div className="pointer-events-auto max-w-md w-full rounded-2xl border border-amber-400/55 bg-slate-900/95 text-white px-3.5 py-2.5 shadow-2xl backdrop-blur-md flex items-start justify-between gap-2.5">
+              <div className="flex items-start gap-2 min-w-0">
+                <span className="w-6 h-6 mt-0.5 rounded-full bg-amber-400/20 text-amber-300 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-amber-200">
+                    단색 출력 감지{flatDecodeToast.model ? ` · ${flatDecodeToast.model}` : ''}
+                  </p>
+                  <p className="text-[11px] text-slate-200 break-words leading-snug">
+                    {flatDecodeToast.message}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  clearFlatDecodeTimer();
+                  setFlatDecodeToast(null);
+                }}
+                className="p-1 text-slate-400 hover:text-white shrink-0"
+                aria-label="단색 출력 경고 닫기"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           </motion.div>
         )}

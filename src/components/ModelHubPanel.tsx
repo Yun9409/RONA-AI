@@ -580,6 +580,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         const page = await searchHuggingFaceModelsPage({
           query: activeQuery,
           hfToken: effectiveToken,
+          hfMirrorBaseUrl: settings.hfMirrorBaseUrl,
           limit: 20,
           filter: activeFilter,
           sort: activeSort,
@@ -612,7 +613,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         }
       }
     },
-    [hfFilter, hfQuery, hfSort, settings.hfToken]
+    [hfFilter, hfQuery, hfSort, settings.hfMirrorBaseUrl, settings.hfToken]
   );
 
   const loadMoreHuggingFace = useCallback(async () => {
@@ -626,6 +627,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
       const page = await searchHuggingFaceModelsPage({
         query: hfQuery,
         hfToken: effectiveToken,
+        hfMirrorBaseUrl: settings.hfMirrorBaseUrl,
         limit: nextLimit,
         filter: hfFilter,
         sort: hfSort,
@@ -671,6 +673,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
     hfQuery,
     hfSearching,
     hfSort,
+    settings.hfMirrorBaseUrl,
     settings.hfToken,
   ]);
 
@@ -945,7 +948,11 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
       });
       try {
         const effectiveToken = (settings.hfToken || '').trim();
-        const detail = await fetchHuggingFaceModelPageDetail(repo.repoId, effectiveToken);
+        const detail = await fetchHuggingFaceModelPageDetail(
+          repo.repoId,
+          effectiveToken,
+          settings.hfMirrorBaseUrl
+        );
         setHfDetailsByRepo((prev) => ({ ...prev, [repo.repoId]: detail }));
       } catch (err) {
         const msg = err instanceof Error ? err.message : '모델 카드(README) 조회 실패';
@@ -954,7 +961,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         setLoadingHfDetailRepo((prev) => ({ ...prev, [repo.repoId]: false }));
       }
     },
-    [expandedHfDetailRepo, hfDetailsByRepo, loadingHfDetailRepo, settings.hfToken]
+    [expandedHfDetailRepo, hfDetailsByRepo, loadingHfDetailRepo, settings.hfMirrorBaseUrl, settings.hfToken]
   );
 
   // Sync launch context whenever entering from SD Studio / LoRA / Local LLM / Home
@@ -1072,7 +1079,10 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         repo.repoId,
         effectiveToken,
         hfFilter,
-        repo.tags
+        repo.tags,
+        undefined,
+        undefined,
+        settings.hfMirrorBaseUrl
       );
       setHfFilesByRepo((prev) => ({ ...prev, [cacheKey]: files }));
     } catch (err) {
@@ -1240,7 +1250,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             className="kora-btn-glass kora-press h-9 px-3 rounded-xl text-xs font-medium text-[var(--kora-text)] inline-flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
           >
             <KeyRound className="w-3.5 h-3.5 text-amber-500 shrink-0" strokeWidth={1.75} />
-            <span className="truncate">토큰 설정</span>
+            <span className="truncate">토큰 · 미러</span>
             <span
               className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0 ${
                 hasHfToken || hasCivitaiToken
@@ -1516,6 +1526,27 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               >
                 <KeyRound className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">토큰 설정 열기</span>
+              </button>
+            </div>
+          )}
+          {!combinedError.isGated &&
+            dlSnap.nativeStatus &&
+            dlSnap.nativeStatus.status === 'error' &&
+            typeof dlSnap.nativeStatus.resumableBytes === 'number' &&
+            dlSnap.nativeStatus.resumableBytes > 0 && (
+              <p className="pl-6 text-[11px] text-amber-700 dark:text-amber-200">
+                이어받기 임시 데이터 보존됨 ({formatHubBytesLabel(dlSnap.nativeStatus.resumableBytes)}) · 같은 파일을 다시 누르면 끊긴 지점부터 자동 이어받기가 진행됩니다.
+              </p>
+            )}
+          {!combinedError.isGated && combinedError.message.includes('미러') && (
+            <div className="flex items-center gap-2 pl-6">
+              <button
+                type="button"
+                onClick={() => setTokenModalOpen(true)}
+                className="kora-btn-glass h-8 px-3 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <KeyRound className="w-3.5 h-3.5 shrink-0 text-[#3B9EFF]" />
+                <span>토큰 · 미러 설정 열기</span>
               </button>
             </div>
           )}
@@ -3335,7 +3366,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               <div className="flex items-center gap-2 min-w-0">
                 <KeyRound className="w-4 h-4 text-amber-500 shrink-0" />
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                  모델 허브 인증 토큰
+                  모델 허브 토큰 · 미러 설정
                 </h2>
               </div>
               <div className="flex items-center gap-1.5">

@@ -60,6 +60,7 @@ import com.getcapacitor.annotation.PermissionCallback;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -80,12 +81,16 @@ import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
+import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.net.UnknownHostException;
+import javax.net.ssl.SSLException;
 import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
@@ -527,6 +532,8 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile int sdPort = 8081;
     private volatile String sdLoadedModel = "";
     private volatile String sdLoadedSignature = "";
+    private final Set<String> sdLoadedCanonicalPaths = Collections.synchronizedSet(new HashSet<>());
+    private final Set<String> sdStagedLoraCanonicalPaths = Collections.synchronizedSet(new HashSet<>());
     private volatile String sdActiveBackend = "";
     private volatile String sdBackendKind = "";
     private volatile String sdBackendOffloadSuffix = "";
@@ -935,6 +942,7 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile String dlTargetPath = "";
     private volatile long dlDownloadedBytes = 0L;
     private volatile long dlTotalBytes = 0L;
+    private volatile long dlResumableBytes = 0L;
     private volatile String dlStatus = "idle";
     private volatile String dlError = "";
     private volatile long dlSpeedBytesPerSec = 0L;
@@ -3256,6 +3264,68 @@ public class KoraOnDevicePlugin extends Plugin {
         }
     }
 
+    private void addCanonicalIfPresent(Set<String> dest, String rawPath) {
+        if (rawPath == null) return;
+        String trimmed = rawPath.trim();
+        if (trimmed.isEmpty()) return;
+        dest.add(trimmed);
+        dest.add(canonicalPathOrAbs(new File(trimmed)));
+    }
+
+    private void recordSdLoadedPaths(List<String> stagedLoras, String... mountedPaths) {
+        synchronized (sdLoadedCanonicalPaths) {
+            sdLoadedCanonicalPaths.clear();
+            if (mountedPaths != null) {
+                for (String p : mountedPaths) {
+                    addCanonicalIfPresent(sdLoadedCanonicalPaths, p);
+                }
+            }
+        }
+        synchronized (sdStagedLoraCanonicalPaths) {
+            sdStagedLoraCanonicalPaths.clear();
+            if (stagedLoras != null) {
+                for (String lp : stagedLoras) {
+                    addCanonicalIfPresent(sdStagedLoraCanonicalPaths, lp);
+                }
+            }
+        }
+    }
+
+    private boolean isPathLoadedInLiveSd(String targetCanon) {
+        if (targetCanon == null || targetCanon.isEmpty()) return false;
+        if (sdProcess == null || !sdProcess.isAlive()) return false;
+        synchronized (sdLoadedCanonicalPaths) {
+            return sdLoadedCanonicalPaths.contains(targetCanon);
+        }
+    }
+
+    private boolean isPathProtectedByActiveSdRun(
+        File targetFile,
+        String targetCanon,
+        File sdVaultRoot,
+        File legacySdVaultRoot
+    ) {
+        if (sdProcess == null || !sdProcess.isAlive()) return false;
+        if (!SdPipelineStageMachine.isActiveRunningStage(sdCurrentStage)) return false;
+        if (targetCanon != null && !targetCanon.isEmpty()) {
+            synchronized (sdLoadedCanonicalPaths) {
+                if (sdLoadedCanonicalPaths.contains(targetCanon)) return true;
+            }
+            synchronized (sdStagedLoraCanonicalPaths) {
+                if (sdStagedLoraCanonicalPaths.contains(targetCanon)) return true;
+            }
+        }
+        if (targetFile != null && ("upscale".equals(sdCurrentStage) || "hires_fix".equals(sdCurrentStage))) {
+            File upDir1 = sdVaultRoot != null ? new File(sdVaultRoot, "upscalers") : null;
+            File upDir2 = legacySdVaultRoot != null ? new File(legacySdVaultRoot, "upscalers") : null;
+            if ((upDir1 != null && isWithinDirectory(targetFile, upDir1))
+                || (upDir2 != null && isWithinDirectory(targetFile, upDir2))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @PluginMethod
     public void deleteSdVaultFile(PluginCall call) {
         final String rawPath = call.getString("filePath", "");
@@ -3280,8 +3350,16 @@ public class KoraOnDevicePlugin extends Plugin {
                     boolean withinAllowedSdVault =
                         (sdVaultRoot != null && isWithinDirectory(targetFile, sdVaultRoot))
                         || (legacySdVaultRoot != null && isWithinDirectory(targetFile, legacySdVaultRoot));
-                    if (withinAllowedSdVault && sdProcess != null && sdProcess.isAlive()) {
-                        stopSdInternal();
+                    String targetCanon = canonicalPathOrAbs(targetFile);
+                    boolean isPartTarget = targetFile.getName().toLowerCase(Locale.ROOT).endsWith(".part");
+                    if (withinAllowedSdVault && !isPartTarget && sdProcess != null && sdProcess.isAlive()) {
+                        if (isPathProtectedByActiveSdRun(targetFile, targetCanon, sdVaultRoot, legacySdVaultRoot)) {
+                            call.reject("현재 이미지 생성에 사용 중인 모델은 렌더링이 끝난 뒤 삭제할 수 있습니다.");
+                            return;
+                        }
+                        if (isPathLoadedInLiveSd(targetCanon)) {
+                            stopSdInternal();
+                        }
                     }
                     if (targetFile.isFile() && withinAllowedSdVault) {
                         long len = targetFile.length();
@@ -3290,12 +3368,14 @@ public class KoraOnDevicePlugin extends Plugin {
                             deletedBytes += Math.max(0L, len);
                         }
                     }
-                    File partSibling = new File(targetFile.getAbsolutePath() + ".part");
-                    if (partSibling.isFile() && withinAllowedSdVault) {
-                        long pLen = partSibling.length();
-                        if (partSibling.delete()) {
-                            deleted = true;
-                            deletedBytes += Math.max(0L, pLen);
+                    if (!isPartTarget) {
+                        File partSibling = new File(targetFile.getAbsolutePath() + ".part");
+                        if (partSibling.isFile() && withinAllowedSdVault) {
+                            long pLen = partSibling.length();
+                            if (partSibling.delete()) {
+                                deleted = true;
+                                deletedBytes += Math.max(0L, pLen);
+                            }
                         }
                     }
                     JSObject ret = new JSObject();
@@ -3319,7 +3399,9 @@ public class KoraOnDevicePlugin extends Plugin {
                 File legacySdVaultRoot = getLegacyKoraVaultSdModelsDir(ctx);
                 File[] roots = new File[] { sdVaultRoot, legacySdVaultRoot };
                 Set<String> seenPaths = new HashSet<>();
+                Set<String> seenPartPaths = new HashSet<>();
                 JSArray arr = new JSArray();
+                JSArray partialArr = new JSArray();
                 String[] cats = new String[] { "checkpoints", "loras", "vae", "encoders", "upscalers", "neodragon" };
                 for (File root : roots) {
                     if (root == null || !root.isDirectory()) continue;
@@ -3329,6 +3411,16 @@ public class KoraOnDevicePlugin extends Plugin {
                         File[] files = sub.listFiles();
                         if (files == null) continue;
                         final String exposedCat = "neodragon".equals(cat) ? "checkpoints" : cat;
+                        Map<String, File> partByTargetName = new HashMap<>();
+                        for (File f : files) {
+                            if (!f.isFile()) continue;
+                            String name = f.getName();
+                            String lower = name.toLowerCase(Locale.ROOT);
+                            if (lower.endsWith(".part") && name.length() > 5) {
+                                partByTargetName.put(name.substring(0, name.length() - 5), f);
+                            }
+                        }
+                        Set<String> matchedPartTargets = new HashSet<>();
                         for (File f : files) {
                             if (!f.isFile()) continue;
                             String name = f.getName();
@@ -3340,17 +3432,42 @@ public class KoraOnDevicePlugin extends Plugin {
                             }
                             String canonPath = canonicalPathOrAbs(f);
                             if (!seenPaths.add(canonPath)) continue;
+                            boolean incomplete = ModelFileIntegrityValidator.isLikelyTruncatedModelHeader(f);
+                            File matchingPart = partByTargetName.get(name);
                             JSObject obj = new JSObject();
                             obj.put("path", f.getAbsolutePath());
                             obj.put("name", name);
                             obj.put("sizeBytes", f.length());
                             obj.put("category", exposedCat);
+                            if (incomplete) {
+                                obj.put("incomplete", true);
+                            }
+                            if (matchingPart != null && matchingPart.isFile() && matchingPart.length() > 0L) {
+                                matchedPartTargets.add(name);
+                                obj.put("hasResumablePart", true);
+                                obj.put("partBytes", matchingPart.length());
+                            }
                             arr.put(obj);
+                        }
+                        for (Map.Entry<String, File> pe : partByTargetName.entrySet()) {
+                            File pf = pe.getValue();
+                            if (pf == null || !pf.isFile()) continue;
+                            String pCanon = canonicalPathOrAbs(pf);
+                            if (!seenPartPaths.add(pCanon)) continue;
+                            JSObject po = new JSObject();
+                            po.put("path", pf.getAbsolutePath());
+                            po.put("name", pf.getName());
+                            po.put("targetName", pe.getKey());
+                            po.put("partBytes", pf.length());
+                            po.put("category", exposedCat);
+                            po.put("hasCompletedFile", matchedPartTargets.contains(pe.getKey()));
+                            partialArr.put(po);
                         }
                     }
                 }
                 JSObject ret = new JSObject();
                 ret.put("files", arr);
+                ret.put("partialFiles", partialArr);
                 call.resolve(ret);
             } catch (Exception e) {
                 call.reject("SD 보관함 목록 조회 실패: " + e.getMessage());
@@ -4145,8 +4262,19 @@ public class KoraOnDevicePlugin extends Plugin {
                         ? rawNameLeaf
                         : (!targetLeafName.isEmpty() ? targetLeafName : rawNameLeaf);
 
-                    // Unload active engine first if deleting the currently loaded model file
+                    // Smart SD protection & unload active engine only if deleting a currently loaded model file
                     String targetCanon = targetFile != null ? canonicalPathOrAbs(targetFile) : "";
+                    File sdVaultRootForGuard = getKoraVaultSdModelsDir(ctx);
+                    File legacySdVaultRootForGuard = getLegacyKoraVaultSdModelsDir(ctx);
+                    if (sdProcess != null && sdProcess.isAlive()) {
+                        if (isPathProtectedByActiveSdRun(targetFile, targetCanon, sdVaultRootForGuard, legacySdVaultRootForGuard)) {
+                            call.reject("현재 이미지 생성에 사용 중인 모델은 렌더링이 끝난 뒤 삭제할 수 있습니다.");
+                            return;
+                        }
+                        if (isPathLoadedInLiveSd(targetCanon) || isPathLoadedInLiveSd(resolvedPath)) {
+                            stopSdInternal();
+                        }
+                    }
                     if ((!resolvedPath.isEmpty() && (resolvedPath.equals(llamaLoadedPath)
                             || resolvedPath.equals(llamaLoadedMmprojPath)
                             || resolvedPath.equals(llamaLoadedDraftPath)
@@ -4157,7 +4285,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             || targetCanon.equals(liteRtRuntime.getLoadedPath())))
                         || (!effectiveName.isEmpty() && (effectiveName.equalsIgnoreCase(llamaLoadedModel)
                             || effectiveName.equalsIgnoreCase(liteRtRuntime.getLoadedModel())))) {
-                        ensureAllLocalEnginesUnloadedInternal("deleteLocalModelFile");
+                        ensureAllLocalEnginesUnloadedInternal("deleteLocalModelFile", false, true, null, false);
                     }
 
                     File fastModelsDir = getLegacyFastModelsDir(ctx);
@@ -7888,6 +8016,7 @@ public class KoraOnDevicePlugin extends Plugin {
                         int imgH = Math.max(0, boundsOpts.outHeight);
 
                         String thumbDataUrl = "";
+                        boolean flatDecodeDetected = false;
                         Bitmap decoded = null;
                         Bitmap thumbBmp = null;
                         try {
@@ -7909,6 +8038,7 @@ public class KoraOnDevicePlugin extends Plugin {
                                     int th = Math.max(1, Math.round(dh * scale));
                                     thumbBmp = Bitmap.createScaledBitmap(decoded, tw, th, true);
                                 }
+                                flatDecodeDetected = ModelFileIntegrityValidator.isFlatDecodeBitmap(thumbBmp);
                                 ByteArrayOutputStream thumbOut = new ByteArrayOutputStream();
                                 thumbBmp.compress(Bitmap.CompressFormat.JPEG, 82, thumbOut);
                                 thumbDataUrl = "data:image/jpeg;base64," + Base64.encodeToString(thumbOut.toByteArray(), Base64.NO_WRAP);
@@ -7933,6 +8063,7 @@ public class KoraOnDevicePlugin extends Plugin {
                         completedRet.put("height", imgH);
                         completedRet.put("fileSize", imgBytes.length);
                         completedRet.put("thumbnailDataUrl", thumbDataUrl);
+                        completedRet.put("flatDecodeDetected", flatDecodeDetected);
                         completedRet.put("generationInfo", genInfoStr);
                         completedRet.put("httpStatus", code);
                         completedRet.put("nativeDiag", buildSdPollDiagObject(pollIncludeLogs));
@@ -8082,6 +8213,8 @@ public class KoraOnDevicePlugin extends Plugin {
         final String vaePath = safeTrimStr(call.getString("vaePath", ""));
         final String audioVaePath = safeTrimStr(call.getString("audioVaePath", ""));
         final String taePath = safeTrimStr(call.getString("taePath", ""));
+        final String rawTaeDecodeMode = safeTrimStr(call.getString("taeDecodeMode", "preview_only"));
+        final String taeDecodeMode = "fast_decode".equalsIgnoreCase(rawTaeDecodeMode) ? "fast_decode" : "preview_only";
         final String clipLPath = safeTrimStr(call.getString("clipLPath", ""));
         final String clipGPath = safeTrimStr(call.getString("clipGPath", ""));
         final String t5xxlPath = safeTrimStr(call.getString("t5xxlPath", ""));
@@ -8153,7 +8286,7 @@ public class KoraOnDevicePlugin extends Plugin {
                         ? ""
                         : canonicalPathOrAbs(new File(rawEffLoraDir));
 
-                    stageSdLoraFilesIntoDir(loraPathsRaw, sdVaultRoot, effLoraDir);
+                    final List<String> stagedLoraPaths = stageSdLoraFilesIntoDir(loraPathsRaw, sdVaultRoot, effLoraDir);
 
                     String resCkpt = resolveSdInputPath(checkpointPath, sdVaultRoot, "checkpoints", effModelDir);
                     if (resCkpt == null) {
@@ -8301,7 +8434,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     String reqSignature = String.join("|",
                         String.valueOf(port),
                         effCkpt, effDiff, resHighNoise, resUncond,
-                        resVae, resAudioVae, resTae, resClipL, resClipG, resT5,
+                        resVae, resAudioVae, resTae, taeDecodeMode, resClipL, resClipG, resT5,
                         resLlm, resLlmVision, resEmbeddingsConnectors, resClipVision, resTokenizer, resControlNet,
                         effServerWeightType, prediction, vaeFormat, rngType, tensorTypeRules, loraApplyMode,
                         requestedBackend, hexagonDevicesSpec, String.valueOf(vramBudgetMb), autoFit, effModelDir, effLoraDir, extraArgs,
@@ -8313,6 +8446,12 @@ public class KoraOnDevicePlugin extends Plugin {
 
                     if (sdProcess != null && sdProcess.isAlive() && reqSignature.equals(sdLoadedSignature)) {
                         if (checkLocalSdHttpOk("http://127.0.0.1:" + port + "/sdcpp/v1/capabilities")) {
+                            recordSdLoadedPaths(
+                                stagedLoraPaths,
+                                effCkpt, effDiff, resHighNoise, resUncond,
+                                resVae, resAudioVae, resTae, resClipL, resClipG, resT5,
+                                resLlm, resLlmVision, resEmbeddingsConnectors, resClipVision, resTokenizer, resControlNet
+                            );
                             if (mlKitBridge != null) {
                                 try { mlKitBridge.releaseFeature("all"); } catch (Throwable ignored) {}
                             }
@@ -8402,7 +8541,7 @@ public class KoraOnDevicePlugin extends Plugin {
                         reqSignature = String.join("|",
                             String.valueOf(port),
                             effCkpt, effDiff, resHighNoise, resUncond,
-                            resVae, resAudioVae, resTae, resClipL, resClipG, resT5,
+                            resVae, resAudioVae, resTae, taeDecodeMode, resClipL, resClipG, resT5,
                             resLlm, resLlmVision, resEmbeddingsConnectors, resClipVision, resTokenizer, resControlNet,
                             effServerWeightType, prediction, vaeFormat, rngType, tensorTypeRules, loraApplyMode,
                             requestedBackend, hexagonDevicesSpec, String.valueOf(vramBudgetMb), autoFit, effModelDir, effLoraDir, extraArgs,
@@ -8439,7 +8578,7 @@ public class KoraOnDevicePlugin extends Plugin {
                         launchErr = launchSdServer(
                             sdBin, port, effDisplayName, effModelDir, effLoraDir,
                             effCkpt, effDiff, resHighNoise, resUncond,
-                            resVae, resAudioVae, resTae, resClipL, resClipG, resT5,
+                            resVae, resAudioVae, resTae, taeDecodeMode, resClipL, resClipG, resT5,
                             resLlm, resLlmVision, resEmbeddingsConnectors, resClipVision, resTokenizer, resControlNet,
                             effServerWeightType, prediction, vaeFormat, rngType, tensorTypeRules, loraApplyMode,
                             modeThreads, vramBudgetMb, autoFit, flashAttn, mmapMode, offloadParamsToCpu,
@@ -8453,7 +8592,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             launchErr = launchSdServer(
                                 sdBin, port, effDisplayName, effModelDir, effLoraDir,
                                 effCkpt, effDiff, resHighNoise, resUncond,
-                                resVae, resAudioVae, resTae, resClipL, resClipG, resT5,
+                                resVae, resAudioVae, resTae, taeDecodeMode, resClipL, resClipG, resT5,
                                 resLlm, resLlmVision, resEmbeddingsConnectors, resClipVision, resTokenizer, resControlNet,
                                 effServerWeightType, prediction, vaeFormat, rngType, tensorTypeRules, loraApplyMode,
                                 modeThreads, vramBudgetMb, autoFit, flashAttn, mmapMode, offloadParamsToCpu,
@@ -8527,6 +8666,12 @@ public class KoraOnDevicePlugin extends Plugin {
                     }
 
                     sdLoadedSignature = reqSignature;
+                    recordSdLoadedPaths(
+                        stagedLoraPaths,
+                        effCkpt, effDiff, resHighNoise, resUncond,
+                        resVae, resAudioVae, resTae, resClipL, resClipG, resT5,
+                        resLlm, resLlmVision, resEmbeddingsConnectors, resClipVision, resTokenizer, resControlNet
+                    );
                     JSObject ret = new JSObject();
                     ret.put("ok", true);
                     ret.put("reused", false);
@@ -8567,6 +8712,7 @@ public class KoraOnDevicePlugin extends Plugin {
         String vaePath,
         String audioVaePath,
         String taePath,
+        String taeDecodeMode,
         String clipLPath,
         String clipGPath,
         String t5xxlPath,
@@ -8700,6 +8846,9 @@ public class KoraOnDevicePlugin extends Plugin {
         if (!taePath.isEmpty()) {
             cmd.add("--tae");
             cmd.add(taePath);
+            if (!vaePath.isEmpty() && !"fast_decode".equalsIgnoreCase(taeDecodeMode)) {
+                cmd.add("--taesd-preview-only");
+            }
         }
         if (!clipLPath.isEmpty()) {
             cmd.add("--clip_l");
@@ -8823,7 +8972,12 @@ public class KoraOnDevicePlugin extends Plugin {
         if (!vaePath.isEmpty()) compParts.add("vae=" + new File(vaePath).getName());
         if (!audioVaePath.isEmpty()) compParts.add("audio_vae=" + new File(audioVaePath).getName());
         if (!embeddingsConnectorsPath.isEmpty()) compParts.add("connectors=" + new File(embeddingsConnectorsPath).getName());
-        if (!taePath.isEmpty()) compParts.add("tae=" + new File(taePath).getName());
+        if (!taePath.isEmpty()) {
+            String taeTag = (!vaePath.isEmpty() && !"fast_decode".equalsIgnoreCase(taeDecodeMode))
+                ? "(preview)"
+                : "(decode)";
+            compParts.add("tae=" + new File(taePath).getName() + taeTag);
+        }
         sdLoadedComponentsSummary = String.join(", ", compParts);
 
         // Shared mobile memory & execution safeguards (keep segment prefetch ON; never pass --disable-prefetch)
@@ -9559,6 +9713,8 @@ public class KoraOnDevicePlugin extends Plugin {
         sdProcess = null;
         sdLoadedModel = "";
         sdLoadedSignature = "";
+        sdLoadedCanonicalPaths.clear();
+        sdStagedLoraCanonicalPaths.clear();
         sdActiveBackend = "";
         sdBackendKind = "";
         sdBackendOffloadSuffix = "";
@@ -10821,6 +10977,68 @@ public class KoraOnDevicePlugin extends Plugin {
         return fallbackDir;
     }
 
+    private static String extractTrustedHttpsHost(String rawMirrorUrl) {
+        if (rawMirrorUrl == null) return "";
+        String trimmed = rawMirrorUrl.trim();
+        if (!trimmed.toLowerCase(Locale.ROOT).startsWith("https://")) return "";
+        try {
+            URL u = new URL(trimmed);
+            if (!"https".equalsIgnoreCase(u.getProtocol())) return "";
+            if (u.getUserInfo() != null && !u.getUserInfo().isEmpty()) return "";
+            String host = u.getHost() != null ? u.getHost().toLowerCase(Locale.ROOT) : "";
+            return host;
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private static String formatHumanBytes(long bytes) {
+        if (bytes < 0L) return "0 B";
+        if (bytes >= 1024L * 1024L * 1024L) {
+            return String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0));
+        }
+        if (bytes >= 1024L * 1024L) {
+            return String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
+        }
+        if (bytes >= 1024L) {
+            return String.format(Locale.US, "%.1f KB", bytes / 1024.0);
+        }
+        return bytes + " B";
+    }
+
+    private static boolean isTransientDownloadError(Exception e) {
+        if (e == null) return false;
+        if (e instanceof SocketTimeoutException
+            || e instanceof EOFException
+            || e instanceof SocketException
+            || e instanceof ConnectException
+            || e instanceof UnknownHostException
+            || e instanceof SSLException) {
+            return true;
+        }
+        String msg = e.getMessage() != null ? e.getMessage().toLowerCase(Locale.ROOT) : "";
+        return msg.contains("timeout")
+            || msg.contains("timed out")
+            || msg.contains("connection reset")
+            || msg.contains("broken pipe")
+            || msg.contains("unexpected end")
+            || msg.contains("eof")
+            || msg.contains("http 429")
+            || msg.contains("http 500")
+            || msg.contains("http 502")
+            || msg.contains("http 503")
+            || msg.contains("http 504");
+    }
+
+    private static final class NonRetryableDownloadException extends IOException {
+        final boolean deletePartFile;
+
+        NonRetryableDownloadException(String message, boolean deletePartFile) {
+            super(message);
+            this.deletePartFile = deletePartFile;
+        }
+    }
+
     @PluginMethod
     public void downloadModelFile(PluginCall call) {
         final String rawUrl = call.getString("url", "");
@@ -10828,6 +11046,7 @@ public class KoraOnDevicePlugin extends Plugin {
         final String rawSubdir = call.getString("subdir", "Models");
         final String rawAuthToken = call.getString("authToken", "");
         final String rawAuthProvider = call.getString("authProvider", "");
+        final String rawHfMirror = call.getString("hfMirrorBaseUrl", "");
         final String rawTargetVault = call.getString("targetVault", "");
         final String rawSdCategory = call.getString("sdCategory", "checkpoints");
         final String rawMetaJson = call.getString("metaJson", "");
@@ -10853,11 +11072,14 @@ public class KoraOnDevicePlugin extends Plugin {
         final String cleanAuthProvider = rawAuthProvider != null
             ? rawAuthProvider.trim().toLowerCase(Locale.ROOT)
             : "";
+        final String trustedMirrorHost = extractTrustedHttpsHost(rawHfMirror);
+        final String cleanTargetVault = rawTargetVault != null ? rawTargetVault.trim() : "";
+        final String cleanSdCategory = rawSdCategory != null ? rawSdCategory.trim().toLowerCase(Locale.ROOT) : "checkpoints";
         final String cleanMetaJson = rawMetaJson != null ? rawMetaJson : "";
 
         final File baseDir = resolveModelDownloadBaseDir(
-            rawTargetVault != null ? rawTargetVault.trim() : "",
-            rawSdCategory != null ? rawSdCategory.trim() : "checkpoints",
+            cleanTargetVault,
+            cleanSdCategory,
             safeSubdir
         );
         if (!baseDir.exists()) {
@@ -10866,6 +11088,7 @@ public class KoraOnDevicePlugin extends Plugin {
         }
         final File targetFile = new File(baseDir, safeName);
         final File partFile = new File(baseDir, safeName + ".part");
+        final long initialExistingPartBytes = (partFile.isFile() && partFile.length() > 0L) ? partFile.length() : 0L;
 
         final String newId;
         synchronized (downloadLock) {
@@ -10877,8 +11100,9 @@ public class KoraOnDevicePlugin extends Plugin {
             dlId = newId;
             dlFileName = safeName;
             dlTargetPath = targetFile.getAbsolutePath();
-            dlDownloadedBytes = 0L;
+            dlDownloadedBytes = initialExistingPartBytes;
             dlTotalBytes = 0L;
+            dlResumableBytes = initialExistingPartBytes;
             dlSpeedBytesPerSec = 0L;
             dlHttpStatus = 0;
             dlMetaJson = cleanMetaJson;
@@ -10897,116 +11121,284 @@ public class KoraOnDevicePlugin extends Plugin {
         IO_EXECUTOR.execute(() -> {
             KoraKeepAliveService.acquireTask(getContext(), "model_download");
             HttpURLConnection conn = null;
+            boolean deletePartOnError = false;
+            final long[] retryBackoffsMs = new long[] { 1500L, 3000L, 5000L };
             try {
-                String currentUrl = trimmedInitialUrl;
-                boolean connected = false;
-                for (int hops = 0; hops < 8; hops++) {
-                    conn = (HttpURLConnection) new URL(currentUrl).openConnection();
-                    conn.setInstanceFollowRedirects(false);
-                    conn.setConnectTimeout(25000);
-                    conn.setReadTimeout(60000);
-                    conn.setRequestProperty("User-Agent", "KoraStudio/1.0 (Android)");
-                    if (!cleanAuthToken.isEmpty()) {
-                        try {
-                            URL parsedHopUrl = new URL(currentUrl);
-                            String hopScheme = parsedHopUrl.getProtocol() != null
-                                ? parsedHopUrl.getProtocol().toLowerCase(Locale.ROOT)
-                                : "";
-                            String hopHost = parsedHopUrl.getHost() != null
-                                ? parsedHopUrl.getHost().toLowerCase(Locale.ROOT)
-                                : "";
-                            if ("https".equals(hopScheme)) {
-                                boolean allowHf = ("huggingface".equals(cleanAuthProvider) || cleanAuthProvider.isEmpty())
-                                    && ("huggingface.co".equals(hopHost) || hopHost.endsWith(".huggingface.co"));
-                                boolean allowCivitai = "civitai".equals(cleanAuthProvider)
-                                    && ("civitai.com".equals(hopHost) || hopHost.endsWith(".civitai.com"));
-                                if (allowHf || allowCivitai) {
-                                    conn.setRequestProperty("Authorization", "Bearer " + cleanAuthToken);
+                long expectedTotalBytes = 0L;
+                boolean alreadyCompleteOn416 = false;
+                boolean retriedAfter416Reset = false;
+                int networkRetryCount = 0;
+
+                while (true) {
+                    if (dlCancelRequested) {
+                        throw new IOException("CANCELLED_BY_USER");
+                    }
+                    try {
+                        long existingBytes = (partFile.isFile() && partFile.length() > 0L) ? partFile.length() : 0L;
+                        dlResumableBytes = existingBytes;
+                        String currentUrl = trimmedInitialUrl;
+                        boolean connected = false;
+                        int responseCode = 0;
+                        boolean restartFromZeroFor416 = false;
+
+                        for (int hops = 0; hops < 8; hops++) {
+                            conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                            conn.setInstanceFollowRedirects(false);
+                            conn.setConnectTimeout(25000);
+                            conn.setReadTimeout(60000);
+                            conn.setRequestProperty("User-Agent", "KoraStudio/1.0 (Android)");
+                            if (existingBytes > 0L) {
+                                conn.setRequestProperty("Range", "bytes=" + existingBytes + "-");
+                            }
+                            if (!cleanAuthToken.isEmpty()) {
+                                try {
+                                    URL parsedHopUrl = new URL(currentUrl);
+                                    String hopScheme = parsedHopUrl.getProtocol() != null
+                                        ? parsedHopUrl.getProtocol().toLowerCase(Locale.ROOT)
+                                        : "";
+                                    String hopHost = parsedHopUrl.getHost() != null
+                                        ? parsedHopUrl.getHost().toLowerCase(Locale.ROOT)
+                                        : "";
+                                    if ("https".equals(hopScheme)) {
+                                        boolean allowHf = ("huggingface".equals(cleanAuthProvider) || cleanAuthProvider.isEmpty())
+                                            && ("huggingface.co".equals(hopHost)
+                                                || hopHost.endsWith(".huggingface.co")
+                                                || (!trustedMirrorHost.isEmpty() && trustedMirrorHost.equals(hopHost)));
+                                        boolean allowCivitai = "civitai".equals(cleanAuthProvider)
+                                            && ("civitai.com".equals(hopHost) || hopHost.endsWith(".civitai.com"));
+                                        if (allowHf || allowCivitai) {
+                                            conn.setRequestProperty("Authorization", "Bearer " + cleanAuthToken);
+                                        }
+                                    }
+                                } catch (Exception ignored) {
+                                    // Omit auth token on malformed URL
                                 }
                             }
-                        } catch (Exception ignored) {
-                            // Omit auth token on malformed URL
+                            int code = conn.getResponseCode();
+                            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                                String loc = conn.getHeaderField("Location");
+                                conn.disconnect();
+                                conn = null;
+                                if (loc == null || loc.trim().isEmpty()) {
+                                    throw new NonRetryableDownloadException("리다이렉트 위치가 비어 있습니다 (HTTP " + code + ")", false);
+                                }
+                                URL nextParsed = new URL(new URL(currentUrl), loc.trim());
+                                String nextUrl = nextParsed.toString();
+                                String nextLower = nextUrl.toLowerCase(Locale.ROOT);
+                                if (!nextLower.startsWith("https://")
+                                    && !(nextLower.startsWith("http://") && !startedHttps && isPrivateOrLanHostUrl(nextUrl))) {
+                                    throw new NonRetryableDownloadException("리다이렉트 대상이 안전하지 않은 HTTP 주소입니다.", false);
+                                }
+                                String nextHost = nextParsed.getHost() != null
+                                    ? nextParsed.getHost().toLowerCase(Locale.ROOT)
+                                    : "";
+                                String nextPath = nextParsed.getPath() != null
+                                    ? nextParsed.getPath().toLowerCase(Locale.ROOT)
+                                    : "";
+                                if (("civitai.com".equals(nextHost) || nextHost.endsWith(".civitai.com"))
+                                    && (nextPath.startsWith("/login") || nextPath.contains("/auth/signin"))) {
+                                    dlHttpStatus = 401;
+                                    throw new NonRetryableDownloadException("접근 토큰이 필요한 모델입니다 (HTTP 401). 설정에서 토큰을 입력하거나 라이선스 동의를 확인해 주세요.", false);
+                                }
+                                currentUrl = nextUrl;
+                                continue;
+                            }
+                            dlHttpStatus = code;
+                            responseCode = code;
+                            if (code == 401 || code == 403) {
+                                throw new NonRetryableDownloadException("접근 토큰이 필요한 모델입니다 (HTTP " + code + "). 설정에서 토큰을 입력하거나 라이선스 동의를 확인해 주세요.", false);
+                            }
+                            if (code == 416) {
+                                long rangeTotal = ModelFileIntegrityValidator.parseContentRangeTotal(conn.getHeaderField("Content-Range"));
+                                conn.disconnect();
+                                conn = null;
+                                if (existingBytes > 0L && rangeTotal > 0L && existingBytes == rangeTotal) {
+                                    ModelFileIntegrityValidator.ValidationResult preCheck =
+                                        ModelFileIntegrityValidator.validateDownloadedModelFile(
+                                            partFile,
+                                            "sd_vault".equalsIgnoreCase(cleanTargetVault) ? cleanSdCategory : ""
+                                        );
+                                    if (preCheck.valid) {
+                                        expectedTotalBytes = rangeTotal;
+                                        dlTotalBytes = rangeTotal;
+                                        dlDownloadedBytes = existingBytes;
+                                        alreadyCompleteOn416 = true;
+                                        connected = true;
+                                        break;
+                                    }
+                                }
+                                if (!retriedAfter416Reset) {
+                                    retriedAfter416Reset = true;
+                                    if (partFile.exists()) {
+                                        //noinspection ResultOfMethodCallIgnored
+                                        partFile.delete();
+                                    }
+                                    dlDownloadedBytes = 0L;
+                                    dlResumableBytes = 0L;
+                                    restartFromZeroFor416 = true;
+                                    break;
+                                }
+                                throw new NonRetryableDownloadException("다운로드 범위 요청 실패 (HTTP 416). 임시 파일을 정리했으니 다시 시도해 주세요.", true);
+                            }
+                            if (code == 429 || code == 500 || code == 502 || code == 503 || code == 504) {
+                                throw new IOException("일시적 서버 응답 오류 (HTTP " + code + ")");
+                            }
+                            if (code < 200 || code >= 300) {
+                                throw new NonRetryableDownloadException("다운로드 실패 (HTTP " + code + ")", false);
+                            }
+                            connected = true;
+                            break;
                         }
-                    }
-                    int code = conn.getResponseCode();
-                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                        String loc = conn.getHeaderField("Location");
-                        conn.disconnect();
-                        conn = null;
-                        if (loc == null || loc.trim().isEmpty()) {
-                            throw new IOException("리다이렉트 위치가 비어 있습니다 (HTTP " + code + ")");
+
+                        if (restartFromZeroFor416) {
+                            continue;
                         }
-                        URL nextParsed = new URL(new URL(currentUrl), loc.trim());
-                        String nextUrl = nextParsed.toString();
-                        String nextLower = nextUrl.toLowerCase(Locale.ROOT);
-                        if (!nextLower.startsWith("https://")
-                            && !(nextLower.startsWith("http://") && !startedHttps && isPrivateOrLanHostUrl(nextUrl))) {
-                            throw new IOException("리다이렉트 대상이 안전하지 않은 HTTP 주소입니다.");
+                        if (alreadyCompleteOn416) {
+                            break;
                         }
-                        String nextHost = nextParsed.getHost() != null
-                            ? nextParsed.getHost().toLowerCase(Locale.ROOT)
-                            : "";
-                        String nextPath = nextParsed.getPath() != null
-                            ? nextParsed.getPath().toLowerCase(Locale.ROOT)
-                            : "";
-                        if (("civitai.com".equals(nextHost) || nextHost.endsWith(".civitai.com"))
-                            && (nextPath.startsWith("/login") || nextPath.contains("/auth/signin"))) {
+                        if (!connected || conn == null) {
+                            throw new NonRetryableDownloadException("다운로드 리다이렉트 횟수가 초과되었습니다.", false);
+                        }
+
+                        String contentType = conn.getContentType();
+                        if (contentType != null
+                            && contentType.toLowerCase(Locale.ROOT).startsWith("text/html")
+                            && !safeName.toLowerCase(Locale.ROOT).endsWith(".html")) {
                             dlHttpStatus = 401;
-                            throw new IOException("접근 토큰이 필요한 모델입니다 (HTTP 401). 설정에서 토큰을 입력하거나 라이선스 동의를 확인해 주세요.");
+                            throw new NonRetryableDownloadException("접근 토큰이 필요한 모델입니다 (HTTP 401). 설정에서 토큰을 입력하거나 라이선스 동의를 확인해 주세요.", false);
                         }
-                        currentUrl = nextUrl;
-                        continue;
-                    }
-                    dlHttpStatus = code;
-                    if (code == 401 || code == 403) {
-                        throw new IOException("접근 토큰이 필요한 모델입니다 (HTTP " + code + "). 설정에서 토큰을 입력하거나 라이선스 동의를 확인해 주세요.");
-                    }
-                    if (code < 200 || code >= 300) {
-                        throw new IOException("다운로드 실패 (HTTP " + code + ")");
-                    }
-                    connected = true;
-                    break;
-                }
-                if (!connected || conn == null) {
-                    throw new IOException("다운로드 리다이렉트 횟수가 초과되었습니다.");
-                }
 
-                String contentType = conn.getContentType();
-                if (contentType != null
-                    && contentType.toLowerCase(Locale.ROOT).startsWith("text/html")
-                    && !safeName.toLowerCase(Locale.ROOT).endsWith(".html")) {
-                    dlHttpStatus = 401;
-                    throw new IOException("접근 토큰이 필요한 모델입니다 (HTTP 401). 설정에서 토큰을 입력하거나 라이선스 동의를 확인해 주세요.");
-                }
-
-                long contentLen = conn.getContentLengthLong();
-                if (contentLen > 0) dlTotalBytes = contentLen;
-
-                long windowStartMs = System.currentTimeMillis();
-                long windowBytes = 0L;
-
-                try (
-                    InputStream in = new BufferedInputStream(conn.getInputStream(), 65536);
-                    FileOutputStream out = new FileOutputStream(partFile, false)
-                ) {
-                    byte[] buf = new byte[65536];
-                    int n;
-                    while ((n = in.read(buf)) != -1) {
-                        if (dlCancelRequested) {
-                            throw new IOException("CANCELLED_BY_USER");
+                        long contentLen = conn.getContentLengthLong();
+                        final boolean appendMode;
+                        if (responseCode == 206 && existingBytes > 0L) {
+                            appendMode = true;
+                            long rangeTotal = ModelFileIntegrityValidator.parseContentRangeTotal(conn.getHeaderField("Content-Range"));
+                            expectedTotalBytes = rangeTotal > 0L
+                                ? rangeTotal
+                                : (contentLen > 0L ? existingBytes + contentLen : 0L);
+                            dlDownloadedBytes = existingBytes;
+                            if (expectedTotalBytes > 0L) dlTotalBytes = expectedTotalBytes;
+                        } else {
+                            appendMode = false;
+                            existingBytes = 0L;
+                            dlDownloadedBytes = 0L;
+                            expectedTotalBytes = contentLen > 0L ? contentLen : 0L;
+                            if (expectedTotalBytes > 0L) dlTotalBytes = expectedTotalBytes;
                         }
-                        out.write(buf, 0, n);
-                        dlDownloadedBytes += n;
-                        windowBytes += n;
-                        long nowMs = System.currentTimeMillis();
-                        long elapsed = nowMs - windowStartMs;
-                        if (elapsed >= 450L) {
-                            dlSpeedBytesPerSec = (windowBytes * 1000L) / elapsed;
-                            windowStartMs = nowMs;
-                            windowBytes = 0L;
+
+                        long remainingBytes = expectedTotalBytes > 0L
+                            ? Math.max(0L, expectedTotalBytes - (appendMode ? existingBytes : 0L))
+                            : (contentLen > 0L ? contentLen : 0L);
+                        if (remainingBytes > 0L) {
+                            long requiredBytes = remainingBytes + (64L * 1024L * 1024L);
+                            long usableBytes = baseDir.getUsableSpace();
+                            if (usableBytes > 0L && usableBytes < requiredBytes) {
+                                throw new NonRetryableDownloadException(
+                                    "저장 공간이 부족합니다 (필요: " + formatHumanBytes(requiredBytes) + ", 여유: " + formatHumanBytes(usableBytes) + ")",
+                                    false
+                                );
+                            }
+                        }
+
+                        long windowStartMs = System.currentTimeMillis();
+                        long windowBytes = 0L;
+                        try (
+                            InputStream in = new BufferedInputStream(conn.getInputStream(), 65536);
+                            FileOutputStream out = new FileOutputStream(partFile, appendMode)
+                        ) {
+                            byte[] buf = new byte[65536];
+                            int n;
+                            while ((n = in.read(buf)) != -1) {
+                                if (dlCancelRequested) {
+                                    throw new IOException("CANCELLED_BY_USER");
+                                }
+                                out.write(buf, 0, n);
+                                dlDownloadedBytes += n;
+                                dlResumableBytes = dlDownloadedBytes;
+                                windowBytes += n;
+                                long nowMs = System.currentTimeMillis();
+                                long elapsed = nowMs - windowStartMs;
+                                if (elapsed >= 450L) {
+                                    dlSpeedBytesPerSec = (windowBytes * 1000L) / elapsed;
+                                    windowStartMs = nowMs;
+                                    windowBytes = 0L;
+                                }
+                            }
+                            out.flush();
+                        }
+                        break;
+                    } catch (NonRetryableDownloadException nre) {
+                        deletePartOnError = nre.deletePartFile;
+                        throw nre;
+                    } catch (Exception attemptErr) {
+                        if (conn != null) {
+                            conn.disconnect();
+                            conn = null;
+                        }
+                        if ("CANCELLED_BY_USER".equals(attemptErr.getMessage()) || dlCancelRequested) {
+                            deletePartOnError = true;
+                            throw attemptErr;
+                        }
+                        if (networkRetryCount < retryBackoffsMs.length && isTransientDownloadError(attemptErr)) {
+                            long waitMs = retryBackoffsMs[networkRetryCount++];
+                            dlSpeedBytesPerSec = 0L;
+                            long waited = 0L;
+                            while (waited < waitMs && !dlCancelRequested) {
+                                long step = Math.min(100L, waitMs - waited);
+                                try {
+                                    Thread.sleep(step);
+                                } catch (InterruptedException ie) {
+                                    Thread.currentThread().interrupt();
+                                    throw new IOException("CANCELLED_BY_USER");
+                                }
+                                waited += step;
+                            }
+                            if (dlCancelRequested) {
+                                deletePartOnError = true;
+                                throw new IOException("CANCELLED_BY_USER");
+                            }
+                            continue;
+                        }
+                        throw attemptErr;
+                    } finally {
+                        if (conn != null) {
+                            conn.disconnect();
+                            conn = null;
                         }
                     }
-                    out.flush();
+                }
+
+                if (dlCancelRequested) {
+                    deletePartOnError = true;
+                    throw new IOException("CANCELLED_BY_USER");
+                }
+
+                long actualPartLen = partFile.isFile() ? partFile.length() : 0L;
+                if (expectedTotalBytes > 0L && actualPartLen != expectedTotalBytes) {
+                    if (actualPartLen < expectedTotalBytes) {
+                        deletePartOnError = false;
+                        dlResumableBytes = actualPartLen;
+                        throw new NonRetryableDownloadException(
+                            "다운로드가 중간에 끊겼습니다 (" + formatHumanBytes(actualPartLen) + " / " + formatHumanBytes(expectedTotalBytes) + "). 다시 시도하면 이어받기가 진행됩니다.",
+                            false
+                        );
+                    } else {
+                        deletePartOnError = true;
+                        throw new NonRetryableDownloadException(
+                            "다운로드 파일 크기가 예상 용량과 달라 임시 파일을 정리했습니다. 다시 시도해 주세요.",
+                            true
+                        );
+                    }
+                }
+
+                ModelFileIntegrityValidator.ValidationResult integrity =
+                    ModelFileIntegrityValidator.validateDownloadedModelFile(
+                        partFile,
+                        "sd_vault".equalsIgnoreCase(cleanTargetVault) ? cleanSdCategory : ""
+                    );
+                if (!integrity.valid) {
+                    deletePartOnError = integrity.deleteCorruptFile;
+                    throw new NonRetryableDownloadException(integrity.errorMessage, integrity.deleteCorruptFile);
                 }
 
                 if (targetFile.exists()) {
@@ -11014,19 +11406,26 @@ public class KoraOnDevicePlugin extends Plugin {
                     targetFile.delete();
                 }
                 if (!partFile.renameTo(targetFile)) {
-                    throw new IOException("다운로드 임시 파일 이름 변경 실패");
+                    throw new NonRetryableDownloadException("다운로드 임시 파일 이름 변경 실패", false);
                 }
                 dlTotalBytes = Math.max(dlTotalBytes, targetFile.length());
                 dlDownloadedBytes = targetFile.length();
+                dlResumableBytes = 0L;
                 dlSpeedBytesPerSec = 0L;
                 dlStatus = "completed";
             } catch (Exception e) {
-                if (partFile.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    partFile.delete();
+                boolean cancelled = "CANCELLED_BY_USER".equals(e.getMessage()) || dlCancelRequested;
+                if (cancelled || deletePartOnError) {
+                    if (partFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        partFile.delete();
+                    }
+                    dlResumableBytes = 0L;
+                } else {
+                    dlResumableBytes = (partFile.isFile() && partFile.length() > 0L) ? partFile.length() : 0L;
                 }
                 dlSpeedBytesPerSec = 0L;
-                if ("CANCELLED_BY_USER".equals(e.getMessage()) || dlCancelRequested) {
+                if (cancelled) {
                     dlStatus = "cancelled";
                     dlError = "사용자가 다운로드를 취소했습니다.";
                 } else {
@@ -11051,6 +11450,7 @@ public class KoraOnDevicePlugin extends Plugin {
         ret.put("targetPath", dlTargetPath);
         ret.put("downloadedBytes", dlDownloadedBytes);
         ret.put("totalBytes", dlTotalBytes);
+        ret.put("resumableBytes", dlResumableBytes);
         ret.put("speedBytesPerSec", dlSpeedBytesPerSec);
         ret.put("httpStatus", dlHttpStatus);
         ret.put("metaJson", dlMetaJson);

@@ -1499,6 +1499,7 @@ function startHostBridgeImageGeneration(input: {
             let resolvedHeight = result.height;
 
             if (input.saveToGallery && result.dataUrl) {
+              const snap = result.generationSnapshot;
               const dims =
                 result.width && result.height
                   ? { width: result.width, height: result.height }
@@ -1515,16 +1516,20 @@ function startHostBridgeImageGeneration(input: {
                   ...(result.fileSize ? { fileSize: result.fileSize } : {}),
                   ...(result.mimeType ? { mimeType: result.mimeType } : {}),
                   mediaType: 'image',
-                  prompt: input.prompt,
-                  negativePrompt: input.negativePrompt,
+                  prompt: snap?.prompt || input.prompt,
+                  negativePrompt: snap?.negativePrompt ?? input.negativePrompt,
                   width: dims.width,
                   height: dims.height,
-                  steps: iterSettings.imgSteps,
-                  cfgScale: iterSettings.imgCfgScale,
-                  sampler: iterSettings.imgSampler,
+                  steps: snap?.steps ?? iterSettings.imgSteps,
+                  cfgScale: snap?.cfgScale ?? iterSettings.imgCfgScale,
+                  sampler: snap?.sampler || iterSettings.imgSampler,
+                  ...(snap?.scheduler ? { scheduler: snap.scheduler } : {}),
+                  ...(snap?.effectiveCacheMode && snap.effectiveCacheMode !== 'none'
+                    ? { stepCacheMode: snap.effectiveCacheMode }
+                    : {}),
                   seed: actualSeed,
                   model: resolvedModelName,
-                  backend: result.backend,
+                  backend: snap?.backend || result.backend,
                   source: 'webui',
                   createdAt,
                 },
@@ -1542,6 +1547,7 @@ function startHostBridgeImageGeneration(input: {
                     timingSummary: result.timingSummary || '',
                     totalElapsedSec: Math.max(0, iterElapsedMs / 1000),
                     createdAt,
+                    ...(result.flatDecodeDetected ? { flatDecodeDetected: true } : {}),
                   },
                 })
               );

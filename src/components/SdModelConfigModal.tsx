@@ -1222,6 +1222,55 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                   {renderHubComponentSlot('taePath', 'TAE (Tiny AutoEncoder)', {
                     placeholderEmpty: '선택 사항 (미사용)',
                   })}
+                  {Boolean(draft.vaePath?.trim()) && Boolean(draft.taePath?.trim()) && (
+                    <div className="sm:col-span-2 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-900/[0.03] dark:bg-white/[0.03] p-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                          TAE 디코드 모드
+                        </span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                          VAE + TAE 동시 지정 시 적용
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            {
+                              value: 'preview_only' as const,
+                              label: '프리뷰 전용 (원본 VAE 화질)',
+                              desc: '실시간 스텝 프리뷰만 TAE로 표시하고 출력은 원본 VAE로 디코딩',
+                            },
+                            {
+                              value: 'fast_decode' as const,
+                              label: '고속 디코드 (TAE 출력 가속)',
+                              desc: '출력 이미지 디코딩까지 TAE로 빠르게 처리',
+                            },
+                          ] as const
+                        ).map((opt) => {
+                          const active = (draft.taeDecodeMode || 'preview_only') === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => patchDraft({ taeDecodeMode: opt.value })}
+                              className={`text-left px-2.5 py-2 rounded-xl border transition-colors ${
+                                active
+                                  ? 'border-[#3B9EFF]/60 bg-[#3B9EFF]/12 text-slate-900 dark:text-white'
+                                  : 'border-slate-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-white/[0.02] text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'
+                              }`}
+                            >
+                              <div className="text-[11px] font-semibold leading-tight">
+                                {opt.label}
+                              </div>
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                                {opt.desc}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

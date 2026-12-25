@@ -4,6 +4,7 @@ import {
   Check,
   Eye,
   EyeOff,
+  Globe,
   KeyRound,
   Loader2,
   ShieldCheck,
@@ -11,6 +12,8 @@ import {
 } from 'lucide-react';
 import type { EngineSettings } from '../types/studio';
 import {
+  HF_MIRROR_PRESETS,
+  normalizeHuggingFaceMirrorBaseUrl,
   verifyCivitaiApiKey,
   verifyHuggingFaceToken,
 } from '../utils/modelHubAndComfy';
@@ -27,12 +30,17 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
   compact = false,
 }) => {
   const [hfDraft, setHfDraft] = useState(settings.hfToken || '');
+  const [hfMirrorDraft, setHfMirrorDraft] = useState(settings.hfMirrorBaseUrl || '');
   const [civitaiDraft, setCivitaiDraft] = useState(settings.civitaiToken || '');
   const [showHf, setShowHf] = useState(false);
   const [showCivitai, setShowCivitai] = useState(false);
 
   const [verifyingHf, setVerifyingHf] = useState(false);
   const [hfFeedback, setHfFeedback] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+  const [hfMirrorFeedback, setHfMirrorFeedback] = useState<{
     ok: boolean;
     text: string;
   } | null>(null);
@@ -48,11 +56,43 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
   }, [settings.hfToken]);
 
   useEffect(() => {
+    setHfMirrorDraft(settings.hfMirrorBaseUrl || '');
+  }, [settings.hfMirrorBaseUrl]);
+
+  useEffect(() => {
     setCivitaiDraft(settings.civitaiToken || '');
   }, [settings.civitaiToken]);
 
   const cleanSavedHf = (settings.hfToken || '').trim();
+  const cleanSavedHfMirror = normalizeHuggingFaceMirrorBaseUrl(settings.hfMirrorBaseUrl);
   const cleanSavedCivitai = (settings.civitaiToken || '').trim();
+
+  const handleApplyHfMirror = (rawValue: string) => {
+    const trimmed = rawValue.trim();
+    if (!trimmed || /^https:\/\/(www\.)?huggingface\.co\/?$/i.test(trimmed)) {
+      setHfMirrorDraft('');
+      onUpdateSettings({ hfMirrorBaseUrl: '' });
+      setHfMirrorFeedback({
+        ok: true,
+        text: '기본 HuggingFace 도메인(https://huggingface.co)을 사용합니다.',
+      });
+      return;
+    }
+    const normalized = normalizeHuggingFaceMirrorBaseUrl(trimmed);
+    if (!normalized) {
+      setHfMirrorFeedback({
+        ok: false,
+        text: '미러 주소는 https:// 형식의 유효한 도메인만 사용할 수 있습니다 (예: https://hf-mirror.com).',
+      });
+      return;
+    }
+    setHfMirrorDraft(normalized);
+    onUpdateSettings({ hfMirrorBaseUrl: normalized });
+    setHfMirrorFeedback({
+      ok: true,
+      text: `HuggingFace 미러 적용됨: ${normalized}`,
+    });
+  };
 
   const handleSaveHf = () => {
     const clean = hfDraft.trim().replace(/^Bearer\s+/i, '').trim();
@@ -93,7 +133,7 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
     setVerifyingHf(true);
     setHfFeedback(null);
     try {
-      const res = await verifyHuggingFaceToken(clean);
+      const res = await verifyHuggingFaceToken(clean, cleanSavedHfMirror);
       if (res.ok && clean !== cleanSavedHf) {
         onUpdateSettings({ hfToken: clean, rememberTokens: true });
       }
@@ -261,6 +301,82 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
             <span className="min-w-0 break-words">{hfFeedback.text}</span>
           </div>
         )}
+
+        {/* 1B. HuggingFace Mirror Domain */}
+        <div className="pt-2.5 border-t border-slate-200/70 dark:border-white/[0.07] space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Globe className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+              <span className="text-[11.5px] font-bold text-slate-900 dark:text-white">
+                HuggingFace 미러 도메인
+              </span>
+            </div>
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-500/12 text-slate-600 dark:text-slate-300">
+              {cleanSavedHfMirror ? '미러 활성' : '기본 (huggingface.co)'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            {HF_MIRROR_PRESETS.map((preset) => {
+              const selected = cleanSavedHfMirror === preset.value;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => handleApplyHfMirror(preset.value)}
+                  className={`h-8 px-2.5 rounded-xl text-[11px] font-semibold border transition-colors truncate ${
+                    selected
+                      ? 'border-[#3B9EFF]/60 bg-[#3B9EFF]/14 text-slate-900 dark:text-white'
+                      : 'border-slate-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-white/[0.02] text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <input
+              type="url"
+              value={hfMirrorDraft}
+              onChange={(e) => setHfMirrorDraft(e.target.value)}
+              placeholder="사용자 지정 HTTPS 미러 (예: https://hf-mirror.com)"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="HuggingFace 미러 주소"
+              className={inputCls}
+            />
+            <button
+              type="button"
+              onClick={() => handleApplyHfMirror(hfMirrorDraft)}
+              className="kora-btn-primary h-10 px-3 rounded-xl text-[11px] font-semibold shrink-0"
+            >
+              적용
+            </button>
+          </div>
+
+          <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug">
+            다운로드 연결이 느리거나 시간 초과가 발생하면 미러로 전환할 수 있습니다. 인증 토큰은 huggingface.co 및 직접 지정한 HTTPS 미러 호스트에만 전송됩니다.
+          </p>
+
+          {hfMirrorFeedback && (
+            <div
+              className={`px-3 py-2 rounded-xl border text-[11px] flex items-center gap-2 ${
+                hfMirrorFeedback.ok
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              {hfMirrorFeedback.ok ? (
+                <Check className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="min-w-0 break-words">{hfMirrorFeedback.text}</span>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* 2. Civitai API Key */}

@@ -167,6 +167,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   customLlmApiPresets: [],
   rememberTokens: true,
 
+  pcServerEnabled: true,
   pcServerLlmActive: false,
   pcServerImageActive: false,
   pcServerBaseUrl: '',

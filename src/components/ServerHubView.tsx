@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
-import { ChevronsDownUp, ChevronsUpDown, Server } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ChevronsDownUp, ChevronsUpDown, Power, Server } from 'lucide-react';
 import type { EngineSettings } from '../types/studio';
 import { isDesktopApp } from '../utils/desktopBridgeAdapter';
-import { hasPcServerConfigured } from '../utils/pcServerClient';
+import { hasPcServerConfigured, isPcServerFeatureEnabled } from '../utils/pcServerClient';
 import { CollapsibleBlock } from './CollapsibleBlock';
 import { DesktopSettingsCard } from './DesktopSettingsCard';
 import { MobileNodeSettingsCard } from './MobileNodeSettingsCard';
@@ -26,11 +26,13 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
   onUpdateSettings,
 }) => {
   const isDesktop = isDesktopApp();
-  const showEmbeddedServerSettings = isDesktop || hasPcServerConfigured(settings);
+  const serverEnabled = isPcServerFeatureEnabled(settings);
+  const serverConfigured = hasPcServerConfigured(settings);
+  const showEmbeddedServerSettings = isDesktop || (serverEnabled && serverConfigured);
   const [openBlocks, setOpenBlocks] = useState({
     desktop: false,
     mobileNode: false,
-    pcConn: false,
+    pcConn: !isDesktop && serverEnabled && !serverConfigured,
     sync: false,
     mobileShare: false,
     modelDirs: false,
@@ -41,13 +43,21 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
     remoteUpdate: false,
   });
 
-  const activeKeys: Array<keyof typeof openBlocks> = [
-    ...(isDesktop ? (['desktop', 'mobileNode', 'sync'] as const) : (['pcConn', 'sync', 'mobileShare'] as const)),
-    ...(showEmbeddedServerSettings
-      ? (['modelDirs', 'runtime', 'llmEngine', 'sdEngine', 'network'] as const)
-      : []),
-    'remoteUpdate',
-  ];
+  useEffect(() => {
+    if (!isDesktop && serverEnabled && !serverConfigured) {
+      setOpenBlocks((prev) => (prev.pcConn ? prev : { ...prev, pcConn: true }));
+    }
+  }, [isDesktop, serverEnabled, serverConfigured]);
+
+  const activeKeys: Array<keyof typeof openBlocks> = !isDesktop && !serverEnabled
+    ? []
+    : [
+        ...(isDesktop ? (['desktop', 'mobileNode', 'sync'] as const) : (['pcConn', 'sync', 'mobileShare'] as const)),
+        ...(showEmbeddedServerSettings
+          ? (['modelDirs', 'runtime', 'llmEngine', 'sdEngine', 'network'] as const)
+          : []),
+        'remoteUpdate',
+      ];
 
   const allOpen = activeKeys.every((k) => openBlocks[k]);
 
@@ -98,6 +108,7 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
             </div>
           </div>
 
+          {activeKeys.length > 0 && (
           <button
             type="button"
             onClick={toggleAll}
@@ -115,8 +126,63 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
               </>
             )}
           </button>
+          )}
         </div>
 
+        {!isDesktop && (
+          <div
+            className="kora-glass-card rounded-2xl p-4 space-y-3"
+            data-testid="server-integration-master-card"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    serverEnabled
+                      ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400'
+                      : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  <Power className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[var(--kora-text)]">서버 연동</p>
+                  <p className="text-xs text-[var(--kora-text-muted)] truncate">
+                    {serverEnabled
+                      ? serverConfigured
+                        ? '켜짐 · PC 서버 연결 및 동기화 사용 가능'
+                        : '켜짐 · 아래에서 PC 서버 주소를 입력하세요'
+                      : '꺼짐 · 기기 온디바이스 기능만 사용'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={serverEnabled}
+                aria-label="서버 연동 전환"
+                data-testid="server-integration-master-toggle"
+                onClick={() => onUpdateSettings({ pcServerEnabled: !serverEnabled })}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
+                  serverEnabled ? 'bg-sky-500' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                    serverEnabled ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+            {!serverEnabled && (
+              <p className="text-xs leading-relaxed text-[var(--kora-text-muted)] rounded-xl bg-slate-900/[0.03] dark:bg-white/[0.04] px-3 py-2.5">
+                PC 서버 연결, 데이터 동기화, 모바일 노드 대기 및 서버 알림이 모두 꺼져 있습니다. 이미지 생성 시 백그라운드 실행 유지는 정상 작동합니다.
+              </p>
+            )}
+          </div>
+        )}
+
+        {(isDesktop || serverEnabled) && (
         <div className="space-y-3" data-testid="server-hub-accordions">
           {isDesktop ? (
             <>
@@ -205,7 +271,7 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
               </CollapsibleBlock>
 
               <CollapsibleBlock
-                title="PC 이미지(SD) · 업스케일러 엔진 설정"
+                title="PC 이미지 · 업스케일러 설정"
                 subtitle={sdModelSummary}
                 defaultOpen={false}
                 open={openBlocks.sdEngine}
@@ -242,6 +308,7 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
             onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, remoteUpdate: v }))}
           />
         </div>
+        )}
       </div>
     </div>
   );

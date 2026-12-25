@@ -428,9 +428,9 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         const isMmproj = isMmprojModelFile(m.filename);
         category = isMmproj ? 'mmproj' : 'encoder';
         subtitle = isMmproj
-          ? '비전 인코더 (mmproj)'
+          ? '비전 프로젝터'
           : m.filename.toLowerCase().endsWith('.json')
-            ? 'Tokenizer (.json)'
+            ? 'Tokenizer · json'
             : '텍스트 인코더';
       } else if (m.category === 'upscalers') {
         category = 'upscaler';
@@ -686,7 +686,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           filePath: vf.path,
           sizeBytes: vf.sizeBytes || 0,
           isolation: getVaultIsolationStatus(vf.path),
-          subtitle: '업스케일러 (ESRGAN)',
+          subtitle: '업스케일러',
           isActive: isActiveUpscaler,
           ...(vf.incomplete ? { incomplete: true } : {}),
         });
@@ -701,10 +701,10 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         vf.category === 'vae'
           ? 'VAE'
           : lowerName.endsWith('.json')
-            ? 'Tokenizer (.json)'
+            ? 'Tokenizer · json'
             : isMmprojModelFile(vf.name)
-              ? '비전 인코더 (mmproj)'
-              : '텍스트/비전 인코더';
+              ? '비전 프로젝터'
+              : '텍스트·비전 인코더';
       out.push({
         key: `${vf.category}:${vf.path}`,
         category: vf.category === 'vae' ? 'vae' : 'encoder',
@@ -742,12 +742,12 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         const displayName = getVaultAssetDisplayName(cleanPath, fallback, assetNameMap);
         const subtitle =
           slot.cat === 'vae'
-            ? 'VAE (모델 연결)'
+            ? 'VAE · 모델 연결'
             : lowerName.endsWith('.json')
-              ? 'Tokenizer (.json)'
+              ? 'Tokenizer · json'
               : isMmprojModelFile(fileName)
-                ? '비전 인코더 (mmproj)'
-                : '텍스트/비전 인코더 (모델 연결)';
+                ? '비전 프로젝터'
+                : '텍스트·비전 인코더 · 모델 연결';
         out.push({
           key: `ext-${slot.cat}:${norm}`,
           category: slot.cat,
@@ -2530,17 +2530,17 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 [
                   {
                     id: 'llm',
-                    title: '언어모델 (LLM / LiteRT)',
+                    title: '언어 모델',
                     desc: '.gguf, .litertlm, .task → rona_vault/llm_models/',
                   },
                   {
                     id: 'mmproj',
-                    title: '비전 프로젝터 (mmproj)',
+                    title: '비전 프로젝터',
                     desc: '비전 GGUF mmproj → rona_vault/llm_models/',
                   },
                   {
                     id: 'image',
-                    title: '이미지 모델 (Checkpoint / DiT)',
+                    title: '이미지 모델 · Checkpoint / DiT',
                     desc: '.safetensors, .ckpt, .gguf → rona_vault/sd_models/checkpoints/',
                   },
                   {
@@ -2555,17 +2555,17 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                   },
                   {
                     id: 'encoder',
-                    title: '인코더 (CLIP / T5 / LLM)',
+                    title: '인코더 · CLIP / T5 / LLM',
                     desc: '텍스트·비전 인코더 → rona_vault/sd_models/encoders/',
                   },
                   {
                     id: 'tokenizer',
-                    title: 'Tokenizer (tokenizer.json)',
+                    title: '토크나이저 · tokenizer.json',
                     desc: '토크나이저 .json → rona_vault/sd_models/encoders/',
                   },
                   {
                     id: 'upscaler',
-                    title: '업스케일러 (ESRGAN)',
+                    title: '업스케일러',
                     desc: '.pth, .safetensors, .gguf → rona_vault/sd_models/upscalers/',
                   },
                 ] as const

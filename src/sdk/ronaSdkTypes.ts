@@ -662,6 +662,7 @@ export interface RonaSdStudioSnapshot {
   detectedCDSPCount?: number;
   hasHexagon?: boolean;
   isDesktop?: boolean;
+  serverIntegrationEnabled?: boolean;
   desktopImageTarget?: 'local_cuda' | 'mobile_node';
   serverBaseUrl?: string;
   serverSelectedModelId?: string;

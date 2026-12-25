@@ -55,7 +55,7 @@ type DirFieldKey =
 const DIR_CATEGORIES: Array<{ key: DirFieldKey; label: string; countKey: string; placeholder: string }> = [
   { key: 'llm_dirs', label: 'LLM (.gguf)', countKey: 'llm', placeholder: '예: D:\\AI\\models\\llm' },
   { key: 'checkpoint_dirs', label: 'SD 체크포인트', countKey: 'checkpoints', placeholder: '예: D:\\AI\\models\\checkpoints' },
-  { key: 'diffusion_dirs', label: 'SD 확산 모델 (DiT)', countKey: 'diffusion_models', placeholder: '예: D:\\AI\\models\\diffusion_models' },
+  { key: 'diffusion_dirs', label: '이미지 확산 모델', countKey: 'diffusion_models', placeholder: '예: D:\\AI\\models\\diffusion_models' },
   { key: 'lora_dirs', label: 'LoRA', countKey: 'loras', placeholder: '예: D:\\AI\\models\\loras' },
   { key: 'vae_dirs', label: 'VAE', countKey: 'vae', placeholder: '예: D:\\AI\\models\\vae' },
   { key: 'text_encoder_dirs', label: '텍스트 인코더', countKey: 'text_encoders', placeholder: '예: D:\\AI\\models\\text_encoders' },
@@ -550,7 +550,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
       await refresh();
       const label =
         nextMode === 'auto'
-          ? '자동 (MoE → BigMoeOnEdge CUDA / 일반 → llama.cpp)'
+          ? '자동 · MoE는 BigMoeOnEdge, 일반은 llama.cpp'
           : nextMode === 'bmoe'
             ? 'BigMoeOnEdge CUDA'
             : 'llama.cpp';

@@ -30,7 +30,7 @@ interface UnifiedGalleryPickerModalProps {
 }
 
 const BACKEND_LABELS: Record<ImageBackendMode, string> = {
-  sd: '로컬 이미지 (SD)',
+  sd: '온디바이스 이미지',
   forge: 'Forge',
   comfyui: 'ComfyUI',
   openrouter: 'OpenRouter',

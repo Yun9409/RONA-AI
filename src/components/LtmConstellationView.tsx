@@ -720,7 +720,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
               rows={2}
               value={newDetail}
               onChange={(e) => setNewDetail(e.target.value)}
-              placeholder="상세 기록 (선택 · 별을 클릭했을 때 펼쳐지는 내용)"
+              placeholder="상세 기록 · 별을 클릭했을 때 펼쳐지는 내용"
               className="kora-input w-full rounded-xl p-3 text-xs sm:text-sm text-slate-900 dark:text-white"
             />
             <div className="flex justify-end gap-2">

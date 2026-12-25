@@ -28,6 +28,7 @@ public class KoraKeepAliveService extends Service {
 
     // Safety timeout applies ONLY to one-shot CPU WakeLock tasks, NOT mobile node standby WifiLock/notification.
     private static final long SAFETY_LOCK_TIMEOUT_MS = 30L * 60L * 1000L;
+    static final long STOP_WHEN_IDLE_DELAY_MS = 1500L;
 
     private static final Object LOCK = new Object();
     private static final Map<String, Integer> ACTIVE_TASK_COUNTS = new HashMap<>();
@@ -39,11 +40,134 @@ public class KoraKeepAliveService extends Service {
     private static WifiManager.WifiLock sWifiLock = null;
     private static volatile KoraKeepAliveService sInstance = null;
     private static boolean sPendingStopWhenIdle = false;
-    private static final Handler WATCHDOG_HANDLER = new Handler(Looper.getMainLooper());
+    private static volatile Handler sWatchdogHandler = null;
     private static final Runnable SAFETY_RELEASE_RUNNABLE = () -> {
-        Log.w(TAG, "Safety timeout reached; releasing one-shot CPU WakeLock");
+        logWarn("Safety timeout reached; releasing one-shot CPU WakeLock", null);
         releaseOneShotTasksOnlyInternal(true);
     };
+    private static final Runnable STOP_WHEN_IDLE_RUNNABLE = () -> {
+        final KoraKeepAliveService svcToStop;
+        synchronized (LOCK) {
+            if (sTotalActiveTasks == 0 && !sMobileNodeStandby) {
+                sPendingStopWhenIdle = false;
+                svcToStop = sInstance;
+            } else {
+                svcToStop = null;
+            }
+        }
+        if (svcToStop != null) {
+            stopServiceCleanly(svcToStop);
+        }
+    };
+
+    private static Handler getWatchdogHandler() {
+        Handler h = sWatchdogHandler;
+        if (h != null) return h;
+        try {
+            Looper looper = Looper.getMainLooper();
+            if (looper != null) {
+                h = new Handler(looper);
+                sWatchdogHandler = h;
+                return h;
+            }
+        } catch (Throwable ignored) {
+            // JVM unit test environment without Android Looper
+        }
+        return null;
+    }
+
+    private static void logWarn(String message, Throwable err) {
+        try {
+            if (err != null) {
+                Log.w(TAG, message, err);
+            } else {
+                Log.w(TAG, message);
+            }
+        } catch (Throwable ignored) {
+            // Ignore in JVM unit tests
+        }
+    }
+
+    private static void cancelScheduledStopLocked() {
+        Handler h = getWatchdogHandler();
+        if (h != null) {
+            h.removeCallbacks(STOP_WHEN_IDLE_RUNNABLE);
+        }
+    }
+
+    private static void scheduleStopWhenIdleLocked(long delayMs) {
+        Handler h = getWatchdogHandler();
+        if (h != null) {
+            h.removeCallbacks(STOP_WHEN_IDLE_RUNNABLE);
+            h.postDelayed(STOP_WHEN_IDLE_RUNNABLE, Math.max(0L, delayMs));
+        }
+    }
+
+    private static boolean isTaskTagActiveLocked(String tag) {
+        Integer count = ACTIVE_TASK_COUNTS.get(tag);
+        return count != null && count > 0;
+    }
+
+    private static boolean hasImageGenerationTaskLocked() {
+        return isTaskTagActiveLocked("sd_generation")
+            || isTaskTagActiveLocked("js_image_generation")
+            || isTaskTagActiveLocked("sd_convert");
+    }
+
+    static boolean hasActiveImageGenerationTask() {
+        synchronized (LOCK) {
+            return hasImageGenerationTaskLocked();
+        }
+    }
+
+    static boolean shouldStopWhenIdle() {
+        synchronized (LOCK) {
+            return sTotalActiveTasks == 0 && !sMobileNodeStandby;
+        }
+    }
+
+    static String resolveActiveNotificationText() {
+        final boolean standby;
+        final String addrLabel;
+        final boolean hasImageTask;
+        synchronized (LOCK) {
+            standby = sMobileNodeStandby;
+            addrLabel = sMobileNodeAddressLabel;
+            hasImageTask = hasImageGenerationTaskLocked();
+        }
+        return resolveActiveNotificationText(standby, addrLabel, hasImageTask);
+    }
+
+    static String resolveActiveNotificationText(
+        boolean mobileNodeStandby,
+        String addressLabel,
+        boolean hasImageTask
+    ) {
+        if (mobileNodeStandby) {
+            return (addressLabel != null && !addressLabel.isEmpty())
+                ? (addressLabel + " · PC 연결 대기 중")
+                : "LAN/Tailscale PC 연결 대기 중";
+        }
+        if (hasImageTask) {
+            return "이미지 생성 진행 중 · 다른 앱을 사용해도 계속 생성됩니다";
+        }
+        return "AI 작업 진행 중 · 완료되면 알림이 자동으로 닫힙니다";
+    }
+
+    static void resetStateForTest() {
+        synchronized (LOCK) {
+            cancelScheduledStopLocked();
+            ACTIVE_TASK_COUNTS.clear();
+            sTotalActiveTasks = 0;
+            sMobileNodeStandby = false;
+            sMobileNodeAddressLabel = "";
+            sMobileNodeStopHandler = null;
+            sPendingStopWhenIdle = false;
+            sWakeLock = null;
+            sWifiLock = null;
+            sInstance = null;
+        }
+    }
 
     private static String normalizeTag(String tag) {
         if (tag == null) return "default";
@@ -80,6 +204,7 @@ public class KoraKeepAliveService extends Service {
             sMobileNodeStopHandler = active ? onStopRequested : null;
             if (active) {
                 sPendingStopWhenIdle = false;
+                cancelScheduledStopLocked();
                 acquireWifiLockLocked(appCtx);
                 shouldStartOrRefresh = (appCtx != null);
                 serviceToRefresh = sInstance;
@@ -87,6 +212,7 @@ public class KoraKeepAliveService extends Service {
             } else {
                 shouldStartOrRefresh = false;
                 if (sTotalActiveTasks == 0) {
+                    cancelScheduledStopLocked();
                     releaseWifiLockLocked();
                     releaseCpuWakeLockLocked();
                     serviceToStop = sInstance;
@@ -118,28 +244,34 @@ public class KoraKeepAliveService extends Service {
             ? (ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx)
             : null;
         final boolean shouldEnsureService;
+        final KoraKeepAliveService serviceToRefresh;
         synchronized (LOCK) {
             Integer prev = ACTIVE_TASK_COUNTS.get(key);
             int next = (prev != null ? prev : 0) + 1;
             ACTIVE_TASK_COUNTS.put(key, next);
             sTotalActiveTasks += 1;
             sPendingStopWhenIdle = false;
+            cancelScheduledStopLocked();
             acquireCpuWakeLockLocked(appCtx);
             acquireWifiLockLocked(appCtx);
             shouldEnsureService = (sInstance == null && appCtx != null);
+            serviceToRefresh = sInstance;
         }
         if (shouldEnsureService) {
             try {
                 appCtx.startForegroundService(new Intent(appCtx, KoraKeepAliveService.class));
             } catch (Throwable t) {
-                Log.w(TAG, "Could not start foreground keep-alive service for tag=" + key, t);
+                logWarn("Could not start foreground keep-alive service for tag=" + key, t);
             }
+        } else if (serviceToRefresh != null) {
+            serviceToRefresh.refreshForegroundNotification();
         }
     }
 
     public static void releaseTask(String tag) {
         final String key = normalizeTag(tag);
         final KoraKeepAliveService serviceToStop;
+        final KoraKeepAliveService serviceToRefresh;
         synchronized (LOCK) {
             Integer prev = ACTIVE_TASK_COUNTS.get(key);
             if (prev == null || prev <= 0) {
@@ -155,17 +287,30 @@ public class KoraKeepAliveService extends Service {
                 releaseCpuWakeLockLocked();
                 if (!sMobileNodeStandby) {
                     releaseWifiLockLocked();
-                    serviceToStop = sPendingStopWhenIdle ? sInstance : null;
-                    sPendingStopWhenIdle = false;
+                    if (sPendingStopWhenIdle) {
+                        cancelScheduledStopLocked();
+                        serviceToStop = sInstance;
+                        sPendingStopWhenIdle = false;
+                    } else {
+                        serviceToStop = null;
+                        if (sInstance != null) {
+                            scheduleStopWhenIdleLocked(STOP_WHEN_IDLE_DELAY_MS);
+                        }
+                    }
+                    serviceToRefresh = null;
                 } else {
                     serviceToStop = null;
+                    serviceToRefresh = sInstance;
                 }
             } else {
                 serviceToStop = null;
+                serviceToRefresh = sInstance;
             }
         }
         if (serviceToStop != null) {
             stopServiceCleanly(serviceToStop);
+        } else if (serviceToRefresh != null) {
+            serviceToRefresh.refreshForegroundNotification();
         }
     }
 
@@ -176,6 +321,7 @@ public class KoraKeepAliveService extends Service {
             : null;
         final boolean shouldEnsureService;
         final KoraKeepAliveService serviceToStop;
+        final KoraKeepAliveService serviceToRefresh;
         synchronized (LOCK) {
             Integer prev = ACTIVE_TASK_COUNTS.get(key);
             int prevCount = prev != null ? prev : 0;
@@ -185,10 +331,12 @@ public class KoraKeepAliveService extends Service {
                     sTotalActiveTasks += 1;
                 }
                 sPendingStopWhenIdle = false;
+                cancelScheduledStopLocked();
                 acquireCpuWakeLockLocked(appCtx);
                 acquireWifiLockLocked(appCtx);
                 shouldEnsureService = (sInstance == null && appCtx != null);
                 serviceToStop = null;
+                serviceToRefresh = sInstance;
             } else {
                 shouldEnsureService = false;
                 if (prevCount > 0) {
@@ -199,13 +347,24 @@ public class KoraKeepAliveService extends Service {
                     releaseCpuWakeLockLocked();
                     if (!sMobileNodeStandby) {
                         releaseWifiLockLocked();
-                        serviceToStop = sPendingStopWhenIdle ? sInstance : null;
-                        sPendingStopWhenIdle = false;
+                        if (sPendingStopWhenIdle) {
+                            cancelScheduledStopLocked();
+                            serviceToStop = sInstance;
+                            sPendingStopWhenIdle = false;
+                        } else {
+                            serviceToStop = null;
+                            if (sInstance != null) {
+                                scheduleStopWhenIdleLocked(STOP_WHEN_IDLE_DELAY_MS);
+                            }
+                        }
+                        serviceToRefresh = null;
                     } else {
                         serviceToStop = null;
+                        serviceToRefresh = sInstance;
                     }
                 } else {
                     serviceToStop = null;
+                    serviceToRefresh = sInstance;
                 }
             }
         }
@@ -213,10 +372,12 @@ public class KoraKeepAliveService extends Service {
             try {
                 appCtx.startForegroundService(new Intent(appCtx, KoraKeepAliveService.class));
             } catch (Throwable t) {
-                Log.w(TAG, "Could not start foreground keep-alive service for tag=" + key, t);
+                logWarn("Could not start foreground keep-alive service for tag=" + key, t);
             }
         } else if (serviceToStop != null) {
             stopServiceCleanly(serviceToStop);
+        } else if (serviceToRefresh != null) {
+            serviceToRefresh.refreshForegroundNotification();
         }
     }
 
@@ -237,8 +398,9 @@ public class KoraKeepAliveService extends Service {
             sTotalActiveTasks = 0;
             releaseCpuWakeLockLocked();
             if (!sMobileNodeStandby) {
+                cancelScheduledStopLocked();
                 releaseWifiLockLocked();
-                serviceToStop = (stopIfPending && sPendingStopWhenIdle) ? sInstance : null;
+                serviceToStop = (stopIfPending || sPendingStopWhenIdle) ? sInstance : null;
                 sPendingStopWhenIdle = false;
             } else {
                 serviceToStop = null;
@@ -252,6 +414,7 @@ public class KoraKeepAliveService extends Service {
     private static void releaseAllLocksInternal(boolean stopIfPending) {
         final KoraKeepAliveService serviceToStop;
         synchronized (LOCK) {
+            cancelScheduledStopLocked();
             ACTIVE_TASK_COUNTS.clear();
             sTotalActiveTasks = 0;
             sMobileNodeStandby = false;
@@ -298,12 +461,18 @@ public class KoraKeepAliveService extends Service {
         } catch (Throwable t) {
             Log.w(TAG, "Failed to acquire PARTIAL_WAKE_LOCK", t);
         }
-        WATCHDOG_HANDLER.removeCallbacks(SAFETY_RELEASE_RUNNABLE);
-        WATCHDOG_HANDLER.postDelayed(SAFETY_RELEASE_RUNNABLE, SAFETY_LOCK_TIMEOUT_MS);
+        Handler h = getWatchdogHandler();
+        if (h != null) {
+            h.removeCallbacks(SAFETY_RELEASE_RUNNABLE);
+            h.postDelayed(SAFETY_RELEASE_RUNNABLE, SAFETY_LOCK_TIMEOUT_MS);
+        }
     }
 
     private static void releaseCpuWakeLockLocked() {
-        WATCHDOG_HANDLER.removeCallbacks(SAFETY_RELEASE_RUNNABLE);
+        Handler h = getWatchdogHandler();
+        if (h != null) {
+            h.removeCallbacks(SAFETY_RELEASE_RUNNABLE);
+        }
         try {
             if (sWakeLock != null && sWakeLock.isHeld()) {
                 sWakeLock.release();
@@ -355,9 +524,11 @@ public class KoraKeepAliveService extends Service {
     private Notification buildNotification() {
         final boolean standby;
         final String addrLabel;
+        final boolean hasImageTask;
         synchronized (LOCK) {
             standby = sMobileNodeStandby;
             addrLabel = sMobileNodeAddressLabel;
+            hasImageTask = hasImageGenerationTaskLocked();
         }
 
         Intent launchIntent = new Intent(this, MainActivity.class);
@@ -375,10 +546,8 @@ public class KoraKeepAliveService extends Service {
             .setOnlyAlertOnce(true)
             .setContentIntent(contentIntent);
 
+        String body = resolveActiveNotificationText(standby, addrLabel, hasImageTask);
         if (standby) {
-            String body = (addrLabel != null && !addrLabel.isEmpty())
-                ? (addrLabel + " · PC 연결 대기 중")
-                : "LAN/Tailscale PC 연결 대기 중";
             Intent stopIntent = new Intent(this, KoraKeepAliveService.class);
             stopIntent.setAction(ACTION_STOP_MOBILE_NODE);
             PendingIntent stopPendingIntent = PendingIntent.getService(
@@ -398,8 +567,8 @@ public class KoraKeepAliveService extends Service {
                 .addAction(stopAction);
         } else {
             builder
-                .setContentTitle("Kora Studio")
-                .setContentText("백그라운드에서 실행 유지 중");
+                .setContentTitle("RONA")
+                .setContentText(body);
         }
         return builder.build();
     }
@@ -453,14 +622,21 @@ public class KoraKeepAliveService extends Service {
             return START_STICKY;
         }
 
+        final boolean idleAtStart;
         synchronized (LOCK) {
             sInstance = this;
             sPendingStopWhenIdle = false;
             if (sTotalActiveTasks > 0) {
+                cancelScheduledStopLocked();
                 acquireCpuWakeLockLocked(getApplicationContext());
                 acquireWifiLockLocked(getApplicationContext());
+                idleAtStart = false;
             } else if (sMobileNodeStandby) {
+                cancelScheduledStopLocked();
                 acquireWifiLockLocked(getApplicationContext());
+                idleAtStart = false;
+            } else {
+                idleAtStart = true;
             }
         }
         ensureNotificationChannel();
@@ -481,6 +657,13 @@ public class KoraKeepAliveService extends Service {
             releaseAllLocksForShutdown();
             stopSelf();
             return START_NOT_STICKY;
+        }
+        if (idleAtStart) {
+            synchronized (LOCK) {
+                if (sTotalActiveTasks == 0 && !sMobileNodeStandby) {
+                    scheduleStopWhenIdleLocked(STOP_WHEN_IDLE_DELAY_MS);
+                }
+            }
         }
         return START_STICKY;
     }

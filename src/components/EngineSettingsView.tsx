@@ -243,26 +243,26 @@ const API_PRESETS = [
   { label: '로컬 llama.cpp', url: 'http://127.0.0.1:8080/v1' },
   { label: 'Ollama', url: 'http://127.0.0.1:11434/v1' },
   { label: 'LM Studio', url: 'http://127.0.0.1:1234/v1' },
-  { label: '기타 (직접 입력)', url: '' },
+  { label: '직접 입력', url: '' },
 ];
 
 const KV_CACHE_TYPES: Array<{ value: KvCacheQuantType; label: string }> = [
-  { value: 'f16', label: 'F16 (무손실 표준 · 기본)' },
-  { value: 'bf16', label: 'BF16 (BFloat16)' },
-  { value: 'q8_0', label: 'Q8_0 (권장 · 메모리 약 47% 절감)' },
-  { value: 'q5_1', label: 'Q5_1 (고품질 압축)' },
-  { value: 'q5_0', label: 'Q5_0 (중간 압축)' },
-  { value: 'q4_1', label: 'Q4_1 (고압축)' },
-  { value: 'q4_0', label: 'Q4_0 (최대 압축 · 메모리 약 72% 절감)' },
-  { value: 'iq4_nl', label: 'IQ4_NL (비선형 4비트 · Unsloth 권장)' },
-  { value: 'f32', label: 'F32 (32비트 원본)' },
+  { value: 'f16', label: 'F16 · 무손실 표준 · 기본' },
+  { value: 'bf16', label: 'BF16 · BFloat16' },
+  { value: 'q8_0', label: 'Q8_0 · 권장 · 메모리 약 47% 절감' },
+  { value: 'q5_1', label: 'Q5_1 · 고품질 압축' },
+  { value: 'q5_0', label: 'Q5_0 · 중간 압축' },
+  { value: 'q4_1', label: 'Q4_1 · 고압축' },
+  { value: 'q4_0', label: 'Q4_0 · 최대 압축 · 메모리 약 72% 절감' },
+  { value: 'iq4_nl', label: 'IQ4_NL · 비선형 4비트 · Unsloth 권장' },
+  { value: 'f32', label: 'F32 · 32비트' },
 ];
 
 const CHAT_TEMPLATE_PRESETS: Array<{ value: ChatTemplatePreset; label: string }> = [
-  { value: 'auto', label: '자동 (GGUF 내장 메타데이터 템플릿 사용)' },
-  { value: 'chatml', label: 'ChatML (Qwen / Yi / Hermes 표준)' },
+  { value: 'auto', label: '자동 · GGUF 내장 템플릿' },
+  { value: 'chatml', label: 'ChatML · Qwen · Yi · Hermes' },
   { value: 'llama3', label: 'Llama 3 / 3.1 / 3.3 Instruct' },
-  { value: 'gemma', label: 'Gemma 2 / 3 / 4 (<start_of_turn>)' },
+  { value: 'gemma', label: 'Gemma 2 / 3 / 4' },
   { value: 'deepseek3', label: 'DeepSeek V3 / R1' },
   { value: 'mistral-v3', label: 'Mistral v3 / Nemo' },
   { value: 'command-r', label: 'Cohere Command-R' },
@@ -1740,7 +1740,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         },
         {
           id: 'memory_rag',
-          title: '장기기억 (LTM) · 시맨틱 RAG',
+          title: '장기기억 · 시맨틱 검색',
           summary: `기억 ${ltmMemoryCount}개 · ${clampLtmTurnInterval(ltmSettings.turnInterval)}턴 주기 · ${ltmSettings.enabled ? '주입 ON' : '주입 OFF'}`,
           keywords: ['ltm', 'rag', 'memory', '장기기억', '기억', '검색', '로어북'],
           icon: SETTINGS_DETAIL_ICONS.Brain,
@@ -1823,7 +1823,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     aux_routing: { title: '보조 모델 · RAM 자동 전환', subtitle: '작업별 보조 모델 라우팅과 RAM 보호' },
     stream_diag: { title: '스트리밍 · 연결 진단', subtitle: 'SSE 스트리밍 · 타임아웃 · 안전 모드' },
     image: { title: '이미지 생성 엔진 · API', subtitle: '로컬 SD · ComfyUI · Forge · 원격 이미지 API' },
-    memory_rag: { title: '장기기억 (LTM) · 시맨틱 RAG', subtitle: '자동 요약 · 기억 주입 · 시맨틱 검색 연동' },
+    memory_rag: { title: '장기기억 · 시맨틱 검색', subtitle: '자동 요약 · 기억 주입 · 시맨틱 검색 연동' },
     appearance: { title: '테마 · 언어 · 배경 · 폰트', subtitle: '앱 테마 · 언어 · 배경화면 · 커스텀 글꼴' },
     chat_display: { title: '채팅 화면 · 입력 동작', subtitle: '글자 크기 · 줄간격 · 말풍선 · 전송 단축키' },
     persona_colors: { title: '페르소나 · 채팅 출력 색상', subtitle: '사용자 페르소나 관리 및 RisuAI 스타일 서술 색상' },
@@ -2487,7 +2487,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                         {customFontName
                           ? `사용자 서체: ${customFontName}`
-                          : '기기 시스템 서체 (자동)'}
+                          : '기기 기본 서체'}
                       </p>
                     </div>
                     <div className="grid grid-cols-2 sm:flex items-center gap-1.5 w-full sm:w-auto shrink-0">
@@ -3580,7 +3580,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               <div className="kora-glass-tile p-3 rounded-xl space-y-2.5">
                 <div className="space-y-1">
                   <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                    추가 커스텀 HTTP 헤더 JSON (선택 · 특수 게이트웨이/프록시용)
+                    추가 커스텀 HTTP 헤더 JSON · 특수 게이트웨이·프록시용
                   </label>
                   <input
                     type="text"
@@ -3803,13 +3803,13 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           subtitle={
             (
               {
-                sd: '기본 툴: 로컬 이미지 (SD)',
-                comfyui: '기본 툴: ComfyUI',
-                forge: '기본 툴: WebUI Forge Neo',
-                openrouter: '기본 툴: OpenRouter',
-                novelai: '기본 툴: NovelAI V5',
-                custom_api: '기본 툴: 커스텀 API',
-                server: '기본 툴: Server (PC GPU)',
+                sd: '기본 도구: 온디바이스 이미지',
+                comfyui: '기본 도구: ComfyUI',
+                forge: '기본 도구: WebUI Forge Neo',
+                openrouter: '기본 도구: OpenRouter',
+                novelai: '기본 도구: NovelAI V5',
+                custom_api: '기본 도구: 커스텀 API',
+                server: '기본 도구: PC 서버',
               } as Record<string, string>
             )[getEffectiveImageBackend(settings)] || settings.imageBackend
           }
@@ -3838,12 +3838,12 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   [
                     {
                       id: 'sd',
-                      label: '로컬 이미지 (SD)',
+                      label: '온디바이스 이미지',
                       desc: '온디바이스 · SDAPI',
                     },
                     {
                       id: 'server',
-                      label: 'Server',
+                      label: 'PC 서버',
                       desc: 'PC GPU 서버',
                     },
                     {
@@ -3926,12 +3926,12 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               </div>
             )}
 
-            {/* 로컬 이미지 (SD) Connection */}
+            {/* 온디바이스 이미지 Connection */}
             <div className="p-3.5 rounded-xl bg-slate-900/[0.03] dark:bg-white/[0.03] border border-slate-200/75 dark:border-white/[0.08] space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <label className="text-xs font-semibold text-slate-900 dark:text-white">
-                    로컬 이미지 (SD)
+                    온디바이스 이미지
                   </label>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
                     {/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(
@@ -4193,7 +4193,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                               setSdLoraInput(e.target.value);
                               setSdLoraFilePath(e.target.value);
                             }}
-                            placeholder="직접 입력 (선택) 또는 아래 보관함 LoRA 선택"
+                            placeholder="직접 입력하거나 아래 보관함 LoRA 선택"
                             className={`${numInputClass} flex-1 min-w-0`}
                           />
                           <input
@@ -4447,7 +4447,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                                   }}
                                   className="text-slate-400 hover:text-rose-500 p-1"
                                   aria-label={`${displayName} 목록에서 제거`}
-                                  title="목록에서 제거 (보관함 원본 유지)"
+                                  title="목록에서 빼기"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -4593,14 +4593,14 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  WebUI Forge / A1111 주소 · 인증 토큰 (선택)
+                  WebUI Forge / A1111 주소 · 인증 토큰
                 </label>
                 <input
                   type="text"
                   inputMode="url"
                   value={settings.forgeBaseUrl}
                   onChange={(e) => onUpdateSettings({ forgeBaseUrl: e.target.value })}
-                  placeholder="192.168.0.10:7860 (프로토콜 생략 가능)"
+                  placeholder="192.168.0.10:7860 · 프로토콜 생략 가능"
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
@@ -4611,7 +4611,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   value={settings.forgeAccessToken}
                   onChange={(e) => onUpdateSettings({ forgeAccessToken: e.target.value })}
                   onInput={(e) => onUpdateSettings({ forgeAccessToken: e.currentTarget.value })}
-                  placeholder="Forge 인증 키 (선택)"
+                  placeholder="Forge 인증 키"
                   autoComplete="off"
                   spellCheck={false}
                   className={numInputClass}
@@ -4645,21 +4645,21 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   type="text"
                   value={settings.forgeModelName}
                   onChange={(e) => onUpdateSettings({ forgeModelName: e.target.value })}
-                  placeholder="Forge 체크포인트 모델명 (선택)"
+                  placeholder="Forge 체크포인트 모델명"
                   className={numInputClass}
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  ComfyUI 주소 · 인증 토큰 (선택)
+                  ComfyUI 주소 · 인증 토큰
                 </label>
                 <input
                   type="text"
                   inputMode="url"
                   value={settings.comfyBaseUrl}
                   onChange={(e) => onUpdateSettings({ comfyBaseUrl: e.target.value })}
-                  placeholder="192.168.0.10:8188 (프로토콜 생략 가능)"
+                  placeholder="192.168.0.10:8188 · 프로토콜 생략 가능"
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
@@ -4670,7 +4670,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   value={settings.comfyAccessToken}
                   onChange={(e) => onUpdateSettings({ comfyAccessToken: e.target.value })}
                   onInput={(e) => onUpdateSettings({ comfyAccessToken: e.currentTarget.value })}
-                  placeholder="ComfyUI 인증 키 (선택)"
+                  placeholder="ComfyUI 인증 키"
                   autoComplete="off"
                   spellCheck={false}
                   className={numInputClass}
@@ -4704,7 +4704,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   type="text"
                   value={settings.comfyModelName}
                   onChange={(e) => onUpdateSettings({ comfyModelName: e.target.value })}
-                  placeholder="ComfyUI 체크포인트 / UNET 모델명 (선택)"
+                  placeholder="ComfyUI 체크포인트 / UNET 모델명"
                   className={numInputClass}
                 />
               </div>
@@ -4737,7 +4737,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   aria-label="활성 ComfyUI 워크플로우 선택"
                   className={`${numInputClass} sm:w-56`}
                 >
-                  <option value="">자동 (최근 실행 /history)</option>
+                  <option value="">자동 · 최근 실행 /history</option>
                   <option value="__custom__">직접 입력한 커스텀 JSON</option>
                   {(settings.comfySavedWorkflows || []).map((wf) => (
                     <option key={wf.id} value={wf.id}>
@@ -5245,7 +5245,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                                       : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                                   }`}
                                 >
-                                  MOSS 권장 SLG (scale 2.5 · layers 22, 24, 26)
+                                  MOSS 권장 SLG · scale 2.5 · layers 22, 24, 26
                                 </button>
                                 {typeof slg.scale === 'number' && slg.scale > 0 && (
                                   <button
@@ -5410,7 +5410,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center">
                   <div className="space-y-1">
                     <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300">
-                      수동 Positive 노드 ID (선택)
+                      수동 Positive 노드 ID
                     </label>
                     <input
                       type="text"
@@ -5781,7 +5781,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                       : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                   }`}
                 >
-                  GPU 우선 (권장)
+                  GPU 우선 · 권장
                 </button>
                 <button
                   type="button"
@@ -5981,7 +5981,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                         className={numInputClass}
                       />
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        최근 N개 대화만 직접 전송하고, 그 이전 대화는 장기기억(LTM) 요약으로 읽어 컨텍스트와 속도를 최적화합니다.
+                        최근 N개 대화만 직접 전송하고, 그 이전 대화는 장기기억 요약으로 읽어 컨텍스트와 속도를 최적화합니다.
                       </p>
                     </div>
 
@@ -6023,7 +6023,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                         {(
                           [
-                            { id: 'smart_trim', label: '오래된 대화 정리 (권장)' },
+                            { id: 'smart_trim', label: '오래된 대화 정리 · 권장' },
                             { id: 'compact_system', label: '시스템까지 압축' },
                             { id: 'off', label: '자동 정리 끄기' },
                           ] as const
@@ -6127,9 +6127,9 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               <div className="grid grid-cols-3 gap-2">
                 {(
                   [
-                    { v: 'auto', label: 'Auto (자동)' },
-                    { v: 'on', label: 'ON (강제 활성)' },
-                    { v: 'off', label: 'OFF (비활성)' },
+                    { v: 'auto', label: '자동' },
+                    { v: 'on', label: '항상 켜기' },
+                    { v: 'off', label: '끄기' },
                   ] as const
                 ).map((item) => (
                   <button
@@ -6206,7 +6206,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                       </div>
                       {decodeThreads === 0 ? (
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          자동 (성능 코어 우선 · 권장 {autoDecodeHint}스레드)
+                          자동 · 성능 코어 우선 · 권장 {autoDecodeHint}스레드
                         </p>
                       ) : (
                         <NumericInput
@@ -6261,7 +6261,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                       </div>
                       {prefillThreads === 0 ? (
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          자동 (프롬프트 배치 가속 · 권장 {autoPrefillHint}스레드)
+                          자동 · 프롬프트 배치 가속 · 권장 {autoPrefillHint}스레드
                         </p>
                       ) : (
                         <NumericInput
@@ -6675,7 +6675,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                      고급 실행 인자 (Extra Args)
+                      추가 실행 인자
                     </span>
                     {(settings.llamaExtraArgs || '').trim() && (
                       <span className="px-1.5 py-0.5 rounded bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF] text-[10px] font-mono truncate max-w-[140px]">
@@ -6699,7 +6699,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                           onUpdateSettings({ llamaExtraArgs: e.target.value })
                         }
                         placeholder="--draft-max 8 -ub 512"
-                        aria-label="고급 실행 인자 (Extra Args)"
+                        aria-label="추가 실행 인자"
                         className="kora-input flex-1 min-w-0 h-9 px-3 rounded-xl text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none"
                       />
                       {(settings.llamaExtraArgs || '').trim() && (
@@ -6811,8 +6811,8 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 },
                 {
                   key: 'useMlock' as const,
-                  label: 'mlock RAM 고정 (--mlock)',
-                  desc: '스와핑 방지 (여유 RAM 충분할 때만)',
+                  label: 'RAM 스왑 방지 잠금',
+                  desc: '스와핑 방지 · 여유 RAM 충분할 때만',
                 },
                 {
                   key: 'contextShift' as const,
@@ -6821,7 +6821,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 },
                 {
                   key: 'cachePrompt' as const,
-                  label: '프롬프트 KV 캐시 재사용 (cache_prompt)',
+                  label: '프롬프트 KV 캐시 재사용',
                   desc: '매 턴 캐릭터 시트 재연산 생략',
                 },
               ].map((sw) => (
@@ -6985,7 +6985,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 }
                 className="kora-input w-full h-10 px-3 rounded-xl text-xs text-slate-900 dark:text-slate-100"
               >
-                <option value="system">표준 system 역할로 전송 (권장)</option>
+                <option value="system">표준 system 역할 · 권장</option>
                 <option value="developer">developer 역할로 전송 (OpenAI o-시리즈용)</option>
                 <option value="merge_user">
                   첫 user 메시지에 병합 (구형 Gemma 등 system 미지원 모델용)
@@ -7071,7 +7071,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         <CollapsibleBlock
           title="응답 스타일"
           subtitle={`최대 토큰: ${
-            settings.maxTokens <= 0 ? '제한없음(-1)' : settings.maxTokens
+            settings.maxTokens <= 0 ? '제한 없음' : settings.maxTokens
           } · Temp ${settings.temperature} · Top-P ${settings.topP} · Min-P ${settings.minP}`}
           open={openBlocks.samplingBasic}
           onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, samplingBasic: v }))}
@@ -7095,7 +7095,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   최대 출력 토큰 (-1 = 제한없음)
                 </label>
                 <span className="text-xs font-mono tabular-nums text-[#3B9EFF] font-semibold">
-                  {settings.maxTokens <= 0 ? '제한없음 (-1)' : `${settings.maxTokens} tokens`}
+                  {settings.maxTokens <= 0 ? '제한 없음' : `${settings.maxTokens} tokens`}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -7129,7 +7129,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 min={1}
                 max={131072}
                 fallbackOnEmpty={-1}
-                placeholder="-1 (제한없음)"
+                placeholder="제한 없음"
                 ariaLabel="최대 출력 토큰"
                 onChange={(v) => onUpdateSettings({ maxTokens: v })}
                 className={numInputClass}
@@ -7652,7 +7652,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                 {(
                   [
-                    { v: 'deepseek', l: 'DeepSeek 분리 (권장)' },
+                    { v: 'deepseek', l: 'DeepSeek 분리 · 권장' },
                     { v: 'none', l: '원문 <think> 유지' },
                     { v: 'auto', l: '서버 기본값' },
                   ] as const
@@ -7748,7 +7748,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         {activeDetailPage === 'memory_rag' && (
           <>
             <CollapsibleBlock
-              title="장기기억 (LTM) 자동 요약 · 주입"
+              title="장기기억 자동 요약 · 주입"
               subtitle={`저장 ${ltmMemoryCount}개 · 주기 ${clampLtmTurnInterval(ltmSettings.turnInterval)}턴 · ${ltmSettings.enabled ? '주입 ON' : '주입 OFF'}`}
               open={openBlocks.ltmSettings}
               onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, ltmSettings: v }))}
@@ -8040,7 +8040,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                   <span>앱 데이터 (영구 보존 · 캐시 삭제 시 절대 유지)</span>
                 </div>
                 <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                  RisuAI DB · 1:1 및 그룹 채팅 기록 · 장기기억(LTM) · 캐릭터 카드·에셋·로어북 · 세계관 · 프리셋·페르소나 · 통합 갤러리 · RPG Maker·Tyrano 게임·세이브 · 커스텀 CSV · 모듈 · API 키
+                  RisuAI DB · 1:1 및 그룹 채팅 기록 · 장기기억 · 캐릭터 카드·에셋·로어북 · 세계관 · 프리셋·페르소나 · 통합 갤러리 · RPG Maker·Tyrano 게임·세이브 · 커스텀 CSV · 모듈 · API 키
                 </p>
               </div>
               <div className="kora-glass-tile p-3 rounded-xl space-y-1">
@@ -8114,7 +8114,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                           const clearedParts = [
                             clearSoloHistory ? '1:1 채팅' : '',
                             clearGroupHistory ? '그룹 채팅' : '',
-                            clearLtmHistory ? '장기기억(LTM)' : '',
+                            clearLtmHistory ? '장기기억' : '',
                           ].filter(Boolean);
                           setBackupNotice(
                             `${clearedParts.join(', ')} 기록을 초기화했습니다.`
@@ -8159,7 +8159,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                         onChange={(e) => setClearLtmHistory(e.target.checked)}
                         className="accent-rose-500"
                       />
-                      장기기억(LTM)
+                      장기기억
                     </label>
                   </div>
                 </div>

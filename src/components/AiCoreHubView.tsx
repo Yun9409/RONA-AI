@@ -92,10 +92,10 @@ interface AiCoreHubViewProps {
 }
 
 const PREVIEW_FALLBACK_TTS_VOICES: MlKitTtsVoiceInfo[] = [
-  { voiceId: 'ko-kr-x-ism-local', displayName: '한국어 여성 1 (ISM)', locale: 'ko-KR', gender: 'female', quality: '오프라인(로컬)', status: 'available' },
-  { voiceId: 'ko-kr-x-kod-local', displayName: '한국어 남성 2 (KOD)', locale: 'ko-KR', gender: 'male', quality: '오프라인(로컬)', status: 'available' },
-  { voiceId: 'ko-kr-x-koc-local', displayName: '한국어 여성 3 (KOC)', locale: 'ko-KR', gender: 'female', quality: '오프라인(로컬)', status: 'available' },
-  { voiceId: 'ko-kr-x-kob-local', displayName: '한국어 남성 4 (KOB)', locale: 'ko-KR', gender: 'male', quality: '오프라인(로컬)', status: 'available' },
+  { voiceId: 'ko-kr-x-ism-local', displayName: '한국어 여성 1 (ISM)', locale: 'ko-KR', gender: 'female', quality: '온디바이스', status: 'available' },
+  { voiceId: 'ko-kr-x-kod-local', displayName: '한국어 남성 2 (KOD)', locale: 'ko-KR', gender: 'male', quality: '온디바이스', status: 'available' },
+  { voiceId: 'ko-kr-x-koc-local', displayName: '한국어 여성 3 (KOC)', locale: 'ko-KR', gender: 'female', quality: '온디바이스', status: 'available' },
+  { voiceId: 'ko-kr-x-kob-local', displayName: '한국어 남성 4 (KOB)', locale: 'ko-KR', gender: 'male', quality: '온디바이스', status: 'available' },
   { voiceId: 'ko-kr-x-ism-network', displayName: '한국어 여성 5 (ISM-NET)', locale: 'ko-KR', gender: 'female', quality: '네트워크 고품질', status: 'available' },
   { voiceId: 'ko-kr-x-kod-network', displayName: '한국어 남성 6 (KOD-NET)', locale: 'ko-KR', gender: 'male', quality: '네트워크 고품질', status: 'available' },
   { voiceId: 'ko-kr-x-koc-network', displayName: '한국어 여성 7 (KOC-NET)', locale: 'ko-KR', gender: 'female', quality: '네트워크 고품질', status: 'available' },
@@ -258,13 +258,13 @@ function getFeatureBadge(
   if (status === 'available') {
     if (engineMode === 'device_ondevice') {
       return {
-        label: '사용 가능 (기기 온디바이스)',
+        label: '바로 사용 가능',
         cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
       };
     }
     if (engineMode === 'hybrid') {
       return {
-        label: '사용 가능 (하이브리드)',
+        label: '하이브리드',
         cls: 'bg-teal-500/15 text-teal-700 dark:text-teal-300',
       };
     }
@@ -275,7 +275,7 @@ function getFeatureBadge(
   }
   if (hasCustomModel) {
     return {
-      label: '사용 가능 (로컬 등록)',
+      label: '모델 등록됨',
       cls: 'bg-teal-500/15 text-teal-700 dark:text-teal-300',
     };
   }
@@ -1260,7 +1260,7 @@ export const AiCoreHubView: React.FC<AiCoreHubViewProps> = ({
                             className="kora-input w-full h-9 px-3 rounded-xl text-xs font-medium text-slate-900 dark:text-[#E3E3E3]"
                           >
                             {ttsVoices.length === 0 ? (
-                              <option value="">기본 기기 음성 (자동 선택)</option>
+                              <option value="">기기 기본 음성</option>
                             ) : (
                               ttsVoices.map((v) => (
                                 <option key={v.voiceId} value={v.voiceId}>

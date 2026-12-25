@@ -250,16 +250,43 @@ public class KoraOnDevicePlugin extends Plugin {
         restoreMobileNodeIfPersistedEnabled();
     }
 
+    private static final String PREFS_SERVER_INTEGRATION = "kora_server_integration_prefs";
+    private static final String KEY_SERVER_INTEGRATION_ENABLED = "server_integration_enabled_v1";
+
+    static boolean isServerIntegrationEnabled(Context ctx) {
+        if (ctx == null) return true;
+        try {
+            Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_SERVER_INTEGRATION, Context.MODE_PRIVATE);
+            return prefs.getBoolean(KEY_SERVER_INTEGRATION_ENABLED, true);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    static void saveServerIntegrationEnabled(Context ctx, boolean enabled) {
+        if (ctx == null) return;
+        try {
+            Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_SERVER_INTEGRATION, Context.MODE_PRIVATE);
+            prefs.edit().putBoolean(KEY_SERVER_INTEGRATION_ENABLED, enabled).apply();
+        } catch (Throwable ignored) {
+            // Ignore preference write failure
+        }
+    }
+
     private void restoreMobileNodeIfPersistedEnabled() {
         final Context rawCtx = getContext();
         final Context appCtx = rawCtx != null
             ? (rawCtx.getApplicationContext() != null ? rawCtx.getApplicationContext() : rawCtx)
             : null;
         if (appCtx == null) return;
+        if (!isServerIntegrationEnabled(appCtx)) return;
         if (!RonaMobileNodeServer.isPersistedEnabled(appCtx)) return;
         final int savedPort = RonaMobileNodeServer.getPersistedPort(appCtx);
         IO_EXECUTOR.execute(() -> {
             try {
+                if (!isServerIntegrationEnabled(appCtx)) return;
                 if (!RonaMobileNodeServer.isPersistedEnabled(appCtx)) return;
                 RonaMobileNodeServer srv = getOrCreateMobileNodeServer();
                 boolean wasRunning = srv.isRunning();
@@ -21112,6 +21139,44 @@ public class KoraOnDevicePlugin extends Plugin {
                 call.reject("모바일 노드 상태 조회 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
             }
         });
+    }
+
+    @PluginMethod
+    public void setServerIntegrationEnabled(PluginCall call) {
+        final boolean enabled = call.getBoolean("enabled", true);
+        final Context rawCtx = getContext();
+        final Context appCtx = rawCtx != null
+            ? (rawCtx.getApplicationContext() != null ? rawCtx.getApplicationContext() : rawCtx)
+            : null;
+        saveServerIntegrationEnabled(appCtx, enabled);
+        if (!enabled) {
+            IO_EXECUTOR.execute(() -> {
+                try {
+                    if (appCtx != null) {
+                        RonaMobileNodeServer.setPersistedEnabled(appCtx, false);
+                    }
+                    RonaMobileNodeServer srv = mobileNodeServer;
+                    if (srv != null) {
+                        try {
+                            srv.stop();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    KoraKeepAliveService.setMobileNodeStandby(appCtx, false, "", null);
+                } catch (Throwable t) {
+                    android.util.Log.w("KoraOnDevicePlugin", "서버 연동 비활성 정리 실패: " + t.getMessage());
+                }
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("enabled", false);
+                call.resolve(ret);
+            });
+            return;
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("enabled", true);
+        call.resolve(ret);
     }
 
     @PluginMethod

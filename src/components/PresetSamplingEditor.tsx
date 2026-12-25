@@ -396,7 +396,7 @@ export const PresetSamplingEditor: React.FC<PresetSamplingEditorProps> = ({
                 min={1}
                 max={200000}
                 placeholder={
-                  settings.maxTokens > 0 ? `전역 (${settings.maxTokens})` : '전역 (자동)'
+                  settings.maxTokens > 0 ? `전역 (${settings.maxTokens})` : '전역 기본값'
                 }
                 ariaLabel="프리셋 Max Tokens"
                 clampValue={(n) =>

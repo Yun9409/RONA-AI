@@ -157,7 +157,9 @@ import {
   isDesktopApp,
   isNativeAndroidApp,
   KoraOnDevice,
+  setServerIntegrationEnabled,
   startMobileNode,
+  stopMobileNode,
 } from './utils/nativeBridge';
 import { bootstrapDesktopApp } from './utils/desktopBridgeAdapter';
 import {
@@ -170,6 +172,7 @@ import {
   recordSyncDeletion,
   recordSyncDeletions,
   scheduleAutoSyncPush,
+  stopRonaSyncRuntime,
   touchUserProfileUpdatedAt,
 } from './utils/ronaSyncClient';
 import {
@@ -208,6 +211,7 @@ import {
 } from './utils/i18n';
 import { applyDomI18nLanguage } from './utils/domI18n';
 import {
+  isPcServerFeatureEnabled,
   normalizePcServerSettingsPatch,
   PC_SERVER_WARNING_EVENT,
   type PcServerWarningEventDetail,
@@ -636,14 +640,20 @@ export default function App() {
     if (isNativeAndroidApp()) {
       document.documentElement.dataset.nativeAndroid = 'true';
       void syncRonaModulesFromNativeVault();
-      void getMobileNodeStatus()
-        .then((st) => {
-          if (st?.persistedEnabled && !st.running) {
-            return startMobileNode({ port: st.port || 18790 });
-          }
-          return undefined;
-        })
-        .catch(() => undefined);
+      if (latestSettingsRef.current.pcServerEnabled !== false) {
+        void getMobileNodeStatus()
+          .then((st) => {
+            if (
+              latestSettingsRef.current.pcServerEnabled !== false &&
+              st?.persistedEnabled &&
+              !st.running
+            ) {
+              return startMobileNode({ port: st.port || 18790 });
+            }
+            return undefined;
+          })
+          .catch(() => undefined);
+      }
     } else if (isDesktopApp()) {
       document.documentElement.dataset.ronaDesktop = 'true';
       void bootstrapDesktopApp(() => latestSettingsRef.current, updateSettings);
@@ -1992,7 +2002,26 @@ export default function App() {
   const syncAutoPushPrimedRef = useRef(false);
 
   useEffect(() => {
-    if (!storageHydrated || !settings.pcServerBaseUrl) return;
+    if (!storageHydrated) return;
+    const enabled = isPcServerFeatureEnabled(settings);
+    if (isNativeAndroidApp()) {
+      void setServerIntegrationEnabled(enabled).catch(() => undefined);
+      if (!enabled) {
+        void stopMobileNode().catch(() => undefined);
+      }
+    }
+    if (!enabled) {
+      stopRonaSyncRuntime();
+    }
+  }, [storageHydrated, settings.pcServerEnabled]);
+
+  useEffect(() => {
+    if (!storageHydrated || !settings.pcServerBaseUrl || !isPcServerFeatureEnabled(settings)) {
+      if (storageHydrated && !isPcServerFeatureEnabled(settings)) {
+        stopRonaSyncRuntime();
+      }
+      return;
+    }
     const unsubAgentHub = subscribeAgentHub(() => {
       if (!isEchoSuppressed()) {
         scheduleAutoSyncPush();
@@ -2104,10 +2133,10 @@ export default function App() {
       unsubAgentHub();
       detachSync();
     };
-  }, [storageHydrated, settings.pcServerBaseUrl, settings.pcServerAccessToken]);
+  }, [storageHydrated, settings.pcServerEnabled, settings.pcServerBaseUrl, settings.pcServerAccessToken]);
 
   useEffect(() => {
-    if (!storageHydrated || !settings.pcServerBaseUrl) return;
+    if (!storageHydrated || !settings.pcServerBaseUrl || !isPcServerFeatureEnabled(settings)) return;
     // 초기 앱 기동/하이드레이션 완료 시점의 첫 실행은 자동 Push를 건너뛰고 실제 사용자 수정만 디바운스 전송합니다.
     if (!syncAutoPushPrimedRef.current) {
       syncAutoPushPrimedRef.current = true;
@@ -2117,6 +2146,7 @@ export default function App() {
     scheduleAutoSyncPush();
   }, [
     storageHydrated,
+    settings.pcServerEnabled,
     settings.pcServerBaseUrl,
     characters,
     personas,

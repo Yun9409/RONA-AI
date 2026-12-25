@@ -904,7 +904,7 @@ export async function runOneClickComponentUpdate(options: {
   const rows: ComponentStatusRow[] = [
     {
       id: 'apk',
-      name: 'Rona AI 앱 (APK)',
+      name: 'RONA 앱 업데이트',
       category: 'native',
       currentVersion: cleanInstalledSemver,
       latestVersion: remoteManifest ? cleanRemoteSemver : '확인 불가',

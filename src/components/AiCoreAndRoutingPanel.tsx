@@ -346,7 +346,7 @@ interface AuxiliaryRoutingSettingsCardProps {
 const ENGINE_CHOICE_OPTIONS: Array<{ value: AuxiliaryEngineChoice; label: string }> = [
   { value: 'main', label: '메인 엔진 그대로' },
   { value: 'aicore', label: 'Android AICore (Gemini Nano)' },
-  { value: 'local_model', label: '지정 로컬 모델 (GGUF/LiteRT-LM)' },
+  { value: 'local_model', label: '지정 온디바이스 모델' },
   { value: 'api', label: '원격 API' },
 ];
 
@@ -357,7 +357,7 @@ const LTM_ENGINE_CHOICE_OPTIONS: Array<{ value: AuxiliaryEngineChoice; label: st
 
 const DESKTOP_ENGINE_CHOICE_OPTIONS: Array<{ value: AuxiliaryEngineChoice; label: string }> = [
   { value: 'main', label: '메인 엔진 그대로' },
-  { value: 'local_model', label: '지정 로컬 모델 (GGUF)' },
+  { value: 'local_model', label: '지정 온디바이스 모델' },
   { value: 'api', label: '원격 API' },
 ];
 
@@ -475,7 +475,7 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
       </div>
 
       <div className="space-y-2">
-        {renderSlotRow('ltm', '장기기억(LTM) 자동 요약', '3~5턴 누적 시 백그라운드 기억 그래프 추출')}
+        {renderSlotRow('ltm', '장기기억 자동 요약', '3~5턴 누적 시 백그라운드 기억 그래프 추출')}
         {renderSlotRow('scenePrompt', '이미지 프롬프트 작성', '장면 설명 → 영문 이미지 생성 태그 변환')}
         {renderSlotRow('utility', '일반 번역 / 보조 작업', '메시지 번역 및 경량 보조 작업')}
       </div>
@@ -545,7 +545,7 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
             >
               <option value="2.5">2.5 GB</option>
               <option value="3">3.0 GB</option>
-              <option value="3.5">3.5 GB (권장)</option>
+              <option value="3.5">3.5 GB · 권장</option>
               <option value="4">4.0 GB</option>
               <option value="5">5.0 GB</option>
             </select>
@@ -565,9 +565,9 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
               }
               className="text-[11.5px] font-semibold rounded-lg px-2 py-1 bg-white/80 dark:bg-zinc-800/90 border border-black/[0.08] dark:border-white/[0.1] text-zinc-800 dark:text-zinc-100 outline-none"
             >
-              <option value="0">완료 즉시 (0초)</option>
+              <option value="0">완료 즉시</option>
               <option value="10">10초 후</option>
-              <option value="15">15초 후 (권장)</option>
+              <option value="15">15초 후 · 권장</option>
               <option value="30">30초 후</option>
               <option value="60">60초 후</option>
             </select>

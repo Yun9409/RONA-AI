@@ -96,11 +96,11 @@ const SD_FLASH_ATTN_PRESETS: Array<[string, string]> = [
 ];
 
 const SD_ATTN_TYPE_OPTS: Array<[string, string]> = [
-  ['', '기본값 (Flash Attention 따름)'],
-  ['flash', 'Flash Attention (flash)'],
-  ['sage', 'SageAttention (sage)'],
-  ['sage2', 'SageAttention 2 (sage2)'],
-  ['sage2++', 'SageAttention 2++ (sage2++)'],
+  ['', '기본값 · Flash Attention 따름'],
+  ['flash', 'Flash Attention · flash'],
+  ['sage', 'SageAttention · sage'],
+  ['sage2', 'SageAttention 2 · sage2'],
+  ['sage2++', 'SageAttention 2++ · sage2++'],
 ];
 
 const SD_LORA_APPLY_OPTS: Array<[string, string]> = [
@@ -213,7 +213,7 @@ const SD_PRIMARY_SECTIONS: SectionDef[] = [
       },
       {
         key: 'attn_type',
-        label: '어텐션 방식 (--attn-type)',
+        label: '어텐션 방식',
         kind: 'select',
         opts: SD_ATTN_TYPE_OPTS,
         hint: '최신 sd-server에서 SageAttention(sage/sage2/sage2++) 또는 Flash를 선택합니다.',
@@ -283,28 +283,28 @@ const LLM_SECTIONS: SectionDef[] = [
         label: 'PC LLM 엔진',
         kind: 'select',
         opts: [
-          ['auto', '자동 (MoE → BigMoeOnEdge CUDA / 일반 → llama.cpp)'],
-          ['llama', 'llama.cpp (표준 llama-server)'],
-          ['bmoe', 'BigMoeOnEdge CUDA (대용량 MoE 스트리밍)'],
+          ['auto', '자동 · MoE는 BigMoeOnEdge, 일반은 llama.cpp'],
+          ['llama', 'llama.cpp · 표준 엔진'],
+          ['bmoe', 'BigMoeOnEdge CUDA · 대용량 MoE'],
         ],
         hint: '자동 모드에서는 GGUF expert_count > 0 인 MoE 모델을 BigMoeOnEdge CUDA로, 일반 Dense 모델을 llama.cpp로 자동 연결합니다.',
       },
       {
         key: 'bmoe_auto_plan',
-        label: 'BigMoeOnEdge 자동 하드웨어 플래닝 (--auto)',
+        label: 'BigMoeOnEdge 자동 하드웨어 플래닝',
         kind: 'bool',
         hint: '실행 시 장치와 모델을 실측해 최적의 캐시·장치 배치를 자동 계산합니다.',
         visibleWhen: (v) => v.llm_engine === 'bmoe' || v.llm_engine === 'auto' || !v.llm_engine,
       },
       {
         key: 'bmoe_cache_mb',
-        label: '전문가 LRU 캐시 상한 (MiB)',
+        label: '전문가 LRU 캐시 상한 · MiB',
         kind: 'number',
         min: 0,
         max: 524288,
         fallbackOnEmpty: 0,
         chips: [
-          ['자동 (0)', 0],
+          ['자동', 0],
           ['4 GB', 4096],
           ['8 GB', 8192],
           ['16 GB', 16384],
@@ -328,10 +328,10 @@ const LLM_SECTIONS: SectionDef[] = [
         label: 'SWA 장문 컨텍스트 체크포인트',
         kind: 'select',
         opts: [
-          ['16', '기본 (16)'],
+          ['16', '16 · 기본'],
           ['32', '32'],
           ['8', '8'],
-          ['0', '끄기 (0)'],
+          ['0', '끄기'],
         ],
         numeric: true,
         hint: 'Gemma 4 등 SWA 장문 대화의 프롬프트 캐시 체크포인트 수입니다.',
@@ -504,7 +504,7 @@ const LLM_SECTIONS: SectionDef[] = [
         kind: 'select',
         opts: [
           ['none', '사용 안 함'],
-          ['draft-mtp', 'MTP 추측 디코딩 (내장 / Gemma 4 외부 MTP)'],
+          ['draft-mtp', 'MTP 추측 디코딩 · 내장 · 외부 MTP'],
           ['draft-model', '일반 드래프트 모델'],
         ],
         hint: 'MTP 사용 시 추가 메모리(약 2~2.5 GB)가 필요하며, 부팅 실패 시 메인 모델 단독 실행으로 자동 폴백합니다.',
@@ -518,7 +518,7 @@ const LLM_SECTIONS: SectionDef[] = [
       },
       {
         key: 'specMtpModelPath',
-        label: '외부 MTP 모델 직접 경로 (.gguf, 선택)',
+        label: '외부 MTP 모델 직접 경로 · .gguf',
         kind: 'text',
         hint: '모델 폴더 외부의 Gemma 4 MTP 어시스턴트 GGUF 경로를 직접 지정할 수 있습니다.',
       },
@@ -1626,30 +1626,10 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
         </>
       )}
 
-      {/* PC 엔진 상세 설정 (기본 접힘 아코디언) */}
-      {configured && (
-        <CollapsibleBlock
-          title="PC 엔진 상세 설정"
-          subtitle={
-            mode === 'image'
-              ? `이미지 · ${sdScope === 'model' && selectedSdName ? selectedSdName : '전체 기본'}`
-              : `LLM · ${llmScope === 'model' && selectedLlmName ? selectedLlmName : '전체 기본'}`
-          }
-          defaultOpen={false}
-          compact
-          className={nestedCardCls}
-          headerRight={
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${
-                engineData
-                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              {engineData ? '준비됨' : loadingSettings ? '불러오는 중' : '대기'}
-            </span>
-          }
-        >
+      {/* PC 엔진 상세 설정: 단일 목적 패널(hideConnectionBlock)에서는 중복 탭·아코디언 없이 바로 평탄하게 표시 */}
+      {configured && (() => {
+        const activeEngineTab = hideConnectionBlock ? mode : engineTab;
+        const engineSettingsBody = (
           <div className="space-y-3 pt-1 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className={hintCls}>변경한 값은 PC에 즉시 저장되며 안드로이드 온디바이스 설정과 분리됩니다.</p>
@@ -1680,7 +1660,8 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
 
           {engineData && (
             <>
-              {/* 이미지 / LLM 엔진 탭 전환 */}
+              {/* 단일 목적(hideConnectionBlock)에서는 중복 탭 전환 바 숨김 */}
+              {!hideConnectionBlock && (
               <div
                 role="tablist"
                 aria-label="PC 엔진 설정 종류"
@@ -1689,10 +1670,10 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={engineTab === 'image'}
+                  aria-selected={activeEngineTab === 'image'}
                   onClick={() => setEngineTab('image')}
                   className={`min-h-[38px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 transition-colors ${
-                    engineTab === 'image'
+                    activeEngineTab === 'image'
                       ? 'bg-white dark:bg-slate-800 text-[var(--kora-accent-text)] shadow-sm'
                       : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                   }`}
@@ -1703,10 +1684,10 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={engineTab === 'llm'}
+                  aria-selected={activeEngineTab === 'llm'}
                   onClick={() => setEngineTab('llm')}
                   className={`min-h-[38px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 transition-colors ${
-                    engineTab === 'llm'
+                    activeEngineTab === 'llm'
                       ? 'bg-white dark:bg-slate-800 text-[var(--kora-accent-text)] shadow-sm'
                       : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                   }`}
@@ -1715,9 +1696,10 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                   <span className="truncate">PC LLM 엔진 설정</span>
                 </button>
               </div>
+              )}
 
               {/* PC 이미지 엔진 설정 */}
-              {engineTab === 'image' && sdDraft && sdFormValues && (
+              {activeEngineTab === 'image' && sdDraft && sdFormValues && (
                 <div className="space-y-3 pt-1 min-w-0">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="min-w-0">
@@ -1823,7 +1805,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
               )}
 
               {/* PC LLM 엔진 설정 */}
-              {engineTab === 'llm' && llmDraft && (
+              {activeEngineTab === 'llm' && llmDraft && (
                 <div className="space-y-3 pt-1 min-w-0">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="min-w-0">
@@ -1939,8 +1921,43 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
             </>
           )}
           </div>
-        </CollapsibleBlock>
-      )}
+        );
+
+        if (hideConnectionBlock) {
+          return (
+            <div className={`rounded-2xl p-3 bg-slate-900/[0.02] dark:bg-white/[0.02] ${nestedCardCls}`}>
+              {engineSettingsBody}
+            </div>
+          );
+        }
+
+        return (
+          <CollapsibleBlock
+            title="PC 엔진 상세 설정"
+            subtitle={
+              mode === 'image'
+                ? `이미지 · ${sdScope === 'model' && selectedSdName ? selectedSdName : '전체 기본'}`
+                : `LLM · ${llmScope === 'model' && selectedLlmName ? selectedLlmName : '전체 기본'}`
+            }
+            defaultOpen={false}
+            compact
+            className={nestedCardCls}
+            headerRight={
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${
+                  engineData
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {engineData ? '준비됨' : loadingSettings ? '불러오는 중' : '대기'}
+              </span>
+            }
+          >
+            {engineSettingsBody}
+          </CollapsibleBlock>
+        );
+      })()}
 
       {/* 데이터 동기화 · 기기 연동 바로가기 */}
       {!hideServerHubShortcut && (

@@ -77,7 +77,7 @@ interface EditableLoraOverrideRow {
 }
 
 const BACKEND_LABELS: Record<EngineSettings['imageBackend'], string> = {
-  sd: '로컬 이미지 (SD)',
+  sd: '온디바이스 이미지',
   comfyui: 'ComfyUI',
   forge: 'WebUI Forge Neo',
   openrouter: 'OpenRouter',

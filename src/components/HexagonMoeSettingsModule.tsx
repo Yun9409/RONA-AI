@@ -300,7 +300,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
             <Cpu className="w-3.5 h-3.5 text-[#3B9EFF]" />
-            <span>일반 온디바이스 모델 가속 (llama.cpp · LiteRT)</span>
+            <span>온디바이스 언어 모델 가속</span>
           </span>
           <button
             type="button"

@@ -419,7 +419,7 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
               ? 'bg-rose-500/20 border-rose-500/40 text-rose-600 dark:text-rose-300 animate-pulse'
               : 'bg-black/[0.045] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] text-zinc-700 dark:text-zinc-200 border-black/[0.05] dark:border-white/[0.08]'
           }`}
-          title="ML Kit 음성 입력 (STT)"
+          title="음성 입력"
         >
           {listening ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
           <span>{listening ? '음성 중지' : '음성 입력'}</span>

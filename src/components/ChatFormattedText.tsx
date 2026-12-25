@@ -169,7 +169,7 @@ export const CHAT_COLOR_PRESETS: ChatColorPresetItem[] = [
   },
   {
     id: 'risu_warm',
-    label: '웜 노블 (야간 독서)',
+    label: '웜 노블 · 야간 독서',
     desc: '대사 로즈코랄 · 속마음 골드 · *지문* 웜그레이',
     colors: {
       plainColor: '#E2DDD5',
@@ -182,7 +182,7 @@ export const CHAT_COLOR_PRESETS: ChatColorPresetItem[] = [
   },
   {
     id: 'risu_light',
-    label: '라이트 노블 (밝은 테마)',
+    label: '라이트 노블 · 밝은 테마',
     desc: '대사 딥블루 · 속마음 앰버브라운 · *지문* 쿨그레이',
     colors: {
       plainColor: '#1E293B',

@@ -884,6 +884,7 @@ export interface KoraOnDevicePlugin {
   stopMobileNode?(): Promise<MobileNodeStatusResult>;
   getMobileNodeStatus?(): Promise<MobileNodeStatusResult>;
   rotateMobileNodeToken?(): Promise<MobileNodeStatusResult>;
+  setServerIntegrationEnabled?(options: { enabled: boolean }): Promise<{ ok: boolean; enabled: boolean }>;
   isIgnoringBatteryOptimizations?(): Promise<{ ok: boolean; ignoring: boolean }>;
   openBatteryOptimizationSettings?(): Promise<{ ok: boolean; target?: string }>;
   getEngineStatus(options?: { light?: boolean }): Promise<OnDeviceEngineStatus>;
@@ -1786,6 +1787,15 @@ export async function rotateMobileNodeToken(): Promise<MobileNodeStatusResult> {
     return { ...EMPTY_MOBILE_NODE_STATUS };
   }
   return KoraOnDevice.rotateMobileNodeToken();
+}
+
+export async function setServerIntegrationEnabled(
+  enabled: boolean
+): Promise<{ ok: boolean; enabled: boolean }> {
+  if (!isNativeAndroidApp() || typeof KoraOnDevice.setServerIntegrationEnabled !== 'function') {
+    return { ok: true, enabled };
+  }
+  return KoraOnDevice.setServerIntegrationEnabled({ enabled });
 }
 
 export async function isIgnoringBatteryOptimizations(): Promise<{ ok: boolean; ignoring: boolean }> {

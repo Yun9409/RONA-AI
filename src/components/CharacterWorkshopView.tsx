@@ -370,7 +370,7 @@ function normalizeGeneratedCharacterDraft(
 }
 
 const WORKSHOP_BACKEND_LABELS: Record<EngineSettings['imageBackend'], string> = {
-  sd: '로컬 이미지 (SD)',
+  sd: '온디바이스 이미지',
   comfyui: 'ComfyUI',
   forge: 'WebUI Forge Neo',
   openrouter: 'OpenRouter',
@@ -415,11 +415,11 @@ const CARD_FIELD_META: Record<
     guide: '추상적 단어 나열을 피하고, 겉으로 드러나는 태도, 내면의 가치관·핵심 동기, 약점/콤플렉스, 감정 기복 패턴, 고유 어미·화법·호칭 규칙, 무의식적 행동 버릇을 구체적으로 정리한 본문만 출력하세요.',
   },
   description: {
-    label: '상세 설정 (외형 · 배경 · 관계)',
+    label: '캐릭터 상세 설정',
     guide: '반드시 [외형 디테일], [성격 및 내면], [말투 및 행동 습관](상황별 대표 대사 예시 3가지 이상 포함), [배경 스토리 및 현재 목표], [관계 및 세계관 접점] 섹션으로 구분해 매우 구체적이고 입체적인 프로필 본문만 출력하세요.',
   },
   scenario: {
-    label: '시나리오 (초기 상황)',
+    label: '초기 시나리오',
     guide: '{{user}}와 {{char}}가 처한 현재 시간·장소·분위기, 직전 사건의 맥락, 서로의 관계 및 당면한 목표를 생생하게 서술한 본문만 출력하세요.',
   },
   firstMessage: {
@@ -435,7 +435,7 @@ const CARD_FIELD_META: Record<
     guide: '이 캐릭터 전용 롤플레잉 지침/서술 규칙 프롬프트 본문만 출력하세요.',
   },
   postHistoryInstructions: {
-    label: '대화 후 지시사항 (Post-History)',
+    label: '대화 후 지시문',
     guide: '대화 기록 직후 모델에 전달할 리마인드/연출 지시문 본문만 출력하세요.',
   },
   creatorNotes: {
@@ -1648,7 +1648,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
   };
 
   const getTargetOutputLanguage = (card: CharacterCard): string =>
-    card.responseLang === '자동 (원문 유지)'
+    card.responseLang === '자동 (원문 유지)' || String(card.responseLang) === '원문 유지'
       ? appLanguageToTargetName(settings.language)
       : card.responseLang;
 
@@ -3014,7 +3014,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
 
     const finalPrompt = combineImagePrompt(settings.imgPromptPrefix || '', rawPrompt);
     const activeToolLabel = isPcServerImage(settings)
-      ? 'Server (PC GPU)'
+      ? 'PC 서버'
       : WORKSHOP_BACKEND_LABELS[settings.imageBackend] || settings.imageBackend;
 
     const controller = new AbortController();
@@ -3542,7 +3542,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                       응답 언어
                     </label>
                     <select
-                      value={activeChar.responseLang}
+                      value={String(activeChar.responseLang) === '원문 유지' ? '자동 (원문 유지)' : activeChar.responseLang}
                       onChange={(e) =>
                         updateCharField({
                           responseLang: e.target.value as CharacterCard['responseLang'],
@@ -3555,13 +3555,13 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                       <option value="日本語">日本語</option>
                       <option value="简体中文">简体中文</option>
                       <option value="Français">Français</option>
-                      <option value="자동 (원문 유지)">자동 (원문 유지)</option>
+                      <option value="자동 (원문 유지)">원문 유지</option>
                     </select>
                   </div>
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                        태그 (쉼표 구분)
+                        태그 · 쉼표 구분
                       </label>
                       {renderFieldAiButtons('tags', true)}
                     </div>
@@ -3653,13 +3653,13 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                 },
                 {
                   key: 'description',
-                  label: '상세 설정 (외형 · 배경 · 관계)',
+                  label: '캐릭터 상세 설정',
                   rows: 7,
                   placeholder: '캐릭터의 외형, 배경 스토리, 능력, 습관 등을 자유롭게 작성하세요.',
                 },
                 {
                   key: 'scenario',
-                  label: '시나리오 (초기 상황)',
+                  label: '초기 시나리오',
                   rows: 4,
                   placeholder: '{{user}}와 {{char}}가 처음 마주치는 장소와 상황을 적어주세요.',
                 },
@@ -3671,7 +3671,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                 },
                 {
                   key: 'mesExample',
-                  label: '예시 대화 (선택)',
+                  label: '예시 대화',
                   rows: 4,
                   placeholder: '{{user}}: 안녕?\n{{char}}: ...무슨 일이지?',
                 },
@@ -4126,7 +4126,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     </span>
                   </div>
                   <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] border border-[#3B9EFF]/25">
-                    {isPcServerImage(settings) ? 'Server (PC GPU)' : WORKSHOP_BACKEND_LABELS[settings.imageBackend] || settings.imageBackend}
+                    {isPcServerImage(settings) ? 'PC 서버' : WORKSHOP_BACKEND_LABELS[settings.imageBackend] || settings.imageBackend}
                   </span>
                 </div>
 
@@ -4486,7 +4486,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <label className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                    캐릭터 전용 시스템 프롬프트 (선택)
+                    캐릭터 전용 시스템 프롬프트
                   </label>
                   {renderFieldAiButtons('systemPrompt')}
                 </div>
@@ -4501,7 +4501,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <label className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                    대화 후 지시사항 (Post-History · 선택)
+                    대화 후 지시문
                   </label>
                   {renderFieldAiButtons('postHistoryInstructions')}
                 </div>
@@ -5229,7 +5229,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     className="kora-input h-10 px-3 rounded-xl text-xs font-medium min-w-0"
                   >
                     <option value="auto">
-                      앱 언어 자동 ({appLanguageToTargetName(settings.language)})
+                      앱 언어 자동 · {appLanguageToTargetName(settings.language)}
                     </option>
                     <option value="한국어">한국어</option>
                     <option value="English">English</option>

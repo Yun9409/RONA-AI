@@ -154,7 +154,7 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
             }`}
           >
             {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            {running ? '공유 실행 중 (끄기)' : '모바일 노드 켜기'}
+            {running ? '공유 중지' : '모바일 노드 켜기'}
           </button>
         </div>
 

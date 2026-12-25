@@ -357,7 +357,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
           <div className="grid grid-cols-3 gap-1.5">
             {(
               [
-                ['pc_cuda', 'PC CUDA (로컬)'],
+                ['pc_cuda', '내장 CUDA GPU'],
                 ['mobile_node', '모바일 노드'],
                 ['cloud_api', '클라우드 API'],
               ] as const
@@ -384,8 +384,8 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
           <div className="grid grid-cols-3 gap-1.5">
             {(
               [
-                ['pc_cuda', 'PC CUDA (로컬)'],
-                ['mobile_node', '모바일 노드 (Hexagon · 온디바이스)'],
+                ['pc_cuda', '내장 CUDA GPU'],
+                ['mobile_node', '모바일 노드'],
                 ['remote_sd', '원격 SD API'],
               ] as const
             ).map(([id, text]) => (
@@ -411,7 +411,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
           <div className="grid grid-cols-3 gap-1.5">
             {(
               [
-                ['local_cuda', 'PC CUDA (로컬)'],
+                ['local_cuda', '내장 CUDA GPU'],
                 ['mobile_node', '모바일 AI Core 우선'],
                 ['same_as_main', '메인 LLM 공유'],
               ] as const

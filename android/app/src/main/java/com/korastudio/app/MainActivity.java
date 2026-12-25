@@ -385,6 +385,9 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void ensureKeepAliveServiceStarted() {
+        if (!KoraKeepAliveService.hasActiveTasks()) {
+            return;
+        }
         try {
             startForegroundService(new Intent(this, KoraKeepAliveService.class));
         } catch (Throwable ignored) {

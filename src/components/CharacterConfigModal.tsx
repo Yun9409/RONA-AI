@@ -806,7 +806,11 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                       '简体中文',
                       'Français',
                     ] as const
-                  ).map((lang) => (
+                  ).map((lang) => {
+                    const isActive =
+                      card.responseLang === lang ||
+                      (lang === '자동 (원문 유지)' && String(card.responseLang) === '원문 유지');
+                    return (
                     <button
                       key={lang}
                       type="button"
@@ -814,14 +818,15 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                         onUpdateCharacter({ ...card, responseLang: lang })
                       }
                       className={`min-h-[38px] px-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors ${
-                        card.responseLang === lang
+                        isActive
                           ? 'kora-btn-primary'
                           : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                       }`}
                     >
-                      {lang}
+                      {lang === '자동 (원문 유지)' ? '원문 유지' : lang}
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1175,7 +1180,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
 
                             <div>
                               <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-                                1차 트리거 키워드 (쉼표 구분)
+                                1차 트리거 키워드 · 쉼표 구분
                               </label>
                               <CommaTokenInput
                                 values={entry.keys}

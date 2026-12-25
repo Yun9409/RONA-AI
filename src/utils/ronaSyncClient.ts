@@ -28,7 +28,7 @@ import {
   saveGalleryImageToIdb,
   syncUnifiedGalleryFromNative,
 } from './imageGalleryIdb';
-import { resolvePcServerBase } from './pcServerClient';
+import { isPcServerFeatureEnabled, resolvePcServerBase } from './pcServerClient';
 import { createVisibilityAwareInterval } from './visibilityPolling';
 import { idbGetValue, idbSetValue } from './studioPersistenceIdb';
 import {
@@ -161,7 +161,11 @@ export interface RonaPulledMergePatch {
   activeWorkshopAgentId?: string;
 }
 
-type PcConnSettings = Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken'>;
+type PcConnSettings = Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken' | 'pcServerEnabled'>;
+
+function isSyncAllowedBySettings(settings?: PcConnSettings | null): settings is PcConnSettings {
+  return Boolean(settings && isPcServerFeatureEnabled(settings) && resolvePcServerBase(settings));
+}
 
 const PREFS_KEY = 'rona_sync_prefs_v1';
 const DEVICE_ID_KEY = 'rona_sync_device_id_v1';
@@ -366,7 +370,7 @@ async function pushTombstonesImmediately(changes: SyncPushChange[]): Promise<boo
   const prefs = loadRonaSyncPrefs();
   if (!prefs.enabled || prefs.syncMode === 'manual') return false;
   const settings = activeSettingsProvider?.();
-  if (!settings || !resolvePcServerBase(settings)) return false;
+  if (!isSyncAllowedBySettings(settings)) return false;
   const deviceId = getRonaSyncDeviceId();
   try {
     const res = await syncFetch(settings, '/api/sync/push', {
@@ -671,7 +675,7 @@ export function saveRonaSyncPrefs(patch: Partial<RonaSyncPrefs>): RonaSyncPrefs 
     } catch {}
   }
   refreshBackgroundSyncSchedule();
-  if (next.enabled && next.syncMode !== 'manual') {
+  if (next.enabled && next.syncMode !== 'manual' && isSyncAllowedBySettings(activeSettingsProvider?.())) {
     restartSyncEventStream();
   } else {
     stopSyncEventStream();
@@ -2892,7 +2896,7 @@ export async function rollbackLastPreSyncSnapshot(
   await persistPreSyncSnapshots(rest);
 
   const settings = explicitSettings ?? activeSettingsProvider?.();
-  if (settings && resolvePcServerBase(settings) && loadRonaSyncPrefs().enabled) {
+  if (isSyncAllowedBySettings(settings) && loadRonaSyncPrefs().enabled) {
     if (syncInFlight) {
       await syncInFlight.catch(() => false);
     }
@@ -2927,7 +2931,15 @@ export async function runRonaSyncNow(
 ): Promise<boolean> {
   if (syncInFlight) return syncInFlight;
   const settings = explicitSettings ?? activeSettingsProvider?.();
-  if (!settings || !resolvePcServerBase(settings)) {
+  if (!settings) {
+    emitState({ connected: false, syncing: false, progressText: null, lastError: 'PC 서버 주소가 설정되어 있지 않습니다.' });
+    return false;
+  }
+  if (!isPcServerFeatureEnabled(settings)) {
+    stopRonaSyncRuntime();
+    return false;
+  }
+  if (!resolvePcServerBase(settings)) {
     emitState({ connected: false, syncing: false, progressText: null, lastError: 'PC 서버 주소가 설정되어 있지 않습니다.' });
     return false;
   }
@@ -3704,15 +3716,34 @@ function stopBackgroundSyncSchedule(): void {
   }
 }
 
+export function stopRonaSyncRuntime(): void {
+  stopSyncEventStream();
+  stopBackgroundSyncSchedule();
+  if (autoPushTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(autoPushTimer);
+    autoPushTimer = null;
+  }
+  emitState({
+    connected: false,
+    syncing: false,
+    progressText: null,
+    lastError: null,
+  });
+}
+
 function refreshBackgroundSyncSchedule(): void {
   stopBackgroundSyncSchedule();
   if (typeof window === 'undefined') return;
   const prefs = loadRonaSyncPrefs();
   if (!prefs.enabled || prefs.syncMode !== 'auto_2m') return;
-  if (!activeSettingsProvider || !resolvePcServerBase(activeSettingsProvider())) return;
+  if (!activeSettingsProvider || !isSyncAllowedBySettings(activeSettingsProvider())) return;
   stopBackgroundSyncPoll = createVisibilityAwareInterval(
     () => {
       if (isEchoSuppressed() || syncInFlight) return;
+      if (!activeSettingsProvider || !isSyncAllowedBySettings(activeSettingsProvider())) {
+        stopRonaSyncRuntime();
+        return;
+      }
       void runRonaSyncNow();
     },
     BACKGROUND_SYNC_INTERVAL_MS,
@@ -3725,12 +3756,13 @@ export function scheduleAutoSyncPush(immediate = false): void {
   if (isEchoSuppressed()) return;
   const prefs = loadRonaSyncPrefs();
   if (!prefs.enabled || prefs.syncMode === 'manual') return;
-  if (!activeSettingsProvider || !resolvePcServerBase(activeSettingsProvider())) return;
+  if (!activeSettingsProvider || !isSyncAllowedBySettings(activeSettingsProvider())) return;
   if (typeof window === 'undefined') return;
   if (autoPushTimer !== null) window.clearTimeout(autoPushTimer);
   autoPushTimer = window.setTimeout(() => {
     autoPushTimer = null;
     if (isEchoSuppressed()) return;
+    if (!activeSettingsProvider || !isSyncAllowedBySettings(activeSettingsProvider())) return;
     void runRonaSyncNow();
   }, immediate ? 250 : AUTO_PUSH_DEBOUNCE_MS);
 }
@@ -3751,7 +3783,7 @@ function restartSyncEventStream(): void {
   const prefs = loadRonaSyncPrefs();
   if (!prefs.enabled || prefs.syncMode === 'manual') return;
   const settings = activeSettingsProvider?.();
-  if (!settings || !resolvePcServerBase(settings)) return;
+  if (!isSyncAllowedBySettings(settings) || !settings) return;
 
   const ctrl = new AbortController();
   sseAbortController = ctrl;
@@ -3837,7 +3869,7 @@ export function attachRonaSyncHost(opts: {
     onlineHandlerBound = true;
     window.addEventListener('online', () => {
       const p = loadRonaSyncPrefs();
-      if (p.enabled && p.syncMode !== 'manual') {
+      if (p.enabled && p.syncMode !== 'manual' && isSyncAllowedBySettings(activeSettingsProvider?.())) {
         void runRonaSyncNow();
         restartSyncEventStream();
       }
@@ -3847,6 +3879,7 @@ export function attachRonaSyncHost(opts: {
   const triggerImmediateForegroundSync = () => {
     const p = loadRonaSyncPrefs();
     if (!p.enabled || p.syncMode === 'manual') return;
+    if (!isSyncAllowedBySettings(activeSettingsProvider?.())) return;
     const nowMs = Date.now();
     if (nowMs - lastForegroundSyncAt < FOREGROUND_SYNC_DEDUP_MS) return;
     lastForegroundSyncAt = nowMs;
@@ -3887,7 +3920,10 @@ export function attachRonaSyncHost(opts: {
   }
 
   const prefs = loadRonaSyncPrefs();
-  if (prefs.enabled && resolvePcServerBase(opts.getSettings())) {
+  const currentSettings = opts.getSettings();
+  if (!isPcServerFeatureEnabled(currentSettings)) {
+    stopRonaSyncRuntime();
+  } else if (prefs.enabled && isSyncAllowedBySettings(currentSettings)) {
     if (prefs.syncMode !== 'manual') {
       lastForegroundSyncAt = Date.now();
       void runRonaSyncNow();

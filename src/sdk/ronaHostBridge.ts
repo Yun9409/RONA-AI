@@ -138,6 +138,7 @@ import {
   getEffectiveLlmRuntime,
   getPcServerStatusSnapshot,
   hasPcServerConfigured,
+  isPcServerFeatureEnabled,
   isPcServerImage,
   normalizePcServerSettingsPatch,
   resolvePcServerBase,
@@ -614,9 +615,14 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
       ...(v.updatedAt ? { updatedAt: v.updatedAt } : {}),
     };
   }
+  const serverIntegrationEnabled = isPcServerFeatureEnabled(settings);
   let serverModels: RonaServerModelsCatalog | undefined;
   let serverStatus: RonaServerStatusSnapshot | undefined;
-  if ((isPcServerImage(settings) || isDesktopMobileNodeImageTarget(settings)) && hasPcServerConfigured(settings)) {
+  if (
+    serverIntegrationEnabled &&
+    (isPcServerImage(settings) || isDesktopMobileNodeImageTarget(settings)) &&
+    hasPcServerConfigured(settings)
+  ) {
     [serverModels, serverStatus] = await Promise.all([
       fetchEffectiveServerModels(settings).catch(() => undefined),
       getEffectiveServerStatusSnapshot(settings),
@@ -721,6 +727,7 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
     detectedCDSPCount,
     hasHexagon: isDesktopApp() ? false : hasHexagon,
     isDesktop: isDesktopApp(),
+    serverIntegrationEnabled,
     desktopImageTarget: settings.desktopImageTarget === 'mobile_node' ? 'mobile_node' : 'local_cuda',
     vramBudgetMb: selected?.vramBudgetMb,
     vaeTiling: studio.vaeTiling?.enabled || selected?.vaeTilingDefault || 'default',
@@ -730,7 +737,7 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
     keepClipOnCpu: selected?.keepClipOnCpu || 'default',
     keepVaeOnCpu: selected?.keepVaeOnCpu || 'default',
     activeGeneration: getHostBridgeImageGenerationSnapshot(),
-    serverBaseUrl: resolvePcServerBase(settings),
+    serverBaseUrl: serverIntegrationEnabled ? resolvePcServerBase(settings) : '',
     serverSelectedModelId: settings.pcServerSdModelId || '',
     serverSelectedVaeId: settings.pcServerSdVaeId || '',
     serverSelectedClipLId: settings.pcServerSdClipLId || '',
@@ -2406,11 +2413,13 @@ export function createRonaHostBridge(
           const s = options.getSettings();
           const studio = resolveSdStudioSettings(s.sdStudio);
           const desktop = isDesktopApp();
+          const serverEnabled = isPcServerFeatureEnabled(s);
+          const effBackend = getEffectiveImageBackend(s);
           const backends = desktop
             ? [
                 {
                   id: 'server',
-                  name: s.desktopImageTarget === 'mobile_node' ? '모바일 (폰)' : 'PC (CUDA)',
+                  name: s.desktopImageTarget === 'mobile_node' ? '모바일 기기' : '내장 CUDA GPU',
                   active: isPcServerImage(s),
                   kind: s.desktopImageTarget === 'mobile_node' ? 'remote' : 'local',
                 },
@@ -2418,22 +2427,24 @@ export function createRonaHostBridge(
                 { id: 'forge', name: 'Forge / WebUI', active: s.imageBackend === 'forge', kind: 'remote' },
                 { id: 'novelai', name: 'NovelAI', active: s.imageBackend === 'novelai', kind: 'remote' },
                 { id: 'openrouter', name: 'OpenRouter Image', active: s.imageBackend === 'openrouter', kind: 'remote' },
-                { id: 'custom_api', name: 'Custom Image API', active: s.imageBackend === 'custom_api' && !isPcServerImage(s), kind: 'remote' },
+                { id: 'custom_api', name: 'Custom Image API', active: effBackend === 'custom_api', kind: 'remote' },
               ]
             : [
                 {
                   id: 'sd',
-                  name: '이 폰 (로컬 SD)',
-                  active: s.imageBackend === 'sd' && !isPcServerImage(s),
+                  name: '이 기기',
+                  active: effBackend === 'sd',
                   kind: 'local',
                   models: studio.models.map((m) => ({ id: m.id, name: resolveSdModelDisplayName(m, loadVaultAssetDisplayNames()), kind: m.kind })),
                 },
-                { id: 'server', name: 'PC 서버', active: isPcServerImage(s), kind: 'remote' },
+                ...(serverEnabled
+                  ? [{ id: 'server', name: 'PC 서버', active: isPcServerImage(s), kind: 'remote' as const }]
+                  : []),
                 { id: 'comfyui', name: 'ComfyUI', active: s.imageBackend === 'comfyui', kind: 'remote' },
                 { id: 'forge', name: 'Forge / WebUI', active: s.imageBackend === 'forge', kind: 'remote' },
                 { id: 'novelai', name: 'NovelAI', active: s.imageBackend === 'novelai', kind: 'remote' },
                 { id: 'openrouter', name: 'OpenRouter Image', active: s.imageBackend === 'openrouter', kind: 'remote' },
-                { id: 'custom_api', name: 'Custom Image API', active: s.imageBackend === 'custom_api' && !isPcServerImage(s), kind: 'remote' },
+                { id: 'custom_api', name: 'Custom Image API', active: effBackend === 'custom_api', kind: 'remote' },
               ];
           sendOk(backends);
           return;
@@ -2478,10 +2489,12 @@ export function createRonaHostBridge(
           if (typeof params.imageBackend === 'string' && validBackends.includes(params.imageBackend as ImageBackendMode)) {
             patch.imageBackend = params.imageBackend as ImageBackendMode;
           }
-          const serverRequested = params.imageBackend === 'server';
+          const serverRequested = params.imageBackend === 'server' && isPcServerFeatureEnabled(base);
           if (serverRequested) {
             patch.imageBackend = 'custom_api';
             patch.pcServerImageActive = true;
+          } else if (params.imageBackend === 'server' && !isPcServerFeatureEnabled(base)) {
+            patch.imageBackend = 'sd';
           }
           if (
             params.desktopImageTarget === 'local_cuda' ||
@@ -4014,12 +4027,27 @@ export function createRonaHostBridge(
 
         case 'models.listServerModels': {
           const s = options.getSettings();
+          if (!isPcServerFeatureEnabled(s)) {
+            sendOk({ scannedAt: Date.now(), counts: {}, warnings: [], models: [] });
+            return;
+          }
           sendOk(await fetchEffectiveServerModels(s, Boolean(params.rescan)));
           return;
         }
 
         case 'models.getServerStatus': {
-          sendOk(await getEffectiveServerStatusSnapshot(options.getSettings()));
+          const s = options.getSettings();
+          if (!isPcServerFeatureEnabled(s)) {
+            sendOk({
+              ok: false,
+              reachable: false,
+              baseUrl: '',
+              state: 'IDLE',
+              stateLabel: '서버 연동 꺼짐',
+            });
+            return;
+          }
+          sendOk(await getEffectiveServerStatusSnapshot(s));
           return;
         }
 

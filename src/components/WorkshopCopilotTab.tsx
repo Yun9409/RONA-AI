@@ -418,7 +418,9 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
       };
 
       const targetLang =
-        activeChar?.responseLang && activeChar.responseLang !== '자동 (원문 유지)'
+        activeChar?.responseLang &&
+        activeChar.responseLang !== '자동 (원문 유지)' &&
+        String(activeChar.responseLang) !== '원문 유지'
           ? activeChar.responseLang
           : '한국어';
 

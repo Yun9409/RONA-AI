@@ -35,8 +35,8 @@ describe('RONA-AI DiT optimization phase 2 regressions', () => {
   it('exposes TAE decode mode UI, HF mirror UI, flat-decode warning toast, and clean Korean copy without forbidden words', () => {
     const modalSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'SdModelConfigModal.tsx'), 'utf8');
     assert.ok(modalSrc.includes('TAE 디코드 모드'));
-    assert.ok(modalSrc.includes('프리뷰 전용 (원본 VAE 화질)'));
-    assert.ok(modalSrc.includes('고속 디코드 (TAE 출력 가속)'));
+    assert.ok(modalSrc.includes('프리뷰만 가속 · 원본 VAE 화질'));
+    assert.ok(modalSrc.includes('고속 디코드 · TAE 출력'));
     const taeBlock = modalSrc.slice(modalSrc.indexOf('TAE 디코드 모드'), modalSrc.indexOf('TAE 디코드 모드') + 1800);
     assert.equal(FORBIDDEN_RE.test(taeBlock), false);
 
@@ -62,7 +62,7 @@ describe('RONA-AI DiT optimization phase 2 regressions', () => {
     assert.equal(lock.artifacts['rona-engine-llamacpp'].version, '1.0.3');
     assert.equal(lock.artifacts['rona-engine-ime'].version, '1.0.0');
     assert.equal(lock.artifacts['rona-engine-litertlm'].version, '1.1.1');
-    assert.equal(lock.artifacts['rona-core-image-hub'].version, '1.0.12');
+    assert.equal(lock.artifacts['rona-core-image-hub'].version, '1.0.13');
 
     const pkgLock = JSON.parse(readFileSync(path.join(repoRoot, 'package-lock.json'), 'utf8'));
     const packages = pkgLock.packages || {};

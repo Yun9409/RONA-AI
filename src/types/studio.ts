@@ -996,6 +996,8 @@ export interface EngineSettings {
   rememberTokens: boolean;
 
   // PC 서버(Server 모드) 연결 · 선택 모델
+  /** 모바일/웹 환경에서 PC 서버 연동·동기화·모바일 노드 전체 기능 마스터 토글 (기본 true) */
+  pcServerEnabled?: boolean;
   /** true 이면 채팅 LLM을 PC 서버로 보냅니다. 이때 activeLlmRuntime 은 항상 'api' 입니다. */
   pcServerLlmActive?: boolean;
   /** true 이면 이미지 생성을 PC 서버로 보냅니다. 이때 imageBackend 는 항상 'custom_api' 입니다. */

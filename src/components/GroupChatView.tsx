@@ -967,7 +967,9 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       speaker.additionalText?.trim() ? `[추가 설정]\n${evalGroupCbs(speaker.additionalText)}` : '',
       speaker.mesExample?.trim() ? `[예시 대화]\n${evalGroupCbs(speaker.mesExample)}` : '',
       speaker.postHistoryInstructions?.trim() ? evalGroupCbs(speaker.postHistoryInstructions) : '',
-      speaker.responseLang && speaker.responseLang !== '자동 (원문 유지)'
+      speaker.responseLang &&
+      speaker.responseLang !== '자동 (원문 유지)' &&
+      String(speaker.responseLang) !== '원문 유지'
         ? `[발언자 응답 언어] ${speaker.responseLang}`
         : '',
       otherCharsSummary ? `[동석 캐릭터 요약]\n${otherCharsSummary}` : '',
@@ -1674,7 +1676,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="space-y-1">
                   <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-between">
-                    <span>공유 세계관 (로어북)</span>
+                    <span>공유 세계관</span>
                     <button
                       type="button"
                       onClick={onOpenWorldviewEditor}
@@ -1894,7 +1896,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                 rows={2}
                 value={newRoomScenario}
                 onChange={(e) => setNewRoomScenario(e.target.value)}
-                placeholder="초기 상황/장면 설명 (선택 · 공유 세계관 시나리오와 함께 적용)"
+                placeholder="초기 상황·장면 설명 · 공유 세계관 시나리오와 함께 적용"
                 className="kora-input w-full rounded-xl p-2.5 text-xs text-slate-900 dark:text-white"
               />
 
@@ -2911,7 +2913,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                         className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left disabled:opacity-45"
                       >
                         <Sparkles className={`w-4 h-4 text-sky-400 shrink-0 ${isQuickSummarizing ? 'animate-spin' : ''}`} />
-                        <span>{isQuickSummarizing ? '대화 요약 중...' : '다자 대화 요약 (ML Kit)'}</span>
+                        <span>{isQuickSummarizing ? '대화 요약 중...' : '다자 대화 요약'}</span>
                       </button>
                     )}
 
@@ -2953,7 +2955,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                         className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left disabled:opacity-45"
                       >
                         <ImageIcon className="w-4 h-4 text-sky-400 shrink-0" />
-                        <span>{isQuickDescribingImage ? '이미지 설명 추출 중...' : '첨부 이미지 설명 (ML Kit)'}</span>
+                        <span>{isQuickDescribingImage ? '이미지 설명 추출 중...' : '첨부 이미지 설명'}</span>
                       </button>
                     )}
 

@@ -15,6 +15,7 @@ import type {
   RonaVideoProgress,
 } from '../sdk/ronaSdkTypes';
 import type { ActiveLlmRuntime, EngineSettings, ImageBackendMode } from '../types/studio';
+import { isDesktopApp } from './desktopBridgeAdapter';
 
 // ───────────── 서버 프리셋 타입 (rona-pc-server 의 /api/presets 와 1:1) ─────────────
 
@@ -310,7 +311,7 @@ export interface PcServerProbeResult {
   status?: PcServerStatus;
 }
 
-type PcSettings = Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken'>;
+type PcSettings = Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken' | 'pcServerEnabled'>;
 
 export const PC_SERVER_STAGE_LABELS = ['LLM 종료 중', '이미지 모델 로드 중', '생성 중', '메모리 정리 중'] as const;
 
@@ -339,24 +340,38 @@ function emitPcServerWarningToast(warnings: string[]): void {
 
 // ───────────── Server 모드 표현 (core 패키지와 타입 호환을 유지하기 위해 플래그로 표현) ─────────────
 
-export function isPcServerLlm(s: Pick<EngineSettings, 'pcServerLlmActive'>): boolean {
-  return s.pcServerLlmActive === true;
+export function isPcServerFeatureEnabled(
+  settings: Pick<EngineSettings, 'pcServerEnabled'>
+): boolean {
+  return isDesktopApp() ? true : settings.pcServerEnabled !== false;
 }
 
-export function isPcServerImage(s: Pick<EngineSettings, 'pcServerImageActive'>): boolean {
-  return s.pcServerImageActive === true;
+export function isPcServerLlm(
+  s: Pick<EngineSettings, 'pcServerLlmActive' | 'pcServerEnabled'>
+): boolean {
+  return isPcServerFeatureEnabled(s) && s.pcServerLlmActive === true;
+}
+
+export function isPcServerImage(
+  s: Pick<EngineSettings, 'pcServerImageActive' | 'pcServerEnabled'>
+): boolean {
+  return isPcServerFeatureEnabled(s) && s.pcServerImageActive === true;
 }
 
 export function getEffectiveLlmRuntime(
-  s: Pick<EngineSettings, 'activeLlmRuntime' | 'pcServerLlmActive'>
+  s: Pick<EngineSettings, 'activeLlmRuntime' | 'pcServerLlmActive' | 'pcServerEnabled'>
 ): ActiveLlmRuntime | 'server' {
-  return s.pcServerLlmActive === true ? 'server' : s.activeLlmRuntime;
+  return isPcServerLlm(s) ? 'server' : s.activeLlmRuntime;
 }
 
 export function getEffectiveImageBackend(
-  s: Pick<EngineSettings, 'imageBackend' | 'pcServerImageActive'>
+  s: Pick<EngineSettings, 'imageBackend' | 'pcServerImageActive' | 'pcServerEnabled'>
 ): ImageBackendMode | 'server' {
-  return s.pcServerImageActive === true ? 'server' : s.imageBackend;
+  if (isPcServerImage(s)) return 'server';
+  if (!isPcServerFeatureEnabled(s) && s.pcServerImageActive === true && s.imageBackend === 'custom_api') {
+    return 'sd';
+  }
+  return s.imageBackend;
 }
 
 /**
@@ -388,8 +403,10 @@ export function resolvePcServerBase(settings: Pick<EngineSettings, 'pcServerBase
     .replace(/\/(v1|api)$/i, '');
 }
 
-export function hasPcServerConfigured(settings: Pick<EngineSettings, 'pcServerBaseUrl'>): boolean {
-  return Boolean(resolvePcServerBase(settings));
+export function hasPcServerConfigured(
+  settings: Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerEnabled'>
+): boolean {
+  return isPcServerFeatureEnabled(settings) && Boolean(resolvePcServerBase(settings));
 }
 
 function createAbortError(): DOMException {
@@ -401,6 +418,9 @@ async function pcFetch(
   path: string,
   init: RequestInit & { timeoutMs?: number } = {}
 ): Promise<Response> {
+  if (!isPcServerFeatureEnabled(settings)) {
+    throw new Error('서버 연동이 꺼져 있습니다.');
+  }
   const base = resolvePcServerBase(settings);
   if (!base) throw new Error('PC 서버 주소를 먼저 입력해 주세요.');
   const nativeFetch = getNativeWebViewFetch();
@@ -529,6 +549,9 @@ export async function preloadPcServerLlm(
   settings: PcSettings & Partial<Pick<EngineSettings, 'pcServerLlmModelId'>>,
   signal?: AbortSignal
 ): Promise<PcServerPreloadResult> {
+  if (!isPcServerFeatureEnabled(settings)) {
+    return { ok: false, skipped: 'disabled' };
+  }
   if (!hasPcServerConfigured(settings)) {
     return { ok: false, skipped: 'unconfigured' };
   }
@@ -968,6 +991,7 @@ export async function syncPcServerCtxHints(
   settings: PcSettings & Partial<Pick<EngineSettings, 'pcServerLlmModelId'>>,
   opts: { force?: boolean; llmModelId?: string; signal?: AbortSignal } = {}
 ): Promise<number | undefined> {
+  if (!isPcServerFeatureEnabled(settings)) return undefined;
   const base = resolvePcServerBase(settings);
   if (!base) return undefined;
   hydrateCtxHintsFromStorage();
@@ -1501,6 +1525,15 @@ export async function generatePcServerVideo(
   onProgress?: (p: RonaVideoProgress) => void
 ): Promise<RonaVideoGenerateResponse> {
   const startedAt = Date.now();
+  if (!isPcServerFeatureEnabled(settings)) {
+    return {
+      ok: false,
+      ready: false,
+      status: 'not_connected',
+      mode: 'server',
+      message: '서버 연동이 꺼져 있습니다.',
+    };
+  }
   const base = resolvePcServerBase(settings);
   if (!base) {
     return {

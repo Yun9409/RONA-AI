@@ -1143,7 +1143,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                                 >
                                   {showRequiredMissing
                                     ? '미등록 — 파일 선택 필요'
-                                    : '미등록 (선택 사항)'}
+                                    : '사용 안 함'}
                                 </p>
                               )}
                             </div>
@@ -1171,7 +1171,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                       onChange={(e) =>
                         setAddSlotPaths((prev) => ({ ...prev, vaePath: e.target.value }))
                       }
-                      placeholder="수동 VAE 경로 직접 입력 시 입력 (선택 사항)"
+                      placeholder="수동 VAE 경로 직접 입력"
                       className="kora-input w-full h-8 px-2.5 rounded-lg text-[11px] font-mono text-slate-900 dark:text-white"
                     />
                   </div>
@@ -1222,7 +1222,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                        API 키 (선택)
+                        API 키
                       </label>
                       <div className="flex items-center gap-1">
                         <input

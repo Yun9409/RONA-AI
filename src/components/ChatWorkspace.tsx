@@ -1230,7 +1230,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       activeChar.mesExample?.trim()
         ? `[예시 대화]\n${evalPromptCbs(activeChar.mesExample, true)}`
         : '',
-      activeChar.responseLang && activeChar.responseLang !== '자동 (원문 유지)'
+      activeChar.responseLang &&
+      activeChar.responseLang !== '자동 (원문 유지)' &&
+      String(activeChar.responseLang) !== '원문 유지'
         ? `[응답 언어] ${activeChar.responseLang}`
         : '',
       activeToggles ? `[활성화된 RisuP 설정]\n${activeToggles}` : '',
@@ -2786,7 +2788,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       onUpdateSettings({ imgPositivePrompt: finalPrompt });
 
       const toolLabelMap: Record<EngineSettings['imageBackend'], string> = {
-        sd: '로컬 이미지 (SD)',
+        sd: '온디바이스 이미지',
         comfyui: 'ComfyUI',
         forge: 'WebUI Forge Neo',
         openrouter: 'OpenRouter',
@@ -2911,7 +2913,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       onUpdateSettings({ imgPositivePrompt: finalPrompt });
 
       const toolLabelMap: Record<EngineSettings['imageBackend'], string> = {
-        sd: '로컬 이미지 (SD)',
+        sd: '온디바이스 이미지',
         comfyui: 'ComfyUI',
         forge: 'WebUI Forge Neo',
         openrouter: 'OpenRouter',
@@ -3121,7 +3123,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     setSceneProgress(null);
 
     const toolLabelMap: Record<EngineSettings['imageBackend'], string> = {
-      sd: '로컬 이미지 (SD)',
+      sd: '온디바이스 이미지',
       comfyui: 'ComfyUI',
       forge: 'WebUI Forge Neo',
       openrouter: 'OpenRouter',
@@ -4662,7 +4664,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                          로컬 이미지 (SD) 연결 주소
+                          온디바이스 이미지 연결 주소
                         </label>
                         {onOpenSdStudio && (
                           <button
@@ -6269,7 +6271,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left disabled:opacity-50"
                 >
                   <Sparkles className={`w-4 h-4 text-sky-400 shrink-0 ${isQuickSummarizing ? 'animate-spin' : ''}`} />
-                  <span>{isQuickSummarizing ? '대화 요약 중...' : '대화 요약 (ML Kit)'}</span>
+                  <span>{isQuickSummarizing ? '대화 요약 중...' : '대화 요약'}</span>
                 </button>
               )}
 
@@ -6307,7 +6309,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left disabled:opacity-50"
                 >
                   <ImageIcon className="w-4 h-4 text-sky-400 shrink-0" />
-                  <span>{isQuickDescribingImage ? '이미지 설명 추출 중...' : '첨부 이미지 설명 (ML Kit)'}</span>
+                  <span>{isQuickDescribingImage ? '이미지 설명 추출 중...' : '첨부 이미지 설명'}</span>
                 </button>
               )}
 

@@ -65,7 +65,7 @@ const ENGINE_LABELS: Record<CustomAgentEngineMode, { label: string; desc: string
     desc: '온디바이스 AgentRunner · 네이티브 도구 호출',
   },
   local: {
-    label: '로컬 모델 (GGUF/LiteRT)',
+    label: '온디바이스 모델',
     desc: '기기에 설치된 로컬 LLM 사용',
   },
   api: {

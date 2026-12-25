@@ -33,7 +33,7 @@ const NAMESPACE_ITEMS: Array<{ id: SyncNamespace; label: string }> = [
 ];
 
 const SYNC_MODE_ITEMS: Array<{ id: RonaSyncMode; label: string }> = [
-  { id: 'auto_2m', label: '자동 (2분)' },
+  { id: 'auto_2m', label: '2분마다 자동' },
   { id: 'on_change', label: '변경 시만' },
   { id: 'manual', label: '수동 전용' },
 ];
@@ -179,7 +179,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
 
   return (
     <CollapsibleBlock
-      title="실시간 양방향 데이터 동기화 (RONA Sync)"
+      title="실시간 데이터 동기화"
       subtitle={subtitleText}
       defaultOpen={false}
       open={open}

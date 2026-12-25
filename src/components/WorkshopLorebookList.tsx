@@ -451,7 +451,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div className="space-y-1">
                         <label className="block text-[11px] text-slate-500 dark:text-[#9AA0A6]">
-                          발동 키워드 (쉼표 구분)
+                          발동 키워드 · 쉼표 구분
                         </label>
                         <CommaTokenInput
                           values={entry.keys || []}
@@ -462,7 +462,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                       </div>
                       <div className="space-y-1">
                         <label className="block text-[11px] text-slate-500 dark:text-[#9AA0A6]">
-                          별칭 · 동의어 (쉼표 구분)
+                          별칭 · 동의어 · 쉼표 구분
                         </label>
                         <CommaTokenInput
                           values={entry.aliases || []}

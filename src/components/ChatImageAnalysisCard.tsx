@@ -545,7 +545,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
             setHintManuallyEdited(true);
             setHintDraft(e.target.value);
           }}
-          placeholder="변형 요청 (선택 · 예: 이 그림과 비슷하게 하되 배경만 밤바다로 변경)"
+          placeholder="변형 요청 · 예: 이 그림과 비슷하게 하되 배경만 밤바다로 변경"
           className="kora-input w-full h-8 px-2.5 rounded-lg text-[11px] text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
         />
       </div>

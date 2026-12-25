@@ -753,7 +753,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
         value: '',
         label: isRequiredEmpty
           ? '미등록 — 허브 보관함에서 선택'
-          : opts?.placeholderEmpty || '미사용 (선택 안 함)',
+          : opts?.placeholderEmpty || '사용 안 함',
       },
       ...(!currentVal || sortedAssets.some((a) => a.path === currentVal)
         ? []
@@ -1083,7 +1083,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                      API 키 (선택)
+                      API 키
                     </label>
                     <input
                       type="password"
@@ -1217,10 +1217,10 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                   </div>
                   {renderHubComponentSlot('vaePath', 'VAE', {
                     required: draftMissing.missingVae,
-                    placeholderEmpty: '미등록 (선택 사항 · 내장 VAE 사용)',
+                    placeholderEmpty: '내장 VAE 사용',
                   })}
-                  {renderHubComponentSlot('taePath', 'TAE (Tiny AutoEncoder)', {
-                    placeholderEmpty: '선택 사항 (미사용)',
+                  {renderHubComponentSlot('taePath', 'TAE · Tiny AutoEncoder', {
+                    placeholderEmpty: '사용 안 함',
                   })}
                   {Boolean(draft.vaePath?.trim()) && Boolean(draft.taePath?.trim()) && (
                     <div className="sm:col-span-2 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-900/[0.03] dark:bg-white/[0.03] p-2.5 space-y-1.5">
@@ -1237,12 +1237,12 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           [
                             {
                               value: 'preview_only' as const,
-                              label: '프리뷰 전용 (원본 VAE 화질)',
+                              label: '프리뷰만 가속 · 원본 VAE 화질',
                               desc: '실시간 스텝 프리뷰만 TAE로 표시하고 출력은 원본 VAE로 디코딩',
                             },
                             {
                               value: 'fast_decode' as const,
-                              label: '고속 디코드 (TAE 출력 가속)',
+                              label: '고속 디코드 · TAE 출력',
                               desc: '출력 이미지 디코딩까지 TAE로 빠르게 처리',
                             },
                           ] as const
@@ -1292,10 +1292,10 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                     ['clipLPath', 'CLIP-L'],
                     ['clipGPath', 'CLIP-G'],
                     ['t5xxlPath', 'T5-XXL'],
-                    ['llmPath', 'LLM text encoder (GGUF)'],
-                    ['llmVisionPath', 'LLM vision encoder (mmproj)'],
-                    ['clipVisionPath', 'CLIP vision'],
-                    ['tokenizerPath', 'Tokenizer (tokenizer.json)'],
+                    ['llmPath', 'LLM 텍스트 인코더 · GGUF'],
+                    ['llmVisionPath', '비전 프로젝터 · mmproj'],
+                    ['clipVisionPath', 'CLIP 비전 인코더'],
+                    ['tokenizerPath', '토크나이저 · tokenizer.json'],
                   ] as const
                 ).map(([field, label]) => {
                   const slotMeta = draftFamilySlots.find((s) => s.field === field);
@@ -1309,7 +1309,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                     (field === 'tokenizerPath' && draftMissing.missingTokenizer);
                   return renderHubComponentSlot(field, label, {
                     required,
-                    placeholderEmpty: '미등록 (선택 사항)',
+                    placeholderEmpty: '사용 안 함',
                   });
                 })}
               </div>
@@ -1337,13 +1337,13 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                       const active = (draft.loraApplyMode || 'default') === mode;
                       const modeLabel =
                         mode === 'default'
-                          ? '기본값 (자동 · 권장)'
+                          ? '자동 · 권장'
                           : mode === 'immediately'
-                            ? 'immediately (사전 병합)'
+                            ? '사전 병합 · immediately'
                             : mode === 'at_runtime'
-                              ? 'at_runtime (런타임)'
+                              ? '런타임 적용 · at_runtime'
                               : mode === 'auto'
-                                ? 'auto (사전 병합 우선)'
+                                ? '자동 · 사전 병합 우선'
                                 : mode;
                       return (
                         <button
@@ -1468,8 +1468,8 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                                 })
                               }
                               className="text-slate-400 hover:text-rose-500 p-1"
-                              aria-label="고정 LoRA 목록에서 제거 (보관함 원본 유지)"
-                              title="고정 목록에서 제거 (보관함 원본 유지)"
+                              aria-label="목록에서 빼기"
+                              title="목록에서 빼기"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1574,14 +1574,14 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                                   type="text"
                                   value={editPinnedTriggers}
                                   onChange={(e) => setEditPinnedTriggers(e.target.value)}
-                                  placeholder="트리거워드 (쉼표 구분)"
+                                  placeholder="트리거워드 · 쉼표 구분"
                                   className="kora-input w-full h-8 px-2 rounded-lg text-[11px] font-mono text-slate-900 dark:text-white"
                                 />
                                 <input
                                   type="text"
                                   value={editPinnedBaseModel}
                                   onChange={(e) => setEditPinnedBaseModel(e.target.value)}
-                                  placeholder="베이스 모델 태그 (예: Illustrious, Pony, Flux.1 D)"
+                                  placeholder="베이스 모델 태그 · 예: Illustrious, Pony, Flux.1 D"
                                   className="kora-input w-full h-8 px-2 rounded-lg text-[11px] font-mono text-slate-900 dark:text-white"
                                 />
                                 <div className="flex items-center gap-1.5">
@@ -1867,7 +1867,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                         type="text"
                         value={newEmbPath}
                         onChange={(e) => setNewEmbPath(e.target.value)}
-                        placeholder="파일 경로 (선택)"
+                        placeholder="파일 경로"
                         className={`${inputCls} min-w-0`}
                       />
                     </div>
@@ -1903,7 +1903,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
             {renderAccordionHeader(
               'adapters',
               <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />,
-              '어댑터 (ControlNet · IP-Adapter)'
+              'ControlNet · 어댑터'
             )}
             {openSections.adapters && (
               <div className="px-3.5 pb-3.5 pt-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5 border-t border-slate-200/60 dark:border-white/[0.06]">
@@ -1917,7 +1917,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                   ] as const
                 ).map(([field, label]) =>
                   renderHubComponentSlot(field, label, {
-                    placeholderEmpty: '기본값 (미사용)',
+                    placeholderEmpty: '사용 안 함',
                   })
                 )}
               </div>

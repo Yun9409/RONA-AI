@@ -1483,7 +1483,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
 
                   <div className="space-y-1.5">
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                      간단한 설명 (선택)
+                      간단한 설명
                     </label>
                     <input
                       type="text"

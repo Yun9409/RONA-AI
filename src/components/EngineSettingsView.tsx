@@ -126,8 +126,10 @@ import {
   isExcludedImageModelPath,
   loadLoraMetadataMap,
   normalizeModelMatchKey,
+  normalizeSdStepCacheMode,
   resolveLoraVariantTag,
   resolveSdStudioSettings,
+  SD_STEP_CACHE_MODES,
   stripModelFileExtension,
   syncSdModelsRegistry,
 } from '../utils/sdStudioHelpers';
@@ -5100,6 +5102,60 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     })()}
                   </div>
                 </div>
+                {(settings.imageBackend === 'sd' || isPcServerImage(settings)) && (() => {
+                  const currentCacheMode = normalizeSdStepCacheMode(sdStudio.stepCache?.mode);
+                  const isActiveCacheMode =
+                    currentCacheMode !== 'default' && currentCacheMode !== 'disabled';
+                  const isLowStepAutoBypass =
+                    isActiveCacheMode &&
+                    Number(settings.imgSteps) <= 8 &&
+                    sdStudio.stepCache?.allowLowStepCache !== true;
+                  const stepCacheLabels: Record<string, string> = {
+                    default: '기본값',
+                    disabled: '사용 안 함',
+                    easycache: 'EasyCache',
+                    ucache: 'UCache',
+                    dbcache: 'DBCache',
+                    taylorseer: 'TaylorSeer',
+                    'cache-dit': 'Cache-DiT',
+                    spectrum: 'Spectrum',
+                  };
+                  return (
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] text-slate-600 dark:text-slate-300">
+                        DiT 스텝 캐시 (Step Cache)
+                      </label>
+                      <select
+                        value={currentCacheMode}
+                        onChange={(e) => {
+                          const nextMode = normalizeSdStepCacheMode(e.target.value);
+                          onUpdateSettings({
+                            sdStudio: {
+                              ...sdStudio,
+                              stepCache: {
+                                ...sdStudio.stepCache,
+                                mode: nextMode,
+                              },
+                            },
+                          });
+                        }}
+                        className={numInputClass}
+                        aria-label="DiT 스텝 캐시 모드 선택"
+                      >
+                        {SD_STEP_CACHE_MODES.map((m) => (
+                          <option key={m} value={m}>
+                            {stepCacheLabels[m] || m}
+                          </option>
+                        ))}
+                      </select>
+                      {isLowStepAutoBypass && (
+                        <p className="text-[10.5px] text-amber-600 dark:text-amber-300 leading-snug">
+                          8스텝 이하 고속 모델에서는 화질 보호를 위해 스텝 캐시가 자동 생략됩니다
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
                 <div className="space-y-1">
                   <label className="block text-[11px] text-slate-600 dark:text-slate-300">
                     기본 Negative 프롬프트 (비우거나 워크플로우 원본 유지 ON 시 미덮어쓰기)
@@ -5119,6 +5175,11 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     placeholder="lowres, worst quality, bad anatomy..."
                     className="w-full px-3 py-2 rounded-lg kora-glass-input text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 resize-y"
                   />
+                  {Number(settings.imgCfgScale) <= 1.0 && (
+                    <p className="text-[10.5px] text-amber-600 dark:text-amber-300 leading-snug">
+                      CFG 1.0 이하에서는 부정 프롬프트가 반영되지 않습니다
+                    </p>
+                  )}
                   <PromptTagAutocompleteDropdown
                     value={settings.imgNegativePrompt || ''}
                     onChange={(next) => onUpdateSettings({ imgNegativePrompt: next })}

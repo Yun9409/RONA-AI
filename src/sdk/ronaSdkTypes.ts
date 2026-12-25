@@ -676,6 +676,7 @@ export interface RonaSdStudioSnapshot {
   ontologyAdviceEnabled?: boolean;
   vramBudgetMb?: number;
   vaeTiling?: string;
+  stepCache?: Record<string, unknown>;
   flashAttn?: string;
   offloadParamsToCpu?: string;
   keepClipOnCpu?: string;

@@ -1,5 +1,10 @@
 import { getNativeWebViewFetch, normalizeUrl, sanitizeBearerToken } from '@rona/core-ai';
-import type { GenerateImageParams, GenerateImageResult } from '@rona/core-image-hub';
+import {
+  buildActiveSdPayloadExtensions,
+  resolveSdStudioSettings,
+  type GenerateImageParams,
+  type GenerateImageResult,
+} from '@rona/core-image-hub';
 import type {
   RonaServerModelsCatalog,
   RonaServerStatusSnapshot,
@@ -79,6 +84,7 @@ export type PcServerSdLoraApplyMode = 'auto' | 'merge' | 'forward' | 'immediatel
 export interface PcServerSdPreset {
   flash_attn: boolean | string;
   flash_attn_mode?: string;
+  attn_type?: string;
   offload_to_cpu: boolean;
   clip_on_cpu: boolean;
   vae_on_cpu: boolean;
@@ -1072,7 +1078,22 @@ export async function generatePcServerImage(
     else outer.addEventListener('abort', onOuterAbort, { once: true });
   }
   const startedAt = Date.now();
-  const sd = settings.sdStudio;
+  const sd = resolveSdStudioSettings(settings.sdStudio);
+  const pcUpscaler = (settings.pcServerSdUpscalerModel || sd.hiresFix?.upscalerModel || '').trim();
+  const effectiveSettingsForExt: EngineSettings = {
+    ...settings,
+    sdStudio: {
+      ...sd,
+      hiresFix: {
+        ...sd.hiresFix,
+        ...(pcUpscaler ? { upscalerModel: pcUpscaler } : {}),
+      },
+    },
+  };
+  const sdExtensions = buildActiveSdPayloadExtensions(effectiveSettingsForExt, {
+    controlNetImageDataUrl: params.sdControlNetImageDataUrl,
+    ipAdapterImageDataUrl: params.sdIpAdapterImageDataUrl,
+  });
   const loras = (settings.activeLoras || [])
     .filter((l) => {
       if (!l || l.enabled === false) return false;
@@ -1100,10 +1121,19 @@ export async function generatePcServerImage(
     seed: settings.imgSeed,
     sampler: settings.imgSampler && settings.imgSampler !== 'default' ? settings.imgSampler : undefined,
     scheduler: settings.imgScheduler && settings.imgScheduler !== 'default' ? settings.imgScheduler : undefined,
-    clip_skip: (sd?.generationOptions?.clipSkip ?? 0) > 0 ? sd?.generationOptions?.clipSkip : undefined,
+    clip_skip: (sd.generationOptions?.clipSkip ?? 0) > 0 ? sd.generationOptions?.clipSkip : undefined,
     flow_shift:
-      typeof sd?.advancedSampling?.flowShift === 'number' && Number.isFinite(sd.advancedSampling.flowShift)
+      typeof sd.advancedSampling?.flowShift === 'number' && Number.isFinite(sd.advancedSampling.flowShift)
         ? sd.advancedSampling.flowShift
+        : undefined,
+    timestep_shift:
+      typeof sd.advancedSampling?.timestepShift === 'number' && Number.isFinite(sd.advancedSampling.timestepShift)
+        ? sd.advancedSampling.timestepShift
+        : undefined,
+    custom_sigmas: sd.advancedSampling?.customSigmas?.trim() || undefined,
+    eta:
+      typeof sd.advancedSampling?.eta === 'number' && Number.isFinite(sd.advancedSampling.eta)
+        ? sd.advancedSampling.eta
         : undefined,
     distilled_guidance:
       typeof settings.imgDistilledCfg === 'number' && Number.isFinite(settings.imgDistilledCfg)
@@ -1118,6 +1148,10 @@ export async function generatePcServerImage(
     loras,
     init_image: params.initImageDataUrl || undefined,
     denoising_strength: params.initImageDataUrl ? settings.imgDenoisingStrength : undefined,
+    ...(sdExtensions.topLevel.enable_hr !== undefined
+      ? { enable_hr: sdExtensions.topLevel.enable_hr }
+      : {}),
+    ...(sdExtensions.sdcppExt ? { sdcpp_ext: sdExtensions.sdcppExt } : {}),
   };
   let jobId = '';
   try {

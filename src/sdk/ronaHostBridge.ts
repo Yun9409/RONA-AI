@@ -116,6 +116,8 @@ import {
   loadLoraMetadataMap,
   loadVaultAssetDisplayNames,
   normalizeModelVariantTag,
+  normalizeSdStepCacheConfig,
+  normalizeSdStepCacheMode,
   resolveLoraDisplayName,
   resolveLoraVariantTag,
   resolveSdModelDisplayName,
@@ -722,6 +724,7 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
     desktopImageTarget: settings.desktopImageTarget === 'mobile_node' ? 'mobile_node' : 'local_cuda',
     vramBudgetMb: selected?.vramBudgetMb,
     vaeTiling: studio.vaeTiling?.enabled || selected?.vaeTilingDefault || 'default',
+    stepCache: { ...normalizeSdStepCacheConfig(studio.stepCache) } as Record<string, unknown>,
     flashAttn: selected?.flashAttn || 'default',
     offloadParamsToCpu: selected?.offloadParamsToCpu || 'default',
     keepClipOnCpu: selected?.keepClipOnCpu || 'default',
@@ -958,15 +961,22 @@ function startHostBridgeImageGeneration(input: {
               usedSeeds: usedBatchSeeds,
             });
             const iterStudio = resolveSdStudioSettings(input.effSettings.sdStudio);
-            const isServerTarget =
-              isPcServerImage(input.effSettings) ||
-              (isDesktopApp() && input.effSettings.desktopImageTarget === 'mobile_node');
+            const isMobileNodeTarget =
+              isDesktopApp() && input.effSettings.desktopImageTarget === 'mobile_node';
+            const isPcServerTarget = isPcServerImage(input.effSettings) && !isMobileNodeTarget;
+            const isServerTarget = isPcServerTarget || isMobileNodeTarget;
+            const isExternalA1111 =
+              !isServerTarget &&
+              input.effSettings.imageBackend === 'sd' &&
+              /\/sdapi\/v1/i.test((input.effSettings.sdBaseUrl || '').trim());
             const selectedLocalModel = !isServerTarget
               ? getSelectedSdModelConfig(input.effSettings)
               : null;
             const hiresPlan = resolveHiresFixExecutionPlan({
               hiresFixEnabled: iterStudio.hiresFix?.enabled === 'on',
               isServerTarget,
+              isMobileNodeTarget,
+              isExternalA1111,
               imageBackend: input.effSettings.imageBackend,
               selectedModelKind: selectedLocalModel?.kind,
               baseWidth: input.effSettings.imgWidth,
@@ -978,6 +988,9 @@ function startHostBridgeImageGeneration(input: {
             });
             const useNativeHiresFix = hiresPlan.mode === 'native_sd_server';
             const clientTwoStageHiresActive = hiresPlan.mode === 'client_two_stage';
+            const nativePcUpscaler = isPcServerTarget
+              ? (input.effSettings.pcServerSdUpscalerModel || iterStudio.hiresFix?.upscalerModel || '').trim()
+              : (iterStudio.hiresFix?.upscalerModel || '').trim();
             const iterSettings: EngineSettings = {
               ...input.effSettings,
               imgSeed: iterSeed,
@@ -988,6 +1001,7 @@ function startHostBridgeImageGeneration(input: {
                   ? {
                       ...iterStudio.hiresFix,
                       enabled: 'on',
+                      ...(nativePcUpscaler ? { upscalerModel: nativePcUpscaler } : {}),
                       scale: hiresPlan.scale,
                       width: hiresPlan.targetWidth,
                       height: hiresPlan.targetHeight,
@@ -2084,6 +2098,26 @@ export function createRonaHostBridge(
           ...nextStudio.hiresFix,
           tileSize: normTile,
         },
+      };
+      studioChanged = true;
+    }
+    const rawStepCacheObj =
+      fields.stepCache && typeof fields.stepCache === 'object'
+        ? (fields.stepCache as Record<string, unknown>)
+        : null;
+    if (rawStepCacheObj || typeof fields.stepCacheMode === 'string') {
+      nextStudio = {
+        ...nextStudio,
+        stepCache: normalizeSdStepCacheConfig(
+          {
+            ...nextStudio.stepCache,
+            ...(rawStepCacheObj || {}),
+            ...(typeof fields.stepCacheMode === 'string'
+              ? { mode: normalizeSdStepCacheMode(fields.stepCacheMode) }
+              : {}),
+          },
+          nextStudio.stepCache
+        ),
       };
       studioChanged = true;
     }

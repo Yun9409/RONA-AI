@@ -201,6 +201,8 @@ export function resolveHiresFixExecutionPlan(options: {
   isServerTarget: boolean;
   imageBackend: string;
   selectedModelKind?: string;
+  isMobileNodeTarget?: boolean;
+  isExternalA1111?: boolean;
   baseWidth: number;
   baseHeight: number;
   baseSteps: number;
@@ -227,12 +229,23 @@ export function resolveHiresFixExecutionPlan(options: {
     };
   }
 
-  // Local sd-server natively executes 2-stage Hires.fix in a single request;
-  // never run the client ESRGAN + img2img 2nd pass on top of it.
-  const supportsNativeSdServerHires =
+  // Local sd-server and RONA PC Server (/api/sd/generate -> sd-server) natively execute
+  // 2-stage Hires.fix in a single request; keep client 2-stage only for external A1111,
+  // mobile node proxy, or non-sd backends.
+  const isLocalNativeSdServer =
     !options.isServerTarget &&
     options.imageBackend === 'sd' &&
-    options.selectedModelKind !== 'api';
+    options.selectedModelKind !== 'api' &&
+    options.isExternalA1111 !== true;
+  const isPcServerNativeSd =
+    options.isServerTarget &&
+    options.isMobileNodeTarget !== true &&
+    options.isExternalA1111 !== true &&
+    options.selectedModelKind !== 'api' &&
+    (options.imageBackend === 'sd' ||
+      options.imageBackend === 'server' ||
+      options.imageBackend === 'custom_api');
+  const supportsNativeSdServerHires = isLocalNativeSdServer || isPcServerNativeSd;
 
   return {
     mode: supportsNativeSdServerHires ? 'native_sd_server' : 'client_two_stage',

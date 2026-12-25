@@ -8871,16 +8871,17 @@ public class KoraOnDevicePlugin extends Plugin {
                 || (sdDetectedHexagonArch == 0 && parseQualcommFlagshipSeries(getDetectedSocUpper()) >= 8840);
             if (explicitForceOffload || isSafeOrCompat) {
                 paramsBackendArg = "all=disk";
-            } else if (isHexagonV81OrNewer
-                && ditPlusVaeBytes > 0L
-                && ditPlusVaeBytes <= 5_200_000_000L) {
+            } else if (isHexagonV81OrNewer) {
                 if (totalWeightBytes > 0L
-                    && totalWeightBytes <= 4_800_000_000L
+                    && totalWeightBytes <= 5_800_000_000L
                     && rawMemAvailBytes >= (totalWeightBytes + 1_900_000_000L)) {
                     paramsBackendArg = "resident";
-                } else if (rawMemAvailBytes >= (ditPlusVaeBytes + 1_750_000_000L)) {
+                } else if (ditPlusVaeBytes > 0L
+                    && ditPlusVaeBytes <= 6_600_000_000L
+                    && rawMemAvailBytes >= (ditPlusVaeBytes + 1_850_000_000L)) {
                     paramsBackendArg = "te=disk";
                 } else if (vaeWeightBytes > 0L
+                    && vaeWeightBytes <= 1_300_000_000L
                     && rawMemAvailBytes >= (vaeWeightBytes + 3_200_000_000L)) {
                     paramsBackendArg = "diffusion=disk,te=disk";
                 } else {

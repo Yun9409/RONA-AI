@@ -388,6 +388,11 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
                 }}
                 className="kora-input w-full rounded-xl p-2.5 text-xs font-mono text-slate-800 dark:text-slate-200 leading-relaxed"
               />
+              {Number(cfgScale) <= 1.0 && (
+                <p className="text-[10.5px] text-amber-600 dark:text-amber-300 mt-1 leading-snug">
+                  CFG 1.0 이하에서는 부정 프롬프트가 반영되지 않습니다
+                </p>
+              )}
               <PromptTagAutocompleteDropdown
                 value={negative}
                 onChange={setNegative}

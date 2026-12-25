@@ -95,6 +95,14 @@ const SD_FLASH_ATTN_PRESETS: Array<[string, string]> = [
   ['auto', '자동'],
 ];
 
+const SD_ATTN_TYPE_OPTS: Array<[string, string]> = [
+  ['', '기본값 (Flash Attention 따름)'],
+  ['flash', 'Flash Attention (flash)'],
+  ['sage', 'SageAttention (sage)'],
+  ['sage2', 'SageAttention 2 (sage2)'],
+  ['sage2++', 'SageAttention 2++ (sage2++)'],
+];
+
 const SD_LORA_APPLY_OPTS: Array<[string, string]> = [
   ['auto', '자동 권장'],
   ['merge', '가중치 병합'],
@@ -202,6 +210,13 @@ const SD_PRIMARY_SECTIONS: SectionDef[] = [
         kind: 'select',
         opts: SD_FLASH_ATTN_PRESETS,
         hint: '확산 모델과 VAE에 Flash Attention을 적용해 속도와 메모리를 개선합니다.',
+      },
+      {
+        key: 'attn_type',
+        label: '어텐션 방식 (--attn-type)',
+        kind: 'select',
+        opts: SD_ATTN_TYPE_OPTS,
+        hint: '최신 sd-server에서 SageAttention(sage/sage2/sage2++) 또는 Flash를 선택합니다.',
       },
       {
         key: 'conditioning_cache_size',
@@ -577,6 +592,7 @@ function normalizeSdDraft(src: PcServerSdPreset, graceSec: number): PcServerSdEn
     ...src,
     flash_attn: src.flash_attn ?? false,
     flash_attn_mode: src.flash_attn_mode ?? '',
+    attn_type: src.attn_type ?? '',
     vae_tile_overlap:
       typeof src.vae_tile_overlap === 'number' && Number.isFinite(src.vae_tile_overlap) ? src.vae_tile_overlap : 0.125,
     lora_apply_mode: normalizeSdLoraModeForUi(src.lora_apply_mode),

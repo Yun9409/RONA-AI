@@ -2698,6 +2698,11 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                             placeholder="부정 프롬프트 (선택)"
                             className="w-full rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/80 dark:border-white/[0.1] p-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#3B9EFF]/60 resize-y"
                           />
+                          {Number(settings.imgCfgScale) <= 1.0 && (
+                            <p className="text-[10.5px] text-amber-600 dark:text-amber-300 leading-snug">
+                              CFG 1.0 이하에서는 부정 프롬프트가 반영되지 않습니다
+                            </p>
+                          )}
                           <PromptTagAutocompleteDropdown
                             value={remixNegativeDraft}
                             onChange={setRemixNegativeDraft}

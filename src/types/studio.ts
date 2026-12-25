@@ -323,6 +323,13 @@ export interface SdStepCacheConfig {
   maxContinuousCachedSteps?: number;
   scmMask?: string;
   scmPolicy?: string;
+  spectrumW?: number;
+  spectrumM?: number;
+  spectrumLam?: number;
+  spectrumWindow?: number;
+  spectrumFlex?: number;
+  spectrumStopPercent?: number;
+  allowLowStepCache?: boolean;
 }
 
 export interface SdSharedStoragePaths {

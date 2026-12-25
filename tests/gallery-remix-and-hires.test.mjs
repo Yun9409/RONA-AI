@@ -115,7 +115,7 @@ describe('RONA-AI gallery aspect ratio, batch seed uniqueness & Hires.fix helper
     assert.equal(helpers.resolveHiresFixSteps(12, 24), 12);
   });
 
-  it('prevents native sd-server Hires.fix double-execution while preserving client 2-stage fallback for non-native backends', () => {
+  it('uses native sd-server Hires.fix for both local sd-server and RONA PC server while preserving client 2-stage for external A1111, mobile node, and non-sd backends', () => {
     // Local sd-server runs native Hires.fix in a single pass — never client 2-stage
     const nativePlan = helpers.resolveHiresFixExecutionPlan({
       hiresFixEnabled: true,
@@ -134,8 +134,24 @@ describe('RONA-AI gallery aspect ratio, batch seed uniqueness & Hires.fix helper
     assert.equal(nativePlan.targetHeight, 1152);
     assert.equal(nativePlan.steps, 4);
 
-    // PC server / non-native backend uses client 2-stage img2img with exact target resolution
-    const pcServerPlan = helpers.resolveHiresFixExecutionPlan({
+    // RONA PC server target (imageBackend='sd' or 'custom_api'/'server') uses native sd-server single-pass Hires.fix
+    const pcServerSdPlan = helpers.resolveHiresFixExecutionPlan({
+      hiresFixEnabled: true,
+      isServerTarget: true,
+      imageBackend: 'sd',
+      baseWidth: 832,
+      baseHeight: 1216,
+      baseSteps: 20,
+      rawScale: 1.5,
+      rawDenoise: 0.35,
+      rawSteps: 0,
+    });
+    assert.equal(pcServerSdPlan.mode, 'native_sd_server');
+    assert.equal(pcServerSdPlan.targetWidth, 1280);
+    assert.equal(pcServerSdPlan.targetHeight, 1856);
+    assert.equal(pcServerSdPlan.steps, 10);
+
+    const pcServerActivePlan = helpers.resolveHiresFixExecutionPlan({
       hiresFixEnabled: true,
       isServerTarget: true,
       imageBackend: 'custom_api',
@@ -146,10 +162,44 @@ describe('RONA-AI gallery aspect ratio, batch seed uniqueness & Hires.fix helper
       rawDenoise: 0.35,
       rawSteps: 0,
     });
-    assert.equal(pcServerPlan.mode, 'client_two_stage');
-    assert.equal(pcServerPlan.targetWidth, 1728);
-    assert.equal(pcServerPlan.targetHeight, 1152);
-    assert.equal(pcServerPlan.steps, 10);
+    assert.equal(pcServerActivePlan.mode, 'native_sd_server');
+    assert.equal(pcServerActivePlan.targetWidth, 1728);
+    assert.equal(pcServerActivePlan.targetHeight, 1152);
+    assert.equal(pcServerActivePlan.steps, 10);
+
+    // External A1111 direct URL keeps client 2-stage
+    const externalA1111Plan = helpers.resolveHiresFixExecutionPlan({
+      hiresFixEnabled: true,
+      isServerTarget: false,
+      isExternalA1111: true,
+      imageBackend: 'sd',
+      baseWidth: 1152,
+      baseHeight: 768,
+      baseSteps: 20,
+    });
+    assert.equal(externalA1111Plan.mode, 'client_two_stage');
+
+    // Non-native cloud / Forge / ComfyUI / mobile-node backends keep client 2-stage
+    const nonNativePlan = helpers.resolveHiresFixExecutionPlan({
+      hiresFixEnabled: true,
+      isServerTarget: false,
+      imageBackend: 'custom_api',
+      baseWidth: 1152,
+      baseHeight: 768,
+      baseSteps: 20,
+    });
+    assert.equal(nonNativePlan.mode, 'client_two_stage');
+
+    const mobileNodePlan = helpers.resolveHiresFixExecutionPlan({
+      hiresFixEnabled: true,
+      isServerTarget: true,
+      isMobileNodeTarget: true,
+      imageBackend: 'custom_api',
+      baseWidth: 1152,
+      baseHeight: 768,
+      baseSteps: 20,
+    });
+    assert.equal(mobileNodePlan.mode, 'client_two_stage');
 
     // Disabled Hires.fix -> off
     const offPlan = helpers.resolveHiresFixExecutionPlan({
@@ -161,6 +211,27 @@ describe('RONA-AI gallery aspect ratio, batch seed uniqueness & Hires.fix helper
       baseSteps: 20,
     });
     assert.equal(offPlan.mode, 'off');
+  });
+
+  it('wires step cache UI (cache-dit/spectrum), low-step notice, CFG<=1.0 negative hint, and Hexagon v81 params-backend thresholds', () => {
+    const settingsSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'EngineSettingsView.tsx'), 'utf8');
+    assert.ok(settingsSrc.includes("'cache-dit': 'Cache-DiT'"));
+    assert.ok(settingsSrc.includes("spectrum: 'Spectrum'"));
+    assert.ok(settingsSrc.includes('8스텝 이하 고속 모델에서는 화질 보호를 위해 스텝 캐시가 자동 생략됩니다'));
+    assert.ok(settingsSrc.includes('CFG 1.0 이하에서는 부정 프롬프트가 반영되지 않습니다'));
+
+    const pcClientSrc = readFileSync(path.join(repoRoot, 'src', 'utils', 'pcServerClient.ts'), 'utf8');
+    assert.ok(pcClientSrc.includes('buildActiveSdPayloadExtensions'));
+    assert.ok(pcClientSrc.includes('sdcpp_ext'));
+
+    const javaSrc = readFileSync(
+      path.join(repoRoot, 'android', 'app', 'src', 'main', 'java', 'com', 'korastudio', 'app', 'KoraOnDevicePlugin.java'),
+      'utf8'
+    );
+    assert.ok(javaSrc.includes('totalWeightBytes <= 5_800_000_000L'));
+    assert.ok(javaSrc.includes('ditPlusVaeBytes <= 6_600_000_000L'));
+    assert.ok(javaSrc.includes('rawMemAvailBytes >= (ditPlusVaeBytes + 1_850_000_000L)'));
+    assert.ok(javaSrc.includes('vaeWeightBytes <= 1_300_000_000L'));
   });
 
   it('syncs all >60 unsynced gallery items newest-first and builds raw binary PUT upload init', () => {

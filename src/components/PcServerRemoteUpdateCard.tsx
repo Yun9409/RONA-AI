@@ -178,7 +178,7 @@ export const PcServerRemoteUpdateCard: React.FC<PcServerRemoteUpdateCardProps> =
       setStatusMessage(
         res.update.updateAvailable
           ? `새 버전 v${res.update.latestVersion}으로 업데이트할 수 있습니다.`
-          : `현재 최신 버전(v${res.update.currentVersion})을 사용 중입니다.`
+          : `현재 최신 버전 v${res.update.currentVersion}을 사용 중입니다.`
       );
     } catch (err) {
       if (!mountedRef.current) return;
@@ -287,7 +287,7 @@ export const PcServerRemoteUpdateCard: React.FC<PcServerRemoteUpdateCardProps> =
           }
           if (polled.update.status === 'up_to_date') {
             setPhase('idle');
-            setStatusMessage(`현재 최신 버전(v${polled.update.currentVersion})을 사용 중입니다.`);
+            setStatusMessage(`현재 최신 버전 v${polled.update.currentVersion}을 사용 중입니다.`);
             return;
           }
           if (polled.update.status === 'error') {

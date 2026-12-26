@@ -167,7 +167,7 @@ export function resolveHiresFixSteps(configuredSteps: unknown, baseSteps: number
   }
   const safeBase = Number.isFinite(baseSteps) && baseSteps > 0 ? Math.round(baseSteps) : 20;
   if (safeBase <= 8) {
-    return Math.max(2, safeBase);
+    return Math.max(2, Math.ceil(safeBase * 0.5));
   }
   return Math.max(4, Math.round(safeBase * 0.5));
 }

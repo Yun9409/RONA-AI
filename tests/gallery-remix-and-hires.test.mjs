@@ -99,10 +99,10 @@ describe('RONA-AI gallery aspect ratio, batch seed uniqueness & Hires.fix helper
     assert.equal(helpers.normalizeHiresFixStepsInput(undefined), 0);
     assert.equal(helpers.normalizeHiresFixStepsInput(0), 0);
 
-    // Turbo / 4-step / lightning (steps <= 8): keep base steps (min 2)
-    assert.equal(helpers.resolveHiresFixSteps(0, 4), 4);
-    assert.equal(helpers.resolveHiresFixSteps(undefined, 4), 4);
-    assert.equal(helpers.resolveHiresFixSteps(0, 8), 8);
+    // Turbo / 4-step / lightning (steps <= 8): half steps (ceil, min 2)
+    assert.equal(helpers.resolveHiresFixSteps(0, 4), 2);
+    assert.equal(helpers.resolveHiresFixSteps(undefined, 4), 2);
+    assert.equal(helpers.resolveHiresFixSteps(0, 8), 4);
     assert.equal(helpers.resolveHiresFixSteps(0, 1), 2);
 
     // Normal models (steps > 8): Math.max(4, Math.round(steps * 0.5))
@@ -132,7 +132,7 @@ describe('RONA-AI gallery aspect ratio, batch seed uniqueness & Hires.fix helper
     assert.equal(nativePlan.mode, 'native_sd_server');
     assert.equal(nativePlan.targetWidth, 1728);
     assert.equal(nativePlan.targetHeight, 1152);
-    assert.equal(nativePlan.steps, 4);
+    assert.equal(nativePlan.steps, 2);
 
     // RONA PC server target (imageBackend='sd' or 'custom_api'/'server') uses native sd-server single-pass Hires.fix
     const pcServerSdPlan = helpers.resolveHiresFixExecutionPlan({

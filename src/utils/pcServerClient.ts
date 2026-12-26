@@ -1159,7 +1159,9 @@ interface PcSdJob {
   stageElapsedMs?: number;
   stageTeMs?: number;
   stageDitMs?: number;
+  stageHiresMs?: number;
   stageVaeMs?: number;
+  stageUpscaleMs?: number;
   previewDataUrl?: string | null;
   previewStep?: number;
   error: string | null;
@@ -1334,7 +1336,9 @@ export async function generatePcServerImage(
         stageElapsedMs: typeof job.stageElapsedMs === 'number' ? job.stageElapsedMs : undefined,
         ...(typeof job.stageTeMs === 'number' ? { stageTeMs: job.stageTeMs } : {}),
         ...(typeof job.stageDitMs === 'number' ? { stageDitMs: job.stageDitMs } : {}),
+        ...(typeof job.stageHiresMs === 'number' ? { stageHiresMs: job.stageHiresMs } : {}),
         ...(typeof job.stageVaeMs === 'number' ? { stageVaeMs: job.stageVaeMs } : {}),
+        ...(typeof job.stageUpscaleMs === 'number' ? { stageUpscaleMs: job.stageUpscaleMs } : {}),
         alive: job.status === 'running',
         accelerator: 'PC GPU 서버',
         ...(Array.isArray(job.warnings) && job.warnings.length > 0
@@ -1363,7 +1367,7 @@ export async function generatePcServerImage(
       seed: job.seed,
       model: resolvedModel,
       backend: 'custom_api',
-      timingSummary: `총 ${(elapsed / 1000).toFixed(1)}초 (PC 서버)`,
+      timingSummary: `총 ${(elapsed / 1000).toFixed(1)}초 · PC 서버`,
       width: job.width,
       height: job.height,
       fileSize: bytes.length,

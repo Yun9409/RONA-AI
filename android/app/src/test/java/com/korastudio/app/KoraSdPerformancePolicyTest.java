@@ -48,12 +48,19 @@ public class KoraSdPerformancePolicyTest {
         );
         assertEquals("te=disk", at1700Mb);
 
-        String below1700Mb = KoraOnDevicePlugin.resolveSdParamsBackendArg(
+        String ditResidentTier = KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, true,
             totalBytes, ditPlusVae, vaeBytes, ditPlusVae + 1_650_000_000L,
             false, false, false
         );
-        assertEquals("diffusion=disk,te=disk", below1700Mb);
+        assertEquals("te=disk,vae=disk", ditResidentTier);
+
+        String vaeResidentTier = KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, true, false, true,
+            totalBytes, ditPlusVae, vaeBytes, 6_800_000_000L,
+            false, false, false
+        );
+        assertEquals("diffusion=disk,te=disk", vaeResidentTier);
     }
 
     @Test

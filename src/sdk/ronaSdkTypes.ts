@@ -199,6 +199,8 @@ export interface RonaImageGenerateRequest {
   hiresFixScale?: 1.5 | 2;
   hiresFixDenoise?: number;
   hiresFixSteps?: number;
+  hiresFixUpscaler?: string;
+  hiresUpscaleMode?: 'latent' | 'esrgan';
   saveToGallery?: boolean;
   signal?: AbortSignal;
   onProgress?: (progress: RonaImageProgress) => void;
@@ -648,6 +650,8 @@ export interface RonaSdStudioSnapshot {
   hiresFixScale?: 1.5 | 2;
   hiresFixDenoise?: number;
   hiresFixSteps?: number;
+  hiresFixUpscaler?: string;
+  hiresUpscaleMode?: 'latent' | 'esrgan';
   hiresUpscalerModel?: string;
   hiresTileSize?: number;
   remoteUpscalers?: string[];

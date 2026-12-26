@@ -803,6 +803,11 @@ export async function buildSdStudioSnapshot(
     hiresFixScale: normalizeHiresFixScale(studio.hiresFix?.scale),
     hiresFixDenoise: clampHiresFixDenoise(studio.hiresFix?.denoisingStrength),
     hiresFixSteps: normalizeHiresFixStepsInput(studio.hiresFix?.steps),
+    hiresUpscaleMode:
+      /^(esrgan|model)$/i.test((studio.hiresFix?.upscaler || '').trim()) ? 'esrgan' : 'latent',
+    hiresFixUpscaler: /^(esrgan|model)$/i.test((studio.hiresFix?.upscaler || '').trim())
+      ? 'esrgan'
+      : 'Latent (bicubic antialiased)',
     hiresUpscalerModel: isServerImg
       ? settings.pcServerSdUpscalerModel || ''
       : studio.hiresFix?.upscalerModel || '',
@@ -1105,11 +1110,20 @@ function startHostBridgeImageGeneration(input: {
             const nativePcUpscaler = isPcServerTarget
               ? (input.effSettings.pcServerSdUpscalerModel || iterStudio.hiresFix?.upscalerModel || '').trim()
               : (iterStudio.hiresFix?.upscalerModel || '').trim();
+            const rawIterHiresUp = (iterStudio.hiresFix?.upscaler || '').trim();
+            const effectiveNativeHiresUpscaler = /^(esrgan|model)$/i.test(rawIterHiresUp)
+              ? 'esrgan'
+              : rawIterHiresUp &&
+                  rawIterHiresUp.toLowerCase() !== 'default' &&
+                  !/^(none|null|off|disabled)$/i.test(rawIterHiresUp)
+                ? rawIterHiresUp
+                : 'Latent (bicubic antialiased)';
             const iterSettings: EngineSettings = {
               ...input.effSettings,
               imgSeed: iterSeed,
               sdStudio: {
                 ...iterStudio,
+                ...(useNativeHiresFix ? { autoUpscale: false } : {}),
                 sdPerModelSettings: {},
                 generationOptions: {
                   ...iterStudio.generationOptions,
@@ -1119,6 +1133,7 @@ function startHostBridgeImageGeneration(input: {
                   ? {
                       ...iterStudio.hiresFix,
                       enabled: 'on',
+                      upscaler: effectiveNativeHiresUpscaler,
                       ...(nativePcUpscaler ? { upscalerModel: nativePcUpscaler } : {}),
                       scale: hiresPlan.scale,
                       width: hiresPlan.targetWidth,
@@ -1473,7 +1488,7 @@ function startHostBridgeImageGeneration(input: {
                     ...iterStudio.generationOptions,
                     batchCount: 1,
                   },
-                  autoUpscale: Boolean(iterStudio.autoUpscale),
+                  autoUpscale: false,
                   hiresFix: { ...iterStudio.hiresFix, enabled: 'off' },
                 },
               };
@@ -1594,7 +1609,7 @@ function startHostBridgeImageGeneration(input: {
               if (controller.signal.aborted) break;
 
               const upscaleNote = usedEsrgan ? 'ESRGAN' : '고품질 리사이즈';
-              const hiresNote = `Hires.fix ×${targetDims.scale} (${targetDims.width}×${targetDims.height}, ${upscaleNote}, Denoise ${hiresDenoise}, ${hiresSteps}스텝)`;
+              const hiresNote = `Hires.fix ×${targetDims.scale} · ${targetDims.width}×${targetDims.height} · ${upscaleNote} · Denoise ${hiresDenoise} · ${hiresSteps}스텝`;
               const combinedTiming = [stage1Result.timingSummary, hiresNote]
                 .filter(Boolean)
                 .join(' · ');
@@ -1610,6 +1625,7 @@ function startHostBridgeImageGeneration(input: {
               isServerTarget &&
               iterStudio.autoUpscale === true &&
               !clientTwoStageHiresActive &&
+              !useNativeHiresFix &&
               stage1Result.dataUrl &&
               !controller.signal.aborted
             ) {
@@ -1617,7 +1633,7 @@ function startHostBridgeImageGeneration(input: {
               const autoUpscaleStartedAt = Date.now();
               iterHighWaterPercent = Math.max(iterHighWaterPercent, 92);
               emitProgressChunk({
-                phase: `자동 업스케일 (×${targetScale}) 처리 중...`,
+                phase: `자동 업스케일 ×${targetScale} 처리 중...`,
                 percent: iterHighWaterPercent,
                 elapsedMs: Date.now() - iterStartedAt,
                 alive: true,
@@ -1650,9 +1666,9 @@ function startHostBridgeImageGeneration(input: {
                     /\.(pth|safetensors|gguf)$/i,
                     ''
                   );
-                  const upNote = `업스케일 ×${targetScale} (${upModelLabel})`;
+                  const upNote = `업스케일 ×${targetScale} · ${upModelLabel}`;
                   emitProgressChunk({
-                    phase: `자동 업스케일 완료 (×${targetScale})`,
+                    phase: `자동 업스케일 완료 · ×${targetScale}`,
                     percent: 99,
                     elapsedMs: Date.now() - iterStartedAt,
                     alive: true,
@@ -2193,6 +2209,14 @@ export function createRonaHostBridge(
       nextStudio = {
         ...nextStudio,
         autoUpscale: fields.autoUpscale,
+        ...(fields.autoUpscale
+          ? {
+              hiresFix: {
+                ...nextStudio.hiresFix,
+                enabled: 'off',
+              },
+            }
+          : {}),
       };
       studioChanged = true;
     }
@@ -2226,6 +2250,7 @@ export function createRonaHostBridge(
               : 'off';
       nextStudio = {
         ...nextStudio,
+        ...(nextEnabled === 'on' ? { autoUpscale: false } : {}),
         hiresFix: {
           ...nextStudio.hiresFix,
           enabled: nextEnabled,
@@ -2298,6 +2323,31 @@ export function createRonaHostBridge(
         };
         studioChanged = true;
       }
+    }
+    const rawHiresUpscalerInput =
+      typeof fields.hiresFixUpscaler === 'string'
+        ? fields.hiresFixUpscaler.trim()
+        : typeof fields.hiresUpscaleMode === 'string'
+          ? fields.hiresUpscaleMode.trim().toLowerCase() === 'esrgan'
+            ? 'esrgan'
+            : 'Latent (bicubic antialiased)'
+          : rawHiresObj && typeof rawHiresObj.upscaler === 'string'
+            ? rawHiresObj.upscaler.trim()
+            : undefined;
+    if (rawHiresUpscalerInput) {
+      const normHiresUp = /^(esrgan|model)$/i.test(rawHiresUpscalerInput)
+        ? 'esrgan'
+        : /^(none|null|off|disabled|default|latent)$/i.test(rawHiresUpscalerInput)
+          ? 'Latent (bicubic antialiased)'
+          : rawHiresUpscalerInput;
+      nextStudio = {
+        ...nextStudio,
+        hiresFix: {
+          ...nextStudio.hiresFix,
+          upscaler: normHiresUp,
+        },
+      };
+      studioChanged = true;
     }
     const rawTileSize =
       typeof fields.hiresTileSize === 'number'
@@ -3514,7 +3564,7 @@ export function createRonaHostBridge(
           }
           const reusedHint =
             reusedSharedLabels.length > 0
-              ? ` (공용 구성품 ${reusedSharedLabels.length}개 자동 재사용)`
+              ? ` · 공용 구성품 ${reusedSharedLabels.length}개 자동 재사용`
               : '';
           sendOk({
             ok: true,

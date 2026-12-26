@@ -2108,7 +2108,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                       Rona AI {installedVersionClean || '버전 확인 중'}
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      앱 본체(APK) 업데이트만 확인합니다. 모듈과 데이터는 홈의 앱 관리에서 갱신할 수 있습니다.
+                      Rona AI 설치 파일 업데이트를 확인합니다. 모듈과 데이터는 홈의 앱 관리에서 갱신할 수 있습니다.
                     </p>
                   </div>
                   <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -2134,8 +2134,8 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                     )}
                     <span>
                       {updatingComponents
-                        ? updateStepText || '최신 APK 확인 중...'
-                        : 'APK 업데이트 확인'}
+                        ? updateStepText || '최신 버전 확인 중...'
+                        : '앱 업데이트 확인'}
                     </span>
                   </button>
 

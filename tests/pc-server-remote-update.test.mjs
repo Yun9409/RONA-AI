@@ -48,7 +48,7 @@ describe('RONA-AI PC 서버 원격 업데이트 조건부 노출 및 흐름', ()
 
   it('APK 업데이트 카드가 설정에 존재하고 PC 서버 원격 업데이트 카드는 ServerHubView에 배치되며 PC 서버 설정 패널에는 중복 버튼이 없다', () => {
     const settingsSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'EngineSettingsView.tsx'), 'utf8');
-    const apkIdx = settingsSrc.indexOf('APK 업데이트 확인');
+    const apkIdx = settingsSrc.indexOf('앱 업데이트 확인');
     assert.ok(apkIdx > 0, 'APK 업데이트 카드가 설정 화면에 존재해야 함');
 
     const serverHubSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'ServerHubView.tsx'), 'utf8');

@@ -2733,11 +2733,10 @@ public class KoraOnDevicePlugin extends Plugin {
         if (line == null || line.isEmpty()) return current;
         String lower = line.toLowerCase(Locale.ROOT);
         if (lower.contains("htp3") && !lower.contains("error") && !lower.contains("failed")) {
-            return "Hexagon NPU (HTP0~3 풀로드)";
+            return "Hexagon NPU";
         }
-        if (lower.contains("htp1") && !lower.contains("error") && !lower.contains("failed")
-                && !current.contains("HTP0~3")) {
-            return "Hexagon NPU (HTP0~1+)";
+        if (lower.contains("htp1") && !lower.contains("error") && !lower.contains("failed")) {
+            return "Hexagon NPU";
         }
         if (lower.contains("htp0") || lower.contains("ggml-hex: device") || lower.contains("ggml_hexagon")) {
             if (lower.contains("error") || lower.contains("failed") || lower.contains("not found") || lower.contains("skipping")) {
@@ -2745,7 +2744,7 @@ public class KoraOnDevicePlugin extends Plugin {
             }
             if (!current.contains("Hexagon NPU")) {
                 return current.isEmpty() || "CPU".equals(current)
-                    ? "Hexagon NPU (HTP)"
+                    ? "Hexagon NPU"
                     : "Hexagon NPU + " + current;
             }
         }
@@ -2757,7 +2756,7 @@ public class KoraOnDevicePlugin extends Plugin {
             int paren = rest.indexOf('(');
             if (paren > 28) rest = rest.substring(0, paren).trim();
             if (rest.length() > 36) rest = rest.substring(0, 36).trim();
-            String vkName = rest.isEmpty() ? "Vulkan GPU" : ("Vulkan GPU (" + rest + ")");
+            String vkName = rest.isEmpty() ? "Vulkan GPU" : ("Vulkan GPU · " + rest);
             if (current.contains("Hexagon NPU")) {
                 return "Hexagon NPU + " + vkName;
             }
@@ -7744,7 +7743,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 || lower.contains("failed to open session") || lower.contains("htp_alloc")
                 || lower.contains("backend 'htp") || lower.contains("failed to initialize backend 'htp")
                 || lower.contains("physical cdsp core") || lower.contains("remote_handle_control is not supported")) {
-            return "Hexagon NPU(HTP) 실행/세션 오류";
+            return "Hexagon NPU 실행 오류";
         }
         if (lower.contains("[kora-ocl-err]") || lower.contains("kernel compile error") || lower.contains("cl_build_program_failure") || lower.contains("clbuildprogram") || lower.contains("opencl error creating program") || lower.contains("cl_out_of_resources") || lower.contains("cl_mem_object_allocation_failure") || lower.contains("cl_invalid_work_group_size") || lower.contains("ggml_opencl: error") || lower.contains("opencl error")) {
             return "OpenCL GPU 실행 오류(메모리 부족 또는 커널 비호환)";
@@ -8665,13 +8664,13 @@ public class KoraOnDevicePlugin extends Plugin {
                                 : (!hexagonFailDetail.isEmpty() && !"hexagon".equals(candidateMode) ? hexagonFailDetail : "");
                             String activeFallbackTitle = !openClFailDetail.isEmpty() && !"opencl".equals(candidateMode)
                                 ? "OpenCL"
-                                : "Hexagon HTP";
+                                : "Hexagon NPU";
                             List<String> activeFallbackLines = !openClFailDetail.isEmpty() && !"opencl".equals(candidateMode)
                                 ? openClRawStderrLines
                                 : hexagonRawStderrLines;
                             if (!activeFallbackDetail.isEmpty()) {
                                 sdFallbackReason = activeFallbackDetail;
-                                sdActiveBackend = sdActiveBackend + " · " + activeFallbackTitle + " 폴백(" + activeFallbackDetail + ")";
+                                sdActiveBackend = sdActiveBackend + " · " + activeFallbackTitle + " 전환 · " + activeFallbackDetail;
                                 StringBuilder fbSb = new StringBuilder();
                                 fbSb.append("[KORA-SD-FALLBACK] ")
                                     .append(activeFallbackTitle)
@@ -9075,8 +9074,18 @@ public class KoraOnDevicePlugin extends Plugin {
 
         final boolean explicitDisableOffload = "off".equalsIgnoreCase(offloadParamsToCpu);
         final boolean explicitForceOffload = "on".equalsIgnoreCase(offloadParamsToCpu);
+        if (useHexagon && sdDetectedHexagonArch == 0) {
+            probeSdHexagonDevices(sdBin);
+        }
+        final String socUpperForV81 = getDetectedSocUpper();
+        final String modelUpperForV81 = Build.MODEL != null ? Build.MODEL.trim().toUpperCase(Locale.ROOT) : "";
         final boolean isHexagonV81OrNewer = sdDetectedHexagonArch >= 81
-            || (sdDetectedHexagonArch == 0 && parseQualcommFlagshipSeries(getDetectedSocUpper()) >= 8840);
+            || (sdDetectedHexagonArch == 0 && (
+                parseQualcommFlagshipSeries(socUpperForV81) >= 8840
+                || modelUpperForV81.startsWith("SM-S94")
+                || socUpperForV81.contains("SM8850")
+                || socUpperForV81.contains("CANOE")
+            ));
         final String paramsBackendArg = resolveSdParamsBackendArg(
             explicitDisableOffload,
             explicitForceOffload,
@@ -9161,6 +9170,7 @@ public class KoraOnDevicePlugin extends Plugin {
             backendParts.add("diffusion=" + diffusionHtp);
             backendParts.add("te=" + teTarget);
             backendParts.add("vae=" + vaeTarget);
+            backendParts.add("upscaler=" + (offloadVaeToCpuHex ? "CPU" : primaryHtp));
             if (offloadCnToCpuHex) {
                 backendParts.add("controlnet=CPU");
             }
@@ -9209,8 +9219,7 @@ public class KoraOnDevicePlugin extends Plugin {
             if (offloadVaeToCpuHex) suffixParts.add("VAE:CPU");
             if (offloadCnToCpuHex) suffixParts.add("CN:CPU");
             sdBackendOffloadSuffix = suffixParts.isEmpty() ? "" : (" · " + String.join(" · ", suffixParts));
-            String htpLabel = effectiveHtpList.size() > 1 ? String.join("+", effectiveHtpList) : primaryHtp;
-            sdActiveBackend = "Hexagon NPU (" + htpLabel + ")" + sdBackendOffloadSuffix;
+            sdActiveBackend = "Hexagon NPU" + sdBackendOffloadSuffix;
         } else if (useOpenCl) {
             List<String> backendOverrides = new ArrayList<>();
             List<String> suffixParts = new ArrayList<>();
@@ -9269,7 +9278,7 @@ public class KoraOnDevicePlugin extends Plugin {
             cmd.add(resolvedAttnArg);
 
             sdBackendOffloadSuffix = suffixParts.isEmpty() ? "" : (" · " + String.join(" · ", suffixParts));
-            sdActiveBackend = "OpenCL (Adreno GPU)" + sdBackendOffloadSuffix;
+            sdActiveBackend = "Adreno OpenCL GPU" + sdBackendOffloadSuffix;
         } else {
             boolean offloadTeToCpu = "on".equalsIgnoreCase(keepClipOnCpu)
                 || (!"off".equalsIgnoreCase(keepClipOnCpu) && (hasTextEncoder || isHeavyDit || isSafeOrCompat || isMobileRamLimited));
@@ -9356,8 +9365,8 @@ public class KoraOnDevicePlugin extends Plugin {
 
             sdBackendOffloadSuffix = suffixParts.isEmpty() ? "" : (" · " + String.join(" · ", suffixParts));
             String modeLabel = effCompat >= 2
-                ? "Vulkan0 (호환 극대화)"
-                : (effCompat == 1 ? "Vulkan0 (안전 모드)" : "Vulkan0");
+                ? "Vulkan GPU · 안전 동작"
+                : (effCompat == 1 ? "Vulkan GPU · 안전 모드" : "Vulkan GPU");
             sdActiveBackend = modeLabel + sdBackendOffloadSuffix;
         }
 
@@ -9419,7 +9428,11 @@ public class KoraOnDevicePlugin extends Plugin {
         if (useHexagon) {
             sdEnv.remove("LD_LIBRARY_PATH");
             sdEnv.remove("GGML_HEXAGON_ARCH");
-            sdEnv.remove("GGML_HEXAGON_POWER_MODE");
+            if (isSafeOrCompat) {
+                sdEnv.remove("GGML_HEXAGON_POWER_MODE");
+            } else {
+                sdEnv.put("GGML_HEXAGON_POWER_MODE", "burst");
+            }
             String hexDevicesStr = (activeHtpDevices != null && !activeHtpDevices.isEmpty())
                 ? String.join(",", activeHtpDevices)
                 : "HTP0";
@@ -9433,7 +9446,7 @@ public class KoraOnDevicePlugin extends Plugin {
             sdEnv.put("KORA_OPENCL_DISABLE", "1");
             oclTuningDiag = " | htp(devices=" + hexDevicesStr + ",sessions=" + htpSessionCount
                 + collapseNote
-                + ",power=default"
+                + ",power=" + (isSafeOrCompat ? "default" : "burst")
                 + ",hostbuf=0"
                 + ",libhtp=" + (!safeTrimStr(sdEnv.get("GGML_HEXAGON_LIBHTP_DIR")).isEmpty() ? "ok" : "missing") + ")";
         } else if (useOpenCl) {
@@ -9696,9 +9709,9 @@ public class KoraOnDevicePlugin extends Plugin {
                             || bootLower.contains("using cpu backend")) {
                         sdLastAttemptWasAlive = true;
                         String htpReason = extractSdBackendFailureReason(getRawSdStderrSnapshot(5, "hexagon"), bootTail, -1, true, "hexagon");
-                        sdLastCrashReason = "Hexagon NPU(HTP) 초기화 실패: " + htpReason;
+                        sdLastCrashReason = "Hexagon NPU 초기화 실패: " + htpReason;
                         setSdCurrentStage("error");
-                        return "Hexagon NPU(HTP) 초기화 실패 (" + htpReason + "): " + bootTail;
+                        return "Hexagon NPU 초기화 실패 · " + htpReason + ": " + bootTail;
                     }
                 }
                 if (useOpenCl) {
@@ -9814,16 +9827,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     }
                 }
                 if (lower.contains("using backend device htp") || lower.contains("ggml-hex: htp")) {
-                    String archSuffix = sdDetectedHexagonArch > 0 ? (" v" + sdDetectedHexagonArch) : "";
-                    if (lower.contains("htp3")) {
-                        sdActiveBackend = "Hexagon NPU (HTP0~3" + archSuffix + ")" + sdBackendOffloadSuffix;
-                    } else if (lower.contains("htp2") && !sdActiveBackend.contains("HTP0~3")) {
-                        sdActiveBackend = "Hexagon NPU (HTP0~2" + archSuffix + ")" + sdBackendOffloadSuffix;
-                    } else if (lower.contains("htp1") && !sdActiveBackend.contains("HTP0~3") && !sdActiveBackend.contains("HTP0~2")) {
-                        sdActiveBackend = "Hexagon NPU (HTP0~1" + archSuffix + ")" + sdBackendOffloadSuffix;
-                    } else if (lower.contains("htp0") && sdActiveBackend.isEmpty()) {
-                        sdActiveBackend = "Hexagon NPU (HTP0" + archSuffix + ")" + sdBackendOffloadSuffix;
-                    }
+                    sdActiveBackend = "Hexagon NPU" + sdBackendOffloadSuffix;
                 }
             }
             if ("opencl".equals(sdBackendKind) && !isErrorOrFailureLine) {
@@ -9832,11 +9836,11 @@ public class KoraOnDevicePlugin extends Plugin {
                     int pipe = rest.indexOf('|');
                     if (pipe > 0) rest = rest.substring(0, pipe).trim();
                     if (rest.length() > 38) rest = rest.substring(0, 38).trim();
-                    String baseLabel = rest.isEmpty() ? "OpenCL (Adreno GPU)" : ("OpenCL (" + rest + ")");
+                    String baseLabel = rest.isEmpty() ? "Adreno OpenCL GPU" : ("OpenCL · " + rest);
                     String fbSuffix = (sdFallbackReason != null && !sdFallbackReason.isEmpty())
-                    ? (" · OpenCL 폴백(" + sdFallbackReason + ")")
-                    : "";
-                sdActiveBackend = baseLabel + sdBackendOffloadSuffix + fbSuffix;
+                        ? (" · OpenCL 전환 · " + sdFallbackReason)
+                        : "";
+                    sdActiveBackend = baseLabel + sdBackendOffloadSuffix + fbSuffix;
                 } else if (lower.contains("adreno") && lower.contains("opencl")) {
                     int adrIdx = lower.indexOf("adreno");
                     String rest = line.substring(adrIdx).trim();
@@ -9844,7 +9848,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     if (endComma > 0) rest = rest.substring(0, endComma).trim();
                     if (rest.length() > 36) rest = rest.substring(0, 36).trim();
                     if (!rest.isEmpty()) {
-                        sdActiveBackend = "OpenCL (" + rest + ")" + sdBackendOffloadSuffix;
+                        sdActiveBackend = "OpenCL · " + rest + sdBackendOffloadSuffix;
                     }
                 }
             } else if ("vulkan".equals(sdBackendKind) && vkIdx >= 0 && !isErrorOrFailureLine) {
@@ -9855,19 +9859,19 @@ public class KoraOnDevicePlugin extends Plugin {
                 if (paren > 28) rest = rest.substring(0, paren).trim();
                 if (rest.length() > 36) rest = rest.substring(0, 36).trim();
                 String modePart = sdVulkanCompatLevel >= 2
-                    ? ", 호환 극대화"
-                    : (sdVulkanSafeActive ? ", 안전 모드" : "");
+                    ? " · 안전 동작"
+                    : (sdVulkanSafeActive ? " · 안전 모드" : "");
                 String baseLabel = rest.isEmpty()
-                    ? (sdVulkanCompatLevel >= 2 ? "Vulkan0 (호환 극대화)" : (sdVulkanSafeActive ? "Vulkan0 (안전 모드)" : "Vulkan0"))
-                    : ("Vulkan0 (" + rest + modePart + ")");
+                    ? (sdVulkanCompatLevel >= 2 ? "Vulkan GPU · 안전 동작" : (sdVulkanSafeActive ? "Vulkan GPU · 안전 모드" : "Vulkan GPU"))
+                    : ("Vulkan GPU · " + rest + modePart);
                 String fbSuffix = (sdFallbackReason != null && !sdFallbackReason.isEmpty())
-                    ? (" · OpenCL 폴백(" + sdFallbackReason + ")")
+                    ? (" · OpenCL 전환 · " + sdFallbackReason)
                     : "";
                 sdActiveBackend = baseLabel + sdBackendOffloadSuffix + fbSuffix;
             } else if ("vulkan".equals(sdBackendKind) && (lower.contains("using vulkan") || lower.contains("ggml_vulkan: found")) && sdActiveBackend.isEmpty()) {
                 String modeLabel = sdVulkanCompatLevel >= 2
-                    ? "Vulkan0 (호환 극대화)"
-                    : (sdVulkanSafeActive ? "Vulkan0 (안전 모드)" : "Vulkan0");
+                    ? "Vulkan GPU · 안전 동작"
+                    : (sdVulkanSafeActive ? "Vulkan GPU · 안전 모드" : "Vulkan GPU");
                 sdActiveBackend = modeLabel + sdBackendOffloadSuffix;
             } else if (lower.contains("using cpu backend") && sdActiveBackend.isEmpty()) {
                 sdActiveBackend = "CPU";
@@ -10118,9 +10122,8 @@ public class KoraOnDevicePlugin extends Plugin {
                 parts.add(String.format(Locale.US, "TE 인코딩 %.1fs", stageTeMs / 1000.0));
             }
             if (hasCoreGen || stageDitMs > 0L) {
-                int effSteps = Math.max(1, stageDitSteps);
                 double ditSec = stageDitMs / 1000.0;
-                parts.add(String.format(Locale.US, "DiT 샘플링 %.1fs (%.1fs/step)", ditSec, ditSec / effSteps));
+                parts.add(String.format(Locale.US, "DiT 샘플링 %.1fs", ditSec));
             }
             if (stageHiresMs > 0L) {
                 parts.add(String.format(Locale.US, "Hires.fix %.1fs", stageHiresMs / 1000.0));
@@ -10155,7 +10158,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     || lower.contains("htp_alloc")
                     || lower.contains("backend 'htp")) {
                 hexagonRuntimeFailed = true;
-                failCycle("Hexagon NPU(HTP) 실행 오류: " + truncate(line, 160), nowMs);
+                failCycle("Hexagon NPU 실행 오류: " + truncate(line, 160), nowMs);
                 return;
             }
             if (lower.contains("cl_out_of_resources")
@@ -10473,6 +10476,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 return SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER;
             }
             if (isHexagonV81OrNewer) {
+                final long primaryDitBytes = Math.max(0L, ditPlusVaeBytes - Math.max(0L, vaeWeightBytes));
                 if (totalWeightBytes > 0L
                     && totalWeightBytes <= 5_800_000_000L
                     && rawMemAvailBytes >= (totalWeightBytes + 1_900_000_000L)) {
@@ -10482,6 +10486,11 @@ public class KoraOnDevicePlugin extends Plugin {
                     && ditPlusVaeBytes <= 6_600_000_000L
                     && rawMemAvailBytes >= (ditPlusVaeBytes + 1_700_000_000L)) {
                     return "te=disk";
+                }
+                if (primaryDitBytes > 0L
+                    && primaryDitBytes <= 6_200_000_000L
+                    && rawMemAvailBytes >= (primaryDitBytes + 1_350_000_000L)) {
+                    return "te=disk,vae=disk";
                 }
                 if (vaeWeightBytes > 0L
                     && vaeWeightBytes <= 1_300_000_000L
@@ -13746,7 +13755,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 ret.put("commitDate", commitDate);
                 ret.put("commitMessage", commitMessage);
                 ret.put("builtAt", builtAt);
-                ret.put("message", "RisuAI 최신 버전(" + shortSha + ")을 적용했습니다.");
+                ret.put("message", "RisuAI 최신 버전 " + shortSha + "을 적용했습니다.");
                 call.resolve(ret);
             } catch (Exception e) {
                 deleteDirRecursive(stagingDir);

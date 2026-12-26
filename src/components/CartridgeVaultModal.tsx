@@ -320,7 +320,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
       if (rolled.mode === 'workspace-tile') {
         onAddCartridge(buildCartridgeFromRonaModule(rolled));
       }
-      setNotice(`"${rolled.name}" 모듈을 이전 버전(v${rolled.activeVersion})으로 복원했습니다.`);
+      setNotice(`"${rolled.name}" 모듈을 이전 버전 v${rolled.activeVersion}으로 복원했습니다.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '이전 버전 복원에 실패했습니다.');
     } finally {

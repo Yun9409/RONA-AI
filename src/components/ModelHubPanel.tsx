@@ -1190,7 +1190,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
       }
       const reusedMsg =
         reusedSharedLabels.length > 0
-          ? ` (공용 구성품 ${reusedSharedLabels.length}개 자동 재사용)`
+          ? ` · 공용 구성품 ${reusedSharedLabels.length}개 자동 재사용`
           : '';
       setLocalNotice(
         `${status.bundle.title} 누락 구성품 ${items.length}개를 다운로드 대기열에 추가했습니다.${reusedMsg}`

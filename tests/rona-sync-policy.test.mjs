@@ -516,7 +516,7 @@ describe('RONA Sync LWW · 미수정 플레이스홀더 차단 · 툼스톤 · �
     const preparedOn = prepareLocalSdExecutionSettings(baseSettings);
     assert.deepEqual(preparedOn.sdStudio.sdPerModelSettings, {});
     assert.equal(preparedOn.sdStudio.hiresFix.enabled, 'on');
-    assert.equal(preparedOn.sdStudio.hiresFix.steps, 4);
+    assert.equal(preparedOn.sdStudio.hiresFix.steps, 2);
     assert.equal(preparedOn.sdStudio.hiresFix.width, 1728);
     assert.equal(preparedOn.sdStudio.hiresFix.height, 1152);
 

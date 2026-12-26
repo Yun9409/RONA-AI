@@ -924,8 +924,8 @@ export async function runOneClickComponentUpdate(options: {
   const notice = !remoteManifest
     ? '최신 APK 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'
     : apkUpdateAvailable
-      ? `새 버전(${cleanRemoteSemver})을 설치할 수 있습니다.`
-      : `현재 최신 버전(${cleanInstalledSemver})입니다.`;
+      ? `새 버전 ${cleanRemoteSemver}을 설치할 수 있습니다.`
+      : `현재 최신 버전 ${cleanInstalledSemver}입니다.`;
 
   return {
     checkedAt: new Date().toLocaleTimeString('ko-KR', {

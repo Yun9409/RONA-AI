@@ -245,7 +245,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
               </span>
               <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block">
                 {selectedSdModel.backend === 'hexagon'
-                  ? 'Hexagon NPU(HTP) 백엔드로 확산 모델을 가속합니다.'
+                  ? 'Hexagon NPU 백엔드로 확산 모델을 가속합니다.'
                   : '기본 백엔드로 실행 중입니다.'}
               </span>
             </div>

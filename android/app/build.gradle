@@ -82,6 +82,7 @@ dependencies {
     implementation "com.rona:rona-engine-mlkit-genai:1.0.1"
     implementation "com.rona:rona-core-media:1.0.10"
     implementation "com.rona:rona-engine-asr:1.0.0"
+    compileOnly "com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.3"
     implementation "com.rona:rona-android-pc-overlay:1.0.0"
     implementation "com.rona:rona-android-webui-browser:1.0.0"
     implementation "com.rona:rona-core-archive-encoding:1.0.0"

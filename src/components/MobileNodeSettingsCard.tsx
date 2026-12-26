@@ -24,6 +24,8 @@ import {
   type PcAudioStatusResponse,
 } from '../utils/mobileNodeClient';
 import { CollapsibleBlock } from './CollapsibleBlock';
+import { VoiceModelInstallCard } from './VoiceModelInstallCard';
+import { speakWithUnifiedTts } from '../utils/unifiedVoiceRouter';
 
 interface MobileNodeSettingsCardProps {
   settings: EngineSettings;
@@ -94,7 +96,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
       if (res.ping?.reachable) {
         setNotice({
           kind: 'ok',
-          text: `${res.ping.deviceName || '모바일 노드'} 연결됨 (${res.ping.latencyMs}ms)`,
+          text: `${res.ping.deviceName || '모바일 노드'} 연결됨 · ${res.ping.latencyMs}ms`,
         });
         const modRes = await fetchMobileNodeModels(settings).catch(() => null);
         if (modRes?.models) setModels(modRes.models);
@@ -160,14 +162,20 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
   const handleTestTts = async () => {
     setBusy('tts');
     try {
-      const res = await desktopSpeakText(settings, '로나 데스크톱 음성 출력 테스트입니다.', { lang: 'ko-KR' });
+      await speakWithUnifiedTts({
+        itemId: 'pc-audio-test',
+        text: '안녕하세요, 한국어 음성 출력이 정상적으로 준비되었습니다.',
+        settings,
+      });
+      setNotice({
+        kind: 'ok',
+        text: '한국어 음성 출력 테스트를 재생했습니다.',
+      });
+    } catch {
+      const res = await desktopSpeakText(settings, '안녕하세요, 한국어 음성 출력 테스트입니다.', { lang: 'ko-KR' });
       setNotice({
         kind: res.ok ? 'ok' : 'err',
-        text: res.ok
-          ? res.provider === 'local_tts'
-            ? '로컬 음성 엔진으로 재생했습니다.'
-            : '브라우저 음성 합성(Web Speech API)으로 재생했습니다.'
-          : '음성 출력을 실행할 수 없습니다.',
+        text: res.ok ? '한국어 음성 출력 테스트를 재생했습니다.' : '음성 출력을 실행할 수 없습니다.',
       });
     } finally {
       setBusy(null);
@@ -183,7 +191,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
   const imgTargetLabel =
     imgTarget === 'mobile_node' ? '모바일' : imgTarget === 'remote_sd' ? '원격 SD' : 'PC CUDA';
   const summarySubtitle = ping?.reachable
-    ? `${ping.deviceName || label} (${ping.latencyMs}ms) · LLM ${llmTargetLabel} · 이미지 ${imgTargetLabel}`
+    ? `${ping.deviceName || label} · ${ping.latencyMs}ms · LLM ${llmTargetLabel} · 이미지 ${imgTargetLabel}`
     : `LLM ${llmTargetLabel} · 이미지 ${imgTargetLabel}`;
 
   return (
@@ -240,7 +248,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
           </div>
           <div className="space-y-1">
             <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-              Bearer 인증 토큰 {nodeStatus?.config.hasToken && !token ? '(저장됨)' : ''}
+              Bearer 인증 토큰 {nodeStatus?.config.hasToken && !token ? '· 저장됨' : ''}
             </label>
             <div className="flex items-center gap-1.5">
               <input
@@ -298,7 +306,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
           <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/70 dark:border-white/[0.06] text-[11px]">
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-semibold">
               <Check className="w-3 h-3" />
-              {ping.deviceName || label} ({ping.latencyMs}ms)
+              {ping.deviceName || label} · {ping.latencyMs}ms
             </span>
             {ping.soc && (
               <span className="px-2 py-0.5 rounded-md bg-slate-500/10 text-slate-600 dark:text-slate-300 font-mono">
@@ -406,7 +414,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
         <div className="kora-glass-tile rounded-xl p-3 space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
             <Sparkles className="w-3.5 h-3.5 text-violet-500" />
-            <span>보조 작업 (요약 · 장기기억 · 프롬프트 정리)</span>
+            <span>보조 작업 · 요약 · 장기기억 · 프롬프트 정리</span>
           </div>
           <div className="grid grid-cols-3 gap-1.5">
             {(
@@ -431,12 +439,12 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
         </div>
       </div>
 
-      {/* 로컬 음성 엔진(STT/TTS) 상태 */}
-      <div className="kora-glass-tile rounded-xl p-3 space-y-2">
+      {/* PC 한국어 음성 인식 · 음성 합성 · 원클릭 설치 */}
+      <div className="kora-glass-tile rounded-xl p-3 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
             <Mic className="w-3.5 h-3.5 text-emerald-500" />
-            <span>PC 음성 인식(STT) · 음성 합성(TTS) 상태</span>
+            <span>PC 한국어 음성 인식 · 음성 합성</span>
           </div>
           <button
             type="button"
@@ -445,13 +453,22 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
             className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 text-slate-700 dark:text-slate-200"
           >
             <Volume2 className="w-3 h-3" />
-            TTS 테스트
+            음성 테스트
           </button>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-600 dark:text-slate-300">
           <div className="rounded-lg bg-slate-900/[0.04] dark:bg-white/[0.04] px-2.5 py-2">
             <div className="font-semibold text-slate-800 dark:text-slate-100">
-              STT: {audioStatus?.stt.available ? '로컬 Whisper 준비됨' : '브라우저 Web Speech 폴백'}
+              음성 인식 ·{' '}
+              {audioStatus?.stt.available
+                ? audioStatus.stt.provider === 'qwen3_asr_local'
+                  ? 'Qwen3-ASR 한국어 준비됨'
+                  : audioStatus.stt.provider === 'zipformer_ko_local'
+                    ? 'Zipformer 한국어 준비됨'
+                    : audioStatus.stt.provider === 'sensevoice_ko_local'
+                      ? 'SenseVoice 한국어 준비됨'
+                      : 'Whisper 한국어 준비됨'
+                : '브라우저 음성 인식 대기'}
             </div>
             <div className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5">
               {audioStatus?.stt.message || '상태 조회 대기 중'}
@@ -459,18 +476,26 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
           </div>
           <div className="rounded-lg bg-slate-900/[0.04] dark:bg-white/[0.04] px-2.5 py-2">
             <div className="font-semibold text-slate-800 dark:text-slate-100">
-              TTS:{' '}
-              {audioStatus?.tts.engine === 'binary'
-                ? '로컬 TTS 바이너리'
-                : audioStatus?.tts.engine === 'windows_sapi'
-                  ? 'Windows 내장 음성(SAPI)'
-                  : '브라우저 Web Speech 폴백'}
+              음성 합성 ·{' '}
+              {audioStatus?.tts.provider === 'zonos3_clone'
+                ? 'ZONOS3-Mini 보이스 클로닝 준비됨'
+                : audioStatus?.tts.provider === 'supertonic3_ko'
+                  ? 'Supertonic-3 한국어 준비됨'
+                  : audioStatus?.tts.provider === 'external_clone_api'
+                    ? '외부 보이스 클로닝 서버 연결됨'
+                    : audioStatus?.tts.engine === 'binary'
+                      ? '로컬 음성 엔진 준비됨'
+                      : audioStatus?.tts.engine === 'windows_sapi'
+                        ? 'Windows 기본 음성 준비됨'
+                        : '브라우저 음성 합성 대기'}
             </div>
             <div className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+              등록된 보이스 {audioStatus?.voiceBankCount ?? 0}개 ·{' '}
               {audioStatus?.tts.message || '상태 조회 대기 중'}
             </div>
           </div>
         </div>
+        <VoiceModelInstallCard settings={settings} mode="pc" />
       </div>
       </div>
     </CollapsibleBlock>

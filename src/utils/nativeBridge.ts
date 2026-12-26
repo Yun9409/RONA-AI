@@ -486,6 +486,57 @@ export interface MlKitTtsEvent {
   message?: string;
 }
 
+export interface SherpaVoiceModelInfo {
+  id: string;
+  name: string;
+  kind: 'stt' | 'tts' | 'vad';
+  recommended: boolean;
+  sizeHint: string;
+  description: string;
+  installed: boolean;
+  sizeBytes: number;
+}
+
+export interface SherpaVoiceStatusResult {
+  ok: boolean;
+  modelsRoot: string;
+  sttRunning: boolean;
+  ttsRunning: boolean;
+  sttReady: boolean;
+  ttsReady: boolean;
+  vadReady: boolean;
+  recommendedSttModel: string;
+  recommendedTtsModel: string;
+  models: SherpaVoiceModelInfo[];
+}
+
+export interface SherpaVoiceDownloadProgressEvent {
+  modelId: string;
+  phase: 'downloading' | 'completed' | string;
+  percent: number;
+  downloadedMB: number;
+  totalMB: number;
+}
+
+export interface SherpaSpeechEvent {
+  requestId?: string;
+  type: 'partial' | 'final' | 'audio_level' | 'completed' | 'error';
+  text?: string;
+  level?: number;
+  errorCode?: string;
+  message?: string;
+}
+
+export interface SherpaTtsEvent {
+  requestId?: string;
+  type: 'started' | 'progress' | 'completed' | 'stopped' | 'error';
+  sampleRate?: number;
+  chunkIndex?: number;
+  totalSamples?: number;
+  errorCode?: string;
+  message?: string;
+}
+
 export interface MlKitAgentEvent {
   requestId?: string;
   type: 'delta' | 'tool_call' | 'tool_response';
@@ -1072,6 +1123,23 @@ export interface KoraOnDevicePlugin {
     requestId?: string;
   }): Promise<{ ok: boolean; voiceName?: string }>;
   stopMlKitTts(): Promise<{ ok: boolean }>;
+  getSherpaVoiceStatus(): Promise<SherpaVoiceStatusResult>;
+  downloadSherpaVoiceModel(options: { modelId: string }): Promise<SherpaVoiceStatusResult>;
+  cancelSherpaVoiceDownload(): Promise<{ ok: boolean }>;
+  startSherpaSpeechRecognition(options?: {
+    modelId?: string;
+    requestId?: string;
+  }): Promise<{ ok: boolean; modelId?: string }>;
+  stopSherpaSpeechRecognition(): Promise<{ ok: boolean }>;
+  synthesizeSherpaTts(options: {
+    text: string;
+    speakerId?: number;
+    steps?: number;
+    speed?: number;
+    lang?: string;
+    requestId?: string;
+  }): Promise<{ ok: boolean }>;
+  stopSherpaTts(): Promise<{ ok: boolean }>;
   describeImageWithMlKit(options: {
     image?: string;
     imageUri?: string;
@@ -1669,6 +1737,18 @@ export interface KoraOnDevicePlugin {
     listenerFunc: (event: MlKitSpeechEvent) => void
   ): Promise<{ remove: () => Promise<void> }>;
   addListener?(
+    eventName: 'sherpaSpeechEvent',
+    listenerFunc: (event: SherpaSpeechEvent) => void
+  ): Promise<{ remove: () => Promise<void> }>;
+  addListener?(
+    eventName: 'sherpaTtsEvent',
+    listenerFunc: (event: SherpaTtsEvent) => void
+  ): Promise<{ remove: () => Promise<void> }>;
+  addListener?(
+    eventName: 'sherpaVoiceDownloadProgress',
+    listenerFunc: (event: SherpaVoiceDownloadProgressEvent) => void
+  ): Promise<{ remove: () => Promise<void> }>;
+  addListener?(
     eventName: 'mlKitSpeechTranslationEvent',
     listenerFunc: (event: MlKitSpeechTranslationEvent) => void
   ): Promise<{ remove: () => Promise<void> }>;
@@ -1811,6 +1891,31 @@ export async function openBatteryOptimizationSettings(): Promise<{ ok: boolean; 
     return { ok: false };
   }
   return KoraOnDevice.openBatteryOptimizationSettings();
+}
+
+export async function getSherpaVoiceStatus(): Promise<SherpaVoiceStatusResult | null> {
+  if (!isNativeAndroidApp() || typeof KoraOnDevice.getSherpaVoiceStatus !== 'function') {
+    return null;
+  }
+  try {
+    return await KoraOnDevice.getSherpaVoiceStatus();
+  } catch {
+    return null;
+  }
+}
+
+export async function downloadSherpaVoiceModel(modelId: string): Promise<SherpaVoiceStatusResult> {
+  if (!isNativeAndroidApp() || typeof KoraOnDevice.downloadSherpaVoiceModel !== 'function') {
+    throw new Error('안드로이드 기기에서만 온디바이스 음성 모델을 설치할 수 있습니다.');
+  }
+  return KoraOnDevice.downloadSherpaVoiceModel({ modelId });
+}
+
+export async function cancelSherpaVoiceDownload(): Promise<void> {
+  if (!isNativeAndroidApp() || typeof KoraOnDevice.cancelSherpaVoiceDownload !== 'function') {
+    return;
+  }
+  await KoraOnDevice.cancelSherpaVoiceDownload().catch(() => undefined);
 }
 
 /**

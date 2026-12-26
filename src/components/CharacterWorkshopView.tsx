@@ -65,6 +65,7 @@ import {
 } from '../utils/imageGalleryIdb';
 import { sendLocalLlmChat } from '../utils/localBackends';
 import { MlKitImageDescribeButton, MlKitTextAssistBar } from './MlKitAssistWidgets';
+import { CharacterVoiceBankPanel } from './CharacterVoiceBankPanel';
 import {
   isMlKitAgentToolEnabled,
   isMlKitFeatureUsable,
@@ -3694,6 +3695,14 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                 />
               </section>
             ))}
+
+            {/* 캐릭터 한국어 음성 · ElevenLabs 보이스 복제 */}
+            <CharacterVoiceBankPanel
+              character={activeChar}
+              settings={settings}
+              onUpdateVoiceProfile={(voiceProfile) => updateCharField({ voiceProfile })}
+              onNotice={setNotice}
+            />
 
             {/* Alternate Greetings — each item has AI 수정 + 재생성 */}
             <section className="kora-surface rounded-2xl p-4 space-y-3">

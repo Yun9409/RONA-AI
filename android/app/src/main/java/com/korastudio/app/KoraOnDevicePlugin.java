@@ -19369,6 +19369,15 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile String pendingMediaZipCharset = "auto";
     private volatile String pendingMediaPickTitle = "";
     private final AtomicBoolean activeMediaAsrDownloadCancel = new AtomicBoolean(false);
+    private final AtomicBoolean activeSherpaVoiceDownloadCancel = new AtomicBoolean(false);
+    private volatile KoraSherpaVoiceEngine sherpaVoiceEngine = null;
+
+    private synchronized KoraSherpaVoiceEngine getSherpaVoiceEngine() {
+        if (sherpaVoiceEngine == null) {
+            sherpaVoiceEngine = new KoraSherpaVoiceEngine(getContext());
+        }
+        return sherpaVoiceEngine;
+    }
 
     // Saved Main LLM state during Subtitle Auto-Swap
     private volatile boolean mediaSubtitleSwapActive = false;
@@ -20153,7 +20162,7 @@ public class KoraOnDevicePlugin extends Plugin {
         IO_EXECUTOR.execute(() -> {
             KoraKeepAliveService.acquireTask(getContext(), "asr_download");
             try {
-                KoraMediaSubtitleEngine.downloadSenseVoiceSmallModel(
+                KoraSherpaVoiceEngine.downloadMediaSenseVoice20240717Model(
                     getContext(),
                     activeMediaAsrDownloadCancel,
                     (phase, percent, downloadedMb, totalMb) -> {
@@ -21338,6 +21347,245 @@ public class KoraOnDevicePlugin extends Plugin {
         call.resolve(ret);
     }
 
+    // ───────────── ML Kit 독립형 온디바이스 한국어 음성 엔진 (sherpa-onnx v2.0.3) ─────────────
+
+    @PluginMethod
+    public void getSherpaVoiceStatus(PluginCall call) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                JSONObject status = getSherpaVoiceEngine().getStatusJson();
+                call.resolve(new JSObject(status.toString()));
+            } catch (Throwable t) {
+                call.reject("온디바이스 음성 엔진 상태 조회 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void downloadSherpaVoiceModel(PluginCall call) {
+        final String modelId = call.getString("modelId", KoraSherpaVoiceEngine.MODEL_ZIPFORMER_KO).trim();
+        activeSherpaVoiceDownloadCancel.set(false);
+        IO_EXECUTOR.execute(() -> {
+            KoraKeepAliveService.acquireTask(getContext(), "sherpa_voice_download");
+            try {
+                KoraSherpaVoiceEngine.downloadModel(
+                    getContext(),
+                    modelId,
+                    activeSherpaVoiceDownloadCancel,
+                    (activeModelId, phase, percent, downloadedMb, totalMb) -> {
+                        JSObject ev = new JSObject();
+                        ev.put("modelId", activeModelId);
+                        ev.put("phase", phase);
+                        ev.put("percent", percent);
+                        ev.put("downloadedMB", downloadedMb);
+                        ev.put("totalMB", totalMb);
+                        notifyListeners("sherpaVoiceDownloadProgress", ev);
+                    }
+                );
+                JSONObject status = getSherpaVoiceEngine().getStatusJson();
+                call.resolve(new JSObject(status.toString()));
+            } catch (Throwable t) {
+                call.reject("온디바이스 음성 모델 설치 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            } finally {
+                KoraKeepAliveService.releaseTask("sherpa_voice_download");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void cancelSherpaVoiceDownload(PluginCall call) {
+        activeSherpaVoiceDownloadCancel.set(true);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void startSherpaSpeechRecognition(PluginCall call) {
+        if (getPermissionState("microphone") != PermissionState.GRANTED) {
+            requestPermissionForAlias("microphone", call, "sherpaMicrophonePermissionCallback");
+            return;
+        }
+        launchSherpaSpeechRecognitionInternal(call);
+    }
+
+    @PermissionCallback
+    private void sherpaMicrophonePermissionCallback(PluginCall call) {
+        if (getPermissionState("microphone") == PermissionState.GRANTED) {
+            launchSherpaSpeechRecognitionInternal(call);
+        } else {
+            call.reject("마이크 권한이 필요합니다.", "PERMISSION_DENIED");
+        }
+    }
+
+    private void launchSherpaSpeechRecognitionInternal(PluginCall call) {
+        final String modelId = call.getString("modelId", "").trim();
+        final String requestId = call.getString("requestId", "");
+        IO_EXECUTOR.execute(() -> {
+            try {
+                final String activeModel = getSherpaVoiceEngine().startSpeechRecognition(
+                    modelId,
+                    new KoraSherpaVoiceEngine.SpeechListener() {
+                        @Override
+                        public void onPartial(String text) {
+                            JSObject ev = new JSObject();
+                            ev.put("requestId", requestId);
+                            ev.put("type", "partial");
+                            ev.put("text", text);
+                            notifyListeners("sherpaSpeechEvent", ev);
+                        }
+
+                        @Override
+                        public void onFinal(String text) {
+                            JSObject ev = new JSObject();
+                            ev.put("requestId", requestId);
+                            ev.put("type", "final");
+                            ev.put("text", text);
+                            notifyListeners("sherpaSpeechEvent", ev);
+                        }
+
+                        @Override
+                        public void onAudioLevel(int level) {
+                            JSObject ev = new JSObject();
+                            ev.put("requestId", requestId);
+                            ev.put("type", "audio_level");
+                            ev.put("level", level);
+                            notifyListeners("sherpaSpeechEvent", ev);
+                        }
+
+                        @Override
+                        public void onCompleted() {
+                            JSObject ev = new JSObject();
+                            ev.put("requestId", requestId);
+                            ev.put("type", "completed");
+                            notifyListeners("sherpaSpeechEvent", ev);
+                        }
+
+                        @Override
+                        public void onError(String errorCode, String message) {
+                            JSObject ev = new JSObject();
+                            ev.put("requestId", requestId);
+                            ev.put("type", "error");
+                            ev.put("errorCode", errorCode);
+                            ev.put("message", message);
+                            notifyListeners("sherpaSpeechEvent", ev);
+                        }
+                    }
+                );
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("modelId", activeModel);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                call.reject("온디바이스 음성 인식 시작 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void stopSherpaSpeechRecognition(PluginCall call) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                if (sherpaVoiceEngine != null) {
+                    sherpaVoiceEngine.stopSpeechRecognition();
+                }
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                call.reject("온디바이스 음성 인식 중지 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void synthesizeSherpaTts(PluginCall call) {
+        final String text = call.getString("text", "");
+        final int speakerId = safeInt(call, "speakerId", 0);
+        final int steps = safeInt(call, "steps", 6);
+        final float speed = (float) safeDouble(call, "speed", 1.0);
+        final String lang = call.getString("lang", "ko");
+        final String requestId = call.getString("requestId", "");
+        IO_EXECUTOR.execute(() -> {
+            try {
+                getSherpaVoiceEngine().synthesizeAndPlaySupertonic(
+                    text,
+                    speakerId,
+                    steps,
+                    speed,
+                    lang,
+                    new KoraSherpaVoiceEngine.TtsListener() {
+                        @Override
+                        public void onStarted(int sampleRate) {
+                            JSObject ev = new JSObject();
+                            ev.put("requestId", requestId);
+                            ev.put("type", "started");
+                            ev.put("sampleRate", sampleRate);
+                            notifyListeners("sherpaTtsEvent", ev);
+                        }
+
+                        @Override
+                        public void onProgress(int chunkIndex, int totalSamples) {
+                            JSObject ev = new JSObject();
+                            ev.put("requestId", requestId);
+                            ev.put("type", "progress");
+                            ev.put("chunkIndex", chunkIndex);
+                            ev.put("totalSamples", totalSamples);
+                            notifyListeners("sherpaTtsEvent", ev);
+                        }
+
+                        @Override
+                        public void onCompleted() {
+                            JSObject ev = new JSObject();
+                            ev.put("requestId", requestId);
+                            ev.put("type", "completed");
+                            notifyListeners("sherpaTtsEvent", ev);
+                        }
+
+                        @Override
+                        public void onStopped() {
+                            JSObject ev = new JSObject();
+                            ev.put("requestId", requestId);
+                            ev.put("type", "stopped");
+                            notifyListeners("sherpaTtsEvent", ev);
+                        }
+
+                        @Override
+                        public void onError(String errorCode, String message) {
+                            JSObject ev = new JSObject();
+                            ev.put("requestId", requestId);
+                            ev.put("type", "error");
+                            ev.put("errorCode", errorCode);
+                            ev.put("message", message);
+                            notifyListeners("sherpaTtsEvent", ev);
+                        }
+                    }
+                );
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                call.reject("온디바이스 음성 합성 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void stopSherpaTts(PluginCall call) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                if (sherpaVoiceEngine != null) {
+                    sherpaVoiceEngine.stopTts();
+                }
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                call.reject("온디바이스 음성 중지 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            }
+        });
+    }
+
     @Override
     protected void handleOnDestroy() {
         Context rawCtx = getContext();
@@ -21385,7 +21633,15 @@ public class KoraOnDevicePlugin extends Plugin {
             KoraKeepAliveService.setTaskActive(appCtx, "llama_inference", false);
             KoraKeepAliveService.setTaskActive(appCtx, "js_image_generation", false);
             final Process proc = llamaProcess;
+            final KoraSherpaVoiceEngine voiceEng = sherpaVoiceEngine;
+            sherpaVoiceEngine = null;
             Thread cleanupThread = new Thread(() -> {
+                if (voiceEng != null) {
+                    try {
+                        voiceEng.releaseAll();
+                    } catch (Throwable ignored) {
+                    }
+                }
                 if (proc != null) {
                     try {
                         proc.destroyForcibly();

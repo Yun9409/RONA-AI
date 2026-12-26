@@ -25,8 +25,11 @@ import {
   UserMinus,
   UserPlus,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
+import { KoreanStreamingSentenceSplitter } from '@rona/core-ai';
 import { hasPcServerConfigured, isPcServerLlm } from '../utils/pcServerClient';
 import type {
   CharacterCard,
@@ -108,6 +111,12 @@ import {
 import { UnifiedGalleryPickerModal } from './UnifiedGalleryPickerModal';
 import { RagContextBadge } from './RagContextBadge';
 import { MlKitImageDescribeButton, MlKitTextAssistBar, MlKitTtsButton } from './MlKitAssistWidgets';
+import {
+  enqueueStreamingTtsSentence,
+  getEffectiveVoiceRouting,
+  resetStreamingTtsQueue,
+  stopUnifiedTts,
+} from '../utils/unifiedVoiceRouter';
 import {
   checkMlKitFeatureReadyOrExplain,
   describeImageWithMlKit,
@@ -1104,6 +1113,20 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
         mergeAutonomousToolRagResults(prev ?? unifiedRag, [ragRes])
       );
     };
+    const groupVoiceCfg = getEffectiveVoiceRouting(effectiveSettings);
+    const groupAutoReadTurn = Boolean(
+      speaker.voiceProfile?.autoPlayReplies ?? groupVoiceCfg.autoPlayAssistantReplies
+    );
+    const groupTtsStreamId = `gstream-tts-${Date.now()}-${speaker.id}`;
+    const groupTtsSplitter = groupAutoReadTurn
+      ? new KoreanStreamingSentenceSplitter({
+          readNarration:
+            speaker.voiceProfile?.readNarration ?? groupVoiceCfg.readNarrationByDefault,
+        })
+      : null;
+    if (groupAutoReadTurn) {
+      resetStreamingTtsQueue();
+    }
     const handleGroupStream = (upd: {
       content: string;
       thinking: string;
@@ -1112,6 +1135,17 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     }) => {
       if (controller.signal.aborted) return;
       streamChannelRef.current?.push(upd);
+      if (groupTtsSplitter && upd.content) {
+        const readySentences = groupTtsSplitter.pushCumulative(upd.content);
+        for (const sentence of readySentences) {
+          enqueueStreamingTtsSentence({
+            itemId: groupTtsStreamId,
+            sentence,
+            settings: effectiveSettings,
+            character: speaker,
+          });
+        }
+      }
       const nextPhase = upd.isThinking
         ? 'thinking'
         : upd.content
@@ -1474,6 +1508,20 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     const cleaned = postRegexText
       .trim()
       .replace(new RegExp(`^\\[?${speaker.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]?\\s*[:：]\\s*`), '');
+    if (groupAutoReadTurn && groupTtsSplitter && cleaned) {
+      const tailSentences = [
+        ...groupTtsSplitter.pushCumulative(cleaned),
+        ...groupTtsSplitter.flush(),
+      ];
+      for (const sentence of tailSentences) {
+        enqueueStreamingTtsSentence({
+          itemId: groupTtsStreamId,
+          sentence,
+          settings: effectiveSettings,
+          character: speaker,
+        });
+      }
+    }
     const thinkingOnly = !cleaned && !res.text.trim() && Boolean(res.thinking);
     const msgId = `gmsg-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     if (res.thinking && (thinkingOnly || settings.autoExpandThinking)) {
@@ -1803,6 +1851,35 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {onUpdateSettings && (() => {
+              const vr = getEffectiveVoiceRouting(settings);
+              const autoReadOn = Boolean(vr.autoPlayAssistantReplies);
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextOn = !autoReadOn;
+                    if (!nextOn) void stopUnifiedTts();
+                    onUpdateSettings({
+                      voiceRouting: {
+                        ...vr,
+                        enabled: true,
+                        autoPlayAssistantReplies: nextOn,
+                      },
+                    });
+                  }}
+                  className={`kora-press h-9 w-9 rounded-full flex items-center justify-center transition-colors ${
+                    autoReadOn
+                      ? 'bg-sky-500/18 text-sky-600 dark:text-sky-300 border border-sky-500/35'
+                      : 'kora-btn-glass text-slate-600 dark:text-[#C4C7C5]'
+                  }`}
+                  aria-label={autoReadOn ? '자동 음성 낭독 끄기' : '자동 음성 낭독 켜기'}
+                  title={autoReadOn ? '자동 음성 낭독 켜짐' : '자동 음성 낭독 꺼짐'}
+                >
+                  {autoReadOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+                </button>
+              );
+            })()}
             <button
               type="button"
               onClick={() =>
@@ -2421,6 +2498,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                             text={extractThinkingAndContent(msg.content).content}
                             itemId={msg.id}
                             settings={settings}
+                            character={msg.speakerCharId ? charById.get(msg.speakerCharId) : undefined}
                             models={models}
                             compact
                             onNotice={showMlKitToast}

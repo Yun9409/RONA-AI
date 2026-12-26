@@ -19,6 +19,7 @@ public final class RonaVaultContract {
     public static final String KORA_VAULT_MODULES_SUBDIR = "modules";
     public static final String KORA_VAULT_MEDIA_SUBDIR = "media";
     public static final String KORA_VAULT_ASR_MODELS_SUBDIR = "asr_models";
+    public static final String KORA_VAULT_VOICE_MODELS_SUBDIR = "voice_models";
 
     public static final String PREFS_GALLERY_SYNC = "kora_gallery_sync_state";
     public static final String KEY_DOWNLOADED_HASHES = "downloaded_hashes";

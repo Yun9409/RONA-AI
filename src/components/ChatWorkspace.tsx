@@ -38,9 +38,12 @@ import {
   User,
   UserCheck,
   Users,
+  Volume2,
+  VolumeX,
   Wand2,
   X,
 } from 'lucide-react';
+import { KoreanStreamingSentenceSplitter } from '@rona/core-ai';
 import {
   buildServerLlmSettings,
   getPcServerCtxHint,
@@ -135,6 +138,12 @@ import {
 } from '../utils/modelHubAndComfy';
 import { ChatImageAnalysisCard } from './ChatImageAnalysisCard';
 import { MlKitTextAssistBar, MlKitTtsButton } from './MlKitAssistWidgets';
+import {
+  enqueueStreamingTtsSentence,
+  getEffectiveVoiceRouting,
+  resetStreamingTtsQueue,
+  stopUnifiedTts,
+} from '../utils/unifiedVoiceRouter';
 import {
   checkMlKitFeatureReadyOrExplain,
   describeImageWithMlKit,
@@ -1993,6 +2002,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       });
       const systemPromptForRun = kvPromptApplied.systemPromptForRun;
       apiMessages.splice(0, apiMessages.length, ...kvPromptApplied.apiMessages);
+      const streamTtsItemId = `stream-tts-${runId}`;
+      const voiceCfgForRun = getEffectiveVoiceRouting(effectiveChatSettings);
+      const autoReadTurn = Boolean(
+        activeChar.voiceProfile?.autoPlayReplies ?? voiceCfgForRun.autoPlayAssistantReplies
+      );
+      const streamTtsSplitter = autoReadTurn
+        ? new KoreanStreamingSentenceSplitter({
+            readNarration:
+              activeChar.voiceProfile?.readNarration ?? voiceCfgForRun.readNarrationByDefault,
+          })
+        : null;
+      if (autoReadTurn) {
+        resetStreamingTtsQueue();
+      }
       const localRes = await runWithLocalLlmLifecycle(
         effectiveChatSettings,
         models,
@@ -2018,6 +2041,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             streamingContentRef.current = upd.content;
             streamingThinkingRef.current = upd.thinking;
             streamChannelRef.current?.push(upd);
+            if (streamTtsSplitter && upd.content) {
+              const readySentences = streamTtsSplitter.pushCumulative(upd.content);
+              for (const sentence of readySentences) {
+                enqueueStreamingTtsSentence({
+                  itemId: streamTtsItemId,
+                  sentence,
+                  settings: effectiveChatSettings,
+                  character: activeChar,
+                });
+              }
+            }
             const nextPhase = upd.isThinking
               ? 'thinking'
               : upd.content
@@ -2466,6 +2500,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         allRegexScripts,
         'editoutput'
       );
+      if (autoReadTurn && streamTtsSplitter && postProcessed.trim()) {
+        const remainingFromStream = [
+          ...streamTtsSplitter.pushCumulative(postProcessed),
+          ...streamTtsSplitter.flush(),
+        ];
+        for (const sentence of remainingFromStream) {
+          enqueueStreamingTtsSentence({
+            itemId: streamTtsItemId,
+            sentence,
+            settings: effectiveChatSettings,
+            character: activeChar,
+          });
+        }
+      }
       const thinkingOnly = !postProcessed.trim() && Boolean(localRes.thinking);
       const finalAssistantContent = thinkingOnly
         ? '(추론 과정만 생성되었습니다. 위의 [추론 과정 보기]를 눌러 확인해 주세요.)'
@@ -4009,8 +4057,37 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               </button>
             </div>
 
-            {/* Right: Compact Model Chip + Tools Menu Button */}
+            {/* Right: Auto-Voice Toggle + Compact Model Chip + Tools Menu Button */}
             <div className="flex items-center gap-1.5 shrink-0">
+              {(() => {
+                const vr = getEffectiveVoiceRouting(settings);
+                const autoReadOn = Boolean(vr.autoPlayAssistantReplies);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextOn = !autoReadOn;
+                      if (!nextOn) void stopUnifiedTts();
+                      onUpdateSettings({
+                        voiceRouting: {
+                          ...vr,
+                          enabled: true,
+                          autoPlayAssistantReplies: nextOn,
+                        },
+                      });
+                    }}
+                    className={`kora-press h-9 w-9 rounded-full flex items-center justify-center transition-colors ${
+                      autoReadOn
+                        ? 'bg-sky-500/18 text-sky-600 dark:text-sky-300 border border-sky-500/35'
+                        : 'kora-btn-glass text-slate-600 dark:text-[#C4C7C5]'
+                    }`}
+                    aria-label={autoReadOn ? '자동 음성 낭독 끄기' : '자동 음성 낭독 켜기'}
+                    title={autoReadOn ? '자동 음성 낭독 켜짐' : '자동 음성 낭독 꺼짐'}
+                  >
+                    {autoReadOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+                  </button>
+                );
+              })()}
               <button
                 type="button"
                 onClick={() =>
@@ -4508,6 +4585,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             text={extractThinkingAndContent(processed.plainText).content}
                             itemId={msg.id}
                             settings={settings}
+                            character={activeChar || undefined}
                             models={models}
                             compact
                             onNotice={showMlKitToast}

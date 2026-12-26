@@ -13,6 +13,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import type {
+  CharacterCard,
   EngineSettings,
   LocalModel,
   MlKitGenAiFeatureId,
@@ -27,17 +28,22 @@ import {
   proofreadWithMlKit,
   rewriteWithMlKit,
   shouldShowMlKitFeatureButton,
-  speakWithMlKitTts,
   startMlKitSpeechTranslation,
-  startMlKitStt,
   stopMlKitSpeechTranslation,
-  stopMlKitStt,
-  stopMlKitTts,
   subscribeMlKitCapabilities,
-  subscribeMlKitTtsState,
   summarizeWithMlKit,
   type MlKitCapabilitiesSnapshot,
 } from '../utils/mlKitGenAiService';
+import {
+  isUnifiedSttAvailable,
+  isUnifiedTtsAvailable,
+  speakWithUnifiedTts,
+  startUnifiedStt,
+  stopUnifiedStt,
+  stopUnifiedTts,
+  subscribeUnifiedTtsState,
+  type UnifiedTtsState,
+} from '../utils/unifiedVoiceRouter';
 
 function FeatureStatusDot({ feature }: { feature: MlKitGenAiFeatureId }) {
   const cap = getMlKitFeatureCapability(feature);
@@ -139,7 +145,7 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
   useEffect(() => {
     return () => {
       if (listening) {
-        void stopMlKitStt();
+        void stopUnifiedStt();
       }
       if (translating) {
         void stopMlKitSpeechTranslation();
@@ -147,7 +153,8 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
     };
   }, [listening, translating]);
 
-  const canStt = actions.includes('stt') && shouldShowMlKitFeatureButton('speech_recognition', settings);
+  // 음성 입력은 보조 모델 OFF 상태에서도 독립 통합 음성 라우터로 항상 동작
+  const canStt = actions.includes('stt') && isUnifiedSttAvailable(settings);
   const canTranslate =
     actions.includes('speech_translate') && shouldShowMlKitFeatureButton('speech_translation', settings);
   const canProofread = actions.includes('proofread') && shouldShowMlKitFeatureButton('proofreading', settings);
@@ -173,24 +180,18 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
   const handleToggleStt = async () => {
     if (disabled) return;
     if (listening) {
-      await stopMlKitStt();
+      await stopUnifiedStt();
       setListening(false);
       return;
     }
     setShowRewriteMenu(false);
     setInlineMsg(null);
-    const gate = await checkMlKitFeatureReadyOrExplain('speech_recognition');
-    if (!gate.ready) {
-      notify(gate.message || '음성 인식 모델을 사용할 수 없습니다.');
-      return;
-    }
     sttBaseTextRef.current = value;
     sttAccumulatedFinalRef.current = '';
     setListening(true);
     try {
-      await startMlKitStt({
+      await startUnifiedStt({
         settings,
-        models,
         onPartial: (partial) => {
           const base = sttBaseTextRef.current;
           const finals = sttAccumulatedFinalRef.current;
@@ -217,7 +218,7 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
       });
     } catch (err) {
       setListening(false);
-      notify(formatMlKitError(err));
+      notify(err instanceof Error ? err.message : formatMlKitError(err));
     }
   };
 
@@ -229,7 +230,7 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
       return;
     }
     if (listening) {
-      await stopMlKitStt();
+      await stopUnifiedStt();
       setListening(false);
     }
     if (busyAction) return;
@@ -423,7 +424,6 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
         >
           {listening ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
           <span>{listening ? '음성 중지' : '음성 입력'}</span>
-          <FeatureStatusDot feature="speech_recognition" />
         </button>
       )}
 
@@ -437,7 +437,7 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
               ? 'bg-sky-500/20 border-sky-500/40 text-sky-600 dark:text-sky-300 animate-pulse'
               : 'bg-black/[0.045] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] text-zinc-700 dark:text-zinc-200 border-black/[0.05] dark:border-white/[0.08]'
           }`}
-          title="ML Kit 실시간 음성 번역"
+          title="실시간 음성 번역"
         >
           <Languages className="w-3 h-3" />
           <span>{translating ? '음성 번역 중지' : '음성 번역'}</span>
@@ -451,7 +451,7 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
           onClick={() => void handleProofread()}
           disabled={disabled || busyAction !== null}
           className={`${neutralBtn} ${!value.trim() ? 'opacity-70' : ''}`}
-          title="ML Kit 맞춤법 · 문장 교정"
+          title="맞춤법 · 문장 교정"
         >
           {busyAction === 'proofread' ? (
             <Loader2 className="w-3 h-3 animate-spin" />
@@ -469,7 +469,7 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
           onClick={() => void handleToggleRewriteMenu()}
           disabled={disabled || busyAction !== null}
           className={`${neutralBtn} ${!value.trim() ? 'opacity-70' : ''}`}
-          title="ML Kit 어조 · 스타일 다시 작성"
+          title="어조 · 스타일 다시 작성"
         >
           {busyAction === 'rewrite' ? (
             <Loader2 className="w-3 h-3 animate-spin" />
@@ -487,7 +487,7 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
           onClick={() => void handleSummarize()}
           disabled={disabled || busyAction !== null}
           className={`${neutralBtn} ${!value.trim() ? 'opacity-70' : ''}`}
-          title="ML Kit 온디바이스 요약"
+          title="온디바이스 요약"
         >
           {busyAction === 'summarize' ? (
             <Loader2 className="w-3 h-3 animate-spin" />
@@ -542,6 +542,7 @@ interface MlKitTtsButtonProps {
   text: string;
   itemId: string;
   settings: EngineSettings;
+  character?: CharacterCard;
   models?: LocalModel[];
   locale?: string;
   compact?: boolean;
@@ -553,30 +554,24 @@ export const MlKitTtsButton: React.FC<MlKitTtsButtonProps> = ({
   text,
   itemId,
   settings,
+  character,
   models,
-  locale,
   compact = false,
   onNotice,
   className = '',
 }) => {
-  const [, setCapSnap] = useState<MlKitCapabilitiesSnapshot | null>(null);
-  const [ttsState, setTtsState] = useState(() => ({
-    activeItemId: null as string | null,
+  const [ttsState, setTtsState] = useState<UnifiedTtsState>(() => ({
+    activeItemId: null,
     speaking: false,
+    engineLabel: '',
   }));
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
-    ensureMlKitCapabilitiesChecked();
-    const unsubCap = subscribeMlKitCapabilities(setCapSnap);
-    const unsubTts = subscribeMlKitTtsState(setTtsState);
-    return () => {
-      unsubCap();
-      unsubTts();
-    };
+    return subscribeUnifiedTtsState(setTtsState);
   }, []);
 
-  if (!text.trim() || !shouldShowMlKitFeatureButton('text_to_speech', settings)) {
+  if (!text.trim() || !isUnifiedTtsAvailable(settings)) {
     return null;
   }
 
@@ -584,25 +579,20 @@ export const MlKitTtsButton: React.FC<MlKitTtsButtonProps> = ({
 
   const handleToggle = async () => {
     if (isPlayingThis) {
-      await stopMlKitTts();
-      return;
-    }
-    const gate = await checkMlKitFeatureReadyOrExplain('text_to_speech');
-    if (!gate.ready) {
-      onNotice?.(gate.message || '음성 합성 모델을 사용할 수 없습니다.');
+      await stopUnifiedTts();
       return;
     }
     setStarting(true);
     try {
-      await speakWithMlKitTts({
+      await speakWithUnifiedTts({
         itemId,
         text,
         settings,
+        character,
         models,
-        locale,
       });
     } catch (err) {
-      onNotice?.(formatMlKitError(err));
+      onNotice?.(err instanceof Error ? err.message : formatMlKitError(err));
     } finally {
       setStarting(false);
     }
@@ -620,7 +610,7 @@ export const MlKitTtsButton: React.FC<MlKitTtsButtonProps> = ({
           ? 'bg-sky-500/20 border-sky-500/40 text-sky-600 dark:text-sky-300'
           : 'bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] text-zinc-600 dark:text-zinc-300 border-black/[0.05] dark:border-white/[0.08]'
       } ${className}`}
-      title={isPlayingThis ? '음성 읽기 중지' : 'ML Kit 온디바이스 음성으로 듣기'}
+      title={isPlayingThis ? '음성 읽기 중지' : '음성으로 듣기'}
     >
       {starting ? (
         <Loader2 className="w-3 h-3 animate-spin shrink-0" />
@@ -630,7 +620,6 @@ export const MlKitTtsButton: React.FC<MlKitTtsButtonProps> = ({
         <Volume2 className="w-3 h-3 shrink-0" />
       )}
       <span>{isPlayingThis ? '중지' : '읽기'}</span>
-      <FeatureStatusDot feature="text_to_speech" />
     </button>
   );
 };
@@ -708,7 +697,7 @@ export const MlKitImageDescribeButton: React.FC<MlKitImageDescribeButtonProps> =
       className={`inline-flex items-center justify-center gap-1.5 leading-none whitespace-nowrap shrink-0 ${
         compact ? 'min-h-[32px] px-2.5 text-[11px] rounded-lg' : 'min-h-[36px] px-3 text-[11.5px] rounded-xl'
       } font-semibold bg-sky-500/12 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/25 transition disabled:opacity-50 ${className}`}
-      title="ML Kit Image Description API로 mmproj 없이 즉시 묘사 추출"
+      title="온디바이스 이미지 묘사 추출"
     >
       {running ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : <Sparkles className="w-3.5 h-3.5 shrink-0" />}
       <span>{running ? '묘사 추출 중…' : label}</span>

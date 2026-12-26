@@ -186,9 +186,9 @@ describe('RONA-AI KV prefix preservation, chat preload, BMoE UI, and mobile GGUF
     assert.ok(javaSrc.includes('ModelFileIntegrityValidator'));
   });
 
-  it('lockfile and android/app/build.gradle pin rona-core-ai v1.0.8 and rona-engine-litertlm v1.1.1 without altering sibling locks', () => {
+  it('lockfile and android/app/build.gradle pin rona-core-ai v1.0.9 and rona-engine-litertlm v1.1.1 without altering sibling locks', () => {
     const lock = JSON.parse(readFileSync(path.join(repoRoot, 'rona-artifacts.lock.json'), 'utf8'));
-    assert.equal(lock.artifacts['rona-core-ai'].version, '1.0.8');
+    assert.equal(lock.artifacts['rona-core-ai'].version, '1.0.9');
     assert.equal(lock.artifacts['rona-engine-litertlm'].version, '1.1.1');
     assert.equal(lock.artifacts['rona-engine-litertlm'].liteRtLmVersion, '0.21.0');
     // Guard rail sibling versions preserved

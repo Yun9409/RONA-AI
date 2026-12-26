@@ -1,5 +1,6 @@
 import {
   DEFAULT_AUXILIARY_MODEL_ROUTING,
+  DEFAULT_KOREAN_VOICE_ROUTING,
   DEFAULT_MLKIT_GENAI_SETTINGS,
 } from '../data/defaults';
 import type {
@@ -7,6 +8,8 @@ import type {
   EngineSettings,
   LocalModel,
 } from '../types/studio';
+import { hasPcServerConfigured } from './pcServerClient';
+import { isExternalCloudApiLlm } from './pcServerRouting';
 
 export interface QuickPresetResult {
   patch: Partial<EngineSettings>;
@@ -19,6 +22,7 @@ export function buildPcAllInOneSettingsPatch(settings: EngineSettings): QuickPre
   }
   const prevRouting = settings.auxiliaryModelRouting ?? DEFAULT_AUXILIARY_MODEL_ROUTING;
   const prevMlKit = settings.mlKitGenAi ?? DEFAULT_MLKIT_GENAI_SETTINGS;
+  const prevVoice = settings.voiceRouting ?? DEFAULT_KOREAN_VOICE_ROUTING;
   return {
     needsServerSetup: false,
     patch: {
@@ -30,6 +34,12 @@ export function buildPcAllInOneSettingsPatch(settings: EngineSettings): QuickPre
       mlKitGenAi: {
         ...prevMlKit,
         enabled: false,
+      },
+      // 보조 모델은 끄되 한국어 음성(STT/TTS)은 독립 활성 상태로 유지
+      voiceRouting: {
+        ...prevVoice,
+        enabled: true,
+        koreanLanguageLock: true,
       },
       auxiliaryModelRouting: {
         ...prevRouting,
@@ -135,6 +145,21 @@ export function buildUnifiedAuxRoutingPatch(
       ltm: { ...slot },
       scenePrompt: { ...slot },
       utility: { ...slot },
+    },
+  };
+}
+
+export function buildKoreanOptimalVoicePatch(settings: EngineSettings): Partial<EngineSettings> {
+  const prevVoice = settings.voiceRouting ?? DEFAULT_KOREAN_VOICE_ROUTING;
+  const usePc = hasPcServerConfigured(settings) && !isExternalCloudApiLlm(settings);
+  return {
+    voiceRouting: {
+      ...prevVoice,
+      enabled: true,
+      koreanLanguageLock: true,
+      sttProvider: usePc ? 'pc_qwen3_asr' : 'ondevice_sherpa_zipformer_ko',
+      ttsProvider: usePc ? 'auto_korean_best' : 'ondevice_supertonic3_ko',
+      supertonicSteps: Math.max(4, Math.min(12, prevVoice.supertonicSteps || 6)),
     },
   };
 }

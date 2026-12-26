@@ -1,3 +1,4 @@
+import { DEFAULT_KOREAN_VOICE_ROUTING } from '@rona/core-ai';
 import type {
   AuxiliaryModelRouting,
   CharacterCard,
@@ -8,6 +9,8 @@ import type {
   RisuPreset,
 } from '../types/studio';
 import { DEFAULT_SD_STUDIO_SETTINGS } from '../utils/sdStudioHelpers';
+
+export { DEFAULT_KOREAN_VOICE_ROUTING };
 
 export const DEFAULT_AUXILIARY_MODEL_ROUTING: AuxiliaryModelRouting = {
   ltm: { engine: 'main' },
@@ -441,4 +444,5 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
 
   auxiliaryModelRouting: DEFAULT_AUXILIARY_MODEL_ROUTING,
   mlKitGenAi: DEFAULT_MLKIT_GENAI_SETTINGS,
+  voiceRouting: DEFAULT_KOREAN_VOICE_ROUTING,
 };

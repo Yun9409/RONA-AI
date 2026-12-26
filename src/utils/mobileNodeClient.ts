@@ -68,25 +68,87 @@ export interface MobileNodeModelsResponse {
   sdBackend?: string;
 }
 
+export interface PcAudioEngineProbeStatus {
+  available: boolean;
+  binaryPath: string;
+  modelPath: string;
+  reason?: string;
+}
+
 export interface PcAudioStatusResponse {
   ok: boolean;
   stt: {
-    provider: 'whisper_local' | 'browser_fallback';
+    provider: string;
+    configuredProvider?: string;
     available: boolean;
     binaryPath: string;
     modelPath: string;
+    sileroVadPath?: string;
     fallback: 'browser' | null;
     message: string;
   };
   tts: {
-    provider: 'local_tts' | 'browser_fallback';
+    provider: string;
+    configuredProvider?: string;
     available: boolean;
-    engine: 'binary' | 'windows_sapi' | 'browser_fallback';
+    engine: string;
     binaryPath: string;
+    modelPath?: string;
     voice: string;
     fallback: 'browser' | null;
     message: string;
   };
+  engines?: {
+    stt: Record<string, PcAudioEngineProbeStatus>;
+    tts: Record<string, PcAudioEngineProbeStatus>;
+  };
+  recommendedStt?: string;
+  recommendedTts?: string;
+  voiceBankCount?: number;
+  zonosServerRunning?: boolean;
+}
+
+export interface PcAudioCatalogArtifact {
+  id: string;
+  name: string;
+  category: 'runtime' | 'stt' | 'tts' | 'vad';
+  recommended: boolean;
+  description: string;
+  sizeHint: string;
+  installed: boolean;
+  targetPath: string;
+}
+
+export interface PcAudioInstallStatus {
+  running: boolean;
+  artifactId: string;
+  artifactName: string;
+  queue: string[];
+  completed: string[];
+  percent: number;
+  message: string;
+  error: string | null;
+  cancelled: boolean;
+  finishedAt: number | null;
+}
+
+export interface PcVoiceBankEntry {
+  id: string;
+  name: string;
+  characterId?: string;
+  source: 'upload' | 'elevenlabs_pull' | 'recorded' | 'other';
+  sourceFileName?: string;
+  elevenLabsVoiceId?: string;
+  elevenLabsHistoryItemId?: string;
+  promptText: string;
+  language: string;
+  sampleRate: number;
+  durationSec: number;
+  wavFile: string;
+  hasEmbedding: boolean;
+  peaks?: number[];
+  createdAt: number;
+  updatedAt: number;
 }
 
 type PcConnSettings = Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken'>;
@@ -408,20 +470,157 @@ export function fetchPcAudioStatus(settings: PcConnSettings): Promise<PcAudioSta
   return serverJson<PcAudioStatusResponse>(settings, '/api/audio/status', { timeoutMs: 8000 });
 }
 
+export function fetchPcAudioCatalog(settings: PcConnSettings): Promise<{
+  ok: boolean;
+  artifacts: PcAudioCatalogArtifact[];
+  installStatus: PcAudioInstallStatus;
+}> {
+  return serverJson(settings, '/api/audio/catalog', { timeoutMs: 10_000 });
+}
+
+export function startPcAudioInstall(
+  settings: PcConnSettings,
+  ids: string[]
+): Promise<{ accepted: boolean; status: PcAudioInstallStatus; error?: string }> {
+  return serverJson(settings, '/api/audio/install', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+    timeoutMs: 15_000,
+  });
+}
+
+export function fetchPcAudioInstallStatus(
+  settings: PcConnSettings
+): Promise<{ ok: boolean } & PcAudioInstallStatus> {
+  return serverJson(settings, '/api/audio/install/status', { timeoutMs: 8000 });
+}
+
+export function cancelPcAudioInstall(
+  settings: PcConnSettings
+): Promise<{ ok: boolean } & PcAudioInstallStatus> {
+  return serverJson(settings, '/api/audio/install/cancel', {
+    method: 'POST',
+    body: '{}',
+    timeoutMs: 8000,
+  });
+}
+
+export function updatePcAudioConfig(
+  settings: PcConnSettings,
+  audioPatch: Record<string, unknown>
+): Promise<{ ok: boolean; status: PcAudioStatusResponse }> {
+  return serverJson(settings, '/api/audio/config', {
+    method: 'PUT',
+    body: JSON.stringify(audioPatch),
+    timeoutMs: 10_000,
+  });
+}
+
+export function fetchPcVoiceBank(
+  settings: PcConnSettings
+): Promise<{ ok: boolean; voices: PcVoiceBankEntry[] }> {
+  return serverJson(settings, '/api/audio/voices', { timeoutMs: 10_000 });
+}
+
+export function importPcVoiceBankEntry(
+  settings: PcConnSettings,
+  payload: {
+    id?: string;
+    name: string;
+    audioBase64: string;
+    mimeType?: string;
+    fileName?: string;
+    pcmSampleRate?: number;
+    trimStartSec?: number;
+    trimEndSec?: number;
+    characterId?: string;
+    promptText?: string;
+    language?: string;
+    elevenLabsVoiceId?: string;
+    elevenLabsHistoryItemId?: string;
+  }
+): Promise<{ ok: boolean; voice: PcVoiceBankEntry }> {
+  return serverJson(settings, '/api/audio/voices/import', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+  });
+}
+
+export function updatePcVoiceBankEntry(
+  settings: PcConnSettings,
+  id: string,
+  patch: { name?: string; promptText?: string; characterId?: string; language?: string }
+): Promise<{ ok: boolean; voice: PcVoiceBankEntry }> {
+  return serverJson(settings, `/api/audio/voices/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+    timeoutMs: 10_000,
+  });
+}
+
+export function deletePcVoiceBankEntry(
+  settings: PcConnSettings,
+  id: string
+): Promise<{ ok: boolean; id: string }> {
+  return serverJson(settings, `/api/audio/voices/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    timeoutMs: 10_000,
+  });
+}
+
+export function getPcVoiceBankAudioUrl(settings: PcConnSettings, id: string): string {
+  const base = resolvePcServerBase(settings);
+  if (!base) return '';
+  return `${base}/api/audio/voices/${encodeURIComponent(id)}/audio`;
+}
+
+export function pullElevenLabsVoiceToPcServer(
+  settings: PcConnSettings,
+  payload: {
+    apiKey: string;
+    historyItemId?: string;
+    voiceId?: string;
+    name?: string;
+    characterId?: string;
+    trimStartSec?: number;
+    trimEndSec?: number;
+    language?: string;
+  }
+): Promise<{ ok: boolean; voice: PcVoiceBankEntry }> {
+  return serverJson(settings, '/api/audio/elevenlabs/pull', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    timeoutMs: 90_000,
+  });
+}
+
 export function transcribeAudioViaPcServer(
   settings: PcConnSettings,
-  req: { audioBase64: string; mimeType?: string; language?: string }
+  req: { audioBase64: string; mimeType?: string; language?: string; provider?: string }
 ): Promise<{ ok: boolean; provider: string; text?: string; fallback?: 'browser'; message?: string }> {
   return serverJson(settings, '/api/audio/stt', {
     method: 'POST',
     body: JSON.stringify(req),
-    timeoutMs: 60_000,
+    timeoutMs: 90_000,
   });
 }
 
 export function synthesizeSpeechViaPcServer(
   settings: PcConnSettings,
-  req: { text: string; voice?: string; rate?: number }
+  req: {
+    text: string;
+    voice?: string;
+    voiceId?: string;
+    referenceAudioBase64?: string;
+    promptText?: string;
+    provider?: string;
+    rate?: number;
+    speakerId?: number;
+    steps?: number;
+    readNarration?: boolean;
+    language?: string;
+  }
 ): Promise<{
   ok: boolean;
   provider: string;
@@ -430,10 +629,11 @@ export function synthesizeSpeechViaPcServer(
   mimeType?: string;
   fallback?: 'browser';
   message?: string;
+  chunksSynthesized?: number;
 }> {
   return serverJson(settings, '/api/audio/tts', {
     method: 'POST',
     body: JSON.stringify(req),
-    timeoutMs: 30_000,
+    timeoutMs: 120_000,
   });
 }

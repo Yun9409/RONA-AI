@@ -1,3 +1,21 @@
+import type {
+  CharacterVoiceProfile,
+  ElevenLabsModelChoice,
+  ExternalCloneApiFormatChoice,
+  SttProviderChoice,
+  TtsProviderChoice,
+  VoiceRoutingConfig,
+} from '@rona/core-ai';
+
+export type {
+  CharacterVoiceProfile,
+  ElevenLabsModelChoice,
+  ExternalCloneApiFormatChoice,
+  SttProviderChoice,
+  TtsProviderChoice,
+  VoiceRoutingConfig,
+};
+
 export type AppTab =
   | 'home'
   | 'risu'
@@ -614,6 +632,8 @@ export interface CharacterCard {
   worldviewId?: string;
   responseLang: '한국어' | 'English' | '日本語' | '简体中文' | 'Français' | '자동 (원문 유지)';
   auxStatusMode: 'aux' | 'main' | 'off';
+  /** Per-character Korean TTS & ElevenLabs zero-shot voice cloning profile */
+  voiceProfile?: CharacterVoiceProfile;
   updatedAt?: string;
 }
 
@@ -1006,6 +1026,8 @@ export interface EngineSettings {
   auxiliaryModelRouting?: AuxiliaryModelRouting;
   /** Global toggles and feature controls for Android ML Kit GenAI APIs */
   mlKitGenAi?: MlKitGenAiSettings;
+  /** Independent multi-engine Korean STT/TTS routing config (decoupled from ML Kit) */
+  voiceRouting?: VoiceRoutingConfig;
   /** Enable autonomous lorebook/LTM/scene tool calls by main LLM (default: true) */
   autonomousToolsEnabled?: boolean;
   /** Enable autonomous web search and webpage reading by main LLM (default: true) */

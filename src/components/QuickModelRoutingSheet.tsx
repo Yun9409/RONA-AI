@@ -12,14 +12,20 @@ import {
   Sliders,
   Smartphone,
   Sparkles,
+  Volume2,
   X,
 } from 'lucide-react';
-import { DEFAULT_AUXILIARY_MODEL_ROUTING } from '../data/defaults';
+import {
+  DEFAULT_AUXILIARY_MODEL_ROUTING,
+  DEFAULT_KOREAN_VOICE_ROUTING,
+} from '../data/defaults';
 import type {
   AuxiliaryEngineChoice,
   EngineSettings,
   LocalModel,
   LtmSettings,
+  SttProviderChoice,
+  TtsProviderChoice,
 } from '../types/studio';
 import type { RonaServerModelsCatalog } from '../sdk/ronaSdkTypes';
 import { reconcileActiveAgentsForExternalApiSelection } from '../utils/agentHubStore';
@@ -34,6 +40,7 @@ import {
 } from '../utils/pcServerClient';
 import { isExternalCloudApiLlm } from '../utils/pcServerRouting';
 import {
+  buildKoreanOptimalVoicePatch,
   buildMobileOnlySettingsPatch,
   buildPcAllInOneSettingsPatch,
   buildPcHybridSettingsPatch,
@@ -43,6 +50,7 @@ import {
 import { resolveSdStudioSettings } from '../utils/sdStudioHelpers';
 
 export {
+  buildKoreanOptimalVoicePatch,
   buildMobileOnlySettingsPatch,
   buildPcAllInOneSettingsPatch,
   buildPcHybridSettingsPatch,
@@ -227,6 +235,19 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
     const patch = buildMobileOnlySettingsPatch(settings, models);
     onUpdateSettings(patch);
     flashNotice('모바일 단독 온디바이스 구성으로 전환했습니다.');
+  };
+
+  const voiceRouting = settings.voiceRouting ?? DEFAULT_KOREAN_VOICE_ROUTING;
+
+  const handleApplyKoreanOptimalVoice = () => {
+    const patch = buildKoreanOptimalVoicePatch(settings);
+    onUpdateSettings(patch);
+    const usePc = pcConfigured && !externalApiActive;
+    flashNotice(
+      usePc
+        ? 'PC 한국어 음성 최적 구성을 적용했습니다 · Qwen3-ASR · ZONOS3-Mini / Supertonic-3'
+        : '모바일 한국어 음성 최적 구성을 적용했습니다 · Zipformer 한국어 · Supertonic-3'
+    );
   };
 
   const handleMainEngineChange = (next: MainEngineSelectValue) => {
@@ -814,6 +835,76 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                 )}
               </div>
             </div>
+
+            {/* 2-4. 한국어 음성 · 인식 및 합성 */}
+            <div className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-[#E3E3E3]">
+                  <Volume2 className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                  <span>한국어 음성</span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="quick-korean-voice-optimal"
+                  onClick={handleApplyKoreanOptimalVoice}
+                  className="kora-press min-h-[30px] px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-[11px] font-semibold whitespace-nowrap"
+                >
+                  한국어 음성 최적 세팅
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select
+                  aria-label="한국어 음성 인식 엔진 선택"
+                  value={voiceRouting.sttProvider}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      voiceRouting: {
+                        ...voiceRouting,
+                        enabled: true,
+                        sttProvider: e.target.value as SttProviderChoice,
+                      },
+                    })
+                  }
+                  className="kora-input min-h-[40px] w-full px-3 rounded-xl text-xs font-medium text-slate-900 dark:text-[#E3E3E3]"
+                >
+                  <option value="auto_korean_best">음성 인식 · 한국어 자동 최적</option>
+                  <option value="pc_qwen3_asr">PC Qwen3-ASR 한국어</option>
+                  <option value="pc_zipformer_ko">PC Zipformer 한국어</option>
+                  <option value="pc_whisper_ko">PC Whisper 한국어</option>
+                  <option value="pc_sensevoice_ko">PC SenseVoice 한국어</option>
+                  <option value="ondevice_sherpa_zipformer_ko">모바일 Zipformer 한국어</option>
+                  <option value="ondevice_sherpa_streaming_ko">모바일 실시간 한국어</option>
+                  <option value="ondevice_sherpa_qwen3_asr">모바일 Qwen3-ASR 한국어</option>
+                  <option value="ondevice_sherpa_sensevoice_ko">모바일 SenseVoice 한국어</option>
+                  <option value="mlkit_system">시스템 음성 인식</option>
+                  <option value="browser_web_speech">브라우저 음성 인식</option>
+                </select>
+
+                <select
+                  aria-label="한국어 음성 합성 엔진 선택"
+                  value={voiceRouting.ttsProvider}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      voiceRouting: {
+                        ...voiceRouting,
+                        enabled: true,
+                        ttsProvider: e.target.value as TtsProviderChoice,
+                      },
+                    })
+                  }
+                  className="kora-input min-h-[40px] w-full px-3 rounded-xl text-xs font-medium text-slate-900 dark:text-[#E3E3E3]"
+                >
+                  <option value="auto_korean_best">음성 합성 · 한국어 자동 최적</option>
+                  <option value="pc_zonos3_clone">PC ZONOS3-Mini 보이스 클로닝</option>
+                  <option value="pc_supertonic3_ko">PC Supertonic-3 한국어</option>
+                  <option value="pc_external_clone">PC 외부 클로닝 서버</option>
+                  <option value="ondevice_supertonic3_ko">모바일 Supertonic-3 한국어</option>
+                  <option value="elevenlabs_direct">ElevenLabs 직접 합성</option>
+                  <option value="mlkit_system">시스템 음성 합성</option>
+                  <option value="browser_web_speech">브라우저 음성 합성</option>
+                </select>
+              </div>
+            </div>
           </section>
 
           {/* Section 3: 자율 검색 · 기억 스위치 */}
@@ -914,6 +1005,76 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                 >
                   {ltmSettings.enabled && ltmSettings.autoSummarize ? 'ON' : 'OFF'}
                 </button>
+              </div>
+            </div>
+
+            {/* 2-4. 한국어 음성 · 인식 및 합성 */}
+            <div className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-[#E3E3E3]">
+                  <Volume2 className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                  <span>한국어 음성</span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="quick-korean-voice-optimal"
+                  onClick={handleApplyKoreanOptimalVoice}
+                  className="kora-press min-h-[30px] px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-[11px] font-semibold whitespace-nowrap"
+                >
+                  한국어 음성 최적 세팅
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select
+                  aria-label="한국어 음성 인식 엔진 선택"
+                  value={voiceRouting.sttProvider}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      voiceRouting: {
+                        ...voiceRouting,
+                        enabled: true,
+                        sttProvider: e.target.value as SttProviderChoice,
+                      },
+                    })
+                  }
+                  className="kora-input min-h-[40px] w-full px-3 rounded-xl text-xs font-medium text-slate-900 dark:text-[#E3E3E3]"
+                >
+                  <option value="auto_korean_best">음성 인식 · 한국어 자동 최적</option>
+                  <option value="pc_qwen3_asr">PC Qwen3-ASR 한국어</option>
+                  <option value="pc_zipformer_ko">PC Zipformer 한국어</option>
+                  <option value="pc_whisper_ko">PC Whisper 한국어</option>
+                  <option value="pc_sensevoice_ko">PC SenseVoice 한국어</option>
+                  <option value="ondevice_sherpa_zipformer_ko">모바일 Zipformer 한국어</option>
+                  <option value="ondevice_sherpa_streaming_ko">모바일 실시간 한국어</option>
+                  <option value="ondevice_sherpa_qwen3_asr">모바일 Qwen3-ASR 한국어</option>
+                  <option value="ondevice_sherpa_sensevoice_ko">모바일 SenseVoice 한국어</option>
+                  <option value="mlkit_system">시스템 음성 인식</option>
+                  <option value="browser_web_speech">브라우저 음성 인식</option>
+                </select>
+
+                <select
+                  aria-label="한국어 음성 합성 엔진 선택"
+                  value={voiceRouting.ttsProvider}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      voiceRouting: {
+                        ...voiceRouting,
+                        enabled: true,
+                        ttsProvider: e.target.value as TtsProviderChoice,
+                      },
+                    })
+                  }
+                  className="kora-input min-h-[40px] w-full px-3 rounded-xl text-xs font-medium text-slate-900 dark:text-[#E3E3E3]"
+                >
+                  <option value="auto_korean_best">음성 합성 · 한국어 자동 최적</option>
+                  <option value="pc_zonos3_clone">PC ZONOS3-Mini 보이스 클로닝</option>
+                  <option value="pc_supertonic3_ko">PC Supertonic-3 한국어</option>
+                  <option value="pc_external_clone">PC 외부 클로닝 서버</option>
+                  <option value="ondevice_supertonic3_ko">모바일 Supertonic-3 한국어</option>
+                  <option value="elevenlabs_direct">ElevenLabs 직접 합성</option>
+                  <option value="mlkit_system">시스템 음성 합성</option>
+                  <option value="browser_web_speech">브라우저 음성 합성</option>
+                </select>
               </div>
             </div>
           </section>

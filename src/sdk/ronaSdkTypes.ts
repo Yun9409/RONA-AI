@@ -1005,9 +1005,12 @@ export type RonaVoiceTtsProvider =
   | 'browser_web_speech';
 
 export type RonaElevenLabsModelChoice =
-  | 'eleven_v4_turbo'
   | 'eleven_flash_v2_5'
-  | 'eleven_multilingual_v2';
+  | 'eleven_turbo_v2_5'
+  | 'eleven_multilingual_v2'
+  | 'eleven_v3';
+
+export type RonaSpeechQuoteFilterChoice = 'none' | 'double' | 'single' | 'both';
 
 export type RonaExternalCloneApiFormat = 'openai_speech' | 'gpt_sovits_v2' | 'cosyvoice';
 
@@ -1023,6 +1026,7 @@ export interface RonaCharacterVoiceProfile {
   speed?: number;
   pitch?: number;
   readNarration?: boolean;
+  quoteFilter?: 'inherit' | RonaSpeechQuoteFilterChoice;
   autoPlayReplies?: boolean;
 }
 
@@ -1032,13 +1036,30 @@ export interface RonaVoiceRoutingConfig {
   ttsProvider: RonaVoiceTtsProvider;
   koreanLanguageLock: boolean;
   readNarrationByDefault: boolean;
+  quoteFilter: RonaSpeechQuoteFilterChoice;
+  previewSampleText: string;
   autoPlayAssistantReplies: boolean;
   supertonicSpeakerId: number;
   supertonicSteps: number;
   externalCloneApiUrl: string;
   externalCloneApiFormat: RonaExternalCloneApiFormat;
   elevenLabsApiKey: string;
+  elevenLabsVoiceId: string;
+  elevenLabsVoiceName?: string;
   elevenLabsModelId: RonaElevenLabsModelChoice;
+}
+
+export interface RonaElevenLabsAccountVoice {
+  voiceId: string;
+  name: string;
+  category: string;
+  isCustom: boolean;
+  previewUrl?: string;
+  description?: string;
+  labels?: Record<string, string>;
+  language?: string;
+  sampleId?: string;
+  sampleCount?: number;
 }
 
 export interface RonaVoiceModelArtifact {
@@ -1114,6 +1135,7 @@ export interface RonaVoiceBankEntry {
   createdAt?: string;
   syncedToPc?: boolean;
   pcVoiceId?: string;
+  elevenLabsVoiceId?: string;
 }
 
 export interface RonaVoiceCharacterItem {
@@ -1811,13 +1833,33 @@ export interface RonaSdk {
       localVoiceId?: string;
     }) => Promise<{ ok: boolean; localId?: string; pcVoiceId?: string; entry?: RonaVoiceBankEntry; error?: string }>;
     deleteVoice: (voiceId: string | { voiceId: string; target?: 'local' | 'pc' | 'both' }) => Promise<{ ok: boolean; error?: string }>;
+    listElevenLabsVoices: (params?: {
+      apiKey?: string;
+      forceRefresh?: boolean;
+    }) => Promise<{
+      ok: boolean;
+      voices: RonaElevenLabsAccountVoice[];
+      totalCount?: number;
+      cached?: boolean;
+      error?: string;
+    }>;
     pullElevenLabs: (payload: {
       apiKey?: string;
       historyItemId?: string;
       voiceId?: string;
+      sampleId?: string;
       name?: string;
       promptText?: string;
-    }) => Promise<{ ok: boolean; voiceId?: string; name?: string; message?: string; error?: string }>;
+    }) => Promise<{
+      ok: boolean;
+      voiceId?: string;
+      elevenLabsVoiceId?: string;
+      localId?: string;
+      pcVoiceId?: string;
+      name?: string;
+      message?: string;
+      error?: string;
+    }>;
     getRouting: () => Promise<RonaVoiceRoutingConfig>;
     updateRouting: (patch: Partial<RonaVoiceRoutingConfig>) => Promise<RonaVoiceRoutingConfig>;
     previewSpeak: (payload: {

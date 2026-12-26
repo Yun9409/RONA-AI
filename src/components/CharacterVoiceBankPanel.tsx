@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -8,16 +8,21 @@ import {
   Play,
   RefreshCw,
   Scissors,
+  Search,
+  Sparkles,
   Square,
   Trash2,
   Upload,
   Volume2,
 } from 'lucide-react';
 import {
-  extractKoreanSpeakableText,
-  splitKoreanSpeakableChunks,
+  DEFAULT_KOREAN_VOICE_TEST_SAMPLE,
+  KOREAN_VOICE_TEST_PRESETS,
+  normalizeElevenLabsModelId,
   type CharacterVoiceProfile,
+  type ElevenLabsAccountVoiceItem,
   type ElevenLabsModelChoice,
+  type SpeechQuoteFilterChoice,
 } from '@rona/core-ai';
 import type { CharacterCard, EngineSettings } from '../types/studio';
 import {
@@ -30,6 +35,7 @@ import {
   type ConditionedReferenceAudio,
   type LocalVoiceBankRecord,
 } from '../utils/elevenLabsAudioConditioner';
+import { fetchElevenLabsAccountVoices } from '../utils/elevenLabsVoicesClient';
 import {
   deletePcVoiceBankEntry,
   fetchPcVoiceBank,
@@ -60,7 +66,80 @@ const SPEAKER_OPTIONS = Array.from({ length: 10 }, (_, idx) => ({
   label: `한국어 화자 ${idx + 1}`,
 }));
 
-const DEFAULT_PREVIEW_SAMPLE = '안녕하세요, 선생님. 한국어 목소리 설정이 깔끔하게 준비되었어요.';
+const PREVIEW_SAMPLE_STORAGE_KEY = 'rona_voice_preview_sample_v1';
+
+const ELEVENLABS_MODEL_OPTIONS: Array<{ value: ElevenLabsModelChoice; label: string }> = [
+  { value: 'eleven_flash_v2_5', label: 'Flash v2.5 · 한국어 초저지연' },
+  { value: 'eleven_turbo_v2_5', label: 'Turbo v2.5 · 한국어 균형' },
+  { value: 'eleven_multilingual_v2', label: 'Multilingual v2 · 다국어 표현' },
+  { value: 'eleven_v3', label: 'v3 · 고표현' },
+];
+
+type ReadingScopeValue = 'normal' | 'double' | 'single' | 'both' | 'all_narration';
+
+const READING_SCOPE_OPTIONS: Array<{ value: ReadingScopeValue; label: string }> = [
+  { value: 'normal', label: '지문 제외 일반 읽기' },
+  { value: 'double', label: '큰따옴표 대사만 읽기' },
+  { value: 'single', label: '작은따옴표 대사만 읽기' },
+  { value: 'both', label: '큰따옴표·작은따옴표만 읽기' },
+  { value: 'all_narration', label: '행동 지문 포함 전체 읽기' },
+];
+
+function toReadingScopeValue(
+  readNarration: boolean,
+  quoteFilter?: SpeechQuoteFilterChoice
+): ReadingScopeValue {
+  if (quoteFilter === 'double') return 'double';
+  if (quoteFilter === 'single') return 'single';
+  if (quoteFilter === 'both') return 'both';
+  if (readNarration) return 'all_narration';
+  return 'normal';
+}
+
+function fromReadingScopeValue(scope: ReadingScopeValue): {
+  readNarration: boolean;
+  quoteFilter: SpeechQuoteFilterChoice;
+} {
+  switch (scope) {
+    case 'double':
+      return { readNarration: false, quoteFilter: 'double' };
+    case 'single':
+      return { readNarration: false, quoteFilter: 'single' };
+    case 'both':
+      return { readNarration: false, quoteFilter: 'both' };
+    case 'all_narration':
+      return { readNarration: true, quoteFilter: 'none' };
+    default:
+      return { readNarration: false, quoteFilter: 'none' };
+  }
+}
+
+function formatVoiceCategoryLabel(category: string, isCustom: boolean): string {
+  switch (category.toLowerCase()) {
+    case 'cloned':
+      return '복제 보이스';
+    case 'professional':
+      return '전문 복제';
+    case 'generated':
+      return '생성 보이스';
+    case 'high_quality':
+      return '보유 라이브러리';
+    case 'premade':
+      return '기본 제공';
+    default:
+      return isCustom ? '내 보유' : '기본 제공';
+  }
+}
+
+function loadInitialPreviewSample(routingSample?: string): string {
+  const fromRouting = routingSample?.trim();
+  if (fromRouting) return fromRouting.slice(0, 600);
+  try {
+    const saved = window.localStorage.getItem(PREVIEW_SAMPLE_STORAGE_KEY)?.trim();
+    if (saved) return saved.slice(0, 600);
+  } catch {}
+  return DEFAULT_KOREAN_VOICE_TEST_SAMPLE;
+}
 
 export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = ({
   character,
@@ -72,6 +151,8 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const rawBufferRef = useRef<{ buffer: ArrayBuffer; fileName: string; mimeType: string } | null>(null);
+  const sampleDebounceRef = useRef<number | null>(null);
+  const autoLoadedElKeyRef = useRef<string>('');
 
   const profile: CharacterVoiceProfile = character.voiceProfile ?? { mode: 'inherit' };
   const voiceRouting = getEffectiveVoiceRouting(settings);
@@ -80,6 +161,11 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
   const [pcVoices, setPcVoices] = useState<PcVoiceBankEntry[]>([]);
   const [localVoices, setLocalVoices] = useState<LocalVoiceBankRecord[]>([]);
   const [loadingBank, setLoadingBank] = useState(false);
+
+  // 발음 테스트 문장 상태
+  const [sampleText, setSampleText] = useState<string>(() =>
+    loadInitialPreviewSample(voiceRouting.previewSampleText)
+  );
 
   // 파일 가져오기 · 트리밍 스테이징 상태
   const [staged, setStaged] = useState<ConditionedReferenceAudio | null>(null);
@@ -92,12 +178,19 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
   const [registerBusy, setRegisterBusy] = useState(false);
   const [stagedPlaying, setStagedPlaying] = useState(false);
 
-  // ElevenLabs 기록 가져오기 접이식 상태
+  // ElevenLabs 보유 보이스 전체 목록 및 기록 가져오기 상태
   const [pullOpen, setPullOpen] = useState(false);
   const [elApiKey, setElApiKey] = useState(voiceRouting.elevenLabsApiKey || '');
   const [elHistoryId, setElHistoryId] = useState('');
   const [elVoiceId, setElVoiceId] = useState(profile.elevenLabsVoiceId || '');
   const [pullBusy, setPullBusy] = useState(false);
+  const [elVoices, setElVoices] = useState<ElevenLabsAccountVoiceItem[]>([]);
+  const [elVoicesLoading, setElVoicesLoading] = useState(false);
+  const [elVoicesError, setElVoicesError] = useState<string | null>(null);
+  const [elFilterTab, setElFilterTab] = useState<'custom' | 'all'>('custom');
+  const [elSearchQuery, setElSearchQuery] = useState('');
+  const [elPlayingVoiceId, setElPlayingVoiceId] = useState<string | null>(null);
+  const [elCloningVoiceId, setElCloningVoiceId] = useState<string | null>(null);
 
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [ttsState, setTtsState] = useState<UnifiedTtsState>({
@@ -116,6 +209,87 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
       onNotice?.(msg);
     },
     [onNotice]
+  );
+
+  const updateVoiceRoutingPatch = useCallback(
+    (patch: Partial<typeof voiceRouting>) => {
+      onUpdateSettings?.({
+        voiceRouting: {
+          ...voiceRouting,
+          ...patch,
+        },
+      });
+    },
+    [onUpdateSettings, voiceRouting]
+  );
+
+  const persistPreviewSample = useCallback(
+    (rawText: string) => {
+      if (sampleDebounceRef.current !== null) {
+        window.clearTimeout(sampleDebounceRef.current);
+        sampleDebounceRef.current = null;
+      }
+      const normalized = rawText.trim().slice(0, 600) || DEFAULT_KOREAN_VOICE_TEST_SAMPLE;
+      try {
+        window.localStorage.setItem(PREVIEW_SAMPLE_STORAGE_KEY, normalized);
+      } catch {}
+      updateVoiceRoutingPatch({ previewSampleText: normalized });
+    },
+    [updateVoiceRoutingPatch]
+  );
+
+  const handleSampleTextChange = (nextVal: string) => {
+    setSampleText(nextVal);
+    try {
+      window.localStorage.setItem(PREVIEW_SAMPLE_STORAGE_KEY, nextVal.slice(0, 600));
+    } catch {}
+    if (sampleDebounceRef.current !== null) {
+      window.clearTimeout(sampleDebounceRef.current);
+    }
+    sampleDebounceRef.current = window.setTimeout(() => {
+      sampleDebounceRef.current = null;
+      const normalized = nextVal.trim().slice(0, 600) || DEFAULT_KOREAN_VOICE_TEST_SAMPLE;
+      updateVoiceRoutingPatch({ previewSampleText: normalized });
+    }, 400);
+  };
+
+  const handleLoadElevenLabsVoices = useCallback(
+    async (opts?: { apiKey?: string; forceRefresh?: boolean; silent?: boolean }) => {
+      const key = (opts?.apiKey ?? elApiKey ?? voiceRouting.elevenLabsApiKey).trim();
+      if (!key) {
+        if (!opts?.silent) setElVoicesError('ElevenLabs API 키를 먼저 입력해 주세요.');
+        return;
+      }
+      setElVoicesLoading(true);
+      setElVoicesError(null);
+      try {
+        if (key !== voiceRouting.elevenLabsApiKey) {
+          updateVoiceRoutingPatch({ elevenLabsApiKey: key });
+        }
+        const res = await fetchElevenLabsAccountVoices(key, { forceRefresh: opts?.forceRefresh === true });
+        if (!res.ok) {
+          throw new Error(res.error || '보이스 목록을 불러오지 못했습니다.');
+        }
+        setElVoices(res.voices);
+        const hasCustom = res.voices.some((v) => v.isCustom);
+        setElFilterTab((prev) => (prev === 'custom' && !hasCustom && res.voices.length > 0 ? 'all' : prev));
+        if (!opts?.silent) {
+          const customCount = res.voices.filter((v) => v.isCustom).length;
+          notify(
+            customCount > 0
+              ? `보유·복제 보이스 ${customCount}개를 포함해 총 ${res.voices.length}개 보이스를 불러왔습니다.`
+              : `총 ${res.voices.length}개 ElevenLabs 보이스를 불러왔습니다.`
+          );
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'ElevenLabs 보이스 목록을 불러오지 못했습니다.';
+        setElVoicesError(msg);
+        if (!opts?.silent) notify(msg);
+      } finally {
+        setElVoicesLoading(false);
+      }
+    },
+    [elApiKey, notify, updateVoiceRoutingPatch, voiceRouting.elevenLabsApiKey]
   );
 
   const refreshVoiceBanks = useCallback(async () => {
@@ -141,11 +315,24 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
   }, [refreshVoiceBanks]);
 
   useEffect(() => {
+    const key = voiceRouting.elevenLabsApiKey?.trim();
+    if (key && autoLoadedElKeyRef.current !== key) {
+      autoLoadedElKeyRef.current = key;
+      setElApiKey((prev) => (prev ? prev : key));
+      void handleLoadElevenLabsVoices({ apiKey: key, silent: true });
+    }
+  }, [voiceRouting.elevenLabsApiKey, handleLoadElevenLabsVoices]);
+
+  useEffect(() => {
     return subscribeUnifiedTtsState(setTtsState);
   }, []);
 
   useEffect(() => {
     return () => {
+      if (sampleDebounceRef.current !== null) {
+        window.clearTimeout(sampleDebounceRef.current);
+        sampleDebounceRef.current = null;
+      }
       if (staged?.blobUrl) {
         try {
           URL.revokeObjectURL(staged.blobUrl);
@@ -280,6 +467,188 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
     }
   };
 
+  const handleEquipElevenLabsVoice = (voice: ElevenLabsAccountVoiceItem) => {
+    const apiKey = elApiKey.trim() || voiceRouting.elevenLabsApiKey;
+    const modelId = normalizeElevenLabsModelId(profile.elevenLabsModelId || voiceRouting.elevenLabsModelId);
+    patchProfile({
+      mode: 'elevenlabs_direct',
+      elevenLabsVoiceId: voice.voiceId,
+      elevenLabsModelId: modelId,
+      sampleLabel: voice.name,
+    });
+    const routingPatch: Partial<typeof voiceRouting> = {};
+    if (apiKey && apiKey !== voiceRouting.elevenLabsApiKey) {
+      routingPatch.elevenLabsApiKey = apiKey;
+    }
+    if (!voiceRouting.elevenLabsVoiceId) {
+      routingPatch.elevenLabsVoiceId = voice.voiceId;
+      routingPatch.elevenLabsVoiceName = voice.name;
+    }
+    if (Object.keys(routingPatch).length > 0) {
+      updateVoiceRoutingPatch(routingPatch);
+    }
+    notify(`${character.name} 캐릭터에 "${voice.name}" 보이스를 장착했습니다.`);
+  };
+
+  const handlePreviewElevenLabsVoice = async (voice: ElevenLabsAccountVoiceItem) => {
+    if (elPlayingVoiceId === voice.voiceId) {
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+        previewAudioRef.current = null;
+      }
+      await stopUnifiedTts();
+      setElPlayingVoiceId(null);
+      return;
+    }
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current = null;
+    }
+    setElPlayingVoiceId(voice.voiceId);
+    try {
+      if (voice.previewUrl) {
+        const audio = new Audio(voice.previewUrl);
+        previewAudioRef.current = audio;
+        audio.onended = () => setElPlayingVoiceId(null);
+        audio.onerror = () => setElPlayingVoiceId(null);
+        await audio.play();
+        return;
+      }
+      persistPreviewSample(sampleText);
+      const apiKey = elApiKey.trim() || voiceRouting.elevenLabsApiKey;
+      const effectiveSettings: EngineSettings =
+        apiKey && apiKey !== voiceRouting.elevenLabsApiKey
+          ? { ...settings, voiceRouting: { ...voiceRouting, elevenLabsApiKey: apiKey } }
+          : settings;
+      await speakWithUnifiedTts({
+        itemId: `char-el-preview-${voice.voiceId}`,
+        text: sampleText.trim() || DEFAULT_KOREAN_VOICE_TEST_SAMPLE,
+        settings: effectiveSettings,
+        character: {
+          ...character,
+          voiceProfile: {
+            ...profile,
+            mode: 'elevenlabs_direct',
+            elevenLabsVoiceId: voice.voiceId,
+            elevenLabsModelId: normalizeElevenLabsModelId(profile.elevenLabsModelId || voiceRouting.elevenLabsModelId),
+            sampleLabel: voice.name,
+          },
+        },
+        isPreviewSample: true,
+      });
+      setElPlayingVoiceId(null);
+    } catch (err) {
+      setElPlayingVoiceId(null);
+      notify(err instanceof Error ? err.message : '보이스 미리듣기에 실패했습니다.');
+    }
+  };
+
+  const handleCloneElevenLabsVoice = async (voice: ElevenLabsAccountVoiceItem) => {
+    const apiKey = elApiKey.trim() || voiceRouting.elevenLabsApiKey;
+    if (!apiKey) {
+      notify('ElevenLabs API 키를 입력해 주세요.');
+      return;
+    }
+    setElCloningVoiceId(voice.voiceId);
+    try {
+      if (apiKey !== voiceRouting.elevenLabsApiKey) {
+        updateVoiceRoutingPatch({ elevenLabsApiKey: apiKey });
+      }
+      if (pcReady) {
+        const res = await pullElevenLabsVoiceToPcServer(settings, {
+          apiKey,
+          voiceId: voice.voiceId,
+          name: voice.name,
+          characterId: character.id,
+          language: 'ko',
+        });
+        if (res.ok && res.voice) {
+          if (profile.elevenLabsVoiceId === voice.voiceId) {
+            patchProfile({
+              voiceBankId: res.voice.id,
+              sampleLabel: res.voice.name,
+              promptText: res.voice.promptText,
+              elevenLabsVoiceId: res.voice.elevenLabsVoiceId || voice.voiceId,
+            });
+          }
+          await refreshVoiceBanks();
+          notify(`"${voice.name}" 보이스를 PC 복제 뱅크에 저장했습니다.`);
+          return;
+        }
+      }
+      const safeId = encodeURIComponent(voice.voiceId);
+      let audioBuf: ArrayBuffer | null = null;
+      let sampleId = voice.sampleId || '';
+      let fallbackPreviewUrl = voice.previewUrl || '';
+      if (!sampleId || !fallbackPreviewUrl) {
+        const metaRes = await fetch(`https://api.elevenlabs.io/v1/voices/${safeId}`, {
+          headers: { 'xi-api-key': apiKey },
+        });
+        if (metaRes.ok) {
+          const meta = (await metaRes.json()) as {
+            preview_url?: string;
+            samples?: Array<{ sample_id?: string }>;
+          };
+          if (!sampleId && Array.isArray(meta.samples)) {
+            sampleId = meta.samples.find((s) => typeof s?.sample_id === 'string')?.sample_id || '';
+          }
+          if (!fallbackPreviewUrl && meta.preview_url) {
+            fallbackPreviewUrl = meta.preview_url;
+          }
+        }
+      }
+      if (sampleId) {
+        const sampleRes = await fetch(
+          `https://api.elevenlabs.io/v1/voices/${safeId}/samples/${encodeURIComponent(sampleId)}/audio`,
+          { headers: { 'xi-api-key': apiKey } }
+        );
+        if (sampleRes.ok) {
+          const buf = await sampleRes.arrayBuffer();
+          if (buf.byteLength > 0) audioBuf = buf;
+        }
+      }
+      if (!audioBuf) {
+        if (!fallbackPreviewUrl) {
+          throw new Error('해당 보이스에 원본 샘플 또는 미리듣기 오디오가 없습니다.');
+        }
+        const prevRes = await fetch(fallbackPreviewUrl);
+        if (!prevRes.ok) throw new Error('미리듣기 오디오를 불러오지 못했습니다.');
+        audioBuf = await prevRes.arrayBuffer();
+      }
+      const conditioned = await conditionAudioArrayBuffer(audioBuf, {
+        fileName: `${voice.voiceId}.mp3`,
+        mimeType: 'audio/mpeg',
+      });
+      const registered = await registerConditionedVoice({
+        settings,
+        conditioned,
+        name: voice.name,
+        fileName: `${voice.voiceId}.wav`,
+        characterId: character.id,
+        elevenLabsVoiceId: voice.voiceId,
+        syncToPcIfConnected: false,
+      });
+      if (conditioned.blobUrl) {
+        try {
+          URL.revokeObjectURL(conditioned.blobUrl);
+        } catch {}
+      }
+      if (profile.elevenLabsVoiceId === voice.voiceId) {
+        patchProfile({
+          localVoiceBlobId: registered.localRecord.id,
+          elevenLabsVoiceId: voice.voiceId,
+          sampleLabel: voice.name,
+        });
+      }
+      await refreshVoiceBanks();
+      notify(`"${voice.name}" 보이스를 로컬 복제 뱅크에 저장했습니다.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '로컬 복제 저장에 실패했습니다.');
+    } finally {
+      setElCloningVoiceId(null);
+    }
+  };
+
   const handlePullFromElevenLabs = async () => {
     const apiKey = elApiKey.trim();
     const historyItemId = elHistoryId.trim();
@@ -289,7 +658,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
       return;
     }
     if (!historyItemId && !voiceId) {
-      notify('History Item ID 또는 Voice ID를 입력해 주세요.');
+      notify('기록 ID 또는 보이스 ID를 입력해 주세요.');
       return;
     }
     setPullBusy(true);
@@ -330,6 +699,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
       let audioBuf: ArrayBuffer;
       let promptText = '';
       let fetchedName = `${character.name} 보이스`;
+      let resolvedElevenLabsVoiceId = voiceId;
       if (historyItemId) {
         const safeId = encodeURIComponent(historyItemId);
         const metaRes = await fetch(`https://api.elevenlabs.io/v1/history/${safeId}`, {
@@ -339,6 +709,9 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
         const meta = (await metaRes.json()) as { text?: string; voice_name?: string; voice_id?: string };
         promptText = (meta.text || '').trim();
         if (meta.voice_name) fetchedName = meta.voice_name;
+        if (meta.voice_id && !resolvedElevenLabsVoiceId) {
+          resolvedElevenLabsVoiceId = meta.voice_id.trim();
+        }
         const audioRes = await fetch(`https://api.elevenlabs.io/v1/history/${safeId}/audio`, {
           headers: { 'xi-api-key': apiKey },
         });
@@ -350,12 +723,36 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
           headers: { 'xi-api-key': apiKey },
         });
         if (!metaRes.ok) throw new Error('ElevenLabs 보이스 정보를 불러오지 못했습니다.');
-        const meta = (await metaRes.json()) as { name?: string; preview_url?: string };
+        const meta = (await metaRes.json()) as {
+          name?: string;
+          preview_url?: string;
+          samples?: Array<{ sample_id?: string }>;
+        };
         if (meta.name) fetchedName = meta.name;
-        if (!meta.preview_url) throw new Error('해당 보이스에 미리듣기 오디오가 없습니다.');
-        const audioRes = await fetch(meta.preview_url);
-        if (!audioRes.ok) throw new Error('보이스 미리듣기 오디오를 불러오지 못했습니다.');
-        audioBuf = await audioRes.arrayBuffer();
+        const sampleId = Array.isArray(meta.samples)
+          ? meta.samples.find((s) => typeof s?.sample_id === 'string')?.sample_id || ''
+          : '';
+        let sampleBuf: ArrayBuffer | null = null;
+        if (sampleId) {
+          try {
+            const sampleRes = await fetch(
+              `https://api.elevenlabs.io/v1/voices/${safeId}/samples/${encodeURIComponent(sampleId)}/audio`,
+              { headers: { 'xi-api-key': apiKey } }
+            );
+            if (sampleRes.ok) {
+              const buf = await sampleRes.arrayBuffer();
+              if (buf.byteLength > 0) sampleBuf = buf;
+            }
+          } catch {}
+        }
+        if (sampleBuf) {
+          audioBuf = sampleBuf;
+        } else {
+          if (!meta.preview_url) throw new Error('해당 보이스에 원본 샘플 또는 미리듣기 오디오가 없습니다.');
+          const audioRes = await fetch(meta.preview_url);
+          if (!audioRes.ok) throw new Error('보이스 미리듣기 오디오를 불러오지 못했습니다.');
+          audioBuf = await audioRes.arrayBuffer();
+        }
       }
 
       const conditioned = await conditionAudioArrayBuffer(audioBuf, {
@@ -369,7 +766,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
         fileName: `${historyItemId || voiceId}.wav`,
         characterId: character.id,
         promptText,
-        elevenLabsVoiceId: voiceId || undefined,
+        elevenLabsVoiceId: resolvedElevenLabsVoiceId || undefined,
         elevenLabsHistoryItemId: historyItemId || undefined,
         syncToPcIfConnected: false,
       });
@@ -378,7 +775,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
         localVoiceBlobId: registered.localRecord.id,
         sampleLabel: registered.localRecord.name,
         promptText: registered.localRecord.promptText,
-        elevenLabsVoiceId: voiceId || undefined,
+        elevenLabsVoiceId: resolvedElevenLabsVoiceId || undefined,
       });
       await refreshVoiceBanks();
       notify('ElevenLabs 음성을 로컬 보이스 뱅크에 영구 저장했습니다.');
@@ -437,21 +834,43 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
       await stopUnifiedTts();
       return;
     }
-    const greetingSpeakable = extractKoreanSpeakableText(character.firstMessage || '', {
-      readNarration: profile.readNarration ?? voiceRouting.readNarrationByDefault,
-    });
-    const firstSentence = splitKoreanSpeakableChunks(greetingSpeakable, 120)[0] || DEFAULT_PREVIEW_SAMPLE;
+    persistPreviewSample(sampleText);
+    const textToSpeak = sampleText.trim() || DEFAULT_KOREAN_VOICE_TEST_SAMPLE;
     try {
       await speakWithUnifiedTts({
         itemId: previewItemId,
-        text: firstSentence,
+        text: textToSpeak,
         settings,
         character,
+        isPreviewSample: true,
       });
     } catch (err) {
       notify(err instanceof Error ? err.message : '한국어 샘플 재생에 실패했습니다.');
     }
   };
+
+  const elCustomCount = useMemo(() => elVoices.filter((v) => v.isCustom).length, [elVoices]);
+  const filteredElVoices = useMemo(() => {
+    const q = elSearchQuery.trim().toLowerCase();
+    return elVoices.filter((v) => {
+      if (elFilterTab === 'custom' && !v.isCustom) return false;
+      if (!q) return true;
+      return (
+        v.name.toLowerCase().includes(q) ||
+        v.voiceId.toLowerCase().includes(q) ||
+        (v.description || '').toLowerCase().includes(q)
+      );
+    });
+  }, [elVoices, elFilterTab, elSearchQuery]);
+
+  const characterReadingScope: 'inherit' | ReadingScopeValue =
+    (profile.quoteFilter === undefined || profile.quoteFilter === 'inherit') &&
+    profile.readNarration === undefined
+      ? 'inherit'
+      : toReadingScopeValue(
+          profile.readNarration ?? voiceRouting.readNarrationByDefault,
+          profile.quoteFilter === 'inherit' ? 'none' : profile.quoteFilter
+        );
 
   return (
     <section className="kora-surface rounded-2xl p-4 space-y-3.5">
@@ -500,7 +919,223 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
         </div>
       )}
 
-      {/* 1. ElevenLabs 음성 파일 가져오기 */}
+      {/* 0. 발음 테스트 문구 자동 저장 및 프리셋 바 */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            발음 테스트 문장 · 수정 시 자동 저장
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {KOREAN_VOICE_TEST_PRESETS.map((preset) => {
+              const activePreset = sampleText.trim() === preset.text;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    setSampleText(preset.text);
+                    persistPreviewSample(preset.text);
+                  }}
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold transition ${
+                    activePreset
+                      ? 'bg-sky-500/18 text-sky-700 dark:text-sky-200 border border-sky-500/45'
+                      : 'kora-btn-glass text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <textarea
+          rows={3}
+          value={sampleText}
+          onChange={(e) => handleSampleTextChange(e.target.value)}
+          onBlur={() => persistPreviewSample(sampleText)}
+          placeholder="미리듣기할 한국어 테스트 문장을 입력하세요"
+          className="kora-input w-full px-3 py-2 rounded-xl text-xs leading-relaxed text-slate-900 dark:text-slate-100 resize-y"
+        />
+      </div>
+
+      {/* 1. ElevenLabs 보유 보이스 전체 목록 · 원탭 장착 */}
+      <div className="rounded-xl border border-slate-200/70 dark:border-white/[0.08] bg-black/[0.02] dark:bg-white/[0.02] p-3 space-y-2.5">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-violet-500" />
+            <span>ElevenLabs 보유 보이스 전체 목록</span>
+          </span>
+          {voiceRouting.elevenLabsVoiceName && (
+            <span className="text-[10.5px] px-2 py-0.5 rounded-lg bg-violet-500/12 text-violet-700 dark:text-violet-200 font-semibold">
+              전역 기본 · {voiceRouting.elevenLabsVoiceName}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+          <input
+            type="password"
+            value={elApiKey}
+            onChange={(e) => setElApiKey(e.target.value)}
+            placeholder="ElevenLabs API 키 입력"
+            className="kora-input sm:col-span-5 h-9 px-3 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+          />
+          <select
+            aria-label="ElevenLabs 기본 모델"
+            value={normalizeElevenLabsModelId(voiceRouting.elevenLabsModelId)}
+            onChange={(e) =>
+              updateVoiceRoutingPatch({
+                elevenLabsModelId: e.target.value as ElevenLabsModelChoice,
+              })
+            }
+            className="kora-input sm:col-span-4 h-9 px-2.5 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+          >
+            {ELEVENLABS_MODEL_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={elVoicesLoading}
+            onClick={() => void handleLoadElevenLabsVoices({ forceRefresh: true })}
+            className="kora-btn-primary sm:col-span-3 h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+          >
+            {elVoicesLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
+            <span>보이스 목록 불러오기</span>
+          </button>
+        </div>
+
+        {elVoicesError && (
+          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-700 dark:text-rose-200">
+            {elVoicesError}
+          </div>
+        )}
+
+        {elVoices.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-black/[0.04] dark:bg-white/[0.05]">
+                <button
+                  type="button"
+                  onClick={() => setElFilterTab('custom')}
+                  className={`h-7 px-2.5 rounded-md text-[11px] font-semibold transition ${
+                    elFilterTab === 'custom'
+                      ? 'kora-btn-primary'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  내 보유·복제 · {elCustomCount}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setElFilterTab('all')}
+                  className={`h-7 px-2.5 rounded-md text-[11px] font-semibold transition ${
+                    elFilterTab === 'all'
+                      ? 'kora-btn-primary'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  전체 · {elVoices.length}
+                </button>
+              </div>
+              <div className="relative flex-1 min-w-[160px] max-w-xs">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={elSearchQuery}
+                  onChange={(e) => setElSearchQuery(e.target.value)}
+                  placeholder="보이스 이름 검색"
+                  className="kora-input w-full h-8 pl-8 pr-2.5 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            {filteredElVoices.length === 0 ? (
+              <div className="rounded-lg border border-slate-200/60 dark:border-white/[0.06] p-3 text-center text-[11px] text-slate-500 dark:text-slate-400">
+                일치하는 보이스가 없습니다.
+              </div>
+            ) : (
+              <div className="space-y-1.5 max-h-[260px] overflow-y-auto pr-0.5">
+                {filteredElVoices.map((v) => {
+                  const isEquipped =
+                    profile.mode === 'elevenlabs_direct' && profile.elevenLabsVoiceId === v.voiceId;
+                  const isPlayingThis = elPlayingVoiceId === v.voiceId;
+                  const isCloningThis = elCloningVoiceId === v.voiceId;
+                  return (
+                    <div
+                      key={v.voiceId}
+                      className={`rounded-lg border px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                        isEquipped
+                          ? 'border-sky-500/55 bg-sky-500/10'
+                          : 'border-slate-200/70 dark:border-white/[0.07] bg-black/[0.02] dark:bg-white/[0.02]'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                            {v.name}
+                          </span>
+                          <span
+                            className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                              v.isCustom
+                                ? 'bg-violet-500/15 text-violet-700 dark:text-violet-200'
+                                : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {formatVoiceCategoryLabel(v.category, v.isCustom)}
+                          </span>
+                          {isEquipped && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-700 dark:text-sky-200 font-semibold">
+                              장착됨
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handlePreviewElevenLabsVoice(v)}
+                          className="kora-btn-glass h-7 px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1"
+                        >
+                          {isPlayingThis ? <Square className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3" />}
+                          <span>{isPlayingThis ? '정지' : '미리듣기'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleEquipElevenLabsVoice(v)}
+                          className={`h-7 px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 ${
+                            isEquipped ? 'kora-btn-glass text-sky-600 dark:text-sky-300' : 'kora-btn-primary'
+                          }`}
+                        >
+                          <Check className="w-3 h-3" />
+                          <span>보이스 장착</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isCloningThis}
+                          onClick={() => void handleCloneElevenLabsVoice(v)}
+                          className="kora-btn-glass h-7 px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                        >
+                          {isCloningThis ? <Loader2 className="w-3 h-3 animate-spin" /> : <CloudDownload className="w-3 h-3" />}
+                          <span>로컬 복제 저장</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 2. 외부 음성 파일 가져오기 */}
       <div className="rounded-xl border border-slate-200/70 dark:border-white/[0.08] bg-black/[0.02] dark:bg-white/[0.02] p-3 space-y-2.5">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
@@ -653,26 +1288,19 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               원본 오디오와 대본을 로컬 보이스 뱅크에 영구 보관해 이후 크레딧 소모 없이 로컬 엔진으로 합성합니다.
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <input
-                type="password"
-                value={elApiKey}
-                onChange={(e) => setElApiKey(e.target.value)}
-                placeholder="ElevenLabs API 키"
-                className="kora-input h-9 px-3 rounded-lg text-xs text-slate-900 dark:text-slate-100"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 type="text"
                 value={elHistoryId}
                 onChange={(e) => setElHistoryId(e.target.value)}
-                placeholder="History Item ID"
+                placeholder="기록 ID"
                 className="kora-input h-9 px-3 rounded-lg text-xs text-slate-900 dark:text-slate-100"
               />
               <input
                 type="text"
                 value={elVoiceId}
                 onChange={(e) => setElVoiceId(e.target.value)}
-                placeholder="Voice ID"
+                placeholder="보이스 ID"
                 className="kora-input h-9 px-3 rounded-lg text-xs text-slate-900 dark:text-slate-100"
               />
             </div>
@@ -726,6 +1354,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                       patchProfile({
                         mode: 'cloned_voice',
                         voiceBankId: v.id,
+                        elevenLabsVoiceId: v.elevenLabsVoiceId || profile.elevenLabsVoiceId,
                         sampleLabel: v.name,
                         promptText: v.promptText,
                       })
@@ -786,6 +1415,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                           mode: 'cloned_voice',
                           localVoiceBlobId: lv.id,
                           voiceBankId: lv.pcVoiceBankId,
+                          elevenLabsVoiceId: lv.elevenLabsVoiceId || profile.elevenLabsVoiceId,
                           sampleLabel: lv.name,
                           promptText: lv.promptText,
                         })
@@ -824,7 +1454,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
       )}
 
       {/* 4. 기본 한국어 프리셋 · 발화 세부 설정 */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
         <label className="space-y-1 block">
           <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
             음성 방식
@@ -841,6 +1471,33 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
             <option value="cloned_voice">등록된 복제 보이스</option>
             <option value="preset_voice">한국어 프리셋 화자</option>
             <option value="elevenlabs_direct">ElevenLabs 직접 합성</option>
+          </select>
+        </label>
+
+        <label className="space-y-1 block">
+          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            대사 읽기 범위
+          </span>
+          <select
+            aria-label="이 캐릭터 대사 읽기 범위"
+            value={characterReadingScope}
+            onChange={(e) => {
+              const val = e.target.value as 'inherit' | ReadingScopeValue;
+              if (val === 'inherit') {
+                patchProfile({ quoteFilter: 'inherit', readNarration: undefined });
+              } else {
+                const next = fromReadingScopeValue(val);
+                patchProfile({ readNarration: next.readNarration, quoteFilter: next.quoteFilter });
+              }
+            }}
+            className="kora-input w-full h-9 px-2.5 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+          >
+            <option value="inherit">전역 설정 따르기</option>
+            {READING_SCOPE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
           </select>
         </label>
 
@@ -889,34 +1546,27 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
             type="text"
             value={profile.elevenLabsVoiceId || ''}
             onChange={(e) => patchProfile({ elevenLabsVoiceId: e.target.value })}
-            placeholder="ElevenLabs Voice ID"
+            placeholder="ElevenLabs 보이스 ID"
             className="kora-input h-9 px-3 rounded-lg text-xs text-slate-900 dark:text-slate-100"
           />
           <select
             aria-label="ElevenLabs 모델 선택"
-            value={profile.elevenLabsModelId || voiceRouting.elevenLabsModelId}
+            value={normalizeElevenLabsModelId(profile.elevenLabsModelId || voiceRouting.elevenLabsModelId)}
             onChange={(e) =>
               patchProfile({ elevenLabsModelId: e.target.value as ElevenLabsModelChoice })
             }
             className="kora-input h-9 px-2.5 rounded-lg text-xs text-slate-900 dark:text-slate-100"
           >
-            <option value="eleven_flash_v2_5">Flash v2.5 · 한국어 초저지연</option>
-            <option value="eleven_v4_turbo">v4 Turbo · 한국어 고품질</option>
-            <option value="eleven_multilingual_v2">Multilingual v2</option>
+            {ELEVENLABS_MODEL_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
           </select>
         </div>
       )}
 
       <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-slate-700 dark:text-slate-300">
-        <label className="inline-flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={profile.readNarration ?? voiceRouting.readNarrationByDefault}
-            onChange={(e) => patchProfile({ readNarration: e.target.checked })}
-            className="accent-sky-500 w-4 h-4"
-          />
-          <span>행동 지문까지 함께 읽기</span>
-        </label>
         <label className="inline-flex items-center gap-2 cursor-pointer">
           <input
             type="checkbox"

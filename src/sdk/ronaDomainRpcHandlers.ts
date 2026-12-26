@@ -43,6 +43,7 @@ import {
   registerConditionedVoice,
   syncLocalVoiceBlobToPcServer,
 } from '../utils/elevenLabsAudioConditioner';
+import { fetchElevenLabsAccountVoices } from '../utils/elevenLabsVoicesClient';
 import {
   loadGalleryImagesFromIdb,
   saveGalleryImageToIdb,
@@ -523,6 +524,7 @@ export async function handleDomainExtensionRpc(
           audioUrl: getPcVoiceBankAudioUrl(settings, v.id) || undefined,
           syncedToPc: true,
           pcVoiceId: v.id,
+          elevenLabsVoiceId: v.elevenLabsVoiceId,
         }));
         const localVoices: RonaVoiceBankEntry[] = locals.map((lv) => ({
           id: lv.id,
@@ -535,8 +537,18 @@ export async function handleDomainExtensionRpc(
           createdAt: new Date(lv.createdAt).toISOString(),
           syncedToPc: Boolean(lv.pcVoiceBankId),
           pcVoiceId: lv.pcVoiceBankId,
+          elevenLabsVoiceId: lv.elevenLabsVoiceId,
         }));
         return { handled: true, result: { pcReady: pcAllowed, pcVoices, localVoices } };
+      }
+
+      case 'voice.listElevenLabsVoices': {
+        const routing = getEffectiveVoiceRouting(settings);
+        const apiKey = String(params.apiKey || routing.elevenLabsApiKey || '').trim();
+        const res = await fetchElevenLabsAccountVoices(apiKey, {
+          forceRefresh: params.forceRefresh === true,
+        });
+        return { handled: true, result: res };
       }
 
       case 'voice.importVoice': {
@@ -619,12 +631,13 @@ export async function handleDomainExtensionRpc(
         const apiKey = String(params.apiKey || routing.elevenLabsApiKey || '').trim();
         const historyItemId = typeof params.historyItemId === 'string' ? params.historyItemId.trim() : '';
         const voiceId = typeof params.voiceId === 'string' ? params.voiceId.trim() : '';
+        const requestedSampleId = typeof params.sampleId === 'string' ? params.sampleId.trim() : '';
         const name = typeof params.name === 'string' && params.name.trim() ? params.name.trim() : 'ElevenLabs 보이스';
         if (!apiKey) {
           return { handled: true, result: { ok: false, error: 'ElevenLabs API 키가 필요합니다.' } };
         }
         if (!historyItemId && !voiceId) {
-          return { handled: true, result: { ok: false, error: 'History Item ID 또는 Voice ID가 필요합니다.' } };
+          return { handled: true, result: { ok: false, error: '기록 ID 또는 보이스 ID가 필요합니다.' } };
         }
         if (pcAllowed) {
           const res = await pullElevenLabsVoiceToPcServer(settings, {
@@ -640,6 +653,8 @@ export async function handleDomainExtensionRpc(
               result: {
                 ok: true,
                 voiceId: res.voice.id,
+                pcVoiceId: res.voice.id,
+                elevenLabsVoiceId: res.voice.elevenLabsVoiceId || voiceId || undefined,
                 name: res.voice.name,
                 message: 'ElevenLabs 원본 음성과 대본을 PC 보이스 뱅크에 영구 저장했습니다.',
               },
@@ -649,15 +664,19 @@ export async function handleDomainExtensionRpc(
         let audioBuf: ArrayBuffer;
         let promptText = typeof params.promptText === 'string' ? params.promptText : '';
         let fetchedName = name;
+        let resolvedElevenLabsVoiceId = voiceId || '';
         if (historyItemId) {
           const safeId = encodeURIComponent(historyItemId);
           const metaRes = await fetch(`https://api.elevenlabs.io/v1/history/${safeId}`, {
             headers: { 'xi-api-key': apiKey },
           });
           if (!metaRes.ok) throw new Error('ElevenLabs 기록 정보를 불러오지 못했습니다.');
-          const meta = (await metaRes.json()) as { text?: string; voice_name?: string };
+          const meta = (await metaRes.json()) as { text?: string; voice_name?: string; voice_id?: string };
           if (meta.text) promptText = meta.text.trim();
           if (meta.voice_name) fetchedName = meta.voice_name;
+          if (meta.voice_id && !resolvedElevenLabsVoiceId) {
+            resolvedElevenLabsVoiceId = meta.voice_id.trim();
+          }
           const audioRes = await fetch(`https://api.elevenlabs.io/v1/history/${safeId}/audio`, {
             headers: { 'xi-api-key': apiKey },
           });
@@ -669,12 +688,40 @@ export async function handleDomainExtensionRpc(
             headers: { 'xi-api-key': apiKey },
           });
           if (!metaRes.ok) throw new Error('ElevenLabs 보이스 정보를 불러오지 못했습니다.');
-          const meta = (await metaRes.json()) as { name?: string; preview_url?: string };
+          const meta = (await metaRes.json()) as {
+            name?: string;
+            preview_url?: string;
+            samples?: Array<{ sample_id?: string }>;
+          };
           if (meta.name) fetchedName = meta.name;
-          if (!meta.preview_url) throw new Error('해당 보이스에 미리듣기 오디오가 없습니다.');
-          const audioRes = await fetch(meta.preview_url);
-          if (!audioRes.ok) throw new Error('미리듣기 오디오를 불러오지 못했습니다.');
-          audioBuf = await audioRes.arrayBuffer();
+          const candidateSampleId =
+            requestedSampleId ||
+            (Array.isArray(meta.samples)
+              ? meta.samples.find((s) => typeof s?.sample_id === 'string' && s.sample_id.trim())?.sample_id?.trim() || ''
+              : '');
+          let sampleBuf: ArrayBuffer | null = null;
+          if (candidateSampleId) {
+            try {
+              const sampleRes = await fetch(
+                `https://api.elevenlabs.io/v1/voices/${safeId}/samples/${encodeURIComponent(candidateSampleId)}/audio`,
+                { headers: { 'xi-api-key': apiKey } }
+              );
+              if (sampleRes.ok) {
+                const buf = await sampleRes.arrayBuffer();
+                if (buf.byteLength > 0) sampleBuf = buf;
+              }
+            } catch {
+              /* 클론 원본 샘플 실패 시 preview_url 폴백 */
+            }
+          }
+          if (sampleBuf) {
+            audioBuf = sampleBuf;
+          } else {
+            if (!meta.preview_url) throw new Error('해당 보이스에 원본 샘플 또는 미리듣기 오디오가 없습니다.');
+            const audioRes = await fetch(meta.preview_url);
+            if (!audioRes.ok) throw new Error('미리듣기 오디오를 불러오지 못했습니다.');
+            audioBuf = await audioRes.arrayBuffer();
+          }
         }
         const conditioned = await conditionAudioArrayBuffer(audioBuf, {
           fileName: `${historyItemId || voiceId}.mp3`,
@@ -686,7 +733,7 @@ export async function handleDomainExtensionRpc(
           name: fetchedName,
           fileName: `${historyItemId || voiceId}.wav`,
           promptText,
-          elevenLabsVoiceId: voiceId || undefined,
+          elevenLabsVoiceId: resolvedElevenLabsVoiceId || undefined,
           elevenLabsHistoryItemId: historyItemId || undefined,
           syncToPcIfConnected: false,
         });
@@ -700,6 +747,9 @@ export async function handleDomainExtensionRpc(
           result: {
             ok: true,
             voiceId: reg.localRecord.id,
+            localId: reg.localRecord.id,
+            pcVoiceId: reg.pcEntry?.id,
+            elevenLabsVoiceId: resolvedElevenLabsVoiceId || undefined,
             name: reg.localRecord.name,
             message: 'ElevenLabs 음성을 로컬 보이스 뱅크에 영구 저장했습니다.',
           },
@@ -740,12 +790,21 @@ export async function handleDomainExtensionRpc(
         const effectiveChar =
           baseChar && overrideProfile
             ? { ...baseChar, voiceProfile: overrideProfile }
-            : baseChar;
+            : baseChar
+              ? baseChar
+              : overrideProfile
+                ? {
+                    id: charId || 'voice-preview-override',
+                    name: overrideProfile.sampleLabel || '미리듣기',
+                    voiceProfile: overrideProfile,
+                  }
+                : undefined;
         await speakWithUnifiedTts({
           itemId: String(params.itemId || 'voice-studio-preview'),
           text,
           settings,
           character: effectiveChar,
+          isPreviewSample: true,
         });
         return { handled: true, result: { ok: true, engineLabel: getUnifiedTtsState().engineLabel } };
       }

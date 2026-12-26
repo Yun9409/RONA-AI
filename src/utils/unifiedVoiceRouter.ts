@@ -2,10 +2,12 @@ import {
   DEFAULT_KOREAN_VOICE_ROUTING,
   buildElevenLabsTtsPayload,
   extractKoreanSpeakableText,
+  normalizeElevenLabsModelId,
   sanitizeVoiceRoutingConfig,
   splitKoreanSpeakableChunks,
   type CharacterVoiceProfile,
   type ElevenLabsModelChoice,
+  type SpeechQuoteFilterChoice,
   type SttProviderChoice,
   type TtsProviderChoice,
   type VoiceRoutingConfig,
@@ -40,6 +42,7 @@ export interface VoiceRoutingEnvSnapshot {
   isNativeAndroid?: boolean;
   pcAudioStatus?: PcAudioStatusResponse | null;
   sherpaStatus?: SherpaVoiceStatusResult | null;
+  localVoiceElevenLabsId?: string;
 }
 
 export interface ResolvedSttRoute {
@@ -63,6 +66,7 @@ export interface ResolvedTtsRoute {
   elevenLabsVoiceId?: string;
   elevenLabsModelId: ElevenLabsModelChoice;
   readNarration: boolean;
+  quoteFilter: SpeechQuoteFilterChoice;
   speed: number;
   pitch: number;
   label: string;
@@ -251,11 +255,20 @@ export function resolveEffectiveTtsRoute(
       ? Math.max(0, Math.min(9, Math.round(profile.supertonicSpeakerId)))
       : cfg.supertonicSpeakerId;
   const supertonicSteps = cfg.supertonicSteps;
-  const elevenLabsVoiceId = profile?.elevenLabsVoiceId?.trim() || undefined;
-  const elevenLabsModelId: ElevenLabsModelChoice =
-    profile?.elevenLabsModelId || cfg.elevenLabsModelId || 'eleven_flash_v2_5';
+  const elevenLabsVoiceId =
+    profile?.elevenLabsVoiceId?.trim() ||
+    env.localVoiceElevenLabsId?.trim() ||
+    cfg.elevenLabsVoiceId?.trim() ||
+    undefined;
+  const elevenLabsModelId: ElevenLabsModelChoice = normalizeElevenLabsModelId(
+    profile?.elevenLabsModelId || cfg.elevenLabsModelId
+  );
   const readNarration =
     typeof profile?.readNarration === 'boolean' ? profile.readNarration : cfg.readNarrationByDefault;
+  const quoteFilter: SpeechQuoteFilterChoice =
+    profile?.quoteFilter && profile.quoteFilter !== 'inherit'
+      ? profile.quoteFilter
+      : cfg.quoteFilter;
   const speed =
     typeof profile?.speed === 'number' && Number.isFinite(profile.speed)
       ? Math.max(0.5, Math.min(2.0, profile.speed))
@@ -275,16 +288,24 @@ export function resolveEffectiveTtsRoute(
     elevenLabsVoiceId,
     elevenLabsModelId,
     readNarration,
+    quoteFilter,
     speed,
     pitch,
   };
 
-  // 캐릭터별 ElevenLabs 직접 호출 모드 우선
-  if (
-    (profile?.mode === 'elevenlabs_direct' || choice === 'elevenlabs_direct') &&
-    cfg.elevenLabsApiKey &&
-    elevenLabsVoiceId
-  ) {
+  // 캐릭터 또는 전역에서 ElevenLabs 직접 합성이 선택된 경우 최우선 라우팅 (기본 시스템 TTS 추락 차단)
+  const explicitElevenLabs =
+    profile?.mode === 'elevenlabs_direct' ||
+    (profile?.mode !== 'preset_voice' && choice === 'elevenlabs_direct');
+  if (explicitElevenLabs && cfg.elevenLabsApiKey && elevenLabsVoiceId) {
+    return {
+      ...baseMeta,
+      route: 'elevenlabs_direct',
+      usesPcServer: false,
+      label: 'ElevenLabs 한국어 음성',
+    };
+  }
+  if (explicitElevenLabs) {
     return {
       ...baseMeta,
       route: 'elevenlabs_direct',
@@ -368,6 +389,14 @@ export function resolveEffectiveTtsRoute(
           label: 'PC 외부 클로닝 음성',
         };
       }
+      if (cfg.elevenLabsApiKey && elevenLabsVoiceId) {
+        return {
+          ...baseMeta,
+          route: 'elevenlabs_direct',
+          usesPcServer: false,
+          label: 'ElevenLabs 한국어 음성',
+        };
+      }
     }
     if (!pcStatus || pcEngines?.supertonic3_ko?.available) {
       return {
@@ -389,16 +418,23 @@ export function resolveEffectiveTtsRoute(
     }
   }
 
-  // PC 미사용(모바일 단독 또는 외부 클라우드 API 격리 상태)
-  if (nativeAndroid && (!sherpa || sherpa.ttsReady)) {
-    if (sherpa?.ttsReady) {
-      return {
-        ...baseMeta,
-        route: 'ondevice_supertonic3_ko',
-        usesPcServer: false,
-        label: '온디바이스 Supertonic-3 한국어',
-      };
-    }
+  // PC 미연결 · 미설치 · 외부 클라우드 API 격리 상태:
+  // 복제 보이스(또는 전역 ElevenLabs 보이스) + API 키가 있으면 시스템 기본 TTS로 추락하지 않고 ElevenLabs로 발화
+  if (hasClonedVoice && cfg.elevenLabsApiKey && elevenLabsVoiceId) {
+    return {
+      ...baseMeta,
+      route: 'elevenlabs_direct',
+      usesPcServer: false,
+      label: 'ElevenLabs 한국어 음성',
+    };
+  }
+  if (nativeAndroid && sherpa?.ttsReady) {
+    return {
+      ...baseMeta,
+      route: 'ondevice_supertonic3_ko',
+      usesPcServer: false,
+      label: '온디바이스 Supertonic-3 한국어',
+    };
   }
   if (cfg.elevenLabsApiKey && elevenLabsVoiceId) {
     return {
@@ -577,54 +613,68 @@ function playBrowserSpeechSynthesis(text: string, rate: number, pitch: number, g
   });
 }
 
-async function synthesizeAndPlaySingleText(
-  text: string,
-  settings: EngineSettings,
-  character: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile'> | null | undefined,
-  generation: number
-): Promise<void> {
-  if (generation !== activePlaybackGeneration) return;
-  const cfg = getEffectiveVoiceRouting(settings);
-  const nativeAndroid = isNativeAndroidApp();
+function formatElevenLabsTtsError(status: number, rawBody: string): string {
+  let detail = '';
+  try {
+    const parsed = JSON.parse(rawBody) as {
+      detail?: string | { message?: string; status?: string };
+      message?: string;
+    };
+    if (typeof parsed.detail === 'string') {
+      detail = parsed.detail;
+    } else if (parsed.detail && typeof parsed.detail === 'object') {
+      detail = parsed.detail.message || parsed.detail.status || '';
+    } else if (typeof parsed.message === 'string') {
+      detail = parsed.message;
+    }
+  } catch {
+    detail = rawBody.trim().slice(0, 140);
+  }
+  if (status === 401) {
+    return `ElevenLabs 인증에 실패했습니다 (HTTP 401). API 키를 확인해 주세요.`;
+  }
+  if (status === 402 || status === 429) {
+    return detail
+      ? `ElevenLabs 크레딧 또는 요청 한도를 확인해 주세요 (HTTP ${status}): ${detail}`
+      : `ElevenLabs 크레딧 부족 또는 요청 한도를 초과했습니다 (HTTP ${status}).`;
+  }
+  if (status === 404) {
+    return `선택된 ElevenLabs 보이스를 찾을 수 없습니다 (HTTP 404). 보이스 목록을 새로고침해 주세요.`;
+  }
+  return detail
+    ? `ElevenLabs 음성 합성에 실패했습니다 (HTTP ${status}): ${detail}`
+    : `ElevenLabs 음성 합성에 실패했습니다 (HTTP ${status}).`;
+}
 
-  // 격리 규칙 준수: PC 오디오 상태는 PC 허용 시에만 조회
-  const [pcStatus, sherpaStatus] = await Promise.all([
-    canUsePcAudioServerForTts(settings, cfg.ttsProvider)
-      ? fetchPcAudioStatus(settings).catch(() => null)
-      : Promise.resolve(null),
-    nativeAndroid ? getSherpaVoiceStatus().catch(() => null) : Promise.resolve(null),
-  ]);
-
-  if (generation !== activePlaybackGeneration) return;
-  const resolved = resolveEffectiveTtsRoute(settings, character, {
-    isNativeAndroid: nativeAndroid,
-    pcAudioStatus: pcStatus,
-    sherpaStatus,
+async function synthesizeAndPlayElevenLabsDirect(
+  speakable: string,
+  cfg: VoiceRoutingConfig,
+  resolved: ResolvedTtsRoute,
+  generation: number,
+  throwOnFailure: boolean
+): Promise<boolean> {
+  if (!cfg.elevenLabsApiKey) {
+    if (throwOnFailure) {
+      throw new Error('ElevenLabs API 키가 설정되지 않았습니다. 보이스 스튜디오에서 API 키를 입력해 주세요.');
+    }
+    return false;
+  }
+  if (!resolved.elevenLabsVoiceId) {
+    if (throwOnFailure) {
+      throw new Error('장착된 ElevenLabs 보이스가 없습니다. 보이스 목록에서 보이스를 선택해 주세요.');
+    }
+    return false;
+  }
+  const payload = buildElevenLabsTtsPayload({
+    text: speakable,
+    modelId: resolved.elevenLabsModelId,
+    languageCode: 'ko',
+    koreanLanguageLock: cfg.koreanLanguageLock,
+    voiceSettings: { speed: resolved.speed },
   });
-
-  const speakable = extractKoreanSpeakableText(text, {
-    readNarration: resolved.readNarration,
-    preserveExpressiveTags:
-      resolved.route === 'pc_supertonic3_ko' || resolved.route === 'ondevice_supertonic3_ko',
-  });
-  if (!speakable) return;
-
-  emitTtsState({
-    activeItemId: currentTtsState.activeItemId,
-    speaking: true,
-    engineLabel: resolved.label,
-  });
-
-  // 1) ElevenLabs 직접 합성
-  if (resolved.route === 'elevenlabs_direct' && cfg.elevenLabsApiKey && resolved.elevenLabsVoiceId) {
-    const payload = buildElevenLabsTtsPayload({
-      text: speakable,
-      modelId: resolved.elevenLabsModelId,
-      languageCode: 'ko',
-      koreanLanguageLock: cfg.koreanLanguageLock,
-      voiceSettings: { speed: resolved.speed },
-    });
-    const res = await fetch(
+  let res: Response;
+  try {
+    res = await fetch(
       `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(resolved.elevenLabsVoiceId)}`,
       {
         method: 'POST',
@@ -636,11 +686,90 @@ async function synthesizeAndPlaySingleText(
         body: JSON.stringify(payload),
       }
     );
-    if (res.ok) {
-      const blob = await res.blob();
-      await playAudioBlobOrBase64({ blob }, generation);
-      return;
+  } catch (err) {
+    if (throwOnFailure) {
+      const reason = err instanceof Error ? err.message : '네트워크 오류';
+      throw new Error(`ElevenLabs 서버에 연결하지 못했습니다: ${reason}`);
     }
+    return false;
+  }
+  if (res.ok) {
+    const blob = await res.blob();
+    await playAudioBlobOrBase64({ blob }, generation);
+    return true;
+  }
+  const rawBody = await res.text().catch(() => '');
+  if (throwOnFailure) {
+    throw new Error(formatElevenLabsTtsError(res.status, rawBody));
+  }
+  return false;
+}
+
+async function synthesizeAndPlaySingleText(
+  text: string,
+  settings: EngineSettings,
+  character: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile'> | null | undefined,
+  generation: number,
+  opts: { isPreviewSample?: boolean; alreadyExtracted?: boolean } = {}
+): Promise<void> {
+  if (generation !== activePlaybackGeneration) return;
+  const cfg = getEffectiveVoiceRouting(settings);
+  const nativeAndroid = isNativeAndroidApp();
+  const localBlobId = character?.voiceProfile?.localVoiceBlobId?.trim() || '';
+
+  // 격리 규칙 준수: PC 오디오 상태는 PC 허용 시에만 조회, 로컬 보이스 블롭의 elevenLabsVoiceId도 함께 조회
+  const [pcStatus, sherpaStatus, localBlob] = await Promise.all([
+    canUsePcAudioServerForTts(settings, cfg.ttsProvider)
+      ? fetchPcAudioStatus(settings).catch(() => null)
+      : Promise.resolve(null),
+    nativeAndroid ? getSherpaVoiceStatus().catch(() => null) : Promise.resolve(null),
+    localBlobId ? getLocalVoiceBlob(localBlobId).catch(() => null) : Promise.resolve(null),
+  ]);
+
+  if (generation !== activePlaybackGeneration) return;
+  const resolved = resolveEffectiveTtsRoute(settings, character, {
+    isNativeAndroid: nativeAndroid,
+    pcAudioStatus: pcStatus,
+    sherpaStatus,
+    localVoiceElevenLabsId: localBlob?.elevenLabsVoiceId?.trim() || undefined,
+  });
+
+  const preserveExpressiveTags =
+    resolved.route === 'pc_supertonic3_ko' || resolved.route === 'ondevice_supertonic3_ko';
+
+  let speakable = '';
+  if (opts.alreadyExtracted) {
+    speakable = extractKoreanSpeakableText(text, {
+      readNarration: true,
+      quoteFilter: 'none',
+      preserveExpressiveTags,
+    });
+  } else {
+    speakable = extractKoreanSpeakableText(text, {
+      readNarration: resolved.readNarration,
+      quoteFilter: resolved.quoteFilter,
+      preserveExpressiveTags,
+    });
+    if (!speakable && opts.isPreviewSample && resolved.quoteFilter !== 'none') {
+      speakable = extractKoreanSpeakableText(text, {
+        readNarration: resolved.readNarration,
+        quoteFilter: 'none',
+        preserveExpressiveTags,
+      });
+    }
+  }
+  if (!speakable) return;
+
+  emitTtsState({
+    activeItemId: currentTtsState.activeItemId,
+    speaking: true,
+    engineLabel: resolved.label,
+  });
+
+  // 1) ElevenLabs 직접 합성 (명시적 선택 시 실패해도 기본 시스템 TTS로 몰래 떨어지지 않고 즉시 에러 통지)
+  if (resolved.route === 'elevenlabs_direct') {
+    await synthesizeAndPlayElevenLabsDirect(speakable, cfg, resolved, generation, true);
+    return;
   }
 
   // 2) PC 서버 TTS (ZONOS3-Mini 클로닝 / Supertonic-3 한국어 / 외부 클로닝)
@@ -648,16 +777,13 @@ async function synthesizeAndPlaySingleText(
     let referenceAudioBase64: string | undefined;
     let voiceId = resolved.voiceBankId;
     let promptText = resolved.promptText;
-    if (!voiceId && resolved.localVoiceBlobId) {
-      const localBlob = await getLocalVoiceBlob(resolved.localVoiceBlobId);
-      if (localBlob) {
-        if (localBlob.pcVoiceBankId) {
-          voiceId = localBlob.pcVoiceBankId;
-        } else {
-          referenceAudioBase64 = localBlob.wavBase64;
-        }
-        if (!promptText) promptText = localBlob.promptText;
+    if (!voiceId && localBlob) {
+      if (localBlob.pcVoiceBankId) {
+        voiceId = localBlob.pcVoiceBankId;
+      } else {
+        referenceAudioBase64 = localBlob.wavBase64;
       }
+      if (!promptText) promptText = localBlob.promptText;
     }
     try {
       const pcRes = await synthesizeSpeechViaPcServer(settings, {
@@ -680,7 +806,12 @@ async function synthesizeAndPlaySingleText(
         return;
       }
     } catch {
-      /* 온디바이스 또는 브라우저 폴백으로 자연 전환 */
+      /* ElevenLabs 또는 온디바이스 폴백으로 자연 전환 */
+    }
+    if (generation !== activePlaybackGeneration) return;
+    if (cfg.elevenLabsApiKey && resolved.elevenLabsVoiceId) {
+      const ok = await synthesizeAndPlayElevenLabsDirect(speakable, cfg, resolved, generation, false);
+      if (ok) return;
     }
   }
 
@@ -751,12 +882,15 @@ export async function speakWithUnifiedTts(params: {
   settings: EngineSettings;
   character?: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile'> | null;
   models?: LocalModel[];
+  isPreviewSample?: boolean;
 }): Promise<void> {
   await stopUnifiedTts();
   const generation = activePlaybackGeneration;
   emitTtsState({ activeItemId: params.itemId, speaking: true, engineLabel: '' });
   try {
-    await synthesizeAndPlaySingleText(params.text, params.settings, params.character, generation);
+    await synthesizeAndPlaySingleText(params.text, params.settings, params.character, generation, {
+      isPreviewSample: params.isPreviewSample === true,
+    });
   } finally {
     if (generation === activePlaybackGeneration) {
       emitTtsState({ activeItemId: null, speaking: false, engineLabel: '' });
@@ -777,7 +911,9 @@ async function drainStreamingTtsQueue(): Promise<void> {
         engineLabel: currentTtsState.engineLabel,
       });
       try {
-        await synthesizeAndPlaySingleText(job.text, job.settings, job.character, job.generation);
+        await synthesizeAndPlaySingleText(job.text, job.settings, job.character, job.generation, {
+          alreadyExtracted: true,
+        });
       } catch {
         /* 스트리밍 자동 낭독 중 단일 청크 오류는 다음 문장으로 계속 진행 */
       }

@@ -1120,10 +1120,15 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       speaker.voiceProfile?.autoPlayReplies ?? groupVoiceCfg.autoPlayAssistantReplies
     );
     const groupTtsStreamId = `gstream-tts-${Date.now()}-${speaker.id}`;
+    const groupEffectiveQuoteFilter =
+      speaker.voiceProfile?.quoteFilter && speaker.voiceProfile.quoteFilter !== 'inherit'
+        ? speaker.voiceProfile.quoteFilter
+        : groupVoiceCfg.quoteFilter;
     const groupTtsSplitter = groupAutoReadTurn
       ? new KoreanStreamingSentenceSplitter({
           readNarration:
             speaker.voiceProfile?.readNarration ?? groupVoiceCfg.readNarrationByDefault,
+          quoteFilter: groupEffectiveQuoteFilter,
         })
       : null;
     if (groupAutoReadTurn) {

@@ -21506,6 +21506,7 @@ public class KoraOnDevicePlugin extends Plugin {
         final float speed = (float) safeDouble(call, "speed", 1.0);
         final String lang = call.getString("lang", "ko");
         final String requestId = call.getString("requestId", "");
+        final AtomicBoolean settled = new AtomicBoolean(false);
         IO_EXECUTOR.execute(() -> {
             try {
                 getSherpaVoiceEngine().synthesizeAndPlaySupertonic(
@@ -21552,20 +21553,33 @@ public class KoraOnDevicePlugin extends Plugin {
 
                         @Override
                         public void onError(String errorCode, String message) {
+                            final String safeMsg = (message != null && !message.trim().isEmpty())
+                                ? message.trim()
+                                : "온디바이스 음성 합성에 실패했습니다.";
                             JSObject ev = new JSObject();
                             ev.put("requestId", requestId);
                             ev.put("type", "error");
                             ev.put("errorCode", errorCode);
-                            ev.put("message", message);
+                            ev.put("message", safeMsg);
                             notifyListeners("sherpaTtsEvent", ev);
+                            if (settled.compareAndSet(false, true)) {
+                                call.reject("온디바이스 음성 합성 실패: " + safeMsg);
+                            }
                         }
                     }
                 );
-                JSObject ret = new JSObject();
-                ret.put("ok", true);
-                call.resolve(ret);
+                if (settled.compareAndSet(false, true)) {
+                    JSObject ret = new JSObject();
+                    ret.put("ok", true);
+                    call.resolve(ret);
+                }
             } catch (Throwable t) {
-                call.reject("온디바이스 음성 합성 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+                final String errMsg = (t.getMessage() != null && !t.getMessage().trim().isEmpty())
+                    ? t.getMessage().trim()
+                    : t.getClass().getSimpleName();
+                if (settled.compareAndSet(false, true)) {
+                    call.reject("온디바이스 음성 합성 실패: " + errMsg);
+                }
             }
         });
     }

@@ -786,6 +786,7 @@ export function buildRonaBootstrapScript(options: {
         var params = typeof voiceId === 'string' ? { voiceId: voiceId } : (voiceId || {});
         return sendRpc('voice.deleteVoice', params);
       },
+      listElevenLabsVoices: function (params) { return sendRpc('voice.listElevenLabsVoices', params || {}); },
       pullElevenLabs: function (payload) { return sendRpc('voice.pullElevenLabs', payload || {}); },
       getRouting: function () { return sendRpc('voice.getRouting'); },
       updateRouting: function (patch) { return sendRpc('voice.updateRouting', patch || {}); },

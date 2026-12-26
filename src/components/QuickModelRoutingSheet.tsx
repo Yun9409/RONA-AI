@@ -27,6 +27,7 @@ import type {
   EngineSettings,
   LocalModel,
   LtmSettings,
+  SpeechQuoteFilterChoice,
   SttProviderChoice,
   TtsProviderChoice,
 } from '../types/studio';
@@ -946,6 +947,41 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                   <option value="browser_web_speech">브라우저 음성 합성</option>
                 </select>
               </div>
+              <select
+                aria-label="대사 읽기 범위 선택"
+                value={
+                  voiceRouting.quoteFilter === 'double'
+                    ? 'double'
+                    : voiceRouting.quoteFilter === 'single'
+                      ? 'single'
+                      : voiceRouting.quoteFilter === 'both'
+                        ? 'both'
+                        : voiceRouting.readNarrationByDefault
+                          ? 'all_narration'
+                          : 'normal'
+                }
+                onChange={(e) => {
+                  const v = e.target.value;
+                  const nextFilter: SpeechQuoteFilterChoice =
+                    v === 'double' || v === 'single' || v === 'both' ? v : 'none';
+                  const nextNarration = v === 'all_narration';
+                  onUpdateSettings({
+                    voiceRouting: {
+                      ...voiceRouting,
+                      enabled: true,
+                      readNarrationByDefault: nextNarration,
+                      quoteFilter: nextFilter,
+                    },
+                  });
+                }}
+                className="kora-input min-h-[40px] w-full px-3 rounded-xl text-xs font-medium text-slate-900 dark:text-[#E3E3E3]"
+              >
+                <option value="normal">대사 읽기 범위 · 지문 제외 일반 읽기</option>
+                <option value="double">대사 읽기 범위 · 큰따옴표 대사만 읽기</option>
+                <option value="single">대사 읽기 범위 · 작은따옴표 대사만 읽기</option>
+                <option value="both">대사 읽기 범위 · 큰따옴표·작은따옴표만 읽기</option>
+                <option value="all_narration">대사 읽기 범위 · 행동 지문 포함 전체 읽기</option>
+              </select>
             </div>
           </section>
 

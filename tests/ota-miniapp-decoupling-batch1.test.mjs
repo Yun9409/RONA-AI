@@ -62,8 +62,8 @@ describe('Batch 1 OTA 미니앱 및 음성 엔진 분리 검증', () => {
 
     const appGradle = readFileSync(path.join(repoRoot, 'android', 'app', 'build.gradle'), 'utf8');
     assert.ok(
-      appGradle.includes('implementation "com.rona:rona-engine-asr:1.1.0"'),
-      'android/app/build.gradle은 rona-engine-asr:1.1.0을 사용해야 합니다.'
+      appGradle.includes('implementation "com.rona:rona-engine-asr:1.1.1"'),
+      'android/app/build.gradle은 rona-engine-asr:1.1.1을 사용해야 합니다.'
     );
     assert.equal(
       appGradle.includes('compileOnly "com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.3"'),
@@ -188,7 +188,7 @@ describe('Batch 1 OTA 미니앱 및 음성 엔진 분리 검증', () => {
     assert.ok(appSrc.includes('filterVisibleOtaSlotCartridges'));
   });
 
-  it('3) rona-artifacts.lock.json에서 rona-engine-asr만 1.1.0으로 갱신되고 다른 네이티브 엔진 핀·매니페스트 가드레일은 불변이다', () => {
+  it('3) rona-artifacts.lock.json에서 rona-engine-asr가 1.1.1로 갱신되고 다른 네이티브 엔진 핀·매니페스트 가드레일은 불변이다', () => {
     const lock = JSON.parse(
       readFileSync(path.join(repoRoot, 'rona-artifacts.lock.json'), 'utf8')
     );
@@ -196,20 +196,20 @@ describe('Batch 1 OTA 미니앱 및 음성 엔진 분리 검증', () => {
 
     const asr = artifacts['rona-engine-asr'];
     assert.ok(asr, 'rona-engine-asr 항목이 존재해야 합니다.');
-    assert.equal(asr.version, '1.1.0');
-    const asrAar = (asr.assets || []).find((a) => a.name === 'rona-engine-asr-1.1.0.aar');
-    const asrPom = (asr.assets || []).find((a) => a.name === 'rona-engine-asr-1.1.0.pom');
-    assert.ok(asrAar, 'rona-engine-asr-1.1.0.aar 자산이 존재해야 합니다.');
-    assert.equal(asrAar.size, 52901);
+    assert.equal(asr.version, '1.1.1');
+    const asrAar = (asr.assets || []).find((a) => a.name === 'rona-engine-asr-1.1.1.aar');
+    const asrPom = (asr.assets || []).find((a) => a.name === 'rona-engine-asr-1.1.1.pom');
+    assert.ok(asrAar, 'rona-engine-asr-1.1.1.aar 자산이 존재해야 합니다.');
+    assert.equal(asrAar.size, 58237);
     assert.equal(
       asrAar.sha256,
-      '136fcf7fca569920ba7342c5ba3679ded44a4521879fbf1a75cd930c585e739d'
+      'acd9df41a06f6ed69ff2b66bdc23bae9699845f3f4c173ea4348f5b55a1ef900'
     );
-    assert.ok(asrPom, 'rona-engine-asr-1.1.0.pom 자산이 존재해야 합니다.');
+    assert.ok(asrPom, 'rona-engine-asr-1.1.1.pom 자산이 존재해야 합니다.');
     assert.equal(asrPom.size, 1226);
     assert.equal(
       asrPom.sha256,
-      'df9043c9bf74f4fa1a090d8d96e9d6ec8dba64aa06addff4f26d39be22eb791a'
+      'acc571cc021665341138a11a4dc64f8feb2cbc37c1d2cb358a766cea38bac151'
     );
 
     const immutablePins = {

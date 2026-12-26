@@ -140,24 +140,24 @@
       ]
     },
     "rona-engine-asr": {
-      "version": "1.1.0",
-      "tag": "v1.1.0",
+      "version": "1.1.1",
+      "tag": "v1.1.1",
       "repo": "Yun9409/rona-engine-asr",
       "kind": "android-aar",
       "groupId": "com.rona",
       "artifactId": "rona-engine-asr",
       "assets": [
         {
-          "name": "rona-engine-asr-1.1.0.aar",
-          "url": "https://github.com/Yun9409/rona-engine-asr/releases/download/v1.1.0/rona-engine-asr-1.1.0.aar",
-          "size": 52901,
-          "sha256": "136fcf7fca569920ba7342c5ba3679ded44a4521879fbf1a75cd930c585e739d"
+          "name": "rona-engine-asr-1.1.1.aar",
+          "url": "https://github.com/Yun9409/rona-engine-asr/releases/download/v1.1.1/rona-engine-asr-1.1.1.aar",
+          "size": 58237,
+          "sha256": "acd9df41a06f6ed69ff2b66bdc23bae9699845f3f4c173ea4348f5b55a1ef900"
         },
         {
-          "name": "rona-engine-asr-1.1.0.pom",
-          "url": "https://github.com/Yun9409/rona-engine-asr/releases/download/v1.1.0/rona-engine-asr-1.1.0.pom",
+          "name": "rona-engine-asr-1.1.1.pom",
+          "url": "https://github.com/Yun9409/rona-engine-asr/releases/download/v1.1.1/rona-engine-asr-1.1.1.pom",
           "size": 1226,
-          "sha256": "df9043c9bf74f4fa1a090d8d96e9d6ec8dba64aa06addff4f26d39be22eb791a"
+          "sha256": "acc571cc021665341138a11a4dc64f8feb2cbc37c1d2cb358a766cea38bac151"
         }
       ]
     },
@@ -311,17 +311,17 @@
       ]
     },
     "rona-core-ai": {
-      "version": "1.0.9",
-      "tag": "v1.0.9",
+      "version": "1.0.10",
+      "tag": "v1.0.10",
       "repo": "Yun9409/rona-core-ai",
       "kind": "npm-tgz",
       "npmName": "@rona/core-ai",
       "assets": [
         {
-          "name": "rona-core-ai-1.0.9.tgz",
-          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.9/rona-core-ai-1.0.9.tgz",
-          "size": 84257,
-          "sha256": "979f42c9b7bd4afc71d78ce5834fec6ff728892e1a3035369f038aa2c82e1fb2"
+          "name": "rona-core-ai-1.0.10.tgz",
+          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.10/rona-core-ai-1.0.10.tgz",
+          "size": 87217,
+          "sha256": "f6f5c49a6a2e0d48bfe43e4711271eeb780611f317071a233fd1b87210c1fc3f"
         }
       ]
     },

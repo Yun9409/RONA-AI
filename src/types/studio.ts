@@ -1,7 +1,9 @@
 import type {
   CharacterVoiceProfile,
+  ElevenLabsAccountVoiceItem,
   ElevenLabsModelChoice,
   ExternalCloneApiFormatChoice,
+  SpeechQuoteFilterChoice,
   SttProviderChoice,
   TtsProviderChoice,
   VoiceRoutingConfig,
@@ -9,8 +11,10 @@ import type {
 
 export type {
   CharacterVoiceProfile,
+  ElevenLabsAccountVoiceItem,
   ElevenLabsModelChoice,
   ExternalCloneApiFormatChoice,
+  SpeechQuoteFilterChoice,
   SttProviderChoice,
   TtsProviderChoice,
   VoiceRoutingConfig,

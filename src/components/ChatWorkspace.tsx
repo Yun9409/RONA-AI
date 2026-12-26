@@ -2038,10 +2038,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       const autoReadTurn = Boolean(
         activeChar.voiceProfile?.autoPlayReplies ?? voiceCfgForRun.autoPlayAssistantReplies
       );
+      const effectiveQuoteFilter =
+        activeChar.voiceProfile?.quoteFilter && activeChar.voiceProfile.quoteFilter !== 'inherit'
+          ? activeChar.voiceProfile.quoteFilter
+          : voiceCfgForRun.quoteFilter;
       const streamTtsSplitter = autoReadTurn
         ? new KoreanStreamingSentenceSplitter({
             readNarration:
               activeChar.voiceProfile?.readNarration ?? voiceCfgForRun.readNarrationByDefault,
+            quoteFilter: effectiveQuoteFilter,
           })
         : null;
       if (autoReadTurn) {

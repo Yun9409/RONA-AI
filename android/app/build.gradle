@@ -7,8 +7,8 @@ android {
         applicationId "com.korastudio.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode((project.findProperty('koraVersionCode') ?: '100').toInteger())
-        versionName(project.findProperty('koraVersionName') ?: '1.0.0')
+        versionCode((project.findProperty('koraVersionCode') ?: '443').toInteger())
+        versionName(project.findProperty('koraVersionName') ?: '1.0.343')
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters 'arm64-v8a'
@@ -81,7 +81,7 @@ dependencies {
     implementation "com.google.ai.edge.litert:litert-api:2.5.0"
     implementation "com.rona:rona-engine-mlkit-genai:1.0.1"
     implementation "com.rona:rona-core-media:1.0.10"
-    implementation "com.rona:rona-engine-asr:1.1.0"
+    implementation "com.rona:rona-engine-asr:1.1.1"
     implementation "com.rona:rona-android-pc-overlay:1.0.0"
     implementation "com.rona:rona-android-webui-browser:1.0.0"
     implementation "com.rona:rona-core-archive-encoding:1.0.0"

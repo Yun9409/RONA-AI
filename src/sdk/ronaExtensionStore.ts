@@ -1,4 +1,9 @@
+import { Capacitor } from '@capacitor/core';
 import { strFromU8, unzipSync } from 'fflate';
+import {
+  clearKoreanTagBaseDictionary,
+  importKoreanTagDictionaryCsv,
+} from '../data/koreanTagCsv';
 import { getDesktopBridge } from '../utils/desktopEnv';
 import { isNativeAndroidApp, KoraOnDevice } from '../utils/nativeBridge';
 import {
@@ -249,8 +254,10 @@ const VALID_MODULE_SLOTS = new Set<RonaModuleSlot>([
   'agent-hub',
   'webui-studio',
   'memory-docs',
+  'tag_dict',
   'gallery',
   'model-hub',
+  'model_hub',
   'workshop',
 ]);
 
@@ -875,7 +882,9 @@ export function getActiveSlotOverrideModule(
   const matches = all.filter(
     (m) =>
       m.mode === 'slot-override' &&
-      m.slot === slot &&
+      (m.slot === slot ||
+        (slot === 'model_hub' && m.slot === 'model-hub') ||
+        (slot === 'model-hub' && m.slot === 'model_hub')) &&
       m.enabled &&
       Boolean(m.activeVersion) &&
       isBridgeVersionCompatible(m.minBridgeVersion)
@@ -1109,6 +1118,22 @@ export async function installRonaModuleFromZipBytes(
     clearRonaModuleUserRemoved(moduleId);
   }
 
+  // Auto-detect korean-tags.csv inside tag-dict ZIP and hydrate host IndexedDB immediately
+  const tagCsvKey = Object.keys(rawEntries).find((k) => /(^|\/)korean-tags\.csv$/i.test(k));
+  if (tagCsvKey && rawEntries[tagCsvKey]?.byteLength) {
+    try {
+      const csvText = strFromU8(rawEntries[tagCsvKey]);
+      if (csvText.trim().length > 0) {
+        await importKoreanTagDictionaryCsv(csvText, {
+          sourceVersion: version,
+          fileName: 'korean-tags.csv',
+        });
+      }
+    } catch {
+      // Non-fatal: mini-app can retry on first launch
+    }
+  }
+
   return record;
 }
 
@@ -1213,6 +1238,30 @@ export async function installRonaModuleFromOta(
       record.versions.map((v) => v.version)
     );
     clearRonaModuleUserRemoved(moduleId);
+
+    // Auto-detect korean-tags.csv extracted into Android vault and hydrate host IndexedDB
+    const tagRelPath = (bundle.bundledPaths || []).find((p) => /(^|\/)korean-tags\.csv$/i.test(p));
+    if (tagRelPath) {
+      try {
+        let csvText = bundle.files?.[tagRelPath]?.content || '';
+        if (!csvText && res.vaultPath) {
+          const fileUrl = Capacitor.convertFileSrc(`${res.vaultPath}/${tagRelPath}`);
+          const resp = await fetch(fileUrl);
+          if (resp.ok) {
+            csvText = await resp.text();
+          }
+        }
+        if (csvText.trim().length > 0) {
+          await importKoreanTagDictionaryCsv(csvText, {
+            sourceVersion: version,
+            fileName: 'korean-tags.csv',
+          });
+        }
+      } catch {
+        // Non-fatal: mini-app can retry on first launch
+      }
+    }
+
     return record;
   }
 
@@ -1377,6 +1426,11 @@ export async function uninstallRonaModule(moduleId: string): Promise<void> {
   }
   await deleteRonaExtensionData(packId).catch(() => undefined);
   await deleteAllModuleVersionBundlesFromIdb(cleanId).catch(() => undefined);
+
+  // Reclaim ~27.5MB base Korean tag dictionary cache from IndexedDB when tag-dict mini-app is removed
+  if (cleanId === 'rona-mod-tag-dict' || existing?.slot === 'tag_dict') {
+    await clearKoreanTagBaseDictionary().catch(() => undefined);
+  }
 
   const next = current.filter((m) => m.moduleId !== cleanId);
   markRonaModuleUserRemoved(cleanId);

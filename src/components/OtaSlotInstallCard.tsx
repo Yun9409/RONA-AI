@@ -31,9 +31,14 @@ export const OtaSlotInstallCard: React.FC<OtaSlotInstallCardProps> = ({
   onGoHome,
   onOpenStore,
 }) => {
+  const matchesSlot = (candidate?: string | null) =>
+    candidate === slot ||
+    (slot === 'model_hub' && candidate === 'model-hub') ||
+    (slot === 'model-hub' && candidate === 'model_hub');
+
   const [entry, setEntry] = useState<RonaOtaModuleCatalogEntry | null>(() => {
     const cached = loadCachedOtaModuleCatalog()?.modules || [];
-    return cached.find((m) => m.slot === slot) || null;
+    return cached.find((m) => matchesSlot(m.slot)) || null;
   });
   const [installing, setInstalling] = useState(false);
   const [statusText, setStatusText] = useState<string | null>(null);
@@ -48,7 +53,7 @@ export const OtaSlotInstallCard: React.FC<OtaSlotInstallCardProps> = ({
       let target = entry;
       if (!target) {
         const cat = await refreshOtaModuleCatalog();
-        target = cat.modules.find((m) => m.slot === slot) || null;
+        target = cat.modules.find((m) => matchesSlot(m.slot)) || null;
         if (target) setEntry(target);
       }
       if (!target) {

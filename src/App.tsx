@@ -35,7 +35,6 @@ import {
 const NavigationDrawer = lazy(() =>
   import('./components/AppShellNav').then((m) => ({ default: m.NavigationDrawer }))
 );
-import type { WorkshopTab } from './components/CharacterWorkshopView';
 import type { SettingsSectionTab } from './components/EngineSettingsView';
 import {
   DROPLET_RIPPLE_CLEANUP_MS,
@@ -85,12 +84,6 @@ const GroupChatView = lazy(() =>
 const LtmConstellationView = lazy(() =>
   import('./components/LtmConstellationView').then((m) => ({ default: m.LtmConstellationView }))
 );
-const UnifiedGalleryView = lazy(() =>
-  import('./components/UnifiedGalleryView').then((m) => ({ default: m.UnifiedGalleryView }))
-);
-const CharacterWorkshopView = lazy(() =>
-  import('./components/CharacterWorkshopView').then((m) => ({ default: m.CharacterWorkshopView }))
-);
 const QuickModelRoutingSheet = lazy(() =>
   import('./components/QuickModelRoutingSheet').then((m) => ({ default: m.QuickModelRoutingSheet }))
 );
@@ -110,9 +103,6 @@ const RonaBackgroundModulesHost = lazy(() =>
 );
 const PresetManagerView = lazy(() =>
   import('./components/PresetManagerView').then((m) => ({ default: m.PresetManagerView }))
-);
-const ModelHubView = lazy(() =>
-  import('./components/ModelHubPanel').then((m) => ({ default: m.ModelHubView }))
 );
 const ServerHubView = lazy(() =>
   import('./components/ServerHubView').then((m) => ({ default: m.ServerHubView }))
@@ -488,6 +478,7 @@ const APP_TITLES: Record<Exclude<AppTab, 'pack'>, string> = {
   locale: '언어 복구',
   media: '미디어',
   voice_studio: '보이스 스튜디오',
+  tag_dict: '한국어 태그 사전',
   models: '설정',
   model_hub: '모델 허브',
   aicore: 'AI Core 실험실',
@@ -553,7 +544,7 @@ export default function App() {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [activePackId, setActivePackId] = useState<string | null>(null);
-  const [workshopInitialTab, setWorkshopInitialTab] = useState<WorkshopTab>('character');
+  const [, setWorkshopInitialTab] = useState<'copilot' | 'character' | 'lorebook' | 'worldview'>('character');
   const [settingsInitialSection, setSettingsInitialSection] =
     useState<SettingsSectionTab>('general');
   const [settingsFocusHubTokens, setSettingsFocusHubTokens] = useState(false);
@@ -2759,12 +2750,15 @@ export default function App() {
         case 'builtin_voice_studio':
           navigateToTab('voice_studio');
           return;
+        case 'builtin_tag_dict':
+          navigateToTab('tag_dict');
+          return;
         case 'custom_endpoint':
           if (pack.openInNativeBrowser && isNativeAndroidApp() && pack.endpointUrl) {
             try {
               const [{ ensureKoreanTagsBootstrapped }, tagsMod] = await Promise.all([
                 import('./adapters/bootstrapKoreanTags'),
-                import('@rona/data-tags-kr'),
+                import('./data/koreanTagCsv'),
               ]);
               ensureKoreanTagsBootstrapped();
               const csvText = tagsMod.exportActiveKoreanTagCsv(
@@ -2903,6 +2897,39 @@ export default function App() {
     return mod;
   }, [installedRonaModules, slotLoadBypass]);
 
+  const activeGallerySlotMod = useMemo(() => {
+    const mod = getActiveSlotOverrideModule('gallery');
+    if (!mod) return null;
+    if (slotLoadBypass['gallery'] === `${mod.moduleId}@${mod.activeVersion}`) return null;
+    return mod;
+  }, [installedRonaModules, slotLoadBypass]);
+
+  const activeWorkshopSlotMod = useMemo(() => {
+    const mod = getActiveSlotOverrideModule('workshop');
+    if (!mod) return null;
+    if (slotLoadBypass['workshop'] === `${mod.moduleId}@${mod.activeVersion}`) return null;
+    return mod;
+  }, [installedRonaModules, slotLoadBypass]);
+
+  const activeModelHubSlotMod = useMemo(() => {
+    const mod = getActiveSlotOverrideModule('model_hub') || getActiveSlotOverrideModule('model-hub');
+    if (!mod) return null;
+    if (
+      slotLoadBypass['model_hub'] === `${mod.moduleId}@${mod.activeVersion}` ||
+      slotLoadBypass['model-hub'] === `${mod.moduleId}@${mod.activeVersion}`
+    ) {
+      return null;
+    }
+    return mod;
+  }, [installedRonaModules, slotLoadBypass]);
+
+  const activeTagDictSlotMod = useMemo(() => {
+    const mod = getActiveSlotOverrideModule('tag_dict');
+    if (!mod) return null;
+    if (slotLoadBypass['tag_dict'] === `${mod.moduleId}@${mod.activeVersion}`) return null;
+    return mod;
+  }, [installedRonaModules, slotLoadBypass]);
+
   // Only expose modular slot tiles once their OTA module is installed & enabled.
   const activeLanaPack = useMemo(
     () => (activeLanaSlotMod ? buildCartridgeFromRonaModule(activeLanaSlotMod) : null),
@@ -2936,19 +2963,138 @@ export default function App() {
     () => (activeWebUiSlotMod ? buildCartridgeFromRonaModule(activeWebUiSlotMod) : null),
     [activeWebUiSlotMod]
   );
+  const activeGalleryPack = useMemo(
+    () => (activeGallerySlotMod ? buildCartridgeFromRonaModule(activeGallerySlotMod) : null),
+    [activeGallerySlotMod]
+  );
+  const activeWorkshopPack = useMemo(
+    () => (activeWorkshopSlotMod ? buildCartridgeFromRonaModule(activeWorkshopSlotMod) : null),
+    [activeWorkshopSlotMod]
+  );
+  const activeModelHubPack = useMemo(
+    () => (activeModelHubSlotMod ? buildCartridgeFromRonaModule(activeModelHubSlotMod) : null),
+    [activeModelHubSlotMod]
+  );
+  const activeTagDictPack = useMemo(
+    () => (activeTagDictSlotMod ? buildCartridgeFromRonaModule(activeTagDictSlotMod) : null),
+    [activeTagDictSlotMod]
+  );
+
+  const prevInstalledSlotPacksRef = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    const slotToPackId: Partial<Record<RonaModuleSlot, string>> = {
+      lana: 'pack-sd-studio',
+      'game-player': 'pack-rpgmaker',
+      'encoding-fix': 'pack-locale',
+      'media-player': 'pack-media',
+      'voice-studio': 'pack-voice-studio',
+      'aicore-lab': 'pack-aicore',
+      'agent-hub': 'pack-agents',
+      'webui-studio': 'pack-webui',
+      gallery: 'pack-image',
+      workshop: 'pack-workshop',
+      model_hub: 'pack-model-hub',
+      'model-hub': 'pack-model-hub',
+      tag_dict: 'pack-tag-dict',
+    };
+    const currentInstalledPackIds = new Set<string>();
+    for (const mod of installedRonaModules) {
+      if (mod.mode === 'slot-override' && mod.slot && mod.enabled) {
+        const pid = slotToPackId[mod.slot];
+        if (pid) currentInstalledPackIds.add(pid);
+      }
+    }
+    const prev = prevInstalledSlotPacksRef.current;
+    prevInstalledSlotPacksRef.current = currentInstalledPackIds;
+    if (!prev) return;
+
+    const newlyInstalled = Array.from(currentInstalledPackIds).filter((id) => !prev.has(id));
+    const newlyRemoved = Array.from(prev).filter((id) => !currentInstalledPackIds.has(id));
+    if (newlyInstalled.length === 0 && newlyRemoved.length === 0) return;
+
+    const addedSet = new Set(newlyInstalled);
+    const removedSet = new Set(newlyRemoved);
+    setCartridges((cur) => {
+      let changed = false;
+      const next = cur.map((c) => {
+        if (addedSet.has(c.id) && !c.mounted) {
+          changed = true;
+          return { ...c, mounted: true };
+        }
+        if (removedSet.has(c.id) && c.mounted) {
+          changed = true;
+          return { ...c, mounted: false };
+        }
+        return c;
+      });
+      return changed ? next : cur;
+    });
+  }, [installedRonaModules]);
+
+  const [risuOtaInstalled, setRisuOtaInstalled] = useState<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    const checkRisu = async () => {
+      if (isNativeAndroidApp()) {
+        try {
+          const st = await KoraOnDevice.getRisuOtaStatus();
+          if (active) setRisuOtaInstalled(Boolean(st?.hasOtaOverride));
+          return;
+        } catch {
+          if (active) setRisuOtaInstalled(false);
+          return;
+        }
+      }
+      if (active) setRisuOtaInstalled(false);
+    };
+    void checkRisu();
+    const onChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ installed?: boolean }>).detail;
+      if (typeof detail?.installed === 'boolean') {
+        setCartridges((cur) => {
+          let changed = false;
+          const next = cur.map((c) => {
+            if (c.id === 'pack-risu' && c.mounted !== detail.installed) {
+              changed = true;
+              return { ...c, mounted: Boolean(detail.installed) };
+            }
+            return c;
+          });
+          return changed ? next : cur;
+        });
+      }
+      void checkRisu();
+    };
+    window.addEventListener('rona:risu-ota-changed', onChanged);
+    return () => {
+      active = false;
+      window.removeEventListener('rona:risu-ota-changed', onChanged);
+    };
+  }, []);
 
   const visibleCartridges = useMemo(
     () =>
-      filterVisibleOtaSlotCartridges(cartridges, {
-        lana: activeLanaSlotMod,
-        'game-player': activeGameSlotMod,
-        'encoding-fix': activeEncodingSlotMod,
-        'media-player': activeMediaSlotMod,
-        'voice-studio': activeVoiceStudioSlotMod,
-        'aicore-lab': activeAiCoreSlotMod,
-        'agent-hub': activeAgentHubSlotMod,
-        'webui-studio': activeWebUiSlotMod,
-      }),
+      filterVisibleOtaSlotCartridges(
+        cartridges,
+        {
+          lana: activeLanaSlotMod,
+          'game-player': activeGameSlotMod,
+          'encoding-fix': activeEncodingSlotMod,
+          'media-player': activeMediaSlotMod,
+          'voice-studio': activeVoiceStudioSlotMod,
+          'aicore-lab': activeAiCoreSlotMod,
+          'agent-hub': activeAgentHubSlotMod,
+          'webui-studio': activeWebUiSlotMod,
+          gallery: activeGallerySlotMod,
+          workshop: activeWorkshopSlotMod,
+          model_hub: activeModelHubSlotMod,
+          'model-hub': activeModelHubSlotMod,
+          tag_dict: activeTagDictSlotMod,
+        },
+        { risuInstalled: risuOtaInstalled }
+      ),
     [
       cartridges,
       activeLanaSlotMod,
@@ -2959,6 +3105,11 @@ export default function App() {
       activeAiCoreSlotMod,
       activeAgentHubSlotMod,
       activeWebUiSlotMod,
+      activeGallerySlotMod,
+      activeWorkshopSlotMod,
+      activeModelHubSlotMod,
+      activeTagDictSlotMod,
+      risuOtaInstalled,
     ]
   );
 
@@ -2996,10 +3147,14 @@ export default function App() {
           navigateToTab('image');
           return;
         case 'model-hub':
+        case 'model_hub':
           navigateToTab('model_hub');
           return;
         case 'workshop':
           navigateToTab('workshop');
+          return;
+        case 'tag_dict':
+          navigateToTab('tag_dict');
           return;
       }
     },
@@ -3533,6 +3688,7 @@ export default function App() {
     locale: t('app.locale'),
     media: t('app.media'),
     voice_studio: '보이스 스튜디오',
+    tag_dict: '한국어 태그 사전',
     models: t('app.settings'),
     model_hub: '모델 허브',
     aicore: 'AI Core 실험실',
@@ -3973,52 +4129,56 @@ export default function App() {
 
         {mountedTabSet.has('image') && (
           <KeepAliveTabLayer active={activeTab === 'image'}>
-              <UnifiedGalleryView
-                settings={settings}
-                characters={characters}
-                activeCharId={activeCharId}
-                onSetCharacterAvatar={(charId, dataUrl) => {
-                  const nowIso = new Date().toISOString();
-                  setCharacters((prev) =>
-                    prev.map((c) => (c.id === charId ? { ...c, avatar: dataUrl, updatedAt: nowIso } : c))
-                  );
-                  void updateCharAvatarInIdb(charId, dataUrl);
-                }}
-                onAddCharacterAsset={(charId, assetName, dataUrl) => {
-                  const mimeMatch = dataUrl.match(/^data:(image\/[a-z0-9.+-]+);/i);
-                  const mimeType = mimeMatch?.[1]?.toLowerCase() || 'image/png';
-                  const ext = mimeType.split('/')[1]?.replace('jpeg', 'jpg').replace('+xml', '') || 'png';
-                  const newAsset = {
-                    name: assetName,
-                    type: mimeType,
-                    ext,
-                    dataUrl,
-                  };
-                  setCharacters((prev) =>
-                    prev.map((c) => {
-                      if (c.id !== charId) return c;
-                      if (hydratedAssetCharIdRef.current !== charId && c.assets.length === 0) {
-                        return c;
+              {activeGallerySlotMod && activeGalleryPack ? (
+                <CustomPackRunner
+                  pack={activeGalleryPack}
+                  isActive={activeTab === 'image'}
+                  settings={settings}
+                  models={models}
+                  characters={characters}
+                  activeCharId={activeCharId}
+                  sessionsByChar={sessionsByChar}
+                  activeSessionByChar={activeSessionByChar}
+                  personas={personas}
+                  activePersonaId={activePersonaId}
+                  ltmMemories={ltmMemories}
+                  onUpsertLtmMemories={handleUpsertModuleLtm}
+                  onDeleteLtmMemories={handleDeleteModuleLtm}
+                  onUpdateSettings={updateSettings}
+                  onAddCharacter={handleAddCharacter}
+                  onUpdateCharacter={persistCharacterUpdate}
+                  onDeleteCharacter={handleDeleteCharacter}
+                  presets={presets}
+                  activePresetId={activePresetId}
+                  onOpenModelHub={openModelHubWithContext}
+                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target)}
+                  onOpenMiniApp={handleOpenMiniAppById}
+                  headerActionsHost={activeTab === 'image' ? headerActionsEl : null}
+                  slotOverride={{
+                    slot: 'gallery',
+                    moduleId: activeGallerySlotMod.moduleId,
+                    version: activeGallerySlotMod.activeVersion,
+                    onFallbackToBuiltin: (disableModule) => {
+                      if (disableModule) {
+                        setRonaModuleEnabled(activeGallerySlotMod.moduleId, false);
+                      } else {
+                        setSlotLoadBypass((prev) => ({
+                          ...prev,
+                          gallery: `${activeGallerySlotMod.moduleId}@${activeGallerySlotMod.activeVersion}`,
+                        }));
                       }
-                      const nextAssets = [
-                        ...c.assets.filter(
-                          (a) => a.name.toLowerCase() !== assetName.toLowerCase()
-                        ),
-                        newAsset,
-                      ];
-                      return { ...c, assets: nextAssets };
-                    })
-                  );
-                  void upsertCharAssetInIdb(charId, newAsset);
-                }}
-                onImportCharacterCard={(card) => {
-                  handleAddCharacter(card);
-                  setActiveCharId(card.id);
-                }}
-                onOpenWebUi={() => navigateToTab('webui')}
-                onOpenSdStudio={() => navigateToTab('sd_studio')}
-                onSetWallpaper={(dataUrl) => handleChangeWallpaper(dataUrl)}
-              />
+                    },
+                  }}
+                />
+              ) : (
+                <OtaSlotInstallCard
+                  slot="gallery"
+                  title="갤러리"
+                  description="갤러리 모듈을 설치하면 생성 이미지와 영상 보관함, 프롬프트 검색, 리믹스 전송을 사용할 수 있습니다."
+                  onGoHome={() => navigateToTab('home')}
+                  onOpenStore={() => setVaultOpen(true)}
+                />
+              )}
           </KeepAliveTabLayer>
         )}
 
@@ -4042,7 +4202,7 @@ export default function App() {
                   onUpdateSettings={updateSettings}
                   onUpdateCharacter={persistCharacterUpdate}
                   onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target)}
+                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target)}
                   onOpenMiniApp={handleOpenMiniAppById}
                   headerActionsHost={activeTab === 'sd_studio' ? headerActionsEl : null}
                   slotOverride={{
@@ -4093,7 +4253,7 @@ export default function App() {
                   onUpdateSettings={updateSettings}
                   onUpdateCharacter={persistCharacterUpdate}
                   onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target)}
+                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target)}
                   onOpenMiniApp={handleOpenMiniAppById}
                   headerActionsHost={activeTab === 'webui' ? headerActionsEl : null}
                   slotOverride={{
@@ -4126,77 +4286,107 @@ export default function App() {
 
         {mountedTabSet.has('workshop') && (
           <KeepAliveTabLayer active={activeTab === 'workshop'}>
-              <CharacterWorkshopView
-                characters={characters}
-                activeCharId={activeCharId}
-                onSelectChar={setActiveCharId}
-                onAddCharacter={handleAddCharacter}
-                onUpdateCharacter={persistCharacterUpdate}
-                onDeleteCharacter={handleDeleteCharacter}
-                worldviews={groupWorldviews}
-                activeWorldviewId={activeWorldviewId}
-                onSelectWorldview={setActiveWorldviewId}
-                onAddWorldview={(w) =>
-                  setGroupWorldviews((prev) => [
-                    { ...w, updatedAt: new Date().toISOString() },
-                    ...prev,
-                  ])
-                }
-                onUpdateWorldview={(w) =>
-                  setGroupWorldviews((prev) =>
-                    prev.map((x) =>
-                      x.id === w.id ? { ...w, updatedAt: new Date().toISOString() } : x
-                    )
-                  )
-                }
-                onDeleteWorldview={(id) => {
-                  let deleted = false;
-                  setGroupWorldviews((prev) => {
-                    const next = prev.filter((x) => x.id !== id);
-                    if (next.length === 0) return prev;
-                    deleted = true;
-                    recordSyncDeletion('characters', `worldview:${id}`);
-                    if (activeWorldviewId === id && next[0]) {
-                      setActiveWorldviewId(next[0].id);
-                    }
-                    return next;
-                  });
-                  if (deleted) {
-                    scheduleImmediateDeleteFlush();
-                  }
-                }}
-                presets={presets}
-                activePresetId={activePresetId}
-                onSelectPreset={setActivePresetId}
-                onAddPreset={handleAddPreset}
-                onUpdatePreset={handleUpdatePreset}
-                models={models}
-                settings={settings}
-                ltmMemories={ltmMemories}
-                initialTab={workshopInitialTab}
-                onSyncFirstMessage={(charId, firstMessage) => {
-                  const targetSessionId =
-                    activeSessionByChar[charId] || sessionsByChar[charId]?.[0]?.id;
-                  if (!targetSessionId) return;
-                  handlePatchSession(charId, targetSessionId, (sess) => {
-                    if (sess.messages.length === 0) return sess;
-                    const first = sess.messages[0];
-                    if (first.role !== 'assistant') return sess;
-                    return {
-                      ...sess,
-                      messages: [
-                        { ...first, content: firstMessage, greetingIndex: 0 },
-                        ...sess.messages.slice(1),
-                      ],
-                    };
-                  });
-                }}
-                onOpenChat={() => navigateToTab('chat')}
-                onOpenGroupChat={() => navigateToTab('group')}
-                onOpenSettings={() => navigateToTab('settings')}
-                onOpenModels={() => navigateToTab('models')}
-                onOpenQuickModelRouting={() => setQuickModelRoutingOpen(true)}
-              />
+              {activeWorkshopSlotMod && activeWorkshopPack ? (
+                <CustomPackRunner
+                  pack={activeWorkshopPack}
+                  isActive={activeTab === 'workshop'}
+                  settings={settings}
+                  models={models}
+                  characters={characters}
+                  activeCharId={activeCharId}
+                  sessionsByChar={sessionsByChar}
+                  activeSessionByChar={activeSessionByChar}
+                  personas={personas}
+                  activePersonaId={activePersonaId}
+                  ltmMemories={ltmMemories}
+                  onUpsertLtmMemories={handleUpsertModuleLtm}
+                  onDeleteLtmMemories={handleDeleteModuleLtm}
+                  onUpdateSettings={updateSettings}
+                  onAddCharacter={handleAddCharacter}
+                  onUpdateCharacter={persistCharacterUpdate}
+                  onDeleteCharacter={handleDeleteCharacter}
+                  presets={presets}
+                  activePresetId={activePresetId}
+                  onOpenModelHub={openModelHubWithContext}
+                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target)}
+                  onOpenMiniApp={handleOpenMiniAppById}
+                  headerActionsHost={activeTab === 'workshop' ? headerActionsEl : null}
+                  slotOverride={{
+                    slot: 'workshop',
+                    moduleId: activeWorkshopSlotMod.moduleId,
+                    version: activeWorkshopSlotMod.activeVersion,
+                    onFallbackToBuiltin: (disableModule) => {
+                      if (disableModule) {
+                        setRonaModuleEnabled(activeWorkshopSlotMod.moduleId, false);
+                      } else {
+                        setSlotLoadBypass((prev) => ({
+                          ...prev,
+                          workshop: `${activeWorkshopSlotMod.moduleId}@${activeWorkshopSlotMod.activeVersion}`,
+                        }));
+                      }
+                    },
+                  }}
+                />
+              ) : (
+                <OtaSlotInstallCard
+                  slot="workshop"
+                  title="공방"
+                  description="공방 모듈을 설치하면 캐릭터 카드 생성·편집, 로어북 관리, AI 코파일럿 초안 생성을 사용할 수 있습니다."
+                  onGoHome={() => navigateToTab('home')}
+                  onOpenStore={() => setVaultOpen(true)}
+                />
+              )}
+          </KeepAliveTabLayer>
+        )}
+
+        {mountedTabSet.has('tag_dict') && (
+          <KeepAliveTabLayer active={activeTab === 'tag_dict'}>
+              {activeTagDictSlotMod && activeTagDictPack ? (
+                <CustomPackRunner
+                  pack={activeTagDictPack}
+                  isActive={activeTab === 'tag_dict'}
+                  settings={settings}
+                  models={models}
+                  characters={characters}
+                  activeCharId={activeCharId}
+                  sessionsByChar={sessionsByChar}
+                  activeSessionByChar={activeSessionByChar}
+                  personas={personas}
+                  activePersonaId={activePersonaId}
+                  ltmMemories={ltmMemories}
+                  onUpsertLtmMemories={handleUpsertModuleLtm}
+                  onDeleteLtmMemories={handleDeleteModuleLtm}
+                  onUpdateSettings={updateSettings}
+                  onUpdateCharacter={persistCharacterUpdate}
+                  onOpenModelHub={openModelHubWithContext}
+                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target)}
+                  onOpenMiniApp={handleOpenMiniAppById}
+                  headerActionsHost={activeTab === 'tag_dict' ? headerActionsEl : null}
+                  slotOverride={{
+                    slot: 'tag_dict',
+                    moduleId: activeTagDictSlotMod.moduleId,
+                    version: activeTagDictSlotMod.activeVersion,
+                    onFallbackToBuiltin: (disableModule) => {
+                      if (disableModule) {
+                        setRonaModuleEnabled(activeTagDictSlotMod.moduleId, false);
+                      } else {
+                        setSlotLoadBypass((prev) => ({
+                          ...prev,
+                          tag_dict: `${activeTagDictSlotMod.moduleId}@${activeTagDictSlotMod.activeVersion}`,
+                        }));
+                      }
+                    },
+                  }}
+                />
+              ) : (
+                <OtaSlotInstallCard
+                  slot="tag_dict"
+                  title="한국어 태그 사전"
+                  description="한국어 태그 사전 팩을 설치하면 15만 개 한글·영문 태그 검색과 자동완성, 커스텀 태그 관리를 사용할 수 있습니다."
+                  onGoHome={() => navigateToTab('home')}
+                  onOpenStore={() => setVaultOpen(true)}
+                />
+              )}
           </KeepAliveTabLayer>
         )}
 
@@ -4219,7 +4409,7 @@ export default function App() {
                   onDeleteLtmMemories={handleDeleteModuleLtm}
                   onUpdateSettings={updateSettings}
                   onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target)}
+                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target)}
                   onOpenMiniApp={handleOpenMiniAppById}
                   onImmersiveChange={setImmersiveGameActive}
                   headerActionsHost={activeTab === 'rpgmaker' ? headerActionsEl : null}
@@ -4272,7 +4462,7 @@ export default function App() {
                   onUpdateSettings={updateSettings}
                   onUpdateCharacter={persistCharacterUpdate}
                   onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target)}
+                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target)}
                   onOpenMiniApp={handleOpenMiniAppById}
                   headerActionsHost={activeTab === 'locale' ? headerActionsEl : null}
                   slotOverride={{
@@ -4323,7 +4513,7 @@ export default function App() {
                   onUpdateSettings={updateSettings}
                   onUpdateCharacter={persistCharacterUpdate}
                   onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target)}
+                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target)}
                   onOpenMiniApp={handleOpenMiniAppById}
                   headerActionsHost={activeTab === 'media' ? headerActionsEl : null}
                   slotOverride={{
@@ -4374,7 +4564,7 @@ export default function App() {
                   onUpdateSettings={updateSettings}
                   onUpdateCharacter={persistCharacterUpdate}
                   onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target)}
+                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target)}
                   onOpenMiniApp={handleOpenMiniAppById}
                   headerActionsHost={activeTab === 'voice_studio' ? headerActionsEl : null}
                   slotOverride={{
@@ -4425,7 +4615,7 @@ export default function App() {
                   onUpdateSettings={updateSettings}
                   onUpdateCharacter={persistCharacterUpdate}
                   onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target)}
+                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target)}
                   onOpenMiniApp={handleOpenMiniAppById}
                   headerActionsHost={activeTab === 'aicore' ? headerActionsEl : null}
                   slotOverride={{
@@ -4458,23 +4648,55 @@ export default function App() {
 
         {mountedTabSet.has('model_hub') && (
           <KeepAliveTabLayer active={activeTab === 'model_hub'}>
-              <ModelHubView
-                settings={settings}
-                models={models}
-                onAddModel={(m) => setModels((prev) => [m, ...prev])}
-                onUpdateModel={(m) =>
-                  setModels((prev) => prev.map((x) => (x.id === m.id ? m : x)))
-                }
-                onDeleteModel={(id) =>
-                  setModels((prev) => prev.filter((x) => x.id !== id))
-                }
-                onUpdateSettings={updateSettings}
-                initialContext={modelHubContext}
-                onOpenSettingsApp={() => navigateToTab('settings')}
-                onOpenTokenSettingsInApp={openHubTokenSettingsInSettingsView}
-                onOpenChat={() => navigateToTab('chat')}
-                onOpenSdStudio={() => navigateToTab('sd_studio')}
-              />
+              {activeModelHubSlotMod && activeModelHubPack ? (
+                <CustomPackRunner
+                  pack={activeModelHubPack}
+                  isActive={activeTab === 'model_hub'}
+                  settings={settings}
+                  models={models}
+                  characters={characters}
+                  activeCharId={activeCharId}
+                  sessionsByChar={sessionsByChar}
+                  activeSessionByChar={activeSessionByChar}
+                  personas={personas}
+                  activePersonaId={activePersonaId}
+                  ltmMemories={ltmMemories}
+                  onUpsertLtmMemories={handleUpsertModuleLtm}
+                  onDeleteLtmMemories={handleDeleteModuleLtm}
+                  onUpdateSettings={updateSettings}
+                  onUpdateCharacter={persistCharacterUpdate}
+                  onAddModel={(m) => setModels((prev) => [m, ...prev])}
+                  onDeleteModel={(id) => setModels((prev) => prev.filter((x) => x.id !== id))}
+                  modelHubContext={modelHubContext}
+                  onOpenModelHub={openModelHubWithContext}
+                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target)}
+                  onOpenMiniApp={handleOpenMiniAppById}
+                  headerActionsHost={activeTab === 'model_hub' ? headerActionsEl : null}
+                  slotOverride={{
+                    slot: 'model_hub',
+                    moduleId: activeModelHubSlotMod.moduleId,
+                    version: activeModelHubSlotMod.activeVersion,
+                    onFallbackToBuiltin: (disableModule) => {
+                      if (disableModule) {
+                        setRonaModuleEnabled(activeModelHubSlotMod.moduleId, false);
+                      } else {
+                        setSlotLoadBypass((prev) => ({
+                          ...prev,
+                          model_hub: `${activeModelHubSlotMod.moduleId}@${activeModelHubSlotMod.activeVersion}`,
+                        }));
+                      }
+                    },
+                  }}
+                />
+              ) : (
+                <OtaSlotInstallCard
+                  slot="model_hub"
+                  title="모델 허브"
+                  description="모델 허브 모듈을 설치하면 추천 온디바이스 모델 꾸러미, HuggingFace 검색 및 보유 모델 무결성 관리를 사용할 수 있습니다."
+                  onGoHome={() => navigateToTab('home')}
+                  onOpenStore={() => setVaultOpen(true)}
+                />
+              )}
           </KeepAliveTabLayer>
         )}
 
@@ -4521,7 +4743,7 @@ export default function App() {
                   onUpdateSettings={updateSettings}
                   onUpdateCharacter={persistCharacterUpdate}
                   onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target)}
+                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target)}
                   onOpenMiniApp={handleOpenMiniAppById}
                   headerActionsHost={activeTab === 'agents' ? headerActionsEl : null}
                   slotOverride={{
@@ -4594,7 +4816,7 @@ export default function App() {
                 onUpdateSettings={updateSettings}
                 onUpdateCharacter={persistCharacterUpdate}
                 onOpenModelHub={openModelHubWithContext}
-                onNavigate={(target) => navigateToTab(target)}
+                onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target)}
                 onOpenMiniApp={handleOpenMiniAppById}
               />
           </KeepAliveTabLayer>
@@ -4741,6 +4963,10 @@ export default function App() {
             onOpenSlot={(slot) => {
               setVaultOpen(false);
               handleOpenOtaSlot(slot);
+            }}
+            onOpenRisu={() => {
+              setVaultOpen(false);
+              navigateToTab('risu');
             }}
             onOpenMiniApp={(extId) => {
               setVaultOpen(false);

@@ -13689,9 +13689,19 @@ public class KoraOnDevicePlugin extends Plugin {
                     return;
                 }
 
-                // Download zip to cache
+                // Download zip to cache with live progress updates
+                updateActive = true;
+                updateComponent = "RisuAI";
+                updateStage = "downloading";
+                updatePercent = 0;
+                updateDownloadedBytes = 0L;
+                updateTotalBytes = 0L;
+                updateMessage = "RisuAI 번들 다운로드 중...";
                 zipTemp = new File(getContext().getCacheDir(), "risu-ota-" + System.currentTimeMillis() + ".zip");
-                downloadFileWithRedirects(bundleUrl, zipTemp, 120000, true);
+                downloadFileWithProgress(bundleUrl, zipTemp, 120000, true);
+                updateStage = "verifying";
+                updatePercent = 90;
+                updateMessage = "무결성 검증 중...";
                 if (!expectedBundleSha256.isEmpty()) {
                     String actualHash = sha256HexFile(zipTemp, 512L * 1024L * 1024L);
                     if (!expectedBundleSha256.equalsIgnoreCase(actualHash)) {
@@ -13700,6 +13710,9 @@ public class KoraOnDevicePlugin extends Plugin {
                 }
 
                 // Clean staging dir and extract zip safely
+                updateStage = "extracting";
+                updatePercent = 94;
+                updateMessage = "RisuAI 번들 압축 해제 중...";
                 deleteDirRecursive(stagingDir);
                 if (!stagingDir.mkdirs()) {
                     throw new IOException("임시 업데이트 폴더를 생성할 수 없습니다.");
@@ -13761,6 +13774,10 @@ public class KoraOnDevicePlugin extends Plugin {
                 deleteDirRecursive(stagingDir);
                 call.reject("RisuAI OTA 업데이트 실패: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
             } finally {
+                updateActive = false;
+                updateStage = "";
+                updatePercent = 0;
+                updateMessage = "";
                 risuOtaInProgress.set(false);
                 if (zipTemp != null && zipTemp.exists()) {
                     zipTemp.delete();

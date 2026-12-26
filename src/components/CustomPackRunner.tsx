@@ -30,6 +30,7 @@ import type {
   EngineSettings,
   LocalModel,
   LtmMemoryNode,
+  RisuPreset,
   RpgMakerGameEntry,
   SdModelConfig,
   UserPersona,
@@ -100,7 +101,14 @@ interface CustomPackRunnerProps {
   onUpsertLtmMemories?: (nodes: LtmMemoryNode[]) => void;
   onDeleteLtmMemories?: (ids: string[]) => void;
   onUpdateSettings?: (patch: Partial<EngineSettings>) => void;
+  onAddCharacter?: (character: CharacterCard) => void;
   onUpdateCharacter?: (character: CharacterCard) => void;
+  onDeleteCharacter?: (id: string) => void;
+  presets?: RisuPreset[];
+  activePresetId?: string;
+  onAddModel?: (model: LocalModel) => void;
+  onDeleteModel?: (id: string) => void;
+  modelHubContext?: ModelHubLaunchContext | null;
   onOpenModelHub?: (ctx?: ModelHubLaunchContext) => void;
   onNavigate?: (target: RonaNavigationTarget) => void;
   onOpenMiniApp?: (extensionId: string) => boolean;
@@ -124,7 +132,14 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
   onUpsertLtmMemories,
   onDeleteLtmMemories,
   onUpdateSettings,
+  onAddCharacter,
   onUpdateCharacter,
+  onDeleteCharacter,
+  presets = [],
+  activePresetId = '',
+  onAddModel,
+  onDeleteModel,
+  modelHubContext = null,
   onOpenModelHub,
   onNavigate,
   onOpenMiniApp,
@@ -349,8 +364,22 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
   onDeleteLtmRef.current = onDeleteLtmMemories;
   const onUpdateSettingsRef = useRef(onUpdateSettings);
   onUpdateSettingsRef.current = onUpdateSettings;
+  const onAddCharacterRef = useRef(onAddCharacter);
+  onAddCharacterRef.current = onAddCharacter;
   const onUpdateCharacterRef = useRef(onUpdateCharacter);
   onUpdateCharacterRef.current = onUpdateCharacter;
+  const onDeleteCharacterRef = useRef(onDeleteCharacter);
+  onDeleteCharacterRef.current = onDeleteCharacter;
+  const presetsRef = useRef(presets);
+  presetsRef.current = presets;
+  const activePresetIdRef = useRef(activePresetId);
+  activePresetIdRef.current = activePresetId;
+  const onAddModelRef = useRef(onAddModel);
+  onAddModelRef.current = onAddModel;
+  const onDeleteModelRef = useRef(onDeleteModel);
+  onDeleteModelRef.current = onDeleteModel;
+  const modelHubContextRef = useRef(modelHubContext);
+  modelHubContextRef.current = modelHubContext;
   const onOpenModelHubRef = useRef(onOpenModelHub);
   onOpenModelHubRef.current = onOpenModelHub;
   const onNavigateRef = useRef(onNavigate);
@@ -465,7 +494,14 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
       onUpsertLtmMemories: (nodes) => onUpsertLtmRef.current?.(nodes),
       onDeleteLtmMemories: (ids) => onDeleteLtmRef.current?.(ids),
       onUpdateSettings: (patch) => onUpdateSettingsRef.current?.(patch),
+      onAddCharacter: (char) => onAddCharacterRef.current?.(char),
       onUpdateCharacter: (char) => onUpdateCharacterRef.current?.(char),
+      onDeleteCharacter: (id) => onDeleteCharacterRef.current?.(id),
+      getPresets: () => presetsRef.current,
+      getActivePresetId: () => activePresetIdRef.current,
+      onAddModel: (m) => onAddModelRef.current?.(m),
+      onDeleteModel: (id) => onDeleteModelRef.current?.(id),
+      getModelHubLaunchContext: () => modelHubContextRef.current,
       onOpenModelHub: (ctx) => onOpenModelHubRef.current?.(ctx),
       onOpenSdModelConfig: (opts) =>
         new Promise<boolean>((resolve) => {

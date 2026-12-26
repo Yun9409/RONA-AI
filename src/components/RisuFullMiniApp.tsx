@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { MessageSquare, RefreshCw } from 'lucide-react';
+import { CloudDownload, Loader2, MessageSquare, RefreshCw } from 'lucide-react';
 import type { EngineSettings } from '../types/studio';
 import { isDesktopApp, isNativeAndroidApp, KoraOnDevice } from '../utils/nativeBridge';
+import { clearRonaModuleUserRemoved } from '../sdk/ronaExtensionStore';
 import {
   detectAndRecordRisuLocalChanges,
   isRisuRemoteDbPendingReload,
@@ -58,12 +59,14 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
   const prevActiveRef = useRef<boolean>(isActive);
   const prevLanguageRef = useRef<string | undefined>(settings.language);
   const checkingUpdateRef = useRef(false);
-  const [bundleStatus, setBundleStatus] = useState<'checking' | 'ready' | 'missing'>(
-    isNative ? 'ready' : 'checking'
-  );
+  const [bundleStatus, setBundleStatus] = useState<'checking' | 'ready' | 'missing'>('checking');
   const [reloadNonce, setReloadNonce] = useState(0);
   const [updatePendingReload, setUpdatePendingReload] = useState(false);
   const [syncPendingReload, setSyncPendingReload] = useState(false);
+  const [installingRisu, setInstallingRisu] = useState(false);
+  const [installPercent, setInstallPercent] = useState<number>(0);
+  const [installMessage, setInstallMessage] = useState<string>('');
+  const [installError, setInstallError] = useState<string | null>(null);
 
   const pendingFlushAckRef = useRef<{ requestId: string; onAck: () => void } | null>(null);
 
@@ -431,34 +434,91 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
     }
   }, [isNative, loadLocalRisuMeta, settings.risuOtaManifestUrl]);
 
-  useEffect(() => {
-    let active = true;
-    if (!isNative) {
-      fetch(`/risu/index.html?probe=${reloadNonce}`, {
+  const checkRisuBundleAvailability = useCallback(async () => {
+    if (isNative) {
+      try {
+        const status = await KoraOnDevice.getRisuOtaStatus();
+        setBundleStatus(status?.hasOtaOverride ? 'ready' : 'missing');
+      } catch {
+        setBundleStatus('missing');
+      }
+      return;
+    }
+    try {
+      const res = await fetch(`/risu/index.html?probe=${Date.now()}`, {
         method: 'GET',
         cache: 'no-store',
-      })
-        .then(async (res) => {
-          if (!active) return;
-          const ct = res.headers.get('content-type') || '';
-          const text = await res.text();
-          // Vite SPA dev fallback returns Kora Studio's own index.html; verify RisuAI marker
-          const isRealRisu =
-            res.ok &&
-            ct.includes('text/html') &&
-            (text.includes('kora-risu-bridge.js') ||
-              text.includes('Loading Risuai') ||
-              text.includes('/risu/assets/'));
-          setBundleStatus(isRealRisu ? 'ready' : 'missing');
-        })
-        .catch(() => {
-          if (active) setBundleStatus('missing');
-        });
+      });
+      const ct = res.headers.get('content-type') || '';
+      const text = await res.text();
+      const isRealRisu =
+        res.ok &&
+        ct.includes('text/html') &&
+        (text.includes('kora-risu-bridge.js') ||
+          text.includes('Loading Risuai') ||
+          text.includes('/risu/assets/'));
+      setBundleStatus(isRealRisu ? 'ready' : 'missing');
+    } catch {
+      setBundleStatus('missing');
     }
-    return () => {
-      active = false;
+  }, [isNative]);
+
+  useEffect(() => {
+    void checkRisuBundleAvailability();
+  }, [checkRisuBundleAvailability, reloadNonce]);
+
+  useEffect(() => {
+    const onOtaChanged = () => {
+      void checkRisuBundleAvailability();
     };
-  }, [isNative, reloadNonce]);
+    window.addEventListener('rona:risu-ota-changed', onOtaChanged);
+    return () => window.removeEventListener('rona:risu-ota-changed', onOtaChanged);
+  }, [checkRisuBundleAvailability]);
+
+  const handleInstallRisuOnDemand = useCallback(async () => {
+    if (!isNative || installingRisu) return;
+    setInstallingRisu(true);
+    setInstallError(null);
+    setInstallPercent(0);
+    setInstallMessage('RisuAI 설치 패키지를 준비하는 중입니다...');
+    const manifestUrl = (settings.risuOtaManifestUrl || DEFAULT_OTA_MANIFEST_URL).trim();
+
+    const pollTimer = window.setInterval(() => {
+      void KoraOnDevice.getComponentUpdateProgress()
+        .then((p) => {
+          if (!p?.active) return;
+          if (typeof p.percent === 'number' && p.percent >= 0) {
+            setInstallPercent(Math.min(99, Math.round(p.percent)));
+          }
+          if (p.message) {
+            setInstallMessage(p.message);
+          }
+        })
+        .catch(() => undefined);
+    }, 350);
+
+    try {
+      const res = await KoraOnDevice.installRisuOtaFromUrl({
+        manifestUrl,
+        force: true,
+      });
+      if (!res?.ok) {
+        throw new Error(res?.message || 'RisuAI 설치에 실패했습니다.');
+      }
+      clearRonaModuleUserRemoved('pack-risu');
+      clearRonaModuleUserRemoved('rona-mod-risu-bridge');
+      setInstallPercent(100);
+      setInstallMessage('설치가 완료되었습니다.');
+      setBundleStatus('ready');
+      setReloadNonce((n) => n + 1);
+      window.dispatchEvent(new CustomEvent('rona:risu-ota-changed', { detail: { installed: true } }));
+    } catch (err) {
+      setInstallError(err instanceof Error ? err.message : 'RisuAI 설치에 실패했습니다.');
+    } finally {
+      window.clearInterval(pollTimer);
+      setInstallingRisu(false);
+    }
+  }, [installingRisu, isNative, settings.risuOtaManifestUrl]);
 
   useEffect(() => {
     const onRisuSyncUpdated = (ev: Event) => {
@@ -516,22 +576,72 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
   if (bundleStatus === 'missing') {
     return (
       <div className="kora-studio-canvas flex-1 flex items-center justify-center p-5">
-        <div className="kora-surface max-w-md w-full rounded-2xl p-6 space-y-4">
+        <div className="kora-surface max-w-md w-full rounded-[22px] p-6 space-y-4 text-center">
+          <img
+            src="/icons/risuai-logo.png"
+            alt="RisuAI"
+            className="w-14 h-14 mx-auto rounded-2xl object-cover shadow-sm"
+          />
           <div className="space-y-1.5">
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               RisuAI
             </h2>
-            {isDesktop ? (
+            {isNative ? (
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                데스크톱 앱의 내장 <span className="font-mono">/risu/</span> 번들을 불러오지 못했습니다. 다시 시도하거나 최신 RONA Desktop 설치 파일로 업데이트해 주세요.
+                필요할 때 설치해 사용하는 온디맨드 롤플레이 모듈입니다. 설치하거나 삭제해도 기존 대화와 캐릭터 데이터는 그대로 유지됩니다.
+              </p>
+            ) : isDesktop ? (
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                데스크톱 앱에서 RisuAI 번들을 찾지 못했습니다. 다시 시도하거나 최신 버전으로 업데이트해 주세요.
               </p>
             ) : (
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                RisuAI 번들은 앱 패키징 시 <span className="font-mono">/risu/</span> 경로에 포함됩니다. 웹 미리보기에서는 Lite Chat을 바로 사용할 수 있습니다.
+                RisuAI는 안드로이드 앱에서 온디맨드 설치로 실행할 수 있습니다. 웹 환경에서는 기본 채팅을 바로 이용하세요.
               </p>
             )}
           </div>
-          <div className="flex flex-wrap gap-2">
+
+          {installingRisu && (
+            <div className="space-y-1.5 text-left">
+              <div className="flex items-center justify-between text-[11px] font-medium text-sky-600 dark:text-sky-300">
+                <span className="truncate">{installMessage || '다운로드 중...'}</span>
+                <span className="tabular-nums shrink-0">{installPercent}%</span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#29B6F6] transition-all duration-200"
+                  style={{ width: `${Math.max(4, installPercent)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {installError && (
+            <p className="text-xs text-rose-600 dark:text-rose-300 font-medium">
+              {installError}
+            </p>
+          )}
+
+          <div className="space-y-2 pt-1">
+            {isNative && (
+              <button
+                type="button"
+                disabled={installingRisu}
+                onClick={() => void handleInstallRisuOnDemand()}
+                className="kora-btn-primary w-full min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-60"
+              >
+                {installingRisu ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CloudDownload className="w-4 h-4" />
+                )}
+                <span>
+                  {installingRisu
+                    ? `설치 중 · ${installPercent}%`
+                    : 'RisuAI 설치 · 54.6 MB'}
+                </span>
+              </button>
+            )}
             {isDesktop && (
               <button
                 type="button"
@@ -539,7 +649,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
                   setBundleStatus('checking');
                   setReloadNonce((n) => n + 1);
                 }}
-                className="kora-btn-primary min-h-[42px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5"
+                className="kora-btn-primary w-full min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 다시 시도
@@ -548,10 +658,10 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
             <button
               type="button"
               onClick={onOpenLiteChat}
-              className={`${isDesktop ? 'kora-btn-glass text-slate-700 dark:text-slate-200' : 'kora-btn-primary'} min-h-[42px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5`}
+              className={`${isNative || isDesktop ? 'kora-btn-glass text-slate-700 dark:text-slate-200' : 'kora-btn-primary'} w-full min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5`}
             >
               <MessageSquare className="w-3.5 h-3.5" />
-              Lite Chat 열기
+              기본 채팅 열기
             </button>
           </div>
         </div>

@@ -6,8 +6,15 @@ import {
 } from '@rona/core-ai';
 import { DEFAULT_MLKIT_GENAI_SETTINGS } from '../data/defaults';
 import {
+  clearKoreanTagBaseDictionary,
+  deleteUserCustomTag,
   exportActiveKoreanTagCsv,
+  getKoreanTagDictionaryStatus,
+  importKoreanTagDictionaryCsv,
+  listUserCustomTags,
   loadActiveKoreanTagDictionaryAsync,
+  searchKoreanTagsWithFilters,
+  upsertUserCustomTag,
 } from '../data/koreanTagCsv';
 import type {
   CharacterCard,
@@ -19,7 +26,21 @@ import type {
   MlKitGenAiFeatureId,
   MlKitGenAiSettings,
   MlKitRewriteTone,
+  RisuPreset,
 } from '../types/studio';
+import {
+  loadSingleCharAssetsFromIdb,
+  updateCharAvatarInIdb,
+} from '../utils/assetStore';
+import {
+  exportCharacterCardCharx,
+  exportCharacterCardJson,
+  exportCharacterCardPng,
+} from '../utils/cardExport';
+import { parseCharacterFile } from '../utils/fileParsers';
+import { downloadBlobCrossPlatform } from '../utils/nativeFileDownload';
+import { extractJsonFromLlm } from '../utils/presetUtils';
+import { loadTokensFromDevice, saveTokensToDevice } from '../utils/tokenVault';
 import {
   composeAgentSystemPrompt,
   hydrateAgentHubFromIdb,
@@ -45,7 +66,10 @@ import {
 } from '../utils/elevenLabsAudioConditioner';
 import { fetchElevenLabsAccountVoices } from '../utils/elevenLabsVoicesClient';
 import {
+  deleteGalleryItemsCompletely,
+  loadFullGalleryImageById,
   loadGalleryImagesFromIdb,
+  resolveFullGalleryItem,
   saveGalleryImageToIdb,
   syncUnifiedGalleryFromNative,
 } from '../utils/imageGalleryIdb';
@@ -89,14 +113,31 @@ import {
   pullElevenLabsVoiceToPcServer,
   startPcAudioInstall,
 } from '../utils/mobileNodeClient';
-import { CURATED_ONDEVICE_PACKAGES } from '../utils/modelHubAndComfy';
-import { enqueueOrStartHubDownload } from '../utils/modelHubDownloader';
+import {
+  CURATED_ONDEVICE_PACKAGES,
+  fetchHuggingFaceRepoFiles,
+  formatHubBytesLabel,
+  searchHuggingFaceModelsPage,
+  type HubDownloadItem,
+  type HuggingFaceSearchFilter,
+  type HuggingFaceSortOption,
+  type ModelHubLaunchContext,
+} from '../utils/modelHubAndComfy';
+import {
+  cancelActiveHubDownload,
+  enqueueOrStartHubDownload,
+  getHubDownloadManagerSnapshot,
+  removeQueuedHubDownload,
+} from '../utils/modelHubDownloader';
+import { setPendingMiniAppLaunchPayload } from './ronaEventBus';
 import {
   cancelSherpaVoiceDownload,
   downloadSherpaVoiceModel,
   getSherpaVoiceStatus,
   isNativeAndroidApp,
   KoraOnDevice,
+  type PickedSdVaultFile,
+  type SdVaultFileEntry,
 } from '../utils/nativeBridge';
 import {
   getActiveAiCoreRuntimeInfo,
@@ -121,19 +162,255 @@ import type {
   RonaAiCoreStateSnapshot,
   RonaAgentsStateSnapshot,
   RonaGalleryItem,
+  RonaGalleryListResult,
+  RonaModelHubDownloadItem,
+  RonaModelHubIntegrityResult,
+  RonaModelHubLocalModelItem,
+  RonaModelHubStateSnapshot,
+  RonaNavigationTarget,
   RonaVoiceBankEntry,
   RonaVoiceCatalogSnapshot,
   RonaVoiceStatusSnapshot,
   RonaWebUiBookmark,
   RonaWebUiStateSnapshot,
+  RonaWorkshopCharacterRecord,
 } from './ronaSdkTypes';
 
 export interface DomainRpcHostDeps {
   getSettings: () => EngineSettings;
   getModels: () => LocalModel[];
   getCharacters: () => CharacterCard[];
+  getPresets?: () => RisuPreset[];
+  getActivePresetId?: () => string;
+  getModelHubLaunchContext?: () => ModelHubLaunchContext | null;
   onUpdateSettings?: (patch: Partial<EngineSettings>) => void;
+  onAddCharacter?: (character: CharacterCard) => void;
   onUpdateCharacter?: (character: CharacterCard) => void;
+  onDeleteCharacter?: (id: string) => void;
+  onAddModel?: (model: LocalModel) => void;
+  onDeleteModel?: (id: string) => void;
+  onNavigate?: (target: RonaNavigationTarget) => void;
+  onOpenMiniApp?: (extensionId: string) => boolean;
+}
+
+const GALLERY_FAVORITES_LS_KEY = 'rona_gallery_favorites_v1';
+const pausedHubDownloadsMap = new Map<string, HubDownloadItem>();
+
+function readGalleryFavorites(): Set<string> {
+  try {
+    if (typeof localStorage === 'undefined') return new Set();
+    const raw = localStorage.getItem(GALLERY_FAVORITES_LS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return new Set(Array.isArray(parsed) ? parsed.map((x) => String(x)) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeGalleryFavorites(set: Set<string>): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(GALLERY_FAVORITES_LS_KEY, JSON.stringify(Array.from(set)));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function maskToken(token?: string): string | undefined {
+  const clean = (token || '').trim();
+  if (!clean) return undefined;
+  if (clean.length <= 8) return '••••••';
+  return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
+}
+
+function mapHubItemToBridge(
+  item: HubDownloadItem,
+  status: RonaModelHubDownloadItem['status'],
+  nativeStatus?: { percent?: number; downloadedBytes?: number; totalBytes?: number; speedBytesPerSec?: number; phase?: string; error?: string } | null
+): RonaModelHubDownloadItem {
+  return {
+    id: item.id,
+    title: item.name,
+    fileName: item.fileName,
+    url: item.downloadUrl,
+    targetKind: item.category,
+    sizeBytes: item.sizeMB ? Math.round(item.sizeMB * 1024 * 1024) : undefined,
+    repoId: item.repoId,
+    status,
+    percent: nativeStatus?.percent,
+    downloadedBytes: nativeStatus?.downloadedBytes,
+    totalBytes: nativeStatus?.totalBytes,
+    speedBytesPerSec: nativeStatus?.speedBytesPerSec,
+    phase: nativeStatus?.phase,
+    error: nativeStatus?.error,
+  };
+}
+
+function toWorkshopCharacter(card: CharacterCard): RonaWorkshopCharacterRecord {
+  return {
+    ...(card as unknown as Record<string, unknown>),
+    id: card.id,
+    name: card.name,
+    subtitle: card.subtitle,
+    description: card.description,
+    personality: card.personality,
+    scenario: card.scenario,
+    firstMessage: card.firstMessage,
+    alternateGreetings: card.alternateGreetings,
+    mesExample: card.mesExample,
+    systemPrompt: card.systemPrompt,
+    postHistoryInstructions: card.postHistoryInstructions,
+    creatorNotes: card.creatorNotes,
+    creator: card.creator,
+    tags: card.tags,
+    avatar: card.avatar,
+    avatarPosition: card.avatarPosition,
+    visualAppearance: card.visualAppearance,
+    visualOutfits: card.visualOutfits,
+    lorebook: (card.lorebook || []).map((entry, idx) => ({
+      id: entry.id || `lore-${idx}`,
+      name: entry.name || '',
+      keys: Array.isArray(entry.keys) ? entry.keys : [],
+      content: entry.content || '',
+      enabled: entry.enabled !== false,
+      alwaysActive: Boolean(entry.alwaysActive),
+      insertionOrder: entry.insertionOrder ?? 100,
+      priority: entry.insertionOrder ?? 100,
+      selective: entry.selective,
+      secondaryKeys: entry.secondaryKeys,
+    })),
+    assets: (card.assets || []).map((a) => ({
+      name: a.name,
+      type: a.type,
+      ext: a.ext,
+      dataUrl: a.dataUrl,
+    })),
+    voiceProfile: card.voiceProfile,
+    responseLang: card.responseLang,
+    updatedAt: card.updatedAt,
+  };
+}
+
+async function buildModelHubState(deps: DomainRpcHostDeps): Promise<RonaModelHubStateSnapshot> {
+  const settings = deps.getSettings();
+  const isAndroid = isNativeAndroidApp();
+  const localModelsList = deps.getModels();
+  const snap = getHubDownloadManagerSnapshot();
+
+  let vaultFiles: RonaModelHubStateSnapshot['vaultFiles'] = [];
+  let freeStorageGB: number | undefined;
+  let totalRamGB: number | undefined;
+
+  if (isAndroid) {
+    const [vaultRes, devInfo] = await Promise.all([
+      KoraOnDevice.listSdVaultFiles?.().catch(() => null) ?? Promise.resolve(null),
+      KoraOnDevice.getHardwareMetrics?.().catch(() => null) ?? Promise.resolve(null),
+    ]);
+    if (vaultRes && Array.isArray(vaultRes.files)) {
+      vaultFiles = vaultRes.files.map((f: SdVaultFileEntry) => ({
+        id: `vault:${f.path}`,
+        path: f.path,
+        name: f.name,
+        sizeBytes: Number(f.sizeBytes) || 0,
+        category: f.category || 'checkpoints',
+      }));
+    }
+    if (devInfo) {
+      if (typeof devInfo.totalRamGB === 'number') totalRamGB = devInfo.totalRamGB;
+    }
+  }
+
+  const mappedModels: RonaModelHubLocalModelItem[] = [
+    ...localModelsList.map((m) => ({
+      id: m.id,
+      name: m.name,
+      category: m.category || 'llm',
+      format: m.format,
+      fileName: m.fileName,
+      filePath: m.filePath,
+      sizeBytes: Math.round((m.sizeMB || 0) * 1024 * 1024),
+      sizeMB: m.sizeMB,
+      tags: m.notes ? [m.notes] : undefined,
+      active: m.id === settings.activeLocalModelId,
+      downloaded: true,
+    })),
+    ...vaultFiles
+      .filter((vf) => !localModelsList.some((m) => m.filePath === vf.path || m.fileName === vf.name))
+      .map((vf) => ({
+        id: vf.id || `vault:${vf.path}`,
+        name: vf.name,
+        category:
+          vf.category === 'loras'
+            ? 'lora'
+            : vf.category === 'vae'
+              ? 'vae'
+              : vf.category === 'encoders'
+                ? 'encoder'
+                : vf.category === 'upscalers'
+                  ? 'upscaler'
+                  : 'sd',
+        format: vf.name.split('.').pop()?.toUpperCase(),
+        fileName: vf.name,
+        filePath: vf.path,
+        sizeBytes: vf.sizeBytes,
+        sizeMB: Math.round((vf.sizeBytes / (1024 * 1024)) * 10) / 10,
+        downloaded: true,
+      })),
+  ];
+
+  const installedNames = new Set(
+    mappedModels.map((m) => (m.fileName || m.name || '').toLowerCase()).filter(Boolean)
+  );
+  const curatedPackages = CURATED_ONDEVICE_PACKAGES.map((pkg) => ({
+    id: pkg.id,
+    name: pkg.name,
+    subtitle: pkg.subtitle,
+    category: pkg.category,
+    fileName: pkg.fileName,
+    repoId: pkg.repoId,
+    downloadUrl: pkg.downloadUrl,
+    sizeLabel: pkg.sizeLabel,
+    sizeBytes: pkg.sizeMB ? Math.round(pkg.sizeMB * 1024 * 1024) : undefined,
+    recommended: true,
+    installed: installedNames.has(pkg.fileName.toLowerCase()),
+    targetKind: pkg.category,
+  }));
+
+  const totalModelBytes = mappedModels.reduce((acc, m) => acc + (m.sizeBytes || 0), 0);
+  const activeBridge = snap.activeItem
+    ? mapHubItemToBridge(snap.activeItem, 'downloading', {
+        percent: snap.nativeStatus?.percent,
+        downloadedBytes: snap.nativeStatus?.downloadedBytes,
+        totalBytes: snap.nativeStatus?.totalBytes,
+        phase: snap.nativeStatus?.status,
+      })
+    : null;
+
+  return {
+    isAndroid,
+    hfTokenConfigured: Boolean((settings.hfToken || '').trim()),
+    hfTokenMasked: maskToken(settings.hfToken),
+    civitaiTokenConfigured: Boolean((settings.civitaiToken || '').trim()),
+    localModels: mappedModels,
+    vaultFiles,
+    curatedPackages,
+    downloads: {
+      active: activeBridge,
+      queue: snap.queue.map((q) => mapHubItemToBridge(q, 'queued')),
+      paused: Array.from(pausedHubDownloadsMap.values()).map((p) => mapHubItemToBridge(p, 'paused')),
+      lastCompleted: snap.notice,
+      lastError: snap.error?.message || null,
+    },
+    storageSummary: {
+      totalModelBytes,
+      modelCount: mappedModels.length,
+      freeStorageGB,
+      totalRamGB,
+    },
+    launchContext: (deps.getModelHubLaunchContext?.() as unknown as Record<string, unknown>) || null,
+  };
 }
 
 const androidVoiceDownloadState = {
@@ -1538,6 +1815,832 @@ export async function handleDomainExtensionRpc(
             gallery: mapGalleryItemsForBridge(gallery as unknown as Array<Record<string, unknown>>),
           },
         };
+      }
+    }
+  }
+
+  // ==================== TAG DICTIONARY RPCs (v1.4.0) ====================
+  if (method.startsWith('tags.')) {
+    switch (method) {
+      case 'tags.getStatus': {
+        return { handled: true, result: await getKoreanTagDictionaryStatus() };
+      }
+      case 'tags.search': {
+        const query = typeof params.query === 'string' ? params.query : '';
+        const category = typeof params.category === 'string' ? params.category : undefined;
+        const limit = typeof params.limit === 'number' ? params.limit : 60;
+        const found = await searchKoreanTagsWithFilters({ query, category, limit });
+        return {
+          handled: true,
+          result: {
+            items: found.items.map((item) => ({
+              tag: item.tag,
+              rawTag: item.rawTag,
+              ko: item.ko,
+              category: item.category,
+              keywords: item.keywords,
+              description: item.description,
+              tagCategory: item.tagCategory,
+              postCount: item.postCount,
+              isCustom: item.isCustom,
+            })),
+            total: found.total,
+            query,
+            category,
+          },
+        };
+      }
+      case 'tags.importCsv': {
+        const csvText = typeof params.csvText === 'string' ? params.csvText : '';
+        if (!csvText.trim()) {
+          return { handled: true, result: { ok: false, count: 0, sizeBytes: 0, error: 'CSV 내용이 비어 있습니다.' } };
+        }
+        const imported = await importKoreanTagDictionaryCsv(csvText, {
+          sourceVersion: typeof params.sourceVersion === 'string' ? params.sourceVersion : undefined,
+          fileName: typeof params.fileName === 'string' ? params.fileName : 'korean-tags.csv',
+        });
+        return { handled: true, result: imported };
+      }
+      case 'tags.clearDictionary': {
+        return { handled: true, result: await clearKoreanTagBaseDictionary() };
+      }
+      case 'tags.listCustomTags': {
+        return { handled: true, result: await listUserCustomTags() };
+      }
+      case 'tags.upsertCustomTag': {
+        const saved = await upsertUserCustomTag({
+          tag: String(params.tag || ''),
+          ko: String(params.ko || ''),
+          category: typeof params.category === 'string' ? params.category : undefined,
+          keywords: typeof params.keywords === 'string' ? params.keywords : undefined,
+          description: typeof params.description === 'string' ? params.description : undefined,
+        });
+        return { handled: true, result: { ok: true, ...saved } };
+      }
+      case 'tags.deleteCustomTag': {
+        const tag = String(params.tag || '');
+        const res = await deleteUserCustomTag(tag);
+        return { handled: true, result: { ok: true, ...res } };
+      }
+    }
+  }
+
+  // ==================== CHARACTER WORKSHOP RPCs (v1.4.0) ====================
+  if (method.startsWith('workshop.')) {
+    const settings = deps.getSettings();
+    switch (method) {
+      case 'workshop.listCharacters': {
+        return {
+          handled: true,
+          result: deps.getCharacters().map(toWorkshopCharacter),
+        };
+      }
+      case 'workshop.getCharacter': {
+        const id = String(params.id || '');
+        const found = deps.getCharacters().find((c) => c.id === id);
+        if (!found) return { handled: true, result: null };
+        const loadedMedia = await loadSingleCharAssetsFromIdb(found.id).catch(() => null);
+        const resolvedAssets =
+          loadedMedia && loadedMedia.assets.length > 0 ? loadedMedia.assets : found.assets;
+        return {
+          handled: true,
+          result: toWorkshopCharacter({
+            ...found,
+            avatar: loadedMedia?.avatar || found.avatar,
+            assets: resolvedAssets,
+          }),
+        };
+      }
+      case 'workshop.saveCharacter': {
+        const raw = (params.character || params) as Partial<RonaWorkshopCharacterRecord>;
+        const name = String(raw?.name || '').trim();
+        if (!name) throw new Error('캐릭터 이름이 필요합니다.');
+        const existing = raw.id ? deps.getCharacters().find((c) => c.id === raw.id) : undefined;
+        const nowIso = new Date().toISOString();
+        const nextCard: CharacterCard = {
+          ...(existing || {
+            id: raw.id || `char-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            spec: 'charx' as const,
+            name,
+            subtitle: '',
+            creator: '사용자',
+            version: '1.0',
+            avatar: '',
+            description: '',
+            personality: '',
+            scenario: '',
+            firstMessage: '',
+            alternateGreetings: [],
+            mesExample: '',
+            systemPrompt: '',
+            postHistoryInstructions: '',
+            tags: [],
+            lorebook: [],
+            loreSettings: {
+              scanDepth: 6,
+              tokenBudget: 1500,
+              recursiveScanning: true,
+              fullWordMatching: false,
+            },
+            regexScripts: [],
+            assets: [],
+            responseLang: '한국어' as const,
+            auxStatusMode: 'off' as const,
+          }),
+          name,
+          subtitle: typeof raw.subtitle === 'string' ? raw.subtitle : existing?.subtitle || '',
+          description: typeof raw.description === 'string' ? raw.description : existing?.description || '',
+          personality: typeof raw.personality === 'string' ? raw.personality : existing?.personality || '',
+          scenario: typeof raw.scenario === 'string' ? raw.scenario : existing?.scenario || '',
+          firstMessage: typeof raw.firstMessage === 'string' ? raw.firstMessage : existing?.firstMessage || '',
+          alternateGreetings: Array.isArray(raw.alternateGreetings)
+            ? raw.alternateGreetings.map((s) => String(s))
+            : existing?.alternateGreetings || [],
+          mesExample: typeof raw.mesExample === 'string' ? raw.mesExample : existing?.mesExample || '',
+          systemPrompt: typeof raw.systemPrompt === 'string' ? raw.systemPrompt : existing?.systemPrompt || '',
+          postHistoryInstructions:
+            typeof raw.postHistoryInstructions === 'string'
+              ? raw.postHistoryInstructions
+              : existing?.postHistoryInstructions || '',
+          creatorNotes: typeof raw.creatorNotes === 'string' ? raw.creatorNotes : existing?.creatorNotes,
+          tags: Array.isArray(raw.tags) ? raw.tags.map((s) => String(s)) : existing?.tags || [],
+          avatar: typeof raw.avatar === 'string' ? raw.avatar : existing?.avatar || '',
+          visualAppearance:
+            typeof raw.visualAppearance === 'string' ? raw.visualAppearance : existing?.visualAppearance,
+          visualOutfits: Array.isArray(raw.visualOutfits)
+            ? raw.visualOutfits.map((o, idx) => ({
+                id: o.id || `outfit-${idx}`,
+                name: String(o.name || ''),
+                prompt: String(o.prompt || ''),
+              }))
+            : existing?.visualOutfits,
+          lorebook: Array.isArray(raw.lorebook)
+            ? raw.lorebook.map((l, idx) => ({
+                id: l.id || `lore-${Date.now()}-${idx}`,
+                name: l.name || '',
+                keys: Array.isArray(l.keys) ? l.keys.map((k) => String(k)) : [],
+                content: String(l.content || ''),
+                enabled: l.enabled !== false,
+                alwaysActive: Boolean(l.alwaysActive),
+                insertionOrder: Number(l.priority ?? l.insertionOrder ?? 100) || 100,
+                selective: Boolean(l.selective),
+                secondaryKeys: Array.isArray(l.secondaryKeys) ? l.secondaryKeys.map((k) => String(k)) : [],
+              }))
+            : existing?.lorebook || [],
+          assets: Array.isArray(raw.assets)
+            ? raw.assets.map((a) => ({
+                name: String(a.name || 'asset'),
+                type: String(a.type || 'image/png'),
+                ext: String(a.ext || 'png'),
+                dataUrl: String(a.dataUrl || a.url || ''),
+              }))
+            : existing?.assets || [],
+          voiceProfile: (raw.voiceProfile as CharacterVoiceProfile | undefined) ?? existing?.voiceProfile,
+          updatedAt: nowIso,
+        };
+        if (existing) {
+          deps.onUpdateCharacter?.(nextCard);
+        } else {
+          deps.onAddCharacter?.(nextCard);
+        }
+        return {
+          handled: true,
+          result: { ok: true, character: toWorkshopCharacter(nextCard), isNew: !existing },
+        };
+      }
+      case 'workshop.deleteCharacter': {
+        const id = String(params.id || '');
+        if (!id) throw new Error('삭제할 캐릭터 ID가 필요합니다.');
+        deps.onDeleteCharacter?.(id);
+        return { handled: true, result: { ok: true, deletedId: id } };
+      }
+      case 'workshop.importCharacterFile': {
+        const fileName = String(params.fileName || 'character.json');
+        const mimeType = String(params.mimeType || 'application/octet-stream');
+        const base64Data = String(params.base64Data || '');
+        if (!base64Data) {
+          return { handled: true, result: { ok: false, error: '파일 데이터가 비어 있습니다.' } };
+        }
+        const buf = base64ToArrayBuffer(base64Data);
+        const file = new File([buf], fileName, { type: mimeType });
+        const parsed = await parseCharacterFile(file);
+        deps.onAddCharacter?.(parsed);
+        return {
+          handled: true,
+          result: { ok: true, character: toWorkshopCharacter(parsed) },
+        };
+      }
+      case 'workshop.exportCharacterCard': {
+        const characterId = String(params.characterId || '');
+        const format = params.format === 'png' || params.format === 'charx' ? params.format : 'json';
+        const found = deps.getCharacters().find((c) => c.id === characterId);
+        if (!found) {
+          return { handled: true, result: { ok: false, error: '내보낼 캐릭터를 찾을 수 없습니다.' } };
+        }
+        const loadedMedia = await loadSingleCharAssetsFromIdb(found.id).catch(() => null);
+        const fullCard: CharacterCard = {
+          ...found,
+          avatar: loadedMedia?.avatar || found.avatar,
+          assets: loadedMedia && loadedMedia.assets.length > 0 ? loadedMedia.assets : found.assets,
+        };
+        if (format === 'png') {
+          await exportCharacterCardPng(fullCard);
+        } else if (format === 'charx') {
+          await exportCharacterCardCharx(fullCard);
+        } else {
+          await exportCharacterCardJson(fullCard);
+        }
+        return { handled: true, result: { ok: true, downloaded: true, fileName: `${found.name}.${format}` } };
+      }
+      case 'workshop.runCopilot': {
+        const userPrompt = String(params.prompt || '').trim();
+        const mode = String(params.mode || 'character_draft');
+        const currentChar = (params.character || {}) as Partial<RonaWorkshopCharacterRecord>;
+        const targetField = typeof params.targetField === 'string' ? params.targetField : 'firstMessage';
+        if (!userPrompt) {
+          return { handled: true, result: { ok: false, error: '코파일럿 요청 내용이 비어 있습니다.' } };
+        }
+
+        let sysPrompt = '당신은 한국어 캐릭터 카드 제작 전문가입니다. 마크다운 코드블록 없이 지시된 형식으로만 응답하세요.';
+        if (mode === 'character_draft') {
+          sysPrompt =
+            '당신은 롤플레이 캐릭터 카드 제작 전문가입니다. 반드시 유효한 단일 JSON 객체로만 출력하세요. 키: name, subtitle, personality, description, scenario, firstMessage, visualAppearance, tags(문자열 배열).';
+        } else if (mode === 'lorebook') {
+          sysPrompt =
+            '당신은 세계관 로어북 제작 전문가입니다. 반드시 유효한 단일 JSON 배열로만 출력하세요. 각 원소 키: name, keys(문자열 배열), content, alwaysActive(boolean), priority(number).';
+        } else if (mode === 'enhance_field') {
+          sysPrompt = `당신은 캐릭터 카드 문장 편집자입니다. 대상 항목(${targetField})에 바로 붙여 넣을 완성된 본문 텍스트만 깔끔하게 출력하세요.`;
+        }
+
+        const contextSnippet = currentChar?.name
+          ? `[현재 캐릭터]\n이름: ${currentChar.name}\n성격: ${currentChar.personality || ''}\n시나리오: ${currentChar.scenario || ''}\n상세: ${(currentChar.description || '').slice(0, 600)}\n\n`
+          : '';
+
+        const llmRes = await sendLocalLlmChat(
+          settings,
+          sysPrompt,
+          [{ role: 'user', content: `${contextSnippet}[요청]\n${userPrompt}` }]
+        );
+        const text = (llmRes.text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+
+        if (mode === 'character_draft') {
+          try {
+            const draft = extractJsonFromLlm<Partial<RonaWorkshopCharacterRecord>>(text);
+            return { handled: true, result: { ok: true, text, draft, model: llmRes.model } };
+          } catch {
+            return { handled: true, result: { ok: true, text, model: llmRes.model } };
+          }
+        }
+        if (mode === 'lorebook') {
+          try {
+            const parsed = extractJsonFromLlm<Array<Record<string, unknown>>>(text, { expectArray: true });
+            const lorebook = (Array.isArray(parsed) ? parsed : []).map((item, idx) => ({
+              id: `lore-ai-${Date.now()}-${idx}`,
+              name: String(item.name || `로어북 ${idx + 1}`),
+              keys: Array.isArray(item.keys) ? item.keys.map((k) => String(k)) : [],
+              content: String(item.content || ''),
+              enabled: true,
+              alwaysActive: Boolean(item.alwaysActive),
+              priority: Number(item.priority ?? 100) || 100,
+              insertionOrder: Number(item.priority ?? 100) || 100,
+            }));
+            return { handled: true, result: { ok: true, text, lorebook, model: llmRes.model } };
+          } catch {
+            return { handled: true, result: { ok: true, text, model: llmRes.model } };
+          }
+        }
+        return { handled: true, result: { ok: true, text, model: llmRes.model } };
+      }
+      case 'workshop.listPresets': {
+        const activeId = deps.getActivePresetId?.() || '';
+        const list = (deps.getPresets?.() || []).map((p) => ({
+          id: p.id,
+          name: p.name,
+          description: p.description,
+          active: p.id === activeId,
+          temperature: p.samplingOverrides?.temperature,
+          topP: p.samplingOverrides?.topP,
+          maxTokens: p.samplingOverrides?.maxTokens,
+        }));
+        return { handled: true, result: list };
+      }
+    }
+  }
+
+  // ==================== MODEL HUB RPCs (v1.4.0) ====================
+  if (method.startsWith('modelHub.')) {
+    const settings = deps.getSettings();
+    const isAndroid = isNativeAndroidApp();
+    switch (method) {
+      case 'modelHub.getState': {
+        return { handled: true, result: await buildModelHubState(deps) };
+      }
+      case 'modelHub.searchHuggingFace': {
+        const res = await searchHuggingFaceModelsPage({
+          query: typeof params.query === 'string' ? params.query : '',
+          filter: (typeof params.filter === 'string' ? params.filter : 'all') as HuggingFaceSearchFilter,
+          sort: (typeof params.sort === 'string' ? params.sort : 'downloads') as HuggingFaceSortOption,
+          cursor: typeof params.cursor === 'string' ? params.cursor : undefined,
+          limit: typeof params.limit === 'number' ? params.limit : 24,
+          hfToken: settings.hfToken || undefined,
+          hfMirrorBaseUrl: settings.hfMirrorBaseUrl || undefined,
+        });
+        return {
+          handled: true,
+          result: {
+            items: (res.items || []).map((r) => ({
+              id: r.repoId,
+              author: r.repoId.split('/')[0],
+              downloads: r.downloads,
+              likes: r.likes,
+              lastModified: r.lastModified,
+              tags: r.tags,
+              gated: r.gated,
+              pipelineTag: r.pipelineTag,
+            })),
+            nextCursor: res.nextCursor || null,
+            hasMore: Boolean(res.hasMore),
+          },
+        };
+      }
+      case 'modelHub.fetchRepoFiles': {
+        const repoId = String(params.repoId || '').trim();
+        if (!repoId) return { handled: true, result: { repoId: '', files: [], error: '저장소 ID가 필요합니다.' } };
+        const files = await fetchHuggingFaceRepoFiles(
+          repoId,
+          settings.hfToken || undefined,
+          (typeof params.filter === 'string' ? params.filter : 'all') as HuggingFaceSearchFilter,
+          undefined,
+          undefined,
+          undefined,
+          settings.hfMirrorBaseUrl || undefined
+        );
+        const installedNames = new Set(
+          deps.getModels().map((m) => (m.fileName || '').toLowerCase()).filter(Boolean)
+        );
+        return {
+          handled: true,
+          result: {
+            repoId,
+            files: files.map((f) => {
+              const fileName = f.path.split('/').pop() || f.path;
+              const quantMatch = fileName.match(/(Q[2-8]_[A-Z0-9_]+|IQ[1-4]_[A-Z0-9]+|FP16|FP8|BF16|INT4|INT8)/i);
+              return {
+                path: f.path,
+                fileName,
+                sizeBytes: f.size,
+                sizeLabel: formatHubBytesLabel(f.size),
+                downloadUrl: f.downloadUrl,
+                quantLabel: quantMatch?.[1]?.toUpperCase(),
+                category: f.sdCategory || f.targetRole,
+                recommended: /q4_k_m|q4_0/i.test(fileName),
+                installed: installedNames.has(fileName.toLowerCase()),
+              };
+            }),
+          },
+        };
+      }
+      case 'modelHub.startDownload': {
+        const curatedId = typeof params.curatedPackageId === 'string' ? params.curatedPackageId : '';
+        let item: HubDownloadItem | undefined = curatedId
+          ? CURATED_ONDEVICE_PACKAGES.find((p) => p.id === curatedId)
+          : undefined;
+        if (!item) {
+          const url = String(params.url || '').trim();
+          const fileName = String(params.fileName || '').trim();
+          if (!url || !fileName) {
+            return { handled: true, result: { ok: false, error: '다운로드 URL과 파일명이 필요합니다.' } };
+          }
+          const rawKind = String(params.targetKind || 'llm').toLowerCase();
+          const category: HubDownloadItem['category'] =
+            rawKind.includes('lora')
+              ? 'lora'
+              : rawKind.includes('vae')
+                ? 'vae'
+                : rawKind.includes('enc')
+                  ? 'encoder'
+                  : rawKind.includes('upscal')
+                    ? 'upscaler'
+                    : rawKind.includes('sd') || rawKind.includes('image') || rawKind.includes('dit')
+                      ? 'image'
+                      : 'llm';
+          const sizeBytes = typeof params.sizeBytes === 'number' ? params.sizeBytes : undefined;
+          item = {
+            id: String(params.id || `hub-${Date.now()}-${fileName}`),
+            name: String(params.title || fileName),
+            subtitle: String(params.repoId || 'HuggingFace'),
+            source: 'huggingface',
+            category,
+            subdir: category === 'llm' ? 'llm' : category,
+            fileName,
+            downloadUrl: url,
+            sizeLabel: sizeBytes ? formatHubBytesLabel(sizeBytes) : '',
+            sizeMB: sizeBytes ? Math.round((sizeBytes / (1024 * 1024)) * 10) / 10 : undefined,
+            baseArch: category === 'llm' ? 'LLM' : 'SD',
+            repoId: typeof params.repoId === 'string' ? params.repoId : undefined,
+          };
+        }
+        pausedHubDownloadsMap.delete(item.id);
+        await enqueueOrStartHubDownload(item);
+        return {
+          handled: true,
+          result: {
+            ok: true,
+            downloadId: item.id,
+            queued: true,
+            state: await buildModelHubState(deps),
+          },
+        };
+      }
+      case 'modelHub.pauseDownload': {
+        const id = String(params.id || '');
+        const snap = getHubDownloadManagerSnapshot();
+        if (snap.activeItem && (!id || snap.activeItem.id === id)) {
+          pausedHubDownloadsMap.set(snap.activeItem.id, snap.activeItem);
+          await cancelActiveHubDownload(false);
+          return { handled: true, result: { ok: true, id: snap.activeItem.id, paused: true, message: '다운로드를 일시정지했습니다.' } };
+        }
+        const queued = snap.queue.find((q) => q.id === id);
+        if (queued) {
+          pausedHubDownloadsMap.set(queued.id, queued);
+          removeQueuedHubDownload(queued.id);
+          return { handled: true, result: { ok: true, id: queued.id, paused: true, message: '대기 항목을 일시정지했습니다.' } };
+        }
+        return { handled: true, result: { ok: false, id, paused: false, message: '일시정지할 다운로드를 찾지 못했습니다.' } };
+      }
+      case 'modelHub.resumeDownload': {
+        const id = String(params.id || '');
+        const paused = pausedHubDownloadsMap.get(id);
+        if (!paused) {
+          return { handled: true, result: { ok: false, id, resumed: false, message: '재개할 항목이 없습니다.' } };
+        }
+        pausedHubDownloadsMap.delete(id);
+        await enqueueOrStartHubDownload(paused);
+        return { handled: true, result: { ok: true, id, resumed: true, message: '다운로드를 재개했습니다.' } };
+      }
+      case 'modelHub.cancelDownload': {
+        const id = String(params.id || '');
+        pausedHubDownloadsMap.delete(id);
+        const snap = getHubDownloadManagerSnapshot();
+        if (snap.activeItem && (!id || snap.activeItem.id === id)) {
+          await cancelActiveHubDownload(false);
+        } else if (id) {
+          removeQueuedHubDownload(id);
+        }
+        return { handled: true, result: { ok: true, id, cancelled: true } };
+      }
+      case 'modelHub.deleteLocalModel': {
+        const id = String(params.id || '');
+        if (!id) return { handled: true, result: { ok: false, deletedId: '', error: '모델 ID가 필요합니다.' } };
+        if (id.startsWith('vault:')) {
+          const filePath = id.slice('vault:'.length);
+          if (isAndroid && typeof KoraOnDevice.deleteSdVaultFile === 'function') {
+            await KoraOnDevice.deleteSdVaultFile({ filePath }).catch(() => undefined);
+          }
+          return { handled: true, result: { ok: true, deletedId: id } };
+        }
+        const target = deps.getModels().find((m) => m.id === id);
+        if (target?.filePath && isAndroid) {
+          if (typeof KoraOnDevice.deleteLocalModelFile === 'function') {
+            await KoraOnDevice.deleteLocalModelFile({
+              filePath: target.filePath,
+              fileName: target.fileName,
+            }).catch(() => undefined);
+          } else if (typeof KoraOnDevice.deleteSdVaultFile === 'function') {
+            await KoraOnDevice.deleteSdVaultFile({ filePath: target.filePath }).catch(() => undefined);
+          }
+        }
+        deps.onDeleteModel?.(id);
+        return {
+          handled: true,
+          result: {
+            ok: true,
+            deletedId: id,
+            deletedBytes: target?.sizeMB ? Math.round(target.sizeMB * 1024 * 1024) : 0,
+          },
+        };
+      }
+      case 'modelHub.importExternalModelFile': {
+        if (!isAndroid) {
+          return { handled: true, result: { ok: false, error: '안드로이드 기기에서 외부 모델 파일을 직접 추가할 수 있습니다.' } };
+        }
+        const category = String(params.category || 'llm');
+        if (category === 'llm') {
+          const picked = await KoraOnDevice.pickModelFile?.({ strictModelExt: false }).catch(() => null);
+          if (!picked?.path) {
+            return { handled: true, result: { ok: false, error: '파일 선택이 취소되었습니다.' } };
+          }
+          const sizeBytes = Number(picked.sizeBytes) || 0;
+          const fileName = picked.name || picked.path.split('/').pop() || 'model.gguf';
+          const ext = fileName.split('.').pop()?.toUpperCase() || 'GGUF';
+          const isLiteRt = ext === 'LITERTLM' || ext === 'TASK';
+          const newModel: LocalModel = {
+            id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: fileName.replace(/\.[^.]+$/, ''),
+            category: 'llm',
+            format: isLiteRt ? 'LITERT' : 'GGUF',
+            engine: isLiteRt ? 'litert' : 'llama.cpp',
+            baseArch: 'LLM',
+            quantization: 'Q4_K_M',
+            sizeMB: Math.round((sizeBytes / (1024 * 1024)) * 10) / 10,
+            fileName,
+            filePath: picked.path,
+            addedAt: new Date().toISOString().slice(0, 10),
+            source: 'local',
+          };
+          deps.onAddModel?.(newModel);
+          return {
+            handled: true,
+            result: { ok: true, imported: [{ id: newModel.id, name: newModel.name, path: picked.path, sizeBytes, category: 'llm' }] },
+          };
+        }
+        const sdCat = (
+          ['checkpoints', 'loras', 'vae', 'encoders', 'upscalers'].includes(category)
+            ? category
+            : 'checkpoints'
+        ) as 'checkpoints' | 'loras' | 'vae' | 'encoders' | 'upscalers';
+        const pickedSd = await KoraOnDevice.pickSdModelFile?.({
+          category: sdCat,
+          multiple: params.multiple !== false,
+        }).catch(() => null);
+        const list: PickedSdVaultFile[] = Array.isArray(pickedSd?.files)
+          ? pickedSd.files
+          : pickedSd?.path
+            ? [pickedSd]
+            : [];
+        if (list.length === 0) {
+          return { handled: true, result: { ok: false, error: '파일 선택이 취소되었습니다.' } };
+        }
+        return {
+          handled: true,
+          result: {
+            ok: true,
+            imported: list.map((f: PickedSdVaultFile) => ({
+              name: f.name,
+              path: f.path,
+              sizeBytes: Number(f.sizeBytes) || 0,
+              category: f.category || sdCat,
+            })),
+          },
+        };
+      }
+      case 'modelHub.saveHfToken': {
+        const token = String(params.token ?? '').trim();
+        deps.onUpdateSettings?.({ hfToken: token });
+        const existingTokens = (await loadTokensFromDevice().catch(() => null)) || {};
+        await saveTokensToDevice({
+          llmAccessToken: existingTokens.llmAccessToken || settings.llmAccessToken || '',
+          sdAccessToken: existingTokens.sdAccessToken ?? settings.sdAccessToken,
+          imageAccessToken: existingTokens.imageAccessToken ?? settings.imageAccessToken,
+          novelAiAccessToken: existingTokens.novelAiAccessToken ?? settings.novelAiAccessToken,
+          customImageAccessToken: existingTokens.customImageAccessToken ?? settings.customImageAccessToken,
+          forgeAccessToken: existingTokens.forgeAccessToken || settings.forgeAccessToken || '',
+          comfyAccessToken: existingTokens.comfyAccessToken || settings.comfyAccessToken || '',
+          hfToken: token,
+          civitaiToken: existingTokens.civitaiToken || settings.civitaiToken || '',
+        }).catch(() => undefined);
+        return {
+          handled: true,
+          result: { ok: true, configured: Boolean(token), masked: maskToken(token) },
+        };
+      }
+      case 'modelHub.verifyModelIntegrity': {
+        const id = String(params.id || '');
+        const target = deps.getModels().find((m) => m.id === id);
+        let filePath = target?.filePath || (id.startsWith('vault:') ? id.slice('vault:'.length) : '');
+        let sizeBytes = target?.sizeMB ? Math.round(target.sizeMB * 1024 * 1024) : 0;
+        let exists = Boolean(target || filePath);
+        let readable = exists;
+        if (isAndroid && filePath && typeof KoraOnDevice.listSdVaultFiles === 'function') {
+          const vault = await KoraOnDevice.listSdVaultFiles().catch(() => null);
+          const matchedVault = vault?.files?.find((f) => f.path === filePath);
+          if (matchedVault) {
+            exists = true;
+            readable = matchedVault.sizeBytes > 0;
+            sizeBytes = matchedVault.sizeBytes;
+          }
+        }
+        const validExt = /\.(gguf|safetensors|ckpt|litertlm|task|onnx|tflite|pth|pt|bin)$/i.test(
+          target?.fileName || filePath
+        );
+        const ok = exists && readable && sizeBytes > 1024 && validExt;
+        const result: RonaModelHubIntegrityResult = {
+          ok,
+          id,
+          exists,
+          readable,
+          sizeBytes,
+          formatValid: validExt,
+          message: ok
+            ? `정상 확인됨 · ${formatHubBytesLabel(sizeBytes)}`
+            : !exists
+              ? '모델 파일 경로를 찾을 수 없습니다.'
+              : '모델 파일 크기가 너무 작거나 지원 형식이 아닙니다.',
+        };
+        return { handled: true, result };
+      }
+    }
+  }
+
+  // ==================== UNIFIED GALLERY RPCs (v1.4.0) ====================
+  if (method.startsWith('gallery.')) {
+    const favorites = readGalleryFavorites();
+    switch (method) {
+      case 'gallery.listImages': {
+        let all = await loadGalleryImagesFromIdb().catch(() => []);
+        if (isNativeAndroidApp()) {
+          const synced = await syncUnifiedGalleryFromNative(all).catch(() => null);
+          if (synced?.items) all = synced.items;
+        }
+        const mediaType = params.mediaType === 'image' || params.mediaType === 'video' ? params.mediaType : 'all';
+        const characterId = typeof params.characterId === 'string' && params.characterId ? params.characterId : '';
+        const query = typeof params.query === 'string' ? params.query.trim().toLowerCase() : '';
+        const favoritesOnly = params.favoritesOnly === true;
+        const offset = Math.max(0, Number(params.offset) || 0);
+        const limit = Math.max(1, Math.min(120, Number(params.limit) || 36));
+
+        const filtered = all.filter((item) => {
+          const isVid = item.mediaType === 'video';
+          if (mediaType === 'image' && isVid) return false;
+          if (mediaType === 'video' && !isVid) return false;
+          if (favoritesOnly && !favorites.has(item.id)) return false;
+          if (characterId && (item as unknown as { characterId?: string }).characterId !== characterId) return false;
+          if (query) {
+            const hay = `${item.prompt || ''} ${item.model || ''} ${item.seed ?? ''} ${item.sampler || ''}`.toLowerCase();
+            if (!hay.includes(query)) return false;
+          }
+          return true;
+        });
+
+        const page = filtered.slice(offset, offset + limit);
+        const mapped: RonaGalleryItem[] = page.map((it) => ({
+          id: it.id,
+          dataUrl: it.thumbnailDataUrl || it.dataUrl || '',
+          thumbnailDataUrl: it.thumbnailDataUrl || it.dataUrl || '',
+          mediaType: it.mediaType === 'video' ? 'video' : 'image',
+          prompt: it.prompt || '',
+          negativePrompt: it.negativePrompt,
+          width: it.width || 0,
+          height: it.height || 0,
+          model: it.model,
+          backend: it.backend,
+          seed: it.seed,
+          steps: it.steps,
+          cfgScale: it.cfgScale,
+          sampler: it.sampler,
+          favorite: favorites.has(it.id),
+          durationSec: (it as unknown as { durationSec?: number }).durationSec,
+          createdAt: it.createdAt || '',
+          fileName: it.fileName,
+          mimeType: it.mimeType,
+        }));
+
+        const res: RonaGalleryListResult = {
+          items: mapped,
+          total: filtered.length,
+          hasMore: offset + limit < filtered.length,
+          characters: deps.getCharacters().map((c) => ({
+            id: c.id,
+            name: c.name,
+            avatar: c.avatar,
+          })),
+        };
+        return { handled: true, result: res };
+      }
+
+      case 'gallery.getImage': {
+        const id = String(params.id || '');
+        if (!id) return { handled: true, result: null };
+        const all = await loadGalleryImagesFromIdb().catch(() => []);
+        const found = all.find((it) => it.id === id);
+        if (!found) return { handled: true, result: null };
+        const resolved = await resolveFullGalleryItem(found).catch(() => found);
+        const loadedFull = resolved.dataUrl
+          ? null
+          : await loadFullGalleryImageById(id).catch(() => null);
+        const fullDataUrl = resolved.dataUrl || loadedFull?.dataUrl || found.thumbnailDataUrl || '';
+        const item: RonaGalleryItem = {
+          id: resolved.id,
+          dataUrl: fullDataUrl,
+          thumbnailDataUrl: resolved.thumbnailDataUrl,
+          mediaType: resolved.mediaType === 'video' ? 'video' : 'image',
+          prompt: resolved.prompt || '',
+          negativePrompt: resolved.negativePrompt,
+          width: resolved.width || 0,
+          height: resolved.height || 0,
+          model: resolved.model,
+          backend: resolved.backend,
+          seed: resolved.seed,
+          steps: resolved.steps,
+          cfgScale: resolved.cfgScale,
+          sampler: resolved.sampler,
+          favorite: favorites.has(resolved.id),
+          durationSec: (resolved as unknown as { durationSec?: number }).durationSec,
+          createdAt: resolved.createdAt || '',
+          fileName: resolved.fileName,
+          mimeType: resolved.mimeType,
+        };
+        return { handled: true, result: item };
+      }
+
+      case 'gallery.deleteImages': {
+        const ids = Array.isArray(params.ids) ? params.ids.map((x) => String(x)).filter(Boolean) : [];
+        if (ids.length === 0) {
+          return { handled: true, result: { ok: true, deletedCount: 0, deletedIds: [] } };
+        }
+        const all = await loadGalleryImagesFromIdb().catch(() => []);
+        const targets = all.filter((it) => ids.includes(it.id));
+        if (targets.length > 0) {
+          await deleteGalleryItemsCompletely(targets);
+        }
+        for (const id of ids) favorites.delete(id);
+        writeGalleryFavorites(favorites);
+        return {
+          handled: true,
+          result: { ok: true, deletedCount: ids.length, deletedIds: ids },
+        };
+      }
+
+      case 'gallery.toggleFavorite': {
+        const id = String(params.id || '');
+        if (!id) throw new Error('항목 ID가 필요합니다.');
+        const nextFav = !favorites.has(id);
+        if (nextFav) favorites.add(id);
+        else favorites.delete(id);
+        writeGalleryFavorites(favorites);
+        return { handled: true, result: { ok: true, id, favorite: nextFav } };
+      }
+
+      case 'gallery.exportImage': {
+        const id = String(params.id || '');
+        const all = await loadGalleryImagesFromIdb().catch(() => []);
+        const found = all.find((it) => it.id === id);
+        if (!found) {
+          return { handled: true, result: { ok: false, id, error: '저장할 항목을 찾지 못했습니다.' } };
+        }
+        const resolved = await resolveFullGalleryItem(found).catch(() => found);
+        const loadedFull = resolved.dataUrl
+          ? null
+          : await loadFullGalleryImageById(id).catch(() => null);
+        const srcUrl = resolved.dataUrl || loadedFull?.dataUrl || '';
+        if (!srcUrl) {
+          return { handled: true, result: { ok: false, id, error: '원본 미디어 데이터를 불러오지 못했습니다.' } };
+        }
+        const resp = await fetch(srcUrl);
+        const blob = await resp.blob();
+        const ext = resolved.mediaType === 'video' ? 'mp4' : 'png';
+        const fileName = resolved.fileName || `rona-gallery-${id.slice(-8)}.${ext}`;
+        await downloadBlobCrossPlatform(blob, fileName, 'RonaAI');
+        return { handled: true, result: { ok: true, id, fileName, message: `${fileName} 저장을 완료했습니다.` } };
+      }
+
+      case 'gallery.sendToStudio': {
+        const imageId = String(params.imageId || '');
+        const targetSlot =
+          params.targetSlot === 'chat_avatar' || params.targetSlot === 'webui'
+            ? params.targetSlot
+            : 'lana';
+        const all = await loadGalleryImagesFromIdb().catch(() => []);
+        const found = all.find((it) => it.id === imageId);
+        if (!found) {
+          return { handled: true, result: { ok: false, targetSlot, error: '이미지를 찾지 못했습니다.' } };
+        }
+        const resolved = await resolveFullGalleryItem(found).catch(() => found);
+        const loadedFull = resolved.dataUrl
+          ? null
+          : await loadFullGalleryImageById(imageId).catch(() => null);
+        const dataUrl = resolved.dataUrl || loadedFull?.dataUrl || '';
+
+        if (targetSlot === 'chat_avatar') {
+          const charId = typeof params.characterId === 'string' && params.characterId
+            ? params.characterId
+            : deps.getCharacters()[0]?.id || '';
+          const char = deps.getCharacters().find((c) => c.id === charId);
+          if (!char) {
+            return { handled: true, result: { ok: false, targetSlot, error: '적용할 캐릭터를 찾지 못했습니다.' } };
+          }
+          deps.onUpdateCharacter?.({ ...char, avatar: dataUrl, updatedAt: new Date().toISOString() });
+          await updateCharAvatarInIdb(char.id, dataUrl).catch(() => undefined);
+          return {
+            handled: true,
+            result: { ok: true, targetSlot, message: `${char.name} 아바타로 적용했습니다.` },
+          };
+        }
+
+        if (targetSlot === 'lana') {
+          setPendingMiniAppLaunchPayload('pack-rona-rona-mod-lana', {
+            action: 'remix',
+            prompt: resolved.prompt || '',
+            negativePrompt: resolved.negativePrompt || '',
+            seed: resolved.seed,
+            initImageDataUrl: dataUrl,
+          });
+          deps.onNavigate?.('sd_studio');
+          return { handled: true, result: { ok: true, targetSlot, message: 'Lana 스튜디오로 전송했습니다.' } };
+        }
+
+        deps.onNavigate?.('webui');
+        return { handled: true, result: { ok: true, targetSlot, message: '웹 스튜디오로 이동했습니다.' } };
       }
     }
   }

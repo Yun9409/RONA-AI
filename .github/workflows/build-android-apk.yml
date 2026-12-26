@@ -66,9 +66,9 @@ jobs:
       - name: Typecheck & build web bundle
         run: |
           npm run lint
+          rm -rf public/risu dist/risu android/app/src/main/assets/public/risu
           npm run build
-          rm -rf dist/assets/aistudio
-          node scripts/fetch-lockfile-artifacts.mjs --stage-dist
+          rm -rf dist/assets/aistudio dist/risu
 
       - name: Package Web Core OTA bundle & kora-components.json manifest
         run: |
@@ -105,8 +105,8 @@ jobs:
                   version: process.env.RPG_BRIDGE_VER || ""
                 },
                 koreanTagCsv: {
-                  version: lock.artifacts?.["rona-data-tags-kr"]?.version || "1.0.0",
-                  url: "https://raw.githubusercontent.com/Yun9409/rona-data-tags-kr/v1.0.0/tags/betterwaifu_tags_kr.csv"
+                  version: "1.0.0",
+                  url: "https://github.com/Yun9409/rona-mod-tag-dict/releases/download/v1.0.0/rona-mod-tag-dict-v1.0.0.zip"
                 },
                 risu: {
                   branch: risuMeta.branch || "main",
@@ -160,11 +160,11 @@ jobs:
             -PkoraVersionName="$VERSION_NAME"
           rm -f /tmp/kora-release.p12
 
-      - name: Verify embedded ARM64 engines, 16KB ELF64 alignment, Wine IME & /risu/ inside APK
+      - name: Verify embedded ARM64 engines, 16KB ELF64 alignment, Wine IME & slim APK assets
         run: |
           APK="android/app/build/outputs/apk/release/app-release.apk"
           APK_ENTRIES="$(unzip -l "$APK")"
-          printf '%s\n' "$APK_ENTRIES" | grep -E "libllama_server\.so|libsd_server\.so|libsd_cli\.so|libggml.*\.so|libllama.*\.so|libmtmd\.so|assets/kora_ime_bridge(64)?\.exe|litert|assets/public/risu/index\.html"
+          printf '%s\n' "$APK_ENTRIES" | grep -E "libllama_server\.so|libsd_server\.so|libsd_cli\.so|libggml.*\.so|libllama.*\.so|libmtmd\.so|assets/kora_ime_bridge(64)?\.exe|litert|assets/public/kora-risu-bridge\.js|assets/public/icons/risuai-logo\.png"
           for REQUIRED_ENTRY in \
             "libllama_server.so" \
             "libsd_server.so" \
@@ -172,12 +172,25 @@ jobs:
             "libggml-htp-sd-v81.so" \
             "assets/kora_ime_bridge64.exe" \
             "assets/kora_ime_bridge.exe" \
-            "assets/public/risu/index.html"; do
+            "assets/public/kora-risu-bridge.js" \
+            "assets/public/icons/risuai-logo.png"; do
             printf '%s\n' "$APK_ENTRIES" | grep -qF "$REQUIRED_ENTRY" || {
               echo "MISSING REQUIRED APK ENTRY: $REQUIRED_ENTRY" >&2
               exit 1
             }
           done
+          if printf '%s\n' "$APK_ENTRIES" | grep -qF "assets/public/risu/index.html"; then
+            echo "ERROR: assets/public/risu/index.html must NOT be bundled inside base APK (on-demand OTA only)" >&2
+            exit 1
+          fi
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)
+          if [ -n "$AAPT2" ]; then
+            if "$AAPT2" dump permissions "$APK" | grep -q "RECEIVE_BOOT_COMPLETED"; then
+              echo "ERROR: RECEIVE_BOOT_COMPLETED permission must NOT be included in APK" >&2
+              exit 1
+            fi
+            echo "OK RECEIVE_BOOT_COMPLETED absent from APK manifest"
+          fi
 
           # Verify ELF64 PT_LOAD >= 16KB alignment and Hexagon sphal loader strings directly in packaged binaries
           python3 - << 'PY_VERIFY_APK'

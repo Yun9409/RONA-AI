@@ -178,26 +178,13 @@ async function main() {
 
   if (STAGE_DIST) {
     const risu = entries['rona-mod-risu-bridge'];
-    if (!risu) throw new Error('rona-mod-risu-bridge missing in lockfile');
-    const zipAsset = risu.assets.find((a) => a.name === 'risu-bundle.zip');
-    const verAsset = risu.assets.find((a) => a.name === 'risu-version.json');
-    const bridgeAsset = risu.assets.find((a) => a.name === 'kora-risu-bridge.js');
-    const [zipFile, verFile, bridgeFile] = await runWithConcurrency(
-      [
-        () => fetchVerifiedAsset('rona-mod-risu-bridge', zipAsset),
-        () => fetchVerifiedAsset('rona-mod-risu-bridge', verAsset),
-        () => fetchVerifiedAsset('rona-mod-risu-bridge', bridgeAsset),
-      ],
-      DOWNLOAD_CONCURRENCY
-    );
-
-    const distRisu = path.join(ROOT, 'dist/risu');
-    fs.rmSync(distRisu, { recursive: true, force: true });
-    unzipArchive(zipFile, distRisu);
-    fs.copyFileSync(verFile, path.join(distRisu, 'kora-risu-meta.json'));
-    fs.copyFileSync(bridgeFile, path.join(distRisu, 'kora-risu-bridge.js'));
-    fs.copyFileSync(bridgeFile, path.join(ROOT, 'dist/kora-risu-bridge.js'));
-    console.log('[staged] dist/risu/ from verified lockfile bundle');
+    const bridgeAsset = risu?.assets?.find((a) => a.name === 'kora-risu-bridge.js');
+    if (bridgeAsset) {
+      const bridgeFile = await fetchVerifiedAsset('rona-mod-risu-bridge', bridgeAsset);
+      fs.mkdirSync(path.join(ROOT, 'dist'), { recursive: true });
+      fs.copyFileSync(bridgeFile, path.join(ROOT, 'dist/kora-risu-bridge.js'));
+      console.log('[staged] dist/kora-risu-bridge.js (RisuAI bundle is pure on-demand OTA)');
+    }
     return;
   }
 

@@ -71,7 +71,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     icon: 'layers',
     iconDataUrl: RISU_ICON_PATH,
     accent: '#6366F1',
-    mounted: true,
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -91,13 +91,13 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   {
     id: 'pack-model-hub',
     name: '모델 허브',
-    subtitle: '모델 탐색 · 다운로드',
+    subtitle: '온디바이스 모델 탐색 · 다운로드',
     version: 'builtin',
     author: 'RONA',
     kind: 'builtin_model_hub',
     icon: 'hub',
     accent: '#EC4899',
-    mounted: true,
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -110,7 +110,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_presets',
     icon: 'sliders',
     accent: '#0D9488',
-    mounted: true,
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -136,33 +136,46 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_group',
     icon: 'users',
     accent: '#10B981',
-    mounted: true,
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
   {
     id: 'pack-workshop',
     name: '공방',
-    subtitle: '캐릭터 · 세계관 제작',
+    subtitle: '캐릭터 카드 · 로어북 · 코파일럿',
     version: 'builtin',
     author: 'RONA',
     kind: 'builtin_workshop',
     icon: 'book',
     accent: '#F59E0B',
-    mounted: true,
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
   {
     id: 'pack-image',
     name: '갤러리',
-    subtitle: '생성 이미지 통합 보관함',
+    subtitle: '생성 이미지 · 영상 통합 보관함',
     version: 'builtin',
     author: 'RONA',
     kind: 'builtin_image',
     icon: 'image',
     accent: '#38BDF8',
-    mounted: true,
+    mounted: false,
+    builtin: true,
+    createdAt: 'builtin',
+  },
+  {
+    id: 'pack-tag-dict',
+    name: '한국어 태그 사전',
+    subtitle: '한글·영문 태그 검색 · 커스텀 태그',
+    version: 'builtin',
+    author: 'RONA',
+    kind: 'builtin_tag_dict',
+    icon: 'wand',
+    accent: '#14B8A6',
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -188,7 +201,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_ltm',
     icon: 'constellation',
     accent: '#8B5CF6',
-    mounted: true,
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -643,17 +656,29 @@ export const OTA_SLOT_BY_BUILTIN_PACK_ID: Record<string, import('../sdk/ronaSdkT
   'pack-aicore': 'aicore-lab',
   'pack-agents': 'agent-hub',
   'pack-webui': 'webui-studio',
+  'pack-tag-dict': 'tag_dict',
+  'pack-workshop': 'workshop',
+  'pack-model-hub': 'model_hub',
+  'pack-image': 'gallery',
 };
 
 export function filterVisibleOtaSlotCartridges(
   cartridges: KoraCartridge[],
-  activeSlotModules: Partial<Record<import('../sdk/ronaSdkTypes').RonaModuleSlot, RonaInstalledModuleRecord | null>>
+  activeSlotModules: Partial<Record<import('../sdk/ronaSdkTypes').RonaModuleSlot, RonaInstalledModuleRecord | null>>,
+  opts?: { risuInstalled?: boolean }
 ): KoraCartridge[] {
   const out: KoraCartridge[] = [];
   for (const c of cartridges) {
+    if (c.id === 'pack-risu' || c.kind === 'builtin_risu') {
+      if (!opts?.risuInstalled) continue;
+      out.push({ ...c, mounted: true });
+      continue;
+    }
     const slot = OTA_SLOT_BY_BUILTIN_PACK_ID[c.id];
     if (slot) {
-      const mod = activeSlotModules[slot];
+      const mod =
+        activeSlotModules[slot] ||
+        (slot === 'model_hub' ? activeSlotModules['model-hub'] : null);
       if (!mod) continue;
       out.push({
         ...c,
@@ -679,6 +704,11 @@ const CONCISE_SLOT_SUBTITLES: Record<string, string> = {
   'aicore-lab': 'Gemini Nano · 온디바이스 보조 도구',
   'agent-hub': '맞춤 에이전트 · 스킬 스튜디오',
   'webui-studio': 'ComfyUI · Forge 원격 연결',
+  tag_dict: '한글·영문 태그 검색 · 커스텀 태그',
+  workshop: '캐릭터 카드 · 로어북 · 코파일럿',
+  model_hub: '온디바이스 모델 탐색 · 다운로드',
+  'model-hub': '온디바이스 모델 탐색 · 다운로드',
+  gallery: '생성 이미지 · 영상 통합 보관함',
 };
 
 const CONCISE_MODULE_ID_SUBTITLES: Record<string, string> = {
@@ -690,6 +720,10 @@ const CONCISE_MODULE_ID_SUBTITLES: Record<string, string> = {
   'rona-mod-aicore-lab': 'Gemini Nano · 온디바이스 보조 도구',
   'rona-mod-agent-hub': '맞춤 에이전트 · 스킬 스튜디오',
   'rona-mod-webui-studio': 'ComfyUI · Forge 원격 연결',
+  'rona-mod-tag-dict': '한글·영문 태그 검색 · 커스텀 태그',
+  'rona-mod-workshop': '캐릭터 카드 · 로어북 · 코파일럿',
+  'rona-mod-model-hub': '온디바이스 모델 탐색 · 다운로드',
+  'rona-mod-gallery': '생성 이미지 · 영상 통합 보관함',
 };
 
 export function resolveRonaModuleTileSubtitle(

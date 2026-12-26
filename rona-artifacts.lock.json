@@ -227,58 +227,13 @@
         }
       ]
     },
-    "rona-data-tags-kr": {
-      "version": "1.0.0",
-      "tag": "v1.0.0",
-      "repo": "Yun9409/rona-data-tags-kr",
-      "kind": "npm-tgz",
-      "npmName": "@rona/data-tags-kr",
-      "assets": [
-        {
-          "name": "rona-data-tags-kr-1.0.0.tgz",
-          "url": "https://github.com/Yun9409/rona-data-tags-kr/releases/download/v1.0.0/rona-data-tags-kr-1.0.0.tgz",
-          "size": 18960,
-          "sha256": "0484808da085b9eaf19af18a343df21a0a1550ccf929a53b319bfe9350bf4ae1"
-        },
-        {
-          "name": "betterwaifu_tags_kr.csv",
-          "url": "https://github.com/Yun9409/rona-data-tags-kr/releases/download/v1.0.0/betterwaifu_tags_kr.csv",
-          "size": 1187465,
-          "sha256": "c42e7641651585567f4a367c111b1ee6c38fc418edbce9f1365ed5299b466413"
-        },
-        {
-          "name": "danbooru-tags-kr-2026-11-10.csv",
-          "url": "https://github.com/Yun9409/rona-data-tags-kr/releases/download/v1.0.0/danbooru-tags-kr-2026-11-10.csv",
-          "size": 27648854,
-          "sha256": "5fc8783bc6254f8bfe32e8f1302a05e7574db21e9903f3456006afaf4f20cdc8"
-        },
-        {
-          "name": "tags-manifest.json",
-          "url": "https://github.com/Yun9409/rona-data-tags-kr/releases/download/v1.0.0/tags-manifest.json",
-          "size": 557,
-          "sha256": "d24a30e77e3fb0181b967b2cc5defa441f4780389a0b786cc411be51efa121b4"
-        }
-      ]
-    },
     "rona-mod-risu-bridge": {
       "version": "1.0.0",
       "tag": "v1.0.0",
       "repo": "Yun9409/rona-mod-risu-bridge",
       "kind": "risu-ota-bundle",
-      "targetDir": "dist/risu",
+      "targetDir": "public",
       "assets": [
-        {
-          "name": "risu-bundle.zip",
-          "url": "https://github.com/Yun9409/rona-mod-risu-bridge/releases/download/v1.0.0/risu-bundle.zip",
-          "size": 57208704,
-          "sha256": "3373a229c8d17e56707f1df0d90b78c26765ada13a7735ee381337c0008f98f8"
-        },
-        {
-          "name": "risu-version.json",
-          "url": "https://github.com/Yun9409/rona-mod-risu-bridge/releases/download/v1.0.0/risu-version.json",
-          "size": 391,
-          "sha256": "7da2cc5a332c94fa9f3dd772857d96def1be2da910f41ef86287f6162f5e4f3b"
-        },
         {
           "name": "kora-risu-bridge.js",
           "url": "https://github.com/Yun9409/rona-mod-risu-bridge/releases/download/v1.0.0/kora-risu-bridge.js",

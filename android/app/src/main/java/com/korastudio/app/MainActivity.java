@@ -1098,10 +1098,23 @@ public class MainActivity extends BridgeActivity {
                         new FileInputStream(webOtaBridge)
                     );
                 } catch (IOException ignored) {
-                    return null;
+                    // Fall back to packaged public/kora-risu-bridge.js asset below
                 }
             }
-            return null;
+            try {
+                Map<String, String> headers = new HashMap<>();
+                headers.put("Cache-Control", "no-store, no-cache, must-revalidate");
+                return new WebResourceResponse(
+                    "application/javascript",
+                    "UTF-8",
+                    200,
+                    "OK",
+                    headers,
+                    getAssets().open("public/kora-risu-bridge.js")
+                );
+            } catch (IOException ignored) {
+                return null;
+            }
         }
 
         File otaRoot = new File(getFilesDir(), "risu_ota");

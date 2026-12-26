@@ -173,6 +173,7 @@ import {
 import {
   assertSlotModuleInstalled,
   bytesToBase64,
+  getInstalledRonaModules,
   guessRonaAssetMime,
   loadRonaExtensionAssetFromIdb,
   normalizeExtensionRelativePath,
@@ -244,7 +245,14 @@ export interface RonaHostBridgeOptions {
   onUpsertLtmMemories?: (nodes: LtmMemoryNode[]) => void;
   onDeleteLtmMemories?: (ids: string[]) => void;
   onUpdateSettings?: (patch: Partial<EngineSettings>) => void;
+  onAddCharacter?: (character: CharacterCard) => void;
   onUpdateCharacter?: (character: CharacterCard) => void;
+  onDeleteCharacter?: (id: string) => void;
+  getPresets?: () => import('../types/studio').RisuPreset[];
+  getActivePresetId?: () => string;
+  onAddModel?: (model: LocalModel) => void;
+  onDeleteModel?: (id: string) => void;
+  getModelHubLaunchContext?: () => ModelHubLaunchContext | null;
   onOpenModelHub?: (ctx?: ModelHubLaunchContext) => void;
   onOpenSdModelConfig?: (opts?: {
     modelId?: string;
@@ -2476,6 +2484,33 @@ export function createRonaHostBridge(
         [assetBuffer],
       );
       return;
+    }
+    if (isNativeAndroidApp()) {
+      try {
+        const modRec = getInstalledRonaModules().find((m) => m.packId === options.packId);
+        const activeVer = modRec?.versions?.find((v) => v.version === modRec.activeVersion);
+        const vaultPath = activeVer?.vaultPath;
+        if (vaultPath) {
+          const fileUrl = Capacitor.convertFileSrc(`${vaultPath}/${cleanPath}`);
+          const resp = await fetch(fileUrl);
+          if (resp.ok) {
+            const assetBuffer = await resp.arrayBuffer();
+            postToIframe(
+              {
+                __ronaAssetRes: true,
+                requestId: req.requestId,
+                ok: true,
+                mime: guessRonaAssetMime(cleanPath),
+                buffer: assetBuffer,
+              },
+              [assetBuffer],
+            );
+            return;
+          }
+        }
+      } catch {
+        // Fall through to asset not found
+      }
     }
     postToIframe({
       __ronaAssetRes: true,
@@ -5794,14 +5829,27 @@ export function createRonaHostBridge(
             req.method.startsWith('voice.') ||
             req.method.startsWith('aicore.') ||
             req.method.startsWith('agents.') ||
-            req.method.startsWith('webui.')
+            req.method.startsWith('webui.') ||
+            req.method.startsWith('tags.') ||
+            req.method.startsWith('workshop.') ||
+            req.method.startsWith('modelHub.') ||
+            req.method.startsWith('gallery.')
           ) {
             const domainRes = await handleDomainExtensionRpc(req.method, params, {
               getSettings: options.getSettings,
               getModels: options.getModels,
               getCharacters: options.getCharacters,
+              getPresets: options.getPresets,
+              getActivePresetId: options.getActivePresetId,
+              getModelHubLaunchContext: options.getModelHubLaunchContext,
               onUpdateSettings: options.onUpdateSettings,
+              onAddCharacter: options.onAddCharacter,
               onUpdateCharacter: options.onUpdateCharacter,
+              onDeleteCharacter: options.onDeleteCharacter,
+              onAddModel: options.onAddModel,
+              onDeleteModel: options.onDeleteModel,
+              onNavigate: options.onNavigate,
+              onOpenMiniApp: options.onOpenMiniApp,
             });
             if (domainRes.handled) {
               sendOk(domainRes.result);

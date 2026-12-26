@@ -34,6 +34,7 @@ export type AppTab =
   | 'locale'
   | 'media'
   | 'voice_studio'
+  | 'tag_dict'
   | 'models'
   | 'model_hub'
   | 'aicore'

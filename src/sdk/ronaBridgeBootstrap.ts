@@ -613,7 +613,45 @@ export function buildRonaBootstrapScript(options: {
       pick: function (opts) { return sendRpc('gallery.pick', opts || {}); },
       open: function () { return sendRpc('gallery.open'); },
       search: function (opts) { return sendRpc('gallery.search', opts || {}); },
-      getEmbeddingStatus: function () { return sendRpc('gallery.getEmbeddingStatus'); }
+      getEmbeddingStatus: function () { return sendRpc('gallery.getEmbeddingStatus'); },
+      listImages: function (params) { return sendRpc('gallery.listImages', params || {}); },
+      getImage: function (id) { return sendRpc('gallery.getImage', { id: id }); },
+      deleteImages: function (ids) { return sendRpc('gallery.deleteImages', { ids: Array.isArray(ids) ? ids : [] }); },
+      toggleFavorite: function (id) { return sendRpc('gallery.toggleFavorite', { id: id }); },
+      exportImage: function (id) { return sendRpc('gallery.exportImage', { id: id }); },
+      sendToStudio: function (params) { return sendRpc('gallery.sendToStudio', params || {}); }
+    },
+    tags: {
+      getStatus: function () { return sendRpc('tags.getStatus'); },
+      search: function (params) { return sendRpc('tags.search', params || { query: '' }); },
+      importCsv: function (params) { return sendRpc('tags.importCsv', params || { csvText: '' }); },
+      clearDictionary: function () { return sendRpc('tags.clearDictionary'); },
+      listCustomTags: function () { return sendRpc('tags.listCustomTags'); },
+      upsertCustomTag: function (entry) { return sendRpc('tags.upsertCustomTag', entry || {}); },
+      deleteCustomTag: function (tag) { return sendRpc('tags.deleteCustomTag', typeof tag === 'string' ? { tag: tag } : (tag || { tag: '' })); }
+    },
+    workshop: {
+      listCharacters: function () { return sendRpc('workshop.listCharacters'); },
+      getCharacter: function (id) { return sendRpc('workshop.getCharacter', { id: id }); },
+      saveCharacter: function (character) { return sendRpc('workshop.saveCharacter', { character: character || {} }); },
+      deleteCharacter: function (id) { return sendRpc('workshop.deleteCharacter', { id: id }); },
+      importCharacterFile: function (params) { return sendRpc('workshop.importCharacterFile', params || {}); },
+      exportCharacterCard: function (params) { return sendRpc('workshop.exportCharacterCard', params || {}); },
+      runCopilot: function (params) { return sendRpc('workshop.runCopilot', params || {}); },
+      listPresets: function () { return sendRpc('workshop.listPresets'); }
+    },
+    modelHub: {
+      getState: function () { return sendRpc('modelHub.getState'); },
+      searchHuggingFace: function (params) { return sendRpc('modelHub.searchHuggingFace', params || {}); },
+      fetchRepoFiles: function (params) { return sendRpc('modelHub.fetchRepoFiles', params || {}); },
+      startDownload: function (params) { return sendRpc('modelHub.startDownload', params || {}); },
+      pauseDownload: function (id) { return sendRpc('modelHub.pauseDownload', { id: id }); },
+      resumeDownload: function (id) { return sendRpc('modelHub.resumeDownload', { id: id }); },
+      cancelDownload: function (id) { return sendRpc('modelHub.cancelDownload', { id: id }); },
+      deleteLocalModel: function (id) { return sendRpc('modelHub.deleteLocalModel', { id: id }); },
+      importExternalModelFile: function (params) { return sendRpc('modelHub.importExternalModelFile', params || {}); },
+      saveHfToken: function (token) { return sendRpc('modelHub.saveHfToken', { token: String(token == null ? '' : token) }); },
+      verifyModelIntegrity: function (id) { return sendRpc('modelHub.verifyModelIntegrity', { id: id }); }
     },
     memories: {
       list: function (opts) { return sendRpc('memories.list', opts || {}); },

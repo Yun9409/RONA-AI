@@ -80,6 +80,7 @@ export interface SettingsStatusHeroProps {
   onActivateAiCore: () => void;
   onUnloadLocalRam: () => void;
   onOpenModelHub?: () => void;
+  onOpenQuickModelRouting?: () => void;
 }
 
 interface SettingsHomeMenuProps {
@@ -181,17 +182,29 @@ export const SettingsHomeMenu: React.FC<SettingsHomeMenuProps> = ({
             </p>
           </div>
 
-          {hero.isNative && hero.isAnyLocalLoadedInRam && (
-            <button
-              type="button"
-              disabled={hero.unloadingRam || Boolean(hero.switchingRuntime)}
-              onClick={hero.onUnloadLocalRam}
-              className="h-8 px-2.5 rounded-lg text-[11px] font-medium border border-rose-500/25 bg-rose-500/10 text-rose-600 dark:text-rose-300 hover:bg-rose-500/15 inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
-            >
-              <Square className="w-3 h-3 shrink-0" />
-              {hero.unloadingRam ? '해제 중' : 'RAM 해제'}
-            </button>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {hero.onOpenQuickModelRouting && (
+              <button
+                type="button"
+                onClick={hero.onOpenQuickModelRouting}
+                className="kora-press min-h-[38px] px-3 rounded-xl text-xs font-semibold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] hover:opacity-90 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-opacity"
+              >
+                <Sliders className="w-3.5 h-3.5 shrink-0" />
+                <span>모델 · 기능 빠른 전환</span>
+              </button>
+            )}
+            {hero.isNative && hero.isAnyLocalLoadedInRam && (
+              <button
+                type="button"
+                disabled={hero.unloadingRam || Boolean(hero.switchingRuntime)}
+                onClick={hero.onUnloadLocalRam}
+                className="h-8 px-2.5 rounded-lg text-[11px] font-medium border border-rose-500/25 bg-rose-500/10 text-rose-600 dark:text-rose-300 hover:bg-rose-500/15 inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+              >
+                <Square className="w-3 h-3 shrink-0" />
+                {hero.unloadingRam ? '해제 중' : 'RAM 해제'}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 1-Tap Segmented Runtime Switcher */}

@@ -219,6 +219,7 @@ interface EngineSettingsViewProps {
   onOpenServerHub?: () => void;
   onOpenHwAccel?: () => void;
   onOpenModelHub?: (ctx: ModelHubLaunchContext) => void;
+  onOpenQuickModelRouting?: () => void;
   focusHubTokens?: boolean;
   wallpaperDataUrl?: string;
   wallpaperDim?: number;
@@ -295,6 +296,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   onOpenServerHub,
   onOpenHwAccel,
   onOpenModelHub,
+  onOpenQuickModelRouting,
   focusHubTokens = false,
   wallpaperDataUrl = '',
   wallpaperDim = 45,
@@ -1887,6 +1889,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               onActivateLocal: () => void handleActivateLocalQuick(),
               onActivateAiCore: () => void handleActivateAiCore(),
               onUnloadLocalRam: () => void handleUnloadLocalRamOnly(),
+              onOpenQuickModelRouting,
               onOpenModelHub: onOpenModelHub
                 ? () =>
                     onOpenModelHub({

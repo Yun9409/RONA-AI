@@ -311,17 +311,17 @@
       ]
     },
     "rona-core-ai": {
-      "version": "1.0.7",
-      "tag": "v1.0.7",
+      "version": "1.0.8",
+      "tag": "v1.0.8",
       "repo": "Yun9409/rona-core-ai",
       "kind": "npm-tgz",
       "npmName": "@rona/core-ai",
       "assets": [
         {
-          "name": "rona-core-ai-1.0.7.tgz",
-          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.7/rona-core-ai-1.0.7.tgz",
-          "size": 73599,
-          "sha256": "11ba0a27ab356fccba2492a52d144ec8c1d67407701a422174a156ce01bf2e69"
+          "name": "rona-core-ai-1.0.8.tgz",
+          "url": "https://github.com/Yun9409/rona-core-ai/releases/download/v1.0.8/rona-core-ai-1.0.8.tgz",
+          "size": 78641,
+          "sha256": "ec76edb12cc3a7dc40640e7871e5fe9b26ce81b14e855d302f70e99cd6d64b22"
         }
       ]
     },
@@ -356,17 +356,17 @@
       ]
     },
     "rona-core-rag-ltm": {
-      "version": "1.0.3",
-      "tag": "v1.0.3",
+      "version": "1.0.4",
+      "tag": "v1.0.4",
       "repo": "Yun9409/rona-core-rag-ltm",
       "kind": "npm-tgz",
       "npmName": "@rona/core-rag-ltm",
       "assets": [
         {
-          "name": "rona-core-rag-ltm-1.0.3.tgz",
-          "url": "https://github.com/Yun9409/rona-core-rag-ltm/releases/download/v1.0.3/rona-core-rag-ltm-1.0.3.tgz",
-          "size": 60189,
-          "sha256": "2ef94e6ba61367653f751b77144b6bdccf6348666172f4f6c558686f988f8d36"
+          "name": "rona-core-rag-ltm-1.0.4.tgz",
+          "url": "https://github.com/Yun9409/rona-core-rag-ltm/releases/download/v1.0.4/rona-core-rag-ltm-1.0.4.tgz",
+          "size": 62173,
+          "sha256": "6621f1fc1e57148df52582e21a71ed32d645812a4e2a32c38f0dc736e9ba7ad6"
         }
       ]
     },

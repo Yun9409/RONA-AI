@@ -244,6 +244,8 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   liteRtContextSize: 4096,
   liteRtSpeculativeDecoding: false,
   unloadLocalOnApiSwitch: true,
+  autonomousToolsEnabled: true,
+  autonomousWebSearchEnabled: true,
 
   llmBaseUrl: '',
   llmModelName: '',

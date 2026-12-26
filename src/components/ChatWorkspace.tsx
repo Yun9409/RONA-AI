@@ -78,6 +78,7 @@ import type { ModelHubLaunchContext } from '../utils/modelHubAndComfy';
 import { retrieveLocalContext } from '../utils/localRag';
 import {
   getUnifiedRagEngine,
+  mergeAutonomousToolRagResults,
   syncUnifiedRagIndex,
   type UnifiedRagResult,
 } from '../utils/unifiedRagEngine';
@@ -87,10 +88,16 @@ import {
   fitMessagesToContextBudget,
   normalizeUrl,
   resolveLocalExecutionModelLabel,
+  runAutonomousLlmChatWithTools,
   sendLocalLlmChat,
   testLocalLlmConnection,
+  type AutonomousToolDefinition,
   type LlmChatMessage,
 } from '../utils/localBackends';
+import {
+  readWebpageForAutonomousTool,
+  searchWebForAutonomousTool,
+} from '../utils/webSearchClient';
 import {
   applyPresetSampling,
   buildChatStyleRuleBlocks,
@@ -248,6 +255,7 @@ interface ChatWorkspaceProps {
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
   onOpenModelsApp: () => void;
   onOpenSettingsApp: () => void;
+  onOpenQuickModelRouting?: () => void;
   onOpenAiCore?: () => void;
   onOpenImageStudio?: () => void;
   onOpenSdStudio?: () => void;
@@ -361,6 +369,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onUpdateSettings,
   onOpenModelsApp,
   onOpenSettingsApp,
+  onOpenQuickModelRouting,
   onOpenAiCore,
   onOpenImageStudio,
   onOpenSdStudio,
@@ -1994,6 +2003,40 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             throw abortErr;
           }
           setLlmStatusMsg(null);
+          const mergeToolRagHit = (ragRes: UnifiedRagResult) => {
+            setLastTurnRagResult((prev) =>
+              mergeAutonomousToolRagResults(prev ?? turnRagResult, [ragRes])
+            );
+          };
+          const handleLiveStream = (upd: {
+            content: string;
+            thinking: string;
+            isThinking: boolean;
+            tokensPerSec?: number;
+          }) => {
+            if (runId !== generationRunIdRef.current || controller.signal.aborted) return;
+            streamingContentRef.current = upd.content;
+            streamingThinkingRef.current = upd.thinking;
+            streamChannelRef.current?.push(upd);
+            const nextPhase = upd.isThinking
+              ? 'thinking'
+              : upd.content
+                ? 'writing'
+                : 'preparing';
+            setStreamPhase((prev) => (prev === nextPhase ? prev : nextPhase));
+            if (
+              typeof upd.tokensPerSec === 'number' &&
+              Number.isFinite(upd.tokensPerSec) &&
+              upd.tokensPerSec > 0
+            ) {
+              const now = performance.now();
+              if (lastTpsUpdateAtRef.current === 0 || now - lastTpsUpdateAtRef.current >= 300) {
+                lastTpsUpdateAtRef.current = now;
+                tpsChannelRef.current?.set(upd.tokensPerSec);
+              }
+            }
+          };
+
           const allowAgentRunner =
             effectiveChatSettings.activeLlmRuntime === 'aicore' &&
             !hasVisionInput &&
@@ -2048,13 +2091,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           mode: 'solo',
                           query: q,
                           activeCharacterId: activeChar.id,
-                          worldviewId: activeChar.worldviewId,
+                          worldviewId: linkedWorldview?.id,
                           sessionId: targetSessionId,
+                          excludeSelfProfileCharId: activeChar.id,
                           includeLtm: false,
                           includeLore: true,
                           silentPreview: true,
                           settings: effectiveChatSettings,
                         });
+                        mergeToolRagHit(ragRes);
                         return ragRes.promptBlock || '관련 로어북 항목 없음';
                       },
                     },
@@ -2077,14 +2122,60 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           mode: 'solo',
                           query: q,
                           activeCharacterId: activeChar.id,
+                          worldviewId: linkedWorldview?.id,
                           sessionId: targetSessionId,
+                          excludeSelfProfileCharId: activeChar.id,
+                          ltmEnabled: true,
                           includeLtm: true,
                           includeLore: false,
                           silentPreview: true,
                           settings: effectiveChatSettings,
                         });
+                        mergeToolRagHit(ragRes);
                         return ragRes.promptBlock || '관련 장기기억 없음';
                       },
+                    },
+                    {
+                      definition: {
+                        name: 'web_search',
+                        description: 'Search the public web for up-to-date facts or news',
+                        parameters: {
+                          type: 'object',
+                          properties: {
+                            query: { type: 'string', description: 'Search query' },
+                            maxResults: { type: 'number', description: 'Max result count (1-8)' },
+                          },
+                          required: ['query'],
+                        },
+                      },
+                      execute: async (args: Record<string, unknown>) =>
+                        (await searchWebForAutonomousTool(
+                          effectiveChatSettings,
+                          String(args.query || ''),
+                          controller.signal,
+                          typeof args.maxResults === 'number' ? args.maxResults : 5
+                        )) as unknown as Record<string, unknown>,
+                    },
+                    {
+                      definition: {
+                        name: 'read_webpage',
+                        description: 'Read clean text content from a public HTTP(S) webpage URL',
+                        parameters: {
+                          type: 'object',
+                          properties: {
+                            url: { type: 'string', description: 'Target webpage URL' },
+                            maxChars: { type: 'number', description: 'Max character length' },
+                          },
+                          required: ['url'],
+                        },
+                      },
+                      execute: async (args: Record<string, unknown>) =>
+                        (await readWebpageForAutonomousTool(
+                          effectiveChatSettings,
+                          String(args.url || ''),
+                          controller.signal,
+                          typeof args.maxChars === 'number' ? args.maxChars : 6000
+                        )) as unknown as Record<string, unknown>,
                     },
                     {
                       definition: {
@@ -2121,18 +2212,26 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           mode: 'solo',
                           query: q,
                           activeCharacterId: activeChar.id,
-                          worldviewId: activeChar.worldviewId,
+                          worldviewId: linkedWorldview?.id,
                           sessionId: targetSessionId,
+                          excludeSelfProfileCharId: activeChar.id,
                           includeLtm: false,
                           includeLore: true,
                           silentPreview: true,
                           settings: effectiveChatSettings,
                         });
+                        mergeToolRagHit(ragRes);
                         return ragRes.promptBlock || '관련 세계관 설정 없음';
                       },
                     },
                   ].filter((tool) => {
                     const toolName = tool.definition.name as MlKitAgentToolId;
+                    if (
+                      (toolName === 'web_search' || toolName === 'read_webpage') &&
+                      effectiveChatSettings.autonomousWebSearchEnabled === false
+                    ) {
+                      return false;
+                    }
                     if (activeCustomAgent) {
                       return activeCustomAgent.toolIds.includes(toolName);
                     }
@@ -2147,8 +2246,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     text: agentOut.text,
                     thinking: '',
                     model: activeCustomAgent
-                      ? `${activeCustomAgent.icon || '🤖'} ${activeCustomAgent.name} (Agent)`
-                      : `${pendingModelLabelRef.current || 'Gemini Nano'} (Agent)`,
+                      ? `${activeCustomAgent.icon || '🤖'} ${activeCustomAgent.name} · 에이전트`
+                      : `${pendingModelLabelRef.current || 'Gemini Nano'} · 에이전트`,
                   };
                 }
               }
@@ -2163,35 +2262,186 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             }
           }
 
+          // PC 서버(BigMoeOnEdge · llama-server), 모바일 로컬(llama_native · litert_native), 외부 API 공용 자율 도구 루프
+          const isNormalUserTurn =
+            !hasVisionInput &&
+            !options?.appendToLastAssistant &&
+            apiMessages.some((m) => m.role === 'user');
+          if (
+            effectiveChatSettings.activeLlmRuntime !== 'aicore' &&
+            effectiveChatSettings.autonomousToolsEnabled !== false &&
+            isNormalUserTurn
+          ) {
+            const allowToolByAgent = (id: MlKitAgentToolId) =>
+              !activeCustomAgent || activeCustomAgent.toolIds.includes(id);
+            const autonomousTools: AutonomousToolDefinition[] = [];
+
+            if (charxEnabled && allowToolByAgent('search_lorebook')) {
+              autonomousTools.push({
+                name: 'search_lorebook',
+                description: '캐릭터 로어북과 연결된 세계관 설정을 검색합니다.',
+                parameters: {
+                  type: 'object',
+                  properties: { query: { type: 'string', description: '검색할 설정 키워드' } },
+                  required: ['query'],
+                },
+                activityLabel: (args) => {
+                  const q = String(args.query || '').trim().slice(0, 28);
+                  return q ? `로어북 검색 중 · ${q}` : '로어북 검색 중';
+                },
+                execute: async (args) => {
+                  const q = String(args.query || '').trim();
+                  const ragRes = getUnifiedRagEngine().search({
+                    caller: 'autonomous-lore',
+                    mode: 'solo',
+                    query: q,
+                    activeCharacterId: activeChar.id,
+                    worldviewId: linkedWorldview?.id,
+                    sessionId: targetSessionId,
+                    excludeSelfProfileCharId: activeChar.id,
+                    includeLore: true,
+                    includeLtm: false,
+                    settings: effectiveChatSettings,
+                  });
+                  mergeToolRagHit(ragRes);
+                  return ragRes.promptBlock || '관련 로어북 항목 없음';
+                },
+              });
+            }
+
+            if (Boolean(ltmSettings?.enabled) && allowToolByAgent('search_ltm')) {
+              autonomousTools.push({
+                name: 'search_ltm',
+                description: '과거 대화에서 저장된 장기기억 노드를 검색합니다.',
+                parameters: {
+                  type: 'object',
+                  properties: { query: { type: 'string', description: '검색할 기억 주제' } },
+                  required: ['query'],
+                },
+                activityLabel: (args) => {
+                  const q = String(args.query || '').trim().slice(0, 28);
+                  return q ? `장기기억 검색 중 · ${q}` : '장기기억 검색 중';
+                },
+                execute: async (args) => {
+                  const q = String(args.query || '').trim();
+                  const ragRes = getUnifiedRagEngine().search({
+                    caller: 'autonomous-ltm',
+                    mode: 'solo',
+                    query: q,
+                    activeCharacterId: activeChar.id,
+                    worldviewId: linkedWorldview?.id,
+                    sessionId: targetSessionId,
+                    excludeSelfProfileCharId: activeChar.id,
+                    includeLore: false,
+                    includeLtm: true,
+                    ltmEnabled: true,
+                    settings: effectiveChatSettings,
+                  });
+                  mergeToolRagHit(ragRes);
+                  return ragRes.promptBlock || '관련 장기기억 없음';
+                },
+              });
+            }
+
+            if (
+              effectiveChatSettings.autonomousWebSearchEnabled !== false &&
+              allowToolByAgent('web_search')
+            ) {
+              autonomousTools.push({
+                name: 'web_search',
+                description: '최신 정보나 현실 사실 확인을 위해 공개 웹을 검색합니다.',
+                parameters: {
+                  type: 'object',
+                  properties: {
+                    query: { type: 'string', description: '검색어' },
+                    maxResults: { type: 'number', description: '최대 결과 수' },
+                  },
+                  required: ['query'],
+                },
+                activityLabel: (args) => {
+                  const q = String(args.query || '').trim().slice(0, 28);
+                  return q ? `웹 검색 중 · ${q}` : '웹 검색 중';
+                },
+                execute: async (args, sig) =>
+                  (await searchWebForAutonomousTool(
+                    effectiveChatSettings,
+                    String(args.query || ''),
+                    sig,
+                    typeof args.maxResults === 'number' ? args.maxResults : 5
+                  )) as unknown as Record<string, unknown>,
+              });
+            }
+
+            if (
+              effectiveChatSettings.autonomousWebSearchEnabled !== false &&
+              allowToolByAgent('read_webpage')
+            ) {
+              autonomousTools.push({
+                name: 'read_webpage',
+                description: '지정한 공개 웹페이지 URL의 본문 텍스트를 정제해 읽습니다.',
+                parameters: {
+                  type: 'object',
+                  properties: {
+                    url: { type: 'string', description: '열람할 웹페이지 주소' },
+                    maxChars: { type: 'number', description: '최대 글자 수' },
+                  },
+                  required: ['url'],
+                },
+                activityLabel: () => '웹문서 읽는 중',
+                execute: async (args, sig) =>
+                  (await readWebpageForAutonomousTool(
+                    effectiveChatSettings,
+                    String(args.url || ''),
+                    sig,
+                    typeof args.maxChars === 'number' ? args.maxChars : 6000
+                  )) as unknown as Record<string, unknown>,
+              });
+            }
+
+            if (allowToolByAgent('prepare_scene_prompt')) {
+              autonomousTools.push({
+                name: 'prepare_scene_prompt',
+                description: '현재 대화 장면을 이미지 생성용 태그 초안으로 정리합니다.',
+                parameters: {
+                  type: 'object',
+                  properties: { scene: { type: 'string', description: '장면 요약' } },
+                  required: ['scene'],
+                },
+                activityLabel: () => '장면 프롬프트 준비 중',
+                execute: async (args) => ({
+                  scenePromptDraft: `${activeChar.name}, ${String(args.scene || '').trim()}`,
+                }),
+              });
+            }
+
+            if (autonomousTools.length > 0) {
+              const autoRes = await runAutonomousLlmChatWithTools({
+                settings: effectiveChatSettings,
+                systemInstruction: systemPromptForRun,
+                messages: apiMessages,
+                tools: autonomousTools,
+                sendChat: sendLocalLlmChat,
+                signal: controller.signal,
+                userPersonaName: effectiveUserName,
+                activeLocalModelName: activeLocalDisplayName || undefined,
+                onStream: handleLiveStream,
+                onToolActivity: (label) => setLlmStatusMsg(label),
+              });
+              return {
+                text: autoRes.text,
+                thinking: autoRes.thinking,
+                model: autoRes.model,
+              };
+            }
+          }
+
           return sendLocalLlmChat(
             effectiveChatSettings,
             systemPromptForRun,
             apiMessages,
             controller.signal,
             effectiveUserName,
-            (upd) => {
-              if (runId !== generationRunIdRef.current || controller.signal.aborted) return;
-              streamingContentRef.current = upd.content;
-              streamingThinkingRef.current = upd.thinking;
-              streamChannelRef.current?.push(upd);
-              const nextPhase = upd.isThinking
-                ? 'thinking'
-                : upd.content
-                  ? 'writing'
-                  : 'preparing';
-              setStreamPhase((prev) => (prev === nextPhase ? prev : nextPhase));
-              if (
-                typeof upd.tokensPerSec === 'number' &&
-                Number.isFinite(upd.tokensPerSec) &&
-                upd.tokensPerSec > 0
-              ) {
-                const now = performance.now();
-                if (lastTpsUpdateAtRef.current === 0 || now - lastTpsUpdateAtRef.current >= 300) {
-                  lastTpsUpdateAtRef.current = now;
-                  tpsChannelRef.current?.set(upd.tokensPerSec);
-                }
-              }
-            },
+            handleLiveStream,
             {
               activeLocalModelName: activeLocalDisplayName || undefined,
               aiCoreSessionId:
@@ -3763,9 +4013,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setModelSheetOpen(true)}
+                onClick={() =>
+                  onOpenQuickModelRouting ? onOpenQuickModelRouting() : setModelSheetOpen(true)
+                }
                 className="kora-btn-glass kora-press h-9 max-w-[148px] sm:max-w-[210px] px-3 rounded-full text-xs font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-1.5"
-                title="모델 선택 및 1탭 전환"
+                title="모델 · 기능 빠른 전환"
               >
                 {isPcServerLlm(settings) ? (
                   <Server className="w-3.5 h-3.5 text-sky-500 shrink-0" />

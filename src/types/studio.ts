@@ -893,7 +893,9 @@ export type MlKitAgentToolId =
   | 'search_lorebook'
   | 'search_ltm'
   | 'prepare_scene_prompt'
-  | 'search_worldview_lore';
+  | 'search_worldview_lore'
+  | 'web_search'
+  | 'read_webpage';
 
 export interface MlKitCustomSlotModel {
   name: string;
@@ -906,7 +908,9 @@ export interface MlKitCustomSlotModel {
 export interface MlKitGenAiSettings {
   enabled: boolean;
   disabledFeatures: MlKitGenAiFeatureId[];
-  disabledAgentTools?: MlKitAgentToolId[];
+  /** Cross-package assignable list of disabled MlKitAgentToolId entries */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  disabledAgentTools?: MlKitAgentToolId[] & any;
   enableAgentToolsInChat: boolean;
   enableSemanticGallerySearch: boolean;
   enableSemanticRagRerank: boolean;
@@ -1002,6 +1006,10 @@ export interface EngineSettings {
   auxiliaryModelRouting?: AuxiliaryModelRouting;
   /** Global toggles and feature controls for Android ML Kit GenAI APIs */
   mlKitGenAi?: MlKitGenAiSettings;
+  /** Enable autonomous lorebook/LTM/scene tool calls by main LLM (default: true) */
+  autonomousToolsEnabled?: boolean;
+  /** Enable autonomous web search and webpage reading by main LLM (default: true) */
+  autonomousWebSearchEnabled?: boolean;
 
   // OpenRouter / Custom OpenAI-compatible LLM API
   llmBaseUrl: string;

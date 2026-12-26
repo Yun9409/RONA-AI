@@ -94,6 +94,9 @@ const WebUiBrowserPanel = lazy(() =>
 const CharacterWorkshopView = lazy(() =>
   import('./components/CharacterWorkshopView').then((m) => ({ default: m.CharacterWorkshopView }))
 );
+const QuickModelRoutingSheet = lazy(() =>
+  import('./components/QuickModelRoutingSheet').then((m) => ({ default: m.QuickModelRoutingSheet }))
+);
 const EngineSettingsView = lazy(() =>
   import('./components/EngineSettingsView').then((m) => ({ default: m.EngineSettingsView }))
 );
@@ -1283,6 +1286,7 @@ export default function App() {
     ...DEFAULT_LTM_SETTINGS,
     ...loadStandaloneJson<Partial<LtmSettings>>(LTM_SETTINGS_KEY, {}),
   }));
+  const [quickModelRoutingOpen, setQuickModelRoutingOpen] = useState(false);
 
   const immediatePersistFlushRef = useRef(false);
   const scheduleImmediateDeleteFlush = useCallback(() => {
@@ -3731,6 +3735,7 @@ export default function App() {
                 onUpdateSettings={updateSettings}
                 onOpenModelsApp={() => navigateToTab('models')}
                 onOpenSettingsApp={() => navigateToTab('settings')}
+                onOpenQuickModelRouting={() => setQuickModelRoutingOpen(true)}
                 onOpenAiCore={() => navigateToTab('aicore')}
                 onOpenImageStudio={() => navigateToTab('image')}
                 onOpenSdStudio={() => navigateToTab('sd_studio')}
@@ -3816,6 +3821,7 @@ export default function App() {
                 }}
                 onOpenSettings={() => navigateToTab('settings')}
                 onOpenModels={() => navigateToTab('models')}
+                onOpenQuickModelRouting={() => setQuickModelRoutingOpen(true)}
                 onOpenAiCore={() => navigateToTab('aicore')}
                 onOpenModelHub={openModelHubWithContext}
               />
@@ -4070,6 +4076,7 @@ export default function App() {
                 onOpenGroupChat={() => navigateToTab('group')}
                 onOpenSettings={() => navigateToTab('settings')}
                 onOpenModels={() => navigateToTab('models')}
+                onOpenQuickModelRouting={() => setQuickModelRoutingOpen(true)}
               />
           </KeepAliveTabLayer>
         )}
@@ -4463,6 +4470,7 @@ export default function App() {
                 }}
                 onOpenChat={() => navigateToTab('chat')}
                 onOpenImageStudio={() => navigateToTab('image')}
+                onOpenQuickModelRouting={() => setQuickModelRoutingOpen(true)}
                 onOpenSdStudio={() => navigateToTab('sd_studio')}
                 onOpenServerHub={() => navigateToTab('server_hub')}
                 onOpenHwAccel={() => {
@@ -4784,6 +4792,23 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Unified Quick Model & Feature Routing Sheet */}
+      {quickModelRoutingOpen && (
+        <Suspense fallback={null}>
+          <QuickModelRoutingSheet
+            open={quickModelRoutingOpen}
+            onClose={() => setQuickModelRoutingOpen(false)}
+            settings={settings}
+            onUpdateSettings={updateSettings}
+            models={models}
+            ltmSettings={ltmSettings}
+            onUpdateLtmSettings={setLtmSettings}
+            onOpenServerHub={() => navigateToTab('server_hub')}
+            onOpenSettings={() => navigateToTab('settings')}
+          />
+        </Suspense>
+      )}
 
       {/* 2-Tap Back Exit Toast */}
       <AnimatePresence>

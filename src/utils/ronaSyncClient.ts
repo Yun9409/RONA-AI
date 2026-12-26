@@ -17,6 +17,7 @@ import type {
 import {
   DEFAULT_CUSTOM_AGENTS,
   DEFAULT_CUSTOM_SKILLS,
+  LEGACY_SEED_STORY_ASSISTANT_TOOL_IDS,
   loadAgentBindingsUpdatedAt,
   saveAgentBindingsUpdatedAt,
 } from './agentHubStore';
@@ -2324,10 +2325,15 @@ export function isUnmodifiedDefaultAgent(a?: KoraCustomAgent | null): boolean {
           '로어북과 장기기억 도구를 연결해 캐릭터 설정과 문맥을 정밀하게 유지하는 기본 에이전트')) &&
     (a.systemPrompt === def.systemPrompt ||
       (def.id === 'agent-story-assistant' &&
-        a.systemPrompt ===
-          '당신은 KORA의 지능형 스토리·롤플레이 보조 에이전트입니다. 필요한 경우 연결된 도구(로어북 검색, 장기기억 검색, 장면 태그 준비)를 활용해 정확한 맥락을 바탕으로 자연스러운 한국어 응답을 작성하세요.')) &&
+        (a.systemPrompt ===
+          '당신은 KORA의 지능형 스토리·롤플레이 보조 에이전트입니다. 필요한 경우 연결된 도구(로어북 검색, 장기기억 검색, 장면 태그 준비)를 활용해 정확한 맥락을 바탕으로 자연스러운 한국어 응답을 작성하세요.' ||
+          a.systemPrompt ===
+            '당신은 KORA의 스토리·롤플레이 보조 에이전트입니다. 필요한 경우 연결된 도구(로어북 검색, 장기기억 검색, 장면 태그 준비)를 활용해 정확한 맥락을 바탕으로 자연스러운 한국어 응답을 작성하세요.'))) &&
     modeMatchesDefault &&
-    JSON.stringify(a.toolIds || []) === JSON.stringify(def.toolIds || []) &&
+    (JSON.stringify(a.toolIds || []) === JSON.stringify(def.toolIds || []) ||
+      (def.id === 'agent-story-assistant' &&
+        JSON.stringify(a.toolIds || []) ===
+          JSON.stringify(LEGACY_SEED_STORY_ASSISTANT_TOOL_IDS))) &&
     JSON.stringify(a.skillIds || []) === JSON.stringify(def.skillIds || [])
   );
 }

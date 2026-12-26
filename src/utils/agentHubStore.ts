@@ -89,9 +89,16 @@ export const DEFAULT_CUSTOM_AGENTS: KoraCustomAgent[] = [
     icon: '🧭',
     description: '로어북과 장기기억 도구를 연결해 캐릭터 설정과 문맥을 유지하는 기본 에이전트',
     systemPrompt:
-      '당신은 KORA의 스토리·롤플레이 보조 에이전트입니다. 필요한 경우 연결된 도구(로어북 검색, 장기기억 검색, 장면 태그 준비)를 활용해 정확한 맥락을 바탕으로 자연스러운 한국어 응답을 작성하세요.',
+      '당신은 KORA의 스토리·롤플레이 보조 에이전트입니다. 필요한 경우 연결된 도구(로어북 검색, 장기기억 검색, 실시간 웹 검색, 장면 태그 준비)를 활용해 정확한 맥락을 바탕으로 자연스러운 한국어 응답을 작성하세요.',
     engineMode: 'inherit',
-    toolIds: ['search_lorebook', 'search_ltm', 'prepare_scene_prompt', 'search_worldview_lore'],
+    toolIds: [
+      'search_lorebook',
+      'search_ltm',
+      'web_search',
+      'read_webpage',
+      'prepare_scene_prompt',
+      'search_worldview_lore',
+    ],
     skillIds: ['skill-lore-keeper'],
     temperature: 0.7,
     updatedAt: DEFAULT_SEED_UPDATED_AT,
@@ -102,26 +109,45 @@ const LEGACY_SEED_STORY_ASSISTANT_DESC =
   '로어북과 장기기억 도구를 연결해 캐릭터 설정과 문맥을 정밀하게 유지하는 기본 에이전트';
 const LEGACY_SEED_STORY_ASSISTANT_PROMPT =
   '당신은 KORA의 지능형 스토리·롤플레이 보조 에이전트입니다. 필요한 경우 연결된 도구(로어북 검색, 장기기억 검색, 장면 태그 준비)를 활용해 정확한 맥락을 바탕으로 자연스러운 한국어 응답을 작성하세요.';
+const LEGACY_SEED_STORY_ASSISTANT_PROMPT_V2 =
+  '당신은 KORA의 스토리·롤플레이 보조 에이전트입니다. 필요한 경우 연결된 도구(로어북 검색, 장기기억 검색, 장면 태그 준비)를 활용해 정확한 맥락을 바탕으로 자연스러운 한국어 응답을 작성하세요.';
+export const LEGACY_SEED_STORY_ASSISTANT_TOOL_IDS: MlKitAgentToolId[] = [
+  'search_lorebook',
+  'search_ltm',
+  'prepare_scene_prompt',
+  'search_worldview_lore',
+];
 
 export function normalizeCustomAgent(agent: KoraCustomAgent): KoraCustomAgent {
   if (!agent) return agent;
   const def = DEFAULT_CUSTOM_AGENTS.find((d) => d.id === agent.id);
-  if (
-    def &&
+  const toolIdsJson = JSON.stringify(agent.toolIds || []);
+  const isDefaultSeedToolIds =
+    Boolean(def) &&
+    (toolIdsJson === JSON.stringify(def!.toolIds || []) ||
+      toolIdsJson === JSON.stringify(LEGACY_SEED_STORY_ASSISTANT_TOOL_IDS));
+  const isDefaultSeedCopy =
+    Boolean(def) &&
     agent.id === 'agent-story-assistant' &&
-    agent.engineMode === 'aicore' &&
-    agent.name === def.name &&
-    (agent.description === def.description ||
+    agent.name === def!.name &&
+    (agent.description === def!.description ||
       agent.description === LEGACY_SEED_STORY_ASSISTANT_DESC) &&
-    (agent.systemPrompt === def.systemPrompt ||
-      agent.systemPrompt === LEGACY_SEED_STORY_ASSISTANT_PROMPT) &&
-    JSON.stringify(agent.toolIds || []) === JSON.stringify(def.toolIds || []) &&
-    JSON.stringify(agent.skillIds || []) === JSON.stringify(def.skillIds || [])
-  ) {
-    return {
-      ...agent,
-      engineMode: 'inherit',
-    };
+    (agent.systemPrompt === def!.systemPrompt ||
+      agent.systemPrompt === LEGACY_SEED_STORY_ASSISTANT_PROMPT ||
+      agent.systemPrompt === LEGACY_SEED_STORY_ASSISTANT_PROMPT_V2) &&
+    isDefaultSeedToolIds &&
+    JSON.stringify(agent.skillIds || []) === JSON.stringify(def!.skillIds || []);
+
+  if (def && isDefaultSeedCopy) {
+    const needsInherit = agent.engineMode === 'aicore' || !agent.engineMode;
+    const needsWebTools = toolIdsJson === JSON.stringify(LEGACY_SEED_STORY_ASSISTANT_TOOL_IDS);
+    if (needsInherit || needsWebTools) {
+      return {
+        ...agent,
+        engineMode: needsInherit ? 'inherit' : agent.engineMode,
+        toolIds: needsWebTools ? [...def.toolIds] : agent.toolIds,
+      };
+    }
   }
   if (!agent.engineMode) {
     return {

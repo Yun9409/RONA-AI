@@ -190,8 +190,17 @@ export async function runWithLocalLlmLifecycle<T>(
   return coreRunWithLocalLlmLifecycle(settings, models, task, options);
 }
 
-export const runWithAuxiliaryRouting: typeof coreRunWithAuxiliaryRouting = (options) => {
-  const base = options.baseSettings as EngineSettings;
+export function runWithAuxiliaryRouting<T>(
+  options: Omit<Parameters<typeof coreRunWithAuxiliaryRouting<T>>[0], 'baseSettings' | 'task'> & {
+    baseSettings: EngineSettings;
+    task: (
+      effectiveSettings: EngineSettings,
+      signal: AbortSignal,
+      meta: Parameters<Parameters<typeof coreRunWithAuxiliaryRouting<T>>[0]['task']>[2]
+    ) => Promise<T>;
+  }
+): Promise<T> {
+  const base = options.baseSettings;
   if (
     isDesktopApp() &&
     base.pcServerBaseUrl &&
@@ -227,7 +236,10 @@ export const runWithAuxiliaryRouting: typeof coreRunWithAuxiliaryRouting = (opti
   const isRemoteApiMain =
     base.activeLlmRuntime === 'api' && !isPcServerLlm(base) && !isDesktopMobileLlm(base);
   if (!isPcServerLlm(base) && !isRemoteApiMain) {
-    return coreRunWithAuxiliaryRouting(options);
+    return coreRunWithAuxiliaryRouting<T>({
+      ...options,
+      task: (eff, sig, meta) => options.task(eff as EngineSettings, sig, meta),
+    });
   }
   // Server 모드 또는 외부 원격 API 모드에서는 로컬 엔진을 깨우지 않고 현재 활성 메인 모델(main)로 실행합니다.
   const prev = base.auxiliaryModelRouting;

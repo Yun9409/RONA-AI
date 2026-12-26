@@ -196,6 +196,7 @@ interface CharacterWorkshopViewProps {
   onOpenGroupChat: () => void;
   onOpenSettings: () => void;
   onOpenModels: () => void;
+  onOpenQuickModelRouting?: () => void;
 }
 
 interface GeneratedCharacterDraft {
@@ -521,6 +522,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
   onOpenGroupChat,
   onOpenSettings,
   onOpenModels,
+  onOpenQuickModelRouting,
 }) => {
   const activeChar = useMemo(
     () => characters.find((c) => c.id === activeCharId) || characters[0],
@@ -3155,7 +3157,18 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
               ))}
             </select>
 
-            <div className="grid grid-cols-3 sm:flex items-center gap-1.5 w-full sm:w-auto shrink-0">
+            <div className={`grid ${onOpenQuickModelRouting ? 'grid-cols-2 sm:flex' : 'grid-cols-3 sm:flex'} items-center gap-1.5 w-full sm:w-auto shrink-0`}>
+              {onOpenQuickModelRouting && (
+                <button
+                  type="button"
+                  onClick={onOpenQuickModelRouting}
+                  className="kora-btn-glass kora-press h-10 w-full sm:w-auto px-2.5 sm:px-3 rounded-full text-xs font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                  title="모델 · 기능 빠른 전환"
+                >
+                  <Sliders className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
+                  <span className="truncate">모델 · 기능</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleCreateNewChar}

@@ -46,15 +46,22 @@ import { applyRegexScripts } from '../utils/fileParsers';
 import { evaluateRisuCbs } from '../utils/risuRenderer';
 import {
   getUnifiedRagEngine,
+  mergeAutonomousToolRagResults,
   syncUnifiedRagIndex,
   type UnifiedRagResult,
 } from '../utils/unifiedRagEngine';
 import {
   compressImageFileToDataUrl,
   extractThinkingAndContent,
+  runAutonomousLlmChatWithTools,
   sendLocalLlmChat,
+  type AutonomousToolDefinition,
   type LlmChatMessage,
 } from '../utils/localBackends';
+import {
+  readWebpageForAutonomousTool,
+  searchWebForAutonomousTool,
+} from '../utils/webSearchClient';
 import {
   abortBackgroundLlm,
   getEffectiveContextSizeForRuntime,
@@ -145,6 +152,7 @@ interface GroupChatViewProps {
   onOpenLtmView: (sessionId?: string) => void;
   onOpenSettings: () => void;
   onOpenModels: () => void;
+  onOpenQuickModelRouting?: () => void;
   onOpenAiCore?: () => void;
   onOpenModelHub?: (ctx: ModelHubLaunchContext) => void;
   onBack?: () => void;
@@ -204,6 +212,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
   onOpenLtmView,
   onOpenSettings,
   onOpenModels,
+  onOpenQuickModelRouting,
   onOpenAiCore,
   onOpenModelHub,
   onBack,
@@ -1067,7 +1076,10 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     tpsChannelRef.current?.set(null);
     lastTpsUpdateAtRef.current = 0;
 
-    const effectiveSettings = applyPresetSampling(settings, activePreset || undefined);
+    const effectiveSettings: EngineSettings = {
+      ...settings,
+      ...applyPresetSampling(settings, activePreset || undefined),
+    };
     const isLocalGroupRuntime =
       effectiveSettings.activeLlmRuntime === 'llama_native' ||
       effectiveSettings.activeLlmRuntime === 'litert_native';
@@ -1087,8 +1099,42 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       ? activeGroupLocalModel.name || activeGroupLocalModel.fileName
       : undefined;
     let res: { text: string; thinking?: string; model: string } | null = null;
+    const mergeGroupToolRag = (ragRes: UnifiedRagResult) => {
+      setLastGroupRagResult((prev) =>
+        mergeAutonomousToolRagResults(prev ?? unifiedRag, [ragRes])
+      );
+    };
+    const handleGroupStream = (upd: {
+      content: string;
+      thinking: string;
+      isThinking: boolean;
+      tokensPerSec?: number;
+    }) => {
+      if (controller.signal.aborted) return;
+      streamChannelRef.current?.push(upd);
+      const nextPhase = upd.isThinking
+        ? 'thinking'
+        : upd.content
+          ? 'writing'
+          : 'preparing';
+      setStreamPhase((prev) => (prev === nextPhase ? prev : nextPhase));
+      if (
+        typeof upd.tokensPerSec === 'number' &&
+        Number.isFinite(upd.tokensPerSec) &&
+        upd.tokensPerSec > 0
+      ) {
+        const now = performance.now();
+        if (lastTpsUpdateAtRef.current === 0 || now - lastTpsUpdateAtRef.current >= 300) {
+          lastTpsUpdateAtRef.current = now;
+          tpsChannelRef.current?.set(upd.tokensPerSec);
+        }
+      }
+    };
+    const hasGroupVisionInput = apiMessages.some((m) => Boolean(m.images && m.images.length > 0));
+
     if (
       effectiveSettings.activeLlmRuntime === 'aicore' &&
+      !hasGroupVisionInput &&
       effectiveSettings.mlKitGenAi?.enableAgentToolsInChat !== false &&
       isMlKitFeatureUsable('agent', effectiveSettings)
     ) {
@@ -1144,6 +1190,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                     silentPreview: true,
                     settings: effectiveSettings,
                   });
+                  mergeGroupToolRag(ragRes);
                   return ragRes.promptBlock || '관련 로어북 항목 없음';
                 },
               },
@@ -1168,13 +1215,57 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                     activeCharacterId: speaker.id,
                     participantCharacterIds: groupSnapshot.memberCharIds,
                     sessionId: groupSnapshot.id,
+                    ltmEnabled: true,
                     includeLtm: true,
                     includeLore: false,
                     silentPreview: true,
                     settings: effectiveSettings,
                   });
+                  mergeGroupToolRag(ragRes);
                   return ragRes.promptBlock || '관련 장기기억 없음';
                 },
+              },
+              {
+                definition: {
+                  name: 'web_search',
+                  description: 'Search public web for up-to-date information',
+                  parameters: {
+                    type: 'object',
+                    properties: {
+                      query: { type: 'string', description: 'Search query' },
+                      maxResults: { type: 'number', description: 'Max result count' },
+                    },
+                    required: ['query'],
+                  },
+                },
+                execute: async (args: Record<string, unknown>) =>
+                  (await searchWebForAutonomousTool(
+                    effectiveSettings,
+                    String(args.query || ''),
+                    controller.signal,
+                    typeof args.maxResults === 'number' ? args.maxResults : 5
+                  )) as unknown as Record<string, unknown>,
+              },
+              {
+                definition: {
+                  name: 'read_webpage',
+                  description: 'Read clean text from a public webpage URL',
+                  parameters: {
+                    type: 'object',
+                    properties: {
+                      url: { type: 'string', description: 'Target URL' },
+                      maxChars: { type: 'number', description: 'Max characters' },
+                    },
+                    required: ['url'],
+                  },
+                },
+                execute: async (args: Record<string, unknown>) =>
+                  (await readWebpageForAutonomousTool(
+                    effectiveSettings,
+                    String(args.url || ''),
+                    controller.signal,
+                    typeof args.maxChars === 'number' ? args.maxChars : 6000
+                  )) as unknown as Record<string, unknown>,
               },
               {
                 definition: {
@@ -1188,17 +1279,27 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                   scenario: groupSnapshot.customScenario || world?.scenario || '',
                 }),
               },
-            ].filter((tool) =>
-              tool.definition.name === 'search_lorebook' || tool.definition.name === 'search_ltm'
-                ? isMlKitAgentToolEnabled(tool.definition.name, effectiveSettings)
-                : true
-            ),
+            ].filter((tool) => {
+              const name = tool.definition.name;
+              if (
+                (name === 'web_search' || name === 'read_webpage') &&
+                effectiveSettings.autonomousWebSearchEnabled === false
+              ) {
+                return false;
+              }
+              return name === 'search_lorebook' ||
+                name === 'search_ltm' ||
+                name === 'web_search' ||
+                name === 'read_webpage'
+                ? isMlKitAgentToolEnabled(name, effectiveSettings)
+                : true;
+            }),
           });
           if (agentOut.text.trim()) {
             res = {
               text: agentOut.text,
               thinking: '',
-              model: 'Gemini Nano (Agent)',
+              model: 'Gemini Nano · 에이전트',
             };
           }
         }
@@ -1210,6 +1311,146 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       }
     }
 
+    if (
+      !res &&
+      effectiveSettings.activeLlmRuntime !== 'aicore' &&
+      !hasGroupVisionInput &&
+      effectiveSettings.autonomousToolsEnabled !== false
+    ) {
+      const groupAutonomousTools: AutonomousToolDefinition[] = [
+        {
+          name: 'search_lorebook',
+          description: '공유 세계관과 참여 캐릭터 로어북 설정을 검색합니다.',
+          parameters: {
+            type: 'object',
+            properties: { query: { type: 'string', description: '검색할 세계관 · 로어 키워드' } },
+            required: ['query'],
+          },
+          activityLabel: (args) => {
+            const q = String(args.query || '').trim().slice(0, 28);
+            return q ? `로어북 검색 중 · ${q}` : '로어북 검색 중';
+          },
+          execute: async (args) => {
+            const q = String(args.query || '').trim();
+            const ragRes = getUnifiedRagEngine().search({
+              caller: 'autonomous-group-lore',
+              mode: 'group',
+              query: q,
+              activeCharacterId: speaker.id,
+              participantCharacterIds: groupSnapshot.memberCharIds,
+              worldviewId: groupSnapshot.worldviewId,
+              sessionId: groupSnapshot.id,
+              includeLore: true,
+              includeLtm: false,
+              settings: effectiveSettings,
+            });
+            mergeGroupToolRag(ragRes);
+            return ragRes.promptBlock || '관련 로어북 항목 없음';
+          },
+        },
+      ];
+
+      if (Boolean(ltmSettings?.enabled)) {
+        groupAutonomousTools.push({
+          name: 'search_ltm',
+          description: '그룹 대화에서 누적된 장기기억 노드를 검색합니다.',
+          parameters: {
+            type: 'object',
+            properties: { query: { type: 'string', description: '검색할 기억 주제' } },
+            required: ['query'],
+          },
+          activityLabel: (args) => {
+            const q = String(args.query || '').trim().slice(0, 28);
+            return q ? `장기기억 검색 중 · ${q}` : '장기기억 검색 중';
+          },
+          execute: async (args) => {
+            const q = String(args.query || '').trim();
+            const ragRes = getUnifiedRagEngine().search({
+              caller: 'autonomous-group-ltm',
+              mode: 'group',
+              query: q,
+              activeCharacterId: speaker.id,
+              participantCharacterIds: groupSnapshot.memberCharIds,
+              worldviewId: groupSnapshot.worldviewId,
+              sessionId: groupSnapshot.id,
+              includeLore: false,
+              includeLtm: true,
+              ltmEnabled: true,
+              settings: effectiveSettings,
+            });
+            mergeGroupToolRag(ragRes);
+            return ragRes.promptBlock || '관련 장기기억 없음';
+          },
+        });
+      }
+
+      if (effectiveSettings.autonomousWebSearchEnabled !== false) {
+        groupAutonomousTools.push(
+          {
+            name: 'web_search',
+            description: '최신 정보나 현실 사실 확인을 위해 공개 웹을 검색합니다.',
+            parameters: {
+              type: 'object',
+              properties: {
+                query: { type: 'string', description: '검색어' },
+                maxResults: { type: 'number', description: '최대 결과 수' },
+              },
+              required: ['query'],
+            },
+            activityLabel: (args) => {
+              const q = String(args.query || '').trim().slice(0, 28);
+              return q ? `웹 검색 중 · ${q}` : '웹 검색 중';
+            },
+            execute: async (args, sig) =>
+              (await searchWebForAutonomousTool(
+                effectiveSettings,
+                String(args.query || ''),
+                sig,
+                typeof args.maxResults === 'number' ? args.maxResults : 5
+              )) as unknown as Record<string, unknown>,
+          },
+          {
+            name: 'read_webpage',
+            description: '지정한 공개 웹페이지 URL의 본문을 정제해 읽습니다.',
+            parameters: {
+              type: 'object',
+              properties: {
+                url: { type: 'string', description: '웹페이지 주소' },
+                maxChars: { type: 'number', description: '최대 글자 수' },
+              },
+              required: ['url'],
+            },
+            activityLabel: () => '웹문서 읽는 중',
+            execute: async (args, sig) =>
+              (await readWebpageForAutonomousTool(
+                effectiveSettings,
+                String(args.url || ''),
+                sig,
+                typeof args.maxChars === 'number' ? args.maxChars : 6000
+              )) as unknown as Record<string, unknown>,
+          }
+        );
+      }
+
+      const autoOut = await runAutonomousLlmChatWithTools({
+        settings: effectiveSettings,
+        systemInstruction: systemPrompt,
+        messages: apiMessages,
+        tools: groupAutonomousTools,
+        sendChat: sendLocalLlmChat,
+        signal: controller.signal,
+        userPersonaName: userName,
+        activeLocalModelName: activeGroupLocalName,
+        onStream: handleGroupStream,
+        onToolActivity: (lbl) => setStatusMsg(lbl),
+      });
+      res = {
+        text: autoOut.text,
+        thinking: autoOut.thinking,
+        model: autoOut.model,
+      };
+    }
+
     if (!res) {
       res = await sendLocalLlmChat(
         effectiveSettings,
@@ -1217,27 +1458,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
         apiMessages,
         controller.signal,
         userName,
-        (upd) => {
-          if (controller.signal.aborted) return;
-          streamChannelRef.current?.push(upd);
-          const nextPhase = upd.isThinking
-            ? 'thinking'
-            : upd.content
-              ? 'writing'
-              : 'preparing';
-          setStreamPhase((prev) => (prev === nextPhase ? prev : nextPhase));
-          if (
-            typeof upd.tokensPerSec === 'number' &&
-            Number.isFinite(upd.tokensPerSec) &&
-            upd.tokensPerSec > 0
-          ) {
-            const now = performance.now();
-            if (lastTpsUpdateAtRef.current === 0 || now - lastTpsUpdateAtRef.current >= 300) {
-              lastTpsUpdateAtRef.current = now;
-              tpsChannelRef.current?.set(upd.tokensPerSec);
-            }
-          }
-        },
+        handleGroupStream,
         {
           activeLocalModelName: activeGroupLocalName,
           aiCoreSessionId:
@@ -1584,9 +1805,11 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => setModelSheetOpen(true)}
+              onClick={() =>
+                onOpenQuickModelRouting ? onOpenQuickModelRouting() : setModelSheetOpen(true)
+              }
               className="kora-btn-glass kora-press h-9 max-w-[144px] sm:max-w-[200px] px-3 rounded-full text-xs font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-1.5"
-              title="모델 선택 및 1탭 전환"
+              title="모델 · 기능 빠른 전환"
             >
               {isPcServerLlm(settings) ? (
                 <Server className="w-3.5 h-3.5 text-sky-500 shrink-0" />

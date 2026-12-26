@@ -48,7 +48,7 @@ const SOURCE_LABELS: Record<UnifiedRagSourceType, { label: string; cls: string }
 };
 
 const TIER_META: Record<1 | 2 | 3, { title: string; badge: string }> = {
-  1: { title: '1계층 · 핵심 뼈대 / 항상 포함', badge: '핵심' },
+  1: { title: '1계층 · 핵심 뼈대 · 항상 포함', badge: '핵심' },
   2: { title: '2계층 · 직접 관련 검색', badge: '연관 검색' },
   3: { title: '3계층 · 1-hop 연쇄 확장', badge: '1-hop' },
 };
@@ -69,6 +69,26 @@ export const RagContextBadge: React.FC<RagContextBadgeProps> = ({
   const usedTok = result?.totalTokensUsed ?? 0;
   const budgetTok = result?.tokenBudget ?? 0;
   const budgetPct = budgetTok > 0 ? Math.min(100, Math.round((usedTok / budgetTok) * 100)) : 0;
+  const emptyReason = result?.emptyReason;
+  const isWaitingEmpty =
+    ragEnabled &&
+    hitCount === 0 &&
+    (!result || emptyReason === 'no_scoped_data' || emptyReason === 'no_indexed_data');
+  const pillStatusText = !ragEnabled
+    ? '꺼짐'
+    : isWaitingEmpty
+      ? '대기'
+      : `${hitCount}건`;
+
+  const retrievalModeLabel =
+    result?.retrievalMode === 'hybrid_embedding'
+      ? '시맨틱 + 키워드'
+      : '어근 유사도 + 메인 모델 자율 검색';
+
+  const scopedCount =
+    result?.scopedCandidateCount ?? result?.trace?.scopedCandidates ?? 0;
+  const totalIndexed =
+    result?.totalIndexedCount ?? result?.trace?.totalIndexed ?? 0;
 
   const groupedByTier: Array<{ tier: 1 | 2 | 3; items: UnifiedRagHit[] }> = (
     [1, 2, 3] as const
@@ -99,7 +119,7 @@ export const RagContextBadge: React.FC<RagContextBadgeProps> = ({
           }`}
         />
         <span>
-          {label} {ragEnabled ? `${hitCount}건` : '꺼짐'}
+          {label} {pillStatusText}
         </span>
         {ragEnabled && tier3Count > 0 && (
           <span className="px-1.5 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10px] font-semibold">
@@ -130,7 +150,7 @@ export const RagContextBadge: React.FC<RagContextBadgeProps> = ({
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] mt-0.5 truncate">
                   {result
-                    ? `${RUNTIME_LABELS[result.runtimeProfile]} · 후보 ${result.trace.scopedCandidates}/${result.trace.totalIndexed}개 · ${result.trace.durationMs}ms`
+                    ? `${retrievalModeLabel} · ${RUNTIME_LABELS[result.runtimeProfile]} · 후보 ${scopedCount}/${totalIndexed}개 · ${result.trace.durationMs}ms`
                     : '아직 실행된 RAG 검색 결과가 없습니다.'}
                 </p>
               </div>
@@ -147,12 +167,12 @@ export const RagContextBadge: React.FC<RagContextBadgeProps> = ({
             <div className="px-5 pb-3 space-y-2 shrink-0">
               {result && (
                 <div className="rounded-2xl bg-[var(--kora-surface-1)] p-3 space-y-2">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-slate-600 dark:text-[#C4C7C5] font-medium">
-                      적응형 토큰 예산 ({RUNTIME_LABELS[result.runtimeProfile]})
+                  <div className="flex items-center justify-between text-[11px] gap-2">
+                    <span className="text-slate-600 dark:text-[#C4C7C5] font-medium truncate">
+                      적응형 토큰 예산 · {RUNTIME_LABELS[result.runtimeProfile]}
                     </span>
-                    <span className="font-mono tabular-nums text-[var(--kora-accent-text)] font-semibold">
-                      ~{usedTok.toLocaleString()} / {budgetTok.toLocaleString()} tok ({budgetPct}%)
+                    <span className="font-mono tabular-nums text-[var(--kora-accent-text)] font-semibold shrink-0">
+                      ~{usedTok.toLocaleString()} / {budgetTok.toLocaleString()} tok · {budgetPct}%
                     </span>
                   </div>
                   <div className="h-1.5 w-full rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
@@ -167,6 +187,7 @@ export const RagContextBadge: React.FC<RagContextBadgeProps> = ({
                     <span className="kora-badge-accent">
                       1-hop 확장 {result.tierCounts.tier3}
                     </span>
+                    <span className="kora-badge">{retrievalModeLabel}</span>
                   </div>
                 </div>
               )}
@@ -205,16 +226,20 @@ export const RagContextBadge: React.FC<RagContextBadgeProps> = ({
 
             <div className="flex-1 overflow-y-auto px-5 pb-4 space-y-3">
               {groupedByTier.length === 0 ? (
-                <div className="rounded-2xl bg-[var(--kora-surface-1)] p-6 text-center text-xs text-slate-500 dark:text-[#9AA0A6]">
-                  {ragEnabled
-                    ? '이번 턴 스코프에서 참조된 청크가 없습니다.'
-                    : '통합 RAG가 비활성화되어 있습니다.'}
+                <div className="rounded-2xl bg-[var(--kora-surface-1)] p-6 text-center text-xs text-slate-500 dark:text-[#9AA0A6] leading-relaxed">
+                  {!ragEnabled
+                    ? '통합 RAG가 비활성화되어 있습니다.'
+                    : emptyReason === 'no_scoped_data' || emptyReason === 'no_indexed_data'
+                      ? '현재 캐릭터에 등록된 로어북이나 누적된 장기기억이 아직 없습니다. 대화가 쌓여 기억이 생성되거나 로어북을 등록하면 자동 반영됩니다.'
+                      : emptyReason === 'no_query_match'
+                        ? `검색 대상 청크 ${scopedCount}개 중 이번 입력과 직접 겹친 항목이 없습니다. 필요한 경우 메인 모델이 대화 중 스스로 로어북과 기억을 재검색합니다.`
+                        : '아직 실행된 통합 RAG 검색 결과가 없습니다.'}
                 </div>
               ) : (
                 groupedByTier.map((group) => (
                   <div key={group.tier} className="space-y-1.5">
                     <p className="text-[11px] font-semibold text-slate-500 dark:text-[#9AA0A6] px-1">
-                      {TIER_META[group.tier].title} ({group.items.length})
+                      {TIER_META[group.tier].title} · {group.items.length}건
                     </p>
                     <div className="space-y-1.5">
                       {group.items.map((hit) => {
@@ -243,7 +268,7 @@ export const RagContextBadge: React.FC<RagContextBadgeProps> = ({
                             {hit.hopFromTitle && (
                               <p className="text-[10px] text-[var(--kora-accent-text)] flex items-center gap-1">
                                 <GitBranch className="w-3 h-3 shrink-0" />
-                                <span>연쇄 참조 출처: {hit.hopFromTitle}</span>
+                                <span>연쇄 참조 출처 · {hit.hopFromTitle}</span>
                               </p>
                             )}
 
@@ -252,13 +277,13 @@ export const RagContextBadge: React.FC<RagContextBadgeProps> = ({
                             </p>
 
                             {hit.matchedTerms.length > 0 && (
-                              <div className="flex flex-wrap gap-1">
-                                {hit.matchedTerms.slice(0, 4).map((term) => (
+                              <div className="flex flex-wrap gap-1 pt-0.5">
+                                {hit.matchedTerms.map((term, idx) => (
                                   <span
-                                    key={term}
-                                    className="px-1.5 py-0.5 rounded-md bg-[var(--kora-surface-2)] text-[10px] font-mono text-slate-500 dark:text-[#9AA0A6]"
+                                    key={`${hit.chunk.id}-t-${idx}`}
+                                    className="px-1.5 py-0.5 rounded-md bg-black/5 dark:bg-white/[0.06] text-[10px] text-slate-500 dark:text-[#9AA0A6]"
                                   >
-                                    {term}
+                                    #{term}
                                   </span>
                                 ))}
                               </div>

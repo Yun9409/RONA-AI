@@ -66,6 +66,7 @@ import {
 import { sendLocalLlmChat } from '../utils/localBackends';
 import { MlKitImageDescribeButton, MlKitTextAssistBar } from './MlKitAssistWidgets';
 import { CharacterVoiceBankPanel } from './CharacterVoiceBankPanel';
+import { KnowledgeDocumentPanel } from './KnowledgeDocumentPanel';
 import {
   isMlKitAgentToolEnabled,
   isMlKitFeatureUsable,
@@ -3704,6 +3705,15 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
               onNotice={setNotice}
             />
 
+            {/* 캐릭터 전용 참고 문서 지식베이스 */}
+            <KnowledgeDocumentPanel
+              scope="character"
+              targetId={activeChar.id}
+              targetLabel={activeChar.name}
+              settings={settings}
+              onNotice={setNotice}
+            />
+
             {/* Alternate Greetings — each item has AI 수정 + 재생성 */}
             <section className="kora-surface rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
@@ -4783,6 +4793,17 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                 aiTopicPlaceholder="예: 주요 거점, 공동 규약, 지역 역사, 주요 세력..."
                 settings={settings}
                 models={models}
+              />
+            )}
+
+            {/* 공유 세계관 참고 문서 지식베이스 */}
+            {activeWorldview && (
+              <KnowledgeDocumentPanel
+                scope="worldview"
+                targetId={activeWorldview.id}
+                targetLabel={activeWorldview.name}
+                settings={settings}
+                onNotice={setNotice}
               />
             )}
           </div>

@@ -50,6 +50,7 @@ import { evaluateRisuCbs } from '../utils/risuRenderer';
 import {
   getUnifiedRagEngine,
   mergeAutonomousToolRagResults,
+  searchKnowledgeDocsForTool,
   syncUnifiedRagIndex,
   type UnifiedRagResult,
 } from '../utils/unifiedRagEngine';
@@ -840,7 +841,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       activeGroupHistory[activeGroupHistory.length - 1]?.content || '';
     const groupMaxHistory = settings.contextMaxHistoryMessages ?? 20;
 
-    const unifiedRag = getUnifiedRagEngine().search({
+    const unifiedRag = await getUnifiedRagEngine().searchAsync({
       caller: `group:reply:${speaker.name}`,
       mode: 'group',
       query: latestContent,
@@ -861,6 +862,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       sentHistoryWindow: groupMaxHistory,
       settings,
       loreSettings: world?.loreSettings || speaker.loreSettings,
+      includeKnowledgeDocs: true,
       silentPreview: false,
     });
     setLastGroupRagResult(unifiedRag);
@@ -1414,6 +1416,36 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
             });
             mergeGroupToolRag(ragRes);
             return ragRes.promptBlock || '관련 장기기억 없음';
+          },
+        });
+      }
+
+      if (getUnifiedRagEngine().getStats().knowledgeDocChunks > 0) {
+        groupAutonomousTools.push({
+          name: 'search_knowledge_docs',
+          description: '등록된 PDF, TXT, MD 지식 문서에서 세부 근거 본문을 검색합니다.',
+          parameters: {
+            type: 'object',
+            properties: { query: { type: 'string', description: '검색할 문서 주제 또는 키워드' } },
+            required: ['query'],
+          },
+          activityLabel: (args) => {
+            const q = String(args.query || '').trim().slice(0, 28);
+            return q ? `지식 문서 검색 중 · ${q}` : '지식 문서 검색 중';
+          },
+          execute: async (args) => {
+            const q = String(args.query || '').trim();
+            const ragRes = await searchKnowledgeDocsForTool(q, {
+              caller: 'autonomous-group-knowledge-docs',
+              mode: 'group',
+              activeCharacterId: speaker.id,
+              participantCharacterIds: groupSnapshot.memberCharIds,
+              worldviewId: groupSnapshot.worldviewId,
+              settings: effectiveSettings,
+              signal: controller.signal,
+            });
+            mergeGroupToolRag(ragRes);
+            return ragRes.promptBlock || '관련 지식 문서 없음';
           },
         });
       }

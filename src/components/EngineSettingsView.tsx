@@ -55,6 +55,7 @@ import {
   type SettingsDetailPage,
 } from './SettingsHomeMenu';
 import { HomeTileOpacityControl } from './HomeTileOpacityControl';
+import { KnowledgeDocumentPanel } from './KnowledgeDocumentPanel';
 import { clampHomeTileOpacity } from '../utils/tileOpacity';
 import {
   getDesktopBridge,
@@ -1724,7 +1725,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           summary:
             settings.auxiliaryModelRouting?.autoRamGuard === false
               ? '수동 RAM 관리'
-              : `RAM 보호 ON (${settings.auxiliaryModelRouting?.ramThresholdGB ?? 3.5} GB)`,
+              : `RAM 보호 ON · ${settings.auxiliaryModelRouting?.ramThresholdGB ?? 3.5} GB`,
           keywords: ['aux', 'ram', 'guard', 'aicore', '보조', '자동', '전환', '메모리'],
           icon: SETTINGS_DETAIL_ICONS.Layers,
         },
@@ -1949,7 +1950,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
             subtitle={
               settings.auxiliaryModelRouting?.autoRamGuard === false
                 ? '수동 RAM 관리'
-                : `RAM 보호 ON (${settings.auxiliaryModelRouting?.ramThresholdGB ?? 3.5}GB)`
+                : `RAM 보호 ON · ${settings.auxiliaryModelRouting?.ramThresholdGB ?? 3.5} GB`
             }
             open={openBlocks.auxRouting}
             onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, auxRouting: v }))}
@@ -8051,6 +8052,13 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
                 </div>
               </div>
             </CollapsibleBlock>
+
+            <KnowledgeDocumentPanel
+              scope="global"
+              settings={settings}
+              onUpdateSettings={onUpdateSettings}
+              showPcEmbeddingCard={true}
+            />
           </>
         )}
 

@@ -2,6 +2,7 @@ import { DEFAULT_KOREAN_VOICE_ROUTING } from '@rona/core-ai';
 import type {
   AuxiliaryModelRouting,
   CharacterCard,
+  EmbeddingRoutingConfig,
   EngineSettings,
   ImagePrefixPreset,
   LocalModel,
@@ -238,6 +239,15 @@ export const INITIAL_PRESETS: RisuPreset[] = [
   },
 ];
 
+export const DEFAULT_EMBEDDING_ROUTING: EmbeddingRoutingConfig = {
+  enabled: true,
+  provider: 'auto_korean_best',
+  pcModelId: '',
+  customEndpointUrl: '',
+  customModelName: '',
+  customApiKey: '',
+};
+
 export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   theme: 'dark',
   language: 'ko',
@@ -445,4 +455,5 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   auxiliaryModelRouting: DEFAULT_AUXILIARY_MODEL_ROUTING,
   mlKitGenAi: DEFAULT_MLKIT_GENAI_SETTINGS,
   voiceRouting: DEFAULT_KOREAN_VOICE_ROUTING,
+  embeddingRouting: DEFAULT_EMBEDDING_ROUTING,
 };

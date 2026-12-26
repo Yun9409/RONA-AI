@@ -912,6 +912,7 @@ export type MlKitRewriteTone =
 export type MlKitAgentToolId =
   | 'search_lorebook'
   | 'search_ltm'
+  | 'search_knowledge_docs'
   | 'prepare_scene_prompt'
   | 'search_worldview_lore'
   | 'web_search'
@@ -1004,6 +1005,23 @@ export interface ImagePrefixPreset {
 
 export type LlamaMoeMode = 'auto' | 'all_cpu' | 'partial_cpu' | 'off';
 
+export type EmbeddingProviderChoice =
+  | 'auto_korean_best'
+  | 'pc_bge_m3'
+  | 'ondevice_embedding_gemma'
+  | 'mlkit_embedding'
+  | 'openai_compatible_embedding'
+  | 'lexical_only';
+
+export interface EmbeddingRoutingConfig {
+  enabled: boolean;
+  provider: EmbeddingProviderChoice;
+  pcModelId?: string;
+  customEndpointUrl?: string;
+  customModelName?: string;
+  customApiKey?: string;
+}
+
 export interface EngineSettings {
   theme: AppThemeMode;
   /** App-wide UI language (default: 'ko') */
@@ -1028,6 +1046,8 @@ export interface EngineSettings {
   mlKitGenAi?: MlKitGenAiSettings;
   /** Independent multi-engine Korean STT/TTS routing config (decoupled from ML Kit) */
   voiceRouting?: VoiceRoutingConfig;
+  /** Independent unified Korean semantic embedding routing config (decoupled from ML Kit) */
+  embeddingRouting?: EmbeddingRoutingConfig;
   /** Enable autonomous lorebook/LTM/scene tool calls by main LLM (default: true) */
   autonomousToolsEnabled?: boolean;
   /** Enable autonomous web search and webpage reading by main LLM (default: true) */

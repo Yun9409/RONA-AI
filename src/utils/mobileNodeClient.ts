@@ -637,3 +637,211 @@ export function synthesizeSpeechViaPcServer(
     timeoutMs: 120_000,
   });
 }
+
+// ───────────── PC 서버 제로 VRAM 한국어 임베딩 & 문서 파서 API ─────────────
+
+export interface PcEmbeddingStatusResponse {
+  ok: boolean;
+  enabled: boolean;
+  available: boolean;
+  running: boolean;
+  zeroVramCpuOnly: boolean;
+  nGpuLayers: number;
+  port: number;
+  threads: number;
+  contextSize: number;
+  ubatchSize: number;
+  idleUnloadSec: number;
+  binaryPath: string;
+  activeModelId: string;
+  activeModelPath: string;
+  resolvedPooling: 'cls' | 'mean' | 'last';
+  installedModels: Array<{
+    id: string;
+    filename: string;
+    displayName: string;
+    sizeBytes: number;
+    modifiedAt: number;
+    pooling: 'cls' | 'mean' | 'last';
+    dimensions: number;
+  }>;
+  embeddingsDir: string;
+  message: string;
+}
+
+export interface PcEmbeddingCatalogArtifact {
+  id: string;
+  name: string;
+  recommended: boolean;
+  rank: number;
+  dimensions: number;
+  contextLength: number;
+  license: string;
+  queryPrefixRequired: boolean;
+  description: string;
+  sizeHint: string;
+  fileName: string;
+  installed: boolean;
+  targetPath: string;
+}
+
+export interface PcEmbeddingInstallStatus {
+  running: boolean;
+  artifactId: string;
+  artifactName: string;
+  queue: string[];
+  completed: string[];
+  percent: number;
+  message: string;
+  error: string | null;
+  cancelled: boolean;
+  finishedAt: number | null;
+}
+
+export interface PcEmbeddingResponse {
+  object: 'list';
+  data: Array<{
+    object: 'embedding';
+    index: number;
+    embedding: number[];
+  }>;
+  model: string;
+  usage: {
+    prompt_tokens: number;
+    total_tokens: number;
+  };
+}
+
+export interface PcParsedDocumentChunk {
+  index: number;
+  title: string;
+  content: string;
+  pageStart: number;
+  pageEnd: number;
+  charCount: number;
+}
+
+export interface PcParsedDocumentResponse {
+  ok: boolean;
+  fileName: string;
+  format: 'pdf' | 'txt' | 'md';
+  pageCount: number;
+  totalChars: number;
+  removedRepeatedLines: number;
+  scannedOrEmpty?: boolean;
+  warning?: string;
+  chunks: PcParsedDocumentChunk[];
+}
+
+export function fetchPcEmbeddingStatus(
+  settings: PcConnSettings,
+  signal?: AbortSignal
+): Promise<PcEmbeddingStatusResponse> {
+  return serverJson<PcEmbeddingStatusResponse>(settings, '/api/embeddings/status', {
+    timeoutMs: 8000,
+    signal,
+  });
+}
+
+export function fetchPcEmbeddingCatalog(
+  settings: PcConnSettings,
+  signal?: AbortSignal
+): Promise<{
+  ok: boolean;
+  artifacts: PcEmbeddingCatalogArtifact[];
+  installStatus: PcEmbeddingInstallStatus;
+  embeddingsDir: string;
+}> {
+  return serverJson(settings, '/api/embeddings/catalog', {
+    timeoutMs: 10_000,
+    signal,
+  });
+}
+
+export function installPcEmbeddingArtifact(
+  settings: PcConnSettings,
+  ids: string[]
+): Promise<{ accepted: boolean; status: PcEmbeddingInstallStatus; error?: string }> {
+  return serverJson(settings, '/api/embeddings/install', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+    timeoutMs: 15_000,
+  });
+}
+
+export function fetchPcEmbeddingInstallStatus(
+  settings: PcConnSettings
+): Promise<{ ok: boolean } & PcEmbeddingInstallStatus> {
+  return serverJson(settings, '/api/embeddings/install/status', {
+    timeoutMs: 8000,
+  });
+}
+
+export function cancelPcEmbeddingInstall(
+  settings: PcConnSettings
+): Promise<{ ok: boolean } & PcEmbeddingInstallStatus> {
+  return serverJson(settings, '/api/embeddings/install/cancel', {
+    method: 'POST',
+    body: '{}',
+    timeoutMs: 8000,
+  });
+}
+
+export function unloadPcEmbeddingServer(
+  settings: PcConnSettings
+): Promise<{ ok: boolean; running: boolean }> {
+  return serverJson(settings, '/api/embeddings/unload', {
+    method: 'POST',
+    body: '{}',
+    timeoutMs: 10_000,
+  });
+}
+
+export function requestPcEmbeddings(
+  settings: PcConnSettings,
+  payload: {
+    input: string | string[];
+    model?: string;
+    inputRole?: 'query' | 'document';
+    signal?: AbortSignal;
+  }
+): Promise<PcEmbeddingResponse> {
+  const body: Record<string, unknown> = {
+    input: payload.input,
+  };
+  if (payload.model) body.model = payload.model;
+  if (payload.inputRole) body.input_role = payload.inputRole;
+  return serverJson<PcEmbeddingResponse>(settings, '/v1/embeddings', {
+    method: 'POST',
+    body: JSON.stringify(body),
+    timeoutMs: 90_000,
+    signal: payload.signal,
+  });
+}
+
+export function parseDocumentViaPcServer(
+  settings: PcConnSettings,
+  payload: {
+    fileName: string;
+    mimeType?: string;
+    contentBase64?: string;
+    text?: string;
+    chunkChars?: number;
+    overlapChars?: number;
+    signal?: AbortSignal;
+  }
+): Promise<PcParsedDocumentResponse> {
+  return serverJson<PcParsedDocumentResponse>(settings, '/api/rag/parse-document', {
+    method: 'POST',
+    body: JSON.stringify({
+      fileName: payload.fileName,
+      mimeType: payload.mimeType,
+      contentBase64: payload.contentBase64,
+      text: payload.text,
+      chunkChars: payload.chunkChars,
+      overlapChars: payload.overlapChars,
+    }),
+    timeoutMs: 45_000,
+    signal: payload.signal,
+  });
+}

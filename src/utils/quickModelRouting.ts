@@ -1,5 +1,6 @@
 import {
   DEFAULT_AUXILIARY_MODEL_ROUTING,
+  DEFAULT_EMBEDDING_ROUTING,
   DEFAULT_KOREAN_VOICE_ROUTING,
   DEFAULT_MLKIT_GENAI_SETTINGS,
 } from '../data/defaults';
@@ -23,6 +24,7 @@ export function buildPcAllInOneSettingsPatch(settings: EngineSettings): QuickPre
   const prevRouting = settings.auxiliaryModelRouting ?? DEFAULT_AUXILIARY_MODEL_ROUTING;
   const prevMlKit = settings.mlKitGenAi ?? DEFAULT_MLKIT_GENAI_SETTINGS;
   const prevVoice = settings.voiceRouting ?? DEFAULT_KOREAN_VOICE_ROUTING;
+  const prevEmbedding = settings.embeddingRouting ?? DEFAULT_EMBEDDING_ROUTING;
   return {
     needsServerSetup: false,
     patch: {
@@ -35,11 +37,16 @@ export function buildPcAllInOneSettingsPatch(settings: EngineSettings): QuickPre
         ...prevMlKit,
         enabled: false,
       },
-      // 보조 모델은 끄되 한국어 음성(STT/TTS)은 독립 활성 상태로 유지
+      // 보조 모델은 끄되 한국어 음성(STT/TTS)과 PC BGE-M3 임베딩은 독립 활성 상태로 유지
       voiceRouting: {
         ...prevVoice,
         enabled: true,
         koreanLanguageLock: true,
+      },
+      embeddingRouting: {
+        ...prevEmbedding,
+        enabled: true,
+        provider: prevEmbedding.provider === 'lexical_only' ? 'auto_korean_best' : prevEmbedding.provider || 'auto_korean_best',
       },
       auxiliaryModelRouting: {
         ...prevRouting,

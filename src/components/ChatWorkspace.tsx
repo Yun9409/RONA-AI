@@ -82,6 +82,7 @@ import { retrieveLocalContext } from '../utils/localRag';
 import {
   getUnifiedRagEngine,
   mergeAutonomousToolRagResults,
+  searchKnowledgeDocsForTool,
   syncUnifiedRagIndex,
   type UnifiedRagResult,
 } from '../utils/unifiedRagEngine';
@@ -1015,11 +1016,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const resolveEffectiveSoloSettings = () =>
     isPcServerLlm(settings) ? buildServerLlmSettings(settings) : settings;
 
-  const runSoloUnifiedRag = (
+  const buildSoloUnifiedRagOptions = (
     historySource: ChatMessage[],
     queryText: string,
-    silentPreview: boolean
-  ): UnifiedRagResult | null => {
+    silentPreview: boolean,
+    signal?: AbortSignal
+  ) => {
     if (!activeChar) return null;
     const effectiveSettings = resolveEffectiveSoloSettings();
     syncUnifiedRagIndex(characters, worldviews, ltmMemories, {
@@ -1043,9 +1045,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           }
         : baseLoreSettings;
     const rawMaxLtm = ltmSettings?.enabled ? ltmSettings.maxInjectedMemories : 0;
-    return getUnifiedRagEngine().search({
+    const hasKnowledgeDocs = getUnifiedRagEngine().getStats().knowledgeDocChunks > 0;
+    return {
       caller: 'chat:solo',
-      mode: 'solo',
+      mode: 'solo' as const,
       query: queryText,
       recentTurns: activeTurns.map((m) => m.content),
       keywords: [activeChar.name, ...(activeChar.tags || [])].filter(Boolean),
@@ -1064,9 +1067,32 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       loreSettings: effectiveLoreSettings,
       includeLore: charxEnabled,
       includeLtm: Boolean(ltmSettings?.enabled),
-      enabled: charxEnabled || Boolean(ltmSettings?.enabled),
+      includeKnowledgeDocs: true,
+      enabled: charxEnabled || Boolean(ltmSettings?.enabled) || hasKnowledgeDocs,
       silentPreview,
-    });
+      signal,
+    };
+  };
+
+  const runSoloUnifiedRag = (
+    historySource: ChatMessage[],
+    queryText: string,
+    silentPreview: boolean
+  ): UnifiedRagResult | null => {
+    const opts = buildSoloUnifiedRagOptions(historySource, queryText, silentPreview);
+    if (!opts) return null;
+    return getUnifiedRagEngine().search(opts);
+  };
+
+  const runSoloUnifiedRagAsync = async (
+    historySource: ChatMessage[],
+    queryText: string,
+    silentPreview: boolean,
+    signal?: AbortSignal
+  ): Promise<UnifiedRagResult | null> => {
+    const opts = buildSoloUnifiedRagOptions(historySource, queryText, silentPreview, signal);
+    if (!opts) return null;
+    return getUnifiedRagEngine().searchAsync(opts);
   };
 
   const unifiedRagResult = useMemo(
@@ -1949,7 +1975,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
       const lastQueryForRun =
         [...historyToSend].reverse().find((m) => m.role === 'user')?.content || '';
-      const turnRagResult = runSoloUnifiedRag(historyToSend, lastQueryForRun, false);
+      const turnRagResult = await runSoloUnifiedRagAsync(
+        historyToSend,
+        lastQueryForRun,
+        false,
+        controller.signal
+      );
       setLastTurnRagResult(turnRagResult);
       const promptBundleForRun = compilePromptBundleForHistory(
         historyToSend,
@@ -2271,7 +2302,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     }
                     return (
                       toolName !== 'search_worldview_lore' &&
-                      isMlKitAgentToolEnabled(toolName, effectiveChatSettings)
+                      (toolName === 'search_knowledge_docs' ||
+                        isMlKitAgentToolEnabled(toolName, effectiveChatSettings))
                     );
                   }),
                 });
@@ -2373,6 +2405,38 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   });
                   mergeToolRagHit(ragRes);
                   return ragRes.promptBlock || '관련 장기기억 없음';
+                },
+              });
+            }
+
+            if (
+              getUnifiedRagEngine().getStats().knowledgeDocChunks > 0 &&
+              allowToolByAgent('search_knowledge_docs')
+            ) {
+              autonomousTools.push({
+                name: 'search_knowledge_docs',
+                description: '등록된 PDF, TXT, MD 지식 문서에서 세부 근거 본문을 검색합니다.',
+                parameters: {
+                  type: 'object',
+                  properties: { query: { type: 'string', description: '검색할 문서 주제 또는 키워드' } },
+                  required: ['query'],
+                },
+                activityLabel: (args) => {
+                  const q = String(args.query || '').trim().slice(0, 28);
+                  return q ? `지식 문서 검색 중 · ${q}` : '지식 문서 검색 중';
+                },
+                execute: async (args) => {
+                  const q = String(args.query || '').trim();
+                  const ragRes = await searchKnowledgeDocsForTool(q, {
+                    caller: 'autonomous-knowledge-docs',
+                    mode: 'solo',
+                    activeCharacterId: activeChar.id,
+                    worldviewId: linkedWorldview?.id,
+                    settings: effectiveChatSettings,
+                    signal: controller.signal,
+                  });
+                  mergeToolRagHit(ragRes);
+                  return ragRes.promptBlock || '관련 지식 문서 없음';
                 },
               });
             }

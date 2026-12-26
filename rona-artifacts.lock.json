@@ -356,17 +356,17 @@
       ]
     },
     "rona-core-rag-ltm": {
-      "version": "1.0.4",
-      "tag": "v1.0.4",
+      "version": "1.0.5",
+      "tag": "v1.0.5",
       "repo": "Yun9409/rona-core-rag-ltm",
       "kind": "npm-tgz",
       "npmName": "@rona/core-rag-ltm",
       "assets": [
         {
-          "name": "rona-core-rag-ltm-1.0.4.tgz",
-          "url": "https://github.com/Yun9409/rona-core-rag-ltm/releases/download/v1.0.4/rona-core-rag-ltm-1.0.4.tgz",
-          "size": 62173,
-          "sha256": "6621f1fc1e57148df52582e21a71ed32d645812a4e2a32c38f0dc736e9ba7ad6"
+          "name": "rona-core-rag-ltm-1.0.5.tgz",
+          "url": "https://github.com/Yun9409/rona-core-rag-ltm/releases/download/v1.0.5/rona-core-rag-ltm-1.0.5.tgz",
+          "size": 65436,
+          "sha256": "df9a8815a0835e91a0fe2151680eea4cb6a794a19f14460788ae8a7960bd40a1"
         }
       ]
     },

@@ -94,6 +94,7 @@ export const DEFAULT_CUSTOM_AGENTS: KoraCustomAgent[] = [
     toolIds: [
       'search_lorebook',
       'search_ltm',
+      'search_knowledge_docs',
       'web_search',
       'read_webpage',
       'prepare_scene_prompt',
@@ -118,6 +119,15 @@ export const LEGACY_SEED_STORY_ASSISTANT_TOOL_IDS: MlKitAgentToolId[] = [
   'search_worldview_lore',
 ];
 
+export const LEGACY_SEED_STORY_ASSISTANT_TOOL_IDS_V2: MlKitAgentToolId[] = [
+  'search_lorebook',
+  'search_ltm',
+  'web_search',
+  'read_webpage',
+  'prepare_scene_prompt',
+  'search_worldview_lore',
+];
+
 export function normalizeCustomAgent(agent: KoraCustomAgent): KoraCustomAgent {
   if (!agent) return agent;
   const def = DEFAULT_CUSTOM_AGENTS.find((d) => d.id === agent.id);
@@ -125,7 +135,8 @@ export function normalizeCustomAgent(agent: KoraCustomAgent): KoraCustomAgent {
   const isDefaultSeedToolIds =
     Boolean(def) &&
     (toolIdsJson === JSON.stringify(def!.toolIds || []) ||
-      toolIdsJson === JSON.stringify(LEGACY_SEED_STORY_ASSISTANT_TOOL_IDS));
+      toolIdsJson === JSON.stringify(LEGACY_SEED_STORY_ASSISTANT_TOOL_IDS) ||
+      toolIdsJson === JSON.stringify(LEGACY_SEED_STORY_ASSISTANT_TOOL_IDS_V2));
   const isDefaultSeedCopy =
     Boolean(def) &&
     agent.id === 'agent-story-assistant' &&

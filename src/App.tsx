@@ -1374,6 +1374,9 @@ export default function App() {
         syncUnifiedRagIndex(characters, groupWorldviews, ltmMemories)
       )
       .catch(() => undefined);
+    void import('./utils/koreanDocumentStore')
+      .then(({ hydrateKnowledgeDocumentsToRag }) => hydrateKnowledgeDocumentsToRag())
+      .catch(() => undefined);
   }, [characters, groupWorldviews, ltmMemories, storageHydrated]);
 
   const handleAddAutoLtmMemory = useCallback((node: LtmMemoryNode) => {

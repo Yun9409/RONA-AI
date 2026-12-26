@@ -45,6 +45,10 @@ const SOURCE_LABELS: Record<UnifiedRagSourceType, { label: string; cls: string }
     label: '장기기억',
     cls: 'bg-amber-500/15 text-amber-600 dark:text-amber-300',
   },
+  knowledge_doc: {
+    label: '문서',
+    cls: 'bg-violet-500/15 text-violet-600 dark:text-violet-300',
+  },
 };
 
 const TIER_META: Record<1 | 2 | 3, { title: string; badge: string }> = {
@@ -81,9 +85,11 @@ export const RagContextBadge: React.FC<RagContextBadgeProps> = ({
       : `${hitCount}건`;
 
   const retrievalModeLabel =
-    result?.retrievalMode === 'hybrid_embedding'
-      ? '시맨틱 + 키워드'
-      : '어근 유사도 + 메인 모델 자율 검색';
+    result?.retrievalMode === 'hybrid_rrf'
+      ? '하이브리드 벡터 · 어간 검색'
+      : result?.retrievalMode === 'hybrid_embedding'
+        ? '시맨틱 + 키워드'
+        : '어근 유사도 + 메인 모델 자율 검색';
 
   const scopedCount =
     result?.scopedCandidateCount ?? result?.trace?.scopedCandidates ?? 0;

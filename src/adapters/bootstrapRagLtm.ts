@@ -9,6 +9,10 @@ import {
 } from '@rona/core-ai';
 import { configureRagLtmAdapters } from '@rona/core-rag-ltm';
 import { runWithAuxiliaryRouting, sendLocalLlmChat } from '../utils/pcServerRouting';
+import {
+  embedTextsUnified,
+  isUnifiedSemanticEmbeddingUsable,
+} from '../utils/unifiedEmbeddingRouter';
 
 let ragLtmInitialized = false;
 
@@ -24,6 +28,18 @@ export function ensureRagLtmBootstrapped(): void {
       isMlKitFeatureUsable,
       embedWithMlKit,
       cosineSimilarity,
+      isSemanticEmbeddingUsable: (settings) => isUnifiedSemanticEmbeddingUsable(settings),
+      embedTexts: async (texts, opts) => {
+        const res = await embedTextsUnified(texts, {
+          role: opts?.role,
+          settings: opts?.settings,
+          signal: opts?.signal,
+        });
+        return {
+          vectors: res.vectors,
+          provider: res.provider,
+        };
+      },
     },
     llm: {
       sendLocalLlmChat,

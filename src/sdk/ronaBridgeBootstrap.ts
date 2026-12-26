@@ -826,6 +826,8 @@ export function buildRonaBootstrapScript(options: {
       },
       listElevenLabsVoices: function (params) { return sendRpc('voice.listElevenLabsVoices', params || {}); },
       pullElevenLabs: function (payload) { return sendRpc('voice.pullElevenLabs', payload || {}); },
+      exportVoiceToDownloads: function (params) { return sendRpc('voice.exportVoiceToDownloads', params || {}); },
+      openVoicesFolder: function () { return sendRpc('voice.openVoicesFolder'); },
       getRouting: function () { return sendRpc('voice.getRouting'); },
       updateRouting: function (patch) { return sendRpc('voice.updateRouting', patch || {}); },
       previewSpeak: function (payload) { return sendRpc('voice.previewSpeak', payload || {}); },
@@ -865,6 +867,52 @@ export function buildRonaBootstrapScript(options: {
       openNativeBrowser: function (payload) { return sendRpc('webui.openNativeBrowser', payload || {}); },
       drainCapturedImages: function () { return sendRpc('webui.drainCapturedImages'); },
       importCapturedToGallery: function (payload) { return sendRpc('webui.importCapturedToGallery', payload || {}); }
+    },
+    groupChat: {
+      getState: function () { return sendRpc('groupChat.getState'); },
+      listSessions: function () { return sendRpc('groupChat.listSessions'); },
+      saveSession: function (session) { return sendRpc('groupChat.saveSession', { session: session }); },
+      deleteSession: function (id) { return sendRpc('groupChat.deleteSession', { id: id }); },
+      listWorldviews: function () { return sendRpc('groupChat.listWorldviews'); },
+      saveWorldview: function (wv) { return sendRpc('groupChat.saveWorldview', { worldview: wv, wv: wv }); },
+      deleteWorldview: function (id) { return sendRpc('groupChat.deleteWorldview', { id: id }); },
+      runTurn: function (params) { return sendRpc('groupChat.runTurn', params || {}); },
+      stopTurn: function () { return sendRpc('groupChat.stopTurn'); },
+      speakMessage: function (params) { return sendRpc('groupChat.speakMessage', params || {}); }
+    },
+    memoryDocs: {
+      getMemoryState: function () { return sendRpc('memoryDocs.getMemoryState'); },
+      upsertMemories: function (nodes) { return sendRpc('memoryDocs.upsertMemories', { nodes: nodes || [] }); },
+      deleteMemories: function (ids) { return sendRpc('memoryDocs.deleteMemories', { ids: Array.isArray(ids) ? ids : [] }); },
+      updateMemorySettings: function (patch) { return sendRpc('memoryDocs.updateMemorySettings', patch || {}); },
+      consolidateNow: function (params) { return sendRpc('memoryDocs.consolidateNow', params || {}); },
+      listDocuments: function () { return sendRpc('memoryDocs.listDocuments'); },
+      importDocument: function (params) { return sendRpc('memoryDocs.importDocument', params || {}); },
+      deleteDocument: function (docId) { return sendRpc('memoryDocs.deleteDocument', { docId: docId }); },
+      searchKnowledge: function (params) { return sendRpc('memoryDocs.searchKnowledge', params || {}); }
+    },
+    presets: {
+      listPresets: function () { return sendRpc('presets.listPresets'); },
+      getActivePresetId: function () { return sendRpc('presets.getActivePresetId'); },
+      setActivePresetId: function (id) { return sendRpc('presets.setActivePresetId', { id: id == null ? null : id }); },
+      savePreset: function (preset) { return sendRpc('presets.savePreset', { preset: preset || {} }); },
+      deletePreset: function (id) { return sendRpc('presets.deletePreset', { id: id }); },
+      importPresetJson: function (jsonText) {
+        return sendRpc('presets.importPresetJson', typeof jsonText === 'string' ? { jsonText: jsonText } : (jsonText || {}));
+      },
+      exportPresetJson: function (id) { return sendRpc('presets.exportPresetJson', { id: id }); }
+    },
+    deviceSync: {
+      getState: function () { return sendRpc('deviceSync.getState'); },
+      updatePcServerConfig: function (patch) { return sendRpc('deviceSync.updatePcServerConfig', patch || {}); },
+      testPcConnection: function () { return sendRpc('deviceSync.testPcConnection'); },
+      getPcAdminSnapshot: function () { return sendRpc('deviceSync.getPcAdminSnapshot'); },
+      triggerPcRuntimeAction: function (params) { return sendRpc('deviceSync.triggerPcRuntimeAction', params || {}); },
+      triggerPcRemoteUpdate: function (params) { return sendRpc('deviceSync.triggerPcRemoteUpdate', params || {}); },
+      getMobileNodeState: function () { return sendRpc('deviceSync.getMobileNodeState'); },
+      updateMobileNodeConfig: function (patch) { return sendRpc('deviceSync.updateMobileNodeConfig', patch || {}); },
+      getSyncStatus: function () { return sendRpc('deviceSync.getSyncStatus'); },
+      runManualSync: function (params) { return sendRpc('deviceSync.runManualSync', params || {}); }
     },
     storage: {
       get: function (key, opts) { return sendRpc('storage.get', { key: key, scope: (opts && opts.scope) || 'app' }); },

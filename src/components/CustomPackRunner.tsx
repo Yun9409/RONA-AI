@@ -106,6 +106,18 @@ interface CustomPackRunnerProps {
   onDeleteCharacter?: (id: string) => void;
   presets?: RisuPreset[];
   activePresetId?: string;
+  onSelectPreset?: (id: string) => void;
+  onAddPreset?: (preset: RisuPreset) => void;
+  onUpdatePreset?: (preset: RisuPreset) => void;
+  onDeletePreset?: (id: string) => void;
+  groupSessions?: import('../types/studio').GroupChatSession[];
+  onSaveGroupSession?: (session: import('../types/studio').GroupChatSession) => void;
+  onDeleteGroupSession?: (id: string) => void;
+  worldviews?: import('../types/studio').GroupWorldview[];
+  onSaveWorldview?: (wv: import('../types/studio').GroupWorldview) => void;
+  onDeleteWorldview?: (id: string) => void;
+  ltmSettings?: import('../types/studio').LtmSettings;
+  onUpdateLtmSettings?: (patch: Partial<import('../types/studio').LtmSettings>) => void;
   onAddModel?: (model: LocalModel) => void;
   onDeleteModel?: (id: string) => void;
   modelHubContext?: ModelHubLaunchContext | null;
@@ -137,6 +149,18 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
   onDeleteCharacter,
   presets = [],
   activePresetId = '',
+  onSelectPreset,
+  onAddPreset,
+  onUpdatePreset,
+  onDeletePreset,
+  groupSessions = [],
+  onSaveGroupSession,
+  onDeleteGroupSession,
+  worldviews = [],
+  onSaveWorldview,
+  onDeleteWorldview,
+  ltmSettings,
+  onUpdateLtmSettings,
   onAddModel,
   onDeleteModel,
   modelHubContext = null,
@@ -374,6 +398,30 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
   presetsRef.current = presets;
   const activePresetIdRef = useRef(activePresetId);
   activePresetIdRef.current = activePresetId;
+  const onSelectPresetRef = useRef(onSelectPreset);
+  onSelectPresetRef.current = onSelectPreset;
+  const onAddPresetRef = useRef(onAddPreset);
+  onAddPresetRef.current = onAddPreset;
+  const onUpdatePresetRef = useRef(onUpdatePreset);
+  onUpdatePresetRef.current = onUpdatePreset;
+  const onDeletePresetRef = useRef(onDeletePreset);
+  onDeletePresetRef.current = onDeletePreset;
+  const groupSessionsRef = useRef(groupSessions);
+  groupSessionsRef.current = groupSessions;
+  const onSaveGroupSessionRef = useRef(onSaveGroupSession);
+  onSaveGroupSessionRef.current = onSaveGroupSession;
+  const onDeleteGroupSessionRef = useRef(onDeleteGroupSession);
+  onDeleteGroupSessionRef.current = onDeleteGroupSession;
+  const worldviewsRef = useRef(worldviews);
+  worldviewsRef.current = worldviews;
+  const onSaveWorldviewRef = useRef(onSaveWorldview);
+  onSaveWorldviewRef.current = onSaveWorldview;
+  const onDeleteWorldviewRef = useRef(onDeleteWorldview);
+  onDeleteWorldviewRef.current = onDeleteWorldview;
+  const ltmSettingsRef = useRef(ltmSettings);
+  ltmSettingsRef.current = ltmSettings;
+  const onUpdateLtmSettingsRef = useRef(onUpdateLtmSettings);
+  onUpdateLtmSettingsRef.current = onUpdateLtmSettings;
   const onAddModelRef = useRef(onAddModel);
   onAddModelRef.current = onAddModel;
   const onDeleteModelRef = useRef(onDeleteModel);
@@ -499,6 +547,25 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
       onDeleteCharacter: (id) => onDeleteCharacterRef.current?.(id),
       getPresets: () => presetsRef.current,
       getActivePresetId: () => activePresetIdRef.current,
+      onSelectPreset: (id) => onSelectPresetRef.current?.(id),
+      onAddPreset: (p) => onAddPresetRef.current?.(p),
+      onUpdatePreset: (p) => onUpdatePresetRef.current?.(p),
+      onDeletePreset: (id) => onDeletePresetRef.current?.(id),
+      getGroupSessions: () => groupSessionsRef.current,
+      onSaveGroupSession: (s) => onSaveGroupSessionRef.current?.(s),
+      onDeleteGroupSession: (id) => onDeleteGroupSessionRef.current?.(id),
+      getWorldviews: () => worldviewsRef.current,
+      onSaveWorldview: (w) => onSaveWorldviewRef.current?.(w),
+      onDeleteWorldview: (id) => onDeleteWorldviewRef.current?.(id),
+      getLtmSettings: () =>
+        ltmSettingsRef.current || {
+          enabled: true,
+          autoSummarize: true,
+          turnInterval: 4,
+          maxInjectedMemories: 6,
+          includeCharToCharInSolo: true,
+        },
+      onUpdateLtmSettings: (patch) => onUpdateLtmSettingsRef.current?.(patch),
       onAddModel: (m) => onAddModelRef.current?.(m),
       onDeleteModel: (id) => onDeleteModelRef.current?.(id),
       getModelHubLaunchContext: () => modelHubContextRef.current,

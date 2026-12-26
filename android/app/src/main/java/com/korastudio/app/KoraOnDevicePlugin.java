@@ -21617,6 +21617,106 @@ public class KoraOnDevicePlugin extends Plugin {
         });
     }
 
+    @PluginMethod
+    public void saveVoiceWavToVisibleStorage(PluginCall call) {
+        final String rawBase64 = call.getString("wavBase64", "");
+        final String rawFileName = call.getString("fileName", "voice.wav");
+        final Context rawCtx = getContext();
+        final Context appCtx = rawCtx != null
+            ? (rawCtx.getApplicationContext() != null ? rawCtx.getApplicationContext() : rawCtx)
+            : null;
+        if (appCtx == null) {
+            call.reject("안드로이드 컨텍스트를 사용할 수 없습니다.");
+            return;
+        }
+        if (rawBase64 == null || rawBase64.trim().isEmpty()) {
+            call.reject("저장할 WAV 오디오 데이터가 비어 있습니다.");
+            return;
+        }
+        final String strippedBase64 = rawBase64.contains(",")
+            ? rawBase64.substring(rawBase64.indexOf(',') + 1).trim()
+            : rawBase64.trim();
+        final String cleanedName = (rawFileName == null ? "voice.wav" : rawFileName.trim())
+            .replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]+", "_")
+            .replaceAll("\\s+", "_");
+        final String finalFileName = cleanedName.toLowerCase(java.util.Locale.ROOT).endsWith(".wav")
+            ? (cleanedName.length() > 4 ? cleanedName : "voice.wav")
+            : ((cleanedName.isEmpty() ? "voice" : cleanedName) + ".wav");
+
+        IO_EXECUTOR.execute(() -> {
+            try {
+                final byte[] wavBytes = Base64.decode(strippedBase64, Base64.DEFAULT);
+                if (wavBytes == null || wavBytes.length == 0) {
+                    call.reject("WAV 오디오 디코딩에 실패했습니다.");
+                    return;
+                }
+
+                // 1) App-private rona_vault/voices/<fileName>
+                final File vaultRoot = getKoraVaultRoot(appCtx);
+                final File vaultVoicesDir = new File(vaultRoot, "voices");
+                if (!vaultVoicesDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    vaultVoicesDir.mkdirs();
+                }
+                final File vaultFile = new File(vaultVoicesDir, finalFileName);
+                try (FileOutputStream fos = new FileOutputStream(vaultFile)) {
+                    fos.write(wavBytes);
+                    fos.flush();
+                }
+
+                // 2) Visible Download/RONA/voices/<fileName> via MediaStore.Downloads
+                final String visibleRelativePath = "Download/RONA/voices/" + finalFileName;
+                String mediaUriStr = "";
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    final ContentValues cv = new ContentValues();
+                    cv.put(MediaStore.Downloads.DISPLAY_NAME, finalFileName);
+                    cv.put(MediaStore.Downloads.MIME_TYPE, "audio/wav");
+                    cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/RONA/voices");
+                    cv.put(MediaStore.Downloads.IS_PENDING, 1);
+                    final Uri inserted = appCtx.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    if (inserted != null) {
+                        try (OutputStream os = appCtx.getContentResolver().openOutputStream(inserted)) {
+                            if (os != null) {
+                                os.write(wavBytes);
+                                os.flush();
+                            }
+                        }
+                        final ContentValues readyCv = new ContentValues();
+                        readyCv.put(MediaStore.Downloads.IS_PENDING, 0);
+                        appCtx.getContentResolver().update(inserted, readyCv, null, null);
+                        mediaUriStr = inserted.toString();
+                    }
+                } else {
+                    final File pubDl = new File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        "RONA/voices"
+                    );
+                    if (!pubDl.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        pubDl.mkdirs();
+                    }
+                    final File pubFile = new File(pubDl, finalFileName);
+                    try (FileOutputStream fos = new FileOutputStream(pubFile)) {
+                        fos.write(wavBytes);
+                        fos.flush();
+                    }
+                    mediaUriStr = Uri.fromFile(pubFile).toString();
+                }
+
+                final JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("fileName", finalFileName);
+                ret.put("savedFilePath", visibleRelativePath);
+                ret.put("vaultPath", vaultFile.getAbsolutePath());
+                ret.put("mediaUri", mediaUriStr);
+                ret.put("sizeBytes", wavBytes.length);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                call.reject("WAV 파일 저장 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            }
+        });
+    }
+
     @Override
     protected void handleOnDestroy() {
         Context rawCtx = getContext();

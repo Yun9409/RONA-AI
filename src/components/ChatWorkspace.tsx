@@ -217,10 +217,7 @@ import {
 } from './ChatPerfPrimitives';
 import { CharacterConfigModal } from './CharacterConfigModal';
 import { ChatFormattedText } from './ChatFormattedText';
-import {
-  PresetRegexControlList,
-  PresetToggleControlList,
-} from './PresetToggleControlList';
+import { toggleMultiSelectIndex } from '../utils/risupCodec';
 import { UnifiedGalleryPickerModal } from './UnifiedGalleryPickerModal';
 import { RagContextBadge } from './RagContextBadge';
 import {
@@ -3876,15 +3873,186 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   ).length;
   const activeRegexCount = allRegexScripts.filter((r) => r.enabled).length;
 
-  const renderToggleControlList = (list: PresetToggle[], isCharModule: boolean) => (
-    <PresetToggleControlList
-      toggles={list}
-      filterQuery={presetFilter}
-      onUpdateToggle={(toggleId, patch) =>
-        updatePresetToggleField(toggleId, patch, isCharModule)
-      }
-    />
-  );
+  const renderToggleControlList = (list: PresetToggle[], isCharModule: boolean) => {
+    const q = presetFilter.trim().toLowerCase();
+    const filtered = q
+      ? list.filter((t) =>
+          `${t.label} ${t.key} ${t.group} ${(t.options || []).join(' ')}`
+            .toLowerCase()
+            .includes(q)
+        )
+      : list;
+    if (filtered.length === 0) {
+      return (
+        <div className="kora-glass-tile p-6 text-center text-xs text-slate-500 dark:text-slate-400 rounded-xl border-dashed">
+          {q ? '검색 결과와 일치하는 설정이 없습니다.' : '표시할 설정 항목이 없습니다.'}
+        </div>
+      );
+    }
+    return (
+      <>
+        {filtered.map((toggle) => {
+          if (toggle.kind === 'divider' || toggle.kind === 'group') {
+            return (
+              <div
+                key={toggle.id}
+                className="pt-2.5 pb-1 px-1 flex items-center gap-2 border-b border-slate-200/60 dark:border-white/[0.08]"
+              >
+                <span className="text-xs font-bold tracking-wide text-slate-700 dark:text-slate-200">
+                  {toggle.label}
+                </span>
+              </div>
+            );
+          }
+          if (toggle.kind === 'caption') {
+            return (
+              <div
+                key={toggle.id}
+                className="kora-glass-tile px-3.5 py-2.5 rounded-xl text-xs text-slate-600 dark:text-slate-300 leading-relaxed"
+              >
+                {toggle.label}
+              </div>
+            );
+          }
+          if (toggle.kind === 'select' && toggle.options && toggle.options.length > 0) {
+            const curVal = toggle.value ?? '0';
+            const isMulti = Boolean(toggle.multiSelect);
+            const selectedIndices = parseMultiSelectIndices(curVal, toggle.options.length);
+            return (
+              <div key={toggle.id} className="kora-glass-tile p-3.5 rounded-xl space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{toggle.label}</p>
+                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                      {toggle.group} · {toggle.key}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isMulti) {
+                        const firstIdx = selectedIndices[0] ?? '0';
+                        const firstLabel = toggle.options?.[Number(firstIdx)] || firstIdx;
+                        updatePresetToggleField(toggle.id, {
+                          multiSelect: false,
+                          value: firstIdx,
+                          enabled: firstIdx !== '0',
+                          promptSnippet: `${toggle.label}: ${firstLabel}`,
+                        }, isCharModule);
+                      } else {
+                        updatePresetToggleField(toggle.id, { multiSelect: true }, isCharModule);
+                      }
+                    }}
+                    className={`h-7 px-2.5 rounded-lg text-[10px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                      isMulti
+                        ? 'border-[#3B9EFF]/55 bg-[#3B9EFF]/14 text-[#1A7FE8] dark:text-[#7CC4FF]'
+                        : 'kora-btn-glass text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {isMulti ? '다중선택 켜짐' : '다중선택'}
+                  </button>
+                </div>
+                {!isMulti ? (
+                  <select
+                    value={selectedIndices[0] ?? '0'}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      const optLabel = toggle.options?.[Number(nextVal)] || nextVal;
+                      updatePresetToggleField(toggle.id, {
+                        value: nextVal,
+                        enabled: nextVal !== '0',
+                        promptSnippet: `${toggle.label}: ${optLabel}`,
+                      }, isCharModule);
+                    }}
+                    className="kora-input w-full h-10 px-3 rounded-xl text-xs text-slate-900 dark:text-slate-100"
+                  >
+                    {toggle.options.map((opt, oIdx) => (
+                      <option key={`${toggle.id}-opt-${oIdx}`} value={String(oIdx)}>{opt}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {toggle.options.map((opt, oIdx) => {
+                      const idxStr = String(oIdx);
+                      const active = selectedIndices.includes(idxStr);
+                      return (
+                        <button
+                          key={`${toggle.id}-mopt-${oIdx}`}
+                          type="button"
+                          onClick={() => {
+                            const nextVal = toggleMultiSelectIndex(curVal, idxStr, toggle.options || []);
+                            updatePresetToggleField(toggle.id, { value: nextVal, enabled: nextVal !== '0' }, isCharModule);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs border transition-colors whitespace-nowrap shrink-0 ${
+                            active
+                              ? 'bg-[#3B9EFF]/14 border-[#3B9EFF]/55 text-[#1A7FE8] dark:text-[#7CC4FF] font-semibold'
+                              : 'kora-btn-glass text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          }
+          if (toggle.kind === 'text' || toggle.kind === 'number') {
+            return (
+              <div key={toggle.id} className="kora-glass-tile p-3.5 rounded-xl space-y-2">
+                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{toggle.label}</p>
+                <input
+                  type="text"
+                  inputMode={toggle.kind === 'number' ? 'decimal' : 'text'}
+                  value={toggle.value ?? ''}
+                  onChange={(e) =>
+                    updatePresetToggleField(toggle.id, {
+                      value: e.target.value,
+                      enabled: Boolean(e.target.value.trim()),
+                      promptSnippet: e.target.value,
+                    }, isCharModule)
+                  }
+                  placeholder={`${toggle.label} 입력`}
+                  className="kora-input w-full h-9 px-3 rounded-xl text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            );
+          }
+          return (
+            <div key={toggle.id} className="kora-glass-tile flex items-center justify-between gap-4 p-3.5 rounded-xl">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{toggle.label}</p>
+                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                  {toggle.group} · {toggle.key}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={toggle.enabled}
+                onClick={() =>
+                  updatePresetToggleField(toggle.id, {
+                    enabled: !toggle.enabled,
+                    value: !toggle.enabled ? '1' : '0',
+                  }, isCharModule)
+                }
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                  toggle.enabled ? 'bg-[#3B9EFF]' : 'bg-slate-300/80 dark:bg-white/15'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                    toggle.enabled ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+          );
+        })}
+      </>
+    );
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden relative">
@@ -5614,18 +5782,52 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               {presetTab === 'module' &&
                 renderToggleControlList(activeChar?.moduleToggles || [], true)}
 
-              {presetTab === 'regex' && (
-                <PresetRegexControlList
-                  scripts={allRegexScripts}
-                  filterQuery={presetFilter}
-                  onToggleScript={(scriptId) => {
-                    const isCharScript = Boolean(
-                      activeChar?.regexScripts.some((cr) => cr.id === scriptId)
-                    );
-                    toggleRegexScript(scriptId, isCharScript);
-                  }}
-                />
-              )}
+              {presetTab === 'regex' && (() => {
+                const q = presetFilter.trim().toLowerCase();
+                const filteredScripts = q
+                  ? allRegexScripts.filter((r) => `${r.name} ${r.pattern}`.toLowerCase().includes(q))
+                  : allRegexScripts;
+                if (filteredScripts.length === 0) {
+                  return (
+                    <div className="kora-glass-tile p-6 text-center text-xs text-slate-500 dark:text-slate-400 rounded-xl border-dashed">
+                      {q ? '검색 결과와 일치하는 설정이 없습니다.' : '표시할 설정 항목이 없습니다.'}
+                    </div>
+                  );
+                }
+                return filteredScripts.map((script) => (
+                  <div
+                    key={script.id}
+                    className="kora-glass-tile flex items-center justify-between gap-4 p-3.5 rounded-xl"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{script.name}</p>
+                      <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        [{script.phase}] /{script.pattern}/{script.flags}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={script.enabled}
+                      onClick={() => {
+                        const isCharScript = Boolean(
+                          activeChar?.regexScripts.some((cr) => cr.id === script.id)
+                        );
+                        toggleRegexScript(script.id, isCharScript);
+                      }}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                        script.enabled ? 'bg-[#3B9EFF]' : 'bg-slate-300/80 dark:bg-white/15'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                          script.enabled ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                ));
+              })()}
 
               {presetTab === 'compiled' && (
                 <div className="space-y-2">

@@ -240,11 +240,13 @@ jobs:
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk /tmp/kora-ota/KoraStudio-latest.apk
           if gh release view kora-latest >/dev/null 2>&1; then
-            gh release upload kora-latest /tmp/kora-ota/kora-components.json /tmp/kora-ota/kora-web-bundle.zip /tmp/kora-ota/KoraStudio-latest.apk --clobber || true
+            gh release upload kora-latest /tmp/kora-ota/KoraStudio-latest.apk /tmp/kora-ota/kora-web-bundle.zip --clobber
+            gh release upload kora-latest /tmp/kora-ota/kora-components.json --clobber
           else
-            gh release create kora-latest /tmp/kora-ota/kora-components.json /tmp/kora-ota/kora-web-bundle.zip /tmp/kora-ota/KoraStudio-latest.apk \
+            gh release create kora-latest /tmp/kora-ota/KoraStudio-latest.apk /tmp/kora-ota/kora-web-bundle.zip \
               --title "RONA-AI Latest Components & APK" \
-              --notes "Automatically assembled RONA-AI Web OTA, component manifest, and signed Android APK." || true
+              --notes "Automatically assembled RONA-AI Web OTA, component manifest, and signed Android APK."
+            gh release upload kora-latest /tmp/kora-ota/kora-components.json --clobber
           fi
 
       - name: Upload RONA-AI APK artifact

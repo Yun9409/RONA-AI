@@ -152,12 +152,16 @@ const SLOT_LABELS: Record<RonaModuleSlot, string> = {
   'aicore-lab': 'AI Core 실험실',
   'agent-hub': '에이전트',
   'webui-studio': '웹 스튜디오',
-  'memory-docs': '기억',
+  'memory-docs': '장기 기억 · 문서',
+  memory_docs: '장기 기억 · 문서',
   tag_dict: '한국어 태그 사전',
   gallery: '갤러리',
   'model-hub': '모델 허브',
   model_hub: '모델 허브',
   workshop: '공방',
+  group_chat: '그룹 대화',
+  presets: '프리셋',
+  device_sync: '서버 · 기기 연동',
 };
 
 const SLOT_DEFAULT_ICON: Record<RonaModuleSlot, CartridgeIconKey> = {
@@ -170,11 +174,15 @@ const SLOT_DEFAULT_ICON: Record<RonaModuleSlot, CartridgeIconKey> = {
   'agent-hub': 'bot',
   'webui-studio': 'globe',
   'memory-docs': 'constellation',
+  memory_docs: 'constellation',
   tag_dict: 'wand',
   gallery: 'image',
   'model-hub': 'hub',
   model_hub: 'hub',
   workshop: 'book',
+  group_chat: 'users',
+  presets: 'sliders',
+  device_sync: 'layers',
 };
 
 const SLOT_DEFAULT_ACCENT: Record<RonaModuleSlot, string> = {
@@ -187,11 +195,15 @@ const SLOT_DEFAULT_ACCENT: Record<RonaModuleSlot, string> = {
   'agent-hub': '#7C3AED',
   'webui-studio': '#3B9EFF',
   'memory-docs': '#8B5CF6',
+  memory_docs: '#8B5CF6',
   tag_dict: '#14B8A6',
   gallery: '#38BDF8',
   'model-hub': '#EC4899',
   model_hub: '#EC4899',
   workshop: '#F59E0B',
+  group_chat: '#EC4899',
+  presets: '#10B981',
+  device_sync: '#0284C7',
 };
 
 const BUILTIN_ID_TO_SLOT: Record<string, RonaModuleSlot> = {
@@ -207,6 +219,10 @@ const BUILTIN_ID_TO_SLOT: Record<string, RonaModuleSlot> = {
   'pack-workshop': 'workshop',
   'pack-model-hub': 'model_hub',
   'pack-image': 'gallery',
+  'pack-group': 'group_chat',
+  'pack-ltm': 'memory_docs',
+  'pack-presets': 'presets',
+  'pack-server-hub': 'device_sync',
 };
 
 const VALID_CARTRIDGE_ICON_KEYS = new Set<CartridgeIconKey>([
@@ -253,12 +269,14 @@ function resolveModuleCategory(
     case 'webui-studio':
     case 'gallery':
     case 'workshop':
+    case 'group_chat':
       return 'creative';
     case 'voice-studio':
       return 'voice';
     case 'aicore-lab':
     case 'model-hub':
     case 'model_hub':
+    case 'memory_docs':
       return 'engine';
     case 'memory-docs':
       return 'memory';
@@ -268,6 +286,8 @@ function resolveModuleCategory(
     case 'tag_dict':
     case 'agent-hub':
     case 'encoding-fix':
+    case 'presets':
+    case 'device_sync':
     default:
       return 'tools';
   }

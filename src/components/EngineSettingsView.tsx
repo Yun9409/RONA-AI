@@ -55,7 +55,6 @@ import {
   type SettingsDetailPage,
 } from './SettingsHomeMenu';
 import { HomeTileOpacityControl } from './HomeTileOpacityControl';
-import { KnowledgeDocumentPanel } from './KnowledgeDocumentPanel';
 import { clampHomeTileOpacity } from '../utils/tileOpacity';
 import {
   getDesktopBridge,
@@ -3421,6 +3420,54 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
 
         {/* Block 1: API Connection (Inference Tab) */}
         {activeDetailPage === 'ai_api' && (
+        <>
+        <div className="kora-glass-card rounded-2xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Server className="w-4 h-4 text-[#3B9EFF] shrink-0" />
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  간편 PC 서버 연결
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  주소와 사용 여부만 빠르게 전환하고, 상세 제어는 서버 · 기기 연동 미니앱에서 관리합니다.
+                </p>
+              </div>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={Boolean(settings.pcServerEnabled)}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    pcServerEnabled: e.target.checked,
+                    ...(e.target.checked ? {} : { pcServerLlmActive: false, pcServerImageActive: false }),
+                  })
+                }
+                className="accent-[#3B9EFF] w-4 h-4"
+              />
+              <span>PC 서버 사용</span>
+            </label>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={settings.pcServerBaseUrl || ''}
+              onChange={(e) => onUpdateSettings({ pcServerBaseUrl: e.target.value })}
+              placeholder="http://192.168.0.10:19190"
+              className="kora-input flex-1 min-w-0 h-10 px-3 rounded-xl text-xs font-mono"
+            />
+            {onOpenServerHub && (
+              <button
+                type="button"
+                onClick={onOpenServerHub}
+                className="kora-btn-primary min-h-[40px] px-4 rounded-xl text-xs font-semibold shrink-0 whitespace-nowrap"
+              >
+                서버 · 기기 연동 열기
+              </button>
+            )}
+          </div>
+        </div>
         <CollapsibleBlock
           title="API 연결"
           subtitle={
@@ -3844,6 +3891,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
             </div>
           </div>
         </CollapsibleBlock>
+        </>
         )}
 
         {/* Block 1B: Default Image Generation Tool & Centralized API Keys (Image Tab) */}
@@ -8053,12 +8101,29 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               </div>
             </CollapsibleBlock>
 
-            <KnowledgeDocumentPanel
-              scope="global"
-              settings={settings}
-              onUpdateSettings={onUpdateSettings}
-              showPcEmbeddingCard={true}
-            />
+            <div className="kora-glass-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  참조 문서 지식베이스 및 장기 기억 관리
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  한국어 PDF·TXT·MD 문서 등록, 색인 검색 및 장기 기억 별자리는 장기 기억 · 문서 미니앱에서 관리합니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent('rona:navigate-tab', {
+                      detail: { tab: 'ltm', launchPayload: { tab: 'documents' } },
+                    })
+                  )
+                }
+                className="kora-btn-primary min-h-[40px] px-4 rounded-xl text-xs font-semibold shrink-0"
+              >
+                장기 기억 · 문서 열기
+              </button>
+            </div>
           </>
         )}
 

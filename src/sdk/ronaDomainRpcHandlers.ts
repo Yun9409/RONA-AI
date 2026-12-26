@@ -110,9 +110,15 @@ import {
   fetchPcAudioStatus,
   fetchPcVoiceBank,
   getPcVoiceBankAudioUrl,
+  openPcVoicesFolder,
   pullElevenLabsVoiceToPcServer,
   startPcAudioInstall,
 } from '../utils/mobileNodeClient';
+import { getDesktopBridge } from '../utils/desktopBridgeAdapter';
+import {
+  handleDomainV15ExtensionRpc,
+  type DomainRpcV15Deps,
+} from './ronaDomainRpcV15Handlers';
 import {
   CURATED_ONDEVICE_PACKAGES,
   fetchHuggingFaceRepoFiles,
@@ -176,7 +182,7 @@ import type {
   RonaWorkshopCharacterRecord,
 } from './ronaSdkTypes';
 
-export interface DomainRpcHostDeps {
+export interface DomainRpcHostDeps extends DomainRpcV15Deps {
   getSettings: () => EngineSettings;
   getModels: () => LocalModel[];
   getCharacters: () => CharacterCard[];
@@ -798,6 +804,7 @@ export async function handleDomainExtensionRpc(
           promptText: v.promptText,
           durationSec: v.durationSec,
           sampleRate: v.sampleRate,
+          savedFilePath: v.savedFilePath || v.wavFile || undefined,
           audioUrl: getPcVoiceBankAudioUrl(settings, v.id) || undefined,
           syncedToPc: true,
           pcVoiceId: v.id,
@@ -811,6 +818,7 @@ export async function handleDomainExtensionRpc(
           durationSec: lv.durationSec,
           sampleRate: lv.sampleRate,
           sourceFileName: lv.fileName,
+          savedFilePath: lv.savedFilePath,
           createdAt: new Date(lv.createdAt).toISOString(),
           syncedToPc: Boolean(lv.pcVoiceBankId),
           pcVoiceId: lv.pcVoiceBankId,
@@ -840,12 +848,14 @@ export async function handleDomainExtensionRpc(
               ok: true,
               localId: synced.localRecord.id,
               pcVoiceId: synced.pcEntry.id,
+              savedFilePath: synced.pcEntry.savedFilePath || synced.pcEntry.wavFile || synced.localRecord.savedFilePath,
               entry: {
                 id: synced.pcEntry.id,
                 name: synced.pcEntry.name,
                 source: 'pc',
                 durationSec: synced.pcEntry.durationSec,
                 promptText: synced.pcEntry.promptText,
+                savedFilePath: synced.pcEntry.savedFilePath || synced.pcEntry.wavFile || synced.localRecord.savedFilePath,
               },
             },
           };
@@ -856,16 +866,29 @@ export async function handleDomainExtensionRpc(
           return { handled: true, result: { ok: false, error: '등록할 WAV 오디오 데이터가 없습니다.' } };
         }
         const wavBuf = base64ToArrayBuffer(wavBase64);
+        const rawSourceName = String(params.sourceFileName || params.name || 'voice.wav');
         const conditioned = await conditionAudioArrayBuffer(wavBuf, {
-          fileName: String(params.sourceFileName || 'voice.wav'),
+          fileName: rawSourceName,
           mimeType: 'audio/wav',
         });
+        const safeWavName = `${rawSourceName.replace(/\.[^.]+$/, '').replace(/[^\w\uAC00-\uD7A3.-]+/g, '_') || 'voice'}.wav`;
+        let savedFilePath: string | undefined;
+        if (isAndroid && typeof KoraOnDevice.saveVoiceWavToVisibleStorage === 'function') {
+          const savedRes = await KoraOnDevice.saveVoiceWavToVisibleStorage({
+            wavBase64: conditioned.wavBase64,
+            fileName: safeWavName,
+          }).catch(() => null);
+          if (savedRes?.ok && savedRes.savedFilePath) {
+            savedFilePath = savedRes.savedFilePath;
+          }
+        }
         const registered = await registerConditionedVoice({
           settings,
           conditioned,
           name: String(params.name || '새 보이스'),
-          fileName: String(params.sourceFileName || 'voice.wav'),
+          fileName: safeWavName,
           promptText: typeof params.promptText === 'string' ? params.promptText : '',
+          savedFilePath,
           syncToPcIfConnected: params.syncToPc !== false,
         });
         if (conditioned.blobUrl) {
@@ -873,18 +896,22 @@ export async function handleDomainExtensionRpc(
             URL.revokeObjectURL(conditioned.blobUrl);
           } catch {}
         }
+        const resolvedSavedPath =
+          registered.pcEntry?.savedFilePath || registered.pcEntry?.wavFile || savedFilePath || registered.localRecord.savedFilePath;
         return {
           handled: true,
           result: {
             ok: true,
             localId: registered.localRecord.id,
             pcVoiceId: registered.pcEntry?.id,
+            savedFilePath: resolvedSavedPath,
             entry: {
               id: registered.pcEntry?.id || registered.localRecord.id,
               name: registered.pcEntry?.name || registered.localRecord.name,
               source: registered.pcEntry ? 'pc' : 'local',
               durationSec: registered.localRecord.durationSec,
               promptText: registered.pcEntry?.promptText || registered.localRecord.promptText,
+              savedFilePath: resolvedSavedPath,
             },
           },
         };
@@ -917,25 +944,33 @@ export async function handleDomainExtensionRpc(
           return { handled: true, result: { ok: false, error: '기록 ID 또는 보이스 ID가 필요합니다.' } };
         }
         if (pcAllowed) {
-          const res = await pullElevenLabsVoiceToPcServer(settings, {
-            apiKey,
-            historyItemId: historyItemId || undefined,
-            voiceId: voiceId || undefined,
-            name,
-            language: 'ko',
-          });
-          if (res.ok && res.voice) {
-            return {
-              handled: true,
-              result: {
-                ok: true,
-                voiceId: res.voice.id,
-                pcVoiceId: res.voice.id,
-                elevenLabsVoiceId: res.voice.elevenLabsVoiceId || voiceId || undefined,
-                name: res.voice.name,
-                message: 'ElevenLabs 원본 음성과 대본을 PC 보이스 뱅크에 영구 저장했습니다.',
-              },
-            };
+          try {
+            const res = await pullElevenLabsVoiceToPcServer(settings, {
+              apiKey,
+              historyItemId: historyItemId || undefined,
+              voiceId: voiceId || undefined,
+              name,
+              language: 'ko',
+            });
+            if (res.ok && res.voice) {
+              const savedPath = res.voice.savedFilePath || res.voice.wavFile || undefined;
+              return {
+                handled: true,
+                result: {
+                  ok: true,
+                  voiceId: res.voice.id,
+                  pcVoiceId: res.voice.id,
+                  elevenLabsVoiceId: res.voice.elevenLabsVoiceId || voiceId || undefined,
+                  savedFilePath: savedPath,
+                  name: res.voice.name,
+                  message: savedPath
+                    ? `무료 샘플을 PC 보이스 보관함에 저장했습니다. (${savedPath})`
+                    : '무료 샘플을 PC 보이스 보관함에 저장했습니다.',
+                },
+              };
+            }
+          } catch {
+            /* PC 서버 404 또는 미연결 시 절대 멈추지 않고 즉시 클라이언트 직접 다운로드로 폴백 */
           }
         }
         let audioBuf: ArrayBuffer;
@@ -947,7 +982,7 @@ export async function handleDomainExtensionRpc(
           const metaRes = await fetch(`https://api.elevenlabs.io/v1/history/${safeId}`, {
             headers: { 'xi-api-key': apiKey },
           });
-          if (!metaRes.ok) throw new Error('ElevenLabs 기록 정보를 불러오지 못했습니다.');
+          if (!metaRes.ok) throw new Error('일레븐랩스 기록 정보를 불러오지 못했습니다.');
           const meta = (await metaRes.json()) as { text?: string; voice_name?: string; voice_id?: string };
           if (meta.text) promptText = meta.text.trim();
           if (meta.voice_name) fetchedName = meta.voice_name;
@@ -957,14 +992,14 @@ export async function handleDomainExtensionRpc(
           const audioRes = await fetch(`https://api.elevenlabs.io/v1/history/${safeId}/audio`, {
             headers: { 'xi-api-key': apiKey },
           });
-          if (!audioRes.ok) throw new Error('ElevenLabs 기록 오디오를 불러오지 못했습니다.');
+          if (!audioRes.ok) throw new Error('일레븐랩스 기록 오디오를 불러오지 못했습니다.');
           audioBuf = await audioRes.arrayBuffer();
         } else {
           const safeId = encodeURIComponent(voiceId);
           const metaRes = await fetch(`https://api.elevenlabs.io/v1/voices/${safeId}`, {
             headers: { 'xi-api-key': apiKey },
           });
-          if (!metaRes.ok) throw new Error('ElevenLabs 보이스 정보를 불러오지 못했습니다.');
+          if (!metaRes.ok) throw new Error('일레븐랩스 보이스 정보를 불러오지 못했습니다.');
           const meta = (await metaRes.json()) as {
             name?: string;
             preview_url?: string;
@@ -1000,16 +1035,28 @@ export async function handleDomainExtensionRpc(
             audioBuf = await audioRes.arrayBuffer();
           }
         }
+        const safeWavName = `${(fetchedName || historyItemId || voiceId).replace(/[^\w\uAC00-\uD7A3.-]+/g, '_') || 'voice'}.wav`;
         const conditioned = await conditionAudioArrayBuffer(audioBuf, {
           fileName: `${historyItemId || voiceId}.mp3`,
           mimeType: 'audio/mpeg',
         });
+        let savedFilePath: string | undefined;
+        if (isAndroid && typeof KoraOnDevice.saveVoiceWavToVisibleStorage === 'function') {
+          const savedRes = await KoraOnDevice.saveVoiceWavToVisibleStorage({
+            wavBase64: conditioned.wavBase64,
+            fileName: safeWavName,
+          }).catch(() => null);
+          if (savedRes?.ok && savedRes.savedFilePath) {
+            savedFilePath = savedRes.savedFilePath;
+          }
+        }
         const reg = await registerConditionedVoice({
           settings,
           conditioned,
           name: fetchedName,
-          fileName: `${historyItemId || voiceId}.wav`,
+          fileName: safeWavName,
           promptText,
+          savedFilePath,
           elevenLabsVoiceId: resolvedElevenLabsVoiceId || undefined,
           elevenLabsHistoryItemId: historyItemId || undefined,
           syncToPcIfConnected: false,
@@ -1027,9 +1074,84 @@ export async function handleDomainExtensionRpc(
             localId: reg.localRecord.id,
             pcVoiceId: reg.pcEntry?.id,
             elevenLabsVoiceId: resolvedElevenLabsVoiceId || undefined,
+            savedFilePath,
             name: reg.localRecord.name,
-            message: 'ElevenLabs 음성을 로컬 보이스 뱅크에 영구 저장했습니다.',
+            message: savedFilePath
+              ? `무료 샘플을 기기 보이스 보관함에 저장했습니다. (${savedFilePath})`
+              : '무료 샘플을 기기 보이스 보관함에 저장했습니다.',
           },
+        };
+      }
+
+      case 'voice.exportVoiceToDownloads': {
+        const voiceId = String(params.voiceId || '').trim();
+        const source = params.source === 'pc' ? 'pc' : 'local';
+        if (!voiceId) {
+          return { handled: true, result: { ok: false, error: '저장할 보이스 ID가 필요합니다.' } };
+        }
+        let wavBase64 = '';
+        let fileName = `${voiceId}.wav`;
+        if (source === 'local') {
+          const rec = await getLocalVoiceBlob(voiceId).catch(() => null);
+          if (!rec?.wavBase64) {
+            return { handled: true, result: { ok: false, error: '로컬 보이스 WAV 데이터를 찾지 못했습니다.' } };
+          }
+          wavBase64 = rec.wavBase64;
+          const clean = (rec.name || rec.fileName || voiceId).replace(/\.[^.]+$/, '').replace(/[^\w\uAC00-\uD7A3.-]+/g, '_');
+          fileName = `${clean || voiceId}.wav`;
+        } else {
+          const url = getPcVoiceBankAudioUrl(settings, voiceId);
+          if (!url) {
+            return { handled: true, result: { ok: false, error: 'PC 서버 주소가 설정되지 않았습니다.' } };
+          }
+          const resp = await fetch(url);
+          if (!resp.ok) {
+            return { handled: true, result: { ok: false, error: 'PC 서버에서 WAV 파일을 내려받지 못했습니다.' } };
+          }
+          const buf = await resp.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let bin = '';
+          for (let i = 0; i < bytes.length; i += 0x8000) {
+            bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          }
+          wavBase64 = btoa(bin);
+          fileName = `pc-${voiceId}.wav`;
+        }
+
+        if (isAndroid && typeof KoraOnDevice.saveVoiceWavToVisibleStorage === 'function') {
+          const savedRes = await KoraOnDevice.saveVoiceWavToVisibleStorage({ wavBase64, fileName });
+          return {
+            handled: true,
+            result: { ok: Boolean(savedRes.ok), savedFilePath: savedRes.savedFilePath },
+          };
+        }
+        const wavBytes = new Uint8Array(base64ToArrayBuffer(wavBase64));
+        const blob = new Blob([wavBytes], { type: 'audio/wav' });
+        await downloadBlobCrossPlatform(blob, fileName, 'RonaVoices');
+        return {
+          handled: true,
+          result: { ok: true, savedFilePath: `Download/RONA/voices/${fileName}` },
+        };
+      }
+
+      case 'voice.openVoicesFolder': {
+        const desktopBridge = getDesktopBridge() as unknown as {
+          openVoicesFolder?: () => Promise<{ ok: boolean; folderPath?: string; error?: string }>;
+        } | null;
+        if (desktopBridge && typeof desktopBridge.openVoicesFolder === 'function') {
+          const res = await desktopBridge.openVoicesFolder();
+          return { handled: true, result: res };
+        }
+        if (pcAllowed) {
+          const res = await openPcVoicesFolder(settings).catch((err) => ({
+            ok: false,
+            error: err instanceof Error ? err.message : 'PC 보이스 폴더를 열지 못했습니다.',
+          }));
+          return { handled: true, result: res };
+        }
+        return {
+          handled: true,
+          result: { ok: false, error: '저장 폴더 열기는 PC 데스크톱 또는 PC 서버 연결 상태에서 지원됩니다.' },
         };
       }
 
@@ -2643,6 +2765,15 @@ export async function handleDomainExtensionRpc(
         return { handled: true, result: { ok: true, targetSlot, message: '웹 스튜디오로 이동했습니다.' } };
       }
     }
+  }
+
+  if (
+    method.startsWith('groupChat.') ||
+    method.startsWith('memoryDocs.') ||
+    method.startsWith('presets.') ||
+    method.startsWith('deviceSync.')
+  ) {
+    return handleDomainV15ExtensionRpc(method, params, deps);
   }
 
   return { handled: false };

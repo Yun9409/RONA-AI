@@ -660,6 +660,10 @@ export const OTA_SLOT_BY_BUILTIN_PACK_ID: Record<string, import('../sdk/ronaSdkT
   'pack-workshop': 'workshop',
   'pack-model-hub': 'model_hub',
   'pack-image': 'gallery',
+  'pack-group': 'group_chat',
+  'pack-ltm': 'memory_docs',
+  'pack-presets': 'presets',
+  'pack-server-hub': 'device_sync',
 };
 
 export function filterVisibleOtaSlotCartridges(
@@ -678,7 +682,8 @@ export function filterVisibleOtaSlotCartridges(
     if (slot) {
       const mod =
         activeSlotModules[slot] ||
-        (slot === 'model_hub' ? activeSlotModules['model-hub'] : null);
+        (slot === 'model_hub' ? activeSlotModules['model-hub'] : null) ||
+        (slot === 'memory_docs' ? activeSlotModules['memory-docs'] : null);
       if (!mod) continue;
       out.push({
         ...c,
@@ -709,6 +714,11 @@ const CONCISE_SLOT_SUBTITLES: Record<string, string> = {
   model_hub: '온디바이스 모델 탐색 · 다운로드',
   'model-hub': '온디바이스 모델 탐색 · 다운로드',
   gallery: '생성 이미지 · 영상 통합 보관함',
+  group_chat: '다중 캐릭터 그룹 대화 · 세계관',
+  memory_docs: '기억 별자리 · 한국어 참조 문서',
+  'memory-docs': '기억 별자리 · 한국어 참조 문서',
+  presets: '프롬프트 블록 · 샘플링 · 정규식',
+  device_sync: 'PC 서버 · 모바일 노드 · 동기화',
 };
 
 const CONCISE_MODULE_ID_SUBTITLES: Record<string, string> = {
@@ -716,13 +726,17 @@ const CONCISE_MODULE_ID_SUBTITLES: Record<string, string> = {
   'rona-mod-media': '오프라인 재생 · 실시간 자막',
   'rona-mod-game': '게임 실행 · 실시간 번역',
   'rona-mod-encoding': '깨진 글자 · 파일명 복구',
-  'rona-mod-voice-studio': '한국어 음성 복제 · 음성 모델 관리',
+  'rona-mod-voice-studio': '무료 음성 복제 · 일레븐랩스 · 오프라인 화자',
   'rona-mod-aicore-lab': 'Gemini Nano · 온디바이스 보조 도구',
   'rona-mod-agent-hub': '맞춤 에이전트 · 스킬 스튜디오',
   'rona-mod-webui-studio': 'ComfyUI · Forge 원격 연결',
   'rona-mod-tag-dict': '한글·영문 태그 검색 · 커스텀 태그',
   'rona-mod-workshop': '캐릭터 카드 · 로어북 · 코파일럿',
   'rona-mod-model-hub': '온디바이스 모델 탐색 · 다운로드',
+  'rona-mod-group-chat': '다중 캐릭터 그룹 대화 · 세계관',
+  'rona-mod-memory-docs': '기억 별자리 · 한국어 참조 문서',
+  'rona-mod-presets': '프롬프트 블록 · 샘플링 · 정규식',
+  'rona-mod-device-sync': 'PC 서버 · 모바일 노드 · 동기화',
   'rona-mod-gallery': '생성 이미지 · 영상 통합 보관함',
 };
 

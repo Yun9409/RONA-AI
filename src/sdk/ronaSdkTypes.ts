@@ -1,11 +1,13 @@
-export const RONA_SDK_VERSION = '1.4.0' as const;
-export const RONA_BRIDGE_VERSION = '1.4.0' as const;
+export const RONA_SDK_VERSION = '1.5.0' as const;
+export const RONA_BRIDGE_VERSION = '1.5.0' as const;
 
 export type RonaPermission =
   | 'llm'
   | 'images'
   | 'gallery'
   | 'memories'
+  | 'memory'
+  | 'docs'
   | 'characters'
   | 'models'
   | 'model_hub'
@@ -22,7 +24,10 @@ export type RonaPermission =
   | 'aicore'
   | 'agents'
   | 'webui'
-  | 'rag';
+  | 'rag'
+  | 'group_chat'
+  | 'presets'
+  | 'device_sync';
 
 export type RonaExtensionPermission = RonaPermission;
 
@@ -37,11 +42,15 @@ export type RonaModuleSlot =
   | 'agent-hub'
   | 'webui-studio'
   | 'memory-docs'
+  | 'memory_docs'
   | 'tag_dict'
   | 'gallery'
   | 'model-hub'
   | 'model_hub'
-  | 'workshop';
+  | 'workshop'
+  | 'group_chat'
+  | 'presets'
+  | 'device_sync';
 
 export type RonaExtensionSlot = RonaModuleSlot;
 
@@ -1116,7 +1125,9 @@ export type RonaNavigationTarget =
   | 'webui'
   | 'voice_studio'
   | 'tag_dict'
-  | 'gallery';
+  | 'gallery'
+  | 'server_hub'
+  | 'device_sync';
 
 export type RonaLocaleCharset = 'MS932' | 'GBK' | 'Big5' | 'EUC-KR' | 'UTF-8';
 
@@ -1337,6 +1348,7 @@ export interface RonaVoiceBankEntry {
   sampleRate?: number;
   sizeBytes?: number;
   sourceFileName?: string;
+  savedFilePath?: string;
   audioUrl?: string;
   createdAt?: string;
   syncedToPc?: boolean;
@@ -2037,7 +2049,7 @@ export interface RonaSdk {
       sourceFileName?: string;
       syncToPc?: boolean;
       localVoiceId?: string;
-    }) => Promise<{ ok: boolean; localId?: string; pcVoiceId?: string; entry?: RonaVoiceBankEntry; error?: string }>;
+    }) => Promise<{ ok: boolean; localId?: string; pcVoiceId?: string; savedFilePath?: string; entry?: RonaVoiceBankEntry; error?: string }>;
     deleteVoice: (voiceId: string | { voiceId: string; target?: 'local' | 'pc' | 'both' }) => Promise<{ ok: boolean; error?: string }>;
     listElevenLabsVoices: (params?: {
       apiKey?: string;
@@ -2062,10 +2074,16 @@ export interface RonaSdk {
       elevenLabsVoiceId?: string;
       localId?: string;
       pcVoiceId?: string;
+      savedFilePath?: string;
       name?: string;
       message?: string;
       error?: string;
     }>;
+    exportVoiceToDownloads: (params: {
+      voiceId: string;
+      source: 'local' | 'pc';
+    }) => Promise<{ ok: boolean; savedFilePath?: string; error?: string }>;
+    openVoicesFolder: () => Promise<{ ok: boolean; folderPath?: string; error?: string }>;
     getRouting: () => Promise<RonaVoiceRoutingConfig>;
     updateRouting: (patch: Partial<RonaVoiceRoutingConfig>) => Promise<RonaVoiceRoutingConfig>;
     previewSpeak: (payload: {
@@ -2152,6 +2170,10 @@ export interface RonaSdk {
       syncNative?: boolean;
     }) => Promise<{ ok: boolean; addedCount: number; gallery: RonaGalleryItem[] }>;
   };
+  groupChat?: Record<string, (...args: never[]) => Promise<unknown>>;
+  memoryDocs?: Record<string, (...args: never[]) => Promise<unknown>>;
+  presets?: Record<string, (...args: never[]) => Promise<unknown>>;
+  deviceSync?: Record<string, (...args: never[]) => Promise<unknown>>;
   storage: {
     get: <T = unknown>(key: string, opts?: RonaStorageOptions) => Promise<T | null>;
     set: (key: string, value: unknown, opts?: RonaStorageOptions) => Promise<void>;

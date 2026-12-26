@@ -29,6 +29,7 @@ import {
   isNativeAndroidApp,
   type SherpaVoiceStatusResult,
 } from './nativeBridge';
+import { normalizeKoreanTextForLocalTts } from './koreanSpeechNormalizer';
 import { hasPcServerConfigured, isPcServerLlm } from './pcServerClient';
 import { isExternalCloudApiLlm } from './pcServerRouting';
 
@@ -293,61 +294,76 @@ export function resolveEffectiveTtsRoute(
     pitch,
   };
 
+  const voiceLabelName =
+    profile?.sampleLabel?.trim() ||
+    cfg.elevenLabsVoiceName?.trim() ||
+    character?.name?.trim() ||
+    '';
+
   // 캐릭터 또는 전역에서 ElevenLabs 직접 합성이 선택된 경우 최우선 라우팅 (기본 시스템 TTS 추락 차단)
   const explicitElevenLabs =
     profile?.mode === 'elevenlabs_direct' ||
     (profile?.mode !== 'preset_voice' && choice === 'elevenlabs_direct');
-  if (explicitElevenLabs && cfg.elevenLabsApiKey && elevenLabsVoiceId) {
-    return {
-      ...baseMeta,
-      route: 'elevenlabs_direct',
-      usesPcServer: false,
-      label: 'ElevenLabs 한국어 음성',
-    };
-  }
   if (explicitElevenLabs) {
     return {
       ...baseMeta,
       route: 'elevenlabs_direct',
       usesPcServer: false,
-      label: 'ElevenLabs 한국어 음성',
+      label: voiceLabelName ? `일레븐랩스 · ${voiceLabelName}` : '일레븐랩스 실시간 합성',
     };
   }
 
-  // 명시적 선택 엔진
-  if (choice === 'pc_zonos3_clone' && allowPc) {
+  // 명시적 복제 보이스 선택 시 복제 엔진 우선 유지 (미연결 시 무단 시스템 폴백 차단)
+  if (choice === 'pc_zonos3_clone' || profile?.mode === 'cloned_voice') {
+    if (allowPc) {
+      return {
+        ...baseMeta,
+        route: 'pc_zonos3_clone',
+        usesPcServer: true,
+        pcProvider: 'zonos3_clone',
+        label: voiceLabelName ? `PC ZONOS3-Mini 복제 · ${voiceLabelName}` : 'PC ZONOS3-Mini 복제 음성',
+      };
+    }
+    if (cfg.elevenLabsApiKey && elevenLabsVoiceId) {
+      return {
+        ...baseMeta,
+        route: 'elevenlabs_direct',
+        usesPcServer: false,
+        label: voiceLabelName ? `일레븐랩스 · ${voiceLabelName}` : '일레븐랩스 실시간 합성',
+      };
+    }
     return {
       ...baseMeta,
       route: 'pc_zonos3_clone',
       usesPcServer: true,
       pcProvider: 'zonos3_clone',
-      label: 'PC ZONOS3-Mini 클로닝 음성',
+      label: voiceLabelName ? `PC ZONOS3-Mini 복제 · ${voiceLabelName}` : 'PC ZONOS3-Mini 복제 음성',
     };
   }
-  if (choice === 'pc_supertonic3_ko' && allowPc) {
+  if (choice === 'pc_supertonic3_ko') {
     return {
       ...baseMeta,
       route: 'pc_supertonic3_ko',
       usesPcServer: true,
       pcProvider: 'supertonic3_ko',
-      label: 'PC Supertonic-3 한국어 음성',
+      label: `PC Supertonic-3 · 한국어 화자 ${supertonicSpeakerId + 1}`,
     };
   }
-  if (choice === 'pc_external_clone' && allowPc) {
+  if (choice === 'pc_external_clone') {
     return {
       ...baseMeta,
       route: 'pc_external_clone',
       usesPcServer: true,
       pcProvider: 'external_clone_api',
-      label: 'PC 외부 보이스 클로닝 서버',
+      label: 'PC 외부 복제 서버',
     };
   }
-  if (choice === 'ondevice_supertonic3_ko' && nativeAndroid) {
+  if (choice === 'ondevice_supertonic3_ko' || (profile?.mode === 'preset_voice' && nativeAndroid && !allowPc)) {
     return {
       ...baseMeta,
       route: 'ondevice_supertonic3_ko',
       usesPcServer: false,
-      label: '온디바이스 Supertonic-3 한국어',
+      label: `온디바이스 Supertonic-3 · 한국어 화자 ${supertonicSpeakerId + 1}`,
     };
   }
   if (choice === 'mlkit_system' && nativeAndroid) {
@@ -355,7 +371,7 @@ export function resolveEffectiveTtsRoute(
       ...baseMeta,
       route: 'mlkit_system',
       usesPcServer: false,
-      label: '시스템 한국어 음성',
+      label: '기기 내장 음성 합성',
     };
   }
   if (choice === 'browser_web_speech') {
@@ -363,7 +379,7 @@ export function resolveEffectiveTtsRoute(
       ...baseMeta,
       route: 'browser_web_speech',
       usesPcServer: false,
-      label: '브라우저 한국어 음성',
+      label: '브라우저 음성 합성',
     };
   }
 
@@ -377,7 +393,7 @@ export function resolveEffectiveTtsRoute(
           route: 'pc_zonos3_clone',
           usesPcServer: true,
           pcProvider: 'zonos3_clone',
-          label: 'PC ZONOS3-Mini 복제 음성',
+          label: voiceLabelName ? `PC ZONOS3-Mini 복제 · ${voiceLabelName}` : 'PC ZONOS3-Mini 복제 음성',
         };
       }
       if (pcEngines?.external_clone_api?.available || cfg.externalCloneApiUrl) {
@@ -386,7 +402,7 @@ export function resolveEffectiveTtsRoute(
           route: 'pc_external_clone',
           usesPcServer: true,
           pcProvider: 'external_clone_api',
-          label: 'PC 외부 클로닝 음성',
+          label: 'PC 외부 복제 서버',
         };
       }
       if (cfg.elevenLabsApiKey && elevenLabsVoiceId) {
@@ -394,7 +410,7 @@ export function resolveEffectiveTtsRoute(
           ...baseMeta,
           route: 'elevenlabs_direct',
           usesPcServer: false,
-          label: 'ElevenLabs 한국어 음성',
+          label: voiceLabelName ? `일레븐랩스 · ${voiceLabelName}` : '일레븐랩스 실시간 합성',
         };
       }
     }
@@ -404,7 +420,7 @@ export function resolveEffectiveTtsRoute(
         route: 'pc_supertonic3_ko',
         usesPcServer: true,
         pcProvider: 'supertonic3_ko',
-        label: 'PC Supertonic-3 한국어',
+        label: `PC Supertonic-3 · 한국어 화자 ${supertonicSpeakerId + 1}`,
       };
     }
     if (pcEngines?.zonos3_clone?.available) {
@@ -413,19 +429,17 @@ export function resolveEffectiveTtsRoute(
         route: 'pc_zonos3_clone',
         usesPcServer: true,
         pcProvider: 'zonos3_clone',
-        label: 'PC ZONOS3-Mini 한국어',
+        label: voiceLabelName ? `PC ZONOS3-Mini 복제 · ${voiceLabelName}` : 'PC ZONOS3-Mini 복제 음성',
       };
     }
   }
 
-  // PC 미연결 · 미설치 · 외부 클라우드 API 격리 상태:
-  // 복제 보이스(또는 전역 ElevenLabs 보이스) + API 키가 있으면 시스템 기본 TTS로 추락하지 않고 ElevenLabs로 발화
   if (hasClonedVoice && cfg.elevenLabsApiKey && elevenLabsVoiceId) {
     return {
       ...baseMeta,
       route: 'elevenlabs_direct',
       usesPcServer: false,
-      label: 'ElevenLabs 한국어 음성',
+      label: voiceLabelName ? `일레븐랩스 · ${voiceLabelName}` : '일레븐랩스 실시간 합성',
     };
   }
   if (nativeAndroid && sherpa?.ttsReady) {
@@ -433,7 +447,7 @@ export function resolveEffectiveTtsRoute(
       ...baseMeta,
       route: 'ondevice_supertonic3_ko',
       usesPcServer: false,
-      label: '온디바이스 Supertonic-3 한국어',
+      label: `온디바이스 Supertonic-3 · 한국어 화자 ${supertonicSpeakerId + 1}`,
     };
   }
   if (cfg.elevenLabsApiKey && elevenLabsVoiceId) {
@@ -441,22 +455,16 @@ export function resolveEffectiveTtsRoute(
       ...baseMeta,
       route: 'elevenlabs_direct',
       usesPcServer: false,
-      label: 'ElevenLabs 한국어 음성',
-    };
-  }
-  if (nativeAndroid) {
-    return {
-      ...baseMeta,
-      route: 'mlkit_system',
-      usesPcServer: false,
-      label: '시스템 한국어 음성',
+      label: voiceLabelName ? `일레븐랩스 · ${voiceLabelName}` : '일레븐랩스 실시간 합성',
     };
   }
   return {
     ...baseMeta,
-    route: 'browser_web_speech',
-    usesPcServer: false,
-    label: '브라우저 한국어 음성',
+    route: nativeAndroid ? 'ondevice_supertonic3_ko' : 'pc_supertonic3_ko',
+    usesPcServer: !nativeAndroid,
+    label: nativeAndroid
+      ? `온디바이스 Supertonic-3 · 한국어 화자 ${supertonicSpeakerId + 1}`
+      : `PC Supertonic-3 · 한국어 화자 ${supertonicSpeakerId + 1}`,
   };
 }
 
@@ -670,26 +678,32 @@ async function synthesizeAndPlayElevenLabsDirect(
     modelId: resolved.elevenLabsModelId,
     languageCode: 'ko',
     koreanLanguageLock: cfg.koreanLanguageLock,
-    voiceSettings: { speed: resolved.speed },
+    voiceSettings: resolved.elevenLabsModelId === 'eleven_v3' ? undefined : { speed: resolved.speed },
   });
+  const endpoint = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(resolved.elevenLabsVoiceId)}`;
+  const sendReq = async (bodyObj: Record<string, unknown>) =>
+    fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'xi-api-key': cfg.elevenLabsApiKey,
+        Accept: 'audio/mpeg',
+      },
+      body: JSON.stringify(bodyObj),
+    });
+
   let res: Response;
   try {
-    res = await fetch(
-      `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(resolved.elevenLabsVoiceId)}`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'xi-api-key': cfg.elevenLabsApiKey,
-          Accept: 'audio/mpeg',
-        },
-        body: JSON.stringify(payload),
-      }
-    );
+    res = await sendReq(payload as unknown as Record<string, unknown>);
+    if (!res.ok && resolved.elevenLabsModelId === 'eleven_v3' && (res.status === 400 || res.status === 422)) {
+      const stripped: Record<string, unknown> = { ...(payload as unknown as Record<string, unknown>) };
+      delete stripped.voice_settings;
+      res = await sendReq(stripped);
+    }
   } catch (err) {
     if (throwOnFailure) {
       const reason = err instanceof Error ? err.message : '네트워크 오류';
-      throw new Error(`ElevenLabs 서버에 연결하지 못했습니다: ${reason}`);
+      throw new Error(`일레븐랩스 서버에 연결하지 못했습니다: ${reason}`);
     }
     return false;
   }
@@ -766,76 +780,147 @@ async function synthesizeAndPlaySingleText(
     engineLabel: resolved.label,
   });
 
-  // 1) ElevenLabs 직접 합성 (명시적 선택 시 실패해도 기본 시스템 TTS로 몰래 떨어지지 않고 즉시 에러 통지)
+  const allowPcNow = canUsePcAudioServerForTts(settings, cfg.ttsProvider);
+  const explicitCloned =
+    character?.voiceProfile?.mode === 'cloned_voice' ||
+    cfg.ttsProvider === 'pc_zonos3_clone' ||
+    cfg.ttsProvider === 'pc_external_clone';
+
+  // 1) 일레븐랩스 직접 합성 (실패 시 시스템 기본 기계음으로 절대 폴백하지 않음)
   if (resolved.route === 'elevenlabs_direct') {
     await synthesizeAndPlayElevenLabsDirect(speakable, cfg, resolved, generation, true);
     return;
   }
 
-  // 2) PC 서버 TTS (ZONOS3-Mini 클로닝 / Supertonic-3 한국어 / 외부 클로닝)
+  // 2) PC 서버 TTS (ZONOS3-Mini 복제 / Supertonic-3 한국어 / 외부 복제)
   if (resolved.usesPcServer) {
-    let referenceAudioBase64: string | undefined;
-    let voiceId = resolved.voiceBankId;
-    let promptText = resolved.promptText;
-    if (!voiceId && localBlob) {
-      if (localBlob.pcVoiceBankId) {
-        voiceId = localBlob.pcVoiceBankId;
-      } else {
-        referenceAudioBase64 = localBlob.wavBase64;
-      }
-      if (!promptText) promptText = localBlob.promptText;
-    }
-    try {
-      const pcRes = await synthesizeSpeechViaPcServer(settings, {
-        text: speakable,
-        provider: resolved.pcProvider,
-        voiceId,
-        referenceAudioBase64,
-        promptText,
-        rate: resolved.speed,
-        speakerId: resolved.supertonicSpeakerId,
-        steps: resolved.supertonicSteps,
-        readNarration: resolved.readNarration,
-        language: 'ko',
-      });
-      if (pcRes.ok && pcRes.audioBase64 && pcRes.fallback !== 'browser') {
-        await playAudioBlobOrBase64(
-          { base64: pcRes.audioBase64, mimeType: pcRes.mimeType || 'audio/wav' },
-          generation
+    if (!allowPcNow) {
+      if (explicitCloned) {
+        if (cfg.elevenLabsApiKey && resolved.elevenLabsVoiceId) {
+          emitTtsState({
+            activeItemId: currentTtsState.activeItemId,
+            speaking: true,
+            engineLabel: '일레븐랩스 실시간 합성',
+          });
+          await synthesizeAndPlayElevenLabsDirect(speakable, cfg, resolved, generation, true);
+          return;
+        }
+        throw new Error(
+          '무료 복제 보이스 발화를 위해 PC 데스크톱 서버와 ZONOS3-Mini 모델을 연결해 주세요. 기기 단독 발화는 구역 2 실시간 장착 또는 구역 3 오프라인 기본 화자를 사용해 주세요.'
         );
-        return;
       }
-    } catch {
-      /* ElevenLabs 또는 온디바이스 폴백으로 자연 전환 */
+    } else {
+      let referenceAudioBase64: string | undefined;
+      let voiceId = resolved.voiceBankId;
+      let promptText = resolved.promptText;
+      if (!voiceId && localBlob) {
+        if (localBlob.pcVoiceBankId) {
+          voiceId = localBlob.pcVoiceBankId;
+        } else {
+          referenceAudioBase64 = localBlob.wavBase64;
+        }
+        if (!promptText) promptText = localBlob.promptText;
+      }
+      const pcText =
+        resolved.route === 'pc_supertonic3_ko'
+          ? normalizeKoreanTextForLocalTts(speakable)
+          : speakable;
+      try {
+        const pcRes = await synthesizeSpeechViaPcServer(settings, {
+          text: pcText,
+          provider: resolved.pcProvider,
+          voiceId,
+          referenceAudioBase64,
+          promptText,
+          rate: resolved.speed,
+          speakerId: resolved.supertonicSpeakerId,
+          steps: resolved.supertonicSteps,
+          readNarration: resolved.readNarration,
+          language: 'ko',
+        });
+        if (pcRes.ok && pcRes.audioBase64 && pcRes.fallback !== 'browser') {
+          await playAudioBlobOrBase64(
+            { base64: pcRes.audioBase64, mimeType: pcRes.mimeType || 'audio/wav' },
+            generation
+          );
+          return;
+        }
+      } catch (err) {
+        if (explicitCloned && !(cfg.elevenLabsApiKey && resolved.elevenLabsVoiceId)) {
+          const detail = err instanceof Error ? err.message : 'PC 복제 엔진 응답 실패';
+          throw new Error(
+            `PC ZONOS3-Mini 복제 음성 합성에 실패했습니다. PC 서버 실행 및 ZONOS3-Mini 설치 상태를 확인해 주세요. (${detail})`
+          );
+        }
+      }
     }
+
     if (generation !== activePlaybackGeneration) return;
     if (cfg.elevenLabsApiKey && resolved.elevenLabsVoiceId) {
-      const ok = await synthesizeAndPlayElevenLabsDirect(speakable, cfg, resolved, generation, false);
+      emitTtsState({
+        activeItemId: currentTtsState.activeItemId,
+        speaking: true,
+        engineLabel: '일레븐랩스 실시간 합성',
+      });
+      const ok = await synthesizeAndPlayElevenLabsDirect(speakable, cfg, resolved, generation, explicitCloned);
       if (ok) return;
+    }
+    if (explicitCloned) {
+      throw new Error(
+        '복제 보이스를 재생할 PC ZONOS3-Mini 엔진이 연결되어 있지 않습니다. PC 서버 연결 후 다시 시도하거나 구역 2에서 일레븐랩스 실시간 장착을 선택해 주세요.'
+      );
     }
   }
 
   if (generation !== activePlaybackGeneration) return;
 
-  // 3) Android 온디바이스 Supertonic-3 한국어 (ML Kit OFF에서도 단독 동작)
-  if (nativeAndroid && sherpaStatus?.ttsReady && typeof KoraOnDevice.synthesizeSherpaTts === 'function') {
-    const chunks = splitKoreanSpeakableChunks(speakable, 200);
-    for (const chunk of chunks) {
-      if (generation !== activePlaybackGeneration) return;
-      await KoraOnDevice.synthesizeSherpaTts({
-        text: chunk,
-        speakerId: resolved.supertonicSpeakerId,
-        steps: resolved.supertonicSteps,
-        speed: resolved.speed,
-        lang: 'ko',
-        requestId: `sherpa-tts-${generation}`,
+  // 3) Android 온디바이스 Supertonic-3 한국어 (한국어 발음 정규화기 필수 통과)
+  if (
+    resolved.route === 'ondevice_supertonic3_ko' ||
+    (cfg.ttsProvider !== 'mlkit_system' && cfg.ttsProvider !== 'browser_web_speech')
+  ) {
+    if (nativeAndroid && sherpaStatus?.ttsReady && typeof KoraOnDevice.synthesizeSherpaTts === 'function') {
+      emitTtsState({
+        activeItemId: currentTtsState.activeItemId,
+        speaking: true,
+        engineLabel: `온디바이스 Supertonic-3 · 한국어 화자 ${resolved.supertonicSpeakerId + 1}`,
       });
+      const chunks = splitKoreanSpeakableChunks(speakable, 200);
+      for (const chunk of chunks) {
+        if (generation !== activePlaybackGeneration) return;
+        const normalizedChunk = normalizeKoreanTextForLocalTts(chunk);
+        if (!normalizedChunk) continue;
+        await KoraOnDevice.synthesizeSherpaTts({
+          text: normalizedChunk,
+          speakerId: resolved.supertonicSpeakerId,
+          steps: resolved.supertonicSteps,
+          speed: resolved.speed,
+          lang: 'ko',
+          requestId: `sherpa-tts-${generation}`,
+        });
+      }
+      return;
     }
-    return;
+
+    // 무단 시스템 TTS 폴백 전면 차단: 명시적으로 mlkit_system / browser_web_speech를 고르지 않았다면 명확한 사유 에러 반환
+    if (nativeAndroid) {
+      throw new Error(
+        '온디바이스 Supertonic-3 한국어 음성 모델이 아직 설치되지 않았습니다. 보이스 스튜디오 구역 3에서 Supertonic-3 모델을 설치하거나, 구역 2에서 일레븐랩스 보이스를 장착해 주세요.'
+      );
+    }
+    throw new Error(
+      '사용 가능한 한국어 음성 엔진이 준비되지 않았습니다. PC 서버 연결 후 Supertonic-3·ZONOS3-Mini 모델을 설치하거나 일레븐랩스 보이스를 장착해 주세요.'
+    );
   }
 
-  // 4) Android 시스템 TTS
-  if (nativeAndroid && typeof KoraOnDevice.synthesizeMlKitTts === 'function') {
+  // 4) 사용자가 직접 '기기 내장 음성 합성'을 선택한 경우에만 Android 시스템 TTS 실행
+  if (resolved.route === 'mlkit_system' && nativeAndroid && typeof KoraOnDevice.synthesizeMlKitTts === 'function') {
+    const normalizedLocal = normalizeKoreanTextForLocalTts(speakable);
+    emitTtsState({
+      activeItemId: currentTtsState.activeItemId,
+      speaking: true,
+      engineLabel: '기기 내장 음성 합성',
+    });
     await new Promise<void>((resolve, reject) => {
       const reqId = `sys-tts-${generation}-${Date.now()}`;
       let removeHandle: { remove: () => Promise<void> } | null = null;
@@ -852,12 +937,12 @@ async function synthesizeAndPlaySingleText(
               resolve();
             } else if (ev.type === 'error') {
               cleanup();
-              reject(new Error(ev.message || '음성 출력 오류'));
+              reject(new Error(ev.message || '기기 내장 음성 출력 오류'));
             }
           });
         }
         await KoraOnDevice.synthesizeMlKitTts({
-          text: speakable,
+          text: normalizedLocal || speakable,
           locale: 'ko-KR',
           speechRate: resolved.speed,
           pitch: resolved.pitch,
@@ -868,12 +953,23 @@ async function synthesizeAndPlaySingleText(
         cleanup();
         reject(err);
       });
-    }).catch(() => playBrowserSpeechSynthesis(speakable, resolved.speed, resolved.pitch, generation));
+    });
     return;
   }
 
-  // 5) 최종 브라우저 Web Speech 한국어 폴백
-  await playBrowserSpeechSynthesis(speakable, resolved.speed, resolved.pitch, generation);
+  // 5) 사용자가 직접 '브라우저 음성 합성'을 선택한 경우에만 Web Speech 실행
+  if (resolved.route === 'browser_web_speech') {
+    const normalizedLocal = normalizeKoreanTextForLocalTts(speakable);
+    emitTtsState({
+      activeItemId: currentTtsState.activeItemId,
+      speaking: true,
+      engineLabel: '브라우저 음성 합성',
+    });
+    await playBrowserSpeechSynthesis(normalizedLocal || speakable, resolved.speed, resolved.pitch, generation);
+    return;
+  }
+
+  throw new Error('선택된 음성 합성 엔진을 실행할 수 없습니다. 보이스 스튜디오에서 음성 엔진 설정을 확인해 주세요.');
 }
 
 export async function speakWithUnifiedTts(params: {

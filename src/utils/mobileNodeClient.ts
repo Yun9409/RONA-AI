@@ -145,6 +145,7 @@ export interface PcVoiceBankEntry {
   sampleRate: number;
   durationSec: number;
   wavFile: string;
+  savedFilePath?: string;
   hasEmbedding: boolean;
   peaks?: number[];
   createdAt: number;
@@ -573,6 +574,24 @@ export function getPcVoiceBankAudioUrl(settings: PcConnSettings, id: string): st
   const base = resolvePcServerBase(settings);
   if (!base) return '';
   return `${base}/api/audio/voices/${encodeURIComponent(id)}/audio`;
+}
+
+export async function openPcVoicesFolder(
+  settings: PcConnSettings
+): Promise<{ ok: boolean; folderPath?: string; error?: string }> {
+  try {
+    return await serverJson<{ ok: boolean; folderPath?: string; error?: string }>(
+      settings,
+      '/v1/audio/voices/open-folder',
+      { method: 'POST', body: JSON.stringify({}), timeoutMs: 10_000 }
+    );
+  } catch {
+    return serverJson<{ ok: boolean; folderPath?: string; error?: string }>(
+      settings,
+      '/api/audio/voices/open-folder',
+      { method: 'POST', body: JSON.stringify({}), timeoutMs: 10_000 }
+    );
+  }
 }
 
 export function pullElevenLabsVoiceToPcServer(

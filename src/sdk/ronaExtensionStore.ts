@@ -254,11 +254,15 @@ const VALID_MODULE_SLOTS = new Set<RonaModuleSlot>([
   'agent-hub',
   'webui-studio',
   'memory-docs',
+  'memory_docs',
   'tag_dict',
   'gallery',
   'model-hub',
   'model_hub',
   'workshop',
+  'group_chat',
+  'presets',
+  'device_sync',
 ]);
 
 function normalizeManifestMode(manifest: RonaExtensionManifest): RonaModuleMode {

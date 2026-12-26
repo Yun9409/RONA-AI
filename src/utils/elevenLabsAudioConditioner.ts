@@ -45,6 +45,7 @@ export interface LocalVoiceBankRecord {
   sampleRate: number;
   wavBase64: string;
   waveformPeaks: number[];
+  savedFilePath?: string;
   pcVoiceBankId?: string;
   elevenLabsVoiceId?: string;
   elevenLabsHistoryItemId?: string;
@@ -604,6 +605,7 @@ export async function registerConditionedVoice(params: {
   promptText?: string;
   elevenLabsVoiceId?: string;
   elevenLabsHistoryItemId?: string;
+  savedFilePath?: string;
   syncToPcIfConnected?: boolean;
 }): Promise<{
   localRecord: LocalVoiceBankRecord;
@@ -651,6 +653,7 @@ export async function registerConditionedVoice(params: {
     wavBase64: params.conditioned.wavBase64,
     waveformPeaks: params.conditioned.waveformPeaks,
     ...(pcEntry?.id ? { pcVoiceBankId: pcEntry.id } : {}),
+    ...(params.savedFilePath ? { savedFilePath: params.savedFilePath } : {}),
     ...(params.elevenLabsVoiceId ? { elevenLabsVoiceId: params.elevenLabsVoiceId } : {}),
     ...(params.elevenLabsHistoryItemId ? { elevenLabsHistoryItemId: params.elevenLabsHistoryItemId } : {}),
     createdAt: now,

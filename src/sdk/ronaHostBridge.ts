@@ -250,6 +250,18 @@ export interface RonaHostBridgeOptions {
   onDeleteCharacter?: (id: string) => void;
   getPresets?: () => import('../types/studio').RisuPreset[];
   getActivePresetId?: () => string;
+  onSelectPreset?: (id: string) => void;
+  onAddPreset?: (preset: import('../types/studio').RisuPreset) => void;
+  onUpdatePreset?: (preset: import('../types/studio').RisuPreset) => void;
+  onDeletePreset?: (id: string) => void;
+  getGroupSessions?: () => import('../types/studio').GroupChatSession[];
+  onSaveGroupSession?: (session: import('../types/studio').GroupChatSession) => void;
+  onDeleteGroupSession?: (id: string) => void;
+  getWorldviews?: () => import('../types/studio').GroupWorldview[];
+  onSaveWorldview?: (wv: import('../types/studio').GroupWorldview) => void;
+  onDeleteWorldview?: (id: string) => void;
+  getLtmSettings?: () => import('../types/studio').LtmSettings;
+  onUpdateLtmSettings?: (patch: Partial<import('../types/studio').LtmSettings>) => void;
   onAddModel?: (model: LocalModel) => void;
   onDeleteModel?: (id: string) => void;
   getModelHubLaunchContext?: () => ModelHubLaunchContext | null;
@@ -306,6 +318,11 @@ const ALL_CAPABILITIES: RonaPermission[] = [
   'agents',
   'webui',
   'rag',
+  'group_chat',
+  'memory',
+  'docs',
+  'presets',
+  'device_sync',
 ];
 
 function toRonaMemory(node: LtmMemoryNode): RonaMemoryEntry {
@@ -5833,7 +5850,11 @@ export function createRonaHostBridge(
             req.method.startsWith('tags.') ||
             req.method.startsWith('workshop.') ||
             req.method.startsWith('modelHub.') ||
-            req.method.startsWith('gallery.')
+            req.method.startsWith('gallery.') ||
+            req.method.startsWith('groupChat.') ||
+            req.method.startsWith('memoryDocs.') ||
+            req.method.startsWith('presets.') ||
+            req.method.startsWith('deviceSync.')
           ) {
             const domainRes = await handleDomainExtensionRpc(req.method, params, {
               getSettings: options.getSettings,
@@ -5841,6 +5862,21 @@ export function createRonaHostBridge(
               getCharacters: options.getCharacters,
               getPresets: options.getPresets,
               getActivePresetId: options.getActivePresetId,
+              onSelectPreset: options.onSelectPreset,
+              onAddPreset: options.onAddPreset,
+              onUpdatePreset: options.onUpdatePreset,
+              onDeletePreset: options.onDeletePreset,
+              getGroupSessions: options.getGroupSessions,
+              onSaveGroupSession: options.onSaveGroupSession,
+              onDeleteGroupSession: options.onDeleteGroupSession,
+              getWorldviews: options.getWorldviews,
+              onSaveWorldview: options.onSaveWorldview,
+              onDeleteWorldview: options.onDeleteWorldview,
+              getLtmMemories: options.getLtmMemories,
+              onUpsertLtmMemories: options.onUpsertLtmMemories,
+              onDeleteLtmMemories: options.onDeleteLtmMemories,
+              getLtmSettings: options.getLtmSettings,
+              onUpdateLtmSettings: options.onUpdateLtmSettings,
               getModelHubLaunchContext: options.getModelHubLaunchContext,
               onUpdateSettings: options.onUpdateSettings,
               onAddCharacter: options.onAddCharacter,

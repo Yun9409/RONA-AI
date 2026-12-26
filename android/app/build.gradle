@@ -7,8 +7,8 @@ android {
         applicationId "com.korastudio.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode((project.findProperty('koraVersionCode') ?: '444').toInteger())
-        versionName(project.findProperty('koraVersionName') ?: '1.0.344')
+        versionCode((project.findProperty('koraVersionCode') ?: '445').toInteger())
+        versionName(project.findProperty('koraVersionName') ?: '1.0.345')
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters 'arm64-v8a'
@@ -85,6 +85,7 @@ dependencies {
     implementation "com.rona:rona-android-pc-overlay:1.0.0"
     implementation "com.rona:rona-android-webui-browser:1.0.0"
     implementation "com.rona:rona-core-archive-encoding:1.0.0"
+    implementation "com.rona:rona-engine-video:1.0.0"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

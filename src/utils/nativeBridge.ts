@@ -1140,6 +1140,17 @@ export interface KoraOnDevicePlugin {
     requestId?: string;
   }): Promise<{ ok: boolean }>;
   stopSherpaTts(): Promise<{ ok: boolean }>;
+  saveVoiceWavToVisibleStorage?(options: {
+    wavBase64: string;
+    fileName: string;
+  }): Promise<{
+    ok: boolean;
+    fileName?: string;
+    savedFilePath?: string;
+    vaultPath?: string;
+    mediaUri?: string;
+    sizeBytes?: number;
+  }>;
   describeImageWithMlKit(options: {
     image?: string;
     imageUri?: string;

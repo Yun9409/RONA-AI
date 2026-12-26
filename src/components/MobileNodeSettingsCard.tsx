@@ -24,7 +24,7 @@ import {
   type PcAudioStatusResponse,
 } from '../utils/mobileNodeClient';
 import { CollapsibleBlock } from './CollapsibleBlock';
-import { VoiceModelInstallCard } from './VoiceModelInstallCard';
+import { VoiceStudioLauncherCard } from './OtaSlotInstallCard';
 import { speakWithUnifiedTts } from '../utils/unifiedVoiceRouter';
 
 interface MobileNodeSettingsCardProps {
@@ -495,7 +495,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
             </div>
           </div>
         </div>
-        <VoiceModelInstallCard settings={settings} mode="pc" />
+        <VoiceStudioLauncherCard mode="pc" />
       </div>
       </div>
     </CollapsibleBlock>

@@ -179,7 +179,7 @@ import {
   resolveChatColorsForTheme,
 } from './ChatFormattedText';
 import { CollapsibleBlock } from './CollapsibleBlock';
-import { VoiceModelInstallCard } from './VoiceModelInstallCard';
+import { VoiceStudioLauncherCard } from './OtaSlotInstallCard';
 import { ImagePromptRefineControl } from './ImagePromptRefineControl';
 import { normalizeNumericDraftInput, NumericInput } from './NumericInput';
 import { PromptTagAutocompleteDropdown, useTagInputFocus } from './TagAutocompletePanel';
@@ -5648,8 +5648,8 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, loader: v }))}
         >
           <div className="space-y-4 pt-2">
-            {/* 모바일 온디바이스 한국어 음성 모델 설치 카드 (ML Kit과 독립) */}
-            {!isDesktop && <VoiceModelInstallCard settings={settings} mode="android" />}
+            {/* 모바일 온디바이스 한국어 음성 모델 설치 → 보이스 스튜디오 모듈 진입 */}
+            {!isDesktop && <VoiceStudioLauncherCard mode="android" />}
 
             {/* Compact Active Engine Badge + Direct Link to Dedicated Hexagon NPU Tile */}
             {!isDesktop && (

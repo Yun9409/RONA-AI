@@ -775,6 +775,58 @@ export function buildRonaBootstrapScript(options: {
         return sendRpc('audio.listen', clean, sig);
       }
     },
+    voice: {
+      getStatus: function () { return sendRpc('voice.getStatus'); },
+      getCatalog: function () { return sendRpc('voice.getCatalog'); },
+      installModel: function (payload) { return sendRpc('voice.installModel', payload || {}); },
+      cancelInstall: function (payload) { return sendRpc('voice.cancelInstall', payload || {}); },
+      listVoiceBank: function () { return sendRpc('voice.listVoiceBank'); },
+      importVoice: function (payload) { return sendRpc('voice.importVoice', payload || {}); },
+      deleteVoice: function (voiceId) {
+        var params = typeof voiceId === 'string' ? { voiceId: voiceId } : (voiceId || {});
+        return sendRpc('voice.deleteVoice', params);
+      },
+      pullElevenLabs: function (payload) { return sendRpc('voice.pullElevenLabs', payload || {}); },
+      getRouting: function () { return sendRpc('voice.getRouting'); },
+      updateRouting: function (patch) { return sendRpc('voice.updateRouting', patch || {}); },
+      previewSpeak: function (payload) { return sendRpc('voice.previewSpeak', payload || {}); },
+      stopSpeak: function () { return sendRpc('voice.stopSpeak'); },
+      listCharacters: function () { return sendRpc('voice.listCharacters'); },
+      updateCharacterVoice: function (characterId, voiceProfile) {
+        return sendRpc('voice.updateCharacterVoice', {
+          characterId: characterId,
+          voiceProfile: voiceProfile === undefined ? null : voiceProfile
+        });
+      }
+    },
+    aicore: {
+      getState: function () { return sendRpc('aicore.getState'); },
+      checkCapabilities: function () { return sendRpc('aicore.checkCapabilities'); },
+      downloadFeature: function (feature) {
+        var params = typeof feature === 'string' ? { feature: feature } : (feature || {});
+        return sendRpc('aicore.downloadFeature', params);
+      },
+      cancelDownload: function (feature) { return sendRpc('aicore.cancelDownload', { feature: feature }); },
+      releaseFeature: function (feature) { return sendRpc('aicore.releaseFeature', { feature: feature }); },
+      updateSettings: function (patch) { return sendRpc('aicore.updateSettings', patch || {}); },
+      runPlayground: function (payload) { return sendRpc('aicore.runPlayground', payload || {}); }
+    },
+    agents: {
+      getState: function () { return sendRpc('agents.getState'); },
+      saveAgent: function (agent) { return sendRpc('agents.saveAgent', { agent: agent || {} }); },
+      deleteAgent: function (agentId) { return sendRpc('agents.deleteAgent', { agentId: agentId }); },
+      setActiveAgents: function (ids) { return sendRpc('agents.setActiveAgents', ids || {}); },
+      saveSkill: function (skill) { return sendRpc('agents.saveSkill', { skill: skill || {} }); },
+      deleteSkill: function (skillId) { return sendRpc('agents.deleteSkill', { skillId: skillId }); },
+      updateRouting: function (patch) { return sendRpc('agents.updateRouting', patch || {}); }
+    },
+    webui: {
+      getState: function () { return sendRpc('webui.getState'); },
+      saveState: function (patch) { return sendRpc('webui.saveState', patch || {}); },
+      openNativeBrowser: function (payload) { return sendRpc('webui.openNativeBrowser', payload || {}); },
+      drainCapturedImages: function () { return sendRpc('webui.drainCapturedImages'); },
+      importCapturedToGallery: function (payload) { return sendRpc('webui.importCapturedToGallery', payload || {}); }
+    },
     storage: {
       get: function (key, opts) { return sendRpc('storage.get', { key: key, scope: (opts && opts.scope) || 'app' }); },
       set: function (key, value, opts) { return sendRpc('storage.set', { key: key, value: value, scope: (opts && opts.scope) || 'app' }); },

@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo } from 'react';
 import {
   Cpu,
   Home,
@@ -14,12 +14,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import type { KoraCartridge } from '../types/cartridge';
 import type { AppTab, AppThemeMode, MlKitGenAiSettings } from '../types/studio';
-import { DEFAULT_MLKIT_GENAI_SETTINGS } from '../data/defaults';
-import {
-  subscribeMlKitCapabilities,
-  type MlKitCapabilitiesSnapshot,
-} from '../utils/mlKitGenAiService';
-import { isDesktopApp, isNativeAndroidApp } from '../utils/nativeBridge';
+import { isDesktopApp } from '../utils/nativeBridge';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { useI18n } from '../utils/i18n';
 import { WorkspaceBrandIcon, WorkspaceOutlineIcon } from './CartridgeIcon';
@@ -66,6 +61,8 @@ export function isCartridgeTabActive(
       return activeTab === 'locale';
     case 'builtin_media':
       return activeTab === 'media';
+    case 'builtin_voice_studio':
+      return activeTab === 'voice_studio';
     case 'custom_endpoint':
     case 'custom_webapp':
       return activeTab === 'pack' && activePackId === pack.id;
@@ -102,7 +99,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
     activePackId,
     cartridges,
     theme,
-    mlKitGenAi,
+    mlKitGenAi: _mlKitGenAi,
     presetSummary,
     onClose,
     onSelectHome,
@@ -116,21 +113,6 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
     const { t } = useI18n();
     const isDesktop = isDesktopApp();
     useOverlayBackHandler(open, onClose);
-    const [mlKitSnap, setMlKitSnap] = useState<MlKitCapabilitiesSnapshot | null>(null);
-    useEffect(() => subscribeMlKitCapabilities(setMlKitSnap), []);
-
-    const aiCoreCfg = mlKitGenAi ?? DEFAULT_MLKIT_GENAI_SETTINGS;
-    const aiCoreEnabledCount =
-      aiCoreCfg.enabled === false ? 0 : Math.max(0, 10 - (aiCoreCfg.disabledFeatures || []).length);
-    const aiCoreReadyCount = mlKitSnap?.checked
-      ? Object.values(mlKitSnap.features).filter((f) => f.status === 'available').length
-      : 0;
-    const aiCoreDrawerSubtitle =
-      aiCoreCfg.enabled === false
-        ? '온디바이스 AI · 꺼짐'
-        : isNativeAndroidApp() && mlKitSnap?.checked
-          ? `활성 ${aiCoreEnabledCount}/10 · 준비 ${aiCoreReadyCount}개`
-          : `활성 ${aiCoreEnabledCount}/10 · 온디바이스`;
 
     const themeLabel =
       theme === 'system'
@@ -396,11 +378,9 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                         <div className="min-w-0 flex-1">
                           <p className="text-[13px] font-semibold truncate">{pack.name}</p>
                           <p className="text-[11px] text-[var(--kora-text-muted)] truncate tabular-nums">
-                            {pack.kind === 'builtin_aicore'
-                              ? aiCoreDrawerSubtitle
-                              : pack.kind === 'builtin_presets' && presetSummary
-                                ? presetSummary
-                                : pack.subtitle}
+                            {pack.kind === 'builtin_presets' && presetSummary
+                              ? presetSummary
+                              : pack.subtitle}
                           </p>
                         </div>
                       </button>

@@ -77,14 +77,14 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   },
   {
     id: 'pack-aicore',
-    name: 'AI Core',
-    subtitle: '온디바이스 음성 · 요약 · 도구',
+    name: 'AI Core 실험실',
+    subtitle: 'Gemini Nano · 온디바이스 보조 도구',
     version: 'builtin',
     author: 'RONA',
     kind: 'builtin_aicore',
     icon: 'cpu',
     accent: '#0284C7',
-    mounted: true,
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -117,13 +117,13 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
   {
     id: 'pack-agents',
     name: '에이전트',
-    subtitle: '맞춤 에이전트 · 스킬 관리',
+    subtitle: '맞춤 에이전트 · 스킬 스튜디오',
     version: 'builtin',
     author: 'RONA',
     kind: 'builtin_agents',
     icon: 'bot',
     accent: '#7C3AED',
-    mounted: true,
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -213,8 +213,21 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     author: 'RONA',
     kind: 'builtin_webui',
     icon: 'globe',
-    accent: '#06B6D4',
-    mounted: true,
+    accent: '#3B9EFF',
+    mounted: false,
+    builtin: true,
+    createdAt: 'builtin',
+  },
+  {
+    id: 'pack-voice-studio',
+    name: '보이스 스튜디오',
+    subtitle: '한국어 음성 복제 · 음성 모델 관리',
+    version: 'builtin',
+    author: 'RONA',
+    kind: 'builtin_voice_studio',
+    icon: 'mic',
+    accent: '#0EA5E9',
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -589,6 +602,7 @@ const VALID_ICONS: CartridgeIconKey[] = [
   'gamepad',
   'languages',
   'film',
+  'mic',
 ];
 
 function resolveSafeCustomPackId(rawId: unknown, prefix = 'pack-custom'): string {
@@ -620,11 +634,51 @@ export interface ImportedPackResult {
   notice: string;
 }
 
+export const OTA_SLOT_BY_BUILTIN_PACK_ID: Record<string, import('../sdk/ronaSdkTypes').RonaModuleSlot> = {
+  'pack-sd-studio': 'lana',
+  'pack-rpgmaker': 'game-player',
+  'pack-locale': 'encoding-fix',
+  'pack-media': 'media-player',
+  'pack-voice-studio': 'voice-studio',
+  'pack-aicore': 'aicore-lab',
+  'pack-agents': 'agent-hub',
+  'pack-webui': 'webui-studio',
+};
+
+export function filterVisibleOtaSlotCartridges(
+  cartridges: KoraCartridge[],
+  activeSlotModules: Partial<Record<import('../sdk/ronaSdkTypes').RonaModuleSlot, RonaInstalledModuleRecord | null>>
+): KoraCartridge[] {
+  const out: KoraCartridge[] = [];
+  for (const c of cartridges) {
+    const slot = OTA_SLOT_BY_BUILTIN_PACK_ID[c.id];
+    if (slot) {
+      const mod = activeSlotModules[slot];
+      if (!mod) continue;
+      out.push({
+        ...c,
+        mounted: true,
+        name: mod.name || c.name,
+        version: mod.activeVersion,
+        subtitle: resolveRonaModuleTileSubtitle(mod, c.subtitle),
+        description: mod.description ?? c.description,
+      });
+    } else {
+      out.push(c);
+    }
+  }
+  return out;
+}
+
 const CONCISE_SLOT_SUBTITLES: Record<string, string> = {
   lana: '로컬 · PC 이미지 스튜디오',
   'media-player': '오프라인 재생 · 실시간 자막',
   'game-player': '게임 실행 · 실시간 번역',
   'encoding-fix': '깨진 글자 · 파일명 복구',
+  'voice-studio': '한국어 음성 복제 · 음성 모델 관리',
+  'aicore-lab': 'Gemini Nano · 온디바이스 보조 도구',
+  'agent-hub': '맞춤 에이전트 · 스킬 스튜디오',
+  'webui-studio': 'ComfyUI · Forge 원격 연결',
 };
 
 const CONCISE_MODULE_ID_SUBTITLES: Record<string, string> = {
@@ -632,6 +686,10 @@ const CONCISE_MODULE_ID_SUBTITLES: Record<string, string> = {
   'rona-mod-media': '오프라인 재생 · 실시간 자막',
   'rona-mod-game': '게임 실행 · 실시간 번역',
   'rona-mod-encoding': '깨진 글자 · 파일명 복구',
+  'rona-mod-voice-studio': '한국어 음성 복제 · 음성 모델 관리',
+  'rona-mod-aicore-lab': 'Gemini Nano · 온디바이스 보조 도구',
+  'rona-mod-agent-hub': '맞춤 에이전트 · 스킬 스튜디오',
+  'rona-mod-webui-studio': 'ComfyUI · Forge 원격 연결',
 };
 
 export function resolveRonaModuleTileSubtitle(

@@ -42,7 +42,6 @@ import {
   subscribeMlKitCapabilities,
   type MlKitCapabilitiesSnapshot,
 } from '../utils/mlKitGenAiService';
-import { DEFAULT_MLKIT_GENAI_SETTINGS } from '../data/defaults';
 import { useI18n } from '../utils/i18n';
 import type { ModelHubLaunchContext } from '../utils/modelHubAndComfy';
 import { useHubDownloadManager } from '../utils/modelHubDownloader';
@@ -271,16 +270,6 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
     }
     return '모델 연결하기';
   }, [settings, engineStatus, activeLocalModel, mlKitSnap]);
-
-  const aiCoreMetaText = useMemo(() => {
-    const cfg = settings.mlKitGenAi ?? DEFAULT_MLKIT_GENAI_SETTINGS;
-    if (cfg.enabled === false) {
-      return '꺼짐';
-    }
-    const disabledCount = (cfg.disabledFeatures || []).length;
-    const enabledCount = Math.max(0, 10 - disabledCount);
-    return `활성 ${enabledCount}/10`;
-  }, [settings.mlKitGenAi]);
 
   const featuredCards = useMemo(() => {
     const risu = cartridges.find((c) => c.id === 'pack-risu') || null;
@@ -593,17 +582,15 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                   Boolean(dedicatedIconSrc) &&
                   (!pack.iconDataUrl || pack.iconDataUrl === dedicatedIconSrc);
                 const metaLabel =
-                  pack.kind === 'builtin_aicore'
-                    ? aiCoreMetaText
-                    : pack.kind === 'builtin_model_hub'
-                      ? hubDl.nativeStatus?.active
-                        ? `다운로드 중 ${hubDl.nativeStatus.percent}%`
-                        : badge.meta
-                      : pack.kind === 'builtin_presets'
-                        ? activePresetName
-                          ? `사용 중 · ${presetCount}개`
-                          : `미사용 · ${presetCount}개`
-                        : badge.meta;
+                  pack.kind === 'builtin_model_hub'
+                    ? hubDl.nativeStatus?.active
+                      ? `다운로드 중 ${hubDl.nativeStatus.percent}%`
+                      : badge.meta
+                    : pack.kind === 'builtin_presets'
+                      ? activePresetName
+                        ? `사용 중 · ${presetCount}개`
+                        : `미사용 · ${presetCount}개`
+                      : badge.meta;
                 return (
                   <motion.div
                     key={pack.id}

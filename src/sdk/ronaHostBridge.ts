@@ -184,6 +184,7 @@ import {
   ronaStorageSetBlob,
   type RonaExtensionBundle,
 } from './ronaExtensionStore';
+import { handleDomainExtensionRpc } from './ronaDomainRpcHandlers';
 import {
   RONA_BRIDGE_VERSION,
   RONA_SDK_VERSION,
@@ -243,6 +244,7 @@ export interface RonaHostBridgeOptions {
   onUpsertLtmMemories?: (nodes: LtmMemoryNode[]) => void;
   onDeleteLtmMemories?: (ids: string[]) => void;
   onUpdateSettings?: (patch: Partial<EngineSettings>) => void;
+  onUpdateCharacter?: (character: CharacterCard) => void;
   onOpenModelHub?: (ctx?: ModelHubLaunchContext) => void;
   onOpenSdModelConfig?: (opts?: {
     modelId?: string;
@@ -291,6 +293,11 @@ const ALL_CAPABILITIES: RonaPermission[] = [
   'encoding',
   'games',
   'media',
+  'voice',
+  'aicore',
+  'agents',
+  'webui',
+  'rag',
 ];
 
 function toRonaMemory(node: LtmMemoryNode): RonaMemoryEntry {
@@ -5782,8 +5789,27 @@ export function createRonaHostBridge(
           return;
         }
 
-        default:
+        default: {
+          if (
+            req.method.startsWith('voice.') ||
+            req.method.startsWith('aicore.') ||
+            req.method.startsWith('agents.') ||
+            req.method.startsWith('webui.')
+          ) {
+            const domainRes = await handleDomainExtensionRpc(req.method, params, {
+              getSettings: options.getSettings,
+              getModels: options.getModels,
+              getCharacters: options.getCharacters,
+              onUpdateSettings: options.onUpdateSettings,
+              onUpdateCharacter: options.onUpdateCharacter,
+            });
+            if (domainRes.handled) {
+              sendOk(domainRes.result);
+              return;
+            }
+          }
           throw new Error(`Unsupported RONA SDK method: ${req.method}`);
+        }
       }
     } catch (err) {
       sendErr(err);

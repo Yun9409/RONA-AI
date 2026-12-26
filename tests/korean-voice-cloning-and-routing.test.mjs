@@ -290,7 +290,7 @@ describe('Stage 3: ML Kit 독립형 한국어 통합 음성 라우터 · 클로�
       'src/components/QuickModelRoutingSheet.tsx',
       'src/components/MlKitAssistWidgets.tsx',
       'src/components/MobileNodeSettingsCard.tsx',
-      'src/components/VoiceModelInstallCard.tsx',
+      'src/components/OtaSlotInstallCard.tsx',
     ];
     const forbiddenLabels = [
       '(ML Kit)',

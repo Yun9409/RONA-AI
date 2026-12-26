@@ -239,6 +239,21 @@ function isInlineTextMime(mime: string): boolean {
   );
 }
 
+const VALID_MODULE_SLOTS = new Set<RonaModuleSlot>([
+  'encoding-fix',
+  'game-player',
+  'lana',
+  'media-player',
+  'voice-studio',
+  'aicore-lab',
+  'agent-hub',
+  'webui-studio',
+  'memory-docs',
+  'gallery',
+  'model-hub',
+  'workshop',
+]);
+
 function normalizeManifestMode(manifest: RonaExtensionManifest): RonaModuleMode {
   if (
     manifest.mode === 'slot-override' ||
@@ -247,24 +262,14 @@ function normalizeManifestMode(manifest: RonaExtensionManifest): RonaModuleMode 
   ) {
     return manifest.mode;
   }
-  if (
-    manifest.slot === 'encoding-fix' ||
-    manifest.slot === 'game-player' ||
-    manifest.slot === 'lana' ||
-    manifest.slot === 'media-player'
-  ) {
+  if (manifest.slot && VALID_MODULE_SLOTS.has(manifest.slot)) {
     return 'slot-override';
   }
   return 'workspace-tile';
 }
 
 function normalizeManifestSlot(manifest: RonaExtensionManifest): RonaModuleSlot | undefined {
-  if (
-    manifest.slot === 'encoding-fix' ||
-    manifest.slot === 'game-player' ||
-    manifest.slot === 'lana' ||
-    manifest.slot === 'media-player'
-  ) {
+  if (manifest.slot && VALID_MODULE_SLOTS.has(manifest.slot)) {
     return manifest.slot;
   }
   return undefined;
@@ -1173,6 +1178,9 @@ export async function installRonaModuleFromOta(
       description: parsedManifest.description || entry.description,
       mode: parsedManifest.mode || entry.mode,
       slot: (parsedManifest.slot || entry.slot || undefined) as RonaModuleSlot | undefined,
+      category: parsedManifest.category || entry.category,
+      sizeBytes: parsedManifest.sizeBytes ?? entry.sizeBytes,
+      sha256: parsedManifest.sha256 || entry.sha256,
       repo: parsedManifest.repo || entry.repo,
       minBridgeVersion: parsedManifest.minBridgeVersion || entry.minBridgeVersion,
     };

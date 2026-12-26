@@ -465,18 +465,33 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
             보이스 파일을 등록하면 ZONOS3-Mini로 복제 합성하고, 미지정 시 Supertonic-3 한국어 화자로 발화합니다.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void handlePreviewKoreanSample()}
-          className={`kora-press h-8 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-            isPreviewPlaying
-              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-500/35'
-              : 'kora-btn-primary'
-          }`}
-        >
-          {isPreviewPlaying ? <Square className="w-3 h-3 fill-current" /> : <Play className="w-3.5 h-3.5" />}
-          <span>{isPreviewPlaying ? '미리듣기 중지' : '한국어 샘플 미리듣기'}</span>
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent('rona:navigate-tab', {
+                  detail: { tab: 'voice_studio', launchPayload: { tab: 'cloning', characterId: character.id } },
+                })
+              )
+            }
+            className="kora-btn-glass h-8 px-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0"
+          >
+            보이스 스튜디오
+          </button>
+          <button
+            type="button"
+            onClick={() => void handlePreviewKoreanSample()}
+            className={`kora-press h-8 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+              isPreviewPlaying
+                ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-500/35'
+                : 'kora-btn-primary'
+            }`}
+          >
+            {isPreviewPlaying ? <Square className="w-3 h-3 fill-current" /> : <Play className="w-3.5 h-3.5" />}
+            <span>{isPreviewPlaying ? '미리듣기 중지' : '한국어 샘플 미리듣기'}</span>
+          </button>
+        </div>
       </div>
 
       {inlineMsg && (

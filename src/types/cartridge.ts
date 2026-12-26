@@ -14,6 +14,7 @@ export type CartridgeKind =
   | 'builtin_rpgmaker'
   | 'builtin_locale'
   | 'builtin_media'
+  | 'builtin_voice_studio'
   | 'custom_endpoint'
   | 'custom_webapp';
 
@@ -35,7 +36,8 @@ export type CartridgeIconKey =
   | 'wand'
   | 'gamepad'
   | 'languages'
-  | 'film';
+  | 'film'
+  | 'mic';
 
 export interface KoraCartridge {
   id: string;

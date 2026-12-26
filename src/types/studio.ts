@@ -29,6 +29,7 @@ export type AppTab =
   | 'rpgmaker'
   | 'locale'
   | 'media'
+  | 'voice_studio'
   | 'models'
   | 'model_hub'
   | 'aicore'

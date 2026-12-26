@@ -140,24 +140,24 @@
       ]
     },
     "rona-engine-asr": {
-      "version": "1.0.0",
-      "tag": "v1.0.0",
+      "version": "1.1.0",
+      "tag": "v1.1.0",
       "repo": "Yun9409/rona-engine-asr",
       "kind": "android-aar",
       "groupId": "com.rona",
       "artifactId": "rona-engine-asr",
       "assets": [
         {
-          "name": "rona-engine-asr-1.0.0.aar",
-          "url": "https://github.com/Yun9409/rona-engine-asr/releases/download/v1.0.0/rona-engine-asr-1.0.0.aar",
-          "size": 29144,
-          "sha256": "17a9e7d902c416c88bac680e8d0e0ed8e225aad9b68a8f7efc77c1bbcbb00b4c"
+          "name": "rona-engine-asr-1.1.0.aar",
+          "url": "https://github.com/Yun9409/rona-engine-asr/releases/download/v1.1.0/rona-engine-asr-1.1.0.aar",
+          "size": 52901,
+          "sha256": "136fcf7fca569920ba7342c5ba3679ded44a4521879fbf1a75cd930c585e739d"
         },
         {
-          "name": "rona-engine-asr-1.0.0.pom",
-          "url": "https://github.com/Yun9409/rona-engine-asr/releases/download/v1.0.0/rona-engine-asr-1.0.0.pom",
+          "name": "rona-engine-asr-1.1.0.pom",
+          "url": "https://github.com/Yun9409/rona-engine-asr/releases/download/v1.1.0/rona-engine-asr-1.1.0.pom",
           "size": 1226,
-          "sha256": "9678043483bced5281a6224281e2d2ebc8b9ad46eca97d2f3b64a729b259b6e3"
+          "sha256": "df9043c9bf74f4fa1a090d8d96e9d6ec8dba64aa06addff4f26d39be22eb791a"
         }
       ]
     },

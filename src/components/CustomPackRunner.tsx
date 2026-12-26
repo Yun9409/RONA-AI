@@ -100,6 +100,7 @@ interface CustomPackRunnerProps {
   onUpsertLtmMemories?: (nodes: LtmMemoryNode[]) => void;
   onDeleteLtmMemories?: (ids: string[]) => void;
   onUpdateSettings?: (patch: Partial<EngineSettings>) => void;
+  onUpdateCharacter?: (character: CharacterCard) => void;
   onOpenModelHub?: (ctx?: ModelHubLaunchContext) => void;
   onNavigate?: (target: RonaNavigationTarget) => void;
   onOpenMiniApp?: (extensionId: string) => boolean;
@@ -123,6 +124,7 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
   onUpsertLtmMemories,
   onDeleteLtmMemories,
   onUpdateSettings,
+  onUpdateCharacter,
   onOpenModelHub,
   onNavigate,
   onOpenMiniApp,
@@ -347,6 +349,8 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
   onDeleteLtmRef.current = onDeleteLtmMemories;
   const onUpdateSettingsRef = useRef(onUpdateSettings);
   onUpdateSettingsRef.current = onUpdateSettings;
+  const onUpdateCharacterRef = useRef(onUpdateCharacter);
+  onUpdateCharacterRef.current = onUpdateCharacter;
   const onOpenModelHubRef = useRef(onOpenModelHub);
   onOpenModelHubRef.current = onOpenModelHub;
   const onNavigateRef = useRef(onNavigate);
@@ -461,6 +465,7 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
       onUpsertLtmMemories: (nodes) => onUpsertLtmRef.current?.(nodes),
       onDeleteLtmMemories: (ids) => onDeleteLtmRef.current?.(ids),
       onUpdateSettings: (patch) => onUpdateSettingsRef.current?.(patch),
+      onUpdateCharacter: (char) => onUpdateCharacterRef.current?.(char),
       onOpenModelHub: (ctx) => onOpenModelHubRef.current?.(ctx),
       onOpenSdModelConfig: (opts) =>
         new Promise<boolean>((resolve) => {

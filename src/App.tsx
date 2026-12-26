@@ -88,9 +88,6 @@ const LtmConstellationView = lazy(() =>
 const UnifiedGalleryView = lazy(() =>
   import('./components/UnifiedGalleryView').then((m) => ({ default: m.UnifiedGalleryView }))
 );
-const WebUiBrowserPanel = lazy(() =>
-  import('./components/WebUiBrowserPanel').then((m) => ({ default: m.WebUiBrowserPanel }))
-);
 const CharacterWorkshopView = lazy(() =>
   import('./components/CharacterWorkshopView').then((m) => ({ default: m.CharacterWorkshopView }))
 );
@@ -111,14 +108,8 @@ const RonaBackgroundModulesHost = lazy(() =>
     default: m.RonaBackgroundModulesHost,
   }))
 );
-const AiCoreHubView = lazy(() =>
-  import('./components/AiCoreHubView').then((m) => ({ default: m.AiCoreHubView }))
-);
 const PresetManagerView = lazy(() =>
   import('./components/PresetManagerView').then((m) => ({ default: m.PresetManagerView }))
-);
-const AgentHubView = lazy(() =>
-  import('./components/AgentHubView').then((m) => ({ default: m.AgentHubView }))
 );
 const ModelHubView = lazy(() =>
   import('./components/ModelHubPanel').then((m) => ({ default: m.ModelHubView }))
@@ -129,6 +120,7 @@ const ServerHubView = lazy(() =>
 const HwAccelHubView = lazy(() =>
   import('./components/HwAccelHubView').then((m) => ({ default: m.HwAccelHubView }))
 );
+import { OtaSlotInstallCard } from './components/OtaSlotInstallCard';
 import {
   getHwAccelModuleState,
   installHwAccelModule,
@@ -136,6 +128,7 @@ import {
 import {
   buildCartridgeFromRonaModule,
   deleteWebAppBundleFromIdb,
+  filterVisibleOtaSlotCartridges,
   loadCartridges,
   loadCartridgesAsync,
   resolveRonaModuleTileSubtitle,
@@ -148,6 +141,7 @@ import {
   subscribeRonaModules,
   syncRonaModulesFromNativeVault,
 } from './sdk/ronaExtensionStore';
+import { setPendingMiniAppLaunchPayload } from './sdk/ronaEventBus';
 import type { RonaInstalledModuleRecord, RonaModuleSlot } from './sdk/ronaSdkTypes';
 import {
   flushAllPendingPersistedWrites,
@@ -488,14 +482,15 @@ const APP_TITLES: Record<Exclude<AppTab, 'pack'>, string> = {
   ltm: '기억',
   image: '갤러리',
   sd_studio: 'Lana',
-  webui: '원격 WebUI',
+  webui: '웹 스튜디오',
   workshop: '공방',
   rpgmaker: '게임',
   locale: '언어 복구',
   media: '미디어',
+  voice_studio: '보이스 스튜디오',
   models: '설정',
   model_hub: '모델 허브',
-  aicore: 'AI Core',
+  aicore: 'AI Core 실험실',
   presets: '프리셋',
   agents: '에이전트',
   server_hub: '서버 · 기기 연동',
@@ -2761,6 +2756,9 @@ export default function App() {
         case 'builtin_media':
           navigateToTab('media');
           return;
+        case 'builtin_voice_studio':
+          navigateToTab('voice_studio');
+          return;
         case 'custom_endpoint':
           if (pack.openInNativeBrowser && isNativeAndroidApp() && pack.endpointUrl) {
             try {
@@ -2877,7 +2875,35 @@ export default function App() {
     return mod;
   }, [installedRonaModules, slotLoadBypass]);
 
-  // Only expose modular slot tiles (Lana, 게임, 언어 복구, 미디어) once their OTA module is installed & enabled.
+  const activeVoiceStudioSlotMod = useMemo(() => {
+    const mod = getActiveSlotOverrideModule('voice-studio');
+    if (!mod) return null;
+    if (slotLoadBypass['voice-studio'] === `${mod.moduleId}@${mod.activeVersion}`) return null;
+    return mod;
+  }, [installedRonaModules, slotLoadBypass]);
+
+  const activeAiCoreSlotMod = useMemo(() => {
+    const mod = getActiveSlotOverrideModule('aicore-lab');
+    if (!mod) return null;
+    if (slotLoadBypass['aicore-lab'] === `${mod.moduleId}@${mod.activeVersion}`) return null;
+    return mod;
+  }, [installedRonaModules, slotLoadBypass]);
+
+  const activeAgentHubSlotMod = useMemo(() => {
+    const mod = getActiveSlotOverrideModule('agent-hub');
+    if (!mod) return null;
+    if (slotLoadBypass['agent-hub'] === `${mod.moduleId}@${mod.activeVersion}`) return null;
+    return mod;
+  }, [installedRonaModules, slotLoadBypass]);
+
+  const activeWebUiSlotMod = useMemo(() => {
+    const mod = getActiveSlotOverrideModule('webui-studio');
+    if (!mod) return null;
+    if (slotLoadBypass['webui-studio'] === `${mod.moduleId}@${mod.activeVersion}`) return null;
+    return mod;
+  }, [installedRonaModules, slotLoadBypass]);
+
+  // Only expose modular slot tiles once their OTA module is installed & enabled.
   const activeLanaPack = useMemo(
     () => (activeLanaSlotMod ? buildCartridgeFromRonaModule(activeLanaSlotMod) : null),
     [activeLanaSlotMod]
@@ -2894,38 +2920,104 @@ export default function App() {
     () => (activeMediaSlotMod ? buildCartridgeFromRonaModule(activeMediaSlotMod) : null),
     [activeMediaSlotMod]
   );
+  const activeVoiceStudioPack = useMemo(
+    () => (activeVoiceStudioSlotMod ? buildCartridgeFromRonaModule(activeVoiceStudioSlotMod) : null),
+    [activeVoiceStudioSlotMod]
+  );
+  const activeAiCorePack = useMemo(
+    () => (activeAiCoreSlotMod ? buildCartridgeFromRonaModule(activeAiCoreSlotMod) : null),
+    [activeAiCoreSlotMod]
+  );
+  const activeAgentHubPack = useMemo(
+    () => (activeAgentHubSlotMod ? buildCartridgeFromRonaModule(activeAgentHubSlotMod) : null),
+    [activeAgentHubSlotMod]
+  );
+  const activeWebUiPack = useMemo(
+    () => (activeWebUiSlotMod ? buildCartridgeFromRonaModule(activeWebUiSlotMod) : null),
+    [activeWebUiSlotMod]
+  );
 
-  const visibleCartridges = useMemo(() => {
-    const slotMap: Record<string, RonaInstalledModuleRecord | null> = {
-      'pack-sd-studio': activeLanaSlotMod,
-      'pack-rpgmaker': activeGameSlotMod,
-      'pack-locale': activeEncodingSlotMod,
-      'pack-media': activeMediaSlotMod,
-    };
-    const out: KoraCartridge[] = [];
-    for (const c of cartridges) {
-      if (Object.prototype.hasOwnProperty.call(slotMap, c.id)) {
-        const mod = slotMap[c.id];
-        if (!mod) continue;
-        out.push({
-          ...c,
-          mounted: true,
-          version: mod.activeVersion,
-          subtitle: resolveRonaModuleTileSubtitle(mod, c.subtitle),
-          description: mod.description ?? c.description,
-        });
-      } else {
-        out.push(c);
+  const visibleCartridges = useMemo(
+    () =>
+      filterVisibleOtaSlotCartridges(cartridges, {
+        lana: activeLanaSlotMod,
+        'game-player': activeGameSlotMod,
+        'encoding-fix': activeEncodingSlotMod,
+        'media-player': activeMediaSlotMod,
+        'voice-studio': activeVoiceStudioSlotMod,
+        'aicore-lab': activeAiCoreSlotMod,
+        'agent-hub': activeAgentHubSlotMod,
+        'webui-studio': activeWebUiSlotMod,
+      }),
+    [
+      cartridges,
+      activeLanaSlotMod,
+      activeGameSlotMod,
+      activeEncodingSlotMod,
+      activeMediaSlotMod,
+      activeVoiceStudioSlotMod,
+      activeAiCoreSlotMod,
+      activeAgentHubSlotMod,
+      activeWebUiSlotMod,
+    ]
+  );
+
+  const handleOpenOtaSlot = useCallback(
+    (slot: RonaModuleSlot) => {
+      switch (slot) {
+        case 'lana':
+          navigateToTab('sd_studio');
+          return;
+        case 'game-player':
+          navigateToTab('rpgmaker');
+          return;
+        case 'encoding-fix':
+          navigateToTab('locale');
+          return;
+        case 'media-player':
+          navigateToTab('media');
+          return;
+        case 'voice-studio':
+          navigateToTab('voice_studio');
+          return;
+        case 'aicore-lab':
+          navigateToTab('aicore');
+          return;
+        case 'agent-hub':
+          navigateToTab('agents');
+          return;
+        case 'webui-studio':
+          navigateToTab('webui');
+          return;
+        case 'memory-docs':
+          navigateToTab('ltm');
+          return;
+        case 'gallery':
+          navigateToTab('image');
+          return;
+        case 'model-hub':
+          navigateToTab('model_hub');
+          return;
+        case 'workshop':
+          navigateToTab('workshop');
+          return;
       }
-    }
-    return out;
-  }, [
-    cartridges,
-    activeLanaSlotMod,
-    activeGameSlotMod,
-    activeEncodingSlotMod,
-    activeMediaSlotMod,
-  ]);
+    },
+    [navigateToTab]
+  );
+
+  useEffect(() => {
+    const onNavigateEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ tab?: AppTab; launchPayload?: unknown }>).detail;
+      if (!detail?.tab) return;
+      if (detail.tab === 'voice_studio' && detail.launchPayload !== undefined && activeVoiceStudioSlotMod) {
+        setPendingMiniAppLaunchPayload(activeVoiceStudioSlotMod.packId, detail.launchPayload);
+      }
+      navigateToTab(detail.tab);
+    };
+    window.addEventListener('rona:navigate-tab', onNavigateEvent);
+    return () => window.removeEventListener('rona:navigate-tab', onNavigateEvent);
+  }, [activeVoiceStudioSlotMod, navigateToTab]);
 
   const handleUpsertModuleLtm = useCallback((nodes: LtmMemoryNode[]) => {
     const nowIso = new Date().toISOString();
@@ -3435,14 +3527,15 @@ export default function App() {
     ltm: t('app.ltm'),
     image: t('app.image'),
     sd_studio: 'Lana',
-    webui: t('app.webui'),
+    webui: '웹 스튜디오',
     workshop: t('app.workshop'),
     rpgmaker: t('app.rpgmaker'),
     locale: t('app.locale'),
     media: t('app.media'),
+    voice_studio: '보이스 스튜디오',
     models: t('app.settings'),
     model_hub: '모델 허브',
-    aicore: 'AI Core',
+    aicore: 'AI Core 실험실',
     presets: t('app.presets'),
     agents: '에이전트',
     server_hub: '서버 · 기기 연동',
@@ -3947,6 +4040,7 @@ export default function App() {
                   onUpsertLtmMemories={handleUpsertModuleLtm}
                   onDeleteLtmMemories={handleDeleteModuleLtm}
                   onUpdateSettings={updateSettings}
+                  onUpdateCharacter={persistCharacterUpdate}
                   onOpenModelHub={openModelHubWithContext}
                   onNavigate={(target) => navigateToTab(target)}
                   onOpenMiniApp={handleOpenMiniAppById}
@@ -3968,43 +4062,65 @@ export default function App() {
                   }}
                 />
               ) : (
-                <div className="kora-studio-canvas flex-1 flex items-center justify-center p-5">
-                  <div className="kora-surface max-w-sm w-full rounded-2xl p-5 text-center space-y-3">
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                      Lana 모듈이 설치되어 있지 않습니다
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                      앱 관리에서 Lana 모듈을 설치하면 이미지 생성 기능을 바로 사용할 수 있습니다.
-                    </p>
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('home')}
-                        className="kora-btn-glass h-10 rounded-xl text-xs font-semibold"
-                      >
-                        홈으로
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setVaultOpen(true)}
-                        className="kora-btn-primary h-10 rounded-xl text-xs font-semibold"
-                      >
-                        앱 관리 열기
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                <OtaSlotInstallCard
+                  slot="lana"
+                  title="Lana"
+                  description="Lana 모듈을 설치하면 로컬 및 PC 이미지 생성 기능을 바로 사용할 수 있습니다."
+                  onGoHome={() => navigateToTab('home')}
+                  onOpenStore={() => setVaultOpen(true)}
+                />
               )}
           </KeepAliveTabLayer>
         )}
 
         {mountedTabSet.has('webui') && (
           <KeepAliveTabLayer active={activeTab === 'webui'}>
-              <WebUiBrowserPanel
-                settings={settings}
-                onUpdateSettings={updateSettings}
-                onOpenGallery={() => navigateToTab('image')}
-              />
+              {activeWebUiSlotMod && activeWebUiPack ? (
+                <CustomPackRunner
+                  pack={activeWebUiPack}
+                  isActive={activeTab === 'webui'}
+                  settings={settings}
+                  models={models}
+                  characters={characters}
+                  activeCharId={activeCharId}
+                  sessionsByChar={sessionsByChar}
+                  activeSessionByChar={activeSessionByChar}
+                  personas={personas}
+                  activePersonaId={activePersonaId}
+                  ltmMemories={ltmMemories}
+                  onUpsertLtmMemories={handleUpsertModuleLtm}
+                  onDeleteLtmMemories={handleDeleteModuleLtm}
+                  onUpdateSettings={updateSettings}
+                  onUpdateCharacter={persistCharacterUpdate}
+                  onOpenModelHub={openModelHubWithContext}
+                  onNavigate={(target) => navigateToTab(target)}
+                  onOpenMiniApp={handleOpenMiniAppById}
+                  headerActionsHost={activeTab === 'webui' ? headerActionsEl : null}
+                  slotOverride={{
+                    slot: 'webui-studio',
+                    moduleId: activeWebUiSlotMod.moduleId,
+                    version: activeWebUiSlotMod.activeVersion,
+                    onFallbackToBuiltin: (disableModule) => {
+                      if (disableModule) {
+                        setRonaModuleEnabled(activeWebUiSlotMod.moduleId, false);
+                      } else {
+                        setSlotLoadBypass((prev) => ({
+                          ...prev,
+                          'webui-studio': `${activeWebUiSlotMod.moduleId}@${activeWebUiSlotMod.activeVersion}`,
+                        }));
+                      }
+                    },
+                  }}
+                />
+              ) : (
+                <OtaSlotInstallCard
+                  slot="webui-studio"
+                  title="웹 스튜디오"
+                  description="웹 스튜디오 모듈을 설치하면 원격 ComfyUI·Forge 연결과 생성 이미지 갤러리 회수를 사용할 수 있습니다."
+                  onGoHome={() => navigateToTab('home')}
+                  onOpenStore={() => setVaultOpen(true)}
+                />
+              )}
           </KeepAliveTabLayer>
         )}
 
@@ -4125,32 +4241,13 @@ export default function App() {
                   }}
                 />
               ) : (
-                <div className="kora-studio-canvas flex-1 flex items-center justify-center p-5">
-                  <div className="kora-surface max-w-sm w-full rounded-2xl p-5 text-center space-y-3">
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                      게임 모듈이 설치되어 있지 않습니다
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                      앱 관리에서 게임 모듈을 설치하면 바로 실행할 수 있습니다.
-                    </p>
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('home')}
-                        className="kora-btn-glass h-10 rounded-xl text-xs font-semibold"
-                      >
-                        홈으로
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setVaultOpen(true)}
-                        className="kora-btn-primary h-10 rounded-xl text-xs font-semibold"
-                      >
-                        앱 관리 열기
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                <OtaSlotInstallCard
+                  slot="game-player"
+                  title="게임"
+                  description="게임 모듈을 설치하면 게임 실행과 실시간 번역 오버레이를 바로 사용할 수 있습니다."
+                  onGoHome={() => navigateToTab('home')}
+                  onOpenStore={() => setVaultOpen(true)}
+                />
               )}
           </KeepAliveTabLayer>
         )}
@@ -4173,6 +4270,7 @@ export default function App() {
                   onUpsertLtmMemories={handleUpsertModuleLtm}
                   onDeleteLtmMemories={handleDeleteModuleLtm}
                   onUpdateSettings={updateSettings}
+                  onUpdateCharacter={persistCharacterUpdate}
                   onOpenModelHub={openModelHubWithContext}
                   onNavigate={(target) => navigateToTab(target)}
                   onOpenMiniApp={handleOpenMiniAppById}
@@ -4194,32 +4292,13 @@ export default function App() {
                   }}
                 />
               ) : (
-                <div className="kora-studio-canvas flex-1 flex items-center justify-center p-5">
-                  <div className="kora-surface max-w-sm w-full rounded-2xl p-5 text-center space-y-3">
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                      언어 복구 모듈이 설치되어 있지 않습니다
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                      앱 관리에서 언어 복구 모듈을 설치하면 바로 사용할 수 있습니다.
-                    </p>
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('home')}
-                        className="kora-btn-glass h-10 rounded-xl text-xs font-semibold"
-                      >
-                        홈으로
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setVaultOpen(true)}
-                        className="kora-btn-primary h-10 rounded-xl text-xs font-semibold"
-                      >
-                        앱 관리 열기
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                <OtaSlotInstallCard
+                  slot="encoding-fix"
+                  title="언어 복구"
+                  description="언어 복구 모듈을 설치하면 깨진 글자와 압축 파일명을 간편하게 복원할 수 있습니다."
+                  onGoHome={() => navigateToTab('home')}
+                  onOpenStore={() => setVaultOpen(true)}
+                />
               )}
           </KeepAliveTabLayer>
         )}
@@ -4242,6 +4321,7 @@ export default function App() {
                   onUpsertLtmMemories={handleUpsertModuleLtm}
                   onDeleteLtmMemories={handleDeleteModuleLtm}
                   onUpdateSettings={updateSettings}
+                  onUpdateCharacter={persistCharacterUpdate}
                   onOpenModelHub={openModelHubWithContext}
                   onNavigate={(target) => navigateToTab(target)}
                   onOpenMiniApp={handleOpenMiniAppById}
@@ -4263,49 +4343,116 @@ export default function App() {
                   }}
                 />
               ) : (
-                <div className="kora-studio-canvas flex-1 flex items-center justify-center p-5">
-                  <div className="kora-surface max-w-sm w-full rounded-2xl p-5 text-center space-y-3">
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                      미디어 모듈이 설치되어 있지 않습니다
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                      앱 관리에서 미디어 모듈을 설치하면 영상 재생과 장면 찾기를 사용할 수 있습니다.
-                    </p>
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('home')}
-                        className="kora-btn-glass h-10 rounded-xl text-xs font-semibold"
-                      >
-                        홈으로
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setVaultOpen(true)}
-                        className="kora-btn-primary h-10 rounded-xl text-xs font-semibold"
-                      >
-                        앱 관리 열기
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                <OtaSlotInstallCard
+                  slot="media-player"
+                  title="미디어"
+                  description="미디어 모듈을 설치하면 오프라인 영상 재생과 실시간 자막 생성을 사용할 수 있습니다."
+                  onGoHome={() => navigateToTab('home')}
+                  onOpenStore={() => setVaultOpen(true)}
+                />
+              )}
+          </KeepAliveTabLayer>
+        )}
+
+        {mountedTabSet.has('voice_studio') && (
+          <KeepAliveTabLayer active={activeTab === 'voice_studio'}>
+              {activeVoiceStudioSlotMod && activeVoiceStudioPack ? (
+                <CustomPackRunner
+                  pack={activeVoiceStudioPack}
+                  isActive={activeTab === 'voice_studio'}
+                  settings={settings}
+                  models={models}
+                  characters={characters}
+                  activeCharId={activeCharId}
+                  sessionsByChar={sessionsByChar}
+                  activeSessionByChar={activeSessionByChar}
+                  personas={personas}
+                  activePersonaId={activePersonaId}
+                  ltmMemories={ltmMemories}
+                  onUpsertLtmMemories={handleUpsertModuleLtm}
+                  onDeleteLtmMemories={handleDeleteModuleLtm}
+                  onUpdateSettings={updateSettings}
+                  onUpdateCharacter={persistCharacterUpdate}
+                  onOpenModelHub={openModelHubWithContext}
+                  onNavigate={(target) => navigateToTab(target)}
+                  onOpenMiniApp={handleOpenMiniAppById}
+                  headerActionsHost={activeTab === 'voice_studio' ? headerActionsEl : null}
+                  slotOverride={{
+                    slot: 'voice-studio',
+                    moduleId: activeVoiceStudioSlotMod.moduleId,
+                    version: activeVoiceStudioSlotMod.activeVersion,
+                    onFallbackToBuiltin: (disableModule) => {
+                      if (disableModule) {
+                        setRonaModuleEnabled(activeVoiceStudioSlotMod.moduleId, false);
+                      } else {
+                        setSlotLoadBypass((prev) => ({
+                          ...prev,
+                          'voice-studio': `${activeVoiceStudioSlotMod.moduleId}@${activeVoiceStudioSlotMod.activeVersion}`,
+                        }));
+                      }
+                    },
+                  }}
+                />
+              ) : (
+                <OtaSlotInstallCard
+                  slot="voice-studio"
+                  title="보이스 스튜디오"
+                  description="보이스 스튜디오 모듈을 설치하면 한국어 음성 복제, 보이스 뱅크, PC·모바일 음성 모델 팩을 관리할 수 있습니다."
+                  onGoHome={() => navigateToTab('home')}
+                  onOpenStore={() => setVaultOpen(true)}
+                />
               )}
           </KeepAliveTabLayer>
         )}
 
         {mountedTabSet.has('aicore') && (
           <KeepAliveTabLayer active={activeTab === 'aicore'}>
-              <AiCoreHubView
-                settings={settings}
-                models={models}
-                onUpdateSettings={updateSettings}
-                onAddModel={(m) => setModels((prev) => [m, ...prev])}
-                onOpenModelHub={openModelHubWithContext}
-                onOpenSettings={() => {
-                  setSettingsInitialSection('ai_engine');
-                  navigateToTab('settings');
-                }}
-              />
+              {activeAiCoreSlotMod && activeAiCorePack ? (
+                <CustomPackRunner
+                  pack={activeAiCorePack}
+                  isActive={activeTab === 'aicore'}
+                  settings={settings}
+                  models={models}
+                  characters={characters}
+                  activeCharId={activeCharId}
+                  sessionsByChar={sessionsByChar}
+                  activeSessionByChar={activeSessionByChar}
+                  personas={personas}
+                  activePersonaId={activePersonaId}
+                  ltmMemories={ltmMemories}
+                  onUpsertLtmMemories={handleUpsertModuleLtm}
+                  onDeleteLtmMemories={handleDeleteModuleLtm}
+                  onUpdateSettings={updateSettings}
+                  onUpdateCharacter={persistCharacterUpdate}
+                  onOpenModelHub={openModelHubWithContext}
+                  onNavigate={(target) => navigateToTab(target)}
+                  onOpenMiniApp={handleOpenMiniAppById}
+                  headerActionsHost={activeTab === 'aicore' ? headerActionsEl : null}
+                  slotOverride={{
+                    slot: 'aicore-lab',
+                    moduleId: activeAiCoreSlotMod.moduleId,
+                    version: activeAiCoreSlotMod.activeVersion,
+                    onFallbackToBuiltin: (disableModule) => {
+                      if (disableModule) {
+                        setRonaModuleEnabled(activeAiCoreSlotMod.moduleId, false);
+                      } else {
+                        setSlotLoadBypass((prev) => ({
+                          ...prev,
+                          'aicore-lab': `${activeAiCoreSlotMod.moduleId}@${activeAiCoreSlotMod.activeVersion}`,
+                        }));
+                      }
+                    },
+                  }}
+                />
+              ) : (
+                <OtaSlotInstallCard
+                  slot="aicore-lab"
+                  title="AI Core 실험실"
+                  description="AI Core 실험실 모듈을 설치하면 Gemini Nano 기능 진단, 모델 다운로드, 슬롯 할당, 테스트 도구를 사용할 수 있습니다."
+                  onGoHome={() => navigateToTab('home')}
+                  onOpenStore={() => setVaultOpen(true)}
+                />
+              )}
           </KeepAliveTabLayer>
         )}
 
@@ -4356,12 +4503,52 @@ export default function App() {
 
         {mountedTabSet.has('agents') && (
           <KeepAliveTabLayer active={activeTab === 'agents'}>
-              <AgentHubView
-                settings={settings}
-                models={models}
-                onOpenChat={() => navigateToTab('chat')}
-                onOpenWorkshop={() => navigateToTab('workshop')}
-              />
+              {activeAgentHubSlotMod && activeAgentHubPack ? (
+                <CustomPackRunner
+                  pack={activeAgentHubPack}
+                  isActive={activeTab === 'agents'}
+                  settings={settings}
+                  models={models}
+                  characters={characters}
+                  activeCharId={activeCharId}
+                  sessionsByChar={sessionsByChar}
+                  activeSessionByChar={activeSessionByChar}
+                  personas={personas}
+                  activePersonaId={activePersonaId}
+                  ltmMemories={ltmMemories}
+                  onUpsertLtmMemories={handleUpsertModuleLtm}
+                  onDeleteLtmMemories={handleDeleteModuleLtm}
+                  onUpdateSettings={updateSettings}
+                  onUpdateCharacter={persistCharacterUpdate}
+                  onOpenModelHub={openModelHubWithContext}
+                  onNavigate={(target) => navigateToTab(target)}
+                  onOpenMiniApp={handleOpenMiniAppById}
+                  headerActionsHost={activeTab === 'agents' ? headerActionsEl : null}
+                  slotOverride={{
+                    slot: 'agent-hub',
+                    moduleId: activeAgentHubSlotMod.moduleId,
+                    version: activeAgentHubSlotMod.activeVersion,
+                    onFallbackToBuiltin: (disableModule) => {
+                      if (disableModule) {
+                        setRonaModuleEnabled(activeAgentHubSlotMod.moduleId, false);
+                      } else {
+                        setSlotLoadBypass((prev) => ({
+                          ...prev,
+                          'agent-hub': `${activeAgentHubSlotMod.moduleId}@${activeAgentHubSlotMod.activeVersion}`,
+                        }));
+                      }
+                    },
+                  }}
+                />
+              ) : (
+                <OtaSlotInstallCard
+                  slot="agent-hub"
+                  title="에이전트"
+                  description="에이전트 모듈을 설치하면 맞춤 에이전트, 스킬 카드, 프리셋 템플릿과 가져오기·내보내기를 사용할 수 있습니다."
+                  onGoHome={() => navigateToTab('home')}
+                  onOpenStore={() => setVaultOpen(true)}
+                />
+              )}
           </KeepAliveTabLayer>
         )}
 
@@ -4405,6 +4592,7 @@ export default function App() {
                 onUpsertLtmMemories={handleUpsertModuleLtm}
                 onDeleteLtmMemories={handleDeleteModuleLtm}
                 onUpdateSettings={updateSettings}
+                onUpdateCharacter={persistCharacterUpdate}
                 onOpenModelHub={openModelHubWithContext}
                 onNavigate={(target) => navigateToTab(target)}
                 onOpenMiniApp={handleOpenMiniAppById}
@@ -4550,6 +4738,14 @@ export default function App() {
             onToggleMount={handleToggleMountCartridge}
             onAddCartridge={handleAddCartridge}
             onDeleteCartridge={handleDeleteCartridge}
+            onOpenSlot={(slot) => {
+              setVaultOpen(false);
+              handleOpenOtaSlot(slot);
+            }}
+            onOpenMiniApp={(extId) => {
+              setVaultOpen(false);
+              handleOpenMiniAppById(extId);
+            }}
           />
         </Suspense>
       )}

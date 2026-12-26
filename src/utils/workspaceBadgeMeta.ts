@@ -40,6 +40,8 @@ export function getWorkspaceBadgeMeta(
       return { bg: '#D93025', meta: '인코딩 복구' };
     case 'builtin_media':
       return { bg: '#E11D48', meta: '미디어 · 자막' };
+    case 'builtin_voice_studio':
+      return { bg: '#0EA5E9', meta: '음성 복제 · 모델' };
     default:
       return { bg: fallbackAccent || '#4285F4', meta: '커스텀 앱' };
   }

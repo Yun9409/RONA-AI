@@ -1,5 +1,5 @@
-export const RONA_SDK_VERSION = '1.2.1' as const;
-export const RONA_BRIDGE_VERSION = '1.2.0' as const;
+export const RONA_SDK_VERSION = '1.3.0' as const;
+export const RONA_BRIDGE_VERSION = '1.3.0' as const;
 
 export type RonaPermission =
   | 'llm'
@@ -15,10 +15,35 @@ export type RonaPermission =
   | 'fs'
   | 'encoding'
   | 'games'
-  | 'media';
+  | 'media'
+  | 'voice'
+  | 'aicore'
+  | 'agents'
+  | 'webui'
+  | 'rag';
 
 export type RonaModuleMode = 'slot-override' | 'workspace-tile' | 'background';
-export type RonaModuleSlot = 'encoding-fix' | 'game-player' | 'lana' | 'media-player';
+export type RonaModuleSlot =
+  | 'encoding-fix'
+  | 'game-player'
+  | 'lana'
+  | 'media-player'
+  | 'voice-studio'
+  | 'aicore-lab'
+  | 'agent-hub'
+  | 'webui-studio'
+  | 'memory-docs'
+  | 'gallery'
+  | 'model-hub'
+  | 'workshop';
+
+export type RonaModuleCategory =
+  | 'creative'
+  | 'voice'
+  | 'engine'
+  | 'memory'
+  | 'tools'
+  | 'entertainment';
 
 export interface RonaServiceDescriptor {
   id: string;
@@ -41,6 +66,9 @@ export interface RonaExtensionManifest {
   entryUrl?: string;
   icon?: string;
   accent?: string;
+  category?: RonaModuleCategory;
+  sizeBytes?: number;
+  sha256?: string;
   mode?: RonaModuleMode;
   slot?: RonaModuleSlot;
   repo?: string;
@@ -56,11 +84,14 @@ export interface RonaOtaModuleCatalogEntry {
   description?: string;
   icon?: string;
   accent?: string;
+  category?: RonaModuleCategory;
   slot?: RonaModuleSlot | null;
   mode: RonaModuleMode;
   repo: string;
   latestVersion: string;
   downloadUrl: string;
+  sizeBytes?: number;
+  sha256?: string;
   minBridgeVersion?: string;
   updatedAt: string;
 }
@@ -86,6 +117,8 @@ export interface RonaInstalledModuleRecord {
   description?: string;
   icon?: string;
   accent?: string;
+  category?: RonaModuleCategory;
+  sizeBytes?: number;
   iconDataUrl?: string;
   mode: RonaModuleMode;
   slot?: RonaModuleSlot;
@@ -876,7 +909,8 @@ export type RonaNavigationTarget =
   | 'presets'
   | 'agents'
   | 'group'
-  | 'webui';
+  | 'webui'
+  | 'voice_studio';
 
 export type RonaLocaleCharset = 'MS932' | 'GBK' | 'Big5' | 'EUC-KR' | 'UTF-8';
 
@@ -945,6 +979,275 @@ export interface RonaPcRuntimeInfo {
   imeOverlayGranted?: boolean;
   pcGamesRootPath?: string;
   imeBridgeDirPath?: string;
+}
+
+export type RonaVoiceSttProvider =
+  | 'auto_korean_best'
+  | 'pc_qwen3_asr'
+  | 'pc_zipformer_ko'
+  | 'pc_whisper_ko'
+  | 'pc_sensevoice_ko'
+  | 'ondevice_sherpa_zipformer_ko'
+  | 'ondevice_sherpa_streaming_ko'
+  | 'ondevice_sherpa_qwen3_asr'
+  | 'ondevice_sherpa_sensevoice_ko'
+  | 'mlkit_system'
+  | 'browser_web_speech';
+
+export type RonaVoiceTtsProvider =
+  | 'auto_korean_best'
+  | 'pc_zonos3_clone'
+  | 'pc_supertonic3_ko'
+  | 'pc_external_clone'
+  | 'ondevice_supertonic3_ko'
+  | 'elevenlabs_direct'
+  | 'mlkit_system'
+  | 'browser_web_speech';
+
+export type RonaElevenLabsModelChoice =
+  | 'eleven_v4_turbo'
+  | 'eleven_flash_v2_5'
+  | 'eleven_multilingual_v2';
+
+export type RonaExternalCloneApiFormat = 'openai_speech' | 'gpt_sovits_v2' | 'cosyvoice';
+
+export interface RonaCharacterVoiceProfile {
+  mode: 'inherit' | 'cloned_voice' | 'preset_voice' | 'elevenlabs_direct';
+  voiceBankId?: string;
+  localVoiceBlobId?: string;
+  sampleLabel?: string;
+  promptText?: string;
+  supertonicSpeakerId?: number;
+  elevenLabsVoiceId?: string;
+  elevenLabsModelId?: RonaElevenLabsModelChoice;
+  speed?: number;
+  pitch?: number;
+  readNarration?: boolean;
+  autoPlayReplies?: boolean;
+}
+
+export interface RonaVoiceRoutingConfig {
+  enabled: boolean;
+  sttProvider: RonaVoiceSttProvider;
+  ttsProvider: RonaVoiceTtsProvider;
+  koreanLanguageLock: boolean;
+  readNarrationByDefault: boolean;
+  autoPlayAssistantReplies: boolean;
+  supertonicSpeakerId: number;
+  supertonicSteps: number;
+  externalCloneApiUrl: string;
+  externalCloneApiFormat: RonaExternalCloneApiFormat;
+  elevenLabsApiKey: string;
+  elevenLabsModelId: RonaElevenLabsModelChoice;
+}
+
+export interface RonaVoiceModelArtifact {
+  id: string;
+  name: string;
+  kind?: string;
+  description?: string;
+  sizeHint?: string;
+  sizeBytes?: number;
+  recommended?: boolean;
+  installed: boolean;
+  active?: boolean;
+  path?: string;
+}
+
+export interface RonaVoiceInstallStatus {
+  running: boolean;
+  artifactId?: string;
+  artifactName?: string;
+  percent: number;
+  phase?: string;
+  message?: string;
+  error?: string;
+  completedIds?: string[];
+}
+
+export interface RonaVoiceStatusSnapshot {
+  isNativeAndroid: boolean;
+  pcConfigured: boolean;
+  pcAllowed: boolean;
+  externalCloudIsolated: boolean;
+  pcAudioStatus?: Record<string, unknown> | null;
+  pcInstallStatus?: RonaVoiceInstallStatus | null;
+  androidDownload?: {
+    active: boolean;
+    modelId: string | null;
+    percent: number;
+    phase?: string;
+  };
+  sherpaStatus?: {
+    available: boolean;
+    ready?: boolean;
+    activeSttModelId?: string;
+    activeTtsModelId?: string;
+    models: RonaVoiceModelArtifact[];
+  } | null;
+  ttsState: {
+    activeItemId: string | null;
+    speaking: boolean;
+    engineLabel: string;
+  };
+  routing: RonaVoiceRoutingConfig;
+}
+
+export interface RonaVoiceCatalogSnapshot {
+  pcAllowed: boolean;
+  pcArtifacts: RonaVoiceModelArtifact[];
+  pcInstallStatus?: RonaVoiceInstallStatus | null;
+  androidAllowed: boolean;
+  androidModels: RonaVoiceModelArtifact[];
+}
+
+export interface RonaVoiceBankEntry {
+  id: string;
+  name: string;
+  source: 'local' | 'pc';
+  promptText?: string;
+  durationSec?: number;
+  sampleRate?: number;
+  sizeBytes?: number;
+  sourceFileName?: string;
+  audioUrl?: string;
+  createdAt?: string;
+  syncedToPc?: boolean;
+  pcVoiceId?: string;
+}
+
+export interface RonaVoiceCharacterItem {
+  id: string;
+  name: string;
+  subtitle?: string;
+  avatar?: string;
+  voiceProfile?: RonaCharacterVoiceProfile;
+}
+
+export interface RonaAiCoreStateSnapshot {
+  isAndroid: boolean;
+  aiCoreRuntime: {
+    available: boolean;
+    status: string;
+    availability?: string;
+    modelName?: string;
+    detail?: string;
+    checkedAt?: number;
+    [key: string]: unknown;
+  };
+  capabilities: Record<string, unknown>;
+  downloadStates: Record<string, {
+    status: string;
+    progress?: number;
+    percent?: number | null;
+    downloadedBytes?: number;
+    totalBytes?: number;
+    error?: string;
+    errorMessage?: string;
+    [key: string]: unknown;
+  }>;
+  settings: Record<string, unknown>;
+  engineSettings?: Record<string, unknown>;
+  models: Array<{
+    id: string;
+    name: string;
+    fileName?: string;
+    filePath?: string;
+    runtime?: string;
+    backend?: string;
+    sizeBytes?: number;
+    sizeGB?: number;
+    downloaded?: boolean;
+    isVision?: boolean;
+    tags?: string[];
+    [key: string]: unknown;
+  }>;
+  ttsVoices: RonaTtsVoice[];
+  ttsState?: {
+    speaking: boolean;
+    activeItemId?: string | null;
+    voiceId?: string;
+    [key: string]: unknown;
+  };
+  curatedPackages?: Array<Record<string, unknown>>;
+  hubDownloads?: Record<string, unknown>;
+  agentTools?: Array<{
+    id: string;
+    name: string;
+    description: string;
+    [key: string]: unknown;
+  }>;
+}
+
+export interface RonaCustomAgentRecord {
+  id: string;
+  name: string;
+  icon: string;
+  description: string;
+  systemPrompt: string;
+  engineMode: 'inherit' | 'aicore' | 'local' | 'api';
+  localModelId?: string;
+  toolIds: string[];
+  skillIds: string[];
+  temperature?: number;
+  updatedAt: string;
+}
+
+export interface RonaCustomSkillRecord {
+  id: string;
+  name: string;
+  description: string;
+  trigger: string;
+  instructions: string;
+  enabled: boolean;
+  updatedAt: string;
+}
+
+export interface RonaAgentsStateSnapshot {
+  isAndroid: boolean;
+  agents: RonaCustomAgentRecord[];
+  skills: RonaCustomSkillRecord[];
+  activeChatAgentId: string;
+  activeWorkshopAgentId: string;
+  models: Array<{
+    id: string;
+    name: string;
+    runtime?: string;
+    downloaded?: boolean;
+    [key: string]: unknown;
+  }>;
+  availableTools: Array<{
+    id: string;
+    name: string;
+    description: string;
+    [key: string]: unknown;
+  }>;
+  activeLlmSummary?: {
+    mode: string;
+    label: string;
+    externalCloudApi?: boolean;
+  };
+}
+
+export interface RonaWebUiBookmark {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export interface RonaWebUiStateSnapshot {
+  isNative: boolean;
+  comfyBaseUrl: string;
+  forgeBaseUrl: string;
+  customImageApiUrl: string;
+  imageBackend: string;
+  bookmarks: RonaWebUiBookmark[];
+  desktopMode: boolean;
+  autoDownloadGallery: boolean;
+  gallery: RonaGalleryItem[];
+  tagDictPresetId?: string;
+  tagDictCount?: number;
+  tagDictHasCustomCsv?: boolean;
 }
 
 export type RonaMediaKind = 'video' | 'audio';
@@ -1482,6 +1785,124 @@ export interface RonaSdk {
     stopSpeaking: () => Promise<void>;
     listVoices: (locale?: string) => Promise<RonaTtsVoice[]>;
     listen: (opts?: { locale?: string; signal?: AbortSignal }) => Promise<{ text: string }>;
+  };
+  voice: {
+    getStatus: () => Promise<RonaVoiceStatusSnapshot>;
+    getCatalog: () => Promise<RonaVoiceCatalogSnapshot>;
+    installModel: (payload: {
+      target: 'pc' | 'android';
+      ids?: string[];
+      modelId?: string;
+    }) => Promise<{ ok: boolean; accepted?: boolean; status?: RonaVoiceInstallStatus; sherpaStatus?: RonaVoiceStatusSnapshot['sherpaStatus']; error?: string }>;
+    cancelInstall: (payload?: { target?: 'pc' | 'android' }) => Promise<{ ok: boolean; status?: RonaVoiceInstallStatus | null }>;
+    listVoiceBank: () => Promise<{
+      pcReady: boolean;
+      pcVoices: RonaVoiceBankEntry[];
+      localVoices: RonaVoiceBankEntry[];
+    }>;
+    importVoice: (payload: {
+      name?: string;
+      wavBase64?: string;
+      durationSec?: number;
+      sampleRate?: number;
+      promptText?: string;
+      sourceFileName?: string;
+      syncToPc?: boolean;
+      localVoiceId?: string;
+    }) => Promise<{ ok: boolean; localId?: string; pcVoiceId?: string; entry?: RonaVoiceBankEntry; error?: string }>;
+    deleteVoice: (voiceId: string | { voiceId: string; target?: 'local' | 'pc' | 'both' }) => Promise<{ ok: boolean; error?: string }>;
+    pullElevenLabs: (payload: {
+      apiKey?: string;
+      historyItemId?: string;
+      voiceId?: string;
+      name?: string;
+      promptText?: string;
+    }) => Promise<{ ok: boolean; voiceId?: string; name?: string; message?: string; error?: string }>;
+    getRouting: () => Promise<RonaVoiceRoutingConfig>;
+    updateRouting: (patch: Partial<RonaVoiceRoutingConfig>) => Promise<RonaVoiceRoutingConfig>;
+    previewSpeak: (payload: {
+      text?: string;
+      characterId?: string;
+      voiceProfile?: RonaCharacterVoiceProfile;
+      itemId?: string;
+      localVoiceBlobId?: string;
+      voiceBankId?: string;
+      sampleUrl?: string;
+    }) => Promise<{ ok: boolean; engineLabel?: string; audioDataUrl?: string; error?: string }>;
+    stopSpeak: () => Promise<{ ok: boolean }>;
+    listCharacters: () => Promise<RonaVoiceCharacterItem[]>;
+    updateCharacterVoice: (
+      characterId: string,
+      voiceProfile: RonaCharacterVoiceProfile | null | undefined
+    ) => Promise<{ ok: boolean; character?: RonaVoiceCharacterItem }>;
+  };
+  aicore: {
+    getState: () => Promise<RonaAiCoreStateSnapshot>;
+    checkCapabilities: () => Promise<RonaAiCoreStateSnapshot>;
+    downloadFeature: (
+      feature: string | { feature: string; action?: 'download' | 'clearError' | 'enqueueCuratedPackage'; packageId?: string }
+    ) => Promise<{ ok: boolean; state?: RonaAiCoreStateSnapshot; message?: string; error?: string }>;
+    cancelDownload: (feature: string) => Promise<{ ok: boolean; state?: RonaAiCoreStateSnapshot }>;
+    releaseFeature: (feature: string) => Promise<{ ok: boolean; state?: RonaAiCoreStateSnapshot }>;
+    updateSettings: (patch: Record<string, unknown>) => Promise<RonaAiCoreStateSnapshot>;
+    runPlayground: (payload: {
+      mode: string;
+      [key: string]: unknown;
+    }) => Promise<{
+      ok: boolean;
+      text?: string;
+      output?: string;
+      similarity?: number;
+      elapsedMs?: number;
+      detail?: string;
+      status?: string;
+      data?: unknown;
+      error?: string;
+    }>;
+  };
+  agents: {
+    getState: () => Promise<RonaAgentsStateSnapshot>;
+    saveAgent: (agent: Partial<RonaCustomAgentRecord> & { name: string }) => Promise<{ ok: boolean; agent: RonaCustomAgentRecord; state: RonaAgentsStateSnapshot }>;
+    deleteAgent: (agentId: string) => Promise<{ ok: boolean; state: RonaAgentsStateSnapshot }>;
+    setActiveAgents: (ids: {
+      chatAgentId?: string | null;
+      workshopAgentId?: string | null;
+    }) => Promise<{ ok: boolean; state: RonaAgentsStateSnapshot }>;
+    saveSkill: (skill: Partial<RonaCustomSkillRecord> & { name?: string; markdown?: string }) => Promise<{ ok: boolean; skill: RonaCustomSkillRecord; state: RonaAgentsStateSnapshot }>;
+    deleteSkill: (skillId: string) => Promise<{ ok: boolean; state: RonaAgentsStateSnapshot }>;
+    updateRouting: (patch: Record<string, unknown>) => Promise<{ ok: boolean; state?: RonaAgentsStateSnapshot; output?: string; logs?: string[]; error?: string; [key: string]: unknown }>;
+  };
+  webui: {
+    getState: () => Promise<RonaWebUiStateSnapshot>;
+    saveState: (patch: {
+      comfyBaseUrl?: string;
+      forgeBaseUrl?: string;
+      customImageApiUrl?: string;
+      bookmarks?: RonaWebUiBookmark[];
+      desktopMode?: boolean;
+      autoDownloadGallery?: boolean;
+      tagDictPresetId?: string;
+    }) => Promise<RonaWebUiStateSnapshot>;
+    openNativeBrowser: (payload: {
+      url: string;
+      title?: string;
+      desktopMode?: boolean;
+      autoCapture?: boolean;
+      comfyUrl?: string;
+      forgeUrl?: string;
+      customUrl?: string;
+      includeKoreanCsv?: boolean;
+    }) => Promise<{ ok: boolean; message?: string; error?: string }>;
+    drainCapturedImages: () => Promise<{
+      ok: boolean;
+      addedCount: number;
+      captured: Array<{ id?: string; dataUrl: string; prompt?: string; model?: string; width?: number; height?: number }>;
+      gallery: RonaGalleryItem[];
+    }>;
+    importCapturedToGallery: (payload?: {
+      items?: Array<{ dataUrl: string; prompt?: string; model?: string; width?: number; height?: number }>;
+      syncNative?: boolean;
+    }) => Promise<{ ok: boolean; addedCount: number; gallery: RonaGalleryItem[] }>;
   };
   storage: {
     get: <T = unknown>(key: string, opts?: RonaStorageOptions) => Promise<T | null>;

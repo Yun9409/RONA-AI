@@ -609,6 +609,8 @@ export interface RonaSdModelSummary {
   checkpointPath?: string;
   ditModelPath?: string;
   vaePath?: string;
+  taePath?: string;
+  taeDecodeMode?: 'preview_only' | 'fast_decode';
   t5xxlPath?: string;
   clipLPath?: string;
   clipGPath?: string;
@@ -677,6 +679,8 @@ export interface RonaSdStudioSnapshot {
   ontologyAdviceEnabled?: boolean;
   vramBudgetMb?: number;
   vaeTiling?: string;
+  hasTae?: boolean;
+  taeDecodeMode?: 'preview_only' | 'fast_decode';
   stepCache?: Record<string, unknown>;
   flashAttn?: string;
   offloadParamsToCpu?: string;

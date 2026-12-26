@@ -8624,9 +8624,12 @@ public class KoraOnDevicePlugin extends Plugin {
                     List<String> openClRawStderrLines = new ArrayList<>();
                     for (int mi = 0; mi < modeOrder.size(); mi++) {
                         String candidateMode = modeOrder.get(mi);
-                        int modeThreads = requestedThreads > 0
-                            ? effThreads
-                            : sdBatchCpuThreads;
+                        int modeThreads = resolveSdModeCpuThreads(
+                            requestedThreads,
+                            effThreads,
+                            sdBatchCpuThreads,
+                            candidateMode
+                        );
                         List<String> candidateHtp = "hexagon".equals(candidateMode)
                             ? requestedHtp
                             : Collections.emptyList();
@@ -9072,46 +9075,22 @@ public class KoraOnDevicePlugin extends Plugin {
 
         final boolean explicitDisableOffload = "off".equalsIgnoreCase(offloadParamsToCpu);
         final boolean explicitForceOffload = "on".equalsIgnoreCase(offloadParamsToCpu);
-        final String paramsBackendArg;
-        if (explicitDisableOffload) {
-            paramsBackendArg = "resident";
-        } else if (useHexagon) {
-            final boolean isHexagonV81OrNewer = sdDetectedHexagonArch >= 81
-                || (sdDetectedHexagonArch == 0 && parseQualcommFlagshipSeries(getDetectedSocUpper()) >= 8840);
-            if (explicitForceOffload || isSafeOrCompat) {
-                paramsBackendArg = "all=disk";
-            } else if (isHexagonV81OrNewer) {
-                if (totalWeightBytes > 0L
-                    && totalWeightBytes <= 5_800_000_000L
-                    && rawMemAvailBytes >= (totalWeightBytes + 1_900_000_000L)) {
-                    paramsBackendArg = "resident";
-                } else if (ditPlusVaeBytes > 0L
-                    && ditPlusVaeBytes <= 6_600_000_000L
-                    && rawMemAvailBytes >= (ditPlusVaeBytes + 1_850_000_000L)) {
-                    paramsBackendArg = "te=disk";
-                } else if (vaeWeightBytes > 0L
-                    && vaeWeightBytes <= 1_300_000_000L
-                    && rawMemAvailBytes >= (vaeWeightBytes + 3_200_000_000L)) {
-                    paramsBackendArg = "diffusion=disk,te=disk";
-                } else {
-                    paramsBackendArg = "all=disk";
-                }
-            } else {
-                paramsBackendArg = "all=disk";
-            }
-        } else {
-            if (explicitForceOffload) {
-                paramsBackendArg = "all=disk";
-            } else if (allWeightsFitResident) {
-                paramsBackendArg = "resident";
-            } else if (ditFitsResident) {
-                paramsBackendArg = "te=disk";
-            } else if (vaeFitsResident) {
-                paramsBackendArg = "diffusion=disk,te=disk";
-            } else {
-                paramsBackendArg = "all=disk";
-            }
-        }
+        final boolean isHexagonV81OrNewer = sdDetectedHexagonArch >= 81
+            || (sdDetectedHexagonArch == 0 && parseQualcommFlagshipSeries(getDetectedSocUpper()) >= 8840);
+        final String paramsBackendArg = resolveSdParamsBackendArg(
+            explicitDisableOffload,
+            explicitForceOffload,
+            useHexagon,
+            isSafeOrCompat,
+            isHexagonV81OrNewer,
+            totalWeightBytes,
+            ditPlusVaeBytes,
+            vaeWeightBytes,
+            rawMemAvailBytes,
+            allWeightsFitResident,
+            ditFitsResident,
+            vaeFitsResident
+        );
         final boolean useParamsEviction = !"resident".equals(paramsBackendArg);
         if (useParamsEviction) {
             cmd.add("--params-backend");
@@ -9414,6 +9393,7 @@ public class KoraOnDevicePlugin extends Plugin {
         final int htpSessionCount = useHexagon ? Math.max(1, Math.min(4, maxHtpIdx + 1)) : 1;
         configureNativeAcceleratorEnv(pb, useCpuOnly ? "cpu" : (useHexagon ? "hexagon" : (useOpenCl ? "opencl" : "vulkan")), htpSessionCount, isSafeOrCompat);
         Map<String, String> sdEnv = pb.environment();
+        applyBaselineMobileVulkanSafetyEnv(sdEnv, useCpuOnly);
         for (String oclKey : new String[] {
             "KORA_OPENCL_LIB",
             "KORA_OPENCL_DISABLE",
@@ -10467,6 +10447,87 @@ public class KoraOnDevicePlugin extends Plugin {
                 return -1L;
             }
         }
+    }
+
+    static final String SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER = "diffusion=disk,te=disk,vae=disk";
+
+    static String resolveSdParamsBackendArg(
+        boolean explicitDisableOffload,
+        boolean explicitForceOffload,
+        boolean useHexagon,
+        boolean isSafeOrCompat,
+        boolean isHexagonV81OrNewer,
+        long totalWeightBytes,
+        long ditPlusVaeBytes,
+        long vaeWeightBytes,
+        long rawMemAvailBytes,
+        boolean allWeightsFitResident,
+        boolean ditFitsResident,
+        boolean vaeFitsResident
+    ) {
+        if (explicitDisableOffload) {
+            return "resident";
+        }
+        if (useHexagon) {
+            if (explicitForceOffload || isSafeOrCompat) {
+                return SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER;
+            }
+            if (isHexagonV81OrNewer) {
+                if (totalWeightBytes > 0L
+                    && totalWeightBytes <= 5_800_000_000L
+                    && rawMemAvailBytes >= (totalWeightBytes + 1_900_000_000L)) {
+                    return "resident";
+                }
+                if (ditPlusVaeBytes > 0L
+                    && ditPlusVaeBytes <= 6_600_000_000L
+                    && rawMemAvailBytes >= (ditPlusVaeBytes + 1_700_000_000L)) {
+                    return "te=disk";
+                }
+                if (vaeWeightBytes > 0L
+                    && vaeWeightBytes <= 1_300_000_000L
+                    && rawMemAvailBytes >= (vaeWeightBytes + 3_200_000_000L)) {
+                    return "diffusion=disk,te=disk";
+                }
+                return SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER;
+            }
+            return SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER;
+        }
+        if (explicitForceOffload) {
+            return SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER;
+        }
+        if (allWeightsFitResident) {
+            return "resident";
+        }
+        if (ditFitsResident) {
+            return "te=disk";
+        }
+        if (vaeFitsResident) {
+            return "diffusion=disk,te=disk";
+        }
+        return SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER;
+    }
+
+    static void applyBaselineMobileVulkanSafetyEnv(Map<String, String> env, boolean useCpuOnly) {
+        if (env == null || useCpuOnly) return;
+        env.put("GGML_VK_DISABLE_COOPMAT", "1");
+        env.put("GGML_VK_DISABLE_COOPMAT2", "1");
+        env.put("GGML_VK_DISABLE_BFLOAT16", "1");
+        env.put("GGML_VK_DISABLE_DOT2", "1");
+        env.put("GGML_VK_DISABLE_STREAM_K", "1");
+    }
+
+    static int resolveSdModeCpuThreads(
+        int requestedThreads,
+        int effThreads,
+        int sdBatchCpuThreads,
+        String candidateMode
+    ) {
+        if (requestedThreads > 0) {
+            return Math.max(1, effThreads);
+        }
+        int autoThreads = Math.max(1, sdBatchCpuThreads);
+        boolean useCpuOnly = "cpu".equalsIgnoreCase(candidateMode);
+        return useCpuOnly ? autoThreads : Math.min(6, autoThreads);
     }
 
     private int detectSdBatchCpuThreadCount(int availCores, int basePerfThreads) {

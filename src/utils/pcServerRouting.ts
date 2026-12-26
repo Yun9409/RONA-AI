@@ -309,6 +309,10 @@ export function prepareLocalSdExecutionSettings(settings: EngineSettings): Engin
       // Prevent @rona/core-image-hub resolveEffectiveSdSettingsForModel from clobbering
       // explicit per-call imgWidth/imgHeight/imgSteps/imgSeed/hiresFix/autoUpscale overrides.
       sdPerModelSettings: {},
+      generationOptions: {
+        ...studio.generationOptions,
+        batchCount: 1,
+      },
       hiresFix: nextHiresFix,
     },
   };

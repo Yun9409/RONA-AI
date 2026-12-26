@@ -195,7 +195,7 @@ describe('RONA-AI KV prefix preservation, chat preload, BMoE UI, and mobile GGUF
     assert.equal(lock.artifacts['rona-engine-sdcpp'].version, '1.0.5');
     assert.equal(lock.artifacts['rona-engine-llamacpp'].version, '1.0.3');
     assert.equal(lock.artifacts['rona-engine-ime'].version, '1.0.0');
-    assert.equal(lock.artifacts['rona-core-image-hub'].version, '1.0.14');
+    assert.equal(lock.artifacts['rona-core-image-hub'].version, '1.0.15');
     assert.equal(lock.artifacts['rona-mod-risu-bridge'].version, '1.0.0');
 
     const gradle = readFileSync(path.join(repoRoot, 'android/app/build.gradle'), 'utf8');

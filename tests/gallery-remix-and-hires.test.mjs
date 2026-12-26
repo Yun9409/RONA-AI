@@ -230,7 +230,7 @@ describe('RONA-AI gallery aspect ratio, batch seed uniqueness & Hires.fix helper
     );
     assert.ok(javaSrc.includes('totalWeightBytes <= 5_800_000_000L'));
     assert.ok(javaSrc.includes('ditPlusVaeBytes <= 6_600_000_000L'));
-    assert.ok(javaSrc.includes('rawMemAvailBytes >= (ditPlusVaeBytes + 1_850_000_000L)'));
+    assert.ok(javaSrc.includes('rawMemAvailBytes >= (ditPlusVaeBytes + 1_700_000_000L)'));
     assert.ok(javaSrc.includes('vaeWeightBytes <= 1_300_000_000L'));
   });
 

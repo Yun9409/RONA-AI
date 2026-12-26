@@ -1417,6 +1417,64 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
 
   return (
     <div className="space-y-2.5 min-w-0">
+      {mode === 'image' && (
+        <div
+          data-testid="pc-server-image-route-banner"
+          className={`rounded-xl px-3 py-2.5 border flex flex-wrap items-center justify-between gap-2 ${
+            active
+              ? 'bg-emerald-500/10 border-emerald-500/30'
+              : 'bg-slate-500/[0.06] border-slate-200/75 dark:border-white/[0.08]'
+          }`}
+        >
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+              <Server className="w-3.5 h-3.5 shrink-0 text-[var(--kora-accent-text)]" />
+              <span>이미지 생성 실행 위치</span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${
+                  active
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                }`}
+              >
+                {active ? 'PC 서버' : '이 기기'}
+              </span>
+            </div>
+            <p className={hintCls}>
+              {active
+                ? '현재 이미지 생성 요청이 연결된 PC 서버로 전송됩니다.'
+                : '현재 이 기기에서 이미지가 생성됩니다. PC 서버에서 생성하려면 전환하세요.'}
+            </p>
+          </div>
+          <div className="inline-flex rounded-xl p-0.5 bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-white/10 shrink-0">
+            <button
+              type="button"
+              aria-pressed={!active}
+              onClick={() => onUpdateSettings({ imageBackend: 'sd', pcServerImageActive: false })}
+              className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                !active
+                  ? 'kora-btn-primary'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              이 기기
+            </button>
+            <button
+              type="button"
+              aria-pressed={active}
+              disabled={!configured}
+              onClick={() => onUpdateSettings({ imageBackend: 'custom_api', pcServerImageActive: true })}
+              className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap disabled:opacity-45 ${
+                active
+                  ? 'kora-btn-primary'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              PC 서버
+            </button>
+          </div>
+        </div>
+      )}
       {/* PC 서버 연결 (기본 접힘 아코디언) */}
       {!hideConnectionBlock && (
       <CollapsibleBlock

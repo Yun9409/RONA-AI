@@ -118,6 +118,7 @@ import {
   normalizeModelVariantTag,
   normalizeSdStepCacheConfig,
   normalizeSdStepCacheMode,
+  normalizeSdTaeDecodeMode,
   resolveLoraDisplayName,
   resolveLoraVariantTag,
   resolveSdModelDisplayName,
@@ -426,6 +427,8 @@ function toSdModelSummary(m: SdModelConfig, assetNameMap?: Record<string, string
     checkpointPath: m.checkpointPath,
     ditModelPath: m.diffusionModelPath,
     vaePath: m.vaePath,
+    taePath: m.taePath,
+    ...(m.taePath ? { taeDecodeMode: normalizeSdTaeDecodeMode(m.taeDecodeMode) } : {}),
     t5xxlPath: m.t5xxlPath,
     clipLPath: m.clipLPath,
     clipGPath: m.clipGPath,
@@ -532,7 +535,43 @@ async function getEffectiveServerStatusSnapshot(
   return getPcServerStatusSnapshot(settings);
 }
 
-async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdStudioSnapshot> {
+export const SD_STUDIO_SNAPSHOT_CACHE_TTL_MS = 8000;
+
+interface SdVaultSnapshotCacheEntry {
+  fetchedAt: number;
+  files: Array<{ path: string; name: string; sizeBytes: number; category: string }> | null;
+  sdStatus: Awaited<ReturnType<typeof KoraOnDevice.getSdServerStatus>> | null;
+}
+
+interface SdServerSnapshotCacheEntry {
+  key: string;
+  fetchedAt: number;
+  serverModels?: RonaServerModelsCatalog;
+  serverStatus?: RonaServerStatusSnapshot;
+}
+
+interface SdRemoteUpscalersCacheEntry {
+  key: string;
+  fetchedAt: number;
+  upscalers?: string[];
+}
+
+let sdVaultSnapshotCache: SdVaultSnapshotCacheEntry | null = null;
+let sdServerSnapshotCache: SdServerSnapshotCacheEntry | null = null;
+let sdRemoteUpscalersCache: SdRemoteUpscalersCacheEntry | null = null;
+
+export function invalidateSdStudioSnapshotCache(): void {
+  sdVaultSnapshotCache = null;
+  sdServerSnapshotCache = null;
+  sdRemoteUpscalersCache = null;
+}
+
+export async function buildSdStudioSnapshot(
+  settings: EngineSettings,
+  opts?: { forceRefresh?: boolean }
+): Promise<RonaSdStudioSnapshot> {
+  const forceRefresh = Boolean(opts?.forceRefresh);
+  const nowMs = Date.now();
   const studio = resolveSdStudioSettings(settings.sdStudio);
   const selected = getSelectedSdModelConfig(settings);
   const assetNameMap = loadVaultAssetDisplayNames();
@@ -550,12 +589,31 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
   let effectiveHtpDevices: string[] | undefined;
   let detectedCDSPCount: number | undefined;
   if (isNativeAndroidApp()) {
-    const [res, sdSt] = await Promise.all([
-      KoraOnDevice.listSdVaultFiles().catch(() => null),
-      KoraOnDevice.getSdServerStatus().catch(() => null),
-    ]);
-    if (res?.files) {
-      vaultFiles = res.files.map((f) => {
+    const cacheValid =
+      !forceRefresh &&
+      sdVaultSnapshotCache !== null &&
+      nowMs - sdVaultSnapshotCache.fetchedAt < SD_STUDIO_SNAPSHOT_CACHE_TTL_MS;
+    let rawFiles: Array<{ path: string; name: string; sizeBytes: number; category: string }> | null =
+      null;
+    let sdSt: Awaited<ReturnType<typeof KoraOnDevice.getSdServerStatus>> | null = null;
+    if (cacheValid && sdVaultSnapshotCache) {
+      rawFiles = sdVaultSnapshotCache.files;
+      sdSt = sdVaultSnapshotCache.sdStatus;
+    } else {
+      const [res, liveSdSt] = await Promise.all([
+        KoraOnDevice.listSdVaultFiles().catch(() => null),
+        KoraOnDevice.getSdServerStatus().catch(() => null),
+      ]);
+      rawFiles = res?.files ?? null;
+      sdSt = liveSdSt;
+      sdVaultSnapshotCache = {
+        fetchedAt: Date.now(),
+        files: rawFiles,
+        sdStatus: sdSt,
+      };
+    }
+    if (rawFiles) {
+      vaultFiles = rawFiles.map((f) => {
         const ref = { filePath: f.path, fileName: f.name, name: stripModelFileExtension(f.name) };
         const matchedLoraMeta = f.category === 'loras' ? getLoraMetadata(ref, rawLoraMap) : null;
         const modelVariant =
@@ -623,10 +681,27 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
     (isPcServerImage(settings) || isDesktopMobileNodeImageTarget(settings)) &&
     hasPcServerConfigured(settings)
   ) {
-    [serverModels, serverStatus] = await Promise.all([
-      fetchEffectiveServerModels(settings).catch(() => undefined),
-      getEffectiveServerStatusSnapshot(settings),
-    ]);
+    const serverCacheKey = `${resolvePcServerBase(settings)}|${settings.desktopImageTarget || 'pc_cuda'}|${settings.pcServerAccessToken || ''}`;
+    const serverCacheValid =
+      !forceRefresh &&
+      sdServerSnapshotCache !== null &&
+      sdServerSnapshotCache.key === serverCacheKey &&
+      nowMs - sdServerSnapshotCache.fetchedAt < SD_STUDIO_SNAPSHOT_CACHE_TTL_MS;
+    if (serverCacheValid && sdServerSnapshotCache) {
+      serverModels = sdServerSnapshotCache.serverModels;
+      serverStatus = sdServerSnapshotCache.serverStatus;
+    } else {
+      [serverModels, serverStatus] = await Promise.all([
+        fetchEffectiveServerModels(settings).catch(() => undefined),
+        getEffectiveServerStatusSnapshot(settings),
+      ]);
+      sdServerSnapshotCache = {
+        key: serverCacheKey,
+        fetchedAt: Date.now(),
+        serverModels,
+        serverStatus,
+      };
+    }
   }
   const effectiveBackend = getEffectiveImageBackend(settings);
   let remoteUpscalers: string[] | undefined;
@@ -636,18 +711,48 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
         ? settings.forgeBaseUrl
         : settings.customImageApiUrl;
     if (remoteTarget && remoteTarget.trim()) {
-      const cat = await fetchSdBackendCatalog({
-        ...settings,
-        sdBaseUrl: remoteTarget.trim(),
-      }).catch(() => null);
-      if (cat?.upscalers && cat.upscalers.length > 0) {
-        remoteUpscalers = cat.upscalers;
+      const upCacheKey = `${effectiveBackend}|${remoteTarget.trim()}`;
+      if (
+        !forceRefresh &&
+        sdRemoteUpscalersCache &&
+        sdRemoteUpscalersCache.key === upCacheKey &&
+        nowMs - sdRemoteUpscalersCache.fetchedAt < SD_STUDIO_SNAPSHOT_CACHE_TTL_MS
+      ) {
+        remoteUpscalers = sdRemoteUpscalersCache.upscalers;
+      } else {
+        const cat = await fetchSdBackendCatalog({
+          ...settings,
+          sdBaseUrl: remoteTarget.trim(),
+        }).catch(() => null);
+        if (cat?.upscalers && cat.upscalers.length > 0) {
+          remoteUpscalers = cat.upscalers;
+        }
+        sdRemoteUpscalersCache = {
+          key: upCacheKey,
+          fetchedAt: Date.now(),
+          upscalers: remoteUpscalers,
+        };
       }
     }
   } else if (effectiveBackend === 'sd' && settings.sdBaseUrl && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(settings.sdBaseUrl.trim())) {
-    const cat = await fetchSdBackendCatalog(settings).catch(() => null);
-    if (cat?.upscalers && cat.upscalers.length > 0) {
-      remoteUpscalers = cat.upscalers;
+    const upCacheKey = `sd|${settings.sdBaseUrl.trim()}`;
+    if (
+      !forceRefresh &&
+      sdRemoteUpscalersCache &&
+      sdRemoteUpscalersCache.key === upCacheKey &&
+      nowMs - sdRemoteUpscalersCache.fetchedAt < SD_STUDIO_SNAPSHOT_CACHE_TTL_MS
+    ) {
+      remoteUpscalers = sdRemoteUpscalersCache.upscalers;
+    } else {
+      const cat = await fetchSdBackendCatalog(settings).catch(() => null);
+      if (cat?.upscalers && cat.upscalers.length > 0) {
+        remoteUpscalers = cat.upscalers;
+      }
+      sdRemoteUpscalersCache = {
+        key: upCacheKey,
+        fetchedAt: Date.now(),
+        upscalers: remoteUpscalers,
+      };
     }
   } else if (effectiveBackend === 'server' && serverModels?.models) {
     const serverUpscalers = serverModels.models
@@ -731,6 +836,8 @@ async function buildSdStudioSnapshot(settings: EngineSettings): Promise<RonaSdSt
     desktopImageTarget: settings.desktopImageTarget === 'mobile_node' ? 'mobile_node' : 'local_cuda',
     vramBudgetMb: selected?.vramBudgetMb,
     vaeTiling: studio.vaeTiling?.enabled || selected?.vaeTilingDefault || 'default',
+    hasTae: Boolean(selected?.taePath?.trim()),
+    taeDecodeMode: normalizeSdTaeDecodeMode(selected?.taeDecodeMode),
     stepCache: { ...normalizeSdStepCacheConfig(studio.stepCache) } as Record<string, unknown>,
     flashAttn: selected?.flashAttn || 'default',
     offloadParamsToCpu: selected?.offloadParamsToCpu || 'default',
@@ -1004,6 +1111,10 @@ function startHostBridgeImageGeneration(input: {
               sdStudio: {
                 ...iterStudio,
                 sdPerModelSettings: {},
+                generationOptions: {
+                  ...iterStudio.generationOptions,
+                  batchCount: 1,
+                },
                 hiresFix: useNativeHiresFix
                   ? {
                       ...iterStudio.hiresFix,
@@ -1096,6 +1207,10 @@ function startHostBridgeImageGeneration(input: {
                   sdStudio: {
                     ...iterStudio,
                     sdPerModelSettings: {},
+                    generationOptions: {
+                      ...iterStudio.generationOptions,
+                      batchCount: 1,
+                    },
                     autoUpscale: false,
                     hiresFix: { ...iterStudio.hiresFix, enabled: 'off' },
                   },
@@ -1354,6 +1469,10 @@ function startHostBridgeImageGeneration(input: {
                 sdStudio: {
                   ...iterStudio,
                   sdPerModelSettings: {},
+                  generationOptions: {
+                    ...iterStudio.generationOptions,
+                    batchCount: 1,
+                  },
                   autoUpscale: Boolean(iterStudio.autoUpscale),
                   hiresFix: { ...iterStudio.hiresFix, enabled: 'off' },
                 },
@@ -1487,6 +1606,89 @@ function startHostBridgeImageGeneration(input: {
                 height: stage2Result.height || targetDims.height,
                 timingSummary: combinedTiming,
               };
+            } else if (
+              isServerTarget &&
+              iterStudio.autoUpscale === true &&
+              !clientTwoStageHiresActive &&
+              stage1Result.dataUrl &&
+              !controller.signal.aborted
+            ) {
+              const targetScale: 2 | 4 = iterStudio.autoUpscaleScale === 4 ? 4 : 2;
+              const autoUpscaleStartedAt = Date.now();
+              iterHighWaterPercent = Math.max(iterHighWaterPercent, 92);
+              emitProgressChunk({
+                phase: `자동 업스케일 (×${targetScale}) 처리 중...`,
+                percent: iterHighWaterPercent,
+                elapsedMs: Date.now() - iterStartedAt,
+                alive: true,
+                stage: 'upscale',
+                ...(stage1TeMs > 0 ? { stageTeMs: stage1TeMs } : {}),
+                ...(stage1DitMs > 0 ? { stageDitMs: stage1DitMs } : {}),
+                ...(stage1VaeMs > 0 ? { stageVaeMs: stage1VaeMs } : {}),
+                batchIndex: currentBatchNumber,
+                batchTotal: totalBatch,
+              });
+              try {
+                const upRes = await upscaleImageViaDesktopTarget(
+                  {
+                    ...iterSettings,
+                    desktopImageTarget: isDesktopApp()
+                      ? iterSettings.desktopImageTarget
+                      : 'pc_cuda',
+                  },
+                  {
+                    image: stage1Result.dataUrl,
+                    upscalerModel: hasConfiguredUpscaler ? configuredUpscaler : undefined,
+                    scale: targetScale,
+                    tileSize: iterStudio.hiresFix?.tileSize ?? 128,
+                    signal: controller.signal,
+                  }
+                );
+                if (upRes?.dataUrl && !controller.signal.aborted) {
+                  const upscaleMs = Math.max(1, Date.now() - autoUpscaleStartedAt);
+                  const upModelLabel = (upRes.model || configuredUpscaler || 'ESRGAN').replace(
+                    /\.(pth|safetensors|gguf)$/i,
+                    ''
+                  );
+                  const upNote = `업스케일 ×${targetScale} (${upModelLabel})`;
+                  emitProgressChunk({
+                    phase: `자동 업스케일 완료 (×${targetScale})`,
+                    percent: 99,
+                    elapsedMs: Date.now() - iterStartedAt,
+                    alive: true,
+                    stage: 'upscale',
+                    ...(stage1TeMs > 0 ? { stageTeMs: stage1TeMs } : {}),
+                    ...(stage1DitMs > 0 ? { stageDitMs: stage1DitMs } : {}),
+                    ...(stage1VaeMs > 0 ? { stageVaeMs: stage1VaeMs } : {}),
+                    stageUpscaleMs: upscaleMs,
+                    upscaleMs,
+                    batchIndex: currentBatchNumber,
+                    batchTotal: totalBatch,
+                  });
+                  result = {
+                    ...stage1Result,
+                    dataUrl: upRes.dataUrl,
+                    nativePath: undefined,
+                    thumbnailDataUrl: undefined,
+                    fileSize: undefined,
+                    width:
+                      upRes.width ??
+                      (stage1Result.width ? stage1Result.width * targetScale : undefined),
+                    height:
+                      upRes.height ??
+                      (stage1Result.height ? stage1Result.height * targetScale : undefined),
+                    timingSummary: [stage1Result.timingSummary, upNote].filter(Boolean).join(' · '),
+                  };
+                }
+              } catch (upErr) {
+                if (
+                  controller.signal.aborted ||
+                  (upErr instanceof Error && upErr.name === 'AbortError')
+                ) {
+                  throw upErr;
+                }
+                // Keep stage 1 image if server upscaler is unavailable or request fails
+              }
             }
 
             if (controller.signal.aborted) break;
@@ -2470,7 +2672,11 @@ export function createRonaHostBridge(
         }
 
         case 'images.getStudioState': {
-          sendOk(await buildSdStudioSnapshot(options.getSettings()));
+          sendOk(
+            await buildSdStudioSnapshot(options.getSettings(), {
+              forceRefresh: Boolean(params.forceRefresh || params.rescan),
+            })
+          );
           return;
         }
 
@@ -2559,7 +2765,8 @@ export function createRonaHostBridge(
               typeof params.offloadParamsToCpu === 'string' ||
               typeof params.keepClipOnCpu === 'string' ||
               typeof params.keepVaeOnCpu === 'string' ||
-              typeof params.vaeTiling === 'string')
+              typeof params.vaeTiling === 'string' ||
+              typeof params.taeDecodeMode === 'string')
           ) {
             const asTri = (v: unknown, cur?: SdTriState): SdTriState | undefined =>
               v === 'on' || v === 'off' || v === 'default' ? v : cur;
@@ -2571,6 +2778,9 @@ export function createRonaHostBridge(
                     ...(typeof params.backendAccelerator === 'string' ? { backend: params.backendAccelerator } : {}),
                     ...(typeof params.hexagonDevices === 'string' ? { devices: params.hexagonDevices } : {}),
                     ...(typeof params.vramBudgetMb === 'number' ? { vramBudgetMb: Math.round(params.vramBudgetMb) } : {}),
+                    ...(typeof params.taeDecodeMode === 'string'
+                      ? { taeDecodeMode: normalizeSdTaeDecodeMode(params.taeDecodeMode) }
+                      : {}),
                     flashAttn: asTri(params.flashAttn, m.flashAttn),
                     offloadParamsToCpu: asTri(params.offloadParamsToCpu, m.offloadParamsToCpu),
                     keepClipOnCpu: asTri(params.keepClipOnCpu, m.keepClipOnCpu),
@@ -2721,7 +2931,13 @@ export function createRonaHostBridge(
           }
           const finalPatch = syncActivePerModelWorkState(base, patch, effectivePrefixIdOverride);
           const updated = applySettingsPatch(finalPatch);
-          sendOk(await buildSdStudioSnapshot(updated));
+          const backendSwitched =
+            (params.imageBackend !== undefined && prevServerActive !== serverWillBeActive) ||
+            params.desktopImageTarget !== undefined;
+          if (backendSwitched) {
+            invalidateSdStudioSnapshotCache();
+          }
+          sendOk(await buildSdStudioSnapshot(updated, { forceRefresh: backendSwitched }));
           return;
         }
 
@@ -3777,7 +3993,7 @@ export function createRonaHostBridge(
         }
 
         case 'models.listSdVault': {
-          const snap = await buildSdStudioSnapshot(options.getSettings());
+          const snap = await buildSdStudioSnapshot(options.getSettings(), { forceRefresh: true });
           sendOk({
             models: snap.models,
             selectedModelId: snap.selectedModelId,
@@ -3800,6 +4016,7 @@ export function createRonaHostBridge(
             category,
             multiple: Boolean(params.multiple),
           });
+          invalidateSdStudioSnapshotCache();
           const list = Array.isArray(res.files) && res.files.length > 0 ? res.files : [res];
           for (const item of list) {
             if (item.category === 'loras' && item.extractedTriggers && item.extractedTriggers.length > 0) {
@@ -3864,8 +4081,12 @@ export function createRonaHostBridge(
             }
           }
           const patch = buildSettingsPatchForSdModelSwitch(base, effectiveTarget, { nextModels });
+          const switchedFromServer = isPcServerImage(base);
+          if (switchedFromServer) {
+            invalidateSdStudioSnapshotCache();
+          }
           const updated = applySettingsPatch({ ...patch, imageBackend: 'sd' });
-          sendOk(await buildSdStudioSnapshot(updated));
+          sendOk(await buildSdStudioSnapshot(updated, { forceRefresh: switchedFromServer }));
           return;
         }
 
@@ -3882,7 +4103,8 @@ export function createRonaHostBridge(
             serverModelCategory:
               typeof params.serverModelCategory === 'string' ? params.serverModelCategory : undefined,
           });
-          sendOk(await buildSdStudioSnapshot(options.getSettings()));
+          invalidateSdStudioSnapshotCache();
+          sendOk(await buildSdStudioSnapshot(options.getSettings(), { forceRefresh: true }));
           return;
         }
 
@@ -3933,7 +4155,8 @@ export function createRonaHostBridge(
             ...switchPatch,
             imageBackend: 'sd',
           });
-          sendOk(await buildSdStudioSnapshot(updated));
+          invalidateSdStudioSnapshotCache();
+          sendOk(await buildSdStudioSnapshot(updated, { forceRefresh: true }));
           return;
         }
 
@@ -3980,7 +4203,8 @@ export function createRonaHostBridge(
           }
           syncSdModelsRegistry(nextModels, deletePatch.activeLoras || base.activeLoras || []);
           const updated = applySettingsPatch(deletePatch);
-          sendOk(await buildSdStudioSnapshot(updated));
+          invalidateSdStudioSnapshotCache();
+          sendOk(await buildSdStudioSnapshot(updated, { forceRefresh: true }));
           return;
         }
 
@@ -4021,6 +4245,7 @@ export function createRonaHostBridge(
           const modelPath = typeof params.modelPath === 'string' ? params.modelPath : '';
           const weightType = typeof params.weightType === 'string' ? params.weightType : 'q8_0';
           const res = await KoraOnDevice.convertSdModel({ modelPath, weightType });
+          invalidateSdStudioSnapshotCache();
           sendOk({ ok: res.ok, outputPath: res.outputPath, weightType: res.weightType });
           return;
         }
@@ -4030,6 +4255,9 @@ export function createRonaHostBridge(
           if (!isPcServerFeatureEnabled(s)) {
             sendOk({ scannedAt: Date.now(), counts: {}, warnings: [], models: [] });
             return;
+          }
+          if (Boolean(params.rescan)) {
+            invalidateSdStudioSnapshotCache();
           }
           sendOk(await fetchEffectiveServerModels(s, Boolean(params.rescan)));
           return;
@@ -4052,12 +4280,14 @@ export function createRonaHostBridge(
         }
 
         case 'models.unloadServerEngine': {
+          invalidateSdStudioSnapshotCache();
           await unloadPcServerEngine(options.getSettings());
           sendOk({ ok: true });
           return;
         }
 
         case 'models.stopSdEngine': {
+          invalidateSdStudioSnapshotCache();
           if (isPcServerImage(options.getSettings())) {
             await unloadPcServerEngine(options.getSettings()).catch(() => undefined);
             sendOk(null);
@@ -4258,6 +4488,7 @@ export function createRonaHostBridge(
             }
           }
           await enqueueOrStartHubDownload(buildRecommendedUpscalerDownloadItem(spec));
+          invalidateSdStudioSnapshotCache();
           sendOk({
             ok: true,
             alreadyInstalled: false,

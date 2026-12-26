@@ -5,9 +5,31 @@ import type {
   ExternalCloneApiFormatChoice,
   SpeechQuoteFilterChoice,
   SttProviderChoice,
-  TtsProviderChoice,
-  VoiceRoutingConfig,
+  TtsProviderChoice as CoreTtsProviderChoice,
+  VoiceRoutingConfig as CoreVoiceRoutingConfig,
 } from '@rona/core-ai';
+
+export type TtsProviderChoice = CoreTtsProviderChoice | 'ondevice_zonos3_clone';
+
+export interface VoiceRoutingConfig extends Omit<CoreVoiceRoutingConfig, 'ttsProvider'> {
+  ttsProvider: TtsProviderChoice;
+  /** Minimum streamed characters before auto-TTS starts speaking (default: 30) */
+  minStreamCharsBeforeTts?: number;
+}
+
+export interface SavedEngineCombo {
+  id: string;
+  name: string;
+  runtimeMode: 'device' | 'pc' | 'cloud';
+  localModelId?: string;
+  pcLlmModelId?: string;
+  cloudModelName?: string;
+  mmprojModelId?: string;
+  presetId?: string;
+  imageModelId?: string;
+  personaId?: string;
+  updatedAt: string;
+}
 
 export type {
   CharacterVoiceProfile,
@@ -16,12 +38,11 @@ export type {
   ExternalCloneApiFormatChoice,
   SpeechQuoteFilterChoice,
   SttProviderChoice,
-  TtsProviderChoice,
-  VoiceRoutingConfig,
 };
 
 export type AppTab =
   | 'home'
+  | 'store'
   | 'risu'
   | 'chat'
   | 'group'
@@ -1246,6 +1267,15 @@ export interface EngineSettings {
   stopStrings: string;
 
   // Granular Chat Display & Input Preferences (General Settings)
+  /** Preferred start screen when app opens ('home' = 내 앱, 'chat' = 대화, 'store' = 스토어) */
+  startTab?: 'home' | 'chat' | 'store';
+  compactAppIcons?: boolean;
+  hapticsEnabled?: boolean;
+  showSensitiveContent?: boolean;
+  autoCheckUpdates?: boolean;
+  visionAccelerator?: 'auto' | 'gpu' | 'npu' | 'cpu';
+  visionMaxImagePx?: number;
+  savedEngineCombos?: SavedEngineCombo[];
   chatFontSize?: number;
   chatLineHeight?: number;
   chatBubbleWidth?: 'compact' | 'normal' | 'wide';

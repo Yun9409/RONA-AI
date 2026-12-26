@@ -1,65 +1,48 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  Download,
-  Layers,
-  PackagePlus,
+  Check,
+  ChevronRight,
+  MessageCircle,
+  Plus,
   Server,
   SlidersHorizontal,
+  User,
   X,
   Zap,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
-import { animate, stagger } from 'animejs';
-import { shouldRunSmoothMotion, stopAnime } from '../utils/animeMotion';
 import type { KoraCartridge } from '../types/cartridge';
 import type { AppTab, EngineSettings, LocalModel } from '../types/studio';
-import {
-  isDesktopApp,
-  isNativeAndroidApp,
-  KoraOnDevice,
-  type OnDeviceEngineStatus,
-} from '../utils/nativeBridge';
+import { isDesktopApp } from '../utils/nativeBridge';
 import {
   getHwAccelModuleState,
   subscribeHwAccelModule,
   type HwAccelModuleState,
 } from '../utils/hwAccelModuleStore';
-import {
-  getRonaSyncState,
-  loadRonaSyncPrefs,
-  subscribeRonaSyncPrefs,
-  subscribeRonaSyncState,
-  type RonaSyncPrefs,
-  type RonaSyncRuntimeState,
-} from '../utils/ronaSyncClient';
-import { hasPcServerConfigured } from '../utils/pcServerClient';
-import { isMmprojModelFile } from '../utils/onDeviceLifecycle';
-import { isSdVaultModelPath } from '../utils/sdStudioHelpers';
-import {
-  ensureMlKitCapabilitiesChecked,
-  subscribeMlKitCapabilities,
-  type MlKitCapabilitiesSnapshot,
-} from '../utils/mlKitGenAiService';
-import { useI18n } from '../utils/i18n';
-import type { ModelHubLaunchContext } from '../utils/modelHubAndComfy';
-import { useHubDownloadManager } from '../utils/modelHubDownloader';
+import { getInstalledRonaModules, subscribeRonaModules } from '../sdk/ronaExtensionStore';
 import { getWorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
 import { getBuiltinCartridgeIconPath } from '../utils/cartridgeStore';
-import { clampHomeTileOpacity } from '../utils/tileOpacity';
+import type { ModelHubLaunchContext } from '../utils/modelHubAndComfy';
 import { WorkspaceBrandIcon, WorkspaceOutlineIcon } from './CartridgeIcon';
-import { HomeTileOpacityControl } from './HomeTileOpacityControl';
 
 export interface LaunchOrigin {
   x: number;
   y: number;
 }
 
+export interface LatestChatPreview {
+  charName: string;
+  charAvatar?: string;
+  snippet: string;
+  sessionName?: string;
+}
+
 interface HomeLauncherProps {
   models: LocalModel[];
   settings: EngineSettings;
   cartridges: KoraCartridge[];
+  latestChat?: LatestChatPreview | null;
   activePresetName?: string;
   presetCount?: number;
   isLaunching?: boolean;
@@ -84,346 +67,226 @@ function getClickOrigin(e: React.MouseEvent<HTMLElement>): LaunchOrigin {
 }
 
 export const HomeLauncher: React.FC<HomeLauncherProps> = ({
-  models,
   settings,
   cartridges,
-  activePresetName,
-  presetCount = 0,
+  latestChat,
   isLaunching = false,
-  onUpdateSettings,
   onOpenApp,
   onLaunchCartridge,
   onEjectCartridge,
   onMoveCartridge,
   onOpenVault,
-  onOpenModelHub,
 }) => {
-  const { t } = useI18n();
-  const hubDl = useHubDownloadManager();
-  const isNative = isNativeAndroidApp();
   const isDesktop = isDesktopApp();
-  const [engineStatus, setEngineStatus] = useState<OnDeviceEngineStatus | null>(null);
-  const [mlKitSnap, setMlKitSnap] = useState<MlKitCapabilitiesSnapshot | null>(null);
-  const [hwAccelMod, setHwAccelMod] = useState<HwAccelModuleState>(() =>
-    getHwAccelModuleState()
-  );
-  const [syncState, setSyncState] = useState<RonaSyncRuntimeState>(() =>
-    getRonaSyncState()
-  );
-  const [syncPrefs, setSyncPrefs] = useState<RonaSyncPrefs>(() =>
-    loadRonaSyncPrefs()
-  );
+  const compact = Boolean(settings.compactAppIcons);
   const [editMode, setEditMode] = useState(false);
-  const [opacityBarOpen, setOpacityBarOpen] = useState(false);
-  const tileOpacityPct = clampHomeTileOpacity(settings.homeTileOpacity);
+  const [hwAccelMod, setHwAccelMod] = useState<HwAccelModuleState>(() => getHwAccelModuleState());
+  const [installedIds, setInstalledIds] = useState<Set<string>>(
+    () => new Set(getInstalledRonaModules().map((m) => m.moduleId))
+  );
 
   useEffect(() => {
-    ensureMlKitCapabilitiesChecked();
-    const unsubMl = subscribeMlKitCapabilities(setMlKitSnap);
     const unsubHw = subscribeHwAccelModule(setHwAccelMod);
-    const unsubSync = subscribeRonaSyncState(setSyncState);
-    const unsubPrefs = subscribeRonaSyncPrefs(setSyncPrefs);
+    const unsubMod = subscribeRonaModules((mods) => {
+      setInstalledIds(new Set(mods.map((m) => m.moduleId)));
+    });
     return () => {
-      unsubMl();
       unsubHw();
-      unsubSync();
-      unsubPrefs();
+      unsubMod();
     };
   }, []);
 
-  const showHwAccelTile = !isDesktop && hwAccelMod.installed;
-  const pcConfigured = hasPcServerConfigured(settings);
-
-  const serverHubTagline = isDesktop
-    ? '내장 CUDA · 모바일 노드 · 동기화'
-    : 'PC 서버 · 노드 공유 · 동기화';
-
-  const serverHubBadge = useMemo(() => {
-    if (!isDesktop && settings.pcServerEnabled === false) {
-      return {
-        label: '꺼짐',
-        tone: 'bg-slate-500/12 text-slate-600 dark:text-[#9AA0A6]',
-      };
-    }
-    if (syncState.syncing) {
-      return {
-        label: '동기화 중',
-        tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
-      };
-    }
-    if (isDesktop) {
-      return syncPrefs.enabled && syncState.connected
-        ? {
-            label: 'CUDA · 동기화',
-            tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-          }
-        : {
-            label: 'CUDA 실행',
-            tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-          };
-    }
-    if (syncPrefs.enabled && syncState.connected) {
-      return {
-        label: '연결 · 동기화',
-        tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-      };
-    }
-    if (pcConfigured) {
-      return {
-        label: 'PC 설정됨',
-        tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
-      };
-    }
-    return {
-      label: '미연결',
-      tone: 'bg-slate-500/12 text-slate-600 dark:text-[#9AA0A6]',
-    };
-  }, [isDesktop, pcConfigured, settings.pcServerEnabled, syncPrefs.enabled, syncState.connected, syncState.syncing]);
-
-  const hwAccelBadge = useMemo(() => {
-    if (!hwAccelMod.enabled) {
-      return {
-        label: '일시 중지',
-        tone: 'bg-slate-500/12 text-slate-600 dark:text-[#9AA0A6]',
-      };
-    }
-    if (settings.llamaAccelerator === 'hexagon') {
-      return {
-        label: 'NPU 우선',
-        tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
-      };
-    }
-    return {
-      label: '활성',
-      tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-    };
-  }, [hwAccelMod.enabled, settings.llamaAccelerator]);
-
-  const mountedCartridges = useMemo(
-    () => cartridges.filter((c) => c.mounted),
+  const installedApps = useMemo(
+    () => cartridges.filter((c) => c.mounted && c.kind !== 'builtin_chat'),
     [cartridges]
   );
 
   useEffect(() => {
-    if (mountedCartridges.length === 0 && editMode) {
+    if (installedApps.length === 0 && editMode) {
       setEditMode(false);
     }
-  }, [mountedCartridges.length, editMode]);
+  }, [installedApps.length, editMode]);
 
-  const realLocalLlms = useMemo(
-    () =>
-      models.filter(
-        (m) =>
-          m.category === 'llm' &&
-          Boolean(m.filePath) &&
-          !isSdVaultModelPath(m.filePath) &&
-          !isMmprojModelFile(m.fileName) &&
-          (m.format === 'GGUF' ||
-            m.format === 'LITERT' ||
-            /\.(gguf|litertlm|task)$/i.test(m.fileName))
-      ),
-    [models]
-  );
-
-  const activeLocalModel = useMemo(
-    () => realLocalLlms.find((m) => m.id === settings.activeLocalModelId) || null,
-    [realLocalLlms, settings.activeLocalModelId]
-  );
-
-  useEffect(() => {
-    if (!isNative) return;
-    KoraOnDevice.getEngineStatus()
-      .then(setEngineStatus)
-      .catch(() => undefined);
-  }, [isNative]);
-
-  const currentModelLabel = useMemo(() => {
-    if (settings.pcServerLlmActive && hasPcServerConfigured(settings)) {
-      return (
-        settings.pcServerLlmModelLabel ||
-        settings.pcServerLlmModelId ||
-        (isDesktop ? '내장 CUDA 서버' : 'PC 서버')
-      );
-    }
-    if (!isDesktop && settings.activeLlmRuntime === 'aicore') {
-      return mlKitSnap?.baseModelName
-        ? `Gemini Nano (${mlKitSnap.baseModelName})`
-        : 'Gemini Nano (AICore)';
-    }
-    if (settings.activeLlmRuntime === 'litert_native') {
-      if (engineStatus?.liteRtLoaded && engineStatus.liteRtLoadedModel) {
-        return engineStatus.liteRtLoadedModel;
-      }
-      return activeLocalModel ? activeLocalModel.name || activeLocalModel.fileName : '모델 연결하기';
-    }
-    if (settings.activeLlmRuntime === 'llama_native') {
-      if (engineStatus?.llamaRunning && engineStatus.llamaLoadedModel) {
-        return engineStatus.llamaLoadedModel;
-      }
-      return activeLocalModel ? activeLocalModel.name || activeLocalModel.fileName : '모델 연결하기';
-    }
-    if (settings.llmBaseUrl.trim() && settings.llmModelName.trim()) {
-      return settings.llmModelName;
-    }
-    if (settings.llmBaseUrl.trim()) {
-      return settings.llmBaseUrl.replace(/^https?:\/\//, '').split('/')[0];
-    }
-    return '모델 연결하기';
-  }, [settings, engineStatus, activeLocalModel, mlKitSnap]);
-
-  const featuredCards = useMemo(() => {
-    const risu = cartridges.find((c) => c.id === 'pack-risu') || null;
-    const lana = cartridges.find((c) => c.id === 'pack-sd-studio') || null;
-    return [
-      risu ? { pack: risu, badgeText: '추천' } : null,
-      lana ? { pack: lana, badgeText: '이미지' } : null,
-    ].filter((x): x is { pack: KoraCartridge; badgeText: string } => Boolean(x));
-  }, [cartridges]);
-
-  const otherMountedCartridges = useMemo(
-    () =>
-      mountedCartridges.filter(
-        (c) => c.id !== 'pack-risu' && c.id !== 'pack-sd-studio'
-      ),
-    [mountedCartridges]
-  );
-
-  const canvasRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const root = canvasRef.current;
-    if (!root || !shouldRunSmoothMotion(settings.smoothMotionEnabled)) return;
-    const cards = root.querySelectorAll<HTMLElement>('.kora-home-stagger-card');
-    const staggerAnim =
-      cards.length > 0
-        ? animate(cards, {
-            opacity: [0, 1],
-            translateY: [10, 0],
-            duration: 320,
-            delay: stagger(36),
-            ease: 'outCubic',
-          })
-        : null;
-    return () => {
-      stopAnime(staggerAnim);
-    };
-  }, [otherMountedCartridges.length, settings.smoothMotionEnabled]);
+  const showHwAccelTile = !isDesktop && hwAccelMod.installed;
 
   return (
     <div
-      ref={canvasRef}
-      className="kora-studio-canvas flex-1 overflow-y-auto overscroll-contain"
+      className="h-full overflow-y-auto overflow-x-hidden overscroll-contain"
       data-launching={isLaunching ? 'true' : undefined}
     >
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-5 pb-12 sm:py-7 space-y-6">
-        {/* Hero Intro */}
-        <section className="px-0.5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h1 className="text-[28px] sm:text-[32px] font-semibold tracking-tight leading-tight text-[var(--kora-text)]">
-              Rona{' '}
-              <span className="text-[var(--kora-accent-text)]">AI</span>
-            </h1>
-            <button
-              type="button"
-              data-testid="home-tile-opacity-toggle"
-              aria-expanded={opacityBarOpen || editMode}
-              aria-label="타일 불투명도 조절"
-              onClick={() => setOpacityBarOpen((v) => !v)}
-              className={`kora-press min-h-[36px] px-3 rounded-xl text-[11.5px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tabular-nums ${
-                opacityBarOpen || editMode
-                  ? 'kora-glass-pill text-[var(--kora-accent-text)]'
-                  : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-              <span>타일 {tileOpacityPct}%</span>
-            </button>
-          </div>
-
-          <AnimatePresence initial={false}>
-            {(opacityBarOpen || editMode) && (
-              <motion.div
-                key="home-tile-opacity-drawer"
-                initial={{ opacity: 0, y: -6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <HomeTileOpacityControl
-                  variant="compact"
-                  value={tileOpacityPct}
-                  onCommit={(nextOpacity) =>
-                    onUpdateSettings({ homeTileOpacity: nextOpacity })
-                  }
-                />
-              </motion.div>
-            )}
-          </AnimatePresence>
-          <div className={`grid ${onOpenModelHub ? 'grid-cols-2' : 'grid-cols-1'} sm:inline-grid gap-2 w-full sm:w-auto`}>
-            <button
-              type="button"
-              onClick={(e) =>
-                onOpenApp(
-                  'models',
-                  getClickOrigin(e),
-                  typeof document !== 'undefined' &&
-                    document.documentElement.classList.contains('dark')
-                    ? '#F472B6'
-                    : '#29B6F6'
-                )
-              }
-              className="kora-glass-pill kora-press h-9 w-full inline-flex items-center justify-center gap-1.5 min-w-0 px-2.5 rounded-xl text-xs font-medium text-[var(--kora-accent-text)] whitespace-nowrap"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0 opacity-85" />
-              <span className="truncate">현재 모델: {currentModelLabel}</span>
-            </button>
-            {onOpenModelHub && (
-              <button
-                type="button"
-                onClick={(e) =>
-                  onOpenModelHub(
-                    { tab: 'huggingface', mode: 'llm', hfFilter: 'gguf' },
-                    getClickOrigin(e)
-                  )
-                }
-                className="kora-btn-glass kora-press h-9 w-full inline-flex items-center justify-center gap-1.5 min-w-0 px-2.5 rounded-xl text-xs font-medium text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" strokeWidth={1.75} />
-                <span className="truncate">모델 허브에서 찾기</span>
-              </button>
-            )}
-          </div>
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-4 pb-10 space-y-6">
+        {/* Top Continue Recent Conversation Card */}
+        <section aria-label="최근 대화">
+          <button
+            type="button"
+            data-testid="home-continue-chat"
+            onClick={(e) => onOpenApp('chat', getClickOrigin(e), '#0284C7')}
+            className="w-full rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] hover:border-[var(--kora-accent)] p-4 flex items-center justify-between gap-3.5 text-left transition-colors"
+          >
+            <div className="flex items-center gap-3.5 min-w-0 flex-1">
+              <div className="w-12 h-12 rounded-2xl overflow-hidden bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] flex items-center justify-center shrink-0 border border-[var(--kora-border)]">
+                {latestChat?.charAvatar ? (
+                  <img
+                    src={latestChat.charAvatar}
+                    alt={latestChat.charName}
+                    className="w-full h-full object-cover"
+                  />
+                ) : latestChat ? (
+                  <User className="w-5 h-5" />
+                ) : (
+                  <MessageCircle className="w-5 h-5" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-semibold text-[var(--kora-accent-text)]">
+                  최근 대화 바로 이어하기
+                </p>
+                <p className="text-[15px] font-bold text-[var(--kora-text)] truncate mt-0.5">
+                  {latestChat?.charName || '새 대화 시작'}
+                </p>
+                <p className="text-xs text-[var(--kora-text-muted)] truncate mt-0.5">
+                  {latestChat?.snippet || '탭해서 바로 1:1 대화를 이어가세요'}
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
+          </button>
         </section>
 
-        {/* Section 1: Featured 2 Wide Horizontal Cards */}
-        {featuredCards.length > 0 && (
-          <section className="space-y-3">
-            <div className="px-0.5 space-y-1">
-              <h2 className="text-base sm:text-[17px] font-semibold tracking-tight text-[var(--kora-text)]">
-                주요 워크스페이스
-              </h2>
-              <p className="text-xs text-[var(--kora-text-muted)]">
-                자주 사용하는 핵심 워크스페이스를 바로 엽니다.
-              </p>
+        {/* Installed Mini-Apps Grid */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="text-[16px] font-bold text-[var(--kora-text)] truncate">내 앱</h2>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 text-[11px] font-semibold shrink-0">
+                <Check className="w-3 h-3" strokeWidth={2.5} />
+                <span>{installedApps.length + 1 + (showHwAccelTile ? 1 : 0)}</span>
+              </span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {featuredCards.map(({ pack, badgeText }) => {
-                const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
-                const dedicatedIconSrc = getBuiltinCartridgeIconPath(pack);
-                const useDedicatedRoundedIcon =
-                  Boolean(dedicatedIconSrc) &&
-                  (!pack.iconDataUrl || pack.iconDataUrl === dedicatedIconSrc);
-                return (
-                  <motion.button
-                    key={pack.id}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {installedApps.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setEditMode((v) => !v)}
+                  className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                    editMode
+                      ? 'bg-[var(--kora-accent)] text-white'
+                      : 'bg-[var(--kora-surface-1)] border border-[var(--kora-border)] text-[var(--kora-text-secondary)]'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>{editMode ? '완료' : '편집'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onOpenVault}
+                className="min-h-[38px] px-3 rounded-xl bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-xs font-semibold inline-flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>앱 추가</span>
+              </button>
+            </div>
+          </div>
+
+          <div
+            className={
+              compact
+                ? 'grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5'
+                : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3'
+            }
+          >
+            {/* Built-in Server & Device Sync Launcher */}
+            <div
+              data-testid="home-tile-server-hub"
+              className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] hover:border-[var(--kora-border-strong)] transition-colors flex flex-col"
+            >
+              <button
+                type="button"
+                onClick={(e) => onOpenApp('server_hub', getClickOrigin(e), '#0284C7')}
+                className={`flex-1 flex flex-col items-center text-center ${
+                  compact ? 'p-3 gap-2' : 'p-4 gap-3 items-start text-left'
+                }`}
+              >
+                <WorkspaceOutlineIcon accent="#0284C7" size={compact ? 'nav' : 'tile'}>
+                  <Server className={compact ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={1.85} />
+                </WorkspaceOutlineIcon>
+                <div className="min-w-0 w-full">
+                  <p className="text-[13.5px] font-semibold text-[var(--kora-text)] truncate">
+                    서버 · 기기 연동
+                  </p>
+                  {!compact && (
+                    <p className="text-[11.5px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                      기기 연결 · 동기화
+                    </p>
+                  )}
+                </div>
+              </button>
+            </div>
+
+            {showHwAccelTile && (
+              <div
+                data-testid="home-tile-hw-accel"
+                className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] hover:border-[var(--kora-border-strong)] transition-colors flex flex-col"
+              >
+                <button
+                  type="button"
+                  onClick={(e) => onOpenApp('hw_accel', getClickOrigin(e), '#3B9EFF')}
+                  className={`flex-1 flex flex-col items-center text-center ${
+                    compact ? 'p-3 gap-2' : 'p-4 gap-3 items-start text-left'
+                  }`}
+                >
+                  <WorkspaceOutlineIcon accent="#3B9EFF" size={compact ? 'nav' : 'tile'}>
+                    <Zap className={compact ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={1.85} />
+                  </WorkspaceOutlineIcon>
+                  <div className="min-w-0 w-full">
+                    <p className="text-[13.5px] font-semibold text-[var(--kora-text)] truncate">
+                      하드웨어 가속
+                    </p>
+                    {!compact && (
+                      <p className="text-[11.5px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                        NPU 가속 설정
+                      </p>
+                    )}
+                  </div>
+                </button>
+              </div>
+            )}
+
+            {installedApps.map((pack, idx) => {
+              const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
+              const dedicatedIconSrc = getBuiltinCartridgeIconPath(pack);
+              const useDedicatedIcon =
+                Boolean(dedicatedIconSrc) &&
+                (!pack.iconDataUrl || pack.iconDataUrl === dedicatedIconSrc);
+              const isInstalledModule = Boolean(pack.ronaModuleId && installedIds.has(pack.ronaModuleId));
+
+              return (
+                <div
+                  key={pack.id}
+                  data-testid={`home-tile-${pack.id}`}
+                  className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] hover:border-[var(--kora-border-strong)] transition-colors flex flex-col overflow-hidden"
+                >
+                  <button
                     type="button"
-                    data-testid={`home-featured-${pack.id}`}
-                    whileTap={{ scale: 0.985 }}
-                    transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                    disabled={editMode}
                     onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
-                    className="kora-surface-interactive kora-liquid-t1 kora-home-tile kora-home-featured-tile rounded-[22px] p-3.5 sm:p-4 flex items-center gap-3.5 sm:gap-4 text-left"
+                    className={`relative flex-1 flex flex-col ${
+                      compact
+                        ? 'p-3 gap-2 items-center text-center'
+                        : 'p-4 gap-3 items-start text-left'
+                    } disabled:cursor-default`}
                   >
-                    {useDedicatedRoundedIcon && dedicatedIconSrc ? (
+                    {isInstalledModule && (
+                      <span
+                        aria-label="설치됨"
+                        className="absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center"
+                      >
+                        <Check className="w-3 h-3" strokeWidth={2.5} />
+                      </span>
+                    )}
+                    {useDedicatedIcon && dedicatedIconSrc ? (
                       <WorkspaceBrandIcon
                         src={dedicatedIconSrc}
                         variant={
@@ -431,260 +294,64 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                             ? 'lana'
                             : 'risu'
                         }
-                        size="featured"
+                        size={compact ? 'nav' : 'tile'}
                       />
                     ) : (
                       <WorkspaceOutlineIcon
                         accent={badge.bg}
-                        size="featured"
+                        size={compact ? 'nav' : 'tile'}
                         icon={pack.icon}
                         customImageSrc={pack.iconDataUrl}
                       />
                     )}
-
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <h3 className="text-[15px] font-semibold tracking-tight text-[var(--kora-text)] truncate">
+                    <div className="min-w-0 w-full">
+                      <p className="text-[13.5px] font-semibold text-[var(--kora-text)] truncate">
                         {pack.name}
-                      </h3>
-                      <p className="text-xs text-[var(--kora-text-muted)] truncate">
-                        {pack.subtitle}
                       </p>
-                    </div>
-
-                    <span className="px-2.5 py-1 rounded-lg text-[11px] font-medium tabular-nums bg-[var(--kora-badge-new-bg)] text-[var(--kora-badge-new-text)] shrink-0">
-                      {badgeText}
-                    </span>
-                  </motion.button>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        {/* Section 2: 2-Column Workspace Grid */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-2 px-0.5">
-            <h2 className="text-base sm:text-[17px] font-semibold tracking-tight text-[var(--kora-text)]">
-              다른 워크스페이스
-            </h2>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {otherMountedCartridges.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setEditMode((v) => !v)}
-                  className={`kora-press h-9 px-3 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                    editMode
-                      ? 'kora-btn-primary'
-                      : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
-                  }`}
-                >
-                  <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} />
-                  {editMode ? t('home.done') : t('home.edit')}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onOpenVault}
-                className="kora-btn-tonal kora-press h-9 px-3.5 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 whitespace-nowrap"
-              >
-                <PackagePlus className="w-4 h-4" strokeWidth={1.75} />
-                {t('home.packVault')}
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-            {/* Dedicated Module Tile: 서버 · 기기 연동 */}
-            <motion.div
-              layout
-              transition={{
-                layout: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
-              }}
-              data-testid="home-tile-server-hub"
-              className="kora-cartridge kora-home-tile rounded-[22px] flex flex-col"
-            >
-              <button
-                type="button"
-                onClick={(e) => onOpenApp('server_hub', getClickOrigin(e), '#0284C7')}
-                className="flex-1 text-left p-3.5 sm:p-4 flex flex-col justify-between min-h-[148px] sm:min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)]"
-              >
-                <div className="flex items-start justify-between gap-2 w-full">
-                  <WorkspaceOutlineIcon accent="#0284C7" size="tile">
-                    <Server className="w-5 h-5" strokeWidth={1.85} />
-                  </WorkspaceOutlineIcon>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold leading-tight whitespace-nowrap shrink-0 max-w-[96px] truncate ${serverHubBadge.tone}`}
-                  >
-                    {serverHubBadge.label}
-                  </span>
-                </div>
-
-                <div className="mt-4 space-y-1 min-w-0 w-full">
-                  <p className="text-[11px] font-medium text-[var(--kora-text-muted)] truncate">
-                    {isDesktop ? '데스크톱 허브' : '기기 연동'}
-                  </p>
-                  <h3 className="text-[14.5px] sm:text-[15px] font-semibold tracking-tight text-[var(--kora-text)] truncate">
-                    서버 · 기기 연동
-                  </h3>
-                  <p className="text-[11px] sm:text-xs tracking-[-0.02em] text-[var(--kora-text-secondary)] leading-snug truncate">
-                    {serverHubTagline}
-                  </p>
-                </div>
-              </button>
-            </motion.div>
-
-            {/* Dedicated Module Tile: Hexagon NPU (Android installed only) */}
-            {showHwAccelTile && (
-              <motion.div
-                layout
-                transition={{
-                  layout: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
-                }}
-                data-testid="home-tile-hw-accel"
-                className="kora-cartridge kora-home-tile rounded-[22px] flex flex-col"
-              >
-                <button
-                  type="button"
-                  onClick={(e) => onOpenApp('hw_accel', getClickOrigin(e), '#3B9EFF')}
-                  className="flex-1 text-left p-3.5 sm:p-4 flex flex-col justify-between min-h-[148px] sm:min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)]"
-                >
-                  <div className="flex items-start justify-between gap-2 w-full">
-                    <WorkspaceOutlineIcon accent="#3B9EFF" size="tile">
-                      <Zap className="w-5 h-5" strokeWidth={1.85} />
-                    </WorkspaceOutlineIcon>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold leading-tight whitespace-nowrap shrink-0 max-w-[96px] truncate ${hwAccelBadge.tone}`}
-                    >
-                      {hwAccelBadge.label}
-                    </span>
-                  </div>
-
-                  <div className="mt-4 space-y-1 min-w-0 w-full">
-                    <p className="text-[11px] font-medium text-[var(--kora-text-muted)] truncate">
-                      하드웨어 가속
-                    </p>
-                    <h3 className="text-[14.5px] sm:text-[15px] font-semibold tracking-tight text-[var(--kora-text)] truncate">
-                      Hexagon NPU
-                    </h3>
-                    <p className="text-[11px] sm:text-xs tracking-[-0.02em] text-[var(--kora-text-secondary)] leading-snug truncate">
-                      이미지 NPU 가속 · 온디바이스 설정
-                    </p>
-                  </div>
-                </button>
-              </motion.div>
-            )}
-
-            {otherMountedCartridges.map((pack, idx) => {
-                const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
-                const dedicatedIconSrc = getBuiltinCartridgeIconPath(pack);
-                const useDedicatedRoundedIcon =
-                  Boolean(dedicatedIconSrc) &&
-                  (!pack.iconDataUrl || pack.iconDataUrl === dedicatedIconSrc);
-                const metaLabel =
-                  pack.kind === 'builtin_model_hub'
-                    ? hubDl.nativeStatus?.active
-                      ? `다운로드 중 ${hubDl.nativeStatus.percent}%`
-                      : badge.meta
-                    : pack.kind === 'builtin_presets'
-                      ? activePresetName
-                        ? `사용 중 · ${presetCount}개`
-                        : `미사용 · ${presetCount}개`
-                      : badge.meta;
-                return (
-                  <motion.div
-                    key={pack.id}
-                    layout
-                    transition={{
-                      layout: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
-                    }}
-                    data-testid={`home-tile-${pack.id}`}
-                    className="kora-cartridge kora-home-tile rounded-[22px] flex flex-col"
-                  >
-                    <div className="kora-home-stagger-card flex-1 flex flex-col">
-                    <button
-                      type="button"
-                      disabled={editMode}
-                      onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
-                      className="flex-1 text-left p-3.5 sm:p-4 flex flex-col justify-between min-h-[148px] sm:min-h-[160px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)] disabled:cursor-default"
-                    >
-                      {useDedicatedRoundedIcon && dedicatedIconSrc ? (
-                        <WorkspaceBrandIcon
-                          src={dedicatedIconSrc}
-                          variant={
-                            pack.kind === 'builtin_sd_studio' || pack.id === 'pack-sd-studio'
-                              ? 'lana'
-                              : 'risu'
-                          }
-                          size="tile"
-                        />
-                      ) : (
-                        <WorkspaceOutlineIcon
-                          accent={badge.bg}
-                          size="tile"
-                          icon={pack.icon}
-                          customImageSrc={pack.iconDataUrl}
-                        />
-                      )}
-
-                      <div className="mt-4 space-y-1 min-w-0 w-full">
-                        <p className="text-[11px] font-medium text-[var(--kora-text-muted)] truncate tabular-nums">
-                          {metaLabel}
-                        </p>
-                        <h3 className="text-[14.5px] sm:text-[15px] font-semibold tracking-tight text-[var(--kora-text)] truncate">
-                          {pack.name}
-                        </h3>
-                        <p className="text-[11px] sm:text-xs tracking-[-0.02em] text-[var(--kora-text-secondary)] leading-snug truncate">
+                      {!compact && (
+                        <p className="text-[11.5px] text-[var(--kora-text-muted)] truncate mt-0.5">
                           {pack.subtitle}
                         </p>
-                      </div>
-                    </button>
-
-                    <AnimatePresence initial={false}>
-                      {editMode && (
-                        <motion.div
-                          key="edit-bar"
-                          initial={{ opacity: 0, y: -4 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -4 }}
-                          transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
-                          className="px-4 pb-4 pt-2 border-t border-[var(--kora-border)] flex items-center justify-between gap-1"
-                        >
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() => onMoveCartridge(pack.id, -1)}
-                              className="kora-btn-glass h-8 w-8 rounded-lg text-[var(--kora-text-secondary)] flex items-center justify-center disabled:opacity-30"
-                              aria-label="앞으로 이동"
-                            >
-                              <ArrowLeft className="w-4 h-4" strokeWidth={1.75} />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === otherMountedCartridges.length - 1}
-                              onClick={() => onMoveCartridge(pack.id, 1)}
-                              className="kora-btn-glass h-8 w-8 rounded-lg text-[var(--kora-text-secondary)] flex items-center justify-center disabled:opacity-30"
-                              aria-label="뒤로 이동"
-                            >
-                              <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
-                            </button>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => onEjectCartridge(pack.id)}
-                            className="kora-press h-8 px-2.5 rounded-lg bg-rose-500/12 border border-rose-500/20 text-rose-600 dark:text-rose-300 text-[11px] font-medium flex items-center justify-center gap-1 whitespace-nowrap"
-                          >
-                            <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                            해제
-                          </button>
-                        </motion.div>
                       )}
-                    </AnimatePresence>
                     </div>
-                  </motion.div>
-                );
-              })}
+                  </button>
+
+                  {editMode && (
+                    <div className="px-2.5 py-2 border-t border-[var(--kora-border)] flex items-center justify-between gap-1 bg-[var(--kora-surface-2)]/50">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => onMoveCartridge(pack.id, -1)}
+                          aria-label="앞으로 이동"
+                          className="w-7 h-7 rounded-lg bg-[var(--kora-surface-1)] border border-[var(--kora-border)] flex items-center justify-center text-[var(--kora-text-secondary)] disabled:opacity-30"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === installedApps.length - 1}
+                          onClick={() => onMoveCartridge(pack.id, 1)}
+                          aria-label="뒤로 이동"
+                          className="w-7 h-7 rounded-lg bg-[var(--kora-surface-1)] border border-[var(--kora-border)] flex items-center justify-center text-[var(--kora-text-secondary)] disabled:opacity-30"
+                        >
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onEjectCartridge(pack.id)}
+                        aria-label={`${pack.name} 홈에서 제거`}
+                        className="h-7 px-2 rounded-lg bg-rose-500/12 text-rose-600 dark:text-rose-400 text-[11px] font-semibold inline-flex items-center gap-0.5"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>제거</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </section>
       </div>

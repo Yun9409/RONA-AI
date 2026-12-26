@@ -2,11 +2,14 @@ import React, { memo } from 'react';
 import {
   Cpu,
   Home,
+  LayoutGrid,
+  MessageCircle,
   Monitor,
   Moon,
   PackagePlus,
   Server,
   Settings,
+  Store,
   Sun,
   X,
   Zap,
@@ -395,3 +398,72 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
     );
   }
 );
+
+export type BottomDockTab = 'chat' | 'home' | 'store' | 'settings';
+
+interface BottomTabDockProps {
+  activeTab: AppTab;
+  onSelectTab: (tab: BottomDockTab) => void;
+}
+
+const BOTTOM_DOCK_ITEMS: ReadonlyArray<{
+  id: BottomDockTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+}> = [
+  { id: 'chat', label: '대화', icon: MessageCircle },
+  { id: 'home', label: '내 앱', icon: LayoutGrid },
+  { id: 'store', label: '스토어', icon: Store },
+  { id: 'settings', label: '설정', icon: Settings },
+];
+
+export const BottomTabDock: React.FC<BottomTabDockProps> = memo(({ activeTab, onSelectTab }) => {
+  const effectiveActive: BottomDockTab =
+    activeTab === 'chat'
+      ? 'chat'
+      : activeTab === 'store'
+        ? 'store'
+        : activeTab === 'settings' || activeTab === 'models'
+          ? 'settings'
+          : 'home';
+
+  return (
+    <nav
+      aria-label="하단 주 메뉴"
+      data-testid="bottom-tab-dock"
+      className="relative z-30 shrink-0 border-t border-[var(--kora-border)] bg-[var(--kora-surface-1)] pb-[var(--safe-bottom)]"
+    >
+      <div className="max-w-2xl mx-auto grid grid-cols-4 h-[58px] px-1">
+        {BOTTOM_DOCK_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = effectiveActive === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              data-dock-tab={item.id}
+              aria-current={active ? 'page' : undefined}
+              onClick={() => onSelectTab(item.id)}
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+                active
+                  ? 'text-[var(--kora-accent-text)]'
+                  : 'text-[var(--kora-text-muted)] hover:text-[var(--kora-text)]'
+              }`}
+            >
+              <span
+                className={`w-12 h-7 rounded-full flex items-center justify-center transition-colors ${
+                  active ? 'bg-[var(--kora-accent-soft)]' : ''
+                }`}
+              >
+                <Icon className="w-[19px] h-[19px]" strokeWidth={active ? 2.1 : 1.75} />
+              </span>
+              <span className={`text-[11px] leading-none ${active ? 'font-bold' : 'font-medium'}`}>
+                {item.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
+  );
+});

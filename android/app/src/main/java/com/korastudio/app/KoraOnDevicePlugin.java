@@ -19388,12 +19388,26 @@ public class KoraOnDevicePlugin extends Plugin {
     private final AtomicBoolean activeMediaAsrDownloadCancel = new AtomicBoolean(false);
     private final AtomicBoolean activeSherpaVoiceDownloadCancel = new AtomicBoolean(false);
     private volatile KoraSherpaVoiceEngine sherpaVoiceEngine = null;
+    private final AtomicBoolean activeZonosVoiceDownloadCancel = new AtomicBoolean(false);
+    private final AtomicBoolean zonosVoiceDownloading = new AtomicBoolean(false);
+    private volatile int zonosVoiceDownloadPercent = 0;
+    private volatile String zonosVoiceDownloadPhase = "";
+    private volatile KoraZonosVoiceEngine zonosVoiceEngine = null;
 
     private synchronized KoraSherpaVoiceEngine getSherpaVoiceEngine() {
         if (sherpaVoiceEngine == null) {
             sherpaVoiceEngine = new KoraSherpaVoiceEngine(getContext());
         }
         return sherpaVoiceEngine;
+    }
+
+    private synchronized KoraZonosVoiceEngine getZonosVoiceEngine() {
+        if (zonosVoiceEngine == null) {
+            final Context ctx = getContext();
+            final Context appCtx = ctx != null && ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            zonosVoiceEngine = new KoraZonosVoiceEngine(appCtx, getKoraVaultRoot(appCtx));
+        }
+        return zonosVoiceEngine;
     }
 
     // Saved Main LLM state during Subtitle Auto-Swap
@@ -21717,6 +21731,168 @@ public class KoraOnDevicePlugin extends Plugin {
         });
     }
 
+    // ───────────── 온디바이스 ZONOS3-Mini 무료 음성 복제 (audio.cpp ARM64) ─────────────
+
+    @PluginMethod
+    public void getZonosVoiceStatus(PluginCall call) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                final JSONObject status = getZonosVoiceEngine().getStatusJson(
+                    zonosVoiceDownloading.get(),
+                    zonosVoiceDownloadPercent,
+                    zonosVoiceDownloadPhase
+                );
+                call.resolve(new JSObject(status.toString()));
+            } catch (Throwable t) {
+                call.reject("온디바이스 복제 엔진 상태 조회 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void downloadZonosVoiceModel(PluginCall call) {
+        if (!zonosVoiceDownloading.compareAndSet(false, true)) {
+            call.reject("모바일 ZONOS3-Mini 모델 다운로드가 이미 진행 중입니다.");
+            return;
+        }
+        activeZonosVoiceDownloadCancel.set(false);
+        zonosVoiceDownloadPercent = 0;
+        zonosVoiceDownloadPhase = "ZONOS3-Mini 모델 다운로드 준비 중...";
+        IO_EXECUTOR.execute(() -> {
+            KoraKeepAliveService.acquireTask(getContext(), "zonos_voice_download");
+            try {
+                getZonosVoiceEngine().downloadModels(
+                    activeZonosVoiceDownloadCancel,
+                    (phase, percent, downloadedMb, totalMb, fileName) -> {
+                        zonosVoiceDownloadPercent = percent;
+                        zonosVoiceDownloadPhase = phase != null ? phase : "";
+                        final JSObject ev = new JSObject();
+                        ev.put("modelId", "zonos3-mini");
+                        ev.put("phase", zonosVoiceDownloadPhase);
+                        ev.put("percent", percent);
+                        ev.put("downloadedMB", downloadedMb);
+                        ev.put("totalMB", totalMb);
+                        ev.put("fileName", fileName != null ? fileName : "");
+                        notifyListeners("zonosVoiceDownloadProgress", ev);
+                    }
+                );
+                zonosVoiceDownloading.set(false);
+                zonosVoiceDownloadPercent = 100;
+                zonosVoiceDownloadPhase = "설치 완료";
+                final JSONObject status = getZonosVoiceEngine().getStatusJson(false, 100, "설치 완료");
+                call.resolve(new JSObject(status.toString()));
+            } catch (Throwable t) {
+                zonosVoiceDownloading.set(false);
+                zonosVoiceDownloadPhase = "";
+                call.reject("모바일 ZONOS3-Mini 모델 설치 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            } finally {
+                zonosVoiceDownloading.set(false);
+                KoraKeepAliveService.releaseTask("zonos_voice_download");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void cancelZonosVoiceDownload(PluginCall call) {
+        activeZonosVoiceDownloadCancel.set(true);
+        zonosVoiceDownloading.set(false);
+        zonosVoiceDownloadPhase = "";
+        final JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void synthesizeZonosClone(PluginCall call) {
+        final String text = call.getString("text", "");
+        final String voiceId = call.getString("voiceId", "default_voice");
+        final String refWavBase64 = call.getString("referenceWavBase64", "");
+        final String refWavPath = call.getString("referenceWavPath", "");
+        final float speed = (float) safeDouble(call, "speed", 1.0);
+        final String requestId = call.getString("requestId", "");
+        final AtomicBoolean settled = new AtomicBoolean(false);
+        IO_EXECUTOR.execute(() -> {
+            try {
+                getZonosVoiceEngine().synthesizeAndPlay(
+                    text,
+                    voiceId,
+                    refWavBase64,
+                    refWavPath,
+                    speed,
+                    new KoraZonosVoiceEngine.SynthesisListener() {
+                        @Override
+                        public void onStarted(int sampleRate) {
+                            final JSObject ev = new JSObject();
+                            ev.put("requestId", requestId);
+                            ev.put("type", "started");
+                            ev.put("sampleRate", sampleRate);
+                            notifyListeners("zonosTtsEvent", ev);
+                        }
+
+                        @Override
+                        public void onCompleted() {
+                            final JSObject ev = new JSObject();
+                            ev.put("requestId", requestId);
+                            ev.put("type", "completed");
+                            notifyListeners("zonosTtsEvent", ev);
+                        }
+
+                        @Override
+                        public void onStopped() {
+                            final JSObject ev = new JSObject();
+                            ev.put("requestId", requestId);
+                            ev.put("type", "stopped");
+                            notifyListeners("zonosTtsEvent", ev);
+                        }
+
+                        @Override
+                        public void onError(String message) {
+                            final String safeMsg = (message != null && !message.trim().isEmpty())
+                                ? message.trim()
+                                : "온디바이스 ZONOS3-Mini 복제 음성에 실패했습니다.";
+                            final JSObject ev = new JSObject();
+                            ev.put("requestId", requestId);
+                            ev.put("type", "error");
+                            ev.put("message", safeMsg);
+                            notifyListeners("zonosTtsEvent", ev);
+                            if (settled.compareAndSet(false, true)) {
+                                call.reject("온디바이스 복제 음성 합성 실패: " + safeMsg);
+                            }
+                        }
+                    }
+                );
+                if (settled.compareAndSet(false, true)) {
+                    final JSObject ret = new JSObject();
+                    ret.put("ok", true);
+                    call.resolve(ret);
+                }
+            } catch (Throwable t) {
+                final String errMsg = (t.getMessage() != null && !t.getMessage().trim().isEmpty())
+                    ? t.getMessage().trim()
+                    : t.getClass().getSimpleName();
+                if (settled.compareAndSet(false, true)) {
+                    call.reject("온디바이스 복제 음성 합성 실패: " + errMsg);
+                }
+            }
+        });
+    }
+
+    @PluginMethod
+    public void stopZonosClone(PluginCall call) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                if (zonosVoiceEngine != null) {
+                    zonosVoiceEngine.stop();
+                }
+                final JSObject ret = new JSObject();
+                ret.put("ok", true);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                call.reject("온디바이스 복제 음성 중지 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            }
+        });
+    }
+
     @Override
     protected void handleOnDestroy() {
         Context rawCtx = getContext();
@@ -21766,10 +21942,19 @@ public class KoraOnDevicePlugin extends Plugin {
             final Process proc = llamaProcess;
             final KoraSherpaVoiceEngine voiceEng = sherpaVoiceEngine;
             sherpaVoiceEngine = null;
+            final KoraZonosVoiceEngine zonosEng = zonosVoiceEngine;
+            zonosVoiceEngine = null;
             Thread cleanupThread = new Thread(() -> {
                 if (voiceEng != null) {
                     try {
                         voiceEng.releaseAll();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (zonosEng != null) {
+                    try {
+                        zonosEng.stop();
+                        zonosEng.shutdownServer();
                     } catch (Throwable ignored) {
                     }
                 }

@@ -518,6 +518,32 @@ export interface SherpaVoiceDownloadProgressEvent {
   totalMB: number;
 }
 
+export interface ZonosVoiceDownloadProgressEvent {
+  modelId: string;
+  phase: string;
+  percent: number;
+  downloadedMB: number;
+  totalMB: number;
+  fileName?: string;
+}
+
+export interface ZonosVoiceStatusResult {
+  available: boolean;
+  binaryReady: boolean;
+  cliBinaryReady?: boolean;
+  serverBinaryReady?: boolean;
+  installed: boolean;
+  ready: boolean;
+  modelDir?: string;
+  missingFiles?: string[];
+  totalBytes?: number;
+  activeDownload?: {
+    active: boolean;
+    percent: number;
+    phase: string;
+  };
+}
+
 export interface SherpaSpeechEvent {
   requestId?: string;
   type: 'partial' | 'final' | 'audio_level' | 'completed' | 'error';
@@ -1151,6 +1177,18 @@ export interface KoraOnDevicePlugin {
     mediaUri?: string;
     sizeBytes?: number;
   }>;
+  getZonosVoiceStatus?(): Promise<ZonosVoiceStatusResult>;
+  downloadZonosVoiceModel?(): Promise<ZonosVoiceStatusResult>;
+  cancelZonosVoiceDownload?(): Promise<{ ok: boolean }>;
+  synthesizeZonosClone?(options: {
+    text: string;
+    voiceId?: string;
+    referenceWavBase64?: string;
+    referenceWavPath?: string;
+    speed?: number;
+    requestId?: string;
+  }): Promise<{ ok: boolean }>;
+  stopZonosClone?(): Promise<{ ok: boolean }>;
   describeImageWithMlKit(options: {
     image?: string;
     imageUri?: string;
@@ -1760,6 +1798,10 @@ export interface KoraOnDevicePlugin {
     listenerFunc: (event: SherpaVoiceDownloadProgressEvent) => void
   ): Promise<{ remove: () => Promise<void> }>;
   addListener?(
+    eventName: 'zonosVoiceDownloadProgress',
+    listenerFunc: (event: ZonosVoiceDownloadProgressEvent) => void
+  ): Promise<{ remove: () => Promise<void> }>;
+  addListener?(
     eventName: 'mlKitSpeechTranslationEvent',
     listenerFunc: (event: MlKitSpeechTranslationEvent) => void
   ): Promise<{ remove: () => Promise<void> }>;
@@ -1927,6 +1969,31 @@ export async function cancelSherpaVoiceDownload(): Promise<void> {
     return;
   }
   await KoraOnDevice.cancelSherpaVoiceDownload().catch(() => undefined);
+}
+
+export async function getZonosVoiceStatus(): Promise<ZonosVoiceStatusResult | null> {
+  if (!isNativeAndroidApp() || typeof KoraOnDevice.getZonosVoiceStatus !== 'function') {
+    return null;
+  }
+  try {
+    return await KoraOnDevice.getZonosVoiceStatus();
+  } catch {
+    return null;
+  }
+}
+
+export async function downloadZonosVoiceModel(): Promise<ZonosVoiceStatusResult> {
+  if (!isNativeAndroidApp() || typeof KoraOnDevice.downloadZonosVoiceModel !== 'function') {
+    throw new Error('안드로이드 기기에서만 모바일 ZONOS3-Mini 복제 모델을 설치할 수 있습니다.');
+  }
+  return KoraOnDevice.downloadZonosVoiceModel();
+}
+
+export async function cancelZonosVoiceDownload(): Promise<void> {
+  if (!isNativeAndroidApp() || typeof KoraOnDevice.cancelZonosVoiceDownload !== 'function') {
+    return;
+  }
+  await KoraOnDevice.cancelZonosVoiceDownload().catch(() => undefined);
 }
 
 /**

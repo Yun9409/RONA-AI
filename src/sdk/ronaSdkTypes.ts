@@ -1,5 +1,5 @@
-export const RONA_SDK_VERSION = '1.5.0' as const;
-export const RONA_BRIDGE_VERSION = '1.5.0' as const;
+export const RONA_SDK_VERSION = '1.5.1' as const;
+export const RONA_BRIDGE_VERSION = '1.5.1' as const;
 
 export type RonaPermission =
   | 'llm'
@@ -1214,6 +1214,7 @@ export type RonaVoiceSttProvider =
 export type RonaVoiceTtsProvider =
   | 'auto_korean_best'
   | 'pc_zonos3_clone'
+  | 'ondevice_zonos3_clone'
   | 'pc_supertonic3_ko'
   | 'pc_external_clone'
   | 'ondevice_supertonic3_ko'
@@ -1315,6 +1316,13 @@ export interface RonaVoiceStatusSnapshot {
     modelId: string | null;
     percent: number;
     phase?: string;
+  };
+  androidZonosReady: boolean;
+  androidZonosInstalled: boolean;
+  androidZonosDownload?: {
+    active: boolean;
+    percent: number;
+    phase: string;
   };
   sherpaStatus?: {
     available: boolean;

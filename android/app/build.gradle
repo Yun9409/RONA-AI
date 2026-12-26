@@ -7,8 +7,8 @@ android {
         applicationId "com.korastudio.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode((project.findProperty('koraVersionCode') ?: '445').toInteger())
-        versionName(project.findProperty('koraVersionName') ?: '1.0.345')
+        versionCode((project.findProperty('koraVersionCode') ?: '446').toInteger())
+        versionName(project.findProperty('koraVersionName') ?: '1.0.346')
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters 'arm64-v8a'

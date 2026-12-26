@@ -45,40 +45,40 @@
     --safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
     --safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
 
-    /* Arona Light Theme — Pure White & Sky Blue Surface-First Tokens */
+    /* RONA Warm Ivory Light Theme — Refined Matte Surface-First Tokens */
     color-scheme: light;
-    accent-color: #29B6F6;
-    --kora-text: #1E293B;
-    --kora-text-secondary: #475569;
-    --kora-text-muted: #64748B;
-    --kora-bg: #FFFFFF;
-    --kora-surface-1: #F4F9FD;
-    --kora-surface-2: #E6F2FA;
-    --kora-surface-3: #D5E8F6;
-    --kora-drawer: #F4F9FD;
-    --kora-header: rgba(255, 255, 255, 0.90);
-    --kora-surface: #F4F9FD;
+    accent-color: #0284C7;
+    --kora-text: #18181B;
+    --kora-text-secondary: #52525B;
+    --kora-text-muted: #71717A;
+    --kora-bg: #F8F7F4;
+    --kora-surface-1: #FFFFFF;
+    --kora-surface-2: #F1EFEA;
+    --kora-surface-3: #E6E3DC;
+    --kora-drawer: #FAF9F6;
+    --kora-header: rgba(248, 247, 244, 0.94);
+    --kora-surface: #FFFFFF;
     --kora-surface-modal: #FFFFFF;
-    --kora-surface-subtle: rgba(30, 41, 59, 0.04);
+    --kora-surface-subtle: rgba(24, 24, 27, 0.04);
 
-    --kora-border: rgba(30, 41, 59, 0.08);
-    --kora-border-strong: rgba(30, 41, 59, 0.14);
-    --kora-border-hover: rgba(41, 182, 246, 0.42);
+    --kora-border: rgba(24, 24, 27, 0.09);
+    --kora-border-strong: rgba(24, 24, 27, 0.16);
+    --kora-border-hover: rgba(2, 132, 199, 0.42);
     --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72);
     --kora-matte-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 
-    --kora-accent: #29B6F6;
-    --kora-accent-hover: #38BDF8;
+    --kora-accent: #0284C7;
+    --kora-accent-hover: #0369A1;
     --kora-accent-ink: #FFFFFF;
     --kora-accent-text: #0369A1;
-    --kora-accent-soft: rgba(41, 182, 246, 0.14);
-    --kora-tonal-bg: #E0F4FE;
+    --kora-accent-soft: rgba(2, 132, 199, 0.12);
+    --kora-tonal-bg: #E0F2FE;
     --kora-tonal-text: #0369A1;
-    --kora-badge-new-bg: #E0F4FE;
+    --kora-badge-new-bg: #E0F2FE;
     --kora-badge-new-text: #0369A1;
-    --kora-cyan: #38BDF8;
-    --kora-danger: #FB7185;
-    --kora-surface-glow: #29B6F6;
+    --kora-cyan: #0EA5E9;
+    --kora-danger: #E11D48;
+    --kora-surface-glow: #0284C7;
 
     --kora-shadow: none;
     --kora-shadow-hover: none;
@@ -134,40 +134,40 @@
   }
 
   .dark {
-    /* Plana Dark Theme — Midnight Charcoal & Pastel Pink/Rose Surface-First Tokens */
+    /* RONA Matte Obsidian Dark Theme — Refined Neutral & Crisp Sky Accent */
     color-scheme: dark;
-    accent-color: #F472B6;
-    --kora-text: #F1F5F9;
-    --kora-text-secondary: #A1A9B8;
-    --kora-text-muted: #7C8596;
-    --kora-bg: #0F1117;
-    --kora-surface-1: #181B24;
-    --kora-surface-2: #202431;
-    --kora-surface-3: #292E3E;
-    --kora-drawer: #13161F;
-    --kora-header: rgba(15, 17, 23, 0.90);
-    --kora-surface: #181B24;
-    --kora-surface-modal: #181B24;
-    --kora-surface-subtle: rgba(241, 245, 249, 0.04);
+    accent-color: #38BDF8;
+    --kora-text: #F4F4F5;
+    --kora-text-secondary: #A1A1AA;
+    --kora-text-muted: #71717A;
+    --kora-bg: #0D0E11;
+    --kora-surface-1: #16181D;
+    --kora-surface-2: #1E2128;
+    --kora-surface-3: #272B35;
+    --kora-drawer: #13151A;
+    --kora-header: rgba(13, 14, 17, 0.94);
+    --kora-surface: #16181D;
+    --kora-surface-modal: #16181D;
+    --kora-surface-subtle: rgba(244, 244, 245, 0.04);
 
-    --kora-border: rgba(241, 245, 249, 0.08);
-    --kora-border-strong: rgba(241, 245, 249, 0.14);
-    --kora-border-hover: rgba(244, 114, 182, 0.38);
-    --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --kora-border: rgba(244, 244, 245, 0.09);
+    --kora-border-strong: rgba(244, 244, 245, 0.16);
+    --kora-border-hover: rgba(56, 189, 248, 0.40);
+    --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
     --kora-matte-shadow: none;
 
-    --kora-accent: #F472B6;
-    --kora-accent-hover: #FB7185;
-    --kora-accent-ink: #1F0714;
-    --kora-accent-text: #F472B6;
-    --kora-accent-soft: rgba(244, 114, 182, 0.15);
-    --kora-tonal-bg: #361829;
-    --kora-tonal-text: #FBCFE8;
-    --kora-badge-new-bg: #3D1828;
-    --kora-badge-new-text: #FDA4AF;
-    --kora-cyan: #FB7185;
+    --kora-accent: #0EA5E9;
+    --kora-accent-hover: #38BDF8;
+    --kora-accent-ink: #082F49;
+    --kora-accent-text: #7DD3FC;
+    --kora-accent-soft: rgba(14, 165, 233, 0.16);
+    --kora-tonal-bg: #0C2A3D;
+    --kora-tonal-text: #BAE6FD;
+    --kora-badge-new-bg: #0C2A3D;
+    --kora-badge-new-text: #7DD3FC;
+    --kora-cyan: #38BDF8;
     --kora-danger: #FB7185;
-    --kora-surface-glow: #F472B6;
+    --kora-surface-glow: #38BDF8;
 
     --kora-shadow: none;
     --kora-shadow-hover: none;

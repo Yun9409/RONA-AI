@@ -164,11 +164,13 @@ jobs:
         run: |
           APK="android/app/build/outputs/apk/release/app-release.apk"
           APK_ENTRIES="$(unzip -l "$APK")"
-          printf '%s\n' "$APK_ENTRIES" | grep -E "libllama_server\.so|libsd_server\.so|libsd_cli\.so|libggml.*\.so|libllama.*\.so|libmtmd\.so|assets/kora_ime_bridge(64)?\.exe|litert|assets/public/kora-risu-bridge\.js|assets/public/icons/risuai-logo\.png"
+          printf '%s\n' "$APK_ENTRIES" | grep -E "libllama_server\.so|libsd_server\.so|libsd_cli\.so|libaudio_cli\.so|libaudio_server\.so|libggml.*\.so|libllama.*\.so|libmtmd\.so|assets/kora_ime_bridge(64)?\.exe|litert|assets/public/kora-risu-bridge\.js|assets/public/icons/risuai-logo\.png"
           for REQUIRED_ENTRY in \
             "libllama_server.so" \
             "libsd_server.so" \
             "libsd_cli.so" \
+            "libaudio_cli.so" \
+            "libaudio_server.so" \
             "libggml-htp-sd-v81.so" \
             "assets/kora_ime_bridge64.exe" \
             "assets/kora_ime_bridge.exe" \
@@ -179,6 +181,10 @@ jobs:
               exit 1
             }
           done
+          if printf '%s\n' "$APK_ENTRIES" | grep -qE "lib/arm64-v8a/libggml(\.so|-cpu\.so|-base\.so)"; then
+            echo "ERROR: Conflicting shared libggml*.so found in APK" >&2
+            exit 1
+          fi
           if printf '%s\n' "$APK_ENTRIES" | grep -qF "assets/public/risu/index.html"; then
             echo "ERROR: assets/public/risu/index.html must NOT be bundled inside base APK (on-demand OTA only)" >&2
             exit 1
@@ -200,6 +206,8 @@ jobs:
                   "lib/arm64-v8a/libllama_server.so",
                   "lib/arm64-v8a/libsd_server.so",
                   "lib/arm64-v8a/libsd_cli.so",
+                  "lib/arm64-v8a/libaudio_cli.so",
+                  "lib/arm64-v8a/libaudio_server.so",
               ]
               engine_deps = sorted(
                   n for n in z.namelist()

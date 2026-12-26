@@ -88,6 +88,7 @@ import {
 
 interface CartridgeVaultModalProps {
   open: boolean;
+  inline?: boolean;
   cartridges: KoraCartridge[];
   onClose: () => void;
   onToggleMount: (id: string) => void;
@@ -303,6 +304,7 @@ function formatModuleSize(bytes?: number): string {
 
 export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
   open,
+  inline = false,
   cartridges,
   onClose,
   onToggleMount,
@@ -849,7 +851,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
     }
   };
 
-  useOverlayBackHandler(open, onClose);
+  useOverlayBackHandler(open && !inline, onClose);
 
   const mountedCount = cartridges.filter((c) => c.mounted).length;
 
@@ -948,51 +950,35 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
     }
   };
 
-  return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          key="vault-backdrop"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-md p-0 sm:p-4"
-          onClick={onClose}
-        >
-          <motion.div
-            key="vault-sheet"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 16 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="kora-glass-modal w-full sm:max-w-xl max-h-[88dvh] flex flex-col rounded-t-[24px] sm:rounded-[24px] overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Mobile grab handle */}
-            <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-              <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-white/20" />
-            </div>
+  const contentInner = (
+    <>
+      {!inline && (
+        <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+          <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-white/20" />
+        </div>
+      )}
 
-            {/* Header */}
-            <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[var(--kora-border)] shrink-0">
-              <div className="min-w-0">
-                <h2 className="text-base font-semibold text-[var(--kora-text)]">
-                  모듈 스토어
-                </h2>
-                <p className="text-xs text-[var(--kora-text-muted)] mt-0.5 tabular-nums">
-                  설치된 모듈 {installedModules.length + (risuInstalled ? 1 : 0)}개 · 홈 워크스페이스 {mountedCount}개
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="kora-btn-glass kora-press h-9 w-9 rounded-xl flex items-center justify-center text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]"
-                aria-label="닫기"
-              >
-                <X className="w-4 h-4" strokeWidth={1.75} />
-              </button>
-            </div>
+      {/* Header */}
+      <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[var(--kora-border)] shrink-0">
+        <div className="min-w-0">
+          <h2 className="text-base font-bold text-[var(--kora-text)]">
+            스토어
+          </h2>
+          <p className="text-xs text-[var(--kora-text-muted)] mt-0.5 tabular-nums">
+            설치된 미니앱 {installedModules.length + (risuInstalled ? 1 : 0)}개 · 내 앱 {mountedCount}개
+          </p>
+        </div>
+        {!inline && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="kora-btn-glass kora-press h-9 w-9 rounded-xl flex items-center justify-center text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]"
+            aria-label="닫기"
+          >
+            <X className="w-4 h-4" strokeWidth={1.75} />
+          </button>
+        )}
+      </div>
 
             {/* Sliding Segmented Control Tab Strip */}
             <div className="px-4 sm:px-5 py-2.5 border-b border-[var(--kora-border)] shrink-0">
@@ -2080,6 +2066,39 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                 </div>
               )}
             </div>
+    </>
+  );
+
+  if (inline) {
+    return (
+      <div className="h-full w-full flex flex-col max-w-3xl mx-auto overflow-hidden">
+        {contentInner}
+      </div>
+    );
+  }
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="vault-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-md p-0 sm:p-4"
+          onClick={onClose}
+        >
+          <motion.div
+            key="vault-sheet"
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="kora-glass-modal w-full sm:max-w-xl max-h-[88dvh] flex flex-col rounded-t-[24px] sm:rounded-[24px] overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {contentInner}
           </motion.div>
         </motion.div>
       )}

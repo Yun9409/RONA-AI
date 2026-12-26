@@ -1,8 +1,6 @@
 import {
   DEFAULT_KOREAN_VOICE_ROUTING,
-  sanitizeVoiceRoutingConfig,
   type CharacterVoiceProfile,
-  type VoiceRoutingConfig,
 } from '@rona/core-ai';
 import { DEFAULT_MLKIT_GENAI_SETTINGS } from '../data/defaults';
 import {
@@ -27,6 +25,7 @@ import type {
   MlKitGenAiSettings,
   MlKitRewriteTone,
   RisuPreset,
+  VoiceRoutingConfig,
 } from '../types/studio';
 import {
   loadSingleCharAssetsFromIdb,
@@ -138,8 +137,11 @@ import {
 import { setPendingMiniAppLaunchPayload } from './ronaEventBus';
 import {
   cancelSherpaVoiceDownload,
+  cancelZonosVoiceDownload,
   downloadSherpaVoiceModel,
+  downloadZonosVoiceModel,
   getSherpaVoiceStatus,
+  getZonosVoiceStatus,
   isNativeAndroidApp,
   KoraOnDevice,
   type PickedSdVaultFile,
@@ -426,6 +428,12 @@ const androidVoiceDownloadState = {
   phase: '',
 };
 
+const androidZonosDownloadState = {
+  active: false,
+  percent: 0,
+  phase: '',
+};
+
 let sherpaProgressListenerAttached = false;
 function ensureSherpaProgressListener(): void {
   if (sherpaProgressListenerAttached) return;
@@ -439,6 +447,12 @@ function ensureSherpaProgressListener(): void {
   }).catch(() => {
     sherpaProgressListenerAttached = false;
   });
+  void KoraOnDevice.addListener('zonosVoiceDownloadProgress', (ev) => {
+    androidZonosDownloadState.percent = Number(ev.percent) || 0;
+    androidZonosDownloadState.phase = ev.phase || '';
+    androidZonosDownloadState.active =
+      ev.percent < 100 && ev.phase !== 'completed' && ev.phase !== 'cancelled' && ev.phase !== 'error' && !String(ev.phase || '').includes('완료');
+  }).catch(() => undefined);
 }
 
 const WEBUI_BOOKMARKS_LS_KEY = 'kora_webui_bookmarks_v1';
@@ -644,11 +658,15 @@ export async function handleDomainExtensionRpc(
 
     switch (method) {
       case 'voice.getStatus': {
-        const [pcAudioStatus, pcInstallStatus, sherpaStatus] = await Promise.all([
+        const [pcAudioStatus, pcInstallStatus, sherpaStatus, zonosStatus] = await Promise.all([
           pcAllowed ? fetchPcAudioStatus(settings).catch(() => null) : Promise.resolve(null),
           pcAllowed ? fetchPcAudioInstallStatus(settings).catch(() => null) : Promise.resolve(null),
           isAndroid ? getSherpaVoiceStatus().catch(() => null) : Promise.resolve(null),
+          isAndroid ? getZonosVoiceStatus().catch(() => null) : Promise.resolve(null),
         ]);
+        const zonosDl = zonosStatus?.activeDownload?.active
+          ? zonosStatus.activeDownload
+          : { ...androidZonosDownloadState };
         const snap: RonaVoiceStatusSnapshot = {
           isNativeAndroid: isAndroid,
           pcConfigured,
@@ -666,6 +684,9 @@ export async function handleDomainExtensionRpc(
               }
             : null,
           androidDownload: { ...androidVoiceDownloadState },
+          androidZonosReady: Boolean(zonosStatus?.ready),
+          androidZonosInstalled: Boolean(zonosStatus?.installed),
+          androidZonosDownload: zonosDl,
           sherpaStatus: sherpaStatus
             ? {
                 available: true,
@@ -765,6 +786,26 @@ export async function handleDomainExtensionRpc(
         if (!modelId) {
           return { handled: true, result: { ok: false, error: '설치할 모델 ID가 필요합니다.' } };
         }
+        if (modelId === 'zonos3-mini' || modelId === 'tts-zonos3-mini') {
+          androidZonosDownloadState.active = true;
+          androidZonosDownloadState.percent = 0;
+          androidZonosDownloadState.phase = 'ZONOS3-Mini 모델 다운로드 준비 중...';
+          try {
+            const zSt = await downloadZonosVoiceModel();
+            return { handled: true, result: { ok: Boolean(zSt?.installed), zonosStatus: zSt } };
+          } catch (err) {
+            return {
+              handled: true,
+              result: {
+                ok: false,
+                error: err instanceof Error ? err.message : '모바일 ZONOS3-Mini 모델 설치에 실패했습니다.',
+              },
+            };
+          } finally {
+            androidZonosDownloadState.active = false;
+            androidZonosDownloadState.phase = '';
+          }
+        }
         androidVoiceDownloadState.active = true;
         androidVoiceDownloadState.modelId = modelId;
         androidVoiceDownloadState.percent = 0;
@@ -785,9 +826,14 @@ export async function handleDomainExtensionRpc(
           return { handled: true, result: { ok: true, status: st } };
         }
         if (isAndroid) {
-          await cancelSherpaVoiceDownload();
+          await Promise.all([
+            cancelSherpaVoiceDownload().catch(() => undefined),
+            cancelZonosVoiceDownload().catch(() => undefined),
+          ]);
           androidVoiceDownloadState.active = false;
           androidVoiceDownloadState.modelId = null;
+          androidZonosDownloadState.active = false;
+          androidZonosDownloadState.phase = '';
         }
         return { handled: true, result: { ok: true } };
       }
@@ -1161,10 +1207,14 @@ export async function handleDomainExtensionRpc(
 
       case 'voice.updateRouting': {
         const cur = getEffectiveVoiceRouting(settings);
-        const next: VoiceRoutingConfig = sanitizeVoiceRoutingConfig({
+        const merged = {
           ...DEFAULT_KOREAN_VOICE_ROUTING,
           ...cur,
           ...(params as Partial<VoiceRoutingConfig>),
+        };
+        const next: VoiceRoutingConfig = getEffectiveVoiceRouting({
+          ...settings,
+          voiceRouting: merged,
         });
         deps.onUpdateSettings?.({ voiceRouting: next });
         return { handled: true, result: next };

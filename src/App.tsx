@@ -26,12 +26,13 @@ import {
   migrateLegacyAriaCharacter,
   migrateLegacyAriaGreetingMessages,
 } from './data/defaults';
-import { HomeLauncher, type LaunchOrigin } from './components/HomeLauncher';
+import { HomeLauncher, type LaunchOrigin, type LatestChatPreview } from './components/HomeLauncher';
 import { KoraLogo } from './components/KoraLogo';
 import {
   detectLiquidGlassRefractionSupport,
   LiquidGlassDefs,
 } from './components/LiquidGlass';
+import { BottomTabDock } from './components/AppShellNav';
 const NavigationDrawer = lazy(() =>
   import('./components/AppShellNav').then((m) => ({ default: m.NavigationDrawer }))
 );
@@ -41,7 +42,6 @@ import {
   DropletTransitionOverlay,
   type DropletLaunchEvent,
 } from './components/DropletTransitionOverlay';
-import { AmbientWaterBackdrop } from './components/AmbientWaterBackdrop';
 import {
   applyHomeTileOpacityCssVars,
   clampHomeTileOpacity,
@@ -454,6 +454,7 @@ function buildInitialSessionsMap(
 
 const APP_TITLES: Record<Exclude<AppTab, 'pack'>, string> = {
   home: 'Rona AI',
+  store: '스토어',
   risu: 'RisuAI',
   chat: '채팅',
   group: '그룹',
@@ -530,7 +531,12 @@ const KeepAliveTabLayer: React.FC<{ active: boolean; children: React.ReactNode }
 
 export default function App() {
   const { t } = useI18n();
-  const [activeTab, setActiveTab] = useState<AppTab>('home');
+  const [activeTab, setActiveTab] = useState<AppTab>(() => {
+    const mirror = loadFastSettingsMirror();
+    const saved = loadSavedState<Partial<EngineSettings>>('settings', {});
+    const st = mirror?.settings?.startTab || saved?.startTab;
+    return st === 'chat' || st === 'store' || st === 'home' ? st : 'home';
+  });
   const [activePackId, setActivePackId] = useState<string | null>(null);
   const [, setWorkshopInitialTab] = useState<'copilot' | 'character' | 'lorebook' | 'worldview'>('character');
   const [settingsInitialSection, setSettingsInitialSection] =
@@ -637,9 +643,9 @@ export default function App() {
     useState<PendingRisuCardImport | null>(null);
   const [immersiveGameActive, setImmersiveGameActive] = useState(false);
 
-  const [tabStack, setTabStack] = useState<AppTab[]>(['home']);
-  const tabStackRef = useRef<AppTab[]>(['home']);
-  const activeTabRef = useRef<AppTab>('home');
+  const [tabStack, setTabStack] = useState<AppTab[]>(() => [activeTab]);
+  const tabStackRef = useRef<AppTab[]>([activeTab]);
+  const activeTabRef = useRef<AppTab>(activeTab);
   const miniAppBackInFlightRef = useRef(false);
   const lastBackDispatchedAtRef = useRef(0);
   const drawerOpenRef = useRef(false);
@@ -1823,7 +1829,7 @@ export default function App() {
       document.documentElement.classList.toggle('dark', effective === 'dark');
       const metaTheme = document.querySelector('meta[name="theme-color"]');
       if (metaTheme) {
-        metaTheme.setAttribute('content', effective === 'dark' ? '#0F1117' : '#FFFFFF');
+        metaTheme.setAttribute('content', effective === 'dark' ? '#0D0E11' : '#F8F7F4');
       }
     };
     applyTheme();
@@ -3741,6 +3747,7 @@ export default function App() {
 
   const localizedAppTitles: Record<Exclude<AppTab, 'pack'>, string> = {
     home: t('app.home'),
+    store: '스토어',
     risu: t('app.risu'),
     chat: t('app.chat'),
     group: t('app.group'),
@@ -3775,9 +3782,37 @@ export default function App() {
     return set;
   }, [tabStack, activeTab]);
 
+  const latestChatPreview = useMemo<LatestChatPreview | null>(() => {
+    const targetChar = characters.find((c) => c.id === activeCharId) || characters[0];
+    if (!targetChar) return null;
+    const list = sessionsByChar[targetChar.id] || [];
+    const sess =
+      list.find((s) => s.id === activeSessionByChar[targetChar.id]) || list[0] || null;
+    const lastMsg = sess?.messages?.[sess.messages.length - 1];
+    const rawSnippet = (lastMsg?.content || targetChar.firstMessage || '').replace(/\s+/g, ' ').trim();
+    return {
+      charName: targetChar.nickname?.trim() || targetChar.name || '새 대화',
+      charAvatar: targetChar.avatar || undefined,
+      snippet: rawSnippet ? rawSnippet.slice(0, 88) : '탭해서 바로 대화를 이어가세요',
+      sessionName: sess?.name,
+    };
+  }, [characters, activeCharId, sessionsByChar, activeSessionByChar]);
+
   const isImmersiveGame = immersiveGameActive && activeTab === 'rpgmaker';
+  const showBottomDock =
+    !isImmersiveGame &&
+    (activeTab === 'chat' ||
+      activeTab === 'home' ||
+      activeTab === 'store' ||
+      activeTab === 'settings' ||
+      activeTab === 'models');
   const hideGlobalHeader =
-    isImmersiveGame || activeTab === 'chat' || activeTab === 'group';
+    isImmersiveGame ||
+    activeTab === 'chat' ||
+    activeTab === 'group' ||
+    activeTab === 'store' ||
+    activeTab === 'settings' ||
+    activeTab === 'models';
 
   const handleCycleTheme = useCallback(() => {
     const nextTheme =
@@ -3807,7 +3842,10 @@ export default function App() {
           />
         </div>
       ) : (
-        <AmbientWaterBackdrop />
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-0 pointer-events-none bg-[var(--kora-bg)]"
+        />
       )}
 
       {/* Edge Gallery Seamless Top Header (Home: ≡ + Center Brand + Theme; Sub-views: ← + Title) */}
@@ -3920,7 +3958,7 @@ export default function App() {
       {/* Main Content Viewport — Persistent Home Layer + Overlapping GPU-Composited Mini-App Layer */}
       <main
         className={`relative z-10 flex-1 min-h-0 overflow-hidden ${
-          isImmersiveGame || activeTab === 'chat' || activeTab === 'group'
+          showBottomDock || isImmersiveGame || activeTab === 'group'
             ? 'pb-0'
             : 'pb-[var(--safe-bottom)]'
         }`}
@@ -3937,25 +3975,26 @@ export default function App() {
               models={models}
               settings={settings}
               cartridges={visibleCartridges}
+              latestChat={latestChatPreview}
               activePresetName={presets.find((p) => p.id === activePresetId)?.name}
               presetCount={presets.length}
               isLaunching={homeLaunching}
               onUpdateSettings={updateSettings}
               onOpenApp={(app, origin, accent) =>
-                triggerHomeDropletLaunch(origin, accent || '#3B9EFF', () =>
+                triggerHomeDropletLaunch(origin, accent || '#0284C7', () =>
                   navigateToTab(app)
                 )
               }
               onLaunchCartridge={(pack, origin) =>
-                triggerHomeDropletLaunch(origin, pack.accent || '#3B9EFF', () => {
+                triggerHomeDropletLaunch(origin, pack.accent || '#0284C7', () => {
                   void handleLaunchCartridge(pack);
                 })
               }
               onEjectCartridge={handleEjectCartridge}
               onMoveCartridge={handleMoveCartridge}
-              onOpenVault={() => setVaultOpen(true)}
+              onOpenVault={() => navigateToTab('store')}
               onOpenModelHub={(ctx, origin) =>
-                triggerHomeDropletLaunch(origin, '#EC4899', () =>
+                triggerHomeDropletLaunch(origin, '#0284C7', () =>
                   openModelHubWithContext(ctx)
                 )
               }
@@ -3970,6 +4009,22 @@ export default function App() {
             </div>
           }
         >
+        {mountedTabSet.has('store') && (
+          <KeepAliveTabLayer active={activeTab === 'store'}>
+            <CartridgeVaultModal
+              open={activeTab === 'store'}
+              inline
+              cartridges={visibleCartridges}
+              onClose={() => navigateToTab('home')}
+              onToggleMount={handleToggleMountCartridge}
+              onAddCartridge={handleAddCartridge}
+              onDeleteCartridge={handleDeleteCartridge}
+              onOpenSlot={(slot) => handleOpenOtaSlot(slot)}
+              onOpenRisu={() => navigateToTab('risu')}
+              onOpenMiniApp={(extId) => handleOpenMiniAppById(extId)}
+            />
+          </KeepAliveTabLayer>
+        )}
         {/* Persistent RisuAI Layer: stays mounted after first launch until Memory Cleanup releases it */}
         {risuVisited && (
           <div
@@ -5055,6 +5110,12 @@ export default function App() {
                   navigateToTab('hw_accel');
                 }}
                 onOpenModelHub={openModelHubWithContext}
+                onOpenVoiceStudio={() => navigateToTab('voice_studio')}
+                onOpenPresets={() => navigateToTab('presets')}
+                presets={presets}
+                activePresetId={activePresetId}
+                onSelectPreset={setActivePresetId}
+                onUpdateCharacter={persistCharacterUpdate}
                 focusHubTokens={settingsFocusHubTokens}
                 wallpaperDataUrl={wallpaper.dataUrl}
                 wallpaperDim={wallpaper.dim}
@@ -5075,6 +5136,19 @@ export default function App() {
         )}
         </Suspense>
       </main>
+
+      {/* Fixed 4-Tab Native Bottom Dock */}
+      {showBottomDock && (
+        <BottomTabDock
+          activeTab={activeTab}
+          onSelectTab={(tab) => {
+            if (tab === 'settings') {
+              setSettingsInitialSection('general');
+            }
+            navigateToTab(tab);
+          }}
+        />
+      )}
 
       {/* Edge Gallery Slide-Over Navigation Drawer (Mounted lazily on first open) */}
       {(drawerEverOpened || drawerOpen) && (

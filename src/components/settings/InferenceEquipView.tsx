@@ -1,0 +1,933 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  Check,
+  Cloud,
+  Cpu,
+  Eye,
+  FileText,
+  Image as ImageIcon,
+  Layers,
+  Plus,
+  Server,
+  Trash2,
+  User,
+  X,
+} from 'lucide-react';
+import type {
+  EngineSettings,
+  ImageBackendMode,
+  LocalModel,
+  RisuPreset,
+  SavedEngineCombo,
+  UserPersona,
+} from '../../types/studio';
+import { isMmprojModelFile } from '../../utils/onDeviceLifecycle';
+import { hasPcServerConfigured } from '../../utils/pcServerClient';
+import { isSdVaultModelPath, resolveSdStudioSettings } from '../../utils/sdStudioHelpers';
+import type { ModelHubLaunchContext } from '../../utils/modelHubAndComfy';
+
+export type RuntimeModeChoice = 'device' | 'pc' | 'cloud';
+
+type EquipPickerSlot = 'llm' | 'preset' | 'vision' | 'image' | 'persona' | 'combo' | null;
+
+const CLOUD_API_PRESETS: ReadonlyArray<{ label: string; url: string }> = [
+  { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1' },
+  { label: 'OpenAI', url: 'https://api.openai.com/v1' },
+  { label: 'Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+  { label: 'DeepSeek', url: 'https://api.deepseek.com/v1' },
+  { label: 'Groq', url: 'https://api.groq.com/openai/v1' },
+  { label: 'xAI', url: 'https://api.x.ai/v1' },
+];
+
+const IMAGE_BACKEND_OPTIONS: ReadonlyArray<{ id: ImageBackendMode; label: string }> = [
+  { id: 'sd', label: '로컬 SD 엔진' },
+  { id: 'openrouter', label: 'OpenRouter 이미지' },
+  { id: 'novelai', label: 'NovelAI' },
+  { id: 'forge', label: 'Forge 서버' },
+  { id: 'comfyui', label: 'ComfyUI 서버' },
+  { id: 'custom_api', label: '사용자 API' },
+];
+
+interface InferenceEquipViewProps {
+  settings: EngineSettings;
+  models: LocalModel[];
+  presets: RisuPreset[];
+  activePresetId: string;
+  personas: UserPersona[];
+  activePersonaId: string;
+  onUpdateSettings: (patch: Partial<EngineSettings>) => void;
+  onSelectPreset?: (id: string) => void;
+  onSelectPersona: (id: string) => void;
+  onOpenModelHub?: (ctx: ModelHubLaunchContext) => void;
+  onOpenServerHub?: () => void;
+  onOpenPresets?: () => void;
+  onOpenProfile?: () => void;
+  onBack: () => void;
+}
+
+export function resolveCurrentRuntimeMode(settings: EngineSettings): RuntimeModeChoice {
+  if (settings.pcServerLlmActive && settings.pcServerEnabled !== false) {
+    return 'pc';
+  }
+  if (settings.activeLlmRuntime === 'api') {
+    return 'cloud';
+  }
+  return 'device';
+}
+
+export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
+  settings,
+  models,
+  presets,
+  activePresetId,
+  personas,
+  activePersonaId,
+  onUpdateSettings,
+  onSelectPreset,
+  onSelectPersona,
+  onOpenModelHub,
+  onOpenServerHub,
+  onOpenPresets,
+  onOpenProfile,
+  onBack,
+}) => {
+  const [pickerSlot, setPickerSlot] = useState<EquipPickerSlot>(null);
+  const [comboNameDraft, setComboNameDraft] = useState('');
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const runtimeMode = resolveCurrentRuntimeMode(settings);
+
+  const localLlmModels = useMemo(
+    () =>
+      models.filter(
+        (m) =>
+          m.category === 'llm' &&
+          Boolean(m.filePath) &&
+          !isSdVaultModelPath(m.filePath) &&
+          !isMmprojModelFile(m.fileName) &&
+          (m.format === 'GGUF' ||
+            m.format === 'LITERT' ||
+            /\.(gguf|litertlm|task)$/i.test(m.fileName))
+      ),
+    [models]
+  );
+
+  const mmprojModels = useMemo(
+    () => models.filter((m) => isMmprojModelFile(m.fileName)),
+    [models]
+  );
+
+  const sdStudio = useMemo(() => resolveSdStudioSettings(settings.sdStudio), [settings.sdStudio]);
+  const sdModels = sdStudio.models || [];
+  const activeSdModel =
+    sdModels.find((m) => m.id === sdStudio.selectedModelId) || sdModels[0] || null;
+
+  const activeLocalLlm =
+    localLlmModels.find((m) => m.id === settings.activeLocalModelId) || null;
+  const activePreset = presets.find((p) => p.id === activePresetId) || null;
+  const activePersona = personas.find((p) => p.id === activePersonaId) || personas[0] || null;
+  const activeVision =
+    settings.llamaMmprojModelId === 'off'
+      ? null
+      : mmprojModels.find((m) => m.id === settings.llamaMmprojModelId) || null;
+  const savedCombos = settings.savedEngineCombos || [];
+
+  const notify = (msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 2600);
+  };
+
+  const handleSelectRuntimeMode = (mode: RuntimeModeChoice) => {
+    if (mode === 'device') {
+      const preferred = activeLocalLlm || localLlmModels[0] || null;
+      const isLiteRt =
+        preferred &&
+        (preferred.format === 'LITERT' || /\.(litertlm|task)$/i.test(preferred.fileName));
+      onUpdateSettings({
+        pcServerLlmActive: false,
+        desktopLlmTarget: undefined,
+        activeLlmRuntime: isLiteRt ? 'litert_native' : 'llama_native',
+        ...(preferred ? { activeLocalModelId: preferred.id } : {}),
+      });
+      return;
+    }
+    if (mode === 'pc') {
+      onUpdateSettings({
+        pcServerEnabled: true,
+        pcServerLlmActive: true,
+        activeLlmRuntime: 'api',
+        desktopLlmTarget: 'pc_cuda',
+      });
+      return;
+    }
+    // Cloud API mode: explicitly isolate from local PC server
+    onUpdateSettings({
+      pcServerLlmActive: false,
+      activeLlmRuntime: 'api',
+      desktopLlmTarget: 'cloud_api',
+    });
+  };
+
+  const llmBadge = useMemo(() => {
+    if (runtimeMode === 'pc') return 'PC';
+    if (runtimeMode === 'cloud') return '클라우드';
+    if (settings.activeLlmRuntime === 'litert_native') return 'LiteRT';
+    if (settings.activeLlmRuntime === 'aicore') return '내장 AI';
+    return 'GGUF';
+  }, [runtimeMode, settings.activeLlmRuntime]);
+
+  const llmDisplayName = useMemo(() => {
+    if (runtimeMode === 'pc') {
+      return settings.pcServerLlmModelLabel || settings.pcServerLlmModelId || 'PC 서버 모델';
+    }
+    if (runtimeMode === 'cloud') {
+      return settings.llmModelName.trim() || '클라우드 모델 미지정';
+    }
+    if (activeLocalLlm) {
+      return activeLocalLlm.name || activeLocalLlm.fileName;
+    }
+    return '장착된 모델 없음';
+  }, [runtimeMode, settings.pcServerLlmModelLabel, settings.pcServerLlmModelId, settings.llmModelName, activeLocalLlm]);
+
+  const visionDisplayName = useMemo(() => {
+    if (settings.llamaMmprojModelId === 'off') return '사용 안 함';
+    if (activeVision) return activeVision.name || activeVision.fileName;
+    return mmprojModels.length > 0 ? '자동 감지' : '설치된 비전 모델 없음';
+  }, [settings.llamaMmprojModelId, activeVision, mmprojModels.length]);
+
+  const imageDisplayName = useMemo(() => {
+    if (settings.pcServerImageActive && hasPcServerConfigured(settings)) {
+      return settings.pcServerSdModelLabel || settings.pcServerSdModelId || 'PC 이미지 서버';
+    }
+    if (settings.imageBackend === 'sd' && activeSdModel) {
+      return activeSdModel.name;
+    }
+    const found = IMAGE_BACKEND_OPTIONS.find((b) => b.id === settings.imageBackend);
+    return found ? found.label : '미선택';
+  }, [settings, activeSdModel]);
+
+  const handleEquipLocalLlm = (model: LocalModel) => {
+    const isLiteRt =
+      model.format === 'LITERT' || /\.(litertlm|task)$/i.test(model.fileName);
+    onUpdateSettings({
+      pcServerLlmActive: false,
+      desktopLlmTarget: undefined,
+      activeLlmRuntime: isLiteRt ? 'litert_native' : 'llama_native',
+      activeLocalModelId: model.id,
+    });
+    setPickerSlot(null);
+    notify(`${model.name || model.fileName} 모델을 장착했습니다.`);
+  };
+
+  const handleSaveCombo = () => {
+    const clean = comboNameDraft.trim();
+    if (!clean) return;
+    const combo: SavedEngineCombo = {
+      id: `combo-${Date.now()}`,
+      name: clean,
+      runtimeMode,
+      localModelId: settings.activeLocalModelId || undefined,
+      pcLlmModelId: settings.pcServerLlmModelId || undefined,
+      cloudModelName: settings.llmModelName || undefined,
+      mmprojModelId: settings.llamaMmprojModelId || undefined,
+      presetId: activePresetId || undefined,
+      imageModelId: sdStudio.selectedModelId || undefined,
+      personaId: activePersonaId || undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    onUpdateSettings({
+      savedEngineCombos: [combo, ...savedCombos],
+    });
+    setComboNameDraft('');
+    notify(`엔진 조합 '${clean}'을 저장했습니다.`);
+  };
+
+  const handleApplyCombo = (combo: SavedEngineCombo) => {
+    const patch: Partial<EngineSettings> = {
+      llamaMmprojModelId: combo.mmprojModelId ?? '',
+    };
+    if (combo.runtimeMode === 'pc') {
+      patch.pcServerEnabled = true;
+      patch.pcServerLlmActive = true;
+      patch.activeLlmRuntime = 'api';
+      patch.desktopLlmTarget = 'pc_cuda';
+      if (combo.pcLlmModelId) patch.pcServerLlmModelId = combo.pcLlmModelId;
+    } else if (combo.runtimeMode === 'cloud') {
+      patch.pcServerLlmActive = false;
+      patch.activeLlmRuntime = 'api';
+      patch.desktopLlmTarget = 'cloud_api';
+      if (combo.cloudModelName) patch.llmModelName = combo.cloudModelName;
+    } else {
+      const m = localLlmModels.find((x) => x.id === combo.localModelId) || null;
+      const isLiteRt = m && (m.format === 'LITERT' || /\.(litertlm|task)$/i.test(m.fileName));
+      patch.pcServerLlmActive = false;
+      patch.desktopLlmTarget = undefined;
+      patch.activeLlmRuntime = isLiteRt ? 'litert_native' : 'llama_native';
+      if (combo.localModelId) patch.activeLocalModelId = combo.localModelId;
+    }
+    if (combo.imageModelId && settings.sdStudio) {
+      patch.sdStudio = { ...settings.sdStudio, selectedModelId: combo.imageModelId };
+    }
+    onUpdateSettings(patch);
+    if (combo.presetId && onSelectPreset) onSelectPreset(combo.presetId);
+    if (combo.personaId) onSelectPersona(combo.personaId);
+    setPickerSlot(null);
+    notify(`'${combo.name}' 조합으로 전환했습니다.`);
+  };
+
+  const handleDeleteCombo = (id: string) => {
+    onUpdateSettings({
+      savedEngineCombos: savedCombos.filter((c) => c.id !== id),
+    });
+  };
+
+  const slots: Array<{
+    id: Exclude<EquipPickerSlot, null>;
+    title: string;
+    value: string;
+    badge?: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    {
+      id: 'llm',
+      title: '내 언어 모델',
+      value: llmDisplayName,
+      badge: llmBadge,
+      icon: Cpu,
+    },
+    {
+      id: 'preset',
+      title: '내 프롬프트',
+      value: activePreset?.name || '기본 프롬프트',
+      icon: FileText,
+    },
+    {
+      id: 'vision',
+      title: '비전 인식 모델',
+      value: visionDisplayName,
+      icon: Eye,
+    },
+    {
+      id: 'image',
+      title: '이미지 생성 모델',
+      value: imageDisplayName,
+      icon: ImageIcon,
+    },
+    {
+      id: 'persona',
+      title: '내 페르소나',
+      value: activePersona?.name || settings.userPersonaName || '사용자',
+      icon: User,
+    },
+    {
+      id: 'combo',
+      title: '저장된 엔진 조합',
+      value:
+        savedCombos.length > 0
+          ? `${savedCombos[0].name} 외 ${Math.max(0, savedCombos.length - 1)}개`
+          : '저장된 조합 없음',
+      icon: Layers,
+    },
+  ];
+
+  return (
+    <div className="h-full overflow-y-auto overflow-x-hidden">
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-3 pb-28 space-y-5">
+        <header className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onBack}
+            className="min-h-[44px] min-w-[44px] -ml-2 rounded-xl flex items-center justify-center text-[var(--kora-text)] hover:bg-[var(--kora-surface-2)]"
+            aria-label="설정으로 돌아가기"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <h1 className="text-[18px] font-bold text-[var(--kora-text)]">추론 · 모델 장착</h1>
+        </header>
+
+        {/* Top 3-Way Runtime Mode Switch */}
+        <section className="space-y-2">
+          <h2 className="px-1 text-xs font-semibold text-[var(--kora-text-muted)]">실행 모드</h2>
+          <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)]">
+            {(
+              [
+                { id: 'device', label: '이 기기 단독', icon: Cpu },
+                { id: 'pc', label: 'PC 서버 연동', icon: Server },
+                { id: 'cloud', label: '클라우드 API', icon: Cloud },
+              ] as const
+            ).map((opt) => {
+              const Icon = opt.icon;
+              const active = runtimeMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleSelectRuntimeMode(opt.id)}
+                  className={`min-h-[44px] px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                    active
+                      ? 'bg-[var(--kora-accent)] text-white shadow-sm'
+                      : 'text-[var(--kora-text-secondary)] hover:bg-[var(--kora-surface-2)]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Mode-Specific Compact Connection Bar (Zero Sliders / Zero Numeric Inputs) */}
+        {runtimeMode === 'pc' && (
+          <section className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--kora-text-secondary)]">
+                PC 서버 연결 정보
+              </span>
+              {onOpenServerHub && (
+                <button
+                  type="button"
+                  onClick={onOpenServerHub}
+                  className="min-h-[34px] px-3 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-xs font-semibold"
+                >
+                  서버 · 기기 연동 열기
+                </button>
+              )}
+            </div>
+            <input
+              type="url"
+              value={settings.pcServerBaseUrl || ''}
+              onChange={(e) => onUpdateSettings({ pcServerBaseUrl: e.target.value })}
+              placeholder="PC 서버 주소 입력"
+              className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
+            />
+            <input
+              type="password"
+              value={settings.pcServerAccessToken || ''}
+              onChange={(e) => onUpdateSettings({ pcServerAccessToken: e.target.value })}
+              placeholder="접속 토큰"
+              className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
+            />
+          </section>
+        )}
+
+        {runtimeMode === 'cloud' && (
+          <section className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-4 space-y-3">
+            <div className="flex flex-wrap gap-1.5">
+              {CLOUD_API_PRESETS.map((preset) => {
+                const selected = settings.llmBaseUrl.trim() === preset.url;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => onUpdateSettings({ llmBaseUrl: preset.url })}
+                    className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors ${
+                      selected
+                        ? 'bg-[var(--kora-accent)] text-white'
+                        : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+            <input
+              type="url"
+              value={settings.llmBaseUrl}
+              onChange={(e) => onUpdateSettings({ llmBaseUrl: e.target.value })}
+              placeholder="API 기본 주소"
+              className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
+            />
+            <input
+              type="password"
+              value={settings.llmAccessToken}
+              onChange={(e) => onUpdateSettings({ llmAccessToken: e.target.value })}
+              placeholder="API 키"
+              className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
+            />
+            <input
+              type="text"
+              value={settings.llmModelName}
+              onChange={(e) => onUpdateSettings({ llmModelName: e.target.value })}
+              placeholder="사용할 모델 이름"
+              className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
+            />
+          </section>
+        )}
+
+        {/* 6 Equip Slot Cards */}
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-xs font-semibold text-[var(--kora-text-muted)]">장착 슬롯</h2>
+            {onOpenModelHub && (
+              <button
+                type="button"
+                onClick={() => onOpenModelHub({ tab: 'huggingface', mode: 'llm', hfFilter: 'gguf' })}
+                className="min-h-[36px] px-3 rounded-xl bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-xs font-semibold inline-flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>모델 추가</span>
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-2.5">
+            {slots.map((slot) => {
+              const Icon = slot.icon;
+              return (
+                <div
+                  key={slot.id}
+                  className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] px-4 py-3.5 flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="w-10 h-10 rounded-xl bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)] flex items-center justify-center shrink-0">
+                      <Icon className="w-[18px] h-[18px]" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs font-semibold text-[var(--kora-text-muted)]">
+                          {slot.title}
+                        </p>
+                        {slot.badge && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10px] font-bold">
+                            {slot.badge}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[14px] font-semibold text-[var(--kora-text)] truncate mt-0.5">
+                        {slot.value}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPickerSlot(slot.id)}
+                    aria-label={`${slot.title} 교체`}
+                    className="min-h-[44px] min-w-[44px] px-3 rounded-xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-2)] text-[var(--kora-text)] hover:border-[var(--kora-accent)] inline-flex items-center justify-center gap-1 text-xs font-semibold shrink-0"
+                  >
+                    <ArrowLeftRight className="w-4 h-4" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {toastMsg && (
+          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-semibold shadow-lg">
+            {toastMsg}
+          </div>
+        )}
+      </div>
+
+      {/* Slot Swap Modal Sheet */}
+      {pickerSlot && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setPickerSlot(null)}
+        >
+          <div
+            className="w-full sm:max-w-lg max-h-[82dvh] rounded-t-3xl sm:rounded-3xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-[var(--kora-border)] flex items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-[var(--kora-text)]">
+                {slots.find((s) => s.id === pickerSlot)?.title} 교체
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPickerSlot(null)}
+                className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[var(--kora-text-secondary)] hover:bg-[var(--kora-surface-2)]"
+                aria-label="닫기"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {/* LLM Picker */}
+              {pickerSlot === 'llm' && (
+                <>
+                  {onOpenModelHub && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPickerSlot(null);
+                        onOpenModelHub({ tab: 'huggingface', mode: 'llm', hfFilter: 'gguf' });
+                      }}
+                      className="w-full min-h-[48px] px-4 rounded-xl border border-dashed border-[var(--kora-accent)] text-[var(--kora-accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>새 언어 모델 추가</span>
+                    </button>
+                  )}
+                  {localLlmModels.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-[var(--kora-text-muted)]">
+                      기기에 등록된 로컬 언어 모델이 없습니다.
+                    </p>
+                  ) : (
+                    localLlmModels.map((m) => {
+                      const active =
+                        runtimeMode === 'device' && settings.activeLocalModelId === m.id;
+                      const badge =
+                        m.format === 'LITERT' || /\.(litertlm|task)$/i.test(m.fileName)
+                          ? 'LiteRT'
+                          : 'GGUF';
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => handleEquipLocalLlm(m)}
+                          className={`w-full min-h-[54px] px-4 py-3 rounded-xl border flex items-center justify-between gap-3 text-left ${
+                            active
+                              ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'
+                              : 'border-[var(--kora-border)] bg-[var(--kora-surface-1)]'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-semibold text-[var(--kora-text)] truncate">
+                              {m.name || m.fileName}
+                            </p>
+                            <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
+                              {badge} · 직접 참조
+                            </p>
+                          </div>
+                          {active && <Check className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />}
+                        </button>
+                      );
+                    })
+                  )}
+                </>
+              )}
+
+              {/* Preset Picker */}
+              {pickerSlot === 'preset' && (
+                <>
+                  {onOpenPresets && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPickerSlot(null);
+                        onOpenPresets();
+                      }}
+                      className="w-full min-h-[48px] px-4 rounded-xl border border-dashed border-[var(--kora-accent)] text-[var(--kora-accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>프롬프트 프리셋 관리 열기</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectPreset?.('');
+                      setPickerSlot(null);
+                    }}
+                    className={`w-full min-h-[50px] px-4 rounded-xl border flex items-center justify-between text-left ${
+                      !activePresetId
+                        ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'
+                        : 'border-[var(--kora-border)] bg-[var(--kora-surface-1)]'
+                    }`}
+                  >
+                    <span className="text-sm font-semibold text-[var(--kora-text)]">기본 프롬프트</span>
+                    {!activePresetId && <Check className="w-4 h-4 text-[var(--kora-accent-text)]" />}
+                  </button>
+                  {presets.map((p) => {
+                    const active = p.id === activePresetId;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectPreset?.(p.id);
+                          setPickerSlot(null);
+                        }}
+                        className={`w-full min-h-[52px] px-4 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-left ${
+                          active
+                            ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'
+                            : 'border-[var(--kora-border)] bg-[var(--kora-surface-1)]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-[var(--kora-text)] truncate">
+                            {p.name}
+                          </p>
+                          {p.description && (
+                            <p className="text-xs text-[var(--kora-text-muted)] truncate">
+                              {p.description}
+                            </p>
+                          )}
+                        </div>
+                        {active && <Check className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+
+              {/* Vision Model Picker */}
+              {pickerSlot === 'vision' && (
+                <>
+                  {onOpenModelHub && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPickerSlot(null);
+                        onOpenModelHub({ tab: 'huggingface', mode: 'llm', hfFilter: 'gguf' });
+                      }}
+                      className="w-full min-h-[48px] px-4 rounded-xl border border-dashed border-[var(--kora-accent)] text-[var(--kora-accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>비전 모델 추가</span>
+                    </button>
+                  )}
+                  {[
+                    { id: '', label: '자동 감지' },
+                    { id: 'off', label: '사용 안 함' },
+                  ].map((opt) => {
+                    const active = (settings.llamaMmprojModelId || '') === opt.id;
+                    return (
+                      <button
+                        key={opt.id || 'auto'}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ llamaMmprojModelId: opt.id });
+                          setPickerSlot(null);
+                        }}
+                        className={`w-full min-h-[48px] px-4 rounded-xl border flex items-center justify-between text-left ${
+                          active
+                            ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'
+                            : 'border-[var(--kora-border)] bg-[var(--kora-surface-1)]'
+                        }`}
+                      >
+                        <span className="text-sm font-semibold text-[var(--kora-text)]">{opt.label}</span>
+                        {active && <Check className="w-4 h-4 text-[var(--kora-accent-text)]" />}
+                      </button>
+                    );
+                  })}
+                  {mmprojModels.map((m) => {
+                    const active = settings.llamaMmprojModelId === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ llamaMmprojModelId: m.id });
+                          setPickerSlot(null);
+                        }}
+                        className={`w-full min-h-[50px] px-4 rounded-xl border flex items-center justify-between gap-2 text-left ${
+                          active
+                            ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'
+                            : 'border-[var(--kora-border)] bg-[var(--kora-surface-1)]'
+                        }`}
+                      >
+                        <span className="text-sm font-semibold text-[var(--kora-text)] truncate">
+                          {m.name || m.fileName}
+                        </span>
+                        {active && <Check className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+
+              {/* Image Model Picker */}
+              {pickerSlot === 'image' && (
+                <>
+                  {onOpenModelHub && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPickerSlot(null);
+                        onOpenModelHub({ tab: 'civitai', mode: 'image' });
+                      }}
+                      className="w-full min-h-[48px] px-4 rounded-xl border border-dashed border-[var(--kora-accent)] text-[var(--kora-accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>이미지 모델 추가</span>
+                    </button>
+                  )}
+                  {sdModels.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="px-1 text-xs font-semibold text-[var(--kora-text-muted)]">
+                        보유 로컬 이미지 모델
+                      </p>
+                      {sdModels.map((m) => {
+                        const active =
+                          !settings.pcServerImageActive &&
+                          settings.imageBackend === 'sd' &&
+                          sdStudio.selectedModelId === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              onUpdateSettings({
+                                pcServerImageActive: false,
+                                imageBackend: 'sd',
+                                sdStudio: { ...sdStudio, selectedModelId: m.id },
+                              });
+                              setPickerSlot(null);
+                            }}
+                            className={`w-full min-h-[50px] px-4 rounded-xl border flex items-center justify-between gap-2 text-left ${
+                              active
+                                ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'
+                                : 'border-[var(--kora-border)] bg-[var(--kora-surface-1)]'
+                            }`}
+                          >
+                            <span className="text-sm font-semibold text-[var(--kora-text)] truncate">
+                              {m.name}
+                            </span>
+                            {active && <Check className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className="space-y-2 pt-2">
+                    <p className="px-1 text-xs font-semibold text-[var(--kora-text-muted)]">
+                      이미지 생성 백엔드
+                    </p>
+                    {IMAGE_BACKEND_OPTIONS.map((opt) => {
+                      const active = !settings.pcServerImageActive && settings.imageBackend === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            onUpdateSettings({
+                              pcServerImageActive: false,
+                              imageBackend: opt.id,
+                            });
+                            setPickerSlot(null);
+                          }}
+                          className={`w-full min-h-[48px] px-4 rounded-xl border flex items-center justify-between text-left ${
+                            active
+                              ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'
+                              : 'border-[var(--kora-border)] bg-[var(--kora-surface-1)]'
+                          }`}
+                        >
+                          <span className="text-sm font-semibold text-[var(--kora-text)]">{opt.label}</span>
+                          {active && <Check className="w-4 h-4 text-[var(--kora-accent-text)]" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              {/* Persona Picker */}
+              {pickerSlot === 'persona' && (
+                <>
+                  {onOpenProfile && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPickerSlot(null);
+                        onOpenProfile();
+                      }}
+                      className="w-full min-h-[48px] px-4 rounded-xl border border-dashed border-[var(--kora-accent)] text-[var(--kora-accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>페르소나 새로 만들기</span>
+                    </button>
+                  )}
+                  {personas.map((p) => {
+                    const active = p.id === activePersona?.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectPersona(p.id);
+                          onUpdateSettings({ userPersonaName: p.name });
+                          setPickerSlot(null);
+                        }}
+                        className={`w-full min-h-[52px] px-4 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-left ${
+                          active
+                            ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'
+                            : 'border-[var(--kora-border)] bg-[var(--kora-surface-1)]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-[var(--kora-text)] truncate">
+                            {p.name}
+                          </p>
+                          {p.memo && (
+                            <p className="text-xs text-[var(--kora-text-muted)] truncate">{p.memo}</p>
+                          )}
+                        </div>
+                        {active && <Check className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+
+              {/* Saved Engine Combos */}
+              {pickerSlot === 'combo' && (
+                <>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={comboNameDraft}
+                      onChange={(e) => setComboNameDraft(e.target.value)}
+                      placeholder="현재 모델·비전·프롬프트 조합 이름"
+                      className="flex-1 min-w-0 min-h-[44px] px-3 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveCombo}
+                      className="min-h-[44px] px-4 rounded-xl bg-[var(--kora-accent)] text-white text-xs font-semibold shrink-0"
+                    >
+                      저장
+                    </button>
+                  </div>
+                  {savedCombos.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-[var(--kora-text-muted)]">
+                      자주 쓰는 모델·비전·프롬프트 조합을 저장해 원탭으로 전환할 수 있습니다.
+                    </p>
+                  ) : (
+                    savedCombos.map((combo) => (
+                      <div
+                        key={combo.id}
+                        className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] px-4 py-3 flex items-center justify-between gap-2"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleApplyCombo(combo)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <p className="text-sm font-semibold text-[var(--kora-text)] truncate">
+                            {combo.name}
+                          </p>
+                          <p className="text-xs text-[var(--kora-text-muted)] truncate">
+                            {combo.runtimeMode === 'pc'
+                              ? 'PC 서버 연동'
+                              : combo.runtimeMode === 'cloud'
+                                ? '클라우드 API'
+                                : '이 기기 단독'}
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCombo(combo.id)}
+                          aria-label={`${combo.name} 삭제`}
+                          className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-rose-500 hover:bg-rose-500/10"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

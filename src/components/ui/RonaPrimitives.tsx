@@ -36,7 +36,7 @@ export function SegmentedControl<T extends string>({
 }: SegmentedControlProps<T>) {
   const denseFullWidth = fullWidth && options.length >= 4 && !responsiveGridClass;
   const heightCls = responsiveGridClass
-    ? 'min-h-[42px] text-xs px-2'
+    ? 'min-h-[42px] text-xs px-1.5 md:px-2'
     : fullWidth
       ? size === 'sm'
         ? `h-8 ${denseFullWidth ? 'text-[12px] px-1 sm:px-2' : 'text-[12px] px-1.5 sm:px-2.5'}`
@@ -75,7 +75,11 @@ export function SegmentedControl<T extends string>({
             disabled={opt.disabled}
             onClick={() => onChange(opt.value)}
             className={`relative z-0 ${heightCls} rounded-[8px] font-medium inline-flex items-center justify-center ${
-              denseFullWidth ? 'gap-0.5 sm:gap-1.5' : 'gap-1.5'
+              responsiveGridClass
+                ? 'gap-1 md:gap-1.5'
+                : denseFullWidth
+                  ? 'gap-0.5 sm:gap-1.5'
+                  : 'gap-1.5'
             } whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] disabled:opacity-45 ${
               fullWidth ? 'min-w-0 w-full' : 'shrink-0'
             } ${
@@ -94,7 +98,11 @@ export function SegmentedControl<T extends string>({
             {opt.icon && (
               <span
                 className={`shrink-0 items-center ${
-                  denseFullWidth ? 'hidden sm:flex' : 'flex'
+                  responsiveGridClass
+                    ? 'hidden lg:flex'
+                    : denseFullWidth
+                      ? 'hidden sm:flex'
+                      : 'flex'
                 }`}
               >
                 {opt.icon}
@@ -104,7 +112,11 @@ export function SegmentedControl<T extends string>({
             {typeof opt.count === 'number' && (
               <span
                 className={`${
-                  denseFullWidth ? 'px-1 py-0.5 text-[12px] sm:text-[12px]' : 'px-1.5 py-0.5 text-[12px]'
+                  responsiveGridClass
+                    ? 'px-1 md:px-1.5 py-0.5 text-[12px]'
+                    : denseFullWidth
+                      ? 'px-1 py-0.5 text-[12px] sm:text-[12px]'
+                      : 'px-1.5 py-0.5 text-[12px]'
                 } rounded-md font-mono tabular-nums leading-none shrink-0 ${
                   active
                     ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'

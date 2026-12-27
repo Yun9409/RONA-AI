@@ -1080,7 +1080,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                       }
                       className="kora-input h-8 px-2.5 rounded-lg text-xs"
                     >
-                      <option value="smart_trim">오래된 대화 정리 (권장)</option>
+                      <option value="smart_trim">오래된 대화 정리</option>
                       <option value="compact_system">시스템까지 압축</option>
                       <option value="off">자동 정리 끄기</option>
                     </select>

@@ -26,7 +26,7 @@ const KOREAN_FORBIDDEN_TERMS = [
 const OTA_REGEX = /(?<![A-Za-z0-9_/-])OTA(?![A-Za-z0-9_/-])/g;
 const SD_SERVER_REGEX = /\bsd-server\b/gi;
 const KNOWN_PAREN_LABEL_REGEX =
-  /\((?:[^()\n{}]*(?:기본\s*권장|BigMoeOnEdge|약\s*\d|Qwen\s*등|sage\/|bmoe-server|llama-server|sd-server|\(int8\))[^()\n{}]*|(?:^|[^A-Za-z0-9_])\.gguf|\bint8\b)\)/gi;
+  /\((?:[^()\n{}]*(?:기본\s*권장|BigMoeOnEdge|약\s*\d|Qwen\s*등|sage\/|bmoe-server|llama-server|sd-server|\(int8\))[^()\n{}]*|(?:^|[^A-Za-z0-9_])\.gguf|\bint8\b|\s*권장\s*|\s*샘플링\s*)\)/gi;
 
 const TINY_FONT_PATTERNS = [
   /\btext-\[(?:8|9|10|11)(?:\.\d+)?px\]/g,
@@ -460,6 +460,20 @@ function findParenLabelMatches(line) {
   let jsxMatch;
   while ((jsxMatch = JSX_BETWEEN_TAGS_REGEX.exec(scrubbed)) !== null) {
     candidateSegments.push(jsxMatch[1]);
+  }
+  const trimmed = scrubbed.trim();
+  if (
+    trimmed &&
+    !CODE_DECL_PREFIX_REGEX.test(trimmed) &&
+    !trimmed.includes('=>') &&
+    !/=\s/.test(trimmed) &&
+    !/\($/.test(trimmed) &&
+    !trimmed.startsWith('{') &&
+    !trimmed.startsWith('}') &&
+    !trimmed.startsWith('<') &&
+    !trimmed.startsWith('//')
+  ) {
+    candidateSegments.push(trimmed);
   }
 
   for (const segment of candidateSegments) {

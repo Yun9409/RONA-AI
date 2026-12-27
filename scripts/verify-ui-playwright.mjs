@@ -669,14 +669,27 @@ async function verifyQaSpecificFlows(browser, baseUrl) {
       throw new Error(`[desktop-qa] Desktop InferenceEquipView must hide mobile tab and remote URL form`);
     }
     await assertNoHorizontalOverflow(page, 'desktop-qa/inference');
+    await page.click('[aria-label="설정으로 돌아가기"]');
+    await page.waitForSelector('[data-settings-row="pc_connect"]', { timeout: 8000 });
+    // Verify entering 로컬 엔진 · 기기 연동 does not crash even when status payload omits config/stt/tts
+    await page.click('[data-settings-row="pc_connect"]');
+    await page.waitForSelector('button:has-text("모바일 노드 연결")', { timeout: 8000 });
+    await page.waitForTimeout(250);
+    await assertNoHorizontalOverflow(page, 'desktop-qa/pc-connect');
+    await page.locator('button:has-text("모바일 노드 연결")').first().click();
+    await page.waitForTimeout(250);
+    await assertNoHorizontalOverflow(page, 'desktop-qa/pc-connect-expanded');
     if (errors.length > 0) throw new Error(`[desktop-qa] Errors: ${errors.join(' | ')}`);
     await context.close();
     console.log('PASS [desktop-qa]: 2-tab InferenceEquipView & 로컬 엔진 · 기기 연동 OK');
   }
 
-  // B) Mobile 390x844: ChatFormattedText + RisuMessageView bold weight >= 700, plus PresetManagerView 6-tab bar with 205 regex
-  {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'dark' });
+  // B) Mobile 360x800 & 390x844: ChatFormattedText + RisuMessageView bold weight >= 700, plus PresetManagerView 6-tab bar with 205 regex
+  for (const mobileVp of [
+    { label: 'mobile-qa-360', width: 360, height: 800 },
+    { label: 'mobile-qa-390', width: 390, height: 844 },
+  ]) {
+    const context = await browser.newContext({ viewport: { width: mobileVp.width, height: mobileVp.height }, colorScheme: 'dark' });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message || String(err)));
@@ -813,7 +826,14 @@ async function verifyQaSpecificFlows(browser, baseUrl) {
     await page.click('[data-testid="launcher-app-pack-presets"]');
     await page.waitForSelector('button:has-text("정규식")', { timeout: 8000 });
     await page.waitForTimeout(200);
-    await assertNoHorizontalOverflow(page, 'mobile-qa/preset-manager-205');
+    await assertNoHorizontalOverflow(page, `${mobileVp.label}/preset-manager-205`);
+    const presetPageText = await page.evaluate(() => document.body.innerText);
+    if (presetPageText.includes('· undefined')) {
+      throw new Error(`[${mobileVp.label}] PresetManagerView rendered literal "· undefined"`);
+    }
+    if (presetPageText.includes('프리셋 세부 설정 (샘플링)')) {
+      throw new Error(`[${mobileVp.label}] PresetSamplingEditor still contains parenthetical label "(샘플링)"`);
+    }
     const tabMetrics = await page.evaluate(() => {
       const labels = ['샘플링', '토글', '블록', '정규식', '출력 규칙', '모듈'];
       const buttons = Array.from(document.querySelectorAll('button')).filter((b) =>
@@ -824,29 +844,57 @@ async function verifyQaSpecificFlows(browser, baseUrl) {
         : Array.from(document.querySelectorAll('button')).filter((b) =>
             labels.some((l) => (b.innerText || '').trim().startsWith(l))
           ).slice(0, 6);
-      return list.map((b) => ({
-        text: (b.innerText || '').replace(/\s+/g, ' ').trim(),
-        scrollW: b.scrollWidth,
-        clientW: b.clientWidth,
-        h: b.getBoundingClientRect().height,
-      }));
+      return list.map((b) => {
+        const spans = Array.from(b.querySelectorAll('span')).map((s) => ({
+          text: (s.textContent || '').trim(),
+          scrollW: s.scrollWidth,
+          clientW: s.clientWidth,
+        }));
+        return {
+          text: (b.innerText || '').replace(/\s+/g, ' ').trim(),
+          scrollW: b.scrollWidth,
+          clientW: b.clientWidth,
+          h: b.getBoundingClientRect().height,
+          spans,
+        };
+      });
     });
     if (tabMetrics.length < 6) {
-      throw new Error(`[mobile-qa] Expected 6 preset tabs, got ${JSON.stringify(tabMetrics)}`);
+      throw new Error(`[${mobileVp.label}] Expected 6 preset tabs, got ${JSON.stringify(tabMetrics)}`);
     }
     const regexTab = tabMetrics.find((t) => t.text.includes('정규식'));
     if (!regexTab || !regexTab.text.includes('205')) {
-      throw new Error(`[mobile-qa] Expected regex tab to display 205 without clipping, got ${JSON.stringify(tabMetrics)}`);
+      throw new Error(`[${mobileVp.label}] Expected regex tab to display 205 without clipping, got ${JSON.stringify(tabMetrics)}`);
     }
     for (const t of tabMetrics) {
-      if (t.scrollW > t.clientW + 2) {
-        throw new Error(`[mobile-qa] Preset tab clipped horizontally: ${JSON.stringify(t)}`);
+      if (t.scrollW > t.clientW + 1) {
+        throw new Error(`[${mobileVp.label}] Preset tab clipped horizontally: ${JSON.stringify(t)}`);
+      }
+      for (const s of t.spans) {
+        if (s.clientW > 0 && s.scrollW > s.clientW + 1) {
+          throw new Error(`[${mobileVp.label}] Preset tab span clipped horizontally: ${JSON.stringify({ tab: t.text, span: s })}`);
+        }
+      }
+    }
+    const globalSummaryMetrics = await page.evaluate(() => {
+      const spans = Array.from(document.querySelectorAll('span')).filter(
+        (s) => (s.textContent || '').trim() === '전역 설정 사용'
+      );
+      return spans.map((s) => ({
+        text: (s.textContent || '').trim(),
+        scrollW: s.scrollWidth,
+        clientW: s.clientWidth,
+      }));
+    });
+    for (const m of globalSummaryMetrics) {
+      if (m.clientW > 0 && m.scrollW > m.clientW + 1) {
+        throw new Error(`[${mobileVp.label}] "전역 설정 사용" badge clipped horizontally: ${JSON.stringify(m)}`);
       }
     }
 
-    if (errors.length > 0) throw new Error(`[mobile-qa] Errors: ${errors.join(' | ')}`);
+    if (errors.length > 0) throw new Error(`[${mobileVp.label}] Errors: ${errors.join(' | ')}`);
     await context.close();
-    console.log('PASS [mobile-qa]: ChatFormattedText + RisuMessageView bold >= 700 & PresetManagerView 6-tab (205) OK');
+    console.log(`PASS [${mobileVp.label}]: ChatFormattedText + RisuMessageView bold >= 700 & PresetManagerView 6-tab (205) OK`);
   }
 }
 
@@ -858,6 +906,8 @@ async function main() {
   const browser = await launchBrowser();
   try {
     const matrix = [
+      { name: 'mobile-360-dark', viewport: { width: 360, height: 800 }, theme: 'dark' },
+      { name: 'mobile-360-light', viewport: { width: 360, height: 800 }, theme: 'light' },
       { name: 'mobile-dark', viewport: { width: 390, height: 844 }, theme: 'dark' },
       { name: 'mobile-light', viewport: { width: 390, height: 844 }, theme: 'light' },
       { name: 'desktop-dark', viewport: { width: 1280, height: 800 }, theme: 'dark' },

@@ -11,6 +11,9 @@
     "clean": "rm -rf dist server.js",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
+    "test": "npm run test:ui-guard && npm run test:isolation",
+    "test:ui-guard": "node tests/ui-design-guard.test.mjs --strict",
+    "test:isolation": "node --import tsx tests/remote-api-isolation.test.mjs",
     "cap:sync": "npm run build && npx cap sync android",
     "android:open": "npx cap open android",
     "android:apk": "npm run cap:sync && cd android && ./gradlew assembleDebug"

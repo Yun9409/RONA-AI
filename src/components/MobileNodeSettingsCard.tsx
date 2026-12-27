@@ -61,10 +61,12 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
       ]);
       if (st) {
         setNodeStatus(st);
-        setBaseUrl(st.config.baseUrl || '');
-        setLabel(st.config.label || '내 모바일 기기');
-        setEnabled(Boolean(st.config.enabled));
-        setPreferAiCore(st.config.preferMobileAiCore !== false);
+        if (st.config) {
+          setBaseUrl(st.config.baseUrl || '');
+          setLabel(st.config.label || '내 모바일 기기');
+          setEnabled(Boolean(st.config.enabled));
+          setPreferAiCore(st.config.preferMobileAiCore !== false);
+        }
       }
       if (aud) setAudioStatus(aud);
     } catch {
@@ -92,7 +94,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
         auxiliary: { mode: settings.desktopAuxTarget || 'local_cuda' },
       });
       setNodeStatus(res);
-      setEnabled(Boolean(res.config.enabled));
+      setEnabled(Boolean(res?.config?.enabled));
       if (res.ping?.reachable) {
         setNotice({
           kind: 'ok',
@@ -248,14 +250,14 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
           </div>
           <div className="space-y-1">
             <label className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
-              Bearer 인증 토큰 {nodeStatus?.config.hasToken && !token ? '· 저장됨' : ''}
+              Bearer 인증 토큰 {nodeStatus?.config?.hasToken && !token ? '· 저장됨' : ''}
             </label>
             <div className="flex items-center gap-1.5">
               <input
                 type={showToken ? 'text' : 'password'}
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
-                placeholder={nodeStatus?.config.hasToken ? '변경 시에만 입력' : '모바일 토큰 입력'}
+                placeholder={nodeStatus?.config?.hasToken ? '변경 시에만 입력' : '모바일 토큰 입력'}
                 spellCheck={false}
                 className="kora-input flex-1 h-9 px-3 rounded-lg text-xs font-mono text-slate-800 dark:text-slate-100"
               />
@@ -460,7 +462,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
           <div className="rounded-lg bg-slate-900/[0.04] dark:bg-white/[0.04] px-2.5 py-2">
             <div className="font-semibold text-slate-800 dark:text-slate-100">
               음성 인식 ·{' '}
-              {audioStatus?.stt.available
+              {audioStatus?.stt?.available
                 ? audioStatus.stt.provider === 'qwen3_asr_local'
                   ? 'Qwen3-ASR 한국어 준비됨'
                   : audioStatus.stt.provider === 'zipformer_ko_local'
@@ -471,27 +473,27 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
                 : '브라우저 음성 인식 대기'}
             </div>
             <div className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {audioStatus?.stt.message || '상태 조회 대기 중'}
+              {audioStatus?.stt?.message || '상태 조회 대기 중'}
             </div>
           </div>
           <div className="rounded-lg bg-slate-900/[0.04] dark:bg-white/[0.04] px-2.5 py-2">
             <div className="font-semibold text-slate-800 dark:text-slate-100">
               음성 합성 ·{' '}
-              {audioStatus?.tts.provider === 'zonos3_clone'
+              {audioStatus?.tts?.provider === 'zonos3_clone'
                 ? 'ZONOS3-Mini 보이스 클로닝 준비됨'
-                : audioStatus?.tts.provider === 'supertonic3_ko'
+                : audioStatus?.tts?.provider === 'supertonic3_ko'
                   ? 'Supertonic-3 한국어 준비됨'
-                  : audioStatus?.tts.provider === 'external_clone_api'
+                  : audioStatus?.tts?.provider === 'external_clone_api'
                     ? '외부 보이스 클로닝 서버 연결됨'
-                    : audioStatus?.tts.engine === 'binary'
+                    : audioStatus?.tts?.engine === 'binary'
                       ? '로컬 음성 엔진 준비됨'
-                      : audioStatus?.tts.engine === 'windows_sapi'
+                      : audioStatus?.tts?.engine === 'windows_sapi'
                         ? 'Windows 기본 음성 준비됨'
                         : '브라우저 음성 합성 대기'}
             </div>
             <div className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
               등록된 보이스 {audioStatus?.voiceBankCount ?? 0}개 ·{' '}
-              {audioStatus?.tts.message || '상태 조회 대기 중'}
+              {audioStatus?.tts?.message || '상태 조회 대기 중'}
             </div>
           </div>
         </div>

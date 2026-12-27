@@ -606,6 +606,7 @@ export async function runWithLookaheadPrefetch<TItem, TResult>(opts: {
         return true;
       }
       const currentEntry = nextEntry;
+      if (!currentEntry) break;
       nextEntry = null;
       const result = await currentEntry.promise;
       if (isCancelled()) return true;

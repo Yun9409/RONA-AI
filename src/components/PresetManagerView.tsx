@@ -373,7 +373,9 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
             >
               <span className="truncate font-medium">
                 {activePreset
-                  ? `${activePreset.name} · ${activePreset.sourceFormat}`
+                  ? activePreset.sourceFormat
+                    ? `${activePreset.name} · ${activePreset.sourceFormat}`
+                    : activePreset.name
                   : '프리셋 사용 안 함 · 컨텍스트 절약'}
               </span>
               <ChevronDown className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
@@ -600,7 +602,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                   layoutId="preset-studio-subtab"
                   ariaLabel="프리셋 편집 탭"
                   fullWidth
-                  responsiveGridClass="grid-cols-3 sm:grid-cols-6"
+                  responsiveGridClass="grid-cols-3 md:grid-cols-6"
                   onChange={setActiveTab}
                   options={[
                     {

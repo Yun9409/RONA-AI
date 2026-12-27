@@ -628,17 +628,22 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
               <button
                 type="button"
                 data-testid="miniapps-update-all-btn"
+                aria-label={updatingAll ? '업데이트 중' : `업데이트 (${updateCount})`}
+                title={updatingAll ? '업데이트 중' : `업데이트 (${updateCount})`}
                 disabled={updatingAll}
                 onClick={() => setUpdateSheetOpen((v) => !v)}
-                className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-55"
+                className="h-8 px-2 sm:px-2.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-55"
               >
                 {updatingAll ? (
                   <RefreshCw className="w-3 h-3 animate-spin shrink-0" />
                 ) : (
                   <CloudDownload className="w-3 h-3 shrink-0" />
                 )}
-                <span className="tabular-nums">
+                <span className="tabular-nums hidden min-[400px]:inline">
                   {updatingAll ? '업데이트 중' : `업데이트 (${updateCount})`}
+                </span>
+                <span className="tabular-nums min-[400px]:hidden">
+                  {updatingAll ? '중' : updateCount}
                 </span>
               </button>
             )}
@@ -653,11 +658,12 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                 setPinLimitHint(null);
                 setPinEditorOpen(true);
               }}
-              className="h-8 px-2 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 transition-colors text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10 whitespace-nowrap"
+              className="h-8 px-1.5 sm:px-2 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 transition-colors text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10 whitespace-nowrap"
             >
               <Pin className="w-3 h-3 shrink-0" />
               <span className="tabular-nums">
-                고정 {pinnedApps.length}/{MAX_HOME_PINNED_APPS}
+                <span className="hidden min-[420px]:inline">고정 </span>
+                {pinnedApps.length}/{MAX_HOME_PINNED_APPS}
               </span>
             </button>
             <button
@@ -667,7 +673,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
               onClick={() => void handleCheckUpdates(false)}
               aria-label="업데이트 확인"
               title="업데이트 확인"
-              className="w-7.5 h-7.5 rounded-lg flex items-center justify-center text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10 disabled:opacity-50"
+              className="w-7 h-7 sm:w-7.5 sm:h-7.5 rounded-lg flex items-center justify-center text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10 disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdates ? 'animate-spin' : ''}`} />
             </button>
@@ -677,7 +683,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
               aria-label="배열 설정"
               title="배열 설정"
               onClick={() => setGridSettingsOpen((v) => !v)}
-              className={`w-7.5 h-7.5 rounded-lg flex items-center justify-center transition-colors ${
+              className={`w-7 h-7 sm:w-7.5 sm:h-7.5 rounded-lg flex items-center justify-center transition-colors ${
                 gridSettingsOpen
                   ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                   : 'text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10'
@@ -695,7 +701,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                 setPinEditorOpen(false);
                 setViewMode('store');
               }}
-              className="h-8 px-2 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 transition-colors bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] whitespace-nowrap"
+              className="h-8 px-1.5 sm:px-2 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 transition-colors bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] whitespace-nowrap"
             >
               <Store className="w-3.5 h-3.5 shrink-0" />
               <span>스토어</span>

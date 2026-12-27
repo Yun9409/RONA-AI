@@ -77,10 +77,12 @@ import {
 import { CartridgeIcon, WorkspaceBrandIcon, WorkspaceOutlineIcon } from './CartridgeIcon';
 import { getWorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
 import { SegmentedControl, TactileSwitch } from './ui/RonaPrimitives';
+import { isSystemExcludedLauncherPack } from '../utils/miniAppLauncherStore';
 
 interface CartridgeVaultModalProps {
   open: boolean;
   inline?: boolean;
+  hideHeader?: boolean;
   cartridges: KoraCartridge[];
   onClose: () => void;
   onToggleMount: (id: string) => void;
@@ -297,6 +299,7 @@ function formatModuleSize(bytes?: number): string {
 export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
   open,
   inline = false,
+  hideHeader = false,
   cartridges,
   onClose,
   onToggleMount,
@@ -493,11 +496,23 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
       }
     >();
     for (const c of otaCatalog) {
-      if (c.id === 'rona-mod-device-sync' || c.slot === 'device_sync') continue;
+      if (
+        c.id === 'rona-mod-device-sync' ||
+        c.id === 'rona-mod-hw-accel' ||
+        c.slot === 'device_sync'
+      ) {
+        continue;
+      }
       map.set(c.id, { id: c.id, catalog: c });
     }
     for (const inst of installedModules) {
-      if (inst.moduleId === 'rona-mod-device-sync' || inst.slot === 'device_sync') continue;
+      if (
+        inst.moduleId === 'rona-mod-device-sync' ||
+        inst.moduleId === 'rona-mod-hw-accel' ||
+        inst.slot === 'device_sync'
+      ) {
+        continue;
+      }
       const cur = map.get(inst.moduleId);
       map.set(inst.moduleId, { id: inst.moduleId, catalog: cur?.catalog, installed: inst });
     }
@@ -841,7 +856,11 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
 
   useOverlayBackHandler(open && !inline, onClose);
 
-  const mountedCount = cartridges.filter((c) => c.mounted).length;
+  const userVisibleCartridges = useMemo(
+    () => cartridges.filter((c) => !isSystemExcludedLauncherPack(c)),
+    [cartridges]
+  );
+  const mountedCount = userVisibleCartridges.filter((c) => c.mounted).length;
 
   const handleCreateEndpointPack = (e: React.FormEvent) => {
     e.preventDefault();
@@ -947,13 +966,14 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
       )}
 
       {/* Header */}
+      {!hideHeader && (
       <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[var(--kora-border)] shrink-0">
         <div className="min-w-0">
           <h2 className="text-base font-bold text-[var(--kora-text)]">
             스토어
           </h2>
           <p className="text-xs text-[var(--kora-text-muted)] mt-0.5 tabular-nums">
-            설치된 미니앱 {installedModules.length + (risuInstalled ? 1 : 0)}개 · 내 앱 {mountedCount}개
+            설치된 미니앱 {installedUpdateRows.length + (risuInstalled ? 1 : 0)}개 · 내 앱 {mountedCount}개
           </p>
         </div>
         {!inline && (
@@ -967,6 +987,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
           </button>
         )}
       </div>
+      )}
 
             {/* Sliding Segmented Control Tab Strip */}
             <div className="px-4 sm:px-5 py-2.5 border-b border-[var(--kora-border)] shrink-0">
@@ -1513,7 +1534,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
 
               {tab === 'shelf' && (
                 <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-                  {cartridges.map((pack) => {
+                  {userVisibleCartridges.map((pack) => {
                     const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
                     const mappedSlot = BUILTIN_ID_TO_SLOT[pack.id];
                     const activeSlotMod = mappedSlot

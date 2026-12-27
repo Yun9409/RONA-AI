@@ -291,7 +291,8 @@ export interface RonaHostBridgeOptions {
 
 export interface RonaHostBridgeController {
   handleMessage: (event: MessageEvent) => void;
-  notifyThemeChanged: (theme: 'light' | 'dark') => void;
+  notifyThemeChanged: (theme: 'light' | 'dark', palette?: 'arona' | 'plana') => void;
+  notifyNetworkPolicyChanged: (allowAllOrigins: boolean, allowedOrigins: string[]) => void;
   emitGameEvent: (payload: unknown) => void;
   handleBack: (timeoutMs?: number) => Promise<boolean>;
   abortAll: () => void;
@@ -5966,8 +5967,15 @@ export function createRonaHostBridge(
         void executeRpc(data as unknown as RonaWireRpcRequest);
       }
     },
-    notifyThemeChanged: (theme: 'light' | 'dark') => {
-      postToIframe({ __ronaEvent: true, kind: 'theme', payload: theme });
+    notifyThemeChanged: (theme: 'light' | 'dark', palette?: 'arona' | 'plana') => {
+      postToIframe({ __ronaEvent: true, kind: 'theme', payload: theme, palette });
+    },
+    notifyNetworkPolicyChanged: (allowAllOrigins: boolean, allowedOrigins: string[]) => {
+      postToIframe({
+        __ronaEvent: true,
+        kind: 'network_policy',
+        payload: { allowAllOrigins, allowedOrigins },
+      });
     },
     emitGameEvent: (payload: unknown) => {
       postToIframe({

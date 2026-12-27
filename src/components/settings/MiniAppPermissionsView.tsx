@@ -28,6 +28,9 @@ export function loadMiniAppAllowAllOrigins(): boolean {
 export function saveMiniAppAllowAllOrigins(allowAll: boolean): void {
   try {
     localStorage.setItem(ALLOW_ALL_ORIGINS_KEY, allowAll ? 'true' : 'false');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('rona:miniapp-network-policy-changed'));
+    }
   } catch {
     /* ignore */
   }
@@ -63,6 +66,9 @@ export function isMiniAppOriginAllowed(url: string): boolean {
 function saveMiniAppAllowedOrigins(list: string[]): void {
   try {
     localStorage.setItem(ALLOWED_ORIGINS_KEY, JSON.stringify(list));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('rona:miniapp-network-policy-changed'));
+    }
   } catch {
     /* ignore */
   }
@@ -168,7 +174,7 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({ 
         {/* Top Master Toggle: Allow All Network Origins */}
         <section
           aria-label="전체 네트워크 허용"
-          className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] overflow-hidden"
+          className="rona-glass-card rounded-xl overflow-hidden"
         >
           <button
             type="button"
@@ -226,7 +232,7 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({ 
             )}
           </div>
 
-          <div className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] divide-y divide-[var(--kora-border)] overflow-hidden">
+          <div className="rona-glass-card rounded-xl divide-y divide-[var(--kora-border)] overflow-hidden">
             <div className="p-3 space-y-2">
               <div className="flex gap-2">
                 <input
@@ -287,7 +293,7 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({ 
           <h2 className="px-1 text-xs font-semibold text-[var(--kora-text-muted)]">
             설치된 미니앱 · {installedModules.length}개
           </h2>
-          <div className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] divide-y divide-[var(--kora-border)] overflow-hidden">
+          <div className="rona-glass-card rounded-xl divide-y divide-[var(--kora-border)] overflow-hidden">
             {installedModules.length === 0 ? (
               <div className="p-5 text-center text-xs text-[var(--kora-text-muted)]">
                 설치된 미니앱이 없습니다.

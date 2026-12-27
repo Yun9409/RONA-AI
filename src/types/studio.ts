@@ -42,6 +42,8 @@ export type {
 
 export type AppTab =
   | 'home'
+  | 'apps'
+  | 'personas'
   | 'store'
   | 'risu'
   | 'chat'
@@ -1016,6 +1018,7 @@ export interface AuxiliaryModelRouting {
 }
 
 export type AppThemeMode = 'system' | 'dark' | 'light';
+export type AppColorPalette = 'arona' | 'plana';
 export type AppLanguage = 'ko' | 'en' | 'ja' | 'zh' | 'fr';
 
 export type PromptRefineEngineMode =
@@ -1051,6 +1054,8 @@ export interface EmbeddingRoutingConfig {
 
 export interface EngineSettings {
   theme: AppThemeMode;
+  /** Signature aurora color palette: 'arona' (sky blue & indigo) or 'plana' (rose pink & violet) */
+  themePalette?: AppColorPalette;
   /** App-wide UI language (default: 'ko') */
   language: AppLanguage;
   /** Preferred backend for [✨ AI 다듬기 & 영문 번역] */

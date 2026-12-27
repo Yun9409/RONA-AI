@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko" class="dark" data-liquid-glass="on" data-smooth-motion="on">
+<html lang="ko" class="dark" data-palette="arona" data-liquid-glass="on" data-smooth-motion="on">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -20,7 +20,7 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="theme-color" content="#0F1117" />
+    <meta name="theme-color" content="#0b0e17" />
     <style>
       #kora-boot-splash {
         position: fixed;
@@ -31,7 +31,10 @@
         align-items: center;
         justify-content: center;
         gap: 16px;
-        background-color: #0F1117;
+        background-color: #0b0e17;
+        background-image:
+          radial-gradient(ellipse 85% 55% at 50% 18%, rgba(56, 189, 248, 0.22), transparent 70%),
+          radial-gradient(ellipse 70% 50% at 85% 75%, rgba(99, 102, 241, 0.18), transparent 68%);
         transition:
           opacity 260ms cubic-bezier(0.22, 1, 0.36, 1),
           transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -68,7 +71,7 @@
       }
     </style>
   </head>
-  <body class="bg-[#FFFFFF] text-[#1E293B] dark:bg-[#0F1117] dark:text-[#F1F5F9] antialiased selection:bg-[#29B6F6]/25 selection:text-[#0284C7] dark:selection:bg-[#F472B6]/25 dark:selection:text-[#F472B6]">
+  <body class="bg-[#eff7fd] text-[#1e293b] dark:bg-[#0b0e17] dark:text-[#f1f5f9] antialiased selection:bg-[#38bdf8]/25 selection:text-[#0284c7] dark:selection:bg-[#38bdf8]/25 dark:selection:text-[#7dd3fc]">
     <div id="kora-boot-splash" aria-hidden="true">
       <svg width="80" height="80" viewBox="0 0 108 108" fill="none" xmlns="http://www.w3.org/2000/svg">
         <rect x="4" y="4" width="100" height="100" rx="24" fill="#28B4F1" />

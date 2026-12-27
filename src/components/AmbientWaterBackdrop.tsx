@@ -45,6 +45,9 @@ export const AmbientWaterBackdrop: React.FC = React.memo(() => {
       data-testid="ambient-water-backdrop"
       className="kora-ambient-backdrop"
     >
+      {/* Subtle Night-Sky Starfield Layer (visible in dark Arona/Plana modes) */}
+      <div className="rona-stars-layer" />
+
       {/* Seamless Harmonic Caustic Light Pools (GPU translate3d only) */}
       <div className="kora-caustic-orbit kora-caustic-orbit-a">
         <div className="kora-caustic-swell kora-caustic-swell-a" />

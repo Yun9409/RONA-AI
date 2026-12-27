@@ -71,6 +71,7 @@ interface EngineSettingsViewProps {
   messageCount: number;
   modelCount: number;
   activeCharacter?: CharacterCard | null;
+  onBack?: () => void;
 }
 
 function mapInitialSection(section?: SettingsSectionTab): SettingsSubview {
@@ -105,6 +106,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   messageCount,
   modelCount,
   activeCharacter,
+  onBack,
 }) => {
   const [subview, setSubview] = useState<SettingsSubview>(() => mapInitialSection(initialSection));
   const [installedMiniAppCount, setInstalledMiniAppCount] = useState<number>(
@@ -246,6 +248,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
       voiceSummary={voiceSummary}
       installedMiniAppCount={installedMiniAppCount}
       messageCount={messageCount}
+      onBack={onBack}
       onNavigateSubview={setSubview}
       onUpdateSettings={onUpdateSettings}
       onExportBackup={onExportBackup}

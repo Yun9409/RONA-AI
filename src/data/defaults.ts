@@ -250,6 +250,7 @@ export const DEFAULT_EMBEDDING_ROUTING: EmbeddingRoutingConfig = {
 
 export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   theme: 'dark',
+  themePalette: 'arona',
   language: 'ko',
   activeLlmRuntime: 'api',
   activeLocalModelId: '',

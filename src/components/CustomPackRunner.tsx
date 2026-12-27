@@ -294,6 +294,7 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
   }, []);
 
   const effectiveTheme = resolveEffectiveTheme(settings.theme);
+  const effectivePalette = settings.themePalette === 'plana' ? 'plana' : 'arona';
   const packMetaRef = useRef(pack);
   packMetaRef.current = pack;
 
@@ -343,6 +344,7 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
         extensionId: pack.id,
         bundledPaths: extBundle.bundledPaths || Object.keys(extBundle.files || {}),
         initialTheme: resolveEffectiveTheme(settingsRef.current.theme),
+        initialPalette: settingsRef.current.themePalette === 'plana' ? 'plana' : 'arona',
         allowAllOrigins: loadMiniAppAllowAllOrigins(),
         allowedOrigins: loadMiniAppAllowedOrigins(),
       });
@@ -779,8 +781,21 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
   }, [pack.id, pack.kind, reloadNonce, cleanupGameStage]);
 
   useEffect(() => {
-    bridgeRef.current?.notifyThemeChanged(effectiveTheme);
-  }, [effectiveTheme]);
+    bridgeRef.current?.notifyThemeChanged(effectiveTheme, effectivePalette);
+  }, [effectiveTheme, effectivePalette]);
+
+  useEffect(() => {
+    const onPolicyChanged = () => {
+      bridgeRef.current?.notifyNetworkPolicyChanged(
+        loadMiniAppAllowAllOrigins(),
+        loadMiniAppAllowedOrigins()
+      );
+    };
+    window.addEventListener('rona:miniapp-network-policy-changed', onPolicyChanged);
+    return () => {
+      window.removeEventListener('rona:miniapp-network-policy-changed', onPolicyChanged);
+    };
+  }, []);
 
   useMiniAppBackHandler(Boolean(isActive && pack.kind === 'custom_webapp'), async () => {
     if (bridgeRef.current) {
@@ -1259,6 +1274,7 @@ const SingleBackgroundModuleFrame: React.FC<{
           extensionId: record.packId,
           bundledPaths: bundle.bundledPaths || Object.keys(bundle.files || {}),
           initialTheme: resolveEffectiveTheme(settingsRef.current.theme),
+          initialPalette: settingsRef.current.themePalette === 'plana' ? 'plana' : 'arona',
           allowAllOrigins: loadMiniAppAllowAllOrigins(),
           allowedOrigins: loadMiniAppAllowedOrigins(),
         });

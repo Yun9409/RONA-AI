@@ -45,40 +45,52 @@
     --safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
     --safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
 
-    /* RONA Warm Ivory Light Theme — Refined Matte Surface-First Tokens */
+    /* Arona Light Theme — Sky Blue & Indigo Aurora Glassmorphism */
     color-scheme: light;
-    accent-color: #0284C7;
-    --kora-text: #18181B;
-    --kora-text-secondary: #52525B;
-    --kora-text-muted: #71717A;
-    --kora-bg: #F8F7F4;
-    --kora-surface-1: #FFFFFF;
-    --kora-surface-2: #F1EFEA;
-    --kora-surface-3: #E6E3DC;
-    --kora-drawer: #FAF9F6;
-    --kora-header: rgba(248, 247, 244, 0.94);
-    --kora-surface: #FFFFFF;
-    --kora-surface-modal: #FFFFFF;
-    --kora-surface-subtle: rgba(24, 24, 27, 0.04);
+    accent-color: #0284c7;
+    --kora-text: #0f172a;
+    --kora-text-secondary: #334155;
+    --kora-text-muted: #64748b;
+    --kora-bg: #eff7fd;
+    --kora-surface-1: rgba(255, 255, 255, 0.72);
+    --kora-surface-2: rgba(224, 242, 254, 0.62);
+    --kora-surface-3: rgba(186, 230, 253, 0.56);
+    --kora-drawer: rgba(244, 249, 253, 0.92);
+    --kora-header: rgba(239, 247, 253, 0.78);
+    --kora-surface: rgba(255, 255, 255, 0.74);
+    --kora-surface-modal: rgba(255, 255, 255, 0.94);
+    --kora-surface-subtle: rgba(15, 23, 42, 0.04);
 
-    --kora-border: rgba(24, 24, 27, 0.09);
-    --kora-border-strong: rgba(24, 24, 27, 0.16);
-    --kora-border-hover: rgba(2, 132, 199, 0.42);
-    --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72);
-    --kora-matte-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    --kora-border: rgba(15, 23, 42, 0.09);
+    --kora-border-strong: rgba(15, 23, 42, 0.16);
+    --kora-border-hover: rgba(41, 182, 246, 0.48);
+    --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.80);
+    --kora-matte-shadow: 0 2px 10px -4px rgba(14, 116, 144, 0.08);
 
-    --kora-accent: #0284C7;
-    --kora-accent-hover: #0369A1;
-    --kora-accent-ink: #FFFFFF;
-    --kora-accent-text: #0369A1;
-    --kora-accent-soft: rgba(2, 132, 199, 0.12);
-    --kora-tonal-bg: #E0F2FE;
-    --kora-tonal-text: #0369A1;
-    --kora-badge-new-bg: #E0F2FE;
-    --kora-badge-new-text: #0369A1;
-    --kora-cyan: #0EA5E9;
-    --kora-danger: #E11D48;
-    --kora-surface-glow: #0284C7;
+    --kora-accent: #0284c7;
+    --kora-accent-hover: #0369a1;
+    --kora-accent-ink: #ffffff;
+    --kora-accent-text: #0369a1;
+    --kora-accent-soft: rgba(56, 189, 248, 0.16);
+    --kora-accent-border: rgba(2, 132, 199, 0.34);
+    --kora-tonal-bg: rgba(224, 242, 254, 0.9);
+    --kora-tonal-text: #0369a1;
+    --kora-badge-new-bg: #e0f2fe;
+    --kora-badge-new-text: #0369a1;
+    --kora-cyan: #29b6f6;
+    --kora-danger: #e11d48;
+    --kora-surface-glow: #38bdf8;
+
+    /* Aurora Night/Sky Signature Gradients & Hero Emblem Tokens (Light Arona) */
+    --rona-aurora-1: rgba(56, 189, 248, 0.28);
+    --rona-aurora-2: rgba(99, 102, 241, 0.18);
+    --rona-aurora-3: rgba(244, 114, 182, 0.12);
+    --rona-emblem-from: #38bdf8;
+    --rona-emblem-to: #818cf8;
+    --rona-emblem-glow: rgba(56, 189, 248, 0.38);
+    --rona-glass-bg: rgba(255, 255, 255, 0.68);
+    --rona-glass-hover: rgba(255, 255, 255, 0.84);
+    --rona-glass-border: rgba(15, 23, 42, 0.10);
 
     --kora-shadow: none;
     --kora-shadow-hover: none;
@@ -94,15 +106,48 @@
     --rona-tile-rgb: 244, 249, 253;
     --rona-tile-hover-rgb: 230, 242, 250;
     --rona-wave-a: rgba(41, 182, 246, 0.14);
-    --rona-wave-b: rgba(56, 189, 248, 0.12);
+    --rona-wave-b: rgba(99, 102, 241, 0.10);
     --rona-wave-c: rgba(14, 165, 233, 0.09);
     --rona-wave-crest: rgba(255, 255, 255, 0.56);
-    --rona-caustic-a: rgba(41, 182, 246, 0.22);
-    --rona-caustic-b: rgba(56, 189, 248, 0.18);
+    --rona-caustic-a: rgba(56, 189, 248, 0.22);
+    --rona-caustic-b: rgba(99, 102, 241, 0.16);
 
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
     --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  :root:not(.dark)[data-palette="plana"] {
+    accent-color: #db2777;
+    --kora-bg: #fdf4f8;
+    --kora-surface-2: rgba(252, 231, 243, 0.65);
+    --kora-surface-3: rgba(249, 168, 212, 0.45);
+    --kora-drawer: rgba(253, 244, 248, 0.94);
+    --kora-header: rgba(253, 244, 248, 0.80);
+    --kora-border-hover: rgba(236, 72, 153, 0.44);
+    --kora-accent: #db2777;
+    --kora-accent-hover: #be185d;
+    --kora-accent-ink: #ffffff;
+    --kora-accent-text: #be185d;
+    --kora-accent-soft: rgba(236, 72, 153, 0.14);
+    --kora-accent-border: rgba(219, 39, 119, 0.34);
+    --kora-tonal-bg: rgba(252, 231, 243, 0.92);
+    --kora-tonal-text: #9d174d;
+    --kora-badge-new-bg: #fce7f3;
+    --kora-badge-new-text: #be185d;
+    --kora-cyan: #ec4899;
+    --kora-surface-glow: #f472b6;
+    --rona-aurora-1: rgba(236, 72, 153, 0.22);
+    --rona-aurora-2: rgba(139, 92, 246, 0.18);
+    --rona-aurora-3: rgba(56, 189, 248, 0.12);
+    --rona-emblem-from: #f472b6;
+    --rona-emblem-to: #a78bfa;
+    --rona-emblem-glow: rgba(244, 114, 182, 0.38);
+    --rona-wave-a: rgba(244, 114, 182, 0.14);
+    --rona-wave-b: rgba(139, 92, 246, 0.11);
+    --rona-wave-c: rgba(236, 72, 153, 0.08);
+    --rona-caustic-a: rgba(236, 72, 153, 0.18);
+    --rona-caustic-b: rgba(139, 92, 246, 0.16);
   }
 
   /* Native Android MainActivity already pads contentRoot for status/nav/cutout insets.
@@ -134,40 +179,51 @@
   }
 
   .dark {
-    /* RONA Matte Obsidian Dark Theme — Refined Neutral & Crisp Sky Accent */
+    /* Arona Dark Theme — Sky Blue & Indigo Aurora Night-Sky Glassmorphism (Default Dark) */
     color-scheme: dark;
-    accent-color: #38BDF8;
-    --kora-text: #F4F4F5;
-    --kora-text-secondary: #A1A1AA;
-    --kora-text-muted: #71717A;
-    --kora-bg: #0D0E11;
-    --kora-surface-1: #16181D;
-    --kora-surface-2: #1E2128;
-    --kora-surface-3: #272B35;
-    --kora-drawer: #13151A;
-    --kora-header: rgba(13, 14, 17, 0.94);
-    --kora-surface: #16181D;
-    --kora-surface-modal: #16181D;
-    --kora-surface-subtle: rgba(244, 244, 245, 0.04);
+    accent-color: #38bdf8;
+    --kora-text: #f1f5f9;
+    --kora-text-secondary: #cbd5e1;
+    --kora-text-muted: #94a3b8;
+    --kora-bg: #0b0e17;
+    --kora-surface-1: rgba(255, 255, 255, 0.055);
+    --kora-surface-2: rgba(255, 255, 255, 0.085);
+    --kora-surface-3: rgba(255, 255, 255, 0.13);
+    --kora-drawer: rgba(13, 17, 29, 0.92);
+    --kora-header: rgba(11, 14, 23, 0.74);
+    --kora-surface: rgba(255, 255, 255, 0.055);
+    --kora-surface-modal: rgba(17, 22, 36, 0.95);
+    --kora-surface-subtle: rgba(255, 255, 255, 0.045);
 
-    --kora-border: rgba(244, 244, 245, 0.09);
-    --kora-border-strong: rgba(244, 244, 245, 0.16);
-    --kora-border-hover: rgba(56, 189, 248, 0.40);
-    --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    --kora-border: rgba(255, 255, 255, 0.085);
+    --kora-border-strong: rgba(255, 255, 255, 0.15);
+    --kora-border-hover: rgba(56, 189, 248, 0.42);
+    --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
     --kora-matte-shadow: none;
 
-    --kora-accent: #0EA5E9;
-    --kora-accent-hover: #38BDF8;
-    --kora-accent-ink: #082F49;
-    --kora-accent-text: #7DD3FC;
-    --kora-accent-soft: rgba(14, 165, 233, 0.16);
-    --kora-tonal-bg: #0C2A3D;
-    --kora-tonal-text: #BAE6FD;
-    --kora-badge-new-bg: #0C2A3D;
-    --kora-badge-new-text: #7DD3FC;
-    --kora-cyan: #38BDF8;
-    --kora-danger: #FB7185;
-    --kora-surface-glow: #38BDF8;
+    --kora-accent: #38bdf8;
+    --kora-accent-hover: #7dd3fc;
+    --kora-accent-ink: #090d16;
+    --kora-accent-text: #7dd3fc;
+    --kora-accent-soft: rgba(56, 189, 248, 0.16);
+    --kora-accent-border: rgba(56, 189, 248, 0.35);
+    --kora-tonal-bg: rgba(56, 189, 248, 0.16);
+    --kora-tonal-text: #bae6fd;
+    --kora-badge-new-bg: rgba(56, 189, 248, 0.18);
+    --kora-badge-new-text: #7dd3fc;
+    --kora-cyan: #38bdf8;
+    --kora-danger: #fb7185;
+    --kora-surface-glow: #38bdf8;
+
+    --rona-aurora-1: rgba(56, 189, 248, 0.24);
+    --rona-aurora-2: rgba(99, 102, 241, 0.20);
+    --rona-aurora-3: rgba(244, 114, 182, 0.12);
+    --rona-emblem-from: #38bdf8;
+    --rona-emblem-to: #818cf8;
+    --rona-emblem-glow: rgba(56, 189, 248, 0.42);
+    --rona-glass-bg: rgba(255, 255, 255, 0.055);
+    --rona-glass-hover: rgba(255, 255, 255, 0.09);
+    --rona-glass-border: rgba(255, 255, 255, 0.09);
 
     --kora-shadow: none;
     --kora-shadow-hover: none;
@@ -175,19 +231,56 @@
     --kora-glass-btn-hover: var(--kora-surface-3);
     --kora-glass-pill: var(--kora-accent-soft);
 
-    /* Home Tile Opacity & Ambient Water Surface Tokens (Dark — Plana Midnight Water) */
-    --rona-tile-rgb: 24, 27, 36;
-    --rona-tile-hover-rgb: 34, 38, 52;
-    --rona-wave-a: rgba(56, 189, 248, 0.10);
-    --rona-wave-b: rgba(139, 92, 246, 0.10);
-    --rona-wave-c: rgba(244, 114, 182, 0.09);
+    /* Home Tile Opacity & Ambient Water Surface Tokens (Dark — Arona Aurora Sky) */
+    --rona-tile-rgb: 20, 27, 44;
+    --rona-tile-hover-rgb: 30, 39, 62;
+    --rona-wave-a: rgba(56, 189, 248, 0.12);
+    --rona-wave-b: rgba(99, 102, 241, 0.11);
+    --rona-wave-c: rgba(244, 114, 182, 0.08);
     --rona-wave-crest: rgba(255, 255, 255, 0.08);
-    --rona-caustic-a: rgba(56, 189, 248, 0.14);
-    --rona-caustic-b: rgba(244, 114, 182, 0.13);
+    --rona-caustic-a: rgba(56, 189, 248, 0.18);
+    --rona-caustic-b: rgba(99, 102, 241, 0.16);
 
     --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
     --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .dark[data-palette="plana"] {
+    /* Plana Dark Theme — Rose Pink & Violet Aurora Night-Sky Glassmorphism */
+    accent-color: #f472b6;
+    --kora-bg: #0d0a14;
+    --kora-drawer: rgba(18, 12, 28, 0.92);
+    --kora-header: rgba(13, 10, 20, 0.74);
+    --kora-surface-modal: rgba(22, 16, 34, 0.95);
+    --kora-border-hover: rgba(244, 114, 182, 0.42);
+    --kora-accent: #f472b6;
+    --kora-accent-hover: #f9a8d4;
+    --kora-accent-ink: #1a0914;
+    --kora-accent-text: #f9a8d4;
+    --kora-accent-soft: rgba(244, 114, 182, 0.16);
+    --kora-accent-border: rgba(244, 114, 182, 0.38);
+    --kora-tonal-bg: rgba(244, 114, 182, 0.16);
+    --kora-tonal-text: #fbcfe8;
+    --kora-badge-new-bg: rgba(244, 114, 182, 0.18);
+    --kora-badge-new-text: #f9a8d4;
+    --kora-cyan: #f472b6;
+    --kora-surface-glow: #f472b6;
+
+    --rona-aurora-1: rgba(236, 72, 153, 0.22);
+    --rona-aurora-2: rgba(139, 92, 246, 0.22);
+    --rona-aurora-3: rgba(56, 189, 248, 0.10);
+    --rona-emblem-from: #f472b6;
+    --rona-emblem-to: #a78bfa;
+    --rona-emblem-glow: rgba(244, 114, 182, 0.42);
+
+    --rona-tile-rgb: 26, 20, 38;
+    --rona-tile-hover-rgb: 38, 28, 54;
+    --rona-wave-a: rgba(236, 72, 153, 0.12);
+    --rona-wave-b: rgba(139, 92, 246, 0.12);
+    --rona-wave-c: rgba(56, 189, 248, 0.08);
+    --rona-caustic-a: rgba(236, 72, 153, 0.18);
+    --rona-caustic-b: rgba(139, 92, 246, 0.18);
   }
 
   /* Surface Opacity Modes (for custom wallpaper or solid readability preference) */
@@ -412,7 +505,7 @@
   }
 }
 
-/* Seamless 60fps GPU-Composited Ambient Water Surface Canvas */
+/* Seamless 60fps GPU-Composited Aurora Night-Sky + Ambient Water Backdrop */
 .kora-ambient-backdrop {
   position: fixed;
   inset: 0;
@@ -421,6 +514,96 @@
   contain: strict;
   pointer-events: none;
   background-color: var(--kora-bg);
+  background-image:
+    radial-gradient(ellipse 85% 55% at 50% 18%, var(--rona-aurora-1), transparent 70%),
+    radial-gradient(ellipse 70% 50% at 85% 75%, var(--rona-aurora-2), transparent 68%),
+    radial-gradient(ellipse 60% 45% at 15% 85%, var(--rona-aurora-3), transparent 65%);
+  transition: background-color 0.35s ease;
+}
+
+.rona-stars-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background-image:
+    radial-gradient(1px 1px at 14% 12%, rgba(255, 255, 255, 0.48), transparent),
+    radial-gradient(1px 1px at 78% 18%, rgba(255, 255, 255, 0.38), transparent),
+    radial-gradient(1.5px 1.5px at 32% 28%, rgba(255, 255, 255, 0.32), transparent),
+    radial-gradient(1px 1px at 88% 36%, rgba(255, 255, 255, 0.42), transparent),
+    radial-gradient(1px 1px at 22% 52%, rgba(255, 255, 255, 0.28), transparent),
+    radial-gradient(1.5px 1.5px at 68% 48%, rgba(255, 255, 255, 0.32), transparent),
+    radial-gradient(1px 1px at 48% 14%, rgba(255, 255, 255, 0.36), transparent),
+    radial-gradient(1px 1px at 12% 76%, rgba(255, 255, 255, 0.24), transparent);
+}
+
+.dark .rona-stars-layer {
+  opacity: 1;
+}
+
+.rona-glass-card {
+  background: var(--rona-glass-bg);
+  border: 1px solid var(--rona-glass-border);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.rona-glass-interactive {
+  background: var(--rona-glass-bg);
+  border: 1px solid var(--rona-glass-border);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  transition:
+    background-color 180ms var(--ease-out),
+    border-color 180ms var(--ease-out),
+    transform 140ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rona-glass-interactive:hover {
+    background: var(--rona-glass-hover);
+    border-color: var(--kora-border-strong);
+  }
+}
+
+.rona-glass-interactive:active {
+  transform: scale(0.98);
+}
+
+@keyframes ronaHeroAuraPulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale3d(1, 1, 1);
+  }
+  50% {
+    opacity: 0.78;
+    transform: scale3d(1.06, 1.06, 1);
+  }
+}
+
+.rona-hero-ring {
+  position: relative;
+  background: linear-gradient(135deg, var(--rona-emblem-from), var(--rona-emblem-to));
+  box-shadow: 0 0 28px var(--rona-emblem-glow);
+}
+
+.rona-hero-ring::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, var(--rona-emblem-from), var(--rona-emblem-to));
+  filter: blur(18px);
+  pointer-events: none;
+  z-index: -1;
+  will-change: transform, opacity;
+  animation: ronaHeroAuraPulse 4.4s ease-in-out infinite;
+}
+
+:root[data-smooth-motion="off"] .rona-hero-ring::before,
+:root[data-sd-generating="true"] .rona-hero-ring::before {
+  animation-play-state: paused !important;
 }
 
 @keyframes koraWaterDriftForward {
@@ -876,11 +1059,11 @@
   color: #64748B;
 }
 
-.dark .kora-input {
-  background-color: #141720;
-  color: #F1F5F9;
-  border-color: var(--kora-border-strong);
-}
+  .dark .kora-input {
+    background-color: rgba(10, 14, 24, 0.55);
+    color: #f1f5f9;
+    border-color: var(--kora-border-strong);
+  }
 
 .dark .kora-input::placeholder {
   color: #94A3B8;
@@ -893,11 +1076,11 @@
   box-shadow: 0 0 0 2px rgba(41, 182, 246, 0.22);
 }
 
-.dark .kora-input:focus {
-  background-color: #181B24;
-  border-color: var(--kora-accent);
-  box-shadow: 0 0 0 2px rgba(244, 114, 182, 0.24);
-}
+  .dark .kora-input:focus {
+    background-color: rgba(15, 20, 34, 0.85);
+    border-color: var(--kora-accent);
+    box-shadow: 0 0 0 2px var(--kora-accent-soft);
+  }
 
 /* Base Fallback Primitives when Liquid Glass is OFF */
 .kora-composer-bar {
@@ -930,23 +1113,21 @@
  * Global iOS Liquid Glass Design System (data-liquid-glass="on")
  * ===================================================================== */
 
-/* Root Static Ambient Light Backdrop (zero animation loops, GPU-friendly) */
+/* Root Static Aurora Glass Backdrop (inherits Arona / Plana aurora variables) */
 :root[data-liquid-glass="on"] .kora-ambient-backdrop {
-  background-color: #F4F9FD;
+  background-color: var(--kora-bg);
   background-image:
-    radial-gradient(66% 52% at 14% 12%, rgba(41, 182, 246, 0.24) 0%, transparent 72%),
-    radial-gradient(60% 50% at 86% 16%, rgba(56, 189, 248, 0.22) 0%, transparent 70%),
-    radial-gradient(62% 54% at 22% 86%, rgba(34, 211, 238, 0.18) 0%, transparent 72%),
-    radial-gradient(56% 50% at 84% 84%, rgba(125, 211, 252, 0.22) 0%, transparent 70%);
+    radial-gradient(ellipse 85% 55% at 50% 18%, var(--rona-aurora-1), transparent 70%),
+    radial-gradient(ellipse 70% 50% at 85% 75%, var(--rona-aurora-2), transparent 68%),
+    radial-gradient(ellipse 60% 45% at 15% 85%, var(--rona-aurora-3), transparent 65%);
 }
 
 .dark[data-liquid-glass="on"] .kora-ambient-backdrop {
-  background-color: #0F1117;
+  background-color: var(--kora-bg);
   background-image:
-    radial-gradient(66% 52% at 14% 10%, rgba(30, 41, 82, 0.48) 0%, transparent 72%),
-    radial-gradient(60% 50% at 86% 16%, rgba(139, 92, 246, 0.20) 0%, transparent 70%),
-    radial-gradient(62% 54% at 22% 84%, rgba(244, 114, 182, 0.16) 0%, transparent 72%),
-    radial-gradient(54% 48% at 84% 86%, rgba(251, 113, 133, 0.13) 0%, transparent 70%);
+    radial-gradient(ellipse 85% 55% at 50% 18%, var(--rona-aurora-1), transparent 70%),
+    radial-gradient(ellipse 70% 50% at 85% 75%, var(--rona-aurora-2), transparent 68%),
+    radial-gradient(ellipse 60% 45% at 15% 85%, var(--rona-aurora-3), transparent 65%);
 }
 
 /* Tier 1: Emphasized Liquid Glass — Fixed Headers, Drawers, Modals, Composer Bars, Hero Cards */
@@ -1386,11 +1567,14 @@
   -webkit-backdrop-filter: none !important;
 }
 
-:root[data-sd-generating="true"] .kora-header,
-:root[data-sd-generating="true"] .kora-glass-bar,
-:root[data-sd-generating="true"] .kora-composer-bar {
-  background-color: var(--kora-surface-1);
-}
+  :root[data-sd-generating="true"] .kora-header,
+  :root[data-sd-generating="true"] .kora-glass-bar,
+  :root[data-sd-generating="true"] .kora-composer-bar,
+  :root[data-sd-generating="true"] .rona-glass-card,
+  :root[data-sd-generating="true"] .rona-glass-interactive {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
 
 :root[data-sd-generating="true"] .kora-glass-dark {
   background-color: rgba(14, 16, 22, 0.94);
@@ -1695,7 +1879,8 @@ input[type="range"].lana-range-slider::-moz-range-thumb {
 
   .kora-caustic-orbit,
   .kora-caustic-swell,
-  .kora-water-track {
+  .kora-water-track,
+  .rona-hero-ring::before {
     animation: none !important;
   }
 }

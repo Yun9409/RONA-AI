@@ -1,23 +1,33 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  MessageCircle,
+  ChevronRight,
+  Clock,
+  Grid2x2,
   MessageSquarePlus,
-  Plus,
-  SlidersHorizontal,
-  Sparkles,
-  User,
+  Settings,
+  Users,
   X,
 } from 'lucide-react';
 import type { KoraCartridge } from '../types/cartridge';
-import type { AppTab, CharacterCard, EngineSettings, LocalModel } from '../types/studio';
-import { getInstalledRonaModules, subscribeRonaModules } from '../sdk/ronaExtensionStore';
-import { getWorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
+import type {
+  AppTab,
+  CharacterCard,
+  ChatSession,
+  EngineSettings,
+  LocalModel,
+} from '../types/studio';
 import { getBuiltinCartridgeIconPath } from '../utils/cartridgeStore';
+import { getWorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
 import type { ModelHubLaunchContext } from '../utils/modelHubAndComfy';
-import { WorkspaceBrandIcon, WorkspaceOutlineIcon } from './CartridgeIcon';
+import {
+  filterUserMiniAppPacks,
+  getShortLauncherAppName,
+  loadMiniAppLauncherState,
+  resolveHomePinnedPacks,
+} from '../utils/miniAppLauncherStore';
+import { useOverlayBackHandler } from '../utils/backNavigation';
+import { getAvatarImageStyle } from './CharacterAvatar';
+import { CartridgeIcon, WorkspaceBrandIcon } from './CartridgeIcon';
 
 export interface LaunchOrigin {
   x: number;
@@ -37,6 +47,7 @@ interface HomeLauncherProps {
   cartridges: KoraCartridge[];
   characters?: CharacterCard[];
   activeCharId?: string;
+  sessionsByChar?: Record<string, ChatSession[]>;
   latestChat?: LatestChatPreview | null;
   activePresetName?: string;
   presetCount?: number;
@@ -44,11 +55,12 @@ interface HomeLauncherProps {
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
   onOpenApp: (app: AppTab, origin?: LaunchOrigin, accent?: string) => void;
   onSelectCharacterAndChat?: (charId: string, origin?: LaunchOrigin) => void;
+  onSelectSessionAndChat?: (charId: string, sessionId: string, origin?: LaunchOrigin) => void;
   onStartNewChat?: (origin?: LaunchOrigin) => void;
   onOpenWorkshop?: (origin?: LaunchOrigin) => void;
   onLaunchCartridge: (pack: KoraCartridge, origin?: LaunchOrigin) => void;
-  onEjectCartridge: (id: string) => void;
-  onMoveCartridge: (id: string, direction: -1 | 1) => void;
+  onEjectCartridge?: (id: string) => void;
+  onMoveCartridge?: (id: string, direction: -1 | 1) => void;
   onOpenVault: () => void;
   onOpenModelHub?: (ctx?: ModelHubLaunchContext, origin?: LaunchOrigin) => void;
 }
@@ -64,311 +76,201 @@ function getClickOrigin(e: React.MouseEvent<HTMLElement>): LaunchOrigin {
   };
 }
 
+function formatRecentTime(iso?: string): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts) || ts <= 10_000) return '';
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
+  if (diffMin < 1) return '방금 전';
+  if (diffMin < 60) return `${diffMin}분 전`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}시간 전`;
+  const d = new Date(ts);
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
 export const HomeLauncher: React.FC<HomeLauncherProps> = ({
-  settings,
   cartridges,
   characters = [],
   activeCharId = '',
-  latestChat,
+  sessionsByChar = {},
   isLaunching = false,
   onOpenApp,
   onSelectCharacterAndChat,
+  onSelectSessionAndChat,
   onStartNewChat,
-  onOpenWorkshop,
   onLaunchCartridge,
-  onEjectCartridge,
-  onMoveCartridge,
-  onOpenVault,
 }) => {
-  const compact = Boolean(settings.compactAppIcons);
-  const [editMode, setEditMode] = useState(false);
-  const [installedIds, setInstalledIds] = useState<Set<string>>(
-    () => new Set(getInstalledRonaModules().map((m) => m.moduleId))
-  );
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [launcherState, setLauncherState] = useState(() => loadMiniAppLauncherState());
+
+  useOverlayBackHandler(historyOpen, () => setHistoryOpen(false));
 
   useEffect(() => {
-    return subscribeRonaModules((mods) => {
-      setInstalledIds(new Set(mods.map((m) => m.moduleId)));
-    });
+    const syncLauncher = () => setLauncherState(loadMiniAppLauncherState());
+    window.addEventListener('rona:launcher-layout-changed', syncLauncher);
+    window.addEventListener('storage', syncLauncher);
+    return () => {
+      window.removeEventListener('rona:launcher-layout-changed', syncLauncher);
+      window.removeEventListener('storage', syncLauncher);
+    };
   }, []);
-
-  // Exclude builtin_chat (already in bottom dock) and server/device-sync (moved to Settings)
-  const installedApps = useMemo(
-    () =>
-      cartridges.filter(
-        (c) =>
-          c.mounted &&
-          c.kind !== 'builtin_chat' &&
-          c.id !== 'pack-server-hub' &&
-          c.ronaModuleId !== 'rona-mod-device-sync'
-      ),
-    [cartridges]
-  );
-
-  useEffect(() => {
-    if (installedApps.length === 0 && editMode) {
-      setEditMode(false);
-    }
-  }, [installedApps.length, editMode]);
 
   const activeChar = useMemo(
     () => characters.find((c) => c.id === activeCharId) || characters[0] || null,
     [characters, activeCharId]
   );
 
+  const installedUserApps = useMemo(() => filterUserMiniAppPacks(cartridges), [cartridges]);
+
+  const pinnedApps = useMemo(
+    () => resolveHomePinnedPacks(launcherState, installedUserApps, 5),
+    [launcherState, installedUserApps]
+  );
+
+  const recentConversations = useMemo(() => {
+    const charMap = new Map(characters.map((c) => [c.id, c]));
+    const rows: Array<{
+      charId: string;
+      charName: string;
+      charAvatar?: string;
+      avatarPosition?: CharacterCard['avatarPosition'];
+      sessionId: string;
+      sessionName: string;
+      snippet: string;
+      updatedAt: string;
+      sortMs: number;
+      messageCount: number;
+    }> = [];
+
+    for (const [charId, list] of Object.entries(sessionsByChar)) {
+      const char = charMap.get(charId);
+      if (!char || !Array.isArray(list)) continue;
+      for (const sess of list) {
+        if (!sess) continue;
+        const msgs = Array.isArray(sess.messages) ? sess.messages : [];
+        const lastMsg = msgs[msgs.length - 1];
+        const rawSnippet = (lastMsg?.content || char.firstMessage || '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        const ts = Date.parse(sess.updatedAt || '');
+        rows.push({
+          charId,
+          charName: char.nickname?.trim() || char.name,
+          charAvatar: char.avatar || undefined,
+          avatarPosition: char.avatarPosition,
+          sessionId: sess.id,
+          sessionName: sess.name || '대화',
+          snippet: rawSnippet ? rawSnippet.slice(0, 84) : '대화를 시작해 보세요',
+          updatedAt: sess.updatedAt || '',
+          sortMs: Number.isFinite(ts) ? ts : 0,
+          messageCount: msgs.length,
+        });
+      }
+    }
+
+    rows.sort((a, b) => b.sortMs - a.sortMs);
+    return rows.slice(0, 30);
+  }, [characters, sessionsByChar]);
+
+  const activeDisplayName = activeChar?.nickname?.trim() || activeChar?.name || '아로나';
+  const activeInitial = activeDisplayName.slice(0, 1);
+
   return (
     <div
-      className="h-full overflow-y-auto overflow-x-hidden overscroll-contain"
+      data-testid="home-screen"
       data-launching={isLaunching ? 'true' : undefined}
+      className="h-full w-full overflow-hidden flex flex-col"
     >
-      <div className="max-w-3xl mx-auto px-4 pt-3.5 pb-10 space-y-5">
-        {/* 1. Primary Hero Card: Recent Conversation Continue + New Chat */}
-        <section
-          aria-label="최근 대화"
-          className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-3.5 space-y-3"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-full overflow-hidden bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] flex items-center justify-center shrink-0 border border-[var(--kora-border)]">
-              {latestChat?.charAvatar || activeChar?.avatar ? (
+      <div className="flex-1 min-h-0 w-full max-w-md mx-auto flex flex-col justify-between px-5 pt-[max(1rem,var(--safe-top))] pb-[max(1.5rem,var(--safe-bottom))]">
+        {/* 1. Top Right: Single Translucent Circular Recent Chat History Button */}
+        <div className="flex items-center justify-end shrink-0">
+          <button
+            type="button"
+            data-testid="home-history-btn"
+            aria-label="최근 대화 기록"
+            title="최근 대화 기록"
+            onClick={() => setHistoryOpen(true)}
+            className="w-9 h-9 rounded-full rona-glass-interactive flex items-center justify-center text-[var(--kora-text)]"
+          >
+            <Clock className="w-4 h-4" strokeWidth={1.85} />
+          </button>
+        </div>
+
+        {/* 2. Center Hero: Large Circular Character Profile (168px) — Tap to Start Chat */}
+        <div className="flex flex-col items-center justify-center text-center my-auto py-2 min-h-0">
+          <button
+            type="button"
+            data-testid="home-hero-profile"
+            aria-label={`${activeDisplayName} 프로필을 탭하여 대화 시작`}
+            onClick={(e) => {
+              const origin = getClickOrigin(e);
+              if (activeChar && onSelectCharacterAndChat) {
+                onSelectCharacterAndChat(activeChar.id, origin);
+              } else {
+                onOpenApp('chat', origin, '#38BDF8');
+              }
+            }}
+            className="rona-hero-ring relative w-[168px] h-[168px] rounded-full p-[3px] focus:outline-none group shrink-0"
+          >
+            <div className="w-full h-full rounded-full overflow-hidden bg-[#0e1322] relative flex items-center justify-center transition-transform duration-200 group-active:scale-95">
+              {activeChar?.avatar ? (
                 <img
-                  src={latestChat?.charAvatar || activeChar?.avatar}
-                  alt={latestChat?.charName || activeChar?.name || '캐릭터'}
-                  className="w-full h-full object-cover"
+                  src={activeChar.avatar}
+                  alt={activeDisplayName}
+                  style={getAvatarImageStyle(activeChar.avatarPosition)}
+                  className="w-full h-full object-cover select-none"
                 />
               ) : (
-                <User className="w-5 h-5" />
-              )}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <p className="text-[15px] font-bold text-[var(--kora-text)] truncate">
-                  {latestChat?.charName || activeChar?.name || '대화 시작하기'}
-                </p>
-                {latestChat?.sessionName && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-surface-2)] text-[10px] font-medium text-[var(--kora-text-muted)] truncate max-w-[110px]">
-                    {latestChat.sessionName}
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-[var(--kora-text-muted)] truncate mt-0.5">
-                {latestChat?.snippet || activeChar?.subtitle || '대화를 이어가거나 새 대화를 시작해 보세요.'}
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              data-testid="home-continue-chat"
-              onClick={(e) => onOpenApp('chat', getClickOrigin(e), '#0284C7')}
-              className="h-9 px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-95"
-            >
-              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">최근 대화 이어하기</span>
-            </button>
-            <button
-              type="button"
-              data-testid="home-new-chat"
-              onClick={(e) => {
-                const origin = getClickOrigin(e);
-                if (onStartNewChat) {
-                  onStartNewChat(origin);
-                } else {
-                  onOpenApp('chat', origin, '#0284C7');
-                }
-              }}
-              className="h-9 px-3 rounded-lg border border-[var(--kora-border-strong)] bg-[var(--kora-surface-2)] text-[var(--kora-text)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors hover:border-[var(--kora-accent)]"
-            >
-              <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">새 대화</span>
-            </button>
-          </div>
-        </section>
-
-        {/* 2. Character Shortcuts Strip */}
-        <section aria-label="캐릭터 바로가기" className="space-y-2.5">
-          <div className="flex items-center justify-between px-0.5">
-            <h2 className="text-[14px] font-bold text-[var(--kora-text)]">캐릭터 바로가기</h2>
-            <button
-              type="button"
-              onClick={(e) => {
-                const origin = getClickOrigin(e);
-                if (onOpenWorkshop) {
-                  onOpenWorkshop(origin);
-                } else {
-                  onOpenApp('workshop', origin, '#0284C7');
-                }
-              }}
-              className="h-8 px-2.5 rounded-lg text-xs font-medium text-[var(--kora-accent-text)] hover:bg-[var(--kora-accent-soft)] inline-flex items-center gap-1 transition-colors"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>새 캐릭터</span>
-            </button>
-          </div>
-
-          <div className="no-scrollbar flex items-start gap-3 overflow-x-auto pb-1 -mx-1 px-1">
-            {characters.map((char) => {
-              const isCurrent = char.id === activeChar?.id;
-              return (
-                <button
-                  key={char.id}
-                  type="button"
-                  data-testid={`home-char-${char.id}`}
-                  onClick={(e) => {
-                    const origin = getClickOrigin(e);
-                    if (onSelectCharacterAndChat) {
-                      onSelectCharacterAndChat(char.id, origin);
-                    } else {
-                      onOpenApp('chat', origin, '#0284C7');
-                    }
-                  }}
-                  className="flex flex-col items-center gap-1.5 w-[64px] shrink-0 group"
-                >
+                <>
                   <div
-                    className={`w-13 h-13 rounded-full overflow-hidden flex items-center justify-center border-2 transition-colors ${
-                      isCurrent
-                        ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'
-                        : 'border-[var(--kora-border)] bg-[var(--kora-surface-1)] group-hover:border-[var(--kora-border-strong)]'
-                    }`}
-                  >
-                    {char.avatar ? (
-                      <img
-                        src={char.avatar}
-                        alt={char.name}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <span className="text-sm font-bold text-[var(--kora-text-secondary)]">
-                        {char.name.slice(0, 1)}
-                      </span>
-                    )}
-                  </div>
-                  <span
-                    className={`text-[11.5px] leading-tight truncate w-full text-center ${
-                      isCurrent
-                        ? 'font-semibold text-[var(--kora-accent-text)]'
-                        : 'font-medium text-[var(--kora-text-secondary)]'
-                    }`}
-                  >
-                    {char.name}
+                    className="absolute inset-0 opacity-30"
+                    style={{
+                      background:
+                        'linear-gradient(135deg, var(--rona-emblem-from), var(--rona-emblem-to))',
+                    }}
+                  />
+                  <span className="relative text-[48px] font-bold tracking-tight text-white drop-shadow">
+                    {activeInitial}
                   </span>
-                </button>
-              );
-            })}
-
-            <button
-              type="button"
-              onClick={(e) => {
-                const origin = getClickOrigin(e);
-                if (onOpenWorkshop) {
-                  onOpenWorkshop(origin);
-                } else {
-                  onOpenApp('workshop', origin, '#0284C7');
-                }
-              }}
-              className="flex flex-col items-center gap-1.5 w-[64px] shrink-0"
-              aria-label="새 캐릭터 만들기"
-            >
-              <div className="w-13 h-13 rounded-full border border-dashed border-[var(--kora-border-strong)] bg-[var(--kora-surface-1)] flex items-center justify-center text-[var(--kora-text-muted)] hover:border-[var(--kora-accent)] hover:text-[var(--kora-accent-text)] transition-colors">
-                <Plus className="w-5 h-5" />
-              </div>
-              <span className="text-[11.5px] leading-tight font-medium text-[var(--kora-text-muted)] truncate w-full text-center">
-                만들기
-              </span>
-            </button>
-          </div>
-        </section>
-
-        {/* 3. Installed Mini-Apps Grid (Server & Hardware Accel moved to Settings) */}
-        <section aria-label="내 앱" className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2 px-0.5">
-            <div className="flex items-center gap-2 min-w-0">
-              <h2 className="text-[14px] font-bold text-[var(--kora-text)] truncate">내 앱</h2>
-              <span className="px-1.5 py-0.5 rounded-full bg-[var(--kora-surface-2)] text-[var(--kora-text-muted)] text-[11px] font-semibold tabular-nums shrink-0">
-                {installedApps.length}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              {installedApps.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setEditMode((v) => !v)}
-                  className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-colors ${
-                    editMode
-                      ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
-                      : 'border border-[var(--kora-border)] bg-[var(--kora-surface-1)] text-[var(--kora-text-secondary)]'
-                  }`}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>{editMode ? '완료' : '편집'}</span>
-                </button>
+                </>
               )}
-              <button
-                type="button"
-                onClick={onOpenVault}
-                className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-xs font-semibold inline-flex items-center gap-1"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>앱 추가</span>
-              </button>
             </div>
-          </div>
+          </button>
 
-          {installedApps.length === 0 ? (
-            <div className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-5 text-center space-y-2">
-              <p className="text-xs text-[var(--kora-text-muted)]">
-                설치된 미니앱이 없습니다. 스토어에서 보이스 스튜디오, 공방, 프리셋 등을 추가해 보세요.
-              </p>
-              <button
-                type="button"
-                onClick={onOpenVault}
-                className="h-9 px-3.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>스토어 열기</span>
-              </button>
-            </div>
-          ) : (
+          <h1 className="mt-4 text-[18px] font-semibold tracking-tight text-[var(--kora-text)] max-w-[240px] truncate">
+            {activeDisplayName}
+          </h1>
+          <p className="mt-0.5 text-[12px] text-[var(--kora-text-muted)]">
+            프로필을 탭하여 대화 시작
+          </p>
+        </div>
+
+        {/* 3 & 4. Bottom Block: Centered Pinned Apps (1 Row, Max 5) + 3 Slim 48px Glass Bars */}
+        <div className="space-y-4 shrink-0">
+          {pinnedApps.length > 0 && (
             <div
-              className={
-                compact
-                  ? 'grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2'
-                  : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5'
-              }
+              data-testid="home-pinned-apps"
+              aria-label="고정된 미니앱"
+              className="flex items-center justify-center gap-2.5 flex-nowrap"
             >
-              {installedApps.map((pack, idx) => {
+              {pinnedApps.map((pack) => {
                 const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
                 const dedicatedIconSrc = getBuiltinCartridgeIconPath(pack);
                 const useDedicatedIcon =
                   Boolean(dedicatedIconSrc) &&
                   (!pack.iconDataUrl || pack.iconDataUrl === dedicatedIconSrc);
-                const isInstalledModule = Boolean(pack.ronaModuleId && installedIds.has(pack.ronaModuleId));
+                const shortLabel = getShortLauncherAppName(pack);
 
                 return (
-                  <div
+                  <button
                     key={pack.id}
-                    data-testid={`home-tile-${pack.id}`}
-                    className="kora-home-tile rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] hover:border-[var(--kora-border-strong)] transition-colors flex flex-col overflow-hidden"
+                    type="button"
+                    data-testid={`home-pinned-${pack.id}`}
+                    onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
+                    className="flex flex-col items-center gap-1.5 group w-[58px] shrink-0 focus:outline-none"
                   >
-                    <button
-                      type="button"
-                      disabled={editMode}
-                      onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
-                      className={`relative flex-1 flex flex-col ${
-                        compact
-                          ? 'p-2.5 gap-1.5 items-center text-center'
-                          : 'p-3 gap-2.5 items-start text-left'
-                      } disabled:cursor-default`}
-                    >
-                      {isInstalledModule && (
-                        <span
-                          aria-label="설치됨"
-                          className="absolute top-2 right-2 w-4 h-4 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center"
-                        >
-                          <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
-                        </span>
-                      )}
+                    <div className="w-12 h-12 rounded-2xl rona-glass-interactive flex items-center justify-center overflow-hidden">
                       {useDedicatedIcon && dedicatedIconSrc ? (
                         <WorkspaceBrandIcon
                           src={dedicatedIconSrc}
@@ -377,68 +279,196 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                               ? 'lana'
                               : 'risu'
                           }
-                          size={compact ? 'nav' : 'tile'}
+                          size="nav"
+                        />
+                      ) : pack.iconDataUrl ? (
+                        <img
+                          src={pack.iconDataUrl}
+                          alt={shortLabel}
+                          className="w-7 h-7 object-contain select-none"
                         />
                       ) : (
-                        <WorkspaceOutlineIcon
-                          accent={badge.bg}
-                          size={compact ? 'nav' : 'tile'}
-                          icon={pack.icon}
-                          customImageSrc={pack.iconDataUrl}
-                        />
+                        <span style={{ color: badge.bg }}>
+                          <CartridgeIcon icon={pack.icon} className="w-5 h-5" />
+                        </span>
                       )}
-                      <div className="min-w-0 w-full">
-                        <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
-                          {pack.name}
-                        </p>
-                        {!compact && (
-                          <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5">
-                            {pack.subtitle}
-                          </p>
-                        )}
-                      </div>
-                    </button>
-
-                    {editMode && (
-                      <div className="px-2 py-1.5 border-t border-[var(--kora-border)] flex items-center justify-between gap-1 bg-[var(--kora-surface-2)]/50">
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={() => onMoveCartridge(pack.id, -1)}
-                            aria-label="앞으로 이동"
-                            className="w-7 h-7 rounded-lg bg-[var(--kora-surface-1)] border border-[var(--kora-border)] flex items-center justify-center text-[var(--kora-text-secondary)] disabled:opacity-30"
-                          >
-                            <ArrowLeft className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === installedApps.length - 1}
-                            onClick={() => onMoveCartridge(pack.id, 1)}
-                            aria-label="뒤로 이동"
-                            className="w-7 h-7 rounded-lg bg-[var(--kora-surface-1)] border border-[var(--kora-border)] flex items-center justify-center text-[var(--kora-text-secondary)] disabled:opacity-30"
-                          >
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => onEjectCartridge(pack.id)}
-                          aria-label={`${pack.name} 홈에서 제거`}
-                          className="h-7 px-2 rounded-lg bg-rose-500/12 text-rose-600 dark:text-rose-400 text-[11px] font-semibold inline-flex items-center gap-0.5"
-                        >
-                          <X className="w-3 h-3" />
-                          <span>제거</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                    </div>
+                    <span className="text-[10.5px] font-medium text-[var(--kora-text-secondary)] group-hover:text-[var(--kora-text)] truncate w-full text-center leading-tight">
+                      {shortLabel}
+                    </span>
+                  </button>
                 );
               })}
             </div>
           )}
-        </section>
+
+          {/* 3 Slim Single-Row Glass Navigation Bars (48px height, no subtitle) */}
+          <nav aria-label="홈 메뉴" className="space-y-2.5">
+            <button
+              type="button"
+              data-testid="home-nav-personas"
+              onClick={(e) => onOpenApp('personas', getClickOrigin(e), '#38BDF8')}
+              className="w-full h-12 rona-glass-interactive rounded-2xl px-4 flex items-center justify-between text-left"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-7 h-7 rounded-full bg-sky-400/15 text-sky-400 dark:text-sky-300 flex items-center justify-center shrink-0">
+                  <Users className="w-3.5 h-3.5" strokeWidth={2} />
+                </div>
+                <span className="text-[14px] font-medium text-[var(--kora-text)] truncate">
+                  페르소나
+                </span>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              data-testid="home-nav-apps"
+              onClick={(e) => onOpenApp('apps', getClickOrigin(e), '#10B981')}
+              className="w-full h-12 rona-glass-interactive rounded-2xl px-4 flex items-center justify-between text-left"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-7 h-7 rounded-full bg-emerald-400/15 text-emerald-500 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                  <Grid2x2 className="w-3.5 h-3.5" strokeWidth={2} />
+                </div>
+                <span className="text-[14px] font-medium text-[var(--kora-text)] truncate">
+                  미니앱
+                </span>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              data-testid="home-nav-settings"
+              onClick={(e) => onOpenApp('settings', getClickOrigin(e), '#94A3B8')}
+              className="w-full h-12 rona-glass-interactive rounded-2xl px-4 flex items-center justify-between text-left"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-7 h-7 rounded-full bg-black/[0.06] dark:bg-white/10 text-[var(--kora-text-secondary)] flex items-center justify-center shrink-0">
+                  <Settings className="w-3.5 h-3.5" strokeWidth={2} />
+                </div>
+                <span className="text-[14px] font-medium text-[var(--kora-text)] truncate">
+                  설정
+                </span>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
+            </button>
+          </nav>
+        </div>
       </div>
+
+      {/* Recent Chat History Glass Modal */}
+      {historyOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setHistoryOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="최근 대화 기록"
+            className="w-full sm:max-w-md max-h-[78dvh] rounded-t-3xl sm:rounded-3xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3.5 border-b border-[var(--kora-border)] flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Clock className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
+                <h2 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">
+                  최근 대화 기록
+                </h2>
+                <span className="text-[11px] text-[var(--kora-text-muted)] tabular-nums shrink-0">
+                  {recentConversations.length}건
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onStartNewChat && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      setHistoryOpen(false);
+                      onStartNewChat(getClickOrigin(e));
+                    }}
+                    className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    <MessageSquarePlus className="w-3.5 h-3.5" />
+                    <span>새 대화</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setHistoryOpen(false)}
+                  aria-label="닫기"
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--kora-text-muted)] hover:bg-white/10"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-[var(--kora-border)] pb-[max(0.75rem,var(--safe-bottom))]">
+              {recentConversations.length === 0 ? (
+                <div className="p-8 text-center text-xs text-[var(--kora-text-muted)]">
+                  저장된 최근 대화가 없습니다.
+                </div>
+              ) : (
+                recentConversations.map((row) => {
+                  const timeLabel = formatRecentTime(row.updatedAt);
+                  return (
+                    <button
+                      key={`${row.charId}:${row.sessionId}`}
+                      type="button"
+                      onClick={(e) => {
+                        const origin = getClickOrigin(e);
+                        setHistoryOpen(false);
+                        if (onSelectSessionAndChat) {
+                          onSelectSessionAndChat(row.charId, row.sessionId, origin);
+                        } else if (onSelectCharacterAndChat) {
+                          onSelectCharacterAndChat(row.charId, origin);
+                        } else {
+                          onOpenApp('chat', origin, '#38BDF8');
+                        }
+                      }}
+                      className="w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
+                    >
+                      <div className="w-10 h-10 rounded-full overflow-hidden border border-[var(--kora-border)] bg-[var(--kora-accent-soft)] flex items-center justify-center shrink-0">
+                        {row.charAvatar ? (
+                          <img
+                            src={row.charAvatar}
+                            alt={row.charName}
+                            style={getAvatarImageStyle(row.avatarPosition)}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <span className="text-xs font-bold text-[var(--kora-accent-text)]">
+                            {row.charName.slice(0, 1)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[13.5px] font-semibold text-[var(--kora-text)] truncate">
+                            {row.charName}
+                          </span>
+                          {timeLabel && (
+                            <span className="text-[11px] text-[var(--kora-text-muted)] shrink-0 tabular-nums">
+                              {timeLabel}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11.5px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                          {row.snippet}
+                        </p>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

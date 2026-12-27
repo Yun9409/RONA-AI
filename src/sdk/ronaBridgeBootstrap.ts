@@ -8,6 +8,7 @@ export function buildRonaBootstrapScript(options: {
   extensionId: string;
   bundledPaths?: string[];
   initialTheme?: 'light' | 'dark';
+  initialPalette?: 'arona' | 'plana';
   allowAllOrigins?: boolean;
   allowedOrigins?: string[];
 }): string {
@@ -16,6 +17,7 @@ export function buildRonaBootstrapScript(options: {
   const bridgeVersionJson = JSON.stringify(RONA_BRIDGE_VERSION);
   const bundledPathsJson = JSON.stringify(options.bundledPaths || []);
   const initialThemeJson = JSON.stringify(options.initialTheme || 'dark');
+  const initialPaletteJson = JSON.stringify(options.initialPalette || 'arona');
   const allowAllOriginsJson = JSON.stringify(options.allowAllOrigins ?? true);
   const allowedOriginsJson = JSON.stringify(
     (options.allowedOrigins || []).map((o) => String(o || '').trim().toLowerCase()).filter(Boolean)
@@ -29,6 +31,7 @@ export function buildRonaBootstrapScript(options: {
   var SDK_VERSION = ${sdkVersionJson};
   var BRIDGE_VERSION = ${bridgeVersionJson};
   var INITIAL_THEME = ${initialThemeJson};
+  var INITIAL_PALETTE = ${initialPaletteJson};
   var ALLOW_ALL_ORIGINS = ${allowAllOriginsJson};
   var ALLOWED_ORIGINS = new Set(${allowedOriginsJson});
   var BUNDLED_PATHS = new Set(${bundledPathsJson}.map(function (p) {
@@ -38,6 +41,7 @@ export function buildRonaBootstrapScript(options: {
   try {
     if (INITIAL_THEME === 'dark') document.documentElement.classList.add('dark');
     else document.documentElement.classList.remove('dark');
+    document.documentElement.dataset.palette = INITIAL_PALETTE;
   } catch (_) {}
 
   var seq = 0;
@@ -383,10 +387,20 @@ export function buildRonaBootstrapScript(options: {
         try {
           if (d.payload === 'dark') document.documentElement.classList.add('dark');
           else if (d.payload === 'light') document.documentElement.classList.remove('dark');
+          if (d.palette === 'arona' || d.palette === 'plana') {
+            document.documentElement.dataset.palette = d.palette;
+          }
         } catch (_) {}
         themeListeners.forEach(function (fn) {
           try { fn(d.payload); } catch (_) {}
         });
+      } else if (d.kind === 'network_policy' && d.payload && typeof d.payload === 'object') {
+        ALLOW_ALL_ORIGINS = Boolean(d.payload.allowAllOrigins);
+        if (Array.isArray(d.payload.allowedOrigins)) {
+          ALLOWED_ORIGINS = new Set(
+            d.payload.allowedOrigins.map(function (o) { return String(o || '').trim().toLowerCase(); }).filter(Boolean)
+          );
+        }
       } else if (d.kind === 'bus' && d.topic) {
         var env = { topic: d.topic, senderId: d.senderId || 'host', payload: d.payload };
         var exact = busListeners.get(d.topic);

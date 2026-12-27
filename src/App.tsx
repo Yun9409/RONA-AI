@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, Menu, Monitor, Moon, Settings, Sun, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, Monitor, Moon, Sun, X } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { animate } from 'animejs';
 import { shouldRunSmoothMotion, stopAnime } from './utils/animeMotion';
@@ -27,12 +27,13 @@ import {
   migrateLegacyAriaGreetingMessages,
 } from './data/defaults';
 import { HomeLauncher, type LaunchOrigin, type LatestChatPreview } from './components/HomeLauncher';
-import { KoraLogo } from './components/KoraLogo';
+import { AmbientWaterBackdrop } from './components/AmbientWaterBackdrop';
+import { PersonasView } from './components/PersonasView';
+import { MiniAppsLauncherView } from './components/MiniAppsLauncherView';
 import {
   detectLiquidGlassRefractionSupport,
   LiquidGlassDefs,
 } from './components/LiquidGlass';
-import { BottomTabDock } from './components/AppShellNav';
 const NavigationDrawer = lazy(() =>
   import('./components/AppShellNav').then((m) => ({ default: m.NavigationDrawer }))
 );
@@ -454,6 +455,8 @@ function buildInitialSessionsMap(
 
 const APP_TITLES: Record<Exclude<AppTab, 'pack'>, string> = {
   home: 'Rona AI',
+  apps: '미니앱',
+  personas: '페르소나',
   store: '스토어',
   risu: 'RisuAI',
   chat: '채팅',
@@ -1822,14 +1825,24 @@ export default function App() {
     settings.civitaiToken,
   ]);
 
-  // Sync theme class on <html> (supports 'system' following OS prefers-color-scheme, 'dark', and 'light')
+  // Sync theme class & Arona/Plana aurora palette on <html>
   useEffect(() => {
+    const palette = settings.themePalette === 'plana' ? 'plana' : 'arona';
     const applyTheme = () => {
       const effective = resolveEffectiveTheme(settings.theme);
       document.documentElement.classList.toggle('dark', effective === 'dark');
+      document.documentElement.dataset.palette = palette;
       const metaTheme = document.querySelector('meta[name="theme-color"]');
       if (metaTheme) {
-        metaTheme.setAttribute('content', effective === 'dark' ? '#0D0E11' : '#F8F7F4');
+        const themeColor =
+          effective === 'dark'
+            ? palette === 'plana'
+              ? '#0d0a14'
+              : '#0b0e17'
+            : palette === 'plana'
+              ? '#fdf4f8'
+              : '#eff7fd';
+        metaTheme.setAttribute('content', themeColor);
       }
     };
     applyTheme();
@@ -1844,7 +1857,7 @@ export default function App() {
     }
     mq.addListener(onChange);
     return () => mq.removeListener(onChange);
-  }, [settings.theme]);
+  }, [settings.theme, settings.themePalette]);
 
   // Sync app-wide UI language (KO default, plus EN / JA / ZH / FR) + RisuAI locale
   useEffect(() => {
@@ -3238,12 +3251,14 @@ export default function App() {
         setPendingMiniAppLaunchPayload(activeMemoryDocsSlotMod.packId, detail.launchPayload);
       } else if (detail.tab === 'server_hub' && detail.launchPayload !== undefined && activeDeviceSyncSlotMod) {
         setPendingMiniAppLaunchPayload(activeDeviceSyncSlotMod.packId, detail.launchPayload);
+      } else if (detail.tab === 'workshop' && detail.launchPayload !== undefined && activeWorkshopSlotMod) {
+        setPendingMiniAppLaunchPayload(activeWorkshopSlotMod.packId, detail.launchPayload);
       }
       navigateToTab(detail.tab);
     };
     window.addEventListener('rona:navigate-tab', onNavigateEvent);
     return () => window.removeEventListener('rona:navigate-tab', onNavigateEvent);
-  }, [activeVoiceStudioSlotMod, activeMemoryDocsSlotMod, activeDeviceSyncSlotMod, navigateToTab]);
+  }, [activeVoiceStudioSlotMod, activeMemoryDocsSlotMod, activeDeviceSyncSlotMod, activeWorkshopSlotMod, navigateToTab]);
 
   const handleUpsertModuleLtm = useCallback((nodes: LtmMemoryNode[]) => {
     const nowIso = new Date().toISOString();
@@ -3747,6 +3762,8 @@ export default function App() {
 
   const localizedAppTitles: Record<Exclude<AppTab, 'pack'>, string> = {
     home: t('app.home'),
+    apps: '미니앱',
+    personas: '페르소나',
     store: '스토어',
     risu: t('app.risu'),
     chat: t('app.chat'),
@@ -3799,15 +3816,12 @@ export default function App() {
   }, [characters, activeCharId, sessionsByChar, activeSessionByChar]);
 
   const isImmersiveGame = immersiveGameActive && activeTab === 'rpgmaker';
-  const showBottomDock =
-    !isImmersiveGame &&
-    (activeTab === 'chat' ||
-      activeTab === 'home' ||
-      activeTab === 'store' ||
-      activeTab === 'settings' ||
-      activeTab === 'models');
+  const showBottomDock = false;
   const hideGlobalHeader =
     isImmersiveGame ||
+    activeTab === 'home' ||
+    activeTab === 'apps' ||
+    activeTab === 'personas' ||
     activeTab === 'chat' ||
     activeTab === 'group' ||
     activeTab === 'store' ||
@@ -3842,74 +3856,33 @@ export default function App() {
           />
         </div>
       ) : (
-        <div
-          aria-hidden="true"
-          className="fixed inset-0 z-0 pointer-events-none bg-[var(--kora-bg)]"
-        />
+        <AmbientWaterBackdrop />
       )}
 
-      {/* Edge Gallery Seamless Top Header (Home: ≡ + Center Brand + Theme; Sub-views: ← + Title) */}
+      {/* Slim Translucent Sub-View Header (Back + Title + Module Actions + Theme) */}
       {!hideGlobalHeader && (
       <header className="kora-header relative shrink-0 pt-[var(--safe-top)] z-30">
-        <div className="kora-header-inner h-[56px] flex items-center justify-between gap-3 px-3 sm:px-5 pl-[max(0.75rem,var(--safe-left))] pr-[max(0.75rem,var(--safe-right))]">
-          {/* Left: Hamburger Drawer Trigger (Home) or Back Button (Sub-views) */}
-          <div className={`flex items-center gap-2 min-w-0 ${activeTab !== 'home' ? 'flex-1' : ''}`}>
-            {activeTab !== 'home' ? (
-              <button
-                type="button"
-                onClick={() => stepBackNavigation('ui')}
-                className="kora-press min-h-[44px] max-w-full min-w-0 px-2 -ml-1 rounded-full flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-[#E3E3E3] hover:bg-black/5 dark:hover:bg-white/[0.06] transition-colors whitespace-nowrap"
-                aria-label={t('nav.back')}
-              >
-                <ArrowLeft className="w-5 h-5 shrink-0" />
-                <span className="truncate text-[15px]">
-                  {currentHeaderTitle}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(true)}
-                className="kora-press touch-target -ml-1 rounded-full flex items-center justify-center text-slate-800 dark:text-[#E3E3E3] hover:bg-black/5 dark:hover:bg-white/[0.06] transition-colors shrink-0"
-                aria-label="메뉴 열기"
-              >
-                <Menu className="w-5 h-5" />
-              </button>
-            )}
-          </div>
-
-          {/* Center: KORA Brand Mark on Home */}
-          {activeTab === 'home' && (
+        <div className="kora-header-inner h-[52px] flex items-center justify-between gap-2 px-3 sm:px-5 pl-[max(0.75rem,var(--safe-left))] pr-[max(0.75rem,var(--safe-right))]">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               type="button"
-              onClick={() => navigateToTab('home')}
-              className="min-h-[44px] flex items-center gap-2.5 text-[15px] font-semibold tracking-tight text-slate-900 dark:text-[#E3E3E3] whitespace-nowrap"
+              onClick={() => stepBackNavigation('ui')}
+              className="kora-press h-9 max-w-full min-w-0 px-2 -ml-1 rounded-xl flex items-center gap-2 text-sm font-semibold text-[var(--kora-text)] hover:bg-black/5 dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap"
+              aria-label={t('nav.back')}
             >
-              <span ref={brandHaloRef} className="inline-flex shrink-0">
-                <KoraLogo size={24} variant="badge" className="shrink-0" />
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span className="truncate text-[15px]">
+                {currentHeaderTitle}
               </span>
-              <span>{t('brand')}</span>
             </button>
-          )}
+          </div>
 
-          {/* Right: Module Actions (left of Theme Switch) + Quick Settings (Home) + Theme Switch Button */}
           <div className="flex items-center gap-0.5 shrink-0">
             <div ref={setHeaderActionsEl} className="flex items-center gap-0.5 shrink-0" />
-            {activeTab === 'home' && (
-              <button
-                type="button"
-                onClick={() => navigateToTab('settings')}
-                className="kora-press touch-target rounded-full text-slate-600 dark:text-[#C4C7C5] hover:bg-black/5 dark:hover:bg-white/[0.06] flex items-center justify-center shrink-0"
-                aria-label="설정"
-                title="설정"
-              >
-                <Settings className="w-[18px] h-[18px]" />
-              </button>
-            )}
             <button
               type="button"
               onClick={handleCycleTheme}
-              className="kora-press touch-target rounded-full text-slate-600 dark:text-[#C4C7C5] hover:bg-black/5 dark:hover:bg-white/[0.06] flex items-center justify-center shrink-0"
+              className="kora-press h-9 w-9 rounded-xl text-[var(--kora-text-secondary)] hover:bg-black/5 dark:hover:bg-white/[0.08] flex items-center justify-center shrink-0"
               aria-label={t('theme.switchAria')}
               title={t('theme.switchAria')}
             >
@@ -3923,7 +3896,7 @@ export default function App() {
                     transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                     className="flex items-center justify-center"
                   >
-                    <Monitor className="w-[18px] h-[18px] text-[var(--kora-accent-text)]" />
+                    <Monitor className="w-4 h-4 text-[var(--kora-accent-text)]" />
                   </motion.span>
                 ) : settings.theme === 'light' ? (
                   <motion.span
@@ -3934,7 +3907,7 @@ export default function App() {
                     transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                     className="flex items-center justify-center"
                   >
-                    <Sun className="w-[18px] h-[18px] text-amber-400" />
+                    <Sun className="w-4 h-4 text-amber-400" />
                   </motion.span>
                 ) : (
                   <motion.span
@@ -3945,7 +3918,7 @@ export default function App() {
                     transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                     className="flex items-center justify-center"
                   >
-                    <Moon className="w-[18px] h-[18px] text-slate-300" />
+                    <Moon className="w-4 h-4 text-slate-300" />
                   </motion.span>
                 )}
               </AnimatePresence>
@@ -3977,24 +3950,32 @@ export default function App() {
               cartridges={visibleCartridges}
               characters={characters}
               activeCharId={activeCharId}
+              sessionsByChar={sessionsByChar}
               latestChat={latestChatPreview}
               activePresetName={presets.find((p) => p.id === activePresetId)?.name}
               presetCount={presets.length}
               isLaunching={homeLaunching}
               onUpdateSettings={updateSettings}
               onOpenApp={(app, origin, accent) =>
-                triggerHomeDropletLaunch(origin, accent || '#0284C7', () =>
+                triggerHomeDropletLaunch(origin, accent || '#38BDF8', () =>
                   navigateToTab(app)
                 )
               }
               onSelectCharacterAndChat={(charId, origin) =>
-                triggerHomeDropletLaunch(origin, '#0284C7', () => {
+                triggerHomeDropletLaunch(origin, '#38BDF8', () => {
                   setActiveCharId(charId);
                   navigateToTab('chat');
                 })
               }
+              onSelectSessionAndChat={(charId, sessionId, origin) =>
+                triggerHomeDropletLaunch(origin, '#38BDF8', () => {
+                  setActiveCharId(charId);
+                  setActiveSessionByChar((prev) => ({ ...prev, [charId]: sessionId }));
+                  navigateToTab('chat');
+                })
+              }
               onStartNewChat={(origin) =>
-                triggerHomeDropletLaunch(origin, '#0284C7', () => {
+                triggerHomeDropletLaunch(origin, '#38BDF8', () => {
                   const targetChar =
                     characters.find((c) => c.id === activeCharId) || characters[0];
                   if (targetChar) {
@@ -4018,12 +3999,12 @@ export default function App() {
                 })
               }
               onOpenWorkshop={(origin) =>
-                triggerHomeDropletLaunch(origin, '#0284C7', () =>
+                triggerHomeDropletLaunch(origin, '#38BDF8', () =>
                   navigateToTab('workshop')
                 )
               }
               onLaunchCartridge={(pack, origin) =>
-                triggerHomeDropletLaunch(origin, pack.accent || '#0284C7', () => {
+                triggerHomeDropletLaunch(origin, pack.accent || '#38BDF8', () => {
                   void handleLaunchCartridge(pack);
                 })
               }
@@ -4031,7 +4012,7 @@ export default function App() {
               onMoveCartridge={handleMoveCartridge}
               onOpenVault={() => navigateToTab('store')}
               onOpenModelHub={(ctx, origin) =>
-                triggerHomeDropletLaunch(origin, '#0284C7', () =>
+                triggerHomeDropletLaunch(origin, '#38BDF8', () =>
                   openModelHubWithContext(ctx)
                 )
               }
@@ -4046,13 +4027,62 @@ export default function App() {
             </div>
           }
         >
+        {mountedTabSet.has('personas') && (
+          <KeepAliveTabLayer active={activeTab === 'personas'}>
+            <PersonasView
+              characters={characters}
+              activeCharId={activeCharId}
+              onBack={() => stepBackNavigation('ui')}
+              onSelectCharacter={(charId) => {
+                setActiveCharId(charId);
+                navigateToTab('home');
+              }}
+              onChatWithCharacter={(charId) => {
+                setActiveCharId(charId);
+                navigateToTab('chat');
+              }}
+              onOpenWorkshopAiConsult={() => {
+                setWorkshopInitialTab('copilot');
+                if (activeWorkshopSlotMod) {
+                  setPendingMiniAppLaunchPayload(activeWorkshopSlotMod.packId, {
+                    characterId: activeCharId,
+                    initialTab: 'copilot',
+                  });
+                }
+                navigateToTab('workshop');
+              }}
+              onOpenWorkshop={() => {
+                setWorkshopInitialTab('character');
+                navigateToTab('workshop');
+              }}
+            />
+          </KeepAliveTabLayer>
+        )}
+
+        {mountedTabSet.has('apps') && (
+          <KeepAliveTabLayer active={activeTab === 'apps'}>
+            <MiniAppsLauncherView
+              cartridges={visibleCartridges}
+              initialMode="apps"
+              onBack={() => stepBackNavigation('ui')}
+              onLaunchCartridge={(pack) => void handleLaunchCartridge(pack)}
+              onToggleMount={handleToggleMountCartridge}
+              onAddCartridge={handleAddCartridge}
+              onDeleteCartridge={handleDeleteCartridge}
+              onOpenSlot={(slot) => handleOpenOtaSlot(slot)}
+              onOpenRisu={() => navigateToTab('risu')}
+              onOpenMiniApp={(extId) => handleOpenMiniAppById(extId)}
+            />
+          </KeepAliveTabLayer>
+        )}
+
         {mountedTabSet.has('store') && (
           <KeepAliveTabLayer active={activeTab === 'store'}>
-            <CartridgeVaultModal
-              open={activeTab === 'store'}
-              inline
+            <MiniAppsLauncherView
               cartridges={visibleCartridges}
-              onClose={() => navigateToTab('home')}
+              initialMode="store"
+              onBack={() => stepBackNavigation('ui')}
+              onLaunchCartridge={(pack) => void handleLaunchCartridge(pack)}
               onToggleMount={handleToggleMountCartridge}
               onAddCartridge={handleAddCartridge}
               onDeleteCartridge={handleDeleteCartridge}
@@ -4324,6 +4354,18 @@ export default function App() {
                   onAddCharacter={handleAddCharacter}
                   onUpdateCharacter={persistCharacterUpdate}
                   onDeleteCharacter={handleDeleteCharacter}
+                  worldviews={groupWorldviews}
+                  onSaveWorldview={(wv) => {
+                    const stamped = { ...wv, updatedAt: new Date().toISOString() };
+                    setGroupWorldviews((prev) =>
+                      prev.some((w) => w.id === stamped.id)
+                        ? prev.map((w) => (w.id === stamped.id ? stamped : w))
+                        : [stamped, ...prev]
+                    );
+                  }}
+                  onDeleteWorldview={(id) => {
+                    setGroupWorldviews((prev) => prev.filter((w) => w.id !== id));
+                  }}
                   presets={presets}
                   activePresetId={activePresetId}
                   onOpenModelHub={openModelHubWithContext}
@@ -4481,6 +4523,18 @@ export default function App() {
                   onAddCharacter={handleAddCharacter}
                   onUpdateCharacter={persistCharacterUpdate}
                   onDeleteCharacter={handleDeleteCharacter}
+                  worldviews={groupWorldviews}
+                  onSaveWorldview={(wv) => {
+                    const stamped = { ...wv, updatedAt: new Date().toISOString() };
+                    setGroupWorldviews((prev) =>
+                      prev.some((w) => w.id === stamped.id)
+                        ? prev.map((w) => (w.id === stamped.id ? stamped : w))
+                        : [stamped, ...prev]
+                    );
+                  }}
+                  onDeleteWorldview={(id) => {
+                    setGroupWorldviews((prev) => prev.filter((w) => w.id !== id));
+                  }}
                   presets={presets}
                   activePresetId={activePresetId}
                   onOpenModelHub={openModelHubWithContext}
@@ -5168,24 +5222,12 @@ export default function App() {
                 onOpenLtmView={() => navigateToTab('ltm')}
                 messageCount={totalMessages}
                 modelCount={models.length}
+                onBack={() => stepBackNavigation('ui')}
               />
           </KeepAliveTabLayer>
         )}
         </Suspense>
       </main>
-
-      {/* Fixed 4-Tab Native Bottom Dock */}
-      {showBottomDock && (
-        <BottomTabDock
-          activeTab={activeTab}
-          onSelectTab={(tab) => {
-            if (tab === 'settings') {
-              setSettingsInitialSection('general');
-            }
-            navigateToTab(tab);
-          }}
-        />
-      )}
 
       {/* Edge Gallery Slide-Over Navigation Drawer (Mounted lazily on first open) */}
       {(drawerEverOpened || drawerOpen) && (

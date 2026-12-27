@@ -11,34 +11,37 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.OutputStream;
+import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
-import java.net.ServerSocket;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Android on-device ZONOS3-Mini voice cloning engine powered by static ARM64 audio.cpp binaries
- * (libaudio_server.so / libaudio_cli.so) extracted into nativeLibraryDir.
+ * Android ZONOS3-Mini voice cloning engine powered by static ARM64 audio.cpp v0.9.9 CLI binary
+ * (libaudio_cli.so) extracted into nativeLibraryDir.
  */
 public final class KoraZonosVoiceEngine {
     private static final String TAG = "KoraZonosVoice";
     private static final String MODEL_SUBDIR = "voice_models/zonos3-mini";
     private static final String VOICES_SUBDIR = "voices";
     private static final int DEFAULT_SAMPLE_RATE = 44100;
+    private static final int LOG_TAIL_MAX_LINES = 50;
+    private static final long CLI_TIMEOUT_SECONDS = 180L;
 
     public interface DownloadProgressListener {
         void onProgress(String phase, int percent, double downloadedMb, double totalMb, String fileName);
@@ -81,7 +84,7 @@ public final class KoraZonosVoiceEngine {
         ),
         new ModelFileSpec(
             "zonos3.json",
-            "https://raw.githubusercontent.com/0xShug0/audio.cpp/main/model_specs/zonos3.json",
+            "https://raw.githubusercontent.com/0xShug0/audio.cpp/v0.9.9/model_specs/zonos3.json",
             100L
         ),
     };
@@ -98,8 +101,6 @@ public final class KoraZonosVoiceEngine {
     private final AtomicBoolean stopRequested = new AtomicBoolean(false);
     private volatile AudioTrack activeTrack = null;
     private volatile Process activeCliProcess = null;
-    private volatile Process serverProcess = null;
-    private volatile int serverPort = 0;
 
     public KoraZonosVoiceEngine(Context context, File vaultRoot) {
         this.appContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
@@ -122,7 +123,7 @@ public final class KoraZonosVoiceEngine {
     }
 
     public boolean isBinaryReady() {
-        return resolveNativeBinary("libaudio_cli.so") != null || resolveNativeBinary("libaudio_server.so") != null;
+        return resolveNativeBinary("libaudio_cli.so") != null;
     }
 
     public boolean isModelInstalled() {
@@ -151,7 +152,7 @@ public final class KoraZonosVoiceEngine {
             }
         }
         final boolean installed = missing.length() == 0;
-        final boolean binaryReady = cliBin != null || srvBin != null;
+        final boolean binaryReady = cliBin != null;
         final JSONObject obj = new JSONObject();
         obj.put("available", binaryReady);
         obj.put("binaryReady", binaryReady);
@@ -173,7 +174,7 @@ public final class KoraZonosVoiceEngine {
     public void downloadModels(AtomicBoolean cancelFlag, DownloadProgressListener listener) throws Exception {
         final File dir = getModelDir();
         if (!dir.exists() && !dir.mkdirs()) {
-            throw new IllegalStateException("ZONOS3 모델 폴더를 생성할 수 없습니다: " + dir.getAbsolutePath());
+            throw new IllegalStateException("목소리 모델 폴더를 생성할 수 없습니다: " + dir.getAbsolutePath());
         }
         final int totalFiles = ZONOS3_FILES.length;
         for (int i = 0; i < totalFiles; i++) {
@@ -206,7 +207,7 @@ public final class KoraZonosVoiceEngine {
             });
         }
         if (listener != null) {
-            listener.onProgress("ZONOS3-Mini 설치 완료", 100, 0.0, 0.0, "");
+            listener.onProgress("무료 목소리 모델 설치 완료", 100, 0.0, 0.0, "");
         }
     }
 
@@ -322,21 +323,22 @@ public final class KoraZonosVoiceEngine {
         final Process cli = activeCliProcess;
         if (cli != null) {
             try {
-                cli.destroyForcibly();
-            } catch (Throwable ignored) {}
+                cli.destroy();
+                if (!cli.waitFor(300, TimeUnit.MILLISECONDS)) {
+                    cli.destroyForcibly();
+                }
+            } catch (Throwable ignored) {
+                try {
+                    cli.destroyForcibly();
+                } catch (Throwable ignored2) {}
+            }
             activeCliProcess = null;
         }
     }
 
+    /** Kept for lifecycle compatibility with KoraOnDevicePlugin.handleOnDestroy(). */
     public void shutdownServer() {
-        final Process srv = serverProcess;
-        serverProcess = null;
-        serverPort = 0;
-        if (srv != null) {
-            try {
-                srv.destroyForcibly();
-            } catch (Throwable ignored) {}
-        }
+        stop();
     }
 
     public void synthesizeAndPlay(
@@ -352,17 +354,20 @@ public final class KoraZonosVoiceEngine {
             if (listener != null) listener.onCompleted();
             return;
         }
-        if (!isBinaryReady()) {
-            throw new IllegalStateException("안드로이드 온디바이스 ZONOS3-Mini 실행 바이너리가 설치되어 있지 않습니다.");
+        final File cliBin = resolveNativeBinary("libaudio_cli.so");
+        if (cliBin == null) {
+            throw new IllegalStateException("기기에서 바로 쓰는 목소리 실행 파일(libaudio_cli.so)이 설치되어 있지 않습니다.");
         }
         if (!isModelInstalled()) {
-            throw new IllegalStateException("모바일 온디바이스 ZONOS3-Mini 무료 복제 모델이 아직 설치되지 않았습니다. 보이스 스튜디오 구역 1에서 모델을 설치해 주세요.");
+            throw new IllegalStateException("무료 목소리 모델(ZONOS3-Mini)이 아직 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 내려받아 주세요.");
         }
 
+        // Cancel any previous synthesis or playback cleanly before entering synthLock
         stop();
-        stopRequested.set(false);
 
         synchronized (synthLock) {
+            stopRequested.set(false);
+
             final File voicesDir = getVoicesDir();
             if (!voicesDir.exists()) {
                 //noinspection ResultOfMethodCallIgnored
@@ -371,15 +376,12 @@ public final class KoraZonosVoiceEngine {
             final String safeId = sanitizeVoiceKey(rawVoiceId);
             final File refWavFile = resolveOrWriteReferenceWav(voicesDir, safeId, referenceWavBase64, referenceWavPath);
             if (refWavFile == null || !refWavFile.exists() || refWavFile.length() < 44L) {
-                throw new IllegalStateException("복제할 레퍼런스 WAV 음성 파일을 찾을 수 없습니다. 보이스 스튜디오에서 음성을 다시 등록해 주세요.");
+                throw new IllegalStateException("저장된 목소리 파일을 찾을 수 없습니다. 보이스 스튜디오에서 목소리를 다시 추가해 주세요.");
             }
 
             final File backboneFile = new File(getModelDir(), "backbone-ptq.gguf");
-            final File embCacheFile = new File(voicesDir, safeId + ".embedding.npy");
-
-            // Cache speaker embedding once per voice so subsequent lines synthesize much faster
-            if (!embCacheFile.exists() || embCacheFile.length() < 64L) {
-                extractSpeakerEmbeddingBestEffort(backboneFile, refWavFile, embCacheFile);
+            if (!backboneFile.exists() || !backboneFile.isFile()) {
+                throw new IllegalStateException("무료 목소리 모델 파일(backbone-ptq.gguf)을 찾을 수 없습니다.");
             }
 
             if (stopRequested.get()) {
@@ -387,45 +389,15 @@ public final class KoraZonosVoiceEngine {
                 return;
             }
 
-            byte[] wavBytes = null;
-            // Try persistent local server first for low latency; fall back to crash-isolated CLI
-            final File srvBin = resolveNativeBinary("libaudio_server.so");
-            if (srvBin != null) {
-                try {
-                    wavBytes = synthesizeViaPersistentServer(
-                        srvBin,
-                        backboneFile,
-                        voicesDir,
-                        cleanText,
-                        refWavFile,
-                        embCacheFile.exists() ? embCacheFile : null,
-                        speed
-                    );
-                } catch (Throwable srvErr) {
-                    Log.w(TAG, "libaudio_server.so failed, falling back to libaudio_cli.so: " + srvErr.getMessage());
-                    shutdownServer();
-                }
-            }
-            if ((wavBytes == null || wavBytes.length < 44) && !stopRequested.get()) {
-                final File cliBin = resolveNativeBinary("libaudio_cli.so");
-                if (cliBin == null) {
-                    throw new IllegalStateException("ZONOS3-Mini 음성 합성 엔진(libaudio_cli.so)을 찾을 수 없습니다.");
-                }
-                wavBytes = synthesizeViaCli(
-                    cliBin,
-                    backboneFile,
-                    cleanText,
-                    refWavFile,
-                    embCacheFile.exists() ? embCacheFile : null
-                );
-            }
+            // Single reliable execution path: one cold load via libaudio_cli.so writing directly to --out <wav>
+            final byte[] wavBytes = synthesizeViaCli(cliBin, backboneFile, cleanText, refWavFile);
 
             if (stopRequested.get()) {
                 if (listener != null) listener.onStopped();
                 return;
             }
             if (wavBytes == null || wavBytes.length < 44) {
-                throw new IllegalStateException("ZONOS3-Mini 음성 합성 결과가 비어 있습니다.");
+                throw new IllegalStateException("목소리 합성 결과가 비어 있습니다.");
             }
 
             playWavWithAudioTrack(wavBytes, listener);
@@ -466,221 +438,19 @@ public final class KoraZonosVoiceEngine {
         return target.exists() ? target : null;
     }
 
-    private void extractSpeakerEmbeddingBestEffort(File backboneFile, File refWavFile, File targetEmbFile) {
-        final File cliBin = resolveNativeBinary("libaudio_cli.so");
-        if (cliBin == null) return;
-        final File tmpDir = new File(appContext.getCacheDir(), "zonos_emb_" + System.currentTimeMillis());
-        try {
-            //noinspection ResultOfMethodCallIgnored
-            tmpDir.mkdirs();
-            final List<String> cmd = Arrays.asList(
-                cliBin.getAbsolutePath(),
-                "--task", "clon",
-                "--family", "zonos3",
-                "--model", backboneFile.getAbsolutePath(),
-                "--backend", "cpu",
-                "--voice-ref", refWavFile.getAbsolutePath(),
-                "--request-option", "encode_reference_only=true",
-                "--out-dir", tmpDir.getAbsolutePath()
-            );
-            final ProcessBuilder pb = new ProcessBuilder(cmd);
-            pb.directory(getModelDir());
-            pb.redirectErrorStream(true);
-            final Process proc = pb.start();
-            activeCliProcess = proc;
-            final String output = drainStream(proc.getInputStream());
-            final boolean finished = proc.waitFor(90, TimeUnit.SECONDS);
-            activeCliProcess = null;
-            if (!finished) {
-                proc.destroyForcibly();
-                return;
-            }
-            if (proc.exitValue() != 0) {
-                Log.w(TAG, "Speaker embedding pre-cache skipped (rc=" + proc.exitValue() + "): " + output);
-                return;
-            }
-            File found = new File(tmpDir, "zonos3_speaker_embedding.npy");
-            if (!found.exists()) {
-                final File[] files = tmpDir.listFiles();
-                if (files != null) {
-                    for (File f : files) {
-                        if (f.getName().toLowerCase(Locale.ROOT).endsWith(".npy")) {
-                            found = f;
-                            break;
-                        }
-                    }
-                }
-            }
-            if (found.exists() && found.length() >= 64L) {
-                copyFile(found, targetEmbFile);
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "Speaker embedding cache error: " + t.getMessage());
-        } finally {
-            deleteRecursively(tmpDir);
-        }
-    }
-
-    private int ensurePersistentServer(File srvBin, File backboneFile, File voicesDir) throws Exception {
-        if (serverProcess != null && serverProcess.isAlive() && serverPort > 0) {
-            return serverPort;
-        }
-        shutdownServer();
-        int port;
-        try (ServerSocket ss = new ServerSocket(0)) {
-            port = ss.getLocalPort();
-        }
-        final File cfgFile = new File(appContext.getCacheDir(), "zonos3-server-" + port + ".json");
-        final JSONObject sessionOpts = new JSONObject();
-        sessionOpts.put("zonos3.voice_cache_slots", 4);
-        sessionOpts.put("zonos3.encoder_backend", "cpu");
-        final JSONObject modelEntry = new JSONObject();
-        modelEntry.put("id", "zonos3");
-        modelEntry.put("family", "zonos3");
-        modelEntry.put("model", backboneFile.getAbsolutePath());
-        modelEntry.put("backend", "cpu");
-        modelEntry.put("session_options", sessionOpts);
-        final JSONObject cfgRoot = new JSONObject();
-        cfgRoot.put("models", new JSONArray().put(modelEntry));
-        try (FileOutputStream fos = new FileOutputStream(cfgFile)) {
-            fos.write(cfgRoot.toString(2).getBytes(StandardCharsets.UTF_8));
-        }
-
-        final int threads = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
-        final List<String> cmd = Arrays.asList(
-            srvBin.getAbsolutePath(),
-            "--host", "127.0.0.1",
-            "--port", String.valueOf(port),
-            "--no-ui",
-            "--backend", "cpu",
-            "--threads", String.valueOf(threads),
-            "--voice-dir", voicesDir.getAbsolutePath(),
-            "--model", backboneFile.getAbsolutePath(),
-            "--family", "zonos3",
-            "--config", cfgFile.getAbsolutePath()
-        );
-        final ProcessBuilder pb = new ProcessBuilder(cmd);
-        pb.directory(getModelDir());
-        pb.redirectErrorStream(true);
-        final Process proc = pb.start();
-        serverProcess = proc;
-        serverPort = port;
-        // Drain server logs in background so pipe never blocks
-        new Thread(() -> {
-            try {
-                drainStream(proc.getInputStream());
-            } catch (Throwable ignored) {}
-        }, "zonos3-srv-log").start();
-
-        final long deadline = System.currentTimeMillis() + 20_000L;
-        while (System.currentTimeMillis() < deadline) {
-            if (!proc.isAlive() || stopRequested.get()) {
-                shutdownServer();
-                throw new IllegalStateException("ZONOS3-Mini 내부 서버 프로세스가 조기 종료되었습니다.");
-            }
-            if (isServerHealthy(port)) {
-                return port;
-            }
-            Thread.sleep(250L);
-        }
-        shutdownServer();
-        throw new IllegalStateException("ZONOS3-Mini 내부 서버 준비 시간 초과");
-    }
-
-    private boolean isServerHealthy(int port) {
-        for (String path : new String[] { "/health", "/v1/models" }) {
-            HttpURLConnection c = null;
-            try {
-                c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + path).openConnection();
-                c.setConnectTimeout(1000);
-                c.setReadTimeout(1000);
-                c.setRequestMethod("GET");
-                final int code = c.getResponseCode();
-                if (code >= 200 && code < 400) return true;
-            } catch (Throwable ignored) {
-            } finally {
-                if (c != null) c.disconnect();
-            }
-        }
-        return false;
-    }
-
-    private byte[] synthesizeViaPersistentServer(
-        File srvBin,
-        File backboneFile,
-        File voicesDir,
-        String text,
-        File refWavFile,
-        File embFile,
-        float speed
-    ) throws Exception {
-        final int port = ensurePersistentServer(srvBin, backboneFile, voicesDir);
-        final JSONObject options = new JSONObject();
-        options.put("language", "ko");
-        options.put("text_normalization", "false");
-        if (embFile != null && embFile.exists()) {
-            options.put("speaker_embedding_file", embFile.getAbsolutePath());
-        }
-        final JSONObject payload = new JSONObject();
-        payload.put("model", "zonos3");
-        payload.put("input", text);
-        payload.put("text", text);
-        payload.put("response_format", "wav");
-        payload.put("voice_ref", refWavFile.getAbsolutePath());
-        if (speed > 0.4f && speed < 2.1f) {
-            payload.put("speed", speed);
-        }
-        payload.put("options", options);
-        final byte[] reqBody = payload.toString().getBytes(StandardCharsets.UTF_8);
-
-        for (String endpoint : new String[] { "/v1/audio/speech", "/synthesize" }) {
-            HttpURLConnection c = null;
-            try {
-                c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + endpoint).openConnection();
-                c.setConnectTimeout(5000);
-                c.setReadTimeout(120_000);
-                c.setRequestMethod("POST");
-                c.setDoOutput(true);
-                c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-                try (OutputStream os = c.getOutputStream()) {
-                    os.write(reqBody);
-                    os.flush();
-                }
-                final int code = c.getResponseCode();
-                if (code == 404) continue;
-                if (code < 200 || code >= 300) {
-                    final String err = c.getErrorStream() != null ? drainStream(c.getErrorStream()) : "";
-                    throw new IllegalStateException("서버 합성 오류 (" + code + "): " + err);
-                }
-                final byte[] respBytes = readAllBytes(c.getInputStream());
-                final String ct = c.getContentType() != null ? c.getContentType().toLowerCase(Locale.ROOT) : "";
-                if (ct.contains("application/json")) {
-                    final JSONObject j = new JSONObject(new String(respBytes, StandardCharsets.UTF_8));
-                    final String b64 = j.optString("audioBase64", j.optString("audio", ""));
-                    if (!b64.isEmpty()) {
-                        return Base64.decode(b64, Base64.DEFAULT);
-                    }
-                    throw new IllegalStateException("서버가 빈 오디오 응답을 반환했습니다.");
-                }
-                return respBytes;
-            } finally {
-                if (c != null) c.disconnect();
-            }
-        }
-        throw new IllegalStateException("ZONOS3-Mini 서버 합성 엔드포인트를 찾지 못했습니다.");
-    }
-
     private byte[] synthesizeViaCli(
         File cliBin,
         File backboneFile,
         String text,
-        File refWavFile,
-        File embFile
+        File refWavFile
     ) throws Exception {
         final File outDir = new File(appContext.getCacheDir(), "zonos_out_" + System.currentTimeMillis());
+        final File outWav = new File(outDir, "output.wav");
         try {
             //noinspection ResultOfMethodCallIgnored
             outDir.mkdirs();
+
+            final int threads = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
             final List<String> cmd = new ArrayList<>();
             cmd.add(cliBin.getAbsolutePath());
             cmd.add("--task");
@@ -691,49 +461,147 @@ public final class KoraZonosVoiceEngine {
             cmd.add(backboneFile.getAbsolutePath());
             cmd.add("--backend");
             cmd.add("cpu");
+            cmd.add("--threads");
+            cmd.add(String.valueOf(threads));
+            cmd.add("--session-option");
+            cmd.add("zonos3.encoder_backend=cpu");
             cmd.add("--text");
             cmd.add(text);
+            cmd.add("--voice-ref");
+            cmd.add(refWavFile.getAbsolutePath());
             cmd.add("--request-option");
             cmd.add("language=ko");
             cmd.add("--request-option");
             cmd.add("text_normalization=false");
-            if (embFile != null && embFile.exists() && embFile.length() >= 64L) {
-                cmd.add("--request-option");
-                cmd.add("speaker_embedding_file=" + embFile.getAbsolutePath());
-            } else {
-                cmd.add("--voice-ref");
-                cmd.add(refWavFile.getAbsolutePath());
-            }
-            cmd.add("--out-dir");
-            cmd.add(outDir.getAbsolutePath());
+            cmd.add("--out-format");
+            cmd.add("pcm16");
+            cmd.add("--out");
+            cmd.add(outWav.getAbsolutePath());
 
             final ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.directory(getModelDir());
             pb.redirectErrorStream(true);
+
+            final Map<String, String> env = pb.environment();
+            final String nativeLibDir = appContext.getApplicationInfo().nativeLibraryDir;
+            if (nativeLibDir != null && !nativeLibDir.isEmpty()) {
+                final String prevLd = env.get("LD_LIBRARY_PATH");
+                env.put(
+                    "LD_LIBRARY_PATH",
+                    (prevLd != null && !prevLd.isEmpty()) ? (nativeLibDir + ":" + prevLd) : nativeLibDir
+                );
+            }
+            final File cacheDir = appContext.getCacheDir();
+            if (cacheDir != null) {
+                env.put("TMPDIR", cacheDir.getAbsolutePath());
+            }
+
             final Process proc = pb.start();
             activeCliProcess = proc;
-            final String log = drainStream(proc.getInputStream());
-            final boolean finished = proc.waitFor(120, TimeUnit.SECONDS);
-            activeCliProcess = null;
-            if (!finished) {
-                proc.destroyForcibly();
-                throw new IllegalStateException("ZONOS3-Mini 음성 합성 시간이 초과되었습니다.");
-            }
-            if (proc.exitValue() != 0) {
-                throw new IllegalStateException("ZONOS3-Mini 합성 실패 (코드 " + proc.exitValue() + "): " + log.trim());
-            }
-            final File[] files = outDir.listFiles();
-            if (files != null) {
-                for (File f : files) {
-                    if (f.getName().toLowerCase(Locale.ROOT).endsWith(".wav") && f.length() >= 44L) {
-                        return readAllBytes(new FileInputStream(f));
+
+            // Collect stdout/stderr asynchronously on a daemon thread so pipe never blocks
+            // and the last 50 lines are always preserved even on signal termination.
+            final ArrayDeque<String> logRing = new ArrayDeque<>(LOG_TAIL_MAX_LINES + 2);
+            final Thread logThread = new Thread(() -> {
+                try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8)
+                )) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        final String trimmed = line.trim();
+                        if (trimmed.isEmpty()) continue;
+                        Log.d(TAG, trimmed);
+                        synchronized (logRing) {
+                            if (logRing.size() >= LOG_TAIL_MAX_LINES) {
+                                logRing.removeFirst();
+                            }
+                            logRing.addLast(trimmed);
+                        }
                     }
+                } catch (Throwable ignored) {
+                    // Stream closed on process exit/kill; keep collected lines intact
+                }
+            }, "zonos3-cli-log");
+            logThread.setDaemon(true);
+            logThread.start();
+
+            boolean finished = false;
+            try {
+                finished = proc.waitFor(CLI_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            } finally {
+                if (activeCliProcess == proc) {
+                    activeCliProcess = null;
                 }
             }
-            throw new IllegalStateException("ZONOS3-Mini 엔진이 WAV 출력 파일을 생성하지 않았습니다.");
+
+            if (!finished) {
+                try {
+                    proc.destroyForcibly();
+                } catch (Throwable ignored) {}
+                joinQuietly(logThread, 1500L);
+                if (stopRequested.get()) {
+                    return null;
+                }
+                final String logTail = formatLogTail(logRing);
+                throw new IllegalStateException(
+                    "목소리 생성 시간이 초과되었습니다." + (logTail.isEmpty() ? "" : "\n" + logTail)
+                );
+            }
+
+            joinQuietly(logThread, 2000L);
+            final int exitCode = proc.exitValue();
+            final String logTail = formatLogTail(logRing);
+
+            // Quietly treat SIGTERM(143) / SIGKILL(137) or any exit during user cancellation as normal stop
+            if (stopRequested.get()) {
+                return null;
+            }
+
+            if (exitCode != 0) {
+                final String reason;
+                if (!logTail.isEmpty()) {
+                    reason = logTail;
+                } else if (exitCode == 137) {
+                    reason = "메모리 부족으로 시스템이 작업을 종료했습니다 (SIGKILL · 코드 137)";
+                } else if (exitCode == 143) {
+                    reason = "외부 종료 신호(SIGTERM · 코드 143)로 중단되었습니다";
+                } else {
+                    reason = "엔진 로그 없음 (종료 코드 " + exitCode + ")";
+                }
+                Log.e(TAG, "libaudio_cli.so failed rc=" + exitCode + "\n" + reason);
+                throw new IllegalStateException("ZONOS3-Mini 합성 실패 (코드 " + exitCode + "): " + reason);
+            }
+
+            if (outWav.exists() && outWav.isFile() && outWav.length() >= 44L) {
+                return readAllBytes(new FileInputStream(outWav));
+            }
+            throw new IllegalStateException(
+                "목소리 음성 파일이 생성되지 않았습니다." + (logTail.isEmpty() ? "" : "\n" + logTail)
+            );
         } finally {
             deleteRecursively(outDir);
         }
+    }
+
+    private static void joinQuietly(Thread t, long timeoutMs) {
+        try {
+            t.join(timeoutMs);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static String formatLogTail(ArrayDeque<String> ring) {
+        final StringBuilder sb = new StringBuilder();
+        synchronized (ring) {
+            for (String line : ring) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(line);
+            }
+        }
+        return sb.toString().trim();
     }
 
     private void playWavWithAudioTrack(byte[] wavBytes, SynthesisListener listener) throws Exception {
@@ -769,7 +637,6 @@ public final class KoraZonosVoiceEngine {
 
         final byte[] pcm16Bytes;
         if (audioFormatCode == 3 && bitsPerSample == 32) {
-            // Convert IEEE float32 WAV to PCM_16BIT
             final int sampleCount = dataSize / 4;
             pcm16Bytes = new byte[sampleCount * 2];
             final ByteBuffer inBb = ByteBuffer.wrap(wavBytes, dataOffset, sampleCount * 4).order(ByteOrder.LITTLE_ENDIAN);
@@ -814,7 +681,6 @@ public final class KoraZonosVoiceEngine {
             if (stopRequested.get()) {
                 if (listener != null) listener.onStopped();
             } else {
-                // Allow hardware audio buffer tail to drain cleanly
                 try {
                     Thread.sleep(160L);
                 } catch (InterruptedException ignored) {}
@@ -833,15 +699,6 @@ public final class KoraZonosVoiceEngine {
         }
     }
 
-    private static String drainStream(InputStream is) {
-        try (InputStream in = is) {
-            final byte[] bytes = readAllBytes(in);
-            return new String(bytes, StandardCharsets.UTF_8);
-        } catch (Throwable t) {
-            return "";
-        }
-    }
-
     private static byte[] readAllBytes(InputStream is) throws Exception {
         try (InputStream in = is; ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             final byte[] buf = new byte[16384];
@@ -850,18 +707,6 @@ public final class KoraZonosVoiceEngine {
                 if (n > 0) bos.write(buf, 0, n);
             }
             return bos.toByteArray();
-        }
-    }
-
-    private static void copyFile(File src, File dst) throws Exception {
-        try (FileInputStream fis = new FileInputStream(src);
-             FileOutputStream fos = new FileOutputStream(dst)) {
-            final byte[] buf = new byte[16384];
-            int n;
-            while ((n = fis.read(buf)) >= 0) {
-                if (n > 0) fos.write(buf, 0, n);
-            }
-            fos.flush();
         }
     }
 

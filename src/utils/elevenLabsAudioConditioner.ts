@@ -580,6 +580,18 @@ export async function listLocalVoiceBlobs(): Promise<LocalVoiceBankRecord[]> {
   });
 }
 
+export async function renameLocalVoiceBlob(id: string, newName: string): Promise<LocalVoiceBankRecord | null> {
+  const cleanName = newName.trim();
+  if (!id || !cleanName) return null;
+  const existing = await getLocalVoiceBlob(id);
+  if (!existing) return null;
+  return saveLocalVoiceBlob({
+    ...existing,
+    name: cleanName,
+    updatedAt: Date.now(),
+  });
+}
+
 export async function deleteLocalVoiceBlob(id: string): Promise<void> {
   memoryVoiceFallback.delete(id);
   const db = await openVoiceBankDb();

@@ -77,14 +77,6 @@ import {
 import { CartridgeIcon, WorkspaceBrandIcon, WorkspaceOutlineIcon } from './CartridgeIcon';
 import { getWorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
 import { SegmentedControl, TactileSwitch } from './ui/RonaPrimitives';
-import {
-  getHwAccelModuleState,
-  installHwAccelModule,
-  setHwAccelModuleEnabled,
-  subscribeHwAccelModule,
-  uninstallHwAccelModule,
-  type HwAccelModuleState,
-} from '../utils/hwAccelModuleStore';
 
 interface CartridgeVaultModalProps {
   open: boolean;
@@ -356,19 +348,13 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
   const [installedTagData, setInstalledTagData] = useState<RonaTagDataPackageMeta | null>(() =>
     getInstalledTagDataPackage()
   );
-  const [hwAccelMod, setHwAccelMod] = useState<HwAccelModuleState>(() => getHwAccelModuleState());
   const [remoteTagData, setRemoteTagData] = useState<RonaTagDataRemoteRelease | null>(null);
   const [tagDataBusy, setTagDataBusy] = useState<boolean>(
     () => Boolean(getGlobalOtaDownloadSnapshot(GLOBAL_TAG_DATA_KEY)?.active)
   );
 
   useEffect(() => {
-    const unsubOta = subscribeRonaModules(setInstalledModules);
-    const unsubHw = subscribeHwAccelModule(setHwAccelMod);
-    return () => {
-      unsubOta();
-      unsubHw();
-    };
+    return subscribeRonaModules(setInstalledModules);
   }, []);
 
   const handleRefreshOtaCatalog = useCallback(async (silent = false) => {
@@ -507,9 +493,11 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
       }
     >();
     for (const c of otaCatalog) {
+      if (c.id === 'rona-mod-device-sync' || c.slot === 'device_sync') continue;
       map.set(c.id, { id: c.id, catalog: c });
     }
     for (const inst of installedModules) {
+      if (inst.moduleId === 'rona-mod-device-sync' || inst.slot === 'device_sync') continue;
       const cur = map.get(inst.moduleId);
       map.set(inst.moduleId, { id: inst.moduleId, catalog: cur?.catalog, installed: inst });
     }
@@ -804,7 +792,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
       void refreshPcRuntime();
       void reconcileGlobalApkDownloadFromNative(
         GLOBAL_GAMENATIVE_APK_KEY,
-        'GameNative PC 런타임',
+        'GameNative PC 게임 실행기',
         (pcRuntime?.approxSizeMb || 120) * 1024 * 1024
       ).then(() => {
         applyGlobalDownloadSnapshots(getAllGlobalOtaDownloadSnapshots());
@@ -1379,79 +1367,6 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                       })}
                     </div>
                   )}
-
-                  {/* Optional Hexagon NPU Settings Module (Mobile only) */}
-                  {!isDesktopApp() && !storeQuery.trim() && (storeCategory === 'explore' || storeCategory === 'engine_voice' || (storeCategory === 'installed' && hwAccelMod.installed)) && (
-                  <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.07] space-y-2">
-                    <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                      하드웨어 가속
-                    </p>
-                    <div className="kora-glass-tile rounded-2xl p-3 flex items-center justify-between gap-3">
-                      <div className="min-w-0 space-y-0.5 flex-1">
-                        <span className="text-sm font-semibold text-slate-900 dark:text-white block truncate">
-                          Hexagon NPU
-                        </span>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                          이미지 NPU 가속 · 온디바이스 설정
-                        </p>
-                        <p className="text-[11px] text-[var(--kora-text-muted)] tabular-nums">
-                          {hwAccelMod.installed
-                            ? hwAccelMod.enabled
-                              ? `v${hwAccelMod.version} · 설치됨`
-                              : `v${hwAccelMod.version} · 일시 중지`
-                            : '미설치'}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {!hwAccelMod.installed ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setErrorMsg(null);
-                              setHwAccelMod(installHwAccelModule());
-                              setNotice('Hexagon NPU 설정 모듈을 설치했습니다.');
-                            }}
-                            className="kora-btn-primary kora-press h-8 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1"
-                          >
-                            <CloudDownload className="w-3.5 h-3.5 shrink-0" />
-                            <span>설치</span>
-                          </button>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setErrorMsg(null);
-                                const next = setHwAccelModuleEnabled(!hwAccelMod.enabled);
-                                setHwAccelMod(next);
-                                setNotice(
-                                  next.enabled
-                                    ? 'Hexagon NPU 설정 모듈을 사용하도록 전환했습니다.'
-                                    : 'Hexagon NPU 설정 모듈을 일시 중지했습니다.'
-                                );
-                              }}
-                              className="kora-btn-tonal kora-press h-8 px-3 rounded-xl text-xs font-semibold"
-                            >
-                              {hwAccelMod.enabled ? '사용 중' : '켜기'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setErrorMsg(null);
-                                setHwAccelMod(uninstallHwAccelModule());
-                                setNotice('Hexagon NPU 설정 모듈을 삭제했습니다.');
-                              }}
-                              className="kora-btn-glass kora-press h-8 px-2.5 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-300 inline-flex items-center gap-1"
-                            >
-                              <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                              <span>삭제</span>
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  )}
                 </div>
               )}
 
@@ -1734,7 +1649,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                   <div className="pt-4 mt-2 border-t border-slate-200/80 dark:border-white/[0.08] space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                        추가 런타임
+                        추가 실행 도구
                       </span>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">
                         미설치 시 용량 0 MB
@@ -1749,7 +1664,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                           </WorkspaceOutlineIcon>
                           <div className="min-w-0">
                             <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                              GameNative PC 런타임
+                              GameNative PC 게임 실행기
                             </p>
                             <p className="text-[11px] text-slate-500 dark:text-slate-400">
                               PC 게임 실행 · 실시간 치트 및 한글 입력 지원

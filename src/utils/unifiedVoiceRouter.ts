@@ -860,7 +860,7 @@ async function synthesizeAndPlaySingleText(
     }
     if (!zonosStatus?.ready && !zonosStatus?.installed) {
       throw new Error(
-        '모바일 온디바이스 ZONOS3-Mini 무료 복제 모델이 아직 설치되지 않았습니다. 보이스 스튜디오 구역 1에서 모델을 설치해 주세요.'
+        '무료 목소리 모델(ZONOS3-Mini)이 아직 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 내려받아 주세요.'
       );
     }
     const voiceKey = resolved.localVoiceBlobId || resolved.voiceBankId || character?.id || 'default_voice';
@@ -868,7 +868,7 @@ async function synthesizeAndPlaySingleText(
     const refPath = localBlob?.savedFilePath || '';
     if (!refBase64 && !refPath) {
       throw new Error(
-        '휴대폰에 저장된 복제용 WAV 음성 샘플이 없습니다. 보이스 스튜디오 구역 1에서 음성 파일을 등록해 주세요.'
+        '저장된 내 목소리 파일이 없습니다. 보이스 스튜디오에서 목소리를 먼저 추가해 주세요.'
       );
     }
     emitTtsState({
@@ -876,14 +876,14 @@ async function synthesizeAndPlaySingleText(
       speaking: true,
       engineLabel: resolved.label.includes('ZONOS3')
         ? resolved.label
-        : '온디바이스 ZONOS3-Mini 복제 음성',
+        : '기기에서 바로 사용 · ZONOS3-Mini',
     });
     const chunks = splitKoreanSpeakableChunks(speakable, 160);
     for (const chunk of chunks) {
       if (generation !== activePlaybackGeneration) return true;
       const normalizedChunk = normalizeKoreanTextForLocalTts(chunk);
       if (!normalizedChunk) continue;
-      await KoraOnDevice.synthesizeZonosClone({
+      const res = await KoraOnDevice.synthesizeZonosClone({
         text: normalizedChunk,
         voiceId: voiceKey,
         referenceWavBase64: refBase64,
@@ -891,6 +891,9 @@ async function synthesizeAndPlaySingleText(
         speed: resolved.speed,
         requestId: `zonos-tts-${generation}`,
       });
+      if (res?.cancelled || generation !== activePlaybackGeneration) {
+        return true;
+      }
     }
     return true;
   };
@@ -901,16 +904,16 @@ async function synthesizeAndPlaySingleText(
     return;
   }
 
-  // 1.5) Android 온디바이스 ZONOS3-Mini 무료 음성 복제 (휴대폰 단독 0크레딧)
+  // 1.5) Android 기기 내 ZONOS3-Mini 무료 목소리 합성
   if (resolved.route === 'ondevice_zonos3_clone') {
     const ok = await runOndeviceZonosClone();
     if (ok) return;
     throw new Error(
-      '모바일 온디바이스 ZONOS3-Mini 복제는 Android 앱에서 지원됩니다. PC 서버를 연결하거나 일레븐랩스 보이스를 사용해 주세요.'
+      '무료 목소리 기기 합성은 Android 앱에서 지원됩니다. PC 연결 또는 일레븐랩스 목소리를 사용해 주세요.'
     );
   }
 
-  // 2) PC 서버 TTS (ZONOS3-Mini 복제 / Supertonic-3 한국어 / 외부 복제)
+  // 2) PC 서버 TTS (ZONOS3-Mini / Supertonic-3 한국어 / 외부 서버)
   if (resolved.usesPcServer) {
     if (!allowPcNow) {
       if (explicitCloned) {
@@ -924,7 +927,7 @@ async function synthesizeAndPlaySingleText(
           return;
         }
         throw new Error(
-          '무료 복제 보이스 발화를 위해 PC 데스크톱 서버와 ZONOS3-Mini 모델을 연결해 주세요. 기기 단독 발화는 구역 2 실시간 장착 또는 구역 3 오프라인 기본 화자를 사용해 주세요.'
+          '내 목소리를 재생하려면 무료 목소리 모델을 내려받거나 PC 연결을 확인해 주세요.'
         );
       }
     } else {
@@ -965,9 +968,9 @@ async function synthesizeAndPlaySingleText(
         }
       } catch (err) {
         if (explicitCloned && !(cfg.elevenLabsApiKey && resolved.elevenLabsVoiceId)) {
-          const detail = err instanceof Error ? err.message : 'PC 복제 엔진 응답 실패';
+          const detail = err instanceof Error ? err.message : 'PC 음성 서버 응답 실패';
           throw new Error(
-            `PC ZONOS3-Mini 복제 음성 합성에 실패했습니다. PC 서버 실행 및 ZONOS3-Mini 설치 상태를 확인해 주세요. (${detail})`
+            `PC 목소리 합성에 실패했습니다. PC 연결과 ZONOS3-Mini 설치 상태를 확인해 주세요. (${detail})`
           );
         }
       }
@@ -989,14 +992,14 @@ async function synthesizeAndPlaySingleText(
     }
     if (explicitCloned) {
       throw new Error(
-        '복제 보이스를 재생할 PC ZONOS3-Mini 엔진이 연결되어 있지 않습니다. PC 서버 연결 후 다시 시도하거나 구역 2에서 일레븐랩스 실시간 장착을 선택해 주세요.'
+        '선택한 목소리를 재생할 수 없습니다. 무료 목소리 모델을 설치하거나 PC 연결·일레븐랩스 설정을 확인해 주세요.'
       );
     }
   }
 
   if (generation !== activePlaybackGeneration) return;
 
-  // 3) Android 온디바이스 Supertonic-3 한국어 (한국어 발음 정규화기 필수 통과)
+  // 3) Android 기기 내 기본 한국어 목소리 (한국어 발음 정규화기 필수 통과)
   if (
     resolved.route === 'ondevice_supertonic3_ko' ||
     (cfg.ttsProvider !== 'mlkit_system' && cfg.ttsProvider !== 'browser_web_speech')
@@ -1005,7 +1008,7 @@ async function synthesizeAndPlaySingleText(
       emitTtsState({
         activeItemId: currentTtsState.activeItemId,
         speaking: true,
-        engineLabel: `온디바이스 Supertonic-3 · 한국어 화자 ${resolved.supertonicSpeakerId + 1}`,
+        engineLabel: `기본 한국어 목소리 · 화자 ${resolved.supertonicSpeakerId + 1}`,
       });
       const chunks = splitKoreanSpeakableChunks(speakable, 200);
       for (const chunk of chunks) {
@@ -1027,11 +1030,11 @@ async function synthesizeAndPlaySingleText(
     // 무단 시스템 TTS 폴백 전면 차단: 명시적으로 mlkit_system / browser_web_speech를 고르지 않았다면 명확한 사유 에러 반환
     if (nativeAndroid) {
       throw new Error(
-        '온디바이스 Supertonic-3 한국어 음성 모델이 아직 설치되지 않았습니다. 보이스 스튜디오 구역 3에서 Supertonic-3 모델을 설치하거나, 구역 2에서 일레븐랩스 보이스를 장착해 주세요.'
+        '기본 한국어 목소리 모델이 아직 설치되지 않았습니다. 보이스 스튜디오에서 모델을 내려받거나 일레븐랩스 목소리를 선택해 주세요.'
       );
     }
     throw new Error(
-      '사용 가능한 한국어 음성 엔진이 준비되지 않았습니다. PC 서버 연결 후 Supertonic-3·ZONOS3-Mini 모델을 설치하거나 일레븐랩스 보이스를 장착해 주세요.'
+      '사용 가능한 한국어 목소리가 준비되지 않았습니다. PC 연결 후 목소리 모델을 설치하거나 일레븐랩스 목소리를 선택해 주세요.'
     );
   }
 

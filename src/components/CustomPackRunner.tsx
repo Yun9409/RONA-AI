@@ -7,6 +7,10 @@ import {
 } from '../data/koreanTagCsv';
 import { buildRonaBootstrapScript } from '../sdk/ronaBridgeBootstrap';
 import {
+  loadMiniAppAllowAllOrigins,
+  loadMiniAppAllowedOrigins,
+} from './settings/MiniAppPermissionsView';
+import {
   buildRonaSandboxedSrcDoc,
   loadRonaExtensionFromIdb,
   type RonaExtensionBundle,
@@ -339,6 +343,8 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
         extensionId: pack.id,
         bundledPaths: extBundle.bundledPaths || Object.keys(extBundle.files || {}),
         initialTheme: resolveEffectiveTheme(settingsRef.current.theme),
+        allowAllOrigins: loadMiniAppAllowAllOrigins(),
+        allowedOrigins: loadMiniAppAllowedOrigins(),
       });
       setHtmlDoc(buildRonaSandboxedSrcDoc(extBundle, bootstrap));
     };
@@ -1253,6 +1259,8 @@ const SingleBackgroundModuleFrame: React.FC<{
           extensionId: record.packId,
           bundledPaths: bundle.bundledPaths || Object.keys(bundle.files || {}),
           initialTheme: resolveEffectiveTheme(settingsRef.current.theme),
+          allowAllOrigins: loadMiniAppAllowAllOrigins(),
+          allowedOrigins: loadMiniAppAllowedOrigins(),
         });
         setHtmlDoc(buildRonaSandboxedSrcDoc(bundle, bootstrap));
       })

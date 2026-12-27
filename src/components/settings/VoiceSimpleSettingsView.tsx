@@ -51,7 +51,7 @@ interface VoiceSimpleSettingsViewProps {
 
 const OFFLINE_KO_SPEAKERS = Array.from({ length: 10 }, (_, idx) => ({
   id: idx,
-  label: `오프라인 한국어 화자 ${idx + 1}`,
+  label: `기본 한국어 목소리 ${idx + 1}`,
 }));
 
 interface QuoteScopeOption {
@@ -198,20 +198,20 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
           v.id === activeCharacter?.voiceProfile?.localVoiceBlobId ||
           v.pcVoiceBankId === activeCharacter?.voiceProfile?.voiceBankId
       );
-      if (localMatch) return `복제 보이스 · ${localMatch.name}`;
+      if (localMatch) return `내 목소리 · ${localMatch.name}`;
       const pcMatch = pcVoices.find((v) => v.id === activeCharacter?.voiceProfile?.voiceBankId);
-      if (pcMatch) return `복제 보이스 · ${pcMatch.name}`;
-      return '내 복제 보이스';
+      if (pcMatch) return `내 목소리 · ${pcMatch.name}`;
+      return '내 목소리';
     }
     if (voiceCfg.ttsProvider === 'elevenlabs_direct') {
       const id = activeCharacter?.voiceProfile?.elevenLabsVoiceId || voiceCfg.elevenLabsVoiceId;
       const found = elVoices.find((v) => v.voiceId === id);
-      return found ? `일레븐랩스 · ${found.name}` : '일레븐랩스 실시간 보이스';
+      return found ? `일레븐랩스 · ${found.name}` : '일레븐랩스 목소리';
     }
     const spk = Number.isFinite(voiceCfg.supertonicSpeakerId)
       ? Math.max(0, Math.min(9, Math.round(voiceCfg.supertonicSpeakerId)))
       : 0;
-    return `오프라인 한국어 화자 ${spk + 1}`;
+    return `기본 한국어 목소리 ${spk + 1}`;
   }, [voiceCfg, localVoices, pcVoices, elVoices, activeCharacter]);
 
   const handleEquipClonedVoice = (params: {
@@ -241,7 +241,7 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
       });
     }
     setPickerOpen(false);
-    showToast(`'${params.name}' 복제 보이스로 전환했습니다.`);
+    showToast(`'${params.name}' 목소리로 변경했습니다.`);
   };
 
   const handleEquipOfflineSpeaker = (speakerId: number) => {
@@ -261,7 +261,7 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
       });
     }
     setPickerOpen(false);
-    showToast(`오프라인 한국어 화자 ${speakerId + 1}로 전환했습니다.`);
+    showToast(`기본 한국어 목소리 ${speakerId + 1}로 변경했습니다.`);
   };
 
   const handleEquipElevenLabs = (voice: ElevenLabsAccountVoiceItem) => {
@@ -341,7 +341,7 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <h1 className="text-[18px] font-bold text-[var(--kora-text)]">한국어 음성 설정</h1>
+          <h1 className="text-[17px] font-bold text-[var(--kora-text)]">음성 설정</h1>
         </header>
 
         {/* 1. Default Voice Slot */}
@@ -539,7 +539,7 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
               <div className="space-y-2">
                 <div className="flex items-center justify-between px-1">
                   <span className="text-xs font-semibold text-[var(--kora-text-muted)]">
-                    내 복제 보이스 · 무료
+                    내 목소리 · 무료로 사용
                   </span>
                   <button
                     type="button"
@@ -560,7 +560,7 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
                 </div>
                 {localVoices.length === 0 && pcVoices.length === 0 ? (
                   <p className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-3.5 text-xs text-[var(--kora-text-muted)]">
-                    등록된 복제 보이스가 없습니다. 음성 파일을 추가하거나 보이스 스튜디오에서 추출해 주세요.
+                    저장된 내 목소리가 없습니다. 음성 파일을 추가하거나 보이스 스튜디오에서 등록해 주세요.
                   </p>
                 ) : (
                   <div className="space-y-1.5">
@@ -582,11 +582,9 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
                           <p className="text-sm font-semibold text-[var(--kora-text)] truncate">
                             {v.name}
                           </p>
-                          {v.savedFilePath && (
-                            <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
-                              {v.savedFilePath}
-                            </p>
-                          )}
+                          <p className="text-[11px] text-[var(--kora-text-muted)] tabular-nums">
+                            {v.durationSec ? `${v.durationSec.toFixed(1)}초` : '내 목소리'}
+                          </p>
                         </div>
                         <span className="text-[11px] font-semibold text-[var(--kora-accent-text)] shrink-0">
                           장착
@@ -623,7 +621,7 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
               {/* Offline Speakers 1~10 */}
               <div className="space-y-2">
                 <span className="px-1 text-xs font-semibold text-[var(--kora-text-muted)]">
-                  오프라인 한국어 화자 10종 · 무료
+                  기본 한국어 목소리 10종 · 무료로 사용
                 </span>
                 <div className="grid grid-cols-2 gap-2">
                   {OFFLINE_KO_SPEAKERS.map((spk) => {

@@ -3975,6 +3975,8 @@ export default function App() {
               models={models}
               settings={settings}
               cartridges={visibleCartridges}
+              characters={characters}
+              activeCharId={activeCharId}
               latestChat={latestChatPreview}
               activePresetName={presets.find((p) => p.id === activePresetId)?.name}
               presetCount={presets.length}
@@ -3983,6 +3985,41 @@ export default function App() {
               onOpenApp={(app, origin, accent) =>
                 triggerHomeDropletLaunch(origin, accent || '#0284C7', () =>
                   navigateToTab(app)
+                )
+              }
+              onSelectCharacterAndChat={(charId, origin) =>
+                triggerHomeDropletLaunch(origin, '#0284C7', () => {
+                  setActiveCharId(charId);
+                  navigateToTab('chat');
+                })
+              }
+              onStartNewChat={(origin) =>
+                triggerHomeDropletLaunch(origin, '#0284C7', () => {
+                  const targetChar =
+                    characters.find((c) => c.id === activeCharId) || characters[0];
+                  if (targetChar) {
+                    const existing = sessionsByChar[targetChar.id] || [];
+                    const fresh = createInitialSessionForChar(targetChar, undefined, {
+                      forceUniqueId: true,
+                    });
+                    fresh.name = `새 대화 #${existing.length + 1}`;
+                    fresh.updatedAt = new Date().toISOString();
+                    setSessionsByChar((prev) => ({
+                      ...prev,
+                      [targetChar.id]: [fresh, ...(prev[targetChar.id] || [])],
+                    }));
+                    setActiveSessionByChar((prev) => ({
+                      ...prev,
+                      [targetChar.id]: fresh.id,
+                    }));
+                    setActiveCharId(targetChar.id);
+                  }
+                  navigateToTab('chat');
+                })
+              }
+              onOpenWorkshop={(origin) =>
+                triggerHomeDropletLaunch(origin, '#0284C7', () =>
+                  navigateToTab('workshop')
                 )
               }
               onLaunchCartridge={(pack, origin) =>

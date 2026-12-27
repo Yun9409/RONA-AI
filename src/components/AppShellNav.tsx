@@ -2,17 +2,14 @@ import React, { memo } from 'react';
 import {
   Cpu,
   Home,
-  LayoutGrid,
   MessageCircle,
   Monitor,
   Moon,
   PackagePlus,
-  Server,
   Settings,
   Store,
   Sun,
   X,
-  Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { KoraCartridge } from '../types/cartridge';
@@ -108,13 +105,10 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
     onSelectHome,
     onLaunchCartridge,
     onOpenSettings,
-    onOpenServerHub,
-    onOpenHwAccel,
     onOpenVault,
     onCycleTheme,
   }) => {
     const { t } = useI18n();
-    const isDesktop = isDesktopApp();
     useOverlayBackHandler(open, onClose);
 
     const themeLabel =
@@ -184,7 +178,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                         {t('nav.settings')}
                       </p>
                       <p className="text-[11px] text-[var(--kora-text-muted)] line-clamp-2 leading-snug">
-                        앱 환경 및 API 관리
+                        기본 설정 및 연결
                       </p>
                     </div>
                   </button>
@@ -202,10 +196,10 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                     </WorkspaceOutlineIcon>
                     <div className="min-w-0 space-y-0.5">
                       <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
-                        모델
+                        AI 모델
                       </p>
                       <p className="text-[11px] text-[var(--kora-text-muted)] line-clamp-2 leading-snug">
-                        로컬 모델 및 허브 관리
+                        기기 모델 및 외부 연결
                       </p>
                     </div>
                   </button>
@@ -226,7 +220,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                         {t('nav.apps')}
                       </p>
                       <p className="text-[11px] text-[var(--kora-text-muted)] line-clamp-2 leading-snug">
-                        워크스페이스 추가·관리
+                        미니앱 추가·관리
                       </p>
                     </div>
                   </button>
@@ -281,62 +275,10 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                     <div className="min-w-0 flex-1">
                       <p className="text-[13px] font-semibold truncate">{t('nav.home')}</p>
                       <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
-                        전체 워크스페이스 보기
+                        최근 대화 · 캐릭터 · 내 앱
                       </p>
                     </div>
                   </button>
-
-                  {onOpenServerHub && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenServerHub();
-                      }}
-                      aria-current={activeTab === 'server_hub' ? 'page' : undefined}
-                      className={`kora-press w-full min-h-[48px] px-2.5 py-2 rounded-[14px] flex items-center gap-3 text-left transition-colors ${
-                        activeTab === 'server_hub'
-                          ? 'kora-glass-pill text-[var(--kora-accent-text)] font-semibold'
-                          : 'text-[var(--kora-text)] hover:bg-[var(--kora-surface-2)]'
-                      }`}
-                    >
-                      <WorkspaceOutlineIcon accent="#0284C7" size="nav">
-                        <Server className="w-4 h-4" strokeWidth={1.85} />
-                      </WorkspaceOutlineIcon>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[13px] font-semibold truncate">서버 · 기기 연동</p>
-                        <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
-                          {isDesktop ? '내장 CUDA · 모바일 노드 · 동기화' : 'PC 서버 · 노드 공유 · 동기화'}
-                        </p>
-                      </div>
-                    </button>
-                  )}
-
-                  {!isDesktop && onOpenHwAccel && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenHwAccel();
-                      }}
-                      aria-current={activeTab === 'hw_accel' ? 'page' : undefined}
-                      className={`kora-press w-full min-h-[48px] px-2.5 py-2 rounded-[14px] flex items-center gap-3 text-left transition-colors ${
-                        activeTab === 'hw_accel'
-                          ? 'kora-glass-pill text-[var(--kora-accent-text)] font-semibold'
-                          : 'text-[var(--kora-text)] hover:bg-[var(--kora-surface-2)]'
-                      }`}
-                    >
-                      <WorkspaceOutlineIcon accent="#7C3AED" size="nav">
-                        <Zap className="w-4 h-4" strokeWidth={1.85} />
-                      </WorkspaceOutlineIcon>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[13px] font-semibold truncate">Hexagon NPU</p>
-                        <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
-                          하드웨어 가속 설정
-                        </p>
-                      </div>
-                    </button>
-                  )}
 
                   {cartridges.map((pack) => {
                     const active = isCartridgeTabActive(pack, activeTab, activePackId);
@@ -411,8 +353,8 @@ const BOTTOM_DOCK_ITEMS: ReadonlyArray<{
   label: string;
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }> = [
+  { id: 'home', label: '홈', icon: Home },
   { id: 'chat', label: '대화', icon: MessageCircle },
-  { id: 'home', label: '내 앱', icon: LayoutGrid },
   { id: 'store', label: '스토어', icon: Store },
   { id: 'settings', label: '설정', icon: Settings },
 ];

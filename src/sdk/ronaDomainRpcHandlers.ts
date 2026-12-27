@@ -17,6 +17,7 @@ import {
 import type {
   CharacterCard,
   EngineSettings,
+  GroupWorldview,
   KoraCustomAgent,
   KoraCustomSkill,
   LocalModel,
@@ -38,7 +39,18 @@ import {
 } from '../utils/cardExport';
 import { parseCharacterFile } from '../utils/fileParsers';
 import { downloadBlobCrossPlatform } from '../utils/nativeFileDownload';
-import { extractJsonFromLlm } from '../utils/presetUtils';
+import { applyPresetSampling, extractJsonFromLlm } from '../utils/presetUtils';
+import {
+  buildCopilotSystemPrompt,
+  buildCopilotUserPrompt,
+  detectCopilotResponseIssue,
+  detectProposalConflicts,
+  mergeCopilotProposal,
+  parseCopilotResponseSafe,
+  type CopilotMessage,
+  type WorkshopCopilotProposal,
+} from '../utils/workshopCopilot';
+import { getUnifiedRagEngine, syncUnifiedRagIndex } from '../utils/unifiedRagEngine';
 import { loadTokensFromDevice, saveTokensToDevice } from '../utils/tokenVault';
 import {
   composeAgentSystemPrompt,
@@ -61,6 +73,7 @@ import {
   getLocalVoiceBlob,
   listLocalVoiceBlobs,
   registerConditionedVoice,
+  renameLocalVoiceBlob,
   syncLocalVoiceBlobToPcServer,
 } from '../utils/elevenLabsAudioConditioner';
 import { fetchElevenLabsAccountVoices } from '../utils/elevenLabsVoicesClient';
@@ -150,6 +163,9 @@ import {
 import {
   getActiveAiCoreRuntimeInfo,
   refreshAiCoreStatus,
+  registerBackgroundLlmController,
+  runWithLocalLlmLifecycle,
+  unregisterBackgroundLlmController,
 } from '../utils/onDeviceLifecycle';
 import { hasPcServerConfigured } from '../utils/pcServerClient';
 import { isExternalCloudApiLlm } from '../utils/pcServerRouting';
@@ -203,6 +219,7 @@ export interface DomainRpcHostDeps extends DomainRpcV15Deps {
 
 const GALLERY_FAVORITES_LS_KEY = 'rona_gallery_favorites_v1';
 const pausedHubDownloadsMap = new Map<string, HubDownloadItem>();
+let activeWorkshopCopilotAbort: AbortController | null = null;
 
 function readGalleryFavorites(): Set<string> {
   try {
@@ -974,6 +991,32 @@ export async function handleDomainExtensionRpc(
           await deleteLocalVoiceBlob(voiceId).catch(() => undefined);
         }
         return { handled: true, result: { ok: true } };
+      }
+
+      case 'voice.renameVoice': {
+        const voiceId = String(params.voiceId || '').trim();
+        const newName = String(params.name || '').trim();
+        if (!voiceId || !newName) {
+          return { handled: true, result: { ok: false, error: '변경할 목소리 이름을 입력해 주세요.' } };
+        }
+        const updated = await renameLocalVoiceBlob(voiceId, newName);
+        if (!updated) {
+          return { handled: true, result: { ok: false, error: '이름을 변경할 목소리를 찾지 못했습니다.' } };
+        }
+        // Keep character voiceProfile sampleLabel synchronized
+        for (const ch of deps.getCharacters()) {
+          if (ch.voiceProfile?.localVoiceBlobId === voiceId) {
+            deps.onUpdateCharacter?.({
+              ...ch,
+              voiceProfile: {
+                ...ch.voiceProfile,
+                sampleLabel: updated.name,
+              },
+              updatedAt: new Date().toISOString(),
+            });
+          }
+        }
+        return { handled: true, result: { ok: true, voiceId: updated.id, name: updated.name } };
       }
 
       case 'voice.pullElevenLabs': {
@@ -2168,6 +2211,10 @@ export async function handleDomainExtensionRpc(
               }))
             : existing?.assets || [],
           voiceProfile: (raw.voiceProfile as CharacterVoiceProfile | undefined) ?? existing?.voiceProfile,
+          worldviewId:
+            typeof (raw as { worldviewId?: string }).worldviewId === 'string'
+              ? (raw as { worldviewId?: string }).worldviewId
+              : existing?.worldviewId,
           updatedAt: nowIso,
         };
         if (existing) {
@@ -2223,6 +2270,285 @@ export async function handleDomainExtensionRpc(
           await exportCharacterCardJson(fullCard);
         }
         return { handled: true, result: { ok: true, downloaded: true, fileName: `${found.name}.${format}` } };
+      }
+      case 'workshop.listWorldviews': {
+        return {
+          handled: true,
+          result: deps.getWorldviews?.() || [],
+        };
+      }
+      case 'workshop.saveWorldview': {
+        const raw = (params.worldview || params) as Partial<GroupWorldview>;
+        const name = String(raw?.name || '').trim();
+        if (!name) throw new Error('세계관 이름이 필요합니다.');
+        const existingList = deps.getWorldviews?.() || [];
+        const existing = raw.id ? existingList.find((w) => w.id === raw.id) : undefined;
+        const nowIso = new Date().toISOString();
+        const nextWv: GroupWorldview = {
+          ...(existing || {
+            id: raw.id || `wv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name,
+            description: '',
+            scenario: '',
+            lorebook: [],
+            loreSettings: {
+              scanDepth: 6,
+              tokenBudget: 1500,
+              recursiveScanning: true,
+              fullWordMatching: false,
+            },
+            updatedAt: nowIso,
+          }),
+          name,
+          description: typeof raw.description === 'string' ? raw.description : existing?.description || '',
+          scenario: typeof raw.scenario === 'string' ? raw.scenario : existing?.scenario || '',
+          lorebook: Array.isArray(raw.lorebook) ? raw.lorebook : existing?.lorebook || [],
+          updatedAt: nowIso,
+        };
+        deps.onSaveWorldview?.(nextWv);
+        return { handled: true, result: { ok: true, worldview: nextWv, isNew: !existing } };
+      }
+      case 'workshop.abortCopilot': {
+        if (activeWorkshopCopilotAbort) {
+          try {
+            activeWorkshopCopilotAbort.abort();
+          } catch {}
+          activeWorkshopCopilotAbort = null;
+        }
+        return { handled: true, result: { ok: true } };
+      }
+      case 'workshop.consultCopilot': {
+        const userInput = String(params.userInput || params.prompt || '').trim();
+        if (!userInput) {
+          return { handled: true, result: { ok: false, error: '상담 요청 내용을 입력해 주세요.' } };
+        }
+        const copilotMode: 'update' | 'create' = params.mode === 'create' ? 'create' : 'update';
+        const characters = deps.getCharacters();
+        const worldviews = deps.getWorldviews?.() || [];
+        const ltmMemories = deps.getLtmMemories?.() || [];
+        const models = deps.getModels();
+        const presets = deps.getPresets?.() || [];
+
+        const rawChar = params.character as Partial<CharacterCard> | undefined;
+        const charId = String(params.characterId || rawChar?.id || '');
+        const hostChar = charId ? characters.find((c) => c.id === charId) || null : null;
+        const activeChar: CharacterCard | null =
+          copilotMode === 'update'
+            ? hostChar
+              ? ({ ...hostChar, ...(rawChar || {}) } as CharacterCard)
+              : rawChar && rawChar.name
+                ? (rawChar as CharacterCard)
+                : null
+            : null;
+
+        const requestedWvId =
+          typeof params.worldviewId === 'string' && params.worldviewId
+            ? params.worldviewId
+            : activeChar?.worldviewId || '';
+        const linkedWorldview =
+          (requestedWvId ? worldviews.find((w) => w.id === requestedWvId) : null) ||
+          worldviews[0] ||
+          null;
+
+        const history = Array.isArray(params.history)
+          ? (params.history as CopilotMessage[])
+          : [];
+        const baseProposal =
+          (params.activeProposal as WorkshopCopilotProposal | null | undefined) || null;
+        const ragEnabled = params.ragEnabled !== false;
+        const usePresetForAi = Boolean(params.usePresetForAi);
+        const presetId =
+          typeof params.presetId === 'string' && params.presetId
+            ? params.presetId
+            : deps.getActivePresetId?.() || '';
+        const activePreset = presetId ? presets.find((p) => p.id === presetId) || null : null;
+
+        if (activeWorkshopCopilotAbort) {
+          try {
+            activeWorkshopCopilotAbort.abort();
+          } catch {}
+        }
+        const controller = new AbortController();
+        activeWorkshopCopilotAbort = controller;
+        registerBackgroundLlmController(controller);
+
+        try {
+          syncUnifiedRagIndex(characters, worldviews, ltmMemories);
+          const linkedCharIds = linkedWorldview
+            ? characters.filter((c) => c.worldviewId === linkedWorldview.id).map((c) => c.id)
+            : [];
+          const ragRes = getUnifiedRagEngine().search({
+            caller: `workshop:copilot:${copilotMode}`,
+            mode: 'workshop',
+            query: [userInput, activeChar?.name, activeChar?.subtitle, linkedWorldview?.name]
+              .filter(Boolean)
+              .join(' '),
+            recentTurns: history
+              .filter(
+                (m) =>
+                  m.issueKind !== 'refusal' &&
+                  m.issueKind !== 'error' &&
+                  m.issueKind !== 'empty'
+              )
+              .slice(-4)
+              .map((m) => m.text),
+            keywords: [
+              ...(activeChar ? [activeChar.name, ...(activeChar.tags || [])] : []),
+              ...(linkedWorldview ? [linkedWorldview.name] : []),
+            ],
+            activeCharacterId: copilotMode === 'update' ? activeChar?.id : undefined,
+            linkedCharacterIds: linkedCharIds,
+            worldviewId: linkedWorldview?.id,
+            settings,
+            loreSettings: activeChar?.loreSettings || linkedWorldview?.loreSettings,
+            enabled: ragEnabled,
+            silentPreview: false,
+          });
+
+          const baseSettings = applyPresetSampling(
+            settings,
+            usePresetForAi && activePreset ? activePreset : undefined
+          );
+          const copilotSettings: EngineSettings = {
+            ...baseSettings,
+            temperature: Math.min(0.75, baseSettings.temperature ?? 0.65),
+            maxTokens:
+              baseSettings.maxTokens > 0 ? Math.max(2048, baseSettings.maxTokens) : -1,
+          };
+
+          const targetLang =
+            activeChar?.responseLang &&
+            activeChar.responseLang !== '자동 (원문 유지)' &&
+            String(activeChar.responseLang) !== '원문 유지'
+              ? activeChar.responseLang
+              : '한국어';
+
+          const sysPrompt = buildCopilotSystemPrompt({
+            mode: copilotMode,
+            outputLanguage: targetLang,
+            hasActiveProposal: Boolean(baseProposal),
+          });
+          const userPrompt = buildCopilotUserPrompt({
+            userInput,
+            mode: copilotMode,
+            activeChar,
+            activeWorldview: linkedWorldview,
+            ragBlock: ragRes.promptBlock,
+            history,
+            activeProposal: baseProposal,
+          });
+
+          let modelName = '';
+          const rawResponse = await runWithLocalLlmLifecycle(
+            copilotSettings,
+            models,
+            async () => {
+              const res = await sendLocalLlmChat(
+                copilotSettings,
+                sysPrompt,
+                [{ role: 'user', content: userPrompt }],
+                controller.signal,
+                undefined,
+                undefined,
+                { jsonMode: true }
+              );
+              modelName = res.model || '';
+              return res.text;
+            },
+            { activityKind: 'llm', activityLabel: 'AI 공방 상담 생성 중...' }
+          );
+
+          let finalRawResponse = rawResponse;
+          let parsed = parseCopilotResponseSafe(rawResponse, copilotMode);
+          const initialIssue = detectCopilotResponseIssue(rawResponse, parsed);
+
+          if (
+            parsed.needsRetry &&
+            initialIssue.issueKind !== 'refusal' &&
+            initialIssue.issueKind !== 'empty' &&
+            !controller.signal.aborted
+          ) {
+            const repairRaw = await runWithLocalLlmLifecycle(
+              copilotSettings,
+              models,
+              async () => {
+                const res = await sendLocalLlmChat(
+                  { ...copilotSettings, temperature: 0.2 },
+                  '주어진 초안 텍스트를 반드시 유효한 단일 JSON 객체({"reply":"...","proposal":{...}})로만 복구해 출력하세요. 설명이나 코드블록은 넣지 마세요.',
+                  [{ role: 'user', content: rawResponse.slice(0, 3500) }],
+                  controller.signal,
+                  undefined,
+                  undefined,
+                  { jsonMode: true }
+                );
+                return res.text;
+              },
+              { activityKind: 'llm', activityLabel: '응답 구조 복구 중...' }
+            );
+            const repaired = parseCopilotResponseSafe(repairRaw, copilotMode);
+            if (repaired.proposal || !repaired.needsRetry) {
+              parsed = repaired;
+              finalRawResponse = repairRaw;
+            }
+          }
+
+          const finalIssue = detectCopilotResponseIssue(finalRawResponse, parsed);
+          let finalProposal = parsed.proposal;
+          if (finalProposal && parsed.partialPatch && baseProposal) {
+            finalProposal = mergeCopilotProposal(baseProposal, finalProposal);
+          }
+          if (finalProposal) {
+            finalProposal = {
+              ...finalProposal,
+              conflicts: detectProposalConflicts(
+                finalProposal,
+                copilotMode === 'update' ? activeChar : null,
+                linkedWorldview,
+                ragRes
+              ),
+            };
+          }
+
+          const compactRag = {
+            enabled: ragEnabled,
+            totalSelected: ragRes.hits?.length ?? 0,
+            totalTokens: ragRes.totalTokensUsed ?? 0,
+            sources: (ragRes.hits || []).slice(0, 8).map((s) => ({
+              title: s.chunk?.title || '',
+              sourceType: s.chunk?.sourceType || '',
+              score: s.score ?? 0,
+            })),
+          };
+
+          return {
+            handled: true,
+            result: {
+              ok: true,
+              reply: parsed.reply,
+              proposal: finalProposal,
+              ragSummary: compactRag,
+              issueKind: finalIssue.issueKind,
+              issueDetail: finalIssue.issueDetail,
+              model: modelName,
+            },
+          };
+        } catch (err) {
+          if (err instanceof Error && err.name === 'AbortError') {
+            return { handled: true, result: { ok: false, aborted: true, error: 'AI 상담 응답을 중단했습니다.' } };
+          }
+          return {
+            handled: true,
+            result: {
+              ok: false,
+              error: err instanceof Error ? err.message : 'AI 상담 응답 생성 중 오류가 발생했습니다.',
+            },
+          };
+        } finally {
+          unregisterBackgroundLlmController(controller);
+          if (activeWorkshopCopilotAbort === controller) {
+            activeWorkshopCopilotAbort = null;
+          }
+        }
       }
       case 'workshop.runCopilot': {
         const userPrompt = String(params.prompt || '').trim();

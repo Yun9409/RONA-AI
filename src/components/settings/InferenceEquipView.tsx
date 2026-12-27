@@ -344,18 +344,18 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <h1 className="text-[18px] font-bold text-[var(--kora-text)]">추론 · 모델 장착</h1>
+          <h1 className="text-[17px] font-bold text-[var(--kora-text)]">AI 모델</h1>
         </header>
 
         {/* Top 3-Way Runtime Mode Switch */}
         <section className="space-y-2">
-          <h2 className="px-1 text-xs font-semibold text-[var(--kora-text-muted)]">실행 모드</h2>
-          <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)]">
+          <h2 className="px-1 text-xs font-semibold text-[var(--kora-text-muted)]">사용 방식</h2>
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)]">
             {(
               [
-                { id: 'device', label: '이 기기 단독', icon: Cpu },
-                { id: 'pc', label: 'PC 서버 연동', icon: Server },
-                { id: 'cloud', label: '클라우드 API', icon: Cloud },
+                { id: 'device', label: '기기에서 사용', icon: Cpu },
+                { id: 'pc', label: 'PC 연결', icon: Server },
+                { id: 'cloud', label: '외부 API', icon: Cloud },
               ] as const
             ).map((opt) => {
               const Icon = opt.icon;
@@ -365,9 +365,9 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => handleSelectRuntimeMode(opt.id)}
-                  className={`min-h-[44px] px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`h-9 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                     active
-                      ? 'bg-[var(--kora-accent)] text-white shadow-sm'
+                      ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                       : 'text-[var(--kora-text-secondary)] hover:bg-[var(--kora-surface-2)]'
                   }`}
                 >
@@ -379,20 +379,20 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
           </div>
         </section>
 
-        {/* Mode-Specific Compact Connection Bar (Zero Sliders / Zero Numeric Inputs) */}
+        {/* Mode-Specific Compact Connection Bar */}
         {runtimeMode === 'pc' && (
-          <section className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-4 space-y-3">
+          <section className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[var(--kora-text-secondary)]">
-                PC 서버 연결 정보
+                PC 연결 정보
               </span>
               {onOpenServerHub && (
                 <button
                   type="button"
                   onClick={onOpenServerHub}
-                  className="min-h-[34px] px-3 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-xs font-semibold"
+                  className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-xs font-semibold"
                 >
-                  서버 · 기기 연동 열기
+                  PC 연결 설정
                 </button>
               )}
             </div>
@@ -474,30 +474,30 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
             )}
           </div>
 
-          <div className="space-y-2.5">
+          <div className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] divide-y divide-[var(--kora-border)] overflow-hidden">
             {slots.map((slot) => {
               const Icon = slot.icon;
               return (
                 <div
                   key={slot.id}
-                  className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] px-4 py-3.5 flex items-center justify-between gap-3"
+                  className="px-3.5 py-3 flex items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <div className="w-10 h-10 rounded-xl bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)] flex items-center justify-center shrink-0">
-                      <Icon className="w-[18px] h-[18px]" />
+                    <div className="w-8 h-8 rounded-lg bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)] flex items-center justify-center shrink-0">
+                      <Icon className="w-4 h-4" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <p className="text-xs font-semibold text-[var(--kora-text-muted)]">
+                        <p className="text-[11.5px] font-medium text-[var(--kora-text-muted)]">
                           {slot.title}
                         </p>
                         {slot.badge && (
-                          <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10px] font-bold">
+                          <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10px] font-semibold">
                             {slot.badge}
                           </span>
                         )}
                       </div>
-                      <p className="text-[14px] font-semibold text-[var(--kora-text)] truncate mt-0.5">
+                      <p className="text-[13.5px] font-semibold text-[var(--kora-text)] truncate mt-0.5">
                         {slot.value}
                       </p>
                     </div>
@@ -506,9 +506,10 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
                     type="button"
                     onClick={() => setPickerSlot(slot.id)}
                     aria-label={`${slot.title} 교체`}
-                    className="min-h-[44px] min-w-[44px] px-3 rounded-xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-2)] text-[var(--kora-text)] hover:border-[var(--kora-accent)] inline-flex items-center justify-center gap-1 text-xs font-semibold shrink-0"
+                    className="h-8 px-2.5 rounded-lg border border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text)] hover:border-[var(--kora-accent)] inline-flex items-center justify-center gap-1 text-xs font-medium shrink-0"
                   >
-                    <ArrowLeftRight className="w-4 h-4" />
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                    <span>변경</span>
                   </button>
                 </div>
               );

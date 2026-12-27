@@ -8,12 +8,18 @@ export function buildRonaBootstrapScript(options: {
   extensionId: string;
   bundledPaths?: string[];
   initialTheme?: 'light' | 'dark';
+  allowAllOrigins?: boolean;
+  allowedOrigins?: string[];
 }): string {
   const extensionIdJson = JSON.stringify(options.extensionId);
   const sdkVersionJson = JSON.stringify(RONA_SDK_VERSION);
   const bridgeVersionJson = JSON.stringify(RONA_BRIDGE_VERSION);
   const bundledPathsJson = JSON.stringify(options.bundledPaths || []);
   const initialThemeJson = JSON.stringify(options.initialTheme || 'dark');
+  const allowAllOriginsJson = JSON.stringify(options.allowAllOrigins ?? true);
+  const allowedOriginsJson = JSON.stringify(
+    (options.allowedOrigins || []).map((o) => String(o || '').trim().toLowerCase()).filter(Boolean)
+  );
 
   return `(function () {
   if (window.__ronaBootstrapped) return;
@@ -23,6 +29,8 @@ export function buildRonaBootstrapScript(options: {
   var SDK_VERSION = ${sdkVersionJson};
   var BRIDGE_VERSION = ${bridgeVersionJson};
   var INITIAL_THEME = ${initialThemeJson};
+  var ALLOW_ALL_ORIGINS = ${allowAllOriginsJson};
+  var ALLOWED_ORIGINS = new Set(${allowedOriginsJson});
   var BUNDLED_PATHS = new Set(${bundledPathsJson}.map(function (p) {
     return String(p || '').replace(/^\\.?\\/+/, '').replace(/\\\\/g, '/').toLowerCase();
   }));
@@ -304,20 +312,36 @@ export function buildRonaBootstrapScript(options: {
     return handle;
   }
 
-  // Intercept relative fetch() for bundled binary/large assets
-  if (typeof window.fetch === 'function' && BUNDLED_PATHS.size > 0) {
+  // Intercept fetch() for bundled relative assets and external network origin policy
+  if (typeof window.fetch === 'function') {
     var origFetch = window.fetch.bind(window);
     window.fetch = function (input, init) {
       var rawUrl = typeof input === 'string' ? input : (input && input.url) || '';
       if (rawUrl && !/^(https?:|data:|blob:|about:)/i.test(rawUrl)) {
-        var clean = rawUrl.split(/[?#]/)[0].replace(/^\\.?\\/+/, '').replace(/\\\\/g, '/');
-        if (BUNDLED_PATHS.has(clean.toLowerCase())) {
-          var reqId = nextId('asset');
-          return new Promise(function (resolve, reject) {
-            pendingAssets.set(reqId, { resolve: resolve, reject: reject });
-            postToHost({ __ronaAssetReq: true, requestId: reqId, path: clean });
-          });
+        if (BUNDLED_PATHS.size > 0) {
+          var clean = rawUrl.split(/[?#]/)[0].replace(/^\\.?\\/+/, '').replace(/\\\\/g, '/');
+          if (BUNDLED_PATHS.has(clean.toLowerCase())) {
+            var reqId = nextId('asset');
+            return new Promise(function (resolve, reject) {
+              pendingAssets.set(reqId, { resolve: resolve, reject: reject });
+              postToHost({ __ronaAssetReq: true, requestId: reqId, path: clean });
+            });
+          }
         }
+      } else if (!ALLOW_ALL_ORIGINS && /^https?:\\/\\//i.test(rawUrl)) {
+        try {
+          var parsedUrl = new URL(rawUrl);
+          var reqOrigin = parsedUrl.origin.toLowerCase();
+          var isLoopback =
+            parsedUrl.hostname === 'localhost' ||
+            parsedUrl.hostname === '127.0.0.1' ||
+            parsedUrl.hostname === '::1';
+          if (!isLoopback && !ALLOWED_ORIGINS.has(reqOrigin)) {
+            return Promise.reject(
+              new Error('네트워크 권한에서 허용되지 않은 주소입니다: ' + parsedUrl.origin)
+            );
+          }
+        } catch (_) {}
       }
       return origFetch(input, init);
     };
@@ -637,6 +661,10 @@ export function buildRonaBootstrapScript(options: {
       deleteCharacter: function (id) { return sendRpc('workshop.deleteCharacter', { id: id }); },
       importCharacterFile: function (params) { return sendRpc('workshop.importCharacterFile', params || {}); },
       exportCharacterCard: function (params) { return sendRpc('workshop.exportCharacterCard', params || {}); },
+      listWorldviews: function () { return sendRpc('workshop.listWorldviews'); },
+      saveWorldview: function (worldview) { return sendRpc('workshop.saveWorldview', { worldview: worldview || {} }); },
+      consultCopilot: function (params) { return sendRpc('workshop.consultCopilot', params || {}); },
+      abortCopilot: function () { return sendRpc('workshop.abortCopilot'); },
       runCopilot: function (params) { return sendRpc('workshop.runCopilot', params || {}); },
       listPresets: function () { return sendRpc('workshop.listPresets'); }
     },
@@ -824,6 +852,7 @@ export function buildRonaBootstrapScript(options: {
         var params = typeof voiceId === 'string' ? { voiceId: voiceId } : (voiceId || {});
         return sendRpc('voice.deleteVoice', params);
       },
+      renameVoice: function (payload) { return sendRpc('voice.renameVoice', payload || {}); },
       listElevenLabsVoices: function (params) { return sendRpc('voice.listElevenLabsVoices', params || {}); },
       pullElevenLabs: function (payload) { return sendRpc('voice.pullElevenLabs', payload || {}); },
       exportVoiceToDownloads: function (params) { return sendRpc('voice.exportVoiceToDownloads', params || {}); },

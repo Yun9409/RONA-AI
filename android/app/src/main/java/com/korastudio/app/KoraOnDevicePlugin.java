@@ -13043,6 +13043,70 @@ public class KoraOnDevicePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getAppCacheSize(PluginCall call) {
+        IO_EXECUTOR.execute(() -> {
+            long total = 0L;
+            try {
+                final boolean llamaAlive = llamaProcess != null && llamaProcess.isAlive();
+                final File internalCache = getContext().getCacheDir();
+                if (internalCache != null && internalCache.exists()) {
+                    total += measureCacheDirBytesSafe(internalCache, llamaAlive);
+                }
+                final File extCache = getContext().getExternalCacheDir();
+                if (extCache != null && extCache.exists()) {
+                    total += measureDirBytesSafe(extCache);
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    final File codeCache = getContext().getCodeCacheDir();
+                    if (codeCache != null && codeCache.exists()) {
+                        total += measureDirBytesSafe(codeCache);
+                    }
+                }
+                final JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("totalBytes", total);
+                ret.put("totalMB", Math.round((total / (1024.0 * 1024.0)) * 100.0) / 100.0);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                call.reject("임시 파일 용량 조회 중 오류: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            }
+        });
+    }
+
+    private long measureCacheDirBytesSafe(File dir, boolean keepLlamaTemplate) {
+        long total = 0L;
+        if (dir == null || !dir.exists()) return 0L;
+        final File[] children = dir.listFiles();
+        if (children == null) return 0L;
+        for (File child : children) {
+            if (keepLlamaTemplate && "kora_custom_template.jinja".equals(child.getName())) {
+                continue;
+            }
+            if (child.isDirectory()) {
+                total += measureCacheDirBytesSafe(child, keepLlamaTemplate);
+            } else {
+                total += Math.max(0L, child.length());
+            }
+        }
+        return total;
+    }
+
+    private long measureDirBytesSafe(File dir) {
+        long total = 0L;
+        if (dir == null || !dir.exists()) return 0L;
+        final File[] children = dir.listFiles();
+        if (children == null) return 0L;
+        for (File child : children) {
+            if (child.isDirectory()) {
+                total += measureDirBytesSafe(child);
+            } else {
+                total += Math.max(0L, child.length());
+            }
+        }
+        return total;
+    }
+
+    @PluginMethod
     public void clearAppCache(PluginCall call) {
         IO_EXECUTOR.execute(() -> {
             long freed = 0L;
@@ -21811,6 +21875,7 @@ public class KoraOnDevicePlugin extends Plugin {
         final float speed = (float) safeDouble(call, "speed", 1.0);
         final String requestId = call.getString("requestId", "");
         final AtomicBoolean settled = new AtomicBoolean(false);
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
         IO_EXECUTOR.execute(() -> {
             try {
                 getZonosVoiceEngine().synthesizeAndPlay(
@@ -21839,6 +21904,7 @@ public class KoraOnDevicePlugin extends Plugin {
 
                         @Override
                         public void onStopped() {
+                            cancelled.set(true);
                             final JSObject ev = new JSObject();
                             ev.put("requestId", requestId);
                             ev.put("type", "stopped");
@@ -21849,14 +21915,14 @@ public class KoraOnDevicePlugin extends Plugin {
                         public void onError(String message) {
                             final String safeMsg = (message != null && !message.trim().isEmpty())
                                 ? message.trim()
-                                : "온디바이스 ZONOS3-Mini 복제 음성에 실패했습니다.";
+                                : "목소리 합성에 실패했습니다.";
                             final JSObject ev = new JSObject();
                             ev.put("requestId", requestId);
                             ev.put("type", "error");
                             ev.put("message", safeMsg);
                             notifyListeners("zonosTtsEvent", ev);
                             if (settled.compareAndSet(false, true)) {
-                                call.reject("온디바이스 복제 음성 합성 실패: " + safeMsg);
+                                call.reject("목소리 합성 실패: " + safeMsg);
                             }
                         }
                     }
@@ -21864,6 +21930,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 if (settled.compareAndSet(false, true)) {
                     final JSObject ret = new JSObject();
                     ret.put("ok", true);
+                    ret.put("cancelled", cancelled.get());
                     call.resolve(ret);
                 }
             } catch (Throwable t) {
@@ -21871,7 +21938,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     ? t.getMessage().trim()
                     : t.getClass().getSimpleName();
                 if (settled.compareAndSet(false, true)) {
-                    call.reject("온디바이스 복제 음성 합성 실패: " + errMsg);
+                    call.reject("목소리 합성 실패: " + errMsg);
                 }
             }
         });

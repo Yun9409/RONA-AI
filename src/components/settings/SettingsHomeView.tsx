@@ -1,16 +1,20 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ChevronRight,
   Cpu,
   Download,
   HardDrive,
   Mic,
   RefreshCw,
+  Server,
   Shield,
   SlidersHorizontal,
   Trash2,
   Upload,
   User,
+  X,
+  Zap,
 } from 'lucide-react';
 import type { EngineSettings } from '../../types/studio';
 import { getDesktopBridge, type DesktopUpdateCheckResult } from '../../utils/desktopBridgeAdapter';
@@ -20,7 +24,7 @@ import {
   runOneClickComponentUpdate,
 } from '../../utils/componentUpdater';
 import { clearRuntimeHttpCache } from '../../utils/localBackends';
-import { isDesktopApp, isNativeAndroidApp } from '../../utils/nativeBridge';
+import { isDesktopApp, isNativeAndroidApp, KoraOnDevice } from '../../utils/nativeBridge';
 import { resolveEffectiveTheme } from '../../utils/i18n';
 
 export type SettingsSubview =
@@ -37,17 +41,29 @@ interface SettingsHomeViewProps {
   modelSummary: string;
   voiceSummary: string;
   installedMiniAppCount: number;
+  messageCount?: number;
   onNavigateSubview: (view: SettingsSubview) => void;
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
   onExportBackup: () => void | Promise<void>;
   onImportBackup: (jsonText: string) => { ok: boolean; error?: string } | void;
+  onClearHistory?: (targets?: { solo?: boolean; group?: boolean; ltm?: boolean }) => void;
+  onClearSavedTokens?: () => void;
+  onOpenServerHub?: () => void;
+  onOpenHwAccel?: () => void;
 }
 
 const START_TAB_OPTIONS: ReadonlyArray<{ id: 'home' | 'chat' | 'store'; label: string }> = [
-  { id: 'home', label: '내 앱' },
+  { id: 'home', label: '홈' },
   { id: 'chat', label: '대화' },
   { id: 'store', label: '스토어' },
 ];
+
+function formatBytesLabel(bytes: number | null): string {
+  if (bytes === null || !Number.isFinite(bytes)) return '계산 중...';
+  if (bytes < 1024) return `${Math.max(0, Math.round(bytes))} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 const ToggleRow: React.FC<{
   label: string;
@@ -59,9 +75,9 @@ const ToggleRow: React.FC<{
     role="switch"
     aria-checked={checked}
     onClick={() => onChange(!checked)}
-    className="w-full min-h-[50px] px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.03]"
+    className="w-full min-h-[46px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.025]"
   >
-    <span className="text-[14px] font-medium text-[var(--kora-text)] leading-snug">{label}</span>
+    <span className="text-[13.5px] font-medium text-[var(--kora-text)] leading-snug">{label}</span>
     <span
       className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
         checked ? 'bg-[var(--kora-accent)]' : 'bg-slate-300 dark:bg-zinc-700'
@@ -82,10 +98,14 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
   modelSummary,
   voiceSummary,
   installedMiniAppCount,
+  messageCount = 0,
   onNavigateSubview,
   onUpdateSettings,
   onExportBackup,
   onImportBackup,
+  onClearHistory,
+  onOpenServerHub,
+  onOpenHwAccel,
 }) => {
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const isDesktop = isDesktopApp();
@@ -96,9 +116,58 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
   const [versionText, setVersionText] = useState('버전 확인 중');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
+  const [cacheBytes, setCacheBytes] = useState<number | null>(null);
   const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateCheckResult | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Confirmation dialogs for Data Management
+  const [clearCacheConfirmOpen, setClearCacheConfirmOpen] = useState(false);
+  const [clearHistoryConfirmOpen, setClearHistoryConfirmOpen] = useState(false);
+  const [clearSoloChecked, setClearSoloChecked] = useState(true);
+  const [clearGroupChecked, setClearGroupChecked] = useState(true);
+  const [clearLtmChecked, setClearLtmChecked] = useState(false);
+
+  const measureTempFilesSize = useCallback(async () => {
+    try {
+      let totalBytes = 0;
+      if (isNative && typeof KoraOnDevice.getAppCacheSize === 'function') {
+        const res = await KoraOnDevice.getAppCacheSize();
+        if (res && typeof res.totalBytes === 'number' && Number.isFinite(res.totalBytes)) {
+          totalBytes += Math.max(0, res.totalBytes);
+        }
+      }
+      if (typeof caches !== 'undefined') {
+        try {
+          const keys = await caches.keys();
+          for (const key of keys) {
+            const cache = await caches.open(key);
+            const requests = await cache.keys();
+            for (const req of requests.slice(0, 120)) {
+              const resp = await cache.match(req);
+              if (!resp) continue;
+              const cl = Number(resp.headers.get('content-length') || 0);
+              if (Number.isFinite(cl) && cl > 0) {
+                totalBytes += cl;
+              } else {
+                const blob = await resp.clone().blob().catch(() => null);
+                if (blob) totalBytes += blob.size;
+              }
+            }
+          }
+        } catch {
+          /* ignore CacheStorage estimation error */
+        }
+      }
+      setCacheBytes(totalBytes);
+    } catch {
+      setCacheBytes(0);
+    }
+  }, [isNative]);
+
+  useEffect(() => {
+    void measureTempFilesSize();
+  }, [measureTempFilesSize]);
 
   useEffect(() => {
     let alive = true;
@@ -200,92 +269,148 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
     }
   };
 
-  const handleClearCache = async () => {
+  const handleConfirmClearTempFiles = async () => {
     if (clearingCache) return;
     setClearingCache(true);
+    setClearCacheConfirmOpen(false);
     try {
+      let freedBytes = 0;
+      if (isNative && typeof KoraOnDevice.clearAppCache === 'function') {
+        const nativeRes = await KoraOnDevice.clearAppCache();
+        if (nativeRes && typeof nativeRes.freedBytes === 'number') {
+          freedBytes += Math.max(0, nativeRes.freedBytes);
+        }
+      }
       clearRuntimeHttpCache();
       if (typeof caches !== 'undefined') {
         const keys = await caches.keys();
         await Promise.all(keys.map((k) => caches.delete(k)));
       }
-      showToast('임시 캐시를 정리했습니다. 대화와 앱 데이터는 그대로 유지됩니다.');
-    } catch {
-      showToast('캐시 정리에 실패했습니다.', true);
+      await measureTempFilesSize();
+      const freedLabel = freedBytes > 0 ? ` (${formatBytesLabel(freedBytes)} 확보)` : '';
+      showToast(`임시 파일을 삭제했습니다${freedLabel}. 대화와 캐릭터는 그대로 유지됩니다.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '임시 파일 삭제에 실패했습니다.', true);
     } finally {
       setClearingCache(false);
     }
   };
 
+  const handleConfirmClearAllHistory = () => {
+    if (!onClearHistory) return;
+    if (!clearSoloChecked && !clearGroupChecked && !clearLtmChecked) {
+      showToast('삭제할 항목을 하나 이상 선택해 주세요.', true);
+      return;
+    }
+    onClearHistory({
+      solo: clearSoloChecked,
+      group: clearGroupChecked,
+      ltm: clearLtmChecked,
+    });
+    setClearHistoryConfirmOpen(false);
+    showToast('선택한 대화 내용을 모두 삭제했습니다.');
+  };
+
   const entryRows: Array<{
-    id: SettingsSubview;
+    key: string;
     title: string;
     subtitle: string;
     icon: React.ComponentType<{ className?: string }>;
+    onClick: () => void;
   }> = [
     {
-      id: 'profile',
+      key: 'profile',
       title: '프로필 편집',
       subtitle: profileSummary || '사용자',
       icon: User,
+      onClick: () => onNavigateSubview('profile'),
     },
     {
-      id: 'inference',
-      title: '추론 · 모델 장착',
+      key: 'inference',
+      title: 'AI 모델',
       subtitle: modelSummary || '모델을 선택해 주세요',
       icon: Cpu,
+      onClick: () => onNavigateSubview('inference'),
     },
     {
-      id: 'voice',
-      title: '한국어 음성 설정',
-      subtitle: voiceSummary || '오프라인 기본 음성',
+      key: 'voice',
+      title: '음성 설정',
+      subtitle: voiceSummary || '기본 한국어 목소리',
       icon: Mic,
+      onClick: () => onNavigateSubview('voice'),
     },
+    ...(onOpenServerHub
+      ? [
+          {
+            key: 'pc_connect',
+            title: 'PC 연결',
+            subtitle:
+              settings.pcServerBaseUrl && settings.pcServerEnabled !== false
+                ? 'PC 연결됨 · 동기화 관리'
+                : 'PC 연결 · 기기 동기화',
+            icon: Server,
+            onClick: onOpenServerHub,
+          },
+        ]
+      : []),
+    ...(!isDesktop && onOpenHwAccel
+      ? [
+          {
+            key: 'perf_accel',
+            title: '성능 · 하드웨어 가속',
+            subtitle: 'Hexagon NPU · 기기 가속 설정',
+            icon: Zap,
+            onClick: onOpenHwAccel,
+          },
+        ]
+      : []),
     {
-      id: 'permissions',
+      key: 'permissions',
       title: '미니앱 · 네트워크 권한',
       subtitle: `설치된 미니앱 ${installedMiniAppCount}개`,
       icon: Shield,
+      onClick: () => onNavigateSubview('permissions'),
     },
     {
-      id: 'advanced',
+      key: 'advanced',
       title: '고급 설정',
-      subtitle: '샘플링 · 반복 제어 · 하드웨어 가속',
+      subtitle: '샘플링 · 반복 제어 · 성능 세부 조정',
       icon: SlidersHorizontal,
+      onClick: () => onNavigateSubview('advanced'),
     },
   ];
 
   return (
     <div className="h-full overflow-y-auto overflow-x-hidden">
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-4 pb-28 space-y-6">
-        <header className="px-1">
-          <h1 className="text-[22px] font-bold tracking-tight text-[var(--kora-text)]">설정</h1>
+      <div className="max-w-2xl mx-auto px-4 pt-3.5 pb-24 space-y-5">
+        <header className="px-0.5">
+          <h1 className="text-[20px] font-bold tracking-tight text-[var(--kora-text)]">설정</h1>
         </header>
 
-        {/* 5 Clean Entry Rows */}
+        {/* Core Entry Rows */}
         <section
           aria-label="주요 설정"
-          className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] divide-y divide-[var(--kora-border)] overflow-hidden"
+          className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] divide-y divide-[var(--kora-border)] overflow-hidden"
         >
           {entryRows.map((row) => {
             const Icon = row.icon;
             return (
               <button
-                key={row.id}
+                key={row.key}
                 type="button"
-                data-settings-row={row.id}
-                onClick={() => onNavigateSubview(row.id)}
-                className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.03]"
+                data-settings-row={row.key}
+                onClick={row.onClick}
+                className="w-full min-h-[54px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.025]"
               >
-                <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                  <div className="w-9 h-9 rounded-xl bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)] flex items-center justify-center shrink-0">
-                    <Icon className="w-[18px] h-[18px]" />
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div className="w-8 h-8 rounded-lg bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)] flex items-center justify-center shrink-0">
+                    <Icon className="w-4 h-4" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-[14px] font-semibold text-[var(--kora-text)] truncate">
+                    <p className="text-[13.5px] font-semibold text-[var(--kora-text)] truncate">
                       {row.title}
                     </p>
-                    <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                    <p className="text-[11.5px] text-[var(--kora-text-muted)] truncate mt-0.5">
                       {row.subtitle}
                     </p>
                   </div>
@@ -296,11 +421,11 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
           })}
         </section>
 
-        {/* Start Screen Pill Selector */}
-        <section className="space-y-2">
+        {/* Start Screen Selector */}
+        <section className="space-y-1.5">
           <h2 className="px-1 text-xs font-semibold text-[var(--kora-text-muted)]">시작 화면</h2>
-          <div className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-2">
-            <div className="grid grid-cols-3 gap-1.5">
+          <div className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-1.5">
+            <div className="grid grid-cols-3 gap-1">
               {START_TAB_OPTIONS.map((opt) => {
                 const active = startTab === opt.id;
                 return (
@@ -308,9 +433,9 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                     key={opt.id}
                     type="button"
                     onClick={() => onUpdateSettings({ startTab: opt.id })}
-                    className={`min-h-[42px] rounded-xl text-[13px] font-semibold transition-colors ${
+                    className={`h-9 rounded-lg text-xs font-semibold transition-colors ${
                       active
-                        ? 'bg-[var(--kora-accent)] text-white shadow-xs'
+                        ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : 'text-[var(--kora-text-secondary)] hover:bg-[var(--kora-surface-2)]'
                     }`}
                   >
@@ -323,9 +448,9 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
         </section>
 
         {/* General Toggles */}
-        <section className="space-y-2">
-          <h2 className="px-1 text-xs font-semibold text-[var(--kora-text-muted)]">일반</h2>
-          <div className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] divide-y divide-[var(--kora-border)] overflow-hidden">
+        <section className="space-y-1.5">
+          <h2 className="px-1 text-xs font-semibold text-[var(--kora-text-muted)]">기본 설정</h2>
+          <div className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] divide-y divide-[var(--kora-border)] overflow-hidden">
             <ToggleRow
               label="작은 앱 아이콘 사용"
               checked={Boolean(settings.compactAppIcons)}
@@ -364,12 +489,12 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
           </div>
         </section>
 
-        {/* Backup, Restore & Updates */}
-        <section className="space-y-2">
+        {/* Data Management (Backup, Restore, Temp Files Delete, Clear All Conversations) */}
+        <section className="space-y-1.5">
           <h2 className="px-1 text-xs font-semibold text-[var(--kora-text-muted)]">
-            백업 · 복원 및 업데이트
+            데이터 관리 · 업데이트
           </h2>
-          <div className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] divide-y divide-[var(--kora-border)] overflow-hidden">
+          <div className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] divide-y divide-[var(--kora-border)] overflow-hidden">
             <button
               type="button"
               onClick={async () => {
@@ -380,9 +505,9 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                   showToast(err instanceof Error ? err.message : '데이터 백업에 실패했습니다.', true);
                 }
               }}
-              className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-black/[0.025] dark:hover:bg-white/[0.03]"
+              className="w-full min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.025]"
             >
-              <span className="flex items-center gap-3 text-[14px] font-medium text-[var(--kora-text)]">
+              <span className="flex items-center gap-2.5 text-[13.5px] font-medium text-[var(--kora-text)]">
                 <Download className="w-4 h-4 text-[var(--kora-text-secondary)] shrink-0" />
                 데이터 백업
               </span>
@@ -392,9 +517,9 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
             <button
               type="button"
               onClick={() => backupInputRef.current?.click()}
-              className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-black/[0.025] dark:hover:bg-white/[0.03]"
+              className="w-full min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.025]"
             >
-              <span className="flex items-center gap-3 text-[14px] font-medium text-[var(--kora-text)]">
+              <span className="flex items-center gap-2.5 text-[13.5px] font-medium text-[var(--kora-text)]">
                 <Upload className="w-4 h-4 text-[var(--kora-text-secondary)] shrink-0" />
                 백업에서 가져오기
               </span>
@@ -424,9 +549,9 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
               type="button"
               disabled={checkingUpdate}
               onClick={() => void handleCheckUpdate()}
-              className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-black/[0.025] dark:hover:bg-white/[0.03] disabled:opacity-60"
+              className="w-full min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.025] disabled:opacity-60"
             >
-              <span className="flex items-center gap-3 text-[14px] font-medium text-[var(--kora-text)]">
+              <span className="flex items-center gap-2.5 text-[13.5px] font-medium text-[var(--kora-text)]">
                 <RefreshCw
                   className={`w-4 h-4 text-[var(--kora-text-secondary)] shrink-0 ${
                     checkingUpdate ? 'animate-spin' : ''
@@ -434,44 +559,71 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                 />
                 앱 버전 · 업데이트 확인
               </span>
-              <span className="text-xs font-medium text-[var(--kora-text-muted)] shrink-0">
+              <span className="text-xs font-medium text-[var(--kora-text-muted)] tabular-nums shrink-0">
                 {versionText}
               </span>
             </button>
 
             {desktopUpdate?.hasUpdate && desktopUpdate.downloadUrl && (
-              <div className="px-4 py-3 flex items-center justify-between gap-3 bg-[var(--kora-accent-soft)]">
+              <div className="px-3.5 py-2.5 flex items-center justify-between gap-3 bg-[var(--kora-accent-soft)]">
                 <span className="text-xs font-semibold text-[var(--kora-accent-text)]">
                   새 버전 v{desktopUpdate.latestVersion} 설치 가능
                 </span>
                 <button
                   type="button"
                   onClick={() => void handleInstallDesktopUpdate()}
-                  className="min-h-[36px] px-3.5 rounded-xl bg-[var(--kora-accent)] text-white text-xs font-semibold shrink-0"
+                  className="h-8 px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold shrink-0"
                 >
                   지금 설치
                 </button>
               </div>
             )}
 
+            {/* Temp Files Delete (actual measured size + confirm dialog) */}
             <button
               type="button"
+              data-testid="settings-delete-temp-files"
               disabled={clearingCache}
-              onClick={() => void handleClearCache()}
-              className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-black/[0.025] dark:hover:bg-white/[0.03] disabled:opacity-60"
+              onClick={() => setClearCacheConfirmOpen(true)}
+              className="w-full min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.025] disabled:opacity-60"
             >
-              <span className="flex items-center gap-3 text-[14px] font-medium text-[var(--kora-text)]">
-                <Trash2 className="w-4 h-4 text-[var(--kora-text-secondary)] shrink-0" />
-                캐시 정리
+              <span className="flex items-center gap-2.5 text-[13.5px] font-medium text-[var(--kora-text)]">
+                <HardDrive className="w-4 h-4 text-[var(--kora-text-secondary)] shrink-0" />
+                임시 파일 삭제
               </span>
-              <HardDrive className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
+              <span className="text-xs font-medium text-[var(--kora-text-muted)] tabular-nums shrink-0">
+                {clearingCache ? '삭제 중...' : formatBytesLabel(cacheBytes)}
+              </span>
             </button>
+
+            {/* Clear All Conversations (confirm dialog) */}
+            {onClearHistory && (
+              <button
+                type="button"
+                data-testid="settings-delete-all-history"
+                onClick={() => {
+                  setClearSoloChecked(true);
+                  setClearGroupChecked(true);
+                  setClearLtmChecked(false);
+                  setClearHistoryConfirmOpen(true);
+                }}
+                className="w-full min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-rose-500/[0.06]"
+              >
+                <span className="flex items-center gap-2.5 text-[13.5px] font-medium text-rose-600 dark:text-rose-400">
+                  <Trash2 className="w-4 h-4 shrink-0" />
+                  전체 대화 내용 삭제
+                </span>
+                <span className="text-xs font-medium text-[var(--kora-text-muted)] tabular-nums shrink-0">
+                  {messageCount > 0 ? `${messageCount.toLocaleString()}개 메시지` : '비어 있음'}
+                </span>
+              </button>
+            )}
           </div>
         </section>
 
         {(notice || errorMsg) && (
           <div
-            className={`rounded-2xl px-4 py-3 text-xs font-medium border ${
+            className={`rounded-xl px-3.5 py-2.5 text-xs font-medium border ${
               errorMsg
                 ? 'border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-300'
                 : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
@@ -481,6 +633,142 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Confirm Modal: Delete Temp Files */}
+      {clearCacheConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+          onClick={() => setClearCacheConfirmOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="임시 파일 삭제 확인"
+            className="w-full max-w-sm rounded-2xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] p-4 space-y-3.5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <HardDrive className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
+                <h3 className="text-[15px] font-bold text-[var(--kora-text)]">임시 파일 삭제</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClearCacheConfirmOpen(false)}
+                className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--kora-text-muted)] hover:bg-[var(--kora-surface-2)]"
+                aria-label="닫기"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[var(--kora-text-secondary)] leading-relaxed">
+              현재 임시 파일 용량은{' '}
+              <strong className="text-[var(--kora-text)] tabular-nums">
+                {formatBytesLabel(cacheBytes)}
+              </strong>
+              입니다. 임시 파일만 삭제되며 대화 기록, 캐릭터, 내려받은 모델 파일은 그대로 유지됩니다.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setClearCacheConfirmOpen(false)}
+                className="h-9 px-3.5 rounded-lg border border-[var(--kora-border)] bg-[var(--kora-surface-1)] text-xs font-medium text-[var(--kora-text-secondary)]"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-delete-temp-files"
+                onClick={() => void handleConfirmClearTempFiles()}
+                className="h-9 px-3.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold"
+              >
+                삭제하기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Modal: Delete All Conversations */}
+      {clearHistoryConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+          onClick={() => setClearHistoryConfirmOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="전체 대화 내용 삭제 확인"
+            className="w-full max-w-sm rounded-2xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] p-4 space-y-3.5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />
+                <h3 className="text-[15px] font-bold text-[var(--kora-text)]">전체 대화 내용 삭제</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClearHistoryConfirmOpen(false)}
+                className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--kora-text-muted)] hover:bg-[var(--kora-surface-2)]"
+                aria-label="닫기"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[var(--kora-text-secondary)] leading-relaxed">
+              선택한 대화 기록을 모두 삭제합니다. 캐릭터와 설정은 유지되지만 삭제된 대화 내용은 복구할 수 없습니다.
+            </p>
+            <div className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] divide-y divide-[var(--kora-border)] overflow-hidden">
+              <label className="px-3 py-2.5 flex items-center gap-2.5 text-xs font-medium text-[var(--kora-text)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={clearSoloChecked}
+                  onChange={(e) => setClearSoloChecked(e.target.checked)}
+                  className="rounded"
+                />
+                <span>1:1 대화 내용 전체 삭제</span>
+              </label>
+              <label className="px-3 py-2.5 flex items-center gap-2.5 text-xs font-medium text-[var(--kora-text)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={clearGroupChecked}
+                  onChange={(e) => setClearGroupChecked(e.target.checked)}
+                  className="rounded"
+                />
+                <span>그룹 대화 내용 전체 삭제</span>
+              </label>
+              <label className="px-3 py-2.5 flex items-center gap-2.5 text-xs font-medium text-[var(--kora-text)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={clearLtmChecked}
+                  onChange={(e) => setClearLtmChecked(e.target.checked)}
+                  className="rounded"
+                />
+                <span>장기 기억도 함께 초기화</span>
+              </label>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setClearHistoryConfirmOpen(false)}
+                className="h-9 px-3.5 rounded-lg border border-[var(--kora-border)] bg-[var(--kora-surface-1)] text-xs font-medium text-[var(--kora-text-secondary)]"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-delete-all-history"
+                disabled={!clearSoloChecked && !clearGroupChecked && !clearLtmChecked}
+                onClick={handleConfirmClearAllHistory}
+                className="h-9 px-3.5 rounded-lg bg-rose-600 text-white text-xs font-semibold disabled:opacity-45"
+              >
+                전체 삭제
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

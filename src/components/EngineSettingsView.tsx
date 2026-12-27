@@ -90,7 +90,10 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   onUpdateSettings,
   onExportBackup,
   onImportBackup,
+  onClearHistory,
+  onClearSavedTokens,
   onOpenServerHub,
+  onOpenHwAccel,
   onOpenModelHub,
   onOpenVoiceStudio,
   onOpenPresets,
@@ -133,7 +136,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   const modelSummary = useMemo(() => {
     const mode = resolveCurrentRuntimeMode(settings);
     if (mode === 'pc') {
-      return settings.pcServerLlmModelLabel || settings.pcServerLlmModelId || 'PC 서버 연동';
+      return settings.pcServerLlmModelLabel || settings.pcServerLlmModelId || 'PC 연결 모델';
     }
     if (mode === 'cloud') {
       return settings.llmModelName.trim() || '클라우드 모델 미선택';
@@ -150,7 +153,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
       return active.name || active.fileName;
     }
     if (settings.activeLlmRuntime === 'aicore') {
-      return '내장 AI 엔진';
+      return '기기 기본 AI';
     }
     return '모델을 선택해 주세요';
   }, [settings, models]);
@@ -158,15 +161,15 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   const voiceSummary = useMemo(() => {
     const vr = getEffectiveVoiceRouting(settings);
     if (vr.ttsProvider === 'ondevice_zonos3_clone' || vr.ttsProvider === 'pc_zonos3_clone') {
-      return '내 복제 보이스';
+      return '내 목소리';
     }
     if (vr.ttsProvider === 'elevenlabs_direct') {
-      return '일레븐랩스 보이스';
+      return '일레븐랩스';
     }
     const spk = Number.isFinite(vr.supertonicSpeakerId)
       ? Math.max(0, Math.min(9, Math.round(vr.supertonicSpeakerId)))
       : 0;
-    return `오프라인 한국어 화자 ${spk + 1}`;
+    return `기본 한국어 목소리 ${spk + 1}`;
   }, [settings]);
 
   if (subview === 'profile') {
@@ -242,10 +245,15 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
       modelSummary={modelSummary}
       voiceSummary={voiceSummary}
       installedMiniAppCount={installedMiniAppCount}
+      messageCount={messageCount}
       onNavigateSubview={setSubview}
       onUpdateSettings={onUpdateSettings}
       onExportBackup={onExportBackup}
       onImportBackup={onImportBackup}
+      onClearHistory={onClearHistory}
+      onClearSavedTokens={onClearSavedTokens}
+      onOpenServerHub={onOpenServerHub}
+      onOpenHwAccel={onOpenHwAccel}
     />
   );
 };

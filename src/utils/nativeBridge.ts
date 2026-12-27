@@ -1187,7 +1187,7 @@ export interface KoraOnDevicePlugin {
     referenceWavPath?: string;
     speed?: number;
     requestId?: string;
-  }): Promise<{ ok: boolean }>;
+  }): Promise<{ ok: boolean; cancelled?: boolean }>;
   stopZonosClone?(): Promise<{ ok: boolean }>;
   describeImageWithMlKit(options: {
     image?: string;
@@ -1221,6 +1221,7 @@ export interface KoraOnDevicePlugin {
       | 'clustering';
     documentTitle?: string;
   }): Promise<{ ok: boolean; vector: number[]; dimension: number; modelSignature: string }>;
+  getAppCacheSize?(): Promise<{ ok: boolean; totalBytes: number; totalMB: number }>;
   clearAppCache(): Promise<{ ok: boolean; freedBytes: number; freedMB: number }>;
   getInstalledAppVersion(): Promise<InstalledAppVersionInfo>;
   getComponentUpdateProgress(): Promise<ComponentUpdateProgress>;

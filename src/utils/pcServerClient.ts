@@ -536,6 +536,16 @@ function createAbortError(): DOMException {
   return new DOMException('Aborted', 'AbortError');
 }
 
+class PcServerConnectionError extends Error {
+  readonly kind: 'timeout' | 'network';
+
+  constructor(kind: 'timeout' | 'network', message: string) {
+    super(message);
+    this.name = 'PcServerConnectionError';
+    this.kind = kind;
+  }
+}
+
 async function pcFetch(
   settings: PcSettings,
   path: string,
@@ -569,12 +579,26 @@ async function pcFetch(
     if (outer?.aborted) throw createAbortError();
     if (isDesktopApp()) {
       if (ctrl.signal.aborted) {
-        throw new Error('로컬 엔진 연결 확인 중입니다. 잠시 후 다시 시도하거나 로컬 엔진 재시작을 눌러 주세요.');
+        throw new PcServerConnectionError(
+          'timeout',
+          '로컬 엔진 응답이 지연되고 있습니다. 잠시 후 다시 시도하거나 로컬 엔진 재시작을 눌러 주세요.'
+        );
       }
-      throw new Error('로컬 엔진 연결 확인 중입니다. 로컬 엔진 재시작 버튼으로 복구할 수 있습니다.');
+      throw new PcServerConnectionError(
+        'network',
+        '로컬 엔진에 연결하지 못했습니다. 로컬 엔진 재시작 버튼으로 복구할 수 있습니다.'
+      );
     }
-    if (ctrl.signal.aborted) throw new Error('PC 서버 응답 시간이 초과되었습니다. 주소와 방화벽을 확인해 주세요.');
-    throw new Error('PC 서버에 연결하지 못했습니다. 서버 실행 여부와 네트워크 주소를 확인해 주세요.');
+    if (ctrl.signal.aborted) {
+      throw new PcServerConnectionError(
+        'timeout',
+        'PC 서버 응답 시간이 초과되었습니다(서버 처리 지연 또는 방화벽·네트워크 지연). 잠시 후 다시 시도해 주세요.'
+      );
+    }
+    throw new PcServerConnectionError(
+      'network',
+      'PC 서버에 연결할 수 없습니다(네트워크 단절 또는 서버 미실행). 서버 실행 여부와 주소·포트를 확인해 주세요.'
+    );
   } finally {
     clearTimeout(timer);
     outer?.removeEventListener('abort', onOuterAbort);
@@ -707,8 +731,18 @@ export async function preloadPcServerLlm(
   }
 }
 
-export function fetchPcServerStatus(settings: PcSettings, signal?: AbortSignal): Promise<PcServerStatus> {
-  return pcJson<PcServerStatus>(settings, '/api/status', { signal });
+export function fetchPcServerStatus(
+  settings: PcSettings,
+  signalOrOpts?: AbortSignal | { signal?: AbortSignal; timeoutMs?: number }
+): Promise<PcServerStatus> {
+  const opts =
+    signalOrOpts && typeof AbortSignal !== 'undefined' && signalOrOpts instanceof AbortSignal
+      ? { signal: signalOrOpts }
+      : (signalOrOpts as { signal?: AbortSignal; timeoutMs?: number } | undefined) || {};
+  return pcJson<PcServerStatus>(settings, '/api/status', {
+    signal: opts.signal,
+    timeoutMs: opts.timeoutMs ?? 12000,
+  });
 }
 
 export function fetchPcServerConfig(settings: PcSettings, signal?: AbortSignal): Promise<PcServerConfigPayload> {
@@ -960,10 +994,15 @@ export function describePcServerStatus(status: PcServerStatus): string {
   return `${g.deviceName} · ${cudaText} · ${vram} · LLM ${c.llm || 0}개 · 이미지 ${imageCount}개 · ${status.stateLabel}`;
 }
 
-export async function testPcServerConnection(settings: PcSettings): Promise<PcServerProbeResult> {
+export async function testPcServerConnection(
+  settings: PcSettings,
+  opts: { statusTimeoutMs?: number; pingTimeoutMs?: number } = {}
+): Promise<PcServerProbeResult> {
   const t0 = performance.now();
+  const statusTimeoutMs = opts.statusTimeoutMs ?? 10000;
+  const pingTimeoutMs = opts.pingTimeoutMs ?? 3500;
   try {
-    const status = await fetchPcServerStatus(settings);
+    const status = await fetchPcServerStatus(settings, { timeoutMs: statusTimeoutMs });
     const [catalog] = await Promise.all([
       fetchPcServerModels(settings).catch(() => null),
       syncPcServerCtxHints(settings, { force: true }).catch(() => undefined),
@@ -979,6 +1018,27 @@ export async function testPcServerConnection(settings: PcSettings): Promise<PcSe
       status,
     };
   } catch (err) {
+    if (err instanceof PcServerConnectionError && err.kind === 'timeout') {
+      try {
+        const pingRes = await pcFetch(settings, '/api/ping', { timeoutMs: pingTimeoutMs });
+        if (pingRes.ok) {
+          return {
+            ok: false,
+            latencyMs: Math.round(performance.now() - t0),
+            message:
+              'PC 서버에는 연결되었지만 상태 응답이 지연되고 있습니다. 모델 로딩이나 이미지 생성이 끝난 뒤 다시 시도해 주세요.',
+          };
+        }
+      } catch {
+        // Fall through to timeout message below
+      }
+      return {
+        ok: false,
+        latencyMs: Math.round(performance.now() - t0),
+        message:
+          'PC 서버 응답 시간이 초과되었습니다(네트워크 지연 또는 방화벽 차단). PC 서버 실행 상태와 같은 Wi-Fi·Tailscale 연결을 확인해 주세요.',
+      };
+    }
     return {
       ok: false,
       latencyMs: Math.round(performance.now() - t0),

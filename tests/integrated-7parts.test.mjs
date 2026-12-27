@@ -57,8 +57,8 @@ describe('7-Part Integrated Verification Suite', () => {
   it('Part 1: Dual palette light/dark bold defaults, independent editing & contrast guard', () => {
     const light = resolveChatColorsForTheme(DEFAULT_CHAT_TEXT_COLORS, true, false);
     const dark = resolveChatColorsForTheme(DEFAULT_CHAT_TEXT_COLORS, false, false);
-    assert.equal(light.boldColor, '#0F172A');
-    assert.equal(dark.boldColor, '#F8FAFC');
+    assert.equal(light.boldColor, '#BE185D');
+    assert.equal(dark.boldColor, '#F9A8D4');
 
     // Legacy flat white bold must NOT leak white text into light mode
     const legacyCfg = {
@@ -73,7 +73,7 @@ describe('7-Part Integrated Verification Suite', () => {
       applyToUserMessages: true,
     };
     const migratedLight = getEffectivePaletteForMode(legacyCfg, 'light');
-    assert.equal(migratedLight.boldColor, '#0F172A');
+    assert.equal(migratedLight.boldColor, '#BE185D');
 
     // Low-contrast color auto-adjustment
     const adjustedOnLight = ensureReadableHexForTheme('#FFFFFF', '#F8FAFC', 4.5);

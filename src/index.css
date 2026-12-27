@@ -12,6 +12,14 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: "KoraSystemFont";
+  src: url("/_kora_system_font_bold");
+  font-weight: 600 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Override Tailwind v4 @theme font tokens so ALL utility classes (font-sans, font-mono) prefer user custom font then device system font */
 @theme {
   --font-sans: "KoraCustomFont", "KoraSystemFont", "One UI Sans APP VF", "SamsungOne", sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI";
@@ -37,6 +45,14 @@
 }
 
 @layer base {
+  strong,
+  b,
+  .font-bold,
+  .font-semibold {
+    font-synthesis: weight style;
+    font-synthesis-weight: auto;
+  }
+
   :root {
     --font-sans: "KoraCustomFont", "KoraSystemFont", "One UI Sans APP VF", "SamsungOne", sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI";
     --font-mono: "KoraCustomFont", "KoraSystemFont", "One UI Sans APP VF", "SamsungOne", sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI";

@@ -133,6 +133,7 @@ import {
   syncSdModelsRegistry,
 } from '../utils/sdStudioHelpers';
 import { restartDesktopLocalServer } from '../utils/desktopBridgeAdapter';
+import { getDesktopBridge, getDesktopLoopbackServerBinding } from '../utils/desktopEnv';
 import {
   buildSageAttentionTogglePatch,
   cancelActivePcServerVideoJob,
@@ -4784,6 +4785,55 @@ export function createRonaHostBridge(
               stageVaeMs > 0 ? `VAE ${(stageVaeMs / 1000).toFixed(1)}s` : '',
               stageUpscaleMs > 0 ? `Upscale ${(stageUpscaleMs / 1000).toFixed(1)}s` : '',
             ].filter(Boolean);
+            const diagLines: string[] = [];
+            if (isDesktopApp()) {
+              const desktopDiag = await getDesktopBridge()?.getDiagnosticLogs?.().catch(() => []);
+              if (Array.isArray(desktopDiag) && desktopDiag.length > 0) {
+                diagLines.push(...desktopDiag.slice(-maxLogLines));
+              }
+            }
+            if (hasPcServerConfigured(curSettings)) {
+              try {
+                const base = resolvePcServerBase(curSettings);
+                const desktopBinding = isDesktopApp() ? getDesktopLoopbackServerBinding() : null;
+                const token = (desktopBinding?.authToken || curSettings.pcServerAccessToken || '').trim();
+                const logCtrl = new AbortController();
+                const logTimer = setTimeout(() => logCtrl.abort(), 2500);
+                try {
+                  const logRes = await fetch(`${base}/api/sd/logs?limit=${maxLogLines}`, {
+                    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+                    signal: logCtrl.signal,
+                  });
+                  if (logRes.ok) {
+                    const logJson = (await logRes.json().catch(() => null)) as {
+                      lines?: string[];
+                      serverLogs?: string[];
+                    } | null;
+                    if (Array.isArray(logJson?.serverLogs)) {
+                      diagLines.push(...logJson.serverLogs);
+                    }
+                    if (Array.isArray(logJson?.lines)) {
+                      diagLines.push(...logJson.lines);
+                    }
+                  }
+                } finally {
+                  clearTimeout(logTimer);
+                }
+              } catch (logErr) {
+                const errText = logErr instanceof Error ? logErr.message : String(logErr);
+                diagLines.push(`[${new Date().toISOString()}] [sd-log-fetch] PC 서버 로그 조회 실패: ${errText}`);
+              }
+            }
+            if (pcStatus?.error) {
+              diagLines.push(`[${new Date().toISOString()}] [status-error] ${pcStatus.error}`);
+            }
+            if (activeJob?.error) {
+              diagLines.push(`[${new Date().toISOString()}] [job-error] ${activeJob.error}`);
+            }
+            const uniqueDiagLines = Array.from(new Set(diagLines.filter((l) => typeof l === 'string' && l.trim()))).slice(
+              -maxLogLines
+            );
+            const combinedLogs = uniqueDiagLines.join('\n');
             sendOk({
               alive: jobRunning,
               running: jobRunning,
@@ -4812,14 +4862,14 @@ export function createRonaHostBridge(
               stageVaeMs,
               stageUpscaleMs,
               upscaleMs: stageUpscaleMs,
-              lastLog: typeof prog.phase === 'string' ? prog.phase : '',
+              lastLog: typeof prog.phase === 'string' ? prog.phase : uniqueDiagLines[uniqueDiagLines.length - 1] || '',
               lastLogAgeMs: activeJob?.active ? 0 : -1,
               lastPollHttpStatus: pcStatus?.ok ? 200 : 0,
               lastPollError: pcStatus?.error || '',
               timingSummary: pcTimingParts.join(' · '),
-              recentLogs: '',
-              logTail: '',
-              fullLogs: '',
+              recentLogs: combinedLogs,
+              logTail: combinedLogs,
+              fullLogs: combinedLogs,
               logFilePath: '',
             });
             return;

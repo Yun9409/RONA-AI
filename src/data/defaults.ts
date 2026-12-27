@@ -2,16 +2,35 @@ import { DEFAULT_KOREAN_VOICE_ROUTING } from '@rona/core-ai';
 import type {
   AuxiliaryModelRouting,
   CharacterCard,
+  CharacterExpressionImage,
+  CharxAsset,
   EmbeddingRoutingConfig,
   EngineSettings,
+  GroupWorldview,
   ImagePrefixPreset,
   LocalModel,
   MlKitGenAiSettings,
   RisuPreset,
 } from '../types/studio';
 import { DEFAULT_SD_STUDIO_SETTINGS } from '../utils/sdStudioHelpers.ts';
+import {
+  DEFAULT_HAEBIT_WORLDVIEW,
+  DEFAULT_SEOYEON_CHARACTER,
+  HAEBIT_WORLDVIEW_ID,
+  SEOYEON_ASSET_PATHS,
+  SEOYEON_CHAR_ID,
+  createSeoyeonExpressionImages,
+  createSeoyeonSituationAssets,
+} from './defaultSeoyeonPack.ts';
 
-export { DEFAULT_KOREAN_VOICE_ROUTING };
+export {
+  DEFAULT_KOREAN_VOICE_ROUTING,
+  DEFAULT_HAEBIT_WORLDVIEW,
+  DEFAULT_SEOYEON_CHARACTER,
+  HAEBIT_WORLDVIEW_ID,
+  SEOYEON_ASSET_PATHS,
+  SEOYEON_CHAR_ID,
+};
 
 export const DEFAULT_AUXILIARY_MODEL_ROUTING: AuxiliaryModelRouting = {
   ltm: { engine: 'main' },
@@ -123,7 +142,33 @@ export function migrateLegacyAriaGreetingMessages<
 
 export const GENERATED_ASSETS = {
   charAria: '/icons/char-aria-avatar.webp',
+  charSeoyeon: SEOYEON_ASSET_PATHS.avatar,
 };
+
+export function getBundledDefaultCharMedia(charId: string): {
+  avatar: string;
+  assets: CharxAsset[];
+  expressionImages: Record<string, CharacterExpressionImage>;
+} | null {
+  if (charId === SEOYEON_CHAR_ID) {
+    return {
+      avatar: SEOYEON_ASSET_PATHS.avatar,
+      assets: createSeoyeonSituationAssets(),
+      expressionImages: createSeoyeonExpressionImages(),
+    };
+  }
+  return null;
+}
+
+export function ensureDefaultWorldviewsPresent(
+  existing: GroupWorldview[],
+  isTombstoned?: (worldviewId: string) => boolean
+): GroupWorldview[] {
+  const list = Array.isArray(existing) ? existing : [];
+  if (list.some((w) => w?.id === HAEBIT_WORLDVIEW_ID)) return list;
+  if (isTombstoned?.(HAEBIT_WORLDVIEW_ID)) return list;
+  return [...list, DEFAULT_HAEBIT_WORLDVIEW];
+}
 
 /**
  * Starts strictly empty — ONLY real LLM / Image model files scanned or picked from the user's device appear in "로컬 모델".
@@ -195,6 +240,7 @@ export const INITIAL_CHARACTERS: CharacterCard[] = [
     responseLang: '한국어',
     auxStatusMode: 'off',
   },
+  DEFAULT_SEOYEON_CHARACTER,
 ];
 
 export const INITIAL_PRESETS: RisuPreset[] = [
@@ -349,14 +395,14 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
     asteriskItalic: true,
     doubleQuoteColor: '#7DD3FC',
     singleQuoteColor: '#FCD34D',
-    boldColor: '#F8FAFC',
+    boldColor: '#F9A8D4',
     lightColors: {
       plainColor: '',
       asteriskColor: '#475569',
       asteriskItalic: true,
       doubleQuoteColor: '#0369A1',
       singleQuoteColor: '#B45309',
-      boldColor: '#0F172A',
+      boldColor: '#BE185D',
     },
     darkColors: {
       plainColor: '',
@@ -364,7 +410,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
       asteriskItalic: true,
       doubleQuoteColor: '#7DD3FC',
       singleQuoteColor: '#FCD34D',
-      boldColor: '#F8FAFC',
+      boldColor: '#F9A8D4',
     },
     applyToUserMessages: true,
   },

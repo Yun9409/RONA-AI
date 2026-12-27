@@ -21,7 +21,7 @@ const RISU_CLASSIC_DARK: ChatColorPalette = {
   asteriskItalic: true,
   doubleQuoteColor: '#7DD3FC',
   singleQuoteColor: '#FCD34D',
-  boldColor: '#F8FAFC',
+  boldColor: '#F9A8D4',
 };
 
 const RISU_CLASSIC_LIGHT: ChatColorPalette = {
@@ -30,7 +30,7 @@ const RISU_CLASSIC_LIGHT: ChatColorPalette = {
   asteriskItalic: true,
   doubleQuoteColor: '#0369A1',
   singleQuoteColor: '#B45309',
-  boldColor: '#0F172A',
+  boldColor: '#BE185D',
 };
 
 const RISU_MONO_DARK: ChatColorPalette = {
@@ -39,7 +39,7 @@ const RISU_MONO_DARK: ChatColorPalette = {
   asteriskItalic: true,
   doubleQuoteColor: '#F8FAFC',
   singleQuoteColor: '#C4B5FD',
-  boldColor: '#FFFFFF',
+  boldColor: '#7DD3FC',
 };
 
 const RISU_MONO_LIGHT: ChatColorPalette = {
@@ -48,7 +48,7 @@ const RISU_MONO_LIGHT: ChatColorPalette = {
   asteriskItalic: true,
   doubleQuoteColor: '#0F172A',
   singleQuoteColor: '#6D28D9',
-  boldColor: '#020617',
+  boldColor: '#0369A1',
 };
 
 const RISU_WARM_DARK: ChatColorPalette = {
@@ -57,7 +57,7 @@ const RISU_WARM_DARK: ChatColorPalette = {
   asteriskItalic: true,
   doubleQuoteColor: '#FDA4AF',
   singleQuoteColor: '#FDE68A',
-  boldColor: '#FFF7ED',
+  boldColor: '#5EEAD4',
 };
 
 const RISU_WARM_LIGHT: ChatColorPalette = {
@@ -66,7 +66,7 @@ const RISU_WARM_LIGHT: ChatColorPalette = {
   asteriskItalic: true,
   doubleQuoteColor: '#BE123C',
   singleQuoteColor: '#92400E',
-  boldColor: '#1C1917',
+  boldColor: '#115E59',
 };
 
 const RISU_CLEAR_DARK: ChatColorPalette = {
@@ -75,7 +75,7 @@ const RISU_CLEAR_DARK: ChatColorPalette = {
   asteriskItalic: true,
   doubleQuoteColor: '#38BDF8',
   singleQuoteColor: '#FBBF24',
-  boldColor: '#F8FAFC',
+  boldColor: '#D8B4FE',
 };
 
 const RISU_CLEAR_LIGHT: ChatColorPalette = {
@@ -84,7 +84,7 @@ const RISU_CLEAR_LIGHT: ChatColorPalette = {
   asteriskItalic: true,
   doubleQuoteColor: '#0284C7',
   singleQuoteColor: '#B45309',
-  boldColor: '#0F172A',
+  boldColor: '#6D28D9',
 };
 
 export const DEFAULT_LIGHT_CHAT_PALETTE: ChatColorPalette = { ...RISU_CLASSIC_LIGHT };
@@ -396,8 +396,8 @@ export function getEffectivePaletteForMode(
         explicit.boldColor !== undefined && explicit.boldColor !== ''
           ? explicit.boldColor
           : mode === 'light'
-            ? '#0F172A'
-            : '#F8FAFC',
+            ? RISU_CLASSIC_LIGHT.boldColor
+            : RISU_CLASSIC_DARK.boldColor,
     };
   }
   // Legacy flat custom config: avoid blindly leaking white bold (#F8FAFC) into light mode
@@ -407,8 +407,8 @@ export function getEffectivePaletteForMode(
   const safeLegacyBold =
     !rawBold || (isLightMode && boldRgb && relativeLuminanceFromRgb(boldRgb[0], boldRgb[1], boldRgb[2]) > 0.72)
       ? isLightMode
-        ? '#0F172A'
-        : '#F8FAFC'
+        ? RISU_CLASSIC_LIGHT.boldColor
+        : RISU_CLASSIC_DARK.boldColor
       : rawBold;
   return {
     plainColor: cfg.plainColor || '',
@@ -474,7 +474,9 @@ export function resolveChatColorsForTheme(
     return adjusted;
   };
 
-  const defaultBold = isLight ? '#0F172A' : '#F8FAFC';
+  const defaultBold =
+    (isLight ? RISU_CLASSIC_LIGHT.boldColor : RISU_CLASSIC_DARK.boldColor) ||
+    (isLight ? '#BE185D' : '#F9A8D4');
 
   return {
     presetId,

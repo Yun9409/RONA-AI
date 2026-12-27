@@ -229,6 +229,21 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
             </div>
           )}
 
+          {serverInfo?.portConflict && (
+            <div
+              data-testid="desktop-port-conflict-banner"
+              className="rounded-lg border border-amber-500/45 bg-amber-500/12 px-2.5 py-2 text-[12px] text-amber-800 dark:text-amber-200 space-y-1"
+            >
+              <p className="font-semibold">
+                포트 충돌 감지 · 요청 포트 {serverInfo.requestedPort ?? 8787} → 현재 바인딩 포트 {serverInfo.port}
+              </p>
+              <p className="leading-relaxed">
+                {serverInfo.portConflictMessage ||
+                  `기본 포트 ${serverInfo.requestedPort ?? 8787}이 다른 프로세스에 의해 점유되어 임시 포트 ${serverInfo.port}로 실행 중입니다. 기존 점유 프로세스를 정리한 뒤 로컬 엔진 재시작을 눌러 주세요.`}
+              </p>
+            </div>
+          )}
+
           {serverInfo && (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-white/[0.06] text-[12px]">
               <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-mono truncate">

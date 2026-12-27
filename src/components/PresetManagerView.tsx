@@ -83,6 +83,11 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !onAddRisuModule) return;
+    if (!/\.(risum|json)$/i.test(file.name)) {
+      setError('지원하지 않는 파일 형식입니다. .risum 또는 .json 파일만 선택해 주세요.');
+      setNotice(null);
+      return;
+    }
     try {
       const parsed = await parseRisuModuleFile(file);
       onAddRisuModule(parsed);
@@ -131,6 +136,11 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (!/\.(risup|risupreset|json)$/i.test(file.name)) {
+      setError('지원하지 않는 파일 형식입니다. .risup, .risupreset 또는 .json 파일만 선택해 주세요.');
+      setNotice(null);
+      return;
+    }
     try {
       const parsed = await parseRisuPresetFile(file);
       onAddPreset(parsed);
@@ -393,7 +403,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".risup,.risupreset,.json"
+            accept=".risup,.risupreset,.json,application/json,application/octet-stream,*/*"
             onChange={(e) => void handleImportPreset(e)}
             className="hidden"
           />
@@ -705,7 +715,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                   <input
                     ref={moduleFileInputRef}
                     type="file"
-                    accept=".risum,.json,application/json"
+                    accept=".risum,.json,application/json,application/octet-stream,*/*"
                     onChange={(e) => void handleImportModuleFile(e)}
                     className="hidden"
                   />

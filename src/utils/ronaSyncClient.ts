@@ -2478,9 +2478,14 @@ export interface BuiltLocalChange {
 }
 
 export function isSampleOrDefaultCharacter(charId: string, name?: string | null): boolean {
-  if (charId === 'char-aria-01') return true;
+  if (charId === 'char-aria-01' || charId === 'char-seoyeon-01') return true;
   const cleanName = (name || '').trim();
-  return cleanName === '아리아' || cleanName === '아리아 (샘플 캐릭터)' || cleanName === '새 캐릭터';
+  return (
+    cleanName === '아리아' ||
+    cleanName === '아리아 (샘플 캐릭터)' ||
+    cleanName === '윤서연' ||
+    cleanName === '새 캐릭터'
+  );
 }
 
 export function isUnmodifiedDefaultCharacter(c?: CharacterCard | null): boolean {
@@ -2500,6 +2505,17 @@ export function isUnmodifiedDefaultCharacter(c?: CharacterCard | null): boolean 
         subtitle === '심야 도서관 열람실의 대화 파트너' ||
         subtitle.includes('RisuAI 채팅 테스트용 기본 카드'));
     return looksDefaultName && looksDefaultDesc && looksDefaultMeta;
+  }
+  if (c.id === 'char-seoyeon-01') {
+    const creator = (c.creator || '').trim();
+    const subtitle = (c.subtitle || '').trim();
+    const ts = readEntityTimestampMs(c, 0);
+    return (
+      ts <= 1 &&
+      (cleanName === '' || cleanName === '윤서연') &&
+      (!creator || creator === 'RONA') &&
+      (!subtitle || subtitle === '해빛동 옆집 소꿉친구 · 12년째 같은 골목')
+    );
   }
   if (cleanName === '새 캐릭터') {
     return (

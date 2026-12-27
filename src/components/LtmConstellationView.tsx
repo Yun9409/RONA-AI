@@ -139,6 +139,9 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
     resolveActiveHypaPreset(ltmSettings)
   );
   const [hypaNotice, setHypaNotice] = useState<string | null>(null);
+  const [importNotice, setImportNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
+    null
+  );
   const hypaImportInputRef = useRef<HTMLInputElement | null>(null);
   const hypaPresetsList = useMemo(() => getHypaPresetsList(ltmSettings), [ltmSettings]);
   const activeHypaPreset = useMemo(
@@ -153,6 +156,14 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
   const showHypaNotice = (msg: string) => {
     setHypaNotice(msg);
     window.setTimeout(() => setHypaNotice((prev) => (prev === msg ? null : prev)), 2600);
+  };
+
+  const showImportNotice = (kind: 'ok' | 'err', text: string) => {
+    setImportNotice({ kind, text });
+    window.setTimeout(
+      () => setImportNotice((prev) => (prev?.text === text ? null : prev)),
+      kind === 'err' ? 5000 : 3000
+    );
   };
 
   const handleSaveHypaDraft = () => {
@@ -226,6 +237,10 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (!/\.json$/i.test(file.name)) {
+      showHypaNotice('지원하지 않는 파일 형식입니다. .json 하이파 프리셋 파일만 선택해 주세요.');
+      return;
+    }
     try {
       const text = await file.text();
       const imported = importHypaPresetJson(text);
@@ -470,6 +485,10 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (!/\.json$/i.test(file.name)) {
+      showImportNotice('err', '지원하지 않는 파일 형식입니다. .json 기억 백업 파일만 선택해 주세요.');
+      return;
+    }
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
@@ -479,10 +498,15 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
           .filter((item): item is LtmMemoryNode => Boolean(item));
         if (valid.length > 0) {
           onImportMemories(valid);
+          showImportNotice('ok', `기억 ${valid.length}건을 가져왔습니다.`);
+        } else {
+          showImportNotice('err', '유효한 기억 항목이 없는 JSON 파일입니다.');
         }
+      } else {
+        showImportNotice('err', '기억 백업 JSON 배열 형식이 아닙니다.');
       }
     } catch {
-      // Ignore malformed JSON
+      showImportNotice('err', 'JSON 파일을 읽지 못했습니다. 파일 형식을 확인해 주세요.');
     }
   };
 
@@ -602,7 +626,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
       <input
         ref={importInputRef}
         type="file"
-        accept=".json"
+        accept=".json,application/json,application/octet-stream,*/*"
         onChange={(e) => void handleImportJson(e)}
         className="hidden"
       />
@@ -610,6 +634,18 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
       <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-4 pb-[max(2rem,var(--safe-bottom))] space-y-4">
         {/* Top LTM Settings & Navigation Bar */}
         <section className="rona-glass-card rounded-2xl p-4 space-y-3">
+          {importNotice && (
+            <div
+              role="status"
+              className={`rounded-xl px-3.5 py-2 text-xs font-medium border ${
+                importNotice.kind === 'err'
+                  ? 'bg-rose-500/12 border-rose-500/30 text-rose-600 dark:text-rose-300'
+                  : 'bg-emerald-500/12 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              {importNotice.text}
+            </div>
+          )}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="min-w-0">
               <h1 className="text-base sm:text-lg font-bold text-[var(--kora-text)] tracking-tight">
@@ -810,7 +846,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
           <input
             ref={hypaImportInputRef}
             type="file"
-            accept=".json,application/json"
+            accept=".json,application/json,application/octet-stream,*/*"
             onChange={(e) => void handleImportHypaPreset(e)}
             className="hidden"
           />

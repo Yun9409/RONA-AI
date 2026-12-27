@@ -159,10 +159,20 @@ export function splitTextWithProsodyPauses(
     maxSegmentChars?: number;
     splitOnPunctShift?: boolean;
     minPunctShiftChars?: number;
+    skipSplitWithinChars?: number;
   } = {}
 ): ProsodySegment[] {
   const cleaned = stripEmotionTags(rawText).replace(/\s+/g, ' ').trim();
   if (!cleaned || !hasRealSpeechChars(cleaned)) return [];
+
+  if (
+    typeof options.skipSplitWithinChars === 'number' &&
+    Number.isFinite(options.skipSplitWithinChars) &&
+    options.skipSplitWithinChars > 0 &&
+    cleaned.length <= options.skipSplitWithinChars
+  ) {
+    return [{ text: cleaned, pauseAfterMs: 0, boundaryKind: 'none' }];
+  }
 
   const pauseScale =
     typeof options.pauseScale === 'number' && Number.isFinite(options.pauseScale)
@@ -255,4 +265,66 @@ export function splitTextWithProsodyPauses(
       boundaryKind: isLast ? 'none' : part.kind,
     };
   });
+}
+
+/**
+ * 모바일 온디바이스 직접 재생 경로(ZONOS3-Mini 160자, Supertonic-3 200자)를 위한 세그먼트 빌더.
+ * - 문장 전체 길이가 maxChunkChars 이하이면 말줄임표(... / …)나 대시에서 강제 분할하지 않고 단일 청크로 전달해
+ *   조각 간 재합성 무음(10초 이상 멈춤)을 원천 차단합니다.
+ * - maxChunkChars를 초과할 때만 자연스러운 문장/휴지 경계에서 청크 한도 내로 묶어 최소 횟수로 분할합니다.
+ */
+export function buildOnDeviceDirectTtsSegments(
+  rawText: string,
+  options: {
+    maxChunkChars: number;
+    pauseScale?: number;
+    splitChunks?: (text: string, maxChars: number) => string[];
+  }
+): ProsodySegment[] {
+  const cleaned = stripEmotionTags(rawText).replace(/\s+/g, ' ').trim();
+  if (!cleaned || !hasRealSpeechChars(cleaned)) return [];
+  const limit = Math.max(40, Math.round(options.maxChunkChars || 160));
+  if (cleaned.length <= limit) {
+    return [{ text: cleaned, pauseAfterMs: 0, boundaryKind: 'none' }];
+  }
+
+  const baseSegs = splitTextWithProsodyPauses(cleaned, {
+    pauseScale: options.pauseScale,
+    splitOnPunctShift: false,
+    minPunctShiftChars: 25,
+  });
+
+  const packed: ProsodySegment[] = [];
+  const pushPiece = (seg: ProsodySegment) => {
+    const subChunks =
+      seg.text.length > limit && options.splitChunks
+        ? options.splitChunks(seg.text, limit)
+        : [seg.text];
+    subChunks.forEach((chunkText, idx) => {
+      const trimmed = chunkText.trim();
+      if (!trimmed || !hasRealSpeechChars(trimmed)) return;
+      const isLastSub = idx === subChunks.length - 1;
+      const prev = packed[packed.length - 1];
+      if (prev && prev.text.length + 1 + trimmed.length <= limit) {
+        prev.text = `${prev.text} ${trimmed}`;
+        prev.pauseAfterMs = isLastSub ? seg.pauseAfterMs : 0;
+        prev.boundaryKind = isLastSub ? seg.boundaryKind : 'none';
+      } else {
+        packed.push({
+          text: trimmed,
+          pauseAfterMs: isLastSub ? seg.pauseAfterMs : 0,
+          boundaryKind: isLastSub ? seg.boundaryKind : 'none',
+        });
+      }
+    });
+  };
+
+  for (const seg of baseSegs) {
+    pushPiece(seg);
+  }
+  if (packed.length > 0) {
+    packed[packed.length - 1].pauseAfterMs = 0;
+    packed[packed.length - 1].boundaryKind = 'none';
+  }
+  return packed.length > 0 ? packed : [{ text: cleaned, pauseAfterMs: 0, boundaryKind: 'none' }];
 }

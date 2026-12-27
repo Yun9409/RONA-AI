@@ -149,7 +149,7 @@ describe('채팅 색상 듀얼 테마 프리셋 및 WCAG AA 자동 보정', () =
     };
     assert.equal(inferChatColorPresetId(legacyClassic), 'risu_classic');
     const resolvedLight = resolveChatColorsForTheme(legacyClassic, true, false);
-    assert.equal(resolvedLight.boldColor, '#0F172A');
+    assert.equal(resolvedLight.boldColor, '#BE185D');
     assert.ok(computeContrastRatio(resolvedLight.boldColor, '#F8FAFC') >= 4.5);
     assert.equal(DEFAULT_CHAT_TEXT_COLORS.presetId, 'risu_classic');
   });

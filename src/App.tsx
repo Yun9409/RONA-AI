@@ -21,9 +21,13 @@ import type {
 } from './types/studio';
 import {
   DEFAULT_ENGINE_SETTINGS,
+  DEFAULT_SEOYEON_CHARACTER,
   INITIAL_CHARACTERS,
   INITIAL_MODELS,
   INITIAL_PRESETS,
+  SEOYEON_CHAR_ID,
+  ensureDefaultWorldviewsPresent,
+  getBundledDefaultCharMedia,
   migrateLegacyAriaCharacter,
   migrateLegacyAriaGreetingMessages,
 } from './data/defaults';
@@ -278,13 +282,52 @@ function writeBoundedLocalStorageMirror(storageKey: string, value: unknown): voi
   }
 }
 
+function hasHeavyInlineMedia(card: CharacterCard): boolean {
+  const hasInlineAsset = (card.assets || []).some((a) => a?.dataUrl?.startsWith('data:'));
+  const hasInlineExpr = Object.values(card.expressionImages || {}).some((e) =>
+    e?.dataUrl?.startsWith('data:')
+  );
+  return hasInlineAsset || hasInlineExpr;
+}
+
 function migrateLegacyCharacterDefaults(list: CharacterCard[]): CharacterCard[] {
   let changed = false;
   const next = list.map((c) => {
-    const migrated = migrateLegacyAriaCharacter(c);
+    let migrated = migrateLegacyAriaCharacter(c);
+    const bundled = getBundledDefaultCharMedia(migrated.id);
+    if (bundled) {
+      const needAssets = !Array.isArray(migrated.assets) || migrated.assets.length === 0;
+      const needExprs =
+        !migrated.expressionImages || Object.keys(migrated.expressionImages).length === 0;
+      const needAvatar = !migrated.avatar;
+      if (needAssets || needExprs || needAvatar) {
+        migrated = {
+          ...migrated,
+          avatar: migrated.avatar || bundled.avatar,
+          assets: needAssets ? bundled.assets : migrated.assets,
+          expressionImages: needExprs ? bundled.expressionImages : migrated.expressionImages,
+        };
+      }
+    }
     if (migrated !== c) changed = true;
     return migrated;
   });
+  const hasSeoyeon = next.some((c) => c?.id === SEOYEON_CHAR_ID);
+  if (
+    !hasSeoyeon &&
+    !isSyncTombstonedAt('characters', `char:${SEOYEON_CHAR_ID}`, readEntityTimestampMs(DEFAULT_SEOYEON_CHARACTER, 0))
+  ) {
+    next.push({
+      ...DEFAULT_SEOYEON_CHARACTER,
+      assets: DEFAULT_SEOYEON_CHARACTER.assets.map((a) => ({ ...a })),
+      expressionImages: DEFAULT_SEOYEON_CHARACTER.expressionImages
+        ? { ...DEFAULT_SEOYEON_CHARACTER.expressionImages }
+        : undefined,
+      lorebook: DEFAULT_SEOYEON_CHARACTER.lorebook.map((l) => ({ ...l, keys: [...l.keys] })),
+      alternateGreetings: [...DEFAULT_SEOYEON_CHARACTER.alternateGreetings],
+    });
+    changed = true;
+  }
   return changed ? next : list;
 }
 
@@ -1444,8 +1487,11 @@ export default function App() {
       INITIAL_GROUP_WORLDVIEWS
     );
     const source = Array.isArray(loaded) ? loaded : INITIAL_GROUP_WORLDVIEWS;
-    return source.filter(
+    const visible = source.filter(
       (w) => w && !isSyncTombstonedAt('characters', `worldview:${w.id}`, readEntityTimestampMs(w, 0))
+    );
+    return ensureDefaultWorldviewsPresent(visible, (wid) =>
+      isSyncTombstonedAt('characters', `worldview:${wid}`, 0)
     );
   });
   const [activeWorldviewId, setActiveWorldviewId] = useState<string>(
@@ -1848,9 +1894,12 @@ export default function App() {
 
         const savedWorldviews = idbValues[PERSIST_KEYS.GROUP_WORLDVIEWS];
         if (Array.isArray(savedWorldviews)) {
+          const visibleWorldviews = (savedWorldviews as GroupWorldview[]).filter(
+            (w) => w && !isSyncTombstonedAt('characters', `worldview:${w.id}`, readEntityTimestampMs(w, 0))
+          );
           setGroupWorldviews(
-            (savedWorldviews as GroupWorldview[]).filter(
-              (w) => w && !isSyncTombstonedAt('characters', `worldview:${w.id}`, readEntityTimestampMs(w, 0))
+            ensureDefaultWorldviewsPresent(visibleWorldviews, (wid) =>
+              isSyncTombstonedAt('characters', `worldview:${wid}`, 0)
             )
           );
         }
@@ -2163,21 +2212,17 @@ export default function App() {
     if (!needsAssets) {
       hydratedAssetCharIdRef.current = null;
       setCharacters((prev) => {
-        if (
-          !prev.some(
-            (c) =>
-              c.assets.length > 0 ||
-              (c.expressionImages && Object.keys(c.expressionImages).length > 0)
-          )
-        ) {
+        if (!prev.some((c) => hasHeavyInlineMedia(c))) {
           return prev;
         }
         return prev.map((c) => {
-          if (
-            c.assets.length > 0 ||
-            (c.expressionImages && Object.keys(c.expressionImages).length > 0)
-          ) {
-            return { ...c, assets: [], expressionImages: undefined };
+          if (hasHeavyInlineMedia(c)) {
+            const bundled = getBundledDefaultCharMedia(c.id);
+            return {
+              ...c,
+              assets: bundled ? bundled.assets : [],
+              expressionImages: bundled ? bundled.expressionImages : undefined,
+            };
           }
           return c;
         });
@@ -2196,17 +2241,25 @@ export default function App() {
         let changed = false;
         const next = prev.map((c) => {
           if (c.id === activeCharId) {
+            const bundled = getBundledDefaultCharMedia(c.id);
+            const resolvedAssetsSource =
+              media && media.assets.length > 0
+                ? media.assets
+                : bundled?.assets || [];
             const needAssetsHydrate = Boolean(
-              media && media.assets.length > 0 && c.assets.length === 0
+              resolvedAssetsSource.length > 0 && c.assets.length === 0
             );
+            const baseExpressions = bundled?.expressionImages
+              ? mergeExpressionImageMaps(bundled.expressionImages, c.expressionImages)
+              : c.expressionImages;
             const mergedExpressions =
               media?.expressionImages && Object.keys(media.expressionImages).length > 0
-                ? mergeExpressionImageMaps(media.expressionImages, c.expressionImages)
-                : c.expressionImages;
+                ? mergeExpressionImageMaps(baseExpressions, media.expressionImages)
+                : baseExpressions;
             const currentExprKeys = Object.keys(c.expressionImages || {}).length;
             const mergedExprKeys = Object.keys(mergedExpressions || {}).length;
             const needExprHydrate =
-              Boolean(media?.expressionImages && Object.keys(media.expressionImages).length > 0) &&
+              mergedExprKeys > 0 &&
               (mergedExprKeys !== currentExprKeys || currentExprKeys === 0);
             if (mergedExprKeys > 0) {
               setExpressionCountsByChar((counts) =>
@@ -2217,19 +2270,21 @@ export default function App() {
               changed = true;
               return {
                 ...c,
-                avatar: media?.avatar || c.avatar,
-                assets: needAssetsHydrate && media ? media.assets : c.assets,
+                avatar: media?.avatar || c.avatar || bundled?.avatar || '',
+                assets: needAssetsHydrate ? resolvedAssetsSource : c.assets,
                 expressionImages: needExprHydrate ? mergedExpressions : c.expressionImages,
               };
             }
             return c;
           }
-          if (
-            c.assets.length > 0 ||
-            (c.expressionImages && Object.keys(c.expressionImages).length > 0)
-          ) {
+          if (hasHeavyInlineMedia(c)) {
+            const bundled = getBundledDefaultCharMedia(c.id);
             changed = true;
-            return { ...c, assets: [], expressionImages: undefined };
+            return {
+              ...c,
+              assets: bundled ? bundled.assets : [],
+              expressionImages: bundled ? bundled.expressionImages : undefined,
+            };
           }
           return c;
         });

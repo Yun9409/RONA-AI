@@ -1066,6 +1066,7 @@ export type CustomAgentEngineMode = 'inherit' | 'aicore' | 'local' | 'api';
 export interface KoraCustomSkill {
   id: string;
   name: string;
+  category?: string;
   description: string;
   trigger: string;
   instructions: string;

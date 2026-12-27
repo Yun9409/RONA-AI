@@ -366,6 +366,16 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
       }
     }
 
+    if (hasOta && otaSha) {
+      return {
+        sha: otaSha,
+        shortSha: otaShort || otaSha.slice(0, 7),
+        commitDate: otaDate,
+        commitMessage: otaMsg,
+        builtAt: otaBuilt,
+      };
+    }
+
     let meta: RisuMeta | null = null;
     try {
       const res = await fetch(`/risu/kora-risu-meta.json?t=${Date.now()}`, {
@@ -388,16 +398,6 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
       }
     } catch {
       // Optional metadata file
-    }
-
-    if (!meta && hasOta && otaSha) {
-      meta = {
-        sha: otaSha,
-        shortSha: otaShort || otaSha.slice(0, 7),
-        commitDate: otaDate,
-        commitMessage: otaMsg,
-        builtAt: otaBuilt,
-      };
     }
 
     return meta;

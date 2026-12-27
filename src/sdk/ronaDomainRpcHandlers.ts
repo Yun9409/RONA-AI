@@ -1939,6 +1939,7 @@ export async function handleDomainExtensionRpc(
             saved = {
               id: raw.id || `skill-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               name,
+              ...(raw.category ? { category: String(raw.category).trim() } : {}),
               description: raw.description || '',
               trigger: raw.trigger || '',
               instructions: raw.instructions || '',

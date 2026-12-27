@@ -781,6 +781,7 @@ export async function handleDomainExtensionRpc(
             : null,
           ttsState: getUnifiedTtsState(),
           routing: getEffectiveVoiceRouting(settings),
+          showSensitiveContent: Boolean(settings.showSensitiveContent),
         };
         return { handled: true, result: snap };
       }
@@ -1357,11 +1358,27 @@ export async function handleDomainExtensionRpc(
                     voiceProfile: overrideProfile,
                   }
                 : undefined;
+        const rawEmotionKey =
+          typeof params.emotionKey === 'string' && params.emotionKey.trim()
+            ? params.emotionKey.trim()
+            : '';
+        const rawEmotionIntensity =
+          typeof params.emotionIntensity === 'number' && Number.isFinite(params.emotionIntensity)
+            ? Math.max(0.1, Math.min(1.0, params.emotionIntensity))
+            : 0.85;
         await speakWithUnifiedTts({
           itemId: String(params.itemId || 'voice-studio-preview'),
           text,
           settings,
           character: effectiveChar,
+          emotion: rawEmotionKey
+            ? {
+                key: rawEmotionKey,
+                intensity: rawEmotionIntensity,
+                source: 'tag',
+                updatedAt: Date.now(),
+              }
+            : undefined,
           isPreviewSample: true,
         });
         return { handled: true, result: { ok: true, engineLabel: getUnifiedTtsState().engineLabel } };

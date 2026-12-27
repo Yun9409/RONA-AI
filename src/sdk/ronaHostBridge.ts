@@ -93,6 +93,7 @@ import {
   runWithImageBackendLifecycle,
   runWithLocalLlmLifecycle,
 } from '../utils/onDeviceLifecycle';
+import { sanitizeHiresUpscalerModelStem } from '../utils/pcServerRouting';
 import {
   deleteWebRpgMakerGame,
   loadRpgMakerLibrary,
@@ -646,25 +647,27 @@ export async function buildSdStudioSnapshot(
       };
     }
     if (rawFiles) {
-      vaultFiles = rawFiles.map((f) => {
-        const ref = { filePath: f.path, fileName: f.name, name: stripModelFileExtension(f.name) };
-        const matchedLoraMeta = f.category === 'loras' ? getLoraMetadata(ref, rawLoraMap) : null;
-        const modelVariant =
-          f.category === 'loras'
-            ? resolveLoraVariantTag(ref, matchedLoraMeta)
-            : inferModelVariantTag({ filePath: f.path, fileName: f.name });
-        return {
-          path: f.path,
-          name: f.name,
-          sizeBytes: f.sizeBytes,
-          category: f.category,
-          displayName:
+      vaultFiles = rawFiles
+        .filter((f) => f.category !== 'upscalers' || Boolean(sanitizeHiresUpscalerModelStem(f.name)))
+        .map((f) => {
+          const ref = { filePath: f.path, fileName: f.name, name: stripModelFileExtension(f.name) };
+          const matchedLoraMeta = f.category === 'loras' ? getLoraMetadata(ref, rawLoraMap) : null;
+          const modelVariant =
             f.category === 'loras'
-              ? resolveLoraDisplayName(ref, rawLoraMap, assetNameMap)
-              : getVaultAssetDisplayName(f.path, stripModelFileExtension(f.name), assetNameMap),
-          ...(modelVariant ? { modelVariant } : {}),
-        };
-      });
+              ? resolveLoraVariantTag(ref, matchedLoraMeta)
+              : inferModelVariantTag({ filePath: f.path, fileName: f.name });
+          return {
+            path: f.path,
+            name: f.name,
+            sizeBytes: f.sizeBytes,
+            category: f.category,
+            displayName:
+              f.category === 'loras'
+                ? resolveLoraDisplayName(ref, rawLoraMap, assetNameMap)
+                : getVaultAssetDisplayName(f.path, stripModelFileExtension(f.name), assetNameMap),
+            ...(modelVariant ? { modelVariant } : {}),
+          };
+        });
     }
     if (sdSt) {
       if (typeof sdSt.hasHexagon === 'boolean') hasHexagon = sdSt.hasHexagon;
@@ -841,9 +844,9 @@ export async function buildSdStudioSnapshot(
     hiresFixUpscaler: /^(esrgan|model)$/i.test((studio.hiresFix?.upscaler || '').trim())
       ? 'esrgan'
       : 'Latent (bicubic antialiased)',
-    hiresUpscalerModel: isServerImg
-      ? settings.pcServerSdUpscalerModel || ''
-      : studio.hiresFix?.upscalerModel || '',
+    hiresUpscalerModel: sanitizeHiresUpscalerModelStem(
+      isServerImg ? settings.pcServerSdUpscalerModel || '' : studio.hiresFix?.upscalerModel || ''
+    ),
     hiresTileSize:
       typeof studio.hiresFix?.tileSize === 'number' &&
       Number.isFinite(studio.hiresFix.tileSize) &&
@@ -1140,16 +1143,21 @@ function startHostBridgeImageGeneration(input: {
             });
             const useNativeHiresFix = hiresPlan.mode === 'native_sd_server';
             const clientTwoStageHiresActive = hiresPlan.mode === 'client_two_stage';
-            const nativePcUpscaler = isPcServerTarget
+            const rawPcOrLocalUpscaler = isPcServerTarget
               ? (input.effSettings.pcServerSdUpscalerModel || iterStudio.hiresFix?.upscalerModel || '').trim()
               : (iterStudio.hiresFix?.upscalerModel || '').trim();
+            const nativePcUpscaler = sanitizeHiresUpscalerModelStem(rawPcOrLocalUpscaler);
             const rawIterHiresUp = (iterStudio.hiresFix?.upscaler || '').trim();
             const effectiveNativeHiresUpscaler = /^(esrgan|model)$/i.test(rawIterHiresUp)
-              ? 'esrgan'
+              ? nativePcUpscaler
+                ? 'esrgan'
+                : 'Latent (bicubic antialiased)'
               : rawIterHiresUp &&
                   rawIterHiresUp.toLowerCase() !== 'default' &&
                   !/^(none|null|off|disabled)$/i.test(rawIterHiresUp)
-                ? rawIterHiresUp
+                ? /^(lanczos|nearest|latent(\s*\(.*\))?)$/i.test(rawIterHiresUp)
+                  ? rawIterHiresUp
+                  : sanitizeHiresUpscalerModelStem(rawIterHiresUp) || 'Latent (bicubic antialiased)'
                 : 'Latent (bicubic antialiased)';
             const iterSettings: EngineSettings = {
               ...input.effSettings,
@@ -2344,10 +2352,11 @@ export function createRonaHostBridge(
       typeof fields.hiresUpscalerModel === 'string' ||
       (rawHiresObj && typeof rawHiresObj.upscalerModel === 'string')
     ) {
-      const nextUpscalerModel =
+      const rawUpscalerModelInput =
         typeof fields.hiresUpscalerModel === 'string'
           ? fields.hiresUpscalerModel.trim()
           : String(rawHiresObj?.upscalerModel || '').trim();
+      const nextUpscalerModel = sanitizeHiresUpscalerModelStem(rawUpscalerModelInput);
       if (serverTargetForUpscaler) {
         patch.pcServerSdUpscalerModel = nextUpscalerModel;
       } else {

@@ -4728,6 +4728,7 @@ export default function App() {
                 activeCharId={activeCharId}
                 onSelectChar={setActiveCharId}
                 onUpdateCharacter={persistCharacterUpdate}
+                models={models}
                 settings={settings}
                 lanaInstalled={lanaModuleInstalled}
                 onOpenStore={() => setVaultOpen(true)}

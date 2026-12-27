@@ -255,7 +255,9 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
               <div
                 data-testid="home-pinned-apps"
                 aria-label="고정된 미니앱"
-                className="flex items-start justify-center gap-1.5 sm:gap-2.5 flex-nowrap"
+                className={`w-full flex items-start flex-nowrap ${
+                  pinnedApps.length === 1 ? 'justify-center' : 'justify-between gap-1'
+                }`}
               >
                 {pinnedApps.map((pack) => {
                   const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);

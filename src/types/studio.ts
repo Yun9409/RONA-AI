@@ -1317,6 +1317,8 @@ export interface EngineSettings {
   emotionEngineEnabled?: boolean;
   /** Enable subtle breathing cadence at '...' pauses during live chat streaming (default: true) */
   emotionTypingBreathEnabled?: boolean;
+  /** Show compact emotion & intensity status badge next to character name in chat header (default: true) */
+  showEmotionStatusBadge?: boolean;
   autoCheckUpdates?: boolean;
   visionAccelerator?: 'auto' | 'gpu' | 'npu' | 'cpu';
   visionMaxImagePx?: number;

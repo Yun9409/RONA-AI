@@ -1543,13 +1543,30 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
           </span>
           <input
             type="range"
-            min={0.7}
-            max={1.5}
-            step={0.05}
-            value={profile.speed ?? 1.0}
-            onChange={(e) => patchProfile({ speed: Number(e.target.value) })}
+            min={0}
+            max={200}
+            step={5}
+            value={(() => {
+              const sp = Math.max(0.5, Math.min(2.0, profile.speed ?? 1.0));
+              return sp <= 1.0
+                ? Math.round(((sp - 0.5) / 0.5) * 100)
+                : Math.round(100 + ((sp - 1.0) / 1.0) * 100);
+            })()}
+            onChange={(e) => {
+              const pos = Number(e.target.value);
+              const nextSpeed =
+                pos <= 100
+                  ? Number((0.5 + (pos / 100) * 0.5).toFixed(2))
+                  : Number((1.0 + ((pos - 100) / 100) * 1.0).toFixed(2));
+              patchProfile({ speed: nextSpeed });
+            }}
             className="w-full h-9 accent-sky-500"
           />
+          <div className="flex justify-between text-[10px] text-slate-400 dark:text-slate-500 tabular-nums">
+            <span>0.5x 느리게</span>
+            <span>1.0x 보통</span>
+            <span>2.0x 빠르게</span>
+          </div>
         </label>
       </div>
 

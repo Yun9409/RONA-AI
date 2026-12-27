@@ -188,6 +188,7 @@ import {
   stripEmotionTags,
   stripEmotionTagsForStreaming,
 } from '../utils/emotionEngine';
+import { resolveEmotionVoiceModulation } from '../utils/voiceEmotionProsody';
 import {
   abortBackgroundLlm,
   getEffectiveContextSizeForRuntime,
@@ -735,13 +736,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [editingMsgDraft, setEditingMsgDraft] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
-  // Expanded Emotion Expression Engine state (live stream emotion, typing breath, haptic guard)
+  // Expanded Emotion Expression Engine state (live stream emotion, typing breath, haptic guard, inspector)
   const [liveStreamEmotion, setLiveStreamEmotion] = useState<ChatEmotionState | null>(null);
   const [typingBreathActive, setTypingBreathActive] = useState(false);
+  const [emotionInspectorOpen, setEmotionInspectorOpen] = useState(false);
   const typingBreathTimerRef = useRef<number | null>(null);
   const lastStreamEllipsisCountRef = useRef<number>(0);
   const lastStreamEmotionRef = useRef<ChatEmotionState | null>(null);
   const lastHapticEmotionRef = useRef<ChatEmotionState | null>(null);
+  useOverlayBackHandler(emotionInspectorOpen, () => setEmotionInspectorOpen(false));
 
   const clearTypingBreathTimer = useCallback(() => {
     if (typingBreathTimerRef.current !== null && typeof window !== 'undefined') {
@@ -4517,19 +4520,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <h1 className="text-sm font-semibold text-slate-900 dark:text-[#E3E3E3] truncate">
                     {activeChar?.name || '채팅'}
                   </h1>
-                  <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] truncate flex items-center gap-1">
-                    <span className="truncate">{activeSession?.name || '채팅 #1'}</span>
-                    {emotionFxEnabled && activeEmotionDef && activeEmotionDef.key !== 'neutral' && (
-                      <span
-                        data-testid="chat-active-emotion-pill"
-                        className="shrink-0 inline-flex items-center px-1.5 py-0.2 rounded-full text-[10px] font-medium bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]"
-                      >
-                        {activeEmotionDef.shortLabelKo}
-                      </span>
-                    )}
+                  <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] truncate">
+                    {activeSession?.name || '채팅 #1'}
                   </p>
                 </div>
               </button>
+              {emotionFxEnabled &&
+                settings.showEmotionStatusBadge !== false &&
+                activeChatEmotion &&
+                activeEmotionDef && (
+                  <button
+                    type="button"
+                    data-testid="chat-active-emotion-pill"
+                    onClick={() => setEmotionInspectorOpen((v) => !v)}
+                    className="kora-press shrink-0 h-7 px-2.5 rounded-full text-[11px] font-semibold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)] inline-flex items-center gap-1 tabular-nums"
+                    title="감정 엔진 상태 자세히 보기"
+                  >
+                    <span>{activeEmotionDef.shortLabelKo}</span>
+                    <span className="opacity-80">
+                      {Math.round((activeChatEmotion.intensity ?? 0.5) * 100)}%
+                    </span>
+                  </button>
+                )}
             </div>
 
             {/* Right: Novel/Bubble View Toggle + Auto-Voice Toggle + Compact Model Chip + Tools Menu Button */}
@@ -7498,6 +7510,112 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           </motion.div>
         </motion.div>
       )}
+      {/* Emotion Engine Status Inspector Popover / Sheet */}
+      {emotionInspectorOpen && activeChatEmotion && activeEmotionDef && (() => {
+        const baseSpeed = activeChar?.voiceProfile?.speed ?? 1.0;
+        const basePitch = activeChar?.voiceProfile?.pitch ?? 1.0;
+        const voiceMod = resolveEmotionVoiceModulation({
+          emotionKey: activeChatEmotion.key,
+          intensity: activeChatEmotion.intensity,
+          baseSpeed,
+          basePitch,
+        });
+        const speedPct = Math.round(voiceMod.speedDeltaRatio * 100);
+        const pitchPct = Math.round(voiceMod.pitchDeltaRatio * 100);
+        const formatSignedPct = (n: number) => (n > 0 ? `+${n}%` : `${n}%`);
+        const continuityState = activeSession?.lastEmotion;
+        const continuityDef = continuityState ? getEmotionDefinition(continuityState.key) : null;
+        return (
+          <div
+            data-testid="chat-emotion-inspector-modal"
+            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 sm:p-4"
+            onClick={() => setEmotionInspectorOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="감정 엔진 상태 상세"
+              className="w-full max-w-sm rounded-2xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] p-4 space-y-3 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Smile className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
+                  <h3 className="text-sm font-bold text-[var(--kora-text)] truncate">
+                    감정 엔진 동작 상태
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEmotionInspectorOpen(false)}
+                  className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--kora-text-muted)] hover:bg-black/5 dark:hover:bg-white/10"
+                  aria-label="닫기"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-[var(--kora-border)] bg-black/[0.025] dark:bg-white/[0.03] divide-y divide-[var(--kora-border)] text-xs">
+                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-[var(--kora-text-muted)]">현재 감정 · 강도</span>
+                  <span className="font-semibold text-[var(--kora-text)] tabular-nums">
+                    {activeEmotionDef.labelKo} ({Math.round((activeChatEmotion.intensity ?? 0.5) * 100)}%)
+                  </span>
+                </div>
+                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-[var(--kora-text-muted)]">감지 방식</span>
+                  <span className="font-semibold text-[var(--kora-accent-text)]">
+                    {activeChatEmotion.source === 'tag' ? 'AI 태그 감지' : '문장 추정'}
+                  </span>
+                </div>
+                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-[var(--kora-text-muted)]">음성 속도 · 톤 보정</span>
+                  <span className="font-mono font-semibold text-[var(--kora-text)] tabular-nums">
+                    속도 {formatSignedPct(speedPct)} ({voiceMod.speed.toFixed(2)}x) · 톤 {formatSignedPct(pitchPct)} ({voiceMod.pitch.toFixed(2)})
+                  </span>
+                </div>
+                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-[var(--kora-text-muted)]">감정 관성 상태</span>
+                  <span className="font-semibold text-[var(--kora-text)] truncate max-w-[190px] text-right">
+                    {continuityState && continuityDef
+                      ? `유지 중 · ${continuityDef.shortLabelKo} ${Math.round((continuityState.intensity ?? 0.5) * 100)}%`
+                      : '초기 대기 상태'}
+                  </span>
+                </div>
+                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-[var(--kora-text-muted)]">표정 이미지 매칭</span>
+                  <span className="font-medium text-[var(--kora-text-secondary)]">
+                    {headerAvatarResolved.isExpressionAsset
+                      ? `전용 표정 (${headerAvatarResolved.matchedKey})`
+                      : '기본 프로필 모션 적용'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateSettings({ showEmotionStatusBadge: false });
+                    setEmotionInspectorOpen(false);
+                  }}
+                  className="text-xs font-medium text-[var(--kora-text-muted)] hover:text-[var(--kora-text)]"
+                >
+                  상단 배지 숨기기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEmotionInspectorOpen(false)}
+                  className="h-8 px-3.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold"
+                >
+                  확인
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       </AnimatePresence>
     </div>
   );

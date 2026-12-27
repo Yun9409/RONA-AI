@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronRight,
+  Database,
   Download,
   HardDrive,
   Palette,
@@ -304,6 +305,14 @@ export const ChatStyleSettingsView: React.FC<{
               checked={settings.emotionEngineEnabled !== false}
               testId="settings-emotion-engine-toggle"
               onChange={(v) => onUpdateSettings({ emotionEngineEnabled: v })}
+            />
+
+            <ToggleRow
+              label="채팅 감정 상태 배지 표시"
+              description="채팅 상단 캐릭터 이름 옆에 감지된 감정과 강도를 배지로 표시"
+              checked={settings.showEmotionStatusBadge !== false}
+              testId="settings-emotion-badge-toggle"
+              onChange={(v) => onUpdateSettings({ showEmotionStatusBadge: v })}
             />
 
             <ToggleRow
@@ -650,7 +659,9 @@ export const DataBackupUpdateSettingsView: React.FC<{
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
+  const [clearingWebCache, setClearingWebCache] = useState(false);
   const [cacheBytes, setCacheBytes] = useState<number | null>(null);
+  const [webCacheBytes, setWebCacheBytes] = useState<number | null>(null);
   const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateCheckResult | null>(null);
   const [androidUpdate, setAndroidUpdate] = useState<{
     version: string;
@@ -663,6 +674,7 @@ export const DataBackupUpdateSettingsView: React.FC<{
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [clearCacheConfirmOpen, setClearCacheConfirmOpen] = useState(false);
+  const [clearWebCacheConfirmOpen, setClearWebCacheConfirmOpen] = useState(false);
   const [clearHistoryConfirmOpen, setClearHistoryConfirmOpen] = useState(false);
   const [clearSoloChecked, setClearSoloChecked] = useState(true);
   const [clearGroupChecked, setClearGroupChecked] = useState(true);
@@ -686,11 +698,12 @@ export const DataBackupUpdateSettingsView: React.FC<{
 
   const measureTempFilesSize = useCallback(async () => {
     try {
-      let totalBytes = 0;
+      let nativeBytes = 0;
+      let browserCacheBytes = 0;
       if (isNative && typeof KoraOnDevice.getAppCacheSize === 'function') {
         const res = await KoraOnDevice.getAppCacheSize();
         if (res && typeof res.totalBytes === 'number' && Number.isFinite(res.totalBytes)) {
-          totalBytes += Math.max(0, res.totalBytes);
+          nativeBytes += Math.max(0, res.totalBytes);
         }
       }
       if (typeof caches !== 'undefined') {
@@ -704,10 +717,10 @@ export const DataBackupUpdateSettingsView: React.FC<{
               if (!resp) continue;
               const cl = Number(resp.headers.get('content-length') || 0);
               if (Number.isFinite(cl) && cl > 0) {
-                totalBytes += cl;
+                browserCacheBytes += cl;
               } else {
                 const blob = await resp.clone().blob().catch(() => null);
-                if (blob) totalBytes += blob.size;
+                if (blob) browserCacheBytes += blob.size;
               }
             }
           }
@@ -715,9 +728,12 @@ export const DataBackupUpdateSettingsView: React.FC<{
           /* ignore CacheStorage estimation error */
         }
       }
-      setCacheBytes(totalBytes);
+      const total = nativeBytes + browserCacheBytes;
+      setCacheBytes(total);
+      setWebCacheBytes(total);
     } catch {
       setCacheBytes(0);
+      setWebCacheBytes(0);
     }
   }, [isNative]);
 
@@ -908,6 +924,43 @@ export const DataBackupUpdateSettingsView: React.FC<{
     }
   };
 
+  const handleConfirmClearWebCache = async () => {
+    if (clearingWebCache) return;
+    setClearingWebCache(true);
+    setClearWebCacheConfirmOpen(false);
+    try {
+      const beforeBytes = webCacheBytes ?? 0;
+      let freedBytes = 0;
+      clearRuntimeHttpCache();
+      if (typeof caches !== 'undefined') {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        try {
+          window.sessionStorage.clear();
+        } catch {
+          /* ignore sessionStorage clear error */
+        }
+      }
+      if (isNative && typeof KoraOnDevice.clearAppCache === 'function') {
+        const nativeRes = await KoraOnDevice.clearAppCache();
+        if (nativeRes && typeof nativeRes.freedBytes === 'number') {
+          freedBytes += Math.max(0, nativeRes.freedBytes);
+        }
+      } else if (beforeBytes > 0) {
+        freedBytes = beforeBytes;
+      }
+      await measureTempFilesSize();
+      const freedLabel = freedBytes > 0 ? ` (${formatBytesLabel(freedBytes)} 정리)` : '';
+      showToast(`앱 · 웹뷰 캐시를 삭제했습니다${freedLabel}. 대화와 캐릭터, 모델은 그대로 유지됩니다.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '캐시 삭제에 실패했습니다.', true);
+    } finally {
+      setClearingWebCache(false);
+    }
+  };
+
   const handleConfirmClearAllHistory = () => {
     if (!onClearHistory) return;
     if (!clearSoloChecked && !clearGroupChecked && !clearLtmChecked) {
@@ -1088,6 +1141,23 @@ export const DataBackupUpdateSettingsView: React.FC<{
               </span>
             </button>
 
+            {/* App & WebView Cache Delete */}
+            <button
+              type="button"
+              data-testid="settings-clear-cache"
+              disabled={clearingWebCache}
+              onClick={() => setClearWebCacheConfirmOpen(true)}
+              className="w-full min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-black/[0.025] dark:hover:bg-white/[0.035] disabled:opacity-60"
+            >
+              <span className="flex items-center gap-2.5 text-[13.5px] font-medium text-[var(--kora-text)]">
+                <Database className="w-4 h-4 text-[var(--kora-text-secondary)] shrink-0" />
+                캐시 삭제
+              </span>
+              <span className="text-xs font-medium text-[var(--kora-text-muted)] tabular-nums shrink-0">
+                {clearingWebCache ? '정리 중...' : formatBytesLabel(webCacheBytes)}
+              </span>
+            </button>
+
             {/* Clear All Conversations */}
             {onClearHistory && (
               <button
@@ -1176,6 +1246,61 @@ export const DataBackupUpdateSettingsView: React.FC<{
                 className="h-8 px-3.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold"
               >
                 삭제하기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Modal: Clear App & WebView Cache */}
+      {clearWebCacheConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setClearWebCacheConfirmOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="캐시 삭제 확인"
+            className="w-full max-w-sm rounded-2xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] p-4 space-y-3.5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Database className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
+                <h3 className="text-[15px] font-bold text-[var(--kora-text)]">캐시 삭제</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClearWebCacheConfirmOpen(false)}
+                className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--kora-text-muted)] hover:bg-white/10"
+                aria-label="닫기"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[var(--kora-text-secondary)] leading-relaxed">
+              현재 캐시 용량은{' '}
+              <strong className="text-[var(--kora-text)] tabular-nums">
+                {formatBytesLabel(webCacheBytes)}
+              </strong>
+              입니다. 앱과 웹뷰 캐시만 정리되며 대화 기록, 캐릭터, 내려받은 모델은 그대로 유지됩니다.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setClearWebCacheConfirmOpen(false)}
+                className="h-8 px-3 rounded-lg bg-black/[0.06] dark:bg-white/[0.08] text-xs font-medium text-[var(--kora-text-secondary)]"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-clear-cache"
+                onClick={() => void handleConfirmClearWebCache()}
+                className="h-8 px-3.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold"
+              >
+                캐시 삭제
               </button>
             </div>
           </div>

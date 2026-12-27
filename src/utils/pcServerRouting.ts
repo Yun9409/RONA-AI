@@ -279,6 +279,22 @@ export function runWithImageBackendLifecycle<T>(
   return coreRunWithImageBackendLifecycle(settings, task, options);
 }
 
+const INVALID_DIFFUSION_NON_UPSCALER_RE =
+  /^(?:diffusion_pytorch_model|pytorch_model|model|unet|vae|ae|taesd|clip[_-]?[lg]?|t5[_-]?xxl|lora|adapter_model)(?:[._-].*)?$/i;
+
+export function sanitizeHiresUpscalerModelStem(raw?: string | null): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (/^(none|null|off|disabled|default|esrgan|model|lanczos|nearest|bilinear|bicubic|latent(\s*\(.*\))?)$/i.test(trimmed)) {
+    return '';
+  }
+  const base = trimmed.split(/[\\/]/).pop() || '';
+  const stem = base.replace(/\.(pth|safetensors|gguf|ckpt|pt|bin|sft)$/i, '').trim();
+  if (!stem || /[\\/]/.test(stem) || /\.[a-z0-9]{2,12}$/i.test(stem)) return '';
+  if (INVALID_DIFFUSION_NON_UPSCALER_RE.test(stem)) return '';
+  return stem;
+}
+
 export function prepareLocalSdExecutionSettings(settings: EngineSettings): EngineSettings {
   if (settings.imageBackend !== 'sd') return settings;
   const studio = resolveSdStudioSettings(settings.sdStudio);
@@ -290,9 +306,25 @@ export function prepareLocalSdExecutionSettings(settings: EngineSettings): Engin
           settings.imgHeight,
           studio.hiresFix?.scale
         );
+        const rawMode = (studio.hiresFix?.upscaler || '').trim();
+        const cleanModelStem = sanitizeHiresUpscalerModelStem(studio.hiresFix?.upscalerModel);
+        const wantsEsrgan = /^(esrgan|model)$/i.test(rawMode);
+        const safeUpscaler = wantsEsrgan
+          ? cleanModelStem
+            ? 'esrgan'
+            : 'Latent (bicubic antialiased)'
+          : rawMode &&
+              rawMode.toLowerCase() !== 'default' &&
+              !/^(none|null|off|disabled)$/i.test(rawMode)
+            ? /^(lanczos|nearest|latent(\s*\(.*\))?)$/i.test(rawMode)
+              ? rawMode
+              : sanitizeHiresUpscalerModelStem(rawMode) || 'Latent (bicubic antialiased)'
+            : 'Latent (bicubic antialiased)';
         return {
           ...studio.hiresFix,
           enabled: 'on' as const,
+          upscaler: safeUpscaler,
+          upscalerModel: cleanModelStem,
           scale: targetDims.scale,
           width:
             typeof studio.hiresFix?.width === 'number' &&
@@ -313,6 +345,8 @@ export function prepareLocalSdExecutionSettings(settings: EngineSettings): Engin
     : {
         ...studio.hiresFix,
         enabled: 'off' as const,
+        upscaler: 'Latent (bicubic antialiased)',
+        upscalerModel: '',
       };
   return {
     ...settings,

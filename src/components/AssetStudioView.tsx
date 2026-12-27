@@ -4,7 +4,11 @@ import {
   ArrowLeft,
   Check,
   CheckSquare,
+  Code2,
+  Copy,
   Dices,
+  Download,
+  FileJson,
   Image as ImageIcon,
   Layers,
   Loader2,
@@ -21,12 +25,15 @@ import {
   Unlock,
   Upload,
   User,
+  Wand2,
+  X,
 } from 'lucide-react';
 import type {
   CharacterCard,
   CharacterExpressionImage,
   EngineSettings,
   GeneratedImageItem,
+  LocalModel,
 } from '../types/studio';
 import {
   BASE_13_EMOTION_KEYS,
@@ -40,9 +47,25 @@ import {
   type EmotionDefinition,
   type SensitiveOutfitMoodPreset,
 } from '../utils/emotionEngine';
-import { generateStudioImage, probeImageDimensions } from '../utils/imageBackends';
+import {
+  buildAssetStudioAiFillMessages,
+  buildAssetStudioTemplate,
+  mergeAssetStudioTemplateIntoState,
+  parseAndNormalizeAssetStudioTemplate,
+} from '../utils/assetStudioTemplate';
+import {
+  generateStudioImage,
+  probeImageDimensions,
+  resolveSdStudioSettings,
+} from '../utils/imageBackends';
 import { saveGalleryImageToIdb } from '../utils/imageGalleryIdb';
-import { runWithImageBackendLifecycle } from '../utils/onDeviceLifecycle';
+import { downloadBlobCrossPlatform } from '../utils/nativeFileDownload';
+import {
+  runWithImageBackendLifecycle,
+  runWithLocalLlmLifecycle,
+} from '../utils/onDeviceLifecycle';
+import { sendLocalLlmChat } from '../utils/pcServerRouting';
+import { useOverlayBackHandler } from '../utils/backNavigation';
 import { CharacterAvatar } from './CharacterAvatar';
 
 export interface AssetStudioViewProps {
@@ -50,6 +73,7 @@ export interface AssetStudioViewProps {
   activeCharId: string;
   onSelectChar: (id: string) => void;
   onUpdateCharacter: (card: CharacterCard) => void;
+  models?: LocalModel[];
   settings: EngineSettings;
   lanaInstalled: boolean;
   onOpenStore: () => void;
@@ -111,6 +135,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   activeCharId,
   onSelectChar,
   onUpdateCharacter,
+  models = [],
   settings,
   lanaInstalled,
   onOpenStore,
@@ -172,6 +197,51 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   const [regeneratingKey, setRegeneratingKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [bottomToast, setBottomToast] = useState<{ message: string; isError: boolean } | null>(null);
+  const bottomToastTimerRef = useRef<number | null>(null);
+
+  // JSON template modal & AI auto-fill state
+  const [jsonModalOpen, setJsonModalOpen] = useState(false);
+  const [jsonDraftText, setJsonDraftText] = useState('');
+  const [jsonModalError, setJsonModalError] = useState<string | null>(null);
+  const [jsonCopied, setJsonCopied] = useState(false);
+  const [aiRequestText, setAiRequestText] = useState('');
+  const [aiFilling, setAiFilling] = useState(false);
+  const aiAbortRef = useRef<AbortController | null>(null);
+  const jsonFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useOverlayBackHandler(jsonModalOpen, () => setJsonModalOpen(false));
+
+  const showBottomToast = useCallback((message: string, isError = false) => {
+    setBottomToast({ message, isError });
+    if (bottomToastTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(bottomToastTimerRef.current);
+      bottomToastTimerRef.current = null;
+    }
+    if (typeof window !== 'undefined') {
+      bottomToastTimerRef.current = window.setTimeout(() => {
+        bottomToastTimerRef.current = null;
+        setBottomToast(null);
+      }, isError ? 6500 : 4200);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (errorMsg) showBottomToast(errorMsg, true);
+  }, [errorMsg, showBottomToast]);
+
+  useEffect(() => {
+    if (notice) showBottomToast(notice, false);
+  }, [notice, showBottomToast]);
+
+  useEffect(() => {
+    return () => {
+      if (bottomToastTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(bottomToastTimerRef.current);
+      }
+      aiAbortRef.current?.abort();
+    };
+  }, []);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const abortedByUserRef = useRef<boolean>(false);
@@ -413,6 +483,9 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       });
 
       const resolvedSeed = seedLocked ? seedValue : -1;
+      // Isolate expression bundle generation from Lana's Hires.fix / ESRGAN upscaler settings so stale
+      // hires_upscaler filenames (e.g. diffusion_pytorch_model.safetensors) can never fail generation.
+      const baseStudio = resolveSdStudioSettings(settings.sdStudio);
       const genSettings: EngineSettings = {
         ...settings,
         imgSeed: resolvedSeed,
@@ -420,6 +493,22 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
           ? denoisingStrength
           : settings.imgDenoisingStrength,
         imgNegativePrompt: negativePrompt.trim() || settings.imgNegativePrompt,
+        pcServerSdUpscalerModel: '',
+        sdStudio: {
+          ...baseStudio,
+          autoUpscale: false,
+          sdPerModelSettings: {},
+          generationOptions: {
+            ...baseStudio.generationOptions,
+            batchCount: 1,
+          },
+          hiresFix: {
+            ...baseStudio.hiresFix,
+            enabled: 'off',
+            upscaler: 'Latent (bicubic antialiased)',
+            upscalerModel: '',
+          },
+        },
       };
 
       const res = await runWithImageBackendLifecycle(
@@ -680,10 +769,226 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     }
   };
 
-  const busy = queueState.running || Boolean(regeneratingKey);
+  const buildCurrentTemplateObject = useCallback(
+    () =>
+      buildAssetStudioTemplate({
+        appearance: appearancePrompt,
+        outfit: outfitPrompt,
+        negativePrompt,
+        seed: seedValue,
+        seedLocked,
+        showSensitive,
+        moodPresetId,
+        customMoodTags,
+        selectedKeys,
+        tagOverrides,
+        customEmotions,
+        savedExpressions: selectedChar?.expressionImages,
+      }),
+    [
+      appearancePrompt,
+      outfitPrompt,
+      negativePrompt,
+      seedValue,
+      seedLocked,
+      showSensitive,
+      moodPresetId,
+      customMoodTags,
+      selectedKeys,
+      tagOverrides,
+      customEmotions,
+      selectedChar?.expressionImages,
+    ]
+  );
+
+  const applyTemplateFromRawJson = useCallback(
+    (rawText: string, sourceLabel: string): boolean => {
+      const parsed = parseAndNormalizeAssetStudioTemplate(rawText, {
+        showSensitive,
+        fallbackAppearance: appearancePrompt,
+        fallbackOutfit: outfitPrompt,
+        fallbackNegativePrompt: negativePrompt,
+        fallbackSeed: seedValue,
+        fallbackSeedLocked: seedLocked,
+      });
+      if (!parsed.ok) {
+        setErrorMsg(parsed.error);
+        setJsonModalError(parsed.error);
+        return false;
+      }
+      const merged = mergeAssetStudioTemplateIntoState(
+        {
+          appearance: appearancePrompt,
+          outfit: outfitPrompt,
+          negativePrompt,
+          seed: seedValue,
+          seedLocked,
+          moodPresetId,
+          customMoodTags,
+          tagOverrides,
+          customEmotions,
+          selectedKeys,
+        },
+        parsed.template,
+        showSensitive
+      );
+      setAppearancePrompt(merged.appearance);
+      setOutfitPrompt(merged.outfit);
+      setNegativePrompt(merged.negativePrompt);
+      setSeedValue(merged.seed);
+      setSeedLocked(merged.seedLocked);
+      setMoodPresetId(merged.moodPresetId);
+      setCustomMoodTags(merged.customMoodTags);
+      setTagOverrides(merged.tagOverrides);
+      setCustomEmotions(merged.customEmotions);
+      setSelectedKeys(merged.selectedKeys);
+      setPresetMode('custom');
+      setJsonModalError(null);
+      setErrorMsg(null);
+      const warnSuffix = parsed.warnings.length > 0 ? ` (${parsed.warnings[0]})` : '';
+      setNotice(`${sourceLabel} 반영을 완료했습니다 (선택 표정 ${merged.selectedKeys.length}종).${warnSuffix}`);
+      return true;
+    },
+    [
+      showSensitive,
+      appearancePrompt,
+      outfitPrompt,
+      negativePrompt,
+      seedValue,
+      seedLocked,
+      moodPresetId,
+      customMoodTags,
+      tagOverrides,
+      customEmotions,
+      selectedKeys,
+    ]
+  );
+
+  const handleExportTemplateJson = async () => {
+    try {
+      const tpl = buildCurrentTemplateObject();
+      const jsonStr = JSON.stringify(tpl, null, 2);
+      const safeName = (selectedChar?.name || 'character')
+        .replace(/[^a-zA-Z0-9가-힣_-]+/g, '_')
+        .slice(0, 40);
+      const fileName = `${safeName || 'character'}-asset-template.json`;
+      const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
+      await downloadBlobCrossPlatform(blob, fileName);
+      setErrorMsg(null);
+      setNotice(`JSON 템플릿 파일(${fileName})을 내보냈습니다.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'JSON 템플릿 내보내기에 실패했습니다.');
+    }
+  };
+
+  const handleImportTemplateFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      applyTemplateFromRawJson(text, `JSON 파일(${file.name})`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'JSON 파일을 읽지 못했습니다.');
+    }
+  };
+
+  const handleOpenJsonModal = () => {
+    const tpl = buildCurrentTemplateObject();
+    setJsonDraftText(JSON.stringify(tpl, null, 2));
+    setJsonModalError(null);
+    setJsonCopied(false);
+    setJsonModalOpen(true);
+  };
+
+  const handleCopyJsonText = async () => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(jsonDraftText);
+      } else if (typeof document !== 'undefined') {
+        const ta = document.createElement('textarea');
+        ta.value = jsonDraftText;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setJsonCopied(true);
+      showBottomToast('JSON 템플릿 텍스트를 클립보드에 복사했습니다.');
+      window.setTimeout(() => setJsonCopied(false), 1800);
+    } catch {
+      showBottomToast('클립보드 복사에 실패했습니다. 텍스트를 직접 선택해 복사해 주세요.', true);
+    }
+  };
+
+  const handleAiAutoFillTemplate = async () => {
+    if (!selectedChar) {
+      setErrorMsg('먼저 대상 캐릭터를 선택해 주세요.');
+      return;
+    }
+    if (aiFilling) {
+      aiAbortRef.current?.abort();
+      return;
+    }
+    const ctrl = new AbortController();
+    aiAbortRef.current = ctrl;
+    setAiFilling(true);
+    setErrorMsg(null);
+    setNotice(null);
+    try {
+      const currentTpl = buildCurrentTemplateObject();
+      const { systemInstruction, userPrompt } = buildAssetStudioAiFillMessages({
+        character: selectedChar,
+        currentTemplate: currentTpl,
+        userRequest: aiRequestText,
+        showSensitive,
+      });
+      const llmRes = await runWithLocalLlmLifecycle(
+        settings,
+        models,
+        () =>
+          sendLocalLlmChat(
+            settings,
+            systemInstruction,
+            [{ role: 'user', content: userPrompt }],
+            ctrl.signal
+          ),
+        { activityKind: 'llm', activityLabel: '에셋 스튜디오 · AI 자동 작성' }
+      );
+      if (ctrl.signal.aborted) {
+        setNotice('AI 자동 작성을 중단했습니다.');
+        return;
+      }
+      const rawReply = (llmRes?.text || '').trim();
+      if (!rawReply) {
+        throw new Error('AI 응답이 비어 있습니다. 연결된 언어 모델 상태를 확인해 주세요.');
+      }
+      applyTemplateFromRawJson(rawReply, 'AI 자동 작성 템플릿');
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        setNotice('AI 자동 작성을 중단했습니다.');
+      } else {
+        setErrorMsg(
+          err instanceof Error
+            ? `AI 자동 작성 실패: ${err.message}`
+            : 'AI 자동 작성에 실패했습니다. 연결된 언어 모델 설정을 확인해 주세요.'
+        );
+      }
+    } finally {
+      if (aiAbortRef.current === ctrl) {
+        aiAbortRef.current = null;
+      }
+      setAiFilling(false);
+    }
+  };
+
+  const busy = queueState.running || Boolean(regeneratingKey) || aiFilling;
 
   return (
-    <div className="kora-studio-canvas flex-1 flex flex-col min-h-0 overflow-hidden">
+    <div className="kora-studio-canvas relative flex-1 flex flex-col min-h-0 overflow-hidden">
       <input
         ref={cutUploadInputRef}
         type="file"
@@ -697,6 +1002,13 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         accept="image/*"
         className="hidden"
         onChange={(e) => void handleUploadCustomRef(e)}
+      />
+      <input
+        ref={jsonFileInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => void handleImportTemplateFile(e)}
       />
 
       {/* Slim Header */}
@@ -857,6 +1169,93 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
               </div>
             )}
           </section>
+
+          {/* 1.5 LLM AI Auto-Fill & JSON Template Toolbar */}
+          {selectedChar && (
+            <section
+              data-testid="asset-studio-ai-autofill"
+              className="kora-surface rounded-2xl p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Wand2 className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
+                  <h2 className="text-xs font-bold text-[var(--kora-text)]">
+                    AI 자동 작성 · JSON 템플릿
+                  </h2>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="asset-studio-export-json"
+                    disabled={busy}
+                    onClick={() => void handleExportTemplateJson()}
+                    className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-medium text-[var(--kora-text)] inline-flex items-center gap-1 disabled:opacity-45"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>.json 내보내기</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="asset-studio-import-json"
+                    disabled={busy}
+                    onClick={() => jsonFileInputRef.current?.click()}
+                    className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-medium text-[var(--kora-text)] inline-flex items-center gap-1 disabled:opacity-45"
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>.json 가져오기</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="asset-studio-json-modal-btn"
+                    disabled={busy}
+                    onClick={handleOpenJsonModal}
+                    className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-medium text-[var(--kora-text)] inline-flex items-center gap-1 disabled:opacity-45"
+                  >
+                    <Code2 className="w-3 h-3" />
+                    <span>JSON 복사 · 붙여넣기</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  data-testid="asset-studio-ai-request-input"
+                  disabled={aiFilling || queueState.running || Boolean(regeneratingKey)}
+                  value={aiRequestText}
+                  onChange={(e) => setAiRequestText(e.target.value)}
+                  placeholder="요청사항 입력 (예: 수채화 애니풍, 세일러 교복, 도도하고 차가운 표정 강조)"
+                  className="kora-input flex-1 h-9 px-3 rounded-xl text-xs text-[var(--kora-text)]"
+                />
+                <button
+                  type="button"
+                  data-testid="asset-studio-ai-autofill-btn"
+                  disabled={queueState.running || Boolean(regeneratingKey)}
+                  onClick={() => void handleAiAutoFillTemplate()}
+                  className={`h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-45 ${
+                    aiFilling
+                      ? 'bg-rose-500 text-white'
+                      : 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                  }`}
+                >
+                  {aiFilling ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>작성 중 · 중단</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>AI 자동 작성</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              <p className="text-[11px] text-[var(--kora-text-muted)]">
+                캐릭터 정보와 요청사항을 연결된 AI 모델로 보내 외형·의상·전체 표정 태그를 한 번에 채우거나, JSON으로 외부 편집 후 가져올 수 있습니다.
+              </p>
+            </section>
+          )}
 
           {/* 2. Fixed Appearance & Outfit Base Prompt + Consistency Controls */}
           {selectedChar && (
@@ -1472,6 +1871,134 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* JSON Template Copy / Paste Modal */}
+      {jsonModalOpen && (
+        <div
+          data-testid="asset-studio-json-modal"
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-3 sm:p-4"
+          onClick={() => setJsonModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="에셋 스튜디오 JSON 템플릿"
+            className="w-full max-w-2xl max-h-[88dvh] flex flex-col rounded-2xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] p-4 space-y-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileJson className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
+                <h3 className="text-sm font-bold text-[var(--kora-text)] truncate">
+                  JSON 템플릿 복사 · 붙여넣기
+                </h3>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-testid="asset-studio-json-copy-btn"
+                  onClick={() => void handleCopyJsonText()}
+                  className="kora-btn-glass h-8 px-2.5 rounded-lg text-xs font-medium text-[var(--kora-text)] inline-flex items-center gap-1"
+                >
+                  {jsonCopied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>복사됨</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>전체 복사</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setJsonModalOpen(false)}
+                  className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--kora-text-muted)] hover:bg-black/5 dark:hover:bg-white/10"
+                  aria-label="닫기"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-[var(--kora-text-secondary)] shrink-0">
+              현재 템플릿을 복사해 외부 AI에서 편집한 뒤 붙여넣으면 외형·의상·표정 배열을 한 번에 적용합니다.
+            </p>
+
+            <textarea
+              data-testid="asset-studio-json-textarea"
+              value={jsonDraftText}
+              onChange={(e) => {
+                setJsonDraftText(e.target.value);
+                if (jsonModalError) setJsonModalError(null);
+              }}
+              rows={14}
+              spellCheck={false}
+              className="kora-input flex-1 min-h-[220px] w-full rounded-xl p-3 font-mono text-[11.5px] leading-relaxed text-[var(--kora-text)] resize-y"
+            />
+
+            {jsonModalError && (
+              <div className="rounded-xl px-3 py-2 text-xs font-medium bg-rose-500/12 border border-rose-500/30 text-rose-600 dark:text-rose-300 shrink-0">
+                {jsonModalError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setJsonModalOpen(false)}
+                className="kora-btn-glass h-9 px-3.5 rounded-xl text-xs font-medium text-[var(--kora-text-secondary)]"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                data-testid="asset-studio-json-apply-btn"
+                onClick={() => {
+                  const ok = applyTemplateFromRawJson(jsonDraftText, '붙여넣은 JSON 템플릿');
+                  if (ok) setJsonModalOpen(false);
+                }}
+                className="h-9 px-4 rounded-xl bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold"
+              >
+                템플릿 적용
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Viewport-Fixed Bottom Toast / Snackbar (Always visible regardless of scroll position) */}
+      {bottomToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="asset-studio-bottom-toast"
+          className={`fixed bottom-[max(1.25rem,var(--safe-bottom))] left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-lg rounded-2xl px-4 py-3 text-xs font-semibold shadow-2xl border backdrop-blur-md flex items-center justify-between gap-3 ${
+            bottomToast.isError
+              ? 'bg-rose-600/95 border-rose-400/40 text-white'
+              : 'bg-slate-900/92 dark:bg-slate-800/95 border-white/15 text-white'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {bottomToast.isError ? (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            ) : (
+              <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+            )}
+            <span className="break-words">{bottomToast.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBottomToast(null)}
+            className="p-1 rounded-lg hover:bg-white/15 shrink-0"
+            aria-label="알림 닫기"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 };

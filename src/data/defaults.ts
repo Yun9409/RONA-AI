@@ -441,6 +441,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   smoothMotionEnabled: true,
   emotionEngineEnabled: true,
   emotionTypingBreathEnabled: true,
+  showEmotionStatusBadge: true,
 
   // Granular Streaming, Connection & llama.cpp Diagnostics
   streamEnabled: true,

@@ -516,7 +516,7 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
       )}
 
       {!onNotice && inlineMsg && (
-        <span className="text-[10.5px] text-sky-600 dark:text-sky-300 px-1.5 py-0.5 rounded-md bg-sky-500/10 whitespace-nowrap shrink-0">
+        <span className="text-[12px] text-sky-600 dark:text-sky-300 px-1.5 py-0.5 rounded-md bg-sky-500/10 whitespace-nowrap shrink-0">
           {inlineMsg}
         </span>
       )}
@@ -528,7 +528,7 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
               key={opt.value}
               type="button"
               onClick={() => void handleRewrite(opt.value)}
-              className="text-left px-3 py-1.5 rounded-xl text-[11.5px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-300 transition"
+              className="text-left px-3 py-1.5 rounded-xl text-[12px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-300 transition"
             >
               {opt.label}
             </button>
@@ -548,6 +548,7 @@ interface MlKitTtsButtonProps {
   emotion?: ChatEmotionState | null;
   locale?: string;
   compact?: boolean;
+  variant?: 'pill' | 'ghost';
   onNotice?: (msg: string) => void;
   className?: string;
 }
@@ -560,6 +561,7 @@ export const MlKitTtsButton: React.FC<MlKitTtsButtonProps> = ({
   models,
   emotion,
   compact = false,
+  variant = 'pill',
   onNotice,
   className = '',
 }) => {
@@ -607,21 +609,29 @@ export const MlKitTtsButton: React.FC<MlKitTtsButtonProps> = ({
       type="button"
       onClick={() => void handleToggle()}
       disabled={starting}
-      className={`inline-flex items-center justify-center gap-1 leading-none whitespace-nowrap shrink-0 ${
-        compact ? 'min-h-[30px] px-2 text-[11px] rounded-lg' : 'min-h-[32px] px-2.5 text-[11.5px] rounded-lg'
-      } font-medium transition border ${
-        isPlayingThis
-          ? 'bg-sky-500/20 border-sky-500/40 text-sky-600 dark:text-sky-300'
-          : 'bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] text-zinc-600 dark:text-zinc-300 border-black/[0.05] dark:border-white/[0.08]'
+      className={`inline-flex items-center justify-center gap-1 leading-none whitespace-nowrap shrink-0 font-medium transition ${
+        variant === 'ghost'
+          ? `min-h-[36px] px-2 rounded-lg text-[12px] ${
+              isPlayingThis
+                ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                : 'text-slate-500 dark:text-slate-400 hover:text-[var(--kora-accent-text)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+            }`
+          : `${
+              compact ? 'min-h-[32px] px-2 text-[12px] rounded-lg' : 'min-h-[36px] px-2.5 text-[12px] rounded-lg'
+            } border ${
+              isPlayingThis
+                ? 'bg-sky-500/20 border-sky-500/40 text-sky-600 dark:text-sky-300'
+                : 'bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] text-zinc-600 dark:text-zinc-300 border-black/[0.05] dark:border-white/[0.08]'
+            }`
       } ${className}`}
       title={isPlayingThis ? '음성 읽기 중지' : '음성으로 듣기'}
     >
       {starting ? (
-        <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
       ) : isPlayingThis ? (
-        <Square className="w-3 h-3 fill-current shrink-0" />
+        <Square className="w-3.5 h-3.5 fill-current shrink-0" />
       ) : (
-        <Volume2 className="w-3 h-3 shrink-0" />
+        <Volume2 className="w-3.5 h-3.5 shrink-0" />
       )}
       <span>{isPlayingThis ? '중지' : '읽기'}</span>
     </button>

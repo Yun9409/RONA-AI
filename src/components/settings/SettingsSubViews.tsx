@@ -85,7 +85,7 @@ const ToggleRow: React.FC<{
         {label}
       </span>
       {description && (
-        <span className="block text-[11px] text-[var(--kora-text-muted)] mt-0.5 leading-snug">
+        <span className="block text-[12px] text-[var(--kora-text-muted)] mt-0.5 leading-snug">
           {description}
         </span>
       )}
@@ -139,7 +139,7 @@ export const ThemeGeneralSettingsView: React.FC<{
                   type="button"
                   data-testid="theme-palette-arona"
                   onClick={() => onUpdateSettings({ themePalette: 'arona' })}
-                  className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                  className={`min-h-[38px] px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors ${
                     activePalette === 'arona'
                       ? 'bg-sky-400/20 border border-sky-400/50 text-sky-600 dark:text-sky-200'
                       : 'bg-black/[0.04] dark:bg-white/[0.06] border border-transparent text-[var(--kora-text-muted)]'
@@ -151,7 +151,7 @@ export const ThemeGeneralSettingsView: React.FC<{
                   type="button"
                   data-testid="theme-palette-plana"
                   onClick={() => onUpdateSettings({ themePalette: 'plana' })}
-                  className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                  className={`min-h-[38px] px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors ${
                     activePalette === 'plana'
                       ? 'bg-pink-400/20 border border-pink-400/50 text-pink-600 dark:text-pink-200'
                       : 'bg-black/[0.04] dark:bg-white/[0.06] border border-transparent text-[var(--kora-text-muted)]'
@@ -212,6 +212,10 @@ export const ChatStyleSettingsView: React.FC<{
   const [editingPaletteMode, setEditingPaletteMode] = useState<'light' | 'dark'>(
     isDark ? 'dark' : 'light'
   );
+
+  useEffect(() => {
+    setEditingPaletteMode(isDark ? 'dark' : 'light');
+  }, [isDark]);
 
   const chatColors: ChatTextColorSettings = useMemo(
     () => ({
@@ -299,7 +303,7 @@ export const ChatStyleSettingsView: React.FC<{
             onClick={() =>
               updateChatColors({ ...DEFAULT_CHAT_TEXT_COLORS, presetId: 'risu_classic' })
             }
-            className="h-8 px-2.5 rounded-lg text-xs font-semibold text-[var(--kora-accent-text)] hover:bg-[var(--kora-accent-soft)] inline-flex items-center gap-1 transition-colors shrink-0"
+            className="min-h-[38px] px-3 rounded-lg text-[12px] font-semibold text-[var(--kora-accent-text)] hover:bg-[var(--kora-accent-soft)] inline-flex items-center gap-1 whitespace-nowrap transition-colors shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>기본값</span>
@@ -442,15 +446,15 @@ export const ChatStyleSettingsView: React.FC<{
                     >
                       <span className="flex items-center gap-0.5 shrink-0">
                         <span
-                          className="w-2.5 h-2.5 rounded-full border border-black/15 dark:border-white/20"
+                          className="w-2.5 h-2.5 rounded-full ring-1 ring-black/15 dark:ring-white/20"
                           style={{ backgroundColor: swatch.doubleQuoteColor }}
                         />
                         <span
-                          className="w-2.5 h-2.5 rounded-full border border-black/15 dark:border-white/20"
+                          className="w-2.5 h-2.5 rounded-full ring-1 ring-black/15 dark:ring-white/20"
                           style={{ backgroundColor: swatch.asteriskColor }}
                         />
                         <span
-                          className="w-2.5 h-2.5 rounded-full border border-black/15 dark:border-white/20"
+                          className="w-2.5 h-2.5 rounded-full ring-1 ring-black/15 dark:ring-white/20"
                           style={{ backgroundColor: swatch.boldColor }}
                         />
                       </span>
@@ -572,14 +576,14 @@ export const ChatStyleSettingsView: React.FC<{
             </div>
 
             {/* Chat View Mode (Bubble vs Novel) + Font Size & Line Height */}
-            <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 min-w-0">
+            <div className="px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 shrink-0">
                 <Type className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
-                <span className="text-[14px] font-medium text-[var(--kora-text)] truncate">
+                <span className="text-[14px] font-medium text-[var(--kora-text)] whitespace-nowrap">
                   대화 보기 방식
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-1 shrink-0">
+              <div className="grid grid-cols-2 gap-1.5 shrink-0">
                 {(
                   [
                     { id: 'bubble', label: '말풍선 뷰' },
@@ -591,7 +595,7 @@ export const ChatStyleSettingsView: React.FC<{
                     type="button"
                     data-testid={`settings-chat-view-${opt.id}`}
                     onClick={() => onUpdateSettings({ chatViewMode: opt.id })}
-                    className={`min-h-[42px] px-3 rounded-xl text-[13px] font-semibold transition-colors whitespace-nowrap ${
+                    className={`min-h-[42px] px-2.5 sm:px-3 rounded-xl text-[12.5px] sm:text-[13px] font-semibold transition-colors whitespace-nowrap ${
                       chatViewMode === opt.id
                         ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-muted)]'
@@ -671,7 +675,8 @@ export const ChatStyleSettingsView: React.FC<{
             {/* Live Preview in selected Light/Dark Palette Mode */}
             <div
               data-testid="settings-chat-style-preview"
-              className={`px-3.5 py-3.5 space-y-2.5 ${
+              data-preview-theme={editingPaletteMode}
+              className={`px-3.5 py-3.5 space-y-2.5 transition-colors ${
                 editingIsLight
                   ? 'bg-[#EFF7FD] text-[#0F172A]'
                   : 'bg-[#0B0E17] text-[#F1F5F9]'
@@ -1115,7 +1120,7 @@ export const DataBackupUpdateSettingsView: React.FC<{
               데이터 · 백업 · 업데이트
             </h1>
           </div>
-          <span className="text-[11px] font-medium text-[var(--kora-text-muted)] tabular-nums shrink-0">
+          <span className="text-[12px] font-medium text-[var(--kora-text-muted)] tabular-nums shrink-0">
             {versionText}
           </span>
         </div>
@@ -1184,7 +1189,7 @@ export const DataBackupUpdateSettingsView: React.FC<{
                   <p className="text-[13.5px] font-medium text-[var(--kora-text)] truncate">
                     앱 업데이트
                   </p>
-                  <p className="text-[11px] text-[var(--kora-text-muted)] tabular-nums truncate mt-0.5">
+                  <p className="text-[12px] text-[var(--kora-text-muted)] tabular-nums truncate mt-0.5">
                     현재 {versionText}
                     {hasDirectUpdate ? ` · 새 버전 v${directUpdateVersion} 있음` : ''}
                   </p>
@@ -1196,7 +1201,7 @@ export const DataBackupUpdateSettingsView: React.FC<{
                       data-testid="settings-install-update-now"
                       disabled={installingUpdate || Boolean(apkDownloadSnap?.active)}
                       onClick={() => void handleInstallUpdateNow()}
-                      className="h-8 px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold shrink-0 disabled:opacity-55"
+                      className="min-h-[38px] px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[12px] font-semibold whitespace-nowrap shrink-0 disabled:opacity-55"
                     >
                       {apkDownloadSnap?.active
                         ? `설치 중 ${Math.max(0, apkDownloadSnap.percent)}%`
@@ -1210,7 +1215,7 @@ export const DataBackupUpdateSettingsView: React.FC<{
                     data-testid="settings-check-update-btn"
                     disabled={checkingUpdate}
                     onClick={() => void handleCheckUpdate()}
-                    className="h-8 px-2.5 rounded-lg border border-[var(--kora-border-strong)] bg-black/[0.04] dark:bg-white/[0.06] text-xs font-medium text-[var(--kora-text)] inline-flex items-center gap-1 shrink-0 disabled:opacity-55"
+                    className="min-h-[38px] px-3 rounded-lg border border-[var(--kora-border-strong)] bg-black/[0.04] dark:bg-white/[0.06] text-[12px] font-medium text-[var(--kora-text)] inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-55"
                   >
                     <RefreshCw
                       className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`}
@@ -1222,7 +1227,7 @@ export const DataBackupUpdateSettingsView: React.FC<{
 
               {apkDownloadSnap?.active && (
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] text-[var(--kora-text-muted)] tabular-nums">
+                  <div className="flex items-center justify-between text-[12px] text-[var(--kora-text-muted)] tabular-nums">
                     <span className="truncate">{apkDownloadSnap.message}</span>
                     <span>{Math.max(0, apkDownloadSnap.percent)}%</span>
                   </div>

@@ -47,7 +47,14 @@ import type {
 } from '../types/studio';
 import type { ModelHubLaunchContext } from '../utils/modelHubAndComfy';
 import { applyRegexScripts } from '../utils/fileParsers';
-import { evaluateRisuCbs, processRisuDisplayContent } from '../utils/risuRenderer';
+import { evaluateRisuCbs, processRisuDisplayContent, type RisuStreamingContext } from '../utils/risuRenderer';
+import {
+  hasPresetMemoryMacro,
+  maybeAutoSummarizeHypaAsync,
+  resolveActiveHypaPreset,
+  scheduleHypaIdleTask,
+  selectHypaMemoryContextAsync,
+} from '../utils/hypaMemoryEngine';
 import {
   compileActiveModulesBundle,
   resolveActiveRisuModules,
@@ -506,6 +513,45 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     nonSystemCount - (activeGroup?.ltmLastSummarizedCount || 0)
   );
 
+  const liveStreamingSpeaker = useMemo(
+    () => (streamingSpeakerId ? charById.get(streamingSpeakerId) : undefined),
+    [streamingSpeakerId, charById]
+  );
+
+  const groupRisuStreamingCtx = useMemo<RisuStreamingContext | undefined>(() => {
+    if (!activeGroup || !liveStreamingSpeaker) return undefined;
+    const modBundle = compileActiveModulesBundle(
+      resolveActiveRisuModules(risuModules, liveStreamingSpeaker, activeGroup)
+    );
+    return {
+      charName: liveStreamingSpeaker.nickname?.trim() || liveStreamingSpeaker.name,
+      userName,
+      card: liveStreamingSpeaker,
+      regexScripts: [
+        ...(activePreset?.regexScripts || []),
+        ...(liveStreamingSpeaker.regexScripts || []),
+        ...modBundle.regexScripts,
+      ],
+      toggleValues: {
+        ...(activePreset?.toggleValues || {}),
+        ...(liveStreamingSpeaker.moduleToggleValues || {}),
+        ...modBundle.toggleValues,
+      },
+      scriptState: activeGroup.scriptState,
+      activeModuleNames: modBundle.enabledModuleNames,
+      personaDesc: activePersona?.description,
+      authorNote: activeGroup.authorNote,
+      extraAssets: modBundle.assets,
+    };
+  }, [
+    activeGroup,
+    liveStreamingSpeaker,
+    risuModules,
+    userName,
+    activePreset,
+    activePersona?.description,
+  ]);
+
   const handleStreamingContentTick = () => {
     if (settings.autoScrollOnStream === false) return;
     scrollEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
@@ -876,12 +922,37 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     });
     setLastGroupRagResult(unifiedRag);
 
-    // 2. Map retrieved Group LTM Nodes in chronological order
+    // 2. Map retrieved Group LTM Nodes in chronological order + HypaMemory hybrid selection
     const relevantLtm = unifiedRag.ltmHits
       .map((h) => (h.chunk.ltmNodeId ? ltmById.get(h.chunk.ltmNodeId) : undefined))
       .filter((n): n is LtmMemoryNode => Boolean(n))
       .sort((a, b) => a.turnRange[0] - b.turnRange[0] || a.turnRange[1] - b.turnRange[1]);
     const ltmBlock = formatLtmPromptBlock(relevantLtm);
+
+    let groupHypaText: string | undefined;
+    if (ltmSettings.enabled && ltmSettings.hypaEnabled !== false && ltmMemories.length > 0) {
+      try {
+        const hypaRes = await selectHypaMemoryContextAsync({
+          memories: ltmMemories,
+          queryText: latestContent,
+          scope: 'group',
+          characterId: speaker.id,
+          sessionId: groupSnapshot.id,
+          groupMemberIds: groupSnapshot.memberCharIds,
+          ltmSettings,
+          engineSettings: settings,
+          signal: controller.signal,
+        });
+        groupHypaText = hypaRes.text || undefined;
+      } catch {
+        groupHypaText = undefined;
+      }
+    }
+    const presetUsesMemoryMacro = hasPresetMemoryMacro(
+      activePreset?.promptBlocks,
+      activePreset?.systemTemplate
+    );
+    const effectiveGroupMemoryText = groupHypaText || ltmBlock;
 
     // 3. Roster Profile Block so speaker knows every other character in the room
     const otherCharsSummary = members
@@ -919,14 +990,17 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
         modelName: settings.llmModelName,
         maxContext: effectiveRuntimeCtx,
         activeModuleNames: speakerModBundle.enabledModuleNames,
+        ...(effectiveGroupMemoryText ? { hypaMemoryText: effectiveGroupMemoryText } : {}),
       }).trim();
 
-    const presetGuide = buildPresetGuidanceText(activePreset, {
+    const presetGuideRaw = buildPresetGuidanceText(activePreset, {
       charName: speakerDisplayName,
       userName,
       modelName: settings.llmModelName,
       maxContext: effectiveRuntimeCtx,
     });
+    const presetGuide =
+      presetUsesMemoryMacro && presetGuideRaw ? evalGroupCbs(presetGuideRaw) : presetGuideRaw;
     const moduleLoreBlock = speakerModBundle.lorebook
       .filter((l) => l.alwaysActive || l.constant)
       .map((l) => `[모듈 로어북: ${l.name}]\n${evalGroupCbs(l.content)}`)
@@ -991,12 +1065,16 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     const stablePrefixModelName = isPcServerLlm(settings)
       ? settings.pcServerLlmModelId || settings.llmModelName
       : settings.llmModelName;
-    const staticPresetGuide = buildPresetGuidanceText(staticPresetForPrefix, {
+    const staticPresetGuideRaw = buildPresetGuidanceText(staticPresetForPrefix, {
       charName: members.map((c) => c.name).join(', ') || speakerDisplayName,
       userName,
       modelName: stablePrefixModelName,
       maxContext: effectiveRuntimeCtx,
     });
+    const staticPresetGuide =
+      presetUsesMemoryMacro && staticPresetGuideRaw
+        ? evalGroupCbs(staticPresetGuideRaw)
+        : staticPresetGuideRaw;
 
     const systemPrompt = [
       staticPresetGuide ? `[적용 프리셋]\n${staticPresetGuide}` : '',
@@ -1035,7 +1113,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
         : '',
       otherCharsSummary ? `[동석 캐릭터 요약]\n${otherCharsSummary}` : '',
       presetGuide && presetGuide !== staticPresetGuide ? `[발언자 프리셋 적용]\n${presetGuide}` : '',
-      ltmBlock,
+      presetUsesMemoryMacro ? '' : effectiveGroupMemoryText,
       loreBlock ? `[활성 세계관 · 로어북]\n${loreBlock}` : '',
     ]
       .filter(Boolean)
@@ -1756,7 +1834,71 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
         const countNow = latestForLtm.messages.filter(
           (m) => m.role !== 'system' && !m.disabled
         ).length;
-        if (countNow - (latestForLtm.ltmLastSummarizedCount || 0) >= clampLtmTurnInterval(ltmSettings.turnInterval)) {
+        if (ltmSettings.hypaEnabled !== false) {
+          const activeHypa = resolveActiveHypaPreset(ltmSettings);
+          const lastCount = latestForLtm.ltmLastSummarizedCount || 0;
+          if (countNow - lastCount >= activeHypa.summaryIntervalTurns) {
+            const activeMsgs = latestForLtm.messages.filter(
+              (m) => m.role !== 'system' && !m.disabled
+            );
+            const turns: LtmTurnInput[] = activeMsgs.map((m) => ({
+              speakerId: m.role === 'user' ? 'user' : m.speakerCharId || `npc:${m.speakerName}`,
+              speakerName: m.role === 'user' ? userName : m.speakerName,
+              speakerKind: m.role === 'user' ? 'user' : 'char',
+              content: m.content,
+            }));
+            const participantMap = new Map<string, LtmEntityRef>();
+            participantMap.set('user', { id: 'user', name: userName, kind: 'user' });
+            for (const id of latestForLtm.memberCharIds) {
+              const c = charById.get(id);
+              if (c) participantMap.set(c.id, { id: c.id, name: c.name, kind: 'char' });
+            }
+            for (const t of turns) {
+              if (!participantMap.has(t.speakerId)) {
+                participantMap.set(t.speakerId, {
+                  id: t.speakerId,
+                  name: t.speakerName,
+                  kind: t.speakerKind,
+                });
+              }
+            }
+            const groupSnapForHypa = latestForLtm;
+            const participantsSnap = [...participantMap.values()];
+            scheduleHypaIdleTask(() => {
+              void maybeAutoSummarizeHypaAsync({
+                scope: 'group',
+                sessionId: groupSnapForHypa.id,
+                sessionName: groupSnapForHypa.name,
+                turns,
+                totalTurnCount: countNow,
+                lastSummarizedCount: lastCount,
+                existingMemories: ltmMemories,
+                ltmSettings,
+                engineSettings: settings,
+                userName,
+                participants: participantsSnap,
+                models,
+              })
+                .then((node) => {
+                  if (!node) return;
+                  onAddLtmMemory(node);
+                  patchGroup(
+                    groupSnapForHypa.id,
+                    (prev) => ({
+                      ...prev,
+                      ltmLastSummarizedCount: Math.max(
+                        prev.ltmLastSummarizedCount || 0,
+                        countNow
+                      ),
+                      updatedAt: nowStamp(),
+                    }),
+                    groupSnapForHypa
+                  );
+                })
+                .catch(() => undefined);
+            });
+          }
+        } else if (countNow - (latestForLtm.ltmLastSummarizedCount || 0) >= clampLtmTurnInterval(ltmSettings.turnInterval)) {
           void triggerLtmSummaryForGroup(latestForLtm, false);
         }
       }
@@ -2676,9 +2818,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
               })}
 
               {isSending && streamChannelRef.current && (() => {
-                const liveSpeaker = streamingSpeakerId
-                  ? charById.get(streamingSpeakerId)
-                  : undefined;
+                const liveSpeaker = liveStreamingSpeaker;
                 const speakerLabel = liveSpeaker?.name || speakingCharName || '캐릭터';
                 return (
                   <StreamingAssistantBubble
@@ -2706,6 +2846,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                     autoExpandThinking={Boolean(settings.autoExpandThinking)}
                     novelView={settings.chatViewMode === 'novel'}
                     compactGroupStyle
+                    risuStreamingCtx={groupRisuStreamingCtx}
                     onContentTick={handleStreamingContentTick}
                   />
                 );

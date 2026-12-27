@@ -118,7 +118,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
             )}
             <h1 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">설정</h1>
           </div>
-          <span className="text-[11px] font-medium text-[var(--kora-text-muted)] tabular-nums shrink-0">
+          <span className="text-[12px] font-medium text-[var(--kora-text-muted)] tabular-nums shrink-0">
             {versionText}
           </span>
         </div>
@@ -145,7 +145,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                   <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
                     AI 모델 설정
                   </p>
-                  <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                  <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
                     {modelSummary || '모델을 선택해 주세요'}
                   </p>
                 </div>
@@ -167,7 +167,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                     <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
                       PC 연결 · 서버
                     </p>
-                    <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                    <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
                       {settings.pcServerBaseUrl && settings.pcServerEnabled !== false
                         ? 'PC 서버 연결됨 · 동기화 관리'
                         : 'PC 서버 연결 · 기기 동기화'}
@@ -192,7 +192,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                     <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
                       기기 성능 · 하드웨어 가속
                     </p>
-                    <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                    <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
                       Hexagon NPU · 기기 가속 설정
                     </p>
                   </div>
@@ -214,7 +214,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                   <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
                     보이스 설정
                   </p>
-                  <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                  <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
                     {voiceSummary || '기본 한국어 목소리'}
                   </p>
                 </div>
@@ -235,7 +235,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                   <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
                     고급 설정
                   </p>
-                  <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                  <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
                     샘플링 · 반복 제어 · 세부 조정
                   </p>
                 </div>
@@ -256,7 +256,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                   <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
                     네트워크 · 권한
                   </p>
-                  <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                  <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
                     {allowAllOrigins ? '전체 허용' : '허용 도메인 제한'} · 미니앱{' '}
                     {installedMiniAppCount}개
                   </p>
@@ -278,7 +278,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                   <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
                     테마 · 기본 설정
                   </p>
-                  <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                  <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
                     {activePalette === 'plana' ? '프라나 핑크' : '아로나 블루'} ·{' '}
                     {isDark ? '다크 모드' : '라이트 모드'}
                   </p>
@@ -300,7 +300,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                   <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
                     채팅 출력 스타일
                   </p>
-                  <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                  <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
                     대사 · 지문 색상 · {chatViewMode === 'novel' ? '소설 몰입 뷰' : '말풍선 뷰'}
                   </p>
                 </div>
@@ -321,7 +321,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                   <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
                     데이터 · 백업 · 업데이트
                   </p>
-                  <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                  <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
                     백업 · 복원 · 업데이트 · {versionText}
                   </p>
                 </div>

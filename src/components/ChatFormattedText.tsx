@@ -147,7 +147,7 @@ const ChatCodeBlock: React.FC<{
             <button
               type="button"
               onClick={() => onGeneratePrompt(code)}
-              className={`inline-flex items-center gap-1 min-h-[28px] px-2.5 py-0.5 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 isLight
                   ? 'bg-sky-600/15 hover:bg-sky-600/25 text-sky-700'
                   : 'bg-[#3B9EFF]/22 hover:bg-[#3B9EFF]/35 text-[#7CC4FF]'
@@ -161,7 +161,7 @@ const ChatCodeBlock: React.FC<{
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className={`inline-flex items-center gap-1 min-h-[28px] px-2.5 py-0.5 rounded-lg text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 ${copyCls}`}
+            className={`inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-lg text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 ${copyCls}`}
             aria-label="코드 복사"
           >
             {copied ? (
@@ -250,7 +250,7 @@ const StatusCodeCard: React.FC<{
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="flex items-center gap-1.5 min-w-0 flex-1 text-left py-1.5"
+          className="flex items-center gap-1.5 min-w-0 flex-1 text-left min-h-[38px] py-1.5 whitespace-nowrap"
         >
           <ChevronDown
             className={`w-4 h-4 shrink-0 transition-transform ${
@@ -268,7 +268,7 @@ const StatusCodeCard: React.FC<{
         <button
           type="button"
           onClick={(e) => void handleCopy(e)}
-          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-medium whitespace-nowrap shrink-0 ${
+          className={`inline-flex items-center gap-1 min-h-[38px] px-3 py-1 rounded-lg text-[12px] font-medium whitespace-nowrap shrink-0 ${
             isLight
               ? 'text-slate-600 hover:bg-sky-100'
               : 'text-slate-300 hover:bg-white/10'

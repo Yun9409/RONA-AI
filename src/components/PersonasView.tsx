@@ -783,7 +783,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
               페르소나
             </h1>
             {characters.length > 0 && (
-              <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums bg-[var(--kora-surface-subtle)] text-[var(--kora-text-muted)] shrink-0">
+              <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md text-[12px] font-semibold tabular-nums bg-[var(--kora-surface-subtle)] text-[var(--kora-text-muted)] shrink-0">
                 {characters.length}
               </span>
             )}
@@ -803,7 +803,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                 aria-selected={viewMode === 'deck'}
                 data-testid="personas-view-deck-btn"
                 onClick={() => setViewMode('deck')}
-                className={`h-7 px-2 sm:px-2.5 rounded-[9px] text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                className={`min-h-[38px] px-2.5 rounded-[9px] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
                   viewMode === 'deck'
                     ? 'bg-[var(--kora-surface-modal)] dark:bg-white/[0.15] text-[var(--kora-accent-text)] shadow-xs'
                     : 'text-[var(--kora-text-muted)] hover:text-[var(--kora-text)]'
@@ -818,7 +818,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                 aria-selected={viewMode === 'grid'}
                 data-testid="personas-view-grid-btn"
                 onClick={() => setViewMode('grid')}
-                className={`h-7 px-2 sm:px-2.5 rounded-[9px] text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                className={`min-h-[38px] px-2.5 rounded-[9px] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
                   viewMode === 'grid'
                     ? 'bg-[var(--kora-surface-modal)] dark:bg-white/[0.15] text-[var(--kora-accent-text)] shadow-xs'
                     : 'text-[var(--kora-text-muted)] hover:text-[var(--kora-text)]'
@@ -834,7 +834,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
               type="button"
               data-testid="personas-ai-consult-btn"
               onClick={onOpenWorkshopAiConsult}
-              className="h-8 px-2 sm:px-2.5 rounded-lg text-[11.5px] font-semibold bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] hover:brightness-105 inline-flex items-center gap-1 shrink-0 transition-all"
+              className="min-h-[38px] px-2.5 rounded-lg text-[12.5px] font-semibold bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] hover:brightness-105 inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-all"
             >
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden min-[440px]:inline">AI 상담 제작</span>
@@ -848,7 +848,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
               aria-label="캐릭터 추가 및 가져오기"
               aria-expanded={addMenuOpen}
               onClick={() => setAddMenuOpen((prev) => !prev)}
-              className="w-8 h-8 rounded-lg rona-glass-interactive flex items-center justify-center text-[var(--kora-text)] shrink-0"
+              className="min-w-[38px] min-h-[38px] rounded-lg rona-glass-interactive flex items-center justify-center text-[var(--kora-text)] shrink-0"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -1027,7 +1027,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                   <div className="absolute top-3 inset-x-3 z-10 flex items-center justify-between gap-2">
                     <span
                       data-testid={`persona-expr-badge-${char.id}`}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold tabular-nums backdrop-blur-md border ${
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[12px] font-semibold tabular-nums backdrop-blur-md border ${
                         exprCount > 0
                           ? 'bg-black/48 border-white/22 text-white'
                           : 'bg-black/38 border-white/16 text-white/85'
@@ -1073,13 +1073,13 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                         {displayName}
                       </h2>
                       {isHomeActive && (
-                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] shrink-0">
+                        <span className="px-1.5 py-0.5 rounded-md text-[12px] font-semibold bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] shrink-0">
                           대표
                         </span>
                       )}
                     </div>
 
-                    <div className="mt-1 inline-flex items-center gap-1 max-w-full text-[11.5px] font-medium text-white/85">
+                    <div className="mt-1 inline-flex items-center gap-1 max-w-full text-[12px] font-medium text-white/85">
                       <Volume2 className="w-3.5 h-3.5 text-[var(--kora-cyan)] shrink-0" />
                       <span className="truncate">{voiceLabel}</span>
                     </div>
@@ -1095,14 +1095,14 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                           return (
                             <span
                               key={cleanTag}
-                              className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-white/12 border border-white/18 text-white/90 max-w-[100px] truncate"
+                              className="px-2 py-0.5 rounded-full text-[12px] font-medium bg-white/12 border border-white/18 text-white/90 max-w-[100px] truncate"
                             >
                               #{cleanTag}
                             </span>
                           );
                         })}
                         {extraTagCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-white/10 text-white/75 tabular-nums">
+                          <span className="px-1.5 py-0.5 rounded-full text-[12px] font-medium bg-white/10 text-white/75 tabular-nums">
                             +{extraTagCount}
                           </span>
                         )}
@@ -1160,7 +1160,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
             {/* Bottom-Left Minimal Counter Pill (safe from right-hand thumb cluster) */}
             {characters.length > 1 && (
               <div className="absolute left-3.5 sm:left-5 bottom-[max(1.25rem,calc(var(--safe-bottom)+0.9rem))] z-20 pointer-events-none">
-                <div className="px-2.5 py-1 rounded-full rona-glass-card text-[11.5px] font-semibold tabular-nums text-[var(--kora-text-secondary)]">
+                <div className="px-2.5 py-1 rounded-full rona-glass-card text-[12px] font-semibold tabular-nums text-[var(--kora-text-secondary)]">
                   {safeFocusedIndex + 1} / {characters.length}
                 </div>
               </div>
@@ -1256,7 +1256,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
 
                     {/* Top badges */}
                     <div className="absolute top-2 inset-x-2 z-10 flex items-center justify-between gap-1.5">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums backdrop-blur-md bg-black/45 border border-white/18 text-white truncate max-w-[75%]">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[12px] font-semibold tabular-nums backdrop-blur-md bg-black/45 border border-white/18 text-white truncate max-w-[75%]">
                         {exprCount > 0 ? (
                           <>
                             <Sparkles className="w-2.5 h-2.5 text-[var(--kora-cyan)] shrink-0" />
@@ -1296,16 +1296,16 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                           {displayName}
                         </span>
                         {isHomeActive && (
-                          <span className="px-1 py-0.2 rounded text-[9.5px] font-semibold bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] shrink-0">
+                          <span className="px-1.5 py-0.5 rounded text-[12px] font-semibold bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] shrink-0">
                             대표
                           </span>
                         )}
                       </div>
-                      <div className="mt-0.5 inline-flex items-center gap-1 max-w-full text-[10.5px] text-white/80">
+                      <div className="mt-0.5 inline-flex items-center gap-1 max-w-full text-[12px] text-white/80">
                         <Volume2 className="w-3 h-3 text-[var(--kora-cyan)] shrink-0" />
                         <span className="truncate">{voiceLabel}</span>
                       </div>
-                      <p className="mt-1 text-[11px] leading-[1.35] text-white/75 line-clamp-2">
+                      <p className="mt-1 text-[12px] leading-[1.35] text-white/75 line-clamp-2">
                         {introText}
                       </p>
                       {visibleTags.length > 0 && (
@@ -1315,7 +1315,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                             return (
                               <span
                                 key={cleanTag}
-                                className="px-1.5 py-0.5 rounded-full text-[9.5px] bg-white/12 border border-white/16 text-white/90 max-w-[78px] truncate"
+                                className="px-1.5 py-0.5 rounded-full text-[12px] bg-white/12 border border-white/16 text-white/90 max-w-[78px] truncate"
                               >
                                 #{cleanTag}
                               </span>
@@ -1431,7 +1431,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                   <div className="text-[13.5px] font-semibold text-[var(--kora-text)]">
                     AI 상담으로 만들기
                   </div>
-                  <div className="text-[11.5px] text-[var(--kora-text-muted)]">
+                  <div className="text-[12px] text-[var(--kora-text-muted)]">
                     대화로 성격·세계관·첫인사를 함께 구성
                   </div>
                 </div>
@@ -1450,7 +1450,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                   <div className="text-[13.5px] font-semibold text-[var(--kora-text)]">
                     새 캐릭터 직접 만들기
                   </div>
-                  <div className="text-[11.5px] text-[var(--kora-text-muted)]">
+                  <div className="text-[12px] text-[var(--kora-text-muted)]">
                     빈 카드를 추가하고 공방에서 바로 편집
                   </div>
                 </div>
@@ -1470,7 +1470,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                   <div className="text-[13.5px] font-semibold text-[var(--kora-text)]">
                     {importingFile ? '캐릭터 카드 불러오는 중...' : '캐릭터 카드 파일 가져오기'}
                   </div>
-                  <div className="text-[11.5px] text-[var(--kora-text-muted)]">
+                  <div className="text-[12px] text-[var(--kora-text-muted)]">
                     PNG, CharX, JSON, Risum 파일 지원
                   </div>
                 </div>
@@ -1491,7 +1491,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                   <div className="text-[13.5px] font-semibold text-[var(--kora-text)]">
                     공방에서 캐릭터 · 세계관 편집
                   </div>
-                  <div className="text-[11.5px] text-[var(--kora-text-muted)]">
+                  <div className="text-[12px] text-[var(--kora-text-muted)]">
                     세부 프롬프트·로어북·보이스 관리
                   </div>
                 </div>
@@ -1549,12 +1549,12 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                       {displayName}
                     </h3>
                     {isHomeActive && (
-                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] shrink-0">
+                      <span className="px-1.5 py-0.5 rounded-md text-[12px] font-semibold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] shrink-0">
                         홈 대표
                       </span>
                     )}
                   </div>
-                  <div className="mt-0.5 flex items-center gap-2 text-[11.5px] text-[var(--kora-text-muted)]">
+                  <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--kora-text-muted)]">
                     <span className="inline-flex items-center gap-1 truncate">
                       <Volume2 className="w-3 h-3 text-[var(--kora-accent-text)] shrink-0" />
                       <span className="truncate">{voiceLabel}</span>
@@ -1616,7 +1616,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                     <span>홈 대표 캐릭터로 설정</span>
                   </span>
                   {isHomeActive && (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--kora-accent-text)]">
+                    <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--kora-accent-text)]">
                       <Check className="w-3.5 h-3.5" />
                       현재 대표
                     </span>
@@ -1688,7 +1688,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteCharId(null)}
-                            className="h-7 px-2.5 rounded-lg text-[11.5px] font-medium bg-[var(--kora-surface-subtle)] text-[var(--kora-text)]"
+                            className="h-7 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--kora-surface-subtle)] text-[var(--kora-text)]"
                           >
                             취소
                           </button>
@@ -1696,7 +1696,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                             type="button"
                             data-testid="personas-action-delete-confirm-btn"
                             onClick={() => handleConfirmDelete(actionSheetChar)}
-                            className="h-7 px-2.5 rounded-lg text-[11.5px] font-semibold bg-rose-600 text-white"
+                            className="h-7 px-2.5 rounded-lg text-[12px] font-semibold bg-rose-600 text-white"
                           >
                             삭제
                           </button>
@@ -1732,7 +1732,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                   <h2 className="text-[15px] font-semibold text-[var(--kora-text)]">
                     캐릭터 검색
                   </h2>
-                  <span className="text-[11.5px] font-semibold tabular-nums text-[var(--kora-text-muted)]">
+                  <span className="text-[12px] font-semibold tabular-nums text-[var(--kora-text-muted)]">
                     {searchResults.length}명
                   </span>
                 </div>
@@ -1797,7 +1797,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                       }`}
                     >
                       <span>{chip.label}</span>
-                      <span className="text-[11px] opacity-80 tabular-nums">{chip.count}</span>
+                      <span className="text-[12px] opacity-80 tabular-nums">{chip.count}</span>
                     </button>
                   );
                 })}
@@ -1848,7 +1848,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                             {displayName}
                           </span>
                           {isHomeActive && (
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] shrink-0">
+                            <span className="px-1.5 py-0.5 rounded text-[12px] font-semibold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] shrink-0">
                               대표
                             </span>
                           )}
@@ -1856,14 +1856,14 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                             <Heart className="w-3.5 h-3.5 text-rose-400 fill-current shrink-0" />
                           )}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--kora-text-muted)]">
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[12px] text-[var(--kora-text-muted)]">
                           <span className="truncate">{voiceLabel}</span>
                           <span>·</span>
                           <span className="shrink-0 tabular-nums">
                             {exprCount > 0 ? `표정 ${exprCount}컷` : '기본 프로필'}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-[11.5px] text-[var(--kora-text-secondary)] truncate">
+                        <p className="mt-0.5 text-[12px] text-[var(--kora-text-secondary)] truncate">
                           {resolveCharacterIntro(char)}
                         </p>
                       </div>

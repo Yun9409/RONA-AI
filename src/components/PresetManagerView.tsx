@@ -336,7 +336,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                     프리셋 스튜디오
                   </h1>
                   <span
-                    className={`px-2 py-0.5 rounded-lg text-[11px] font-medium tabular-nums ${
+                    className={`px-2 py-0.5 rounded-lg text-[12px] font-medium tabular-nums ${
                       activePreset
                         ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                         : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-muted)]'
@@ -410,12 +410,12 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
 
             <div
               data-testid="preset-action-row"
-              className="flex flex-nowrap items-center gap-1.5 w-full"
+              className={`grid ${activePreset ? 'grid-cols-3 sm:grid-cols-6' : 'grid-cols-2'} gap-1.5 w-full`}
             >
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="kora-btn-primary h-9 flex-1 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                className="kora-btn-primary min-h-[42px] w-full px-2.5 sm:px-3 rounded-xl text-[12.5px] sm:text-[13px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
               >
                 <Upload className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">가져오기</span>
@@ -423,7 +423,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
               <button
                 type="button"
                 onClick={handleCreatePreset}
-                className="kora-btn-glass h-9 flex-1 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                className="kora-btn-glass min-h-[42px] w-full px-2.5 sm:px-3 rounded-xl text-[12.5px] sm:text-[13px] font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
               >
                 <Plus className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
                 <span className="truncate">새로</span>
@@ -434,19 +434,19 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                     type="button"
                     onClick={handleDuplicatePreset}
                     title="프리셋 복제"
-                    className="kora-btn-glass h-9 px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
+                    className="kora-btn-glass min-h-[42px] w-full px-2.5 sm:px-3 rounded-xl text-[12.5px] sm:text-[13px] font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                   >
                     <Copy className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">복제</span>
+                    <span>복제</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleExportPresetJson}
                     title="JSON 내보내기"
-                    className="kora-btn-glass h-9 px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
+                    className="kora-btn-glass min-h-[42px] w-full px-2.5 sm:px-3 rounded-xl text-[12.5px] sm:text-[13px] font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                   >
                     <Download className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">내보내기</span>
+                    <span>내보내기</span>
                   </button>
                   <button
                     type="button"
@@ -455,7 +455,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                       showNotice('프리셋 적용을 껐습니다.');
                     }}
                     title="프리셋 적용 끄기"
-                    className="kora-btn-glass h-9 px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-semibold text-amber-600 dark:text-amber-300 flex items-center justify-center whitespace-nowrap shrink-0"
+                    className="kora-btn-glass min-h-[42px] w-full px-2.5 sm:px-3 rounded-xl text-[12.5px] sm:text-[13px] font-semibold text-amber-600 dark:text-amber-300 flex items-center justify-center whitespace-nowrap min-w-0"
                   >
                     <span>끄기</span>
                   </button>
@@ -467,10 +467,10 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                     }}
                     aria-label="프리셋 삭제"
                     title="프리셋 삭제"
-                    className="kora-btn-glass h-9 px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-semibold text-rose-500 flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
+                    className="kora-btn-glass min-h-[42px] w-full px-2.5 sm:px-3 rounded-xl text-[12.5px] sm:text-[13px] font-semibold text-rose-500 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                   >
                     <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">삭제</span>
+                    <span>삭제</span>
                   </button>
                 </>
               )}
@@ -506,7 +506,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
               <button
                 type="button"
                 onClick={handleApplySamplingGlobally}
-                className="kora-btn-tonal kora-press h-9 w-full sm:w-auto px-3 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 shrink-0"
+                className="kora-btn-tonal kora-press min-h-[42px] w-full sm:w-auto px-3 rounded-xl text-[12.5px] sm:text-[13px] font-medium flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <RotateCcw className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                 <span>프리셋 샘플링 전역 반영</span>
@@ -520,7 +520,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                 <p className="text-xs font-semibold text-[var(--kora-text)]">
                   컨텍스트 한도
                 </p>
-                <p className="text-[11px] text-[var(--kora-text-muted)] tabular-nums">
+                <p className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
                   1024 ~ 131072 토큰
                 </p>
               </div>
@@ -538,7 +538,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                 <p className="text-xs font-semibold text-[var(--kora-text)]">
                   기본 최대 출력 토큰
                 </p>
-                <p className="text-[11px] text-[var(--kora-text-muted)] tabular-nums">
+                <p className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
                   64 ~ 32768 토큰
                 </p>
               </div>
@@ -586,7 +586,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                   <label className="block text-xs font-medium text-[var(--kora-text-secondary)] mb-1">
                     요약 정보
                   </label>
-                  <div className="kora-glass-tile min-h-[44px] px-3.5 py-2.5 rounded-xl flex items-center text-[11.5px] font-mono tabular-nums text-[var(--kora-text-secondary)] truncate">
+                  <div className="kora-glass-tile min-h-[44px] px-3.5 py-2.5 rounded-xl flex items-center text-[12px] font-mono tabular-nums text-[var(--kora-text-secondary)] truncate">
                     {activePreset.samplingOverrides
                       ? formatSamplingSummary(activePreset.samplingOverrides)
                       : `블록 ${(activePreset.promptBlocks || []).length}개 · 토글 ${interactiveToggleCount}개 · 정규식 ${activeRegexCount}개`}
@@ -870,7 +870,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                           className="kora-glass-tile rounded-2xl p-3 space-y-2"
                         >
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="px-2 py-0.5 rounded-md bg-slate-900/[0.06] dark:bg-white/[0.08] text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                            <span className="px-2 py-0.5 rounded-md bg-slate-900/[0.06] dark:bg-white/[0.08] text-[12px] font-mono text-slate-500 dark:text-slate-400">
                               #{idx + 1}
                             </span>
                             <input
@@ -1061,7 +1061,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                         <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                           USER 사칭 방지 지시 자동 주입
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <p className="text-[12px] text-slate-500 dark:text-slate-400">
                           AI가 사용자의 행동·대사를 대신 서술하지 않도록 시스템 지침을 추가합니다
                         </p>
                       </div>
@@ -1092,7 +1092,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                         <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                           Risu 카드 커스텀 HTML/CSS 출력 서식
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <p className="text-[12px] text-slate-500 dark:text-slate-400">
                           상태창·정규식 HTML 템플릿을 말풍선 안에 렌더링합니다
                         </p>
                       </div>
@@ -1121,7 +1121,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                         <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                           추론 과정(Thinking) 활성화
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <p className="text-[12px] text-slate-500 dark:text-slate-400">
                           추론 지원 모델에서 `&lt;think&gt;` 사고 과정을 생성합니다
                         </p>
                       </div>

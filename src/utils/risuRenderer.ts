@@ -202,3 +202,92 @@ export function processRisuDisplayContent(
     hasRichUiOrAssets: finalHasRichUi,
   };
 }
+
+export interface RisuStreamingContext {
+  charName?: string;
+  userName?: string;
+  regexScripts?: RegexScript[];
+  toggleValues?: Record<string, string>;
+  scriptState?: Record<string, string>;
+  activeModuleNames?: string[];
+  personaDesc?: string;
+  authorNote?: string;
+  card?: CharacterCard;
+  extraAssets?: CharxAsset[];
+}
+
+/**
+ * Lightweight streaming display transformer for assistant bubbles.
+ * Applies safe CBS macros (read-only vars clone) and editdisplay/editoutput regex scripts
+ * while shielding fenced code blocks and holding back incomplete trailing tags/macros
+ * to avoid layout flicker when streaming completes.
+ */
+export function processRisuStreamingText(
+  rawText: string,
+  opts?: RisuStreamingContext
+): string {
+  if (!rawText) return '';
+  let text = rawText;
+
+  // Hold back incomplete trailing CBS macro (`{{...`) or HTML tag (`<tag...`) to prevent flicker
+  const tailMacroMatch = text.match(/\{\{[^{}]*$/);
+  if (tailMacroMatch && tailMacroMatch.index !== undefined) {
+    text = text.slice(0, tailMacroMatch.index);
+  }
+  const tailTagMatch = text.match(/<[a-zA-Z/!?][^>\n]*$/);
+  if (tailTagMatch && tailTagMatch.index !== undefined) {
+    text = text.slice(0, tailTagMatch.index);
+  }
+  if (!text) return '';
+
+  // Shield complete fenced code blocks
+  const fences: string[] = [];
+  let work = text.replace(/```[\s\S]*?```/g, (block) => {
+    const idx = fences.length;
+    fences.push(block);
+    return `__RONA_STREAM_FENCE_${idx}__`;
+  });
+
+  if (opts) {
+    const varsClone: Record<string, string> = {
+      ...(opts.toggleValues || {}),
+      ...(opts.scriptState || {}),
+    };
+    const mergedAssets: CharxAsset[] = [
+      ...(opts.card?.assets || []),
+      ...(opts.extraAssets || []),
+    ];
+    try {
+      work = evaluateRisuCbs(work, {
+        charName: opts.charName || opts.card?.name || '캐릭터',
+        userName: opts.userName || '사용자',
+        assets: mergedAssets,
+        vars: varsClone,
+        role: 'char',
+        card: opts.card,
+        personaDesc: opts.personaDesc,
+        authorNote: opts.authorNote,
+        activeModuleNames: opts.activeModuleNames,
+      });
+    } catch {
+      // Keep raw shielded text on CBS error during streaming
+    }
+
+    const scripts = opts.regexScripts || [];
+    for (const rx of scripts) {
+      if (!rx || !rx.enabled) continue;
+      if (rx.phase !== 'editdisplay' && rx.phase !== 'editoutput') continue;
+      if (!rx.pattern) continue;
+      try {
+        const flags = typeof rx.flags === 'string' && rx.flags ? rx.flags : 'g';
+        const safeFlags = flags.includes('g') ? flags : `${flags}g`;
+        const re = new RegExp(rx.pattern, safeFlags);
+        work = work.replace(re, rx.replacement ?? '');
+      } catch {
+        // Ignore invalid user regex during streaming
+      }
+    }
+  }
+
+  return work.replace(/__RONA_STREAM_FENCE_(\d+)__/g, (_m, i: string) => fences[Number(i)] || '');
+}

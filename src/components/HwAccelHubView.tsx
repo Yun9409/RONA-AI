@@ -104,7 +104,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
             <h1 className="text-base font-semibold tracking-tight text-[var(--kora-text)] truncate">
               기기 성능 · 하드웨어 가속
             </h1>
-            <p className="text-xs text-[var(--kora-text-muted)] truncate">
+            <p className="text-xs text-[var(--kora-text-muted)] leading-snug">
               Hexagon v81 NPU · TAE · 업스케일러 · Hires.fix · KV/MoE 캐시
             </p>
           </div>
@@ -147,7 +147,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
               <button
                 type="button"
                 onClick={() => setHwAccelMod(installHwAccelModule())}
-                className="h-9 px-4 rounded-xl bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold"
+                className="min-h-[38px] px-4 rounded-xl bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[12px] font-semibold whitespace-nowrap"
               >
                 Hexagon NPU 켜기
               </button>
@@ -167,7 +167,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
                   <p className="text-[13px] font-medium text-[var(--kora-text)]">
                     TAE 디코드 모드 ({selectedSdModel.name})
                   </p>
-                  <p className="text-[11px] text-[var(--kora-text-muted)]">
+                  <p className="text-[12px] text-[var(--kora-text-muted)] leading-snug">
                     {selectedSdModel.taePath ? 'TAE 파일 연결됨' : 'TAE 미연결 · 고급 설정에서 연결'}
                   </p>
                 </div>
@@ -198,7 +198,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
             <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-[13px] font-medium text-[var(--kora-text)]">자동 업스케일</p>
-                <p className="text-[11px] text-[var(--kora-text-muted)]">
+                <p className="text-[12px] text-[var(--kora-text-muted)] leading-snug">
                   생성 완료 이미지 자동 고해상도 업스케일
                 </p>
               </div>
@@ -242,7 +242,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
             <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-[13px] font-medium text-[var(--kora-text)]">Hires.fix 2차 보정</p>
-                <p className="text-[11px] text-[var(--kora-text-muted)]">
+                <p className="text-[12px] text-[var(--kora-text-muted)] leading-snug">
                   잠재 보간 또는 업스케일러 기반 2단계 디노이즈
                 </p>
               </div>
@@ -302,13 +302,13 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
               <span className="text-[13px] font-medium text-[var(--kora-text)]">
                 KV 캐시 양자화 (K/V)
               </span>
-              <div className="flex flex-wrap gap-1">
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 w-full">
                 {KV_OPTIONS.map((q) => (
                   <button
                     key={q}
                     type="button"
                     onClick={() => onUpdateSettings({ kvCacheTypeK: q, kvCacheTypeV: q })}
-                    className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold font-mono ${
+                    className={`min-h-[38px] px-2.5 rounded-lg text-[12px] font-semibold font-mono whitespace-nowrap ${
                       settings.kvCacheTypeK === q && settings.kvCacheTypeV === q
                         ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
@@ -324,13 +324,13 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
               <span className="text-[13px] font-medium text-[var(--kora-text)]">
                 MoE 오프로딩 모드
               </span>
-              <div className="flex flex-wrap gap-1">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 w-full">
                 {MOE_OPTIONS.map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
                     onClick={() => onUpdateSettings({ llamaMoeMode: opt.id })}
-                    className={`h-8 px-2.5 rounded-lg text-xs font-semibold ${
+                    className={`min-h-[38px] px-2.5 rounded-lg text-[12px] font-semibold whitespace-nowrap ${
                       (settings.llamaMoeMode || 'auto') === opt.id
                         ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'

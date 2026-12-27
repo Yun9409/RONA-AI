@@ -249,6 +249,22 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
   const [bulkGroupId, setBulkGroupId] = useState<string>(groupSessions[0]?.id || '');
   const [bulkPreservePinned, setBulkPreservePinned] = useState(true);
 
+  const bulkDeleteCountByCharId = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!bulkDeleteOpen) return map;
+    for (const c of characters) {
+      map.set(
+        c.id,
+        computeBulkDeleteMemoryTargets(memories, sessionsByChar, groupSessions, {
+          scope: 'character',
+          characterId: c.id,
+          preservePinned: false,
+        }).matchedIds.length
+      );
+    }
+    return map;
+  }, [bulkDeleteOpen, characters, memories, sessionsByChar, groupSessions]);
+
   const effectiveBulkRequest: BulkDeleteMemoryRequest = useMemo(() => {
     const scope: BulkDeleteMemoryScope =
       bulkTab === 'all' ? 'all' : bulkTab === 'character' ? 'character' : bulkGroupSubMode;
@@ -494,7 +510,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
       <button
         type="button"
         onClick={() => setCategoryFilter('all')}
-        className={`h-8 w-full px-1.5 rounded-full text-[11px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
+        className={`min-h-[40px] w-full px-1.5 rounded-full text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
           categoryFilter === 'all'
             ? darkSurface
               ? 'bg-white/[0.14] border border-white/25 text-white'
@@ -514,7 +530,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
             key={cat}
             type="button"
             onClick={() => setCategoryFilter((prev) => (prev === cat ? 'all' : cat))}
-            className={`h-8 w-full px-1 rounded-full text-[10.5px] sm:text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 transition-colors ${
+            className={`min-h-[40px] w-full px-1 rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 transition-colors ${
               active
                 ? darkSurface
                   ? 'bg-white/[0.14] border border-white/30 text-white'
@@ -543,7 +559,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
         aria-pressed={showAllLabels}
         aria-label={showAllLabels ? '스마트 라벨 요약' : '라벨 전체 표시'}
         title={showAllLabels ? '라벨 전체 표시 켜짐' : '라벨 전체 표시'}
-        className={`w-8 h-8 rounded-full border text-xs font-semibold flex items-center justify-center transition-colors ${
+        className={`w-10 h-10 rounded-full border text-xs font-semibold flex items-center justify-center transition-colors ${
           showAllLabels
             ? 'border-white/35 bg-white/[0.16] text-white'
             : 'border-white/12 bg-white/[0.04] text-slate-300 hover:bg-white/[0.1]'
@@ -557,7 +573,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
         aria-pressed={autoOrbit}
         aria-label={autoOrbit ? '시점 초기화 및 공전 정지' : '시점 초기화 및 공전 켜기'}
         title={autoOrbit ? '시점 초기화 · 자동 공전 켜짐' : '시점 초기화 · 자동 공전 꺼짐'}
-        className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
+        className={`w-10 h-10 rounded-full border flex items-center justify-center transition-colors ${
           autoOrbit
             ? 'border-white/25 bg-white/[0.12] text-white'
             : 'border-white/12 bg-white/[0.04] text-slate-300 hover:bg-white/[0.1]'
@@ -570,7 +586,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
         onClick={() => setFullscreenGraphOpen(!isFullscreen)}
         aria-label={isFullscreen ? '전체화면 닫기' : '전체화면 확대'}
         title={isFullscreen ? '전체화면 닫기' : '전체화면 확대'}
-        className="w-8 h-8 rounded-full border border-white/12 bg-white/[0.04] text-slate-200 hover:bg-white/[0.1] flex items-center justify-center transition-colors"
+        className="w-10 h-10 rounded-full border border-white/12 bg-white/[0.04] text-slate-200 hover:bg-white/[0.1] flex items-center justify-center transition-colors"
       >
         {isFullscreen ? (
           <Minimize2 className="w-3.5 h-3.5" />
@@ -608,7 +624,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenGroupChat}
-                className="kora-btn-glass h-9 w-full px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
+                className="kora-btn-glass min-h-[40px] w-full px-2.5 sm:px-3 rounded-xl text-[12.5px] font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
               >
                 <Users className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
                 <span className="truncate">그룹</span>
@@ -616,14 +632,14 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenSoloChat}
-                className="kora-btn-glass h-9 w-full px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-[var(--kora-text)] flex items-center justify-center whitespace-nowrap min-w-0"
+                className="kora-btn-glass min-h-[40px] w-full px-2.5 sm:px-3 rounded-xl text-[12.5px] font-semibold text-[var(--kora-text)] flex items-center justify-center whitespace-nowrap min-w-0"
               >
                 <span className="truncate">1:1 채팅</span>
               </button>
               <button
                 type="button"
                 onClick={() => setAddModalOpen((v) => !v)}
-                className="kora-btn-primary h-9 w-full px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
+                className="kora-btn-primary min-h-[40px] w-full px-2.5 sm:px-3.5 rounded-xl text-[12.5px] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
               >
                 <Plus className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">기억 추가</span>
@@ -646,7 +662,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                     })
                   }
                   aria-label="LTM 요약 엔진"
-                  className="kora-input h-8 flex-1 min-w-0 px-2 rounded-lg text-[11px] text-slate-800 dark:text-slate-100"
+                  className="kora-input min-h-[44px] flex-1 min-w-0 px-3 rounded-xl text-[13px] text-slate-800 dark:text-slate-100"
                 >
                   <option value="auto">자동</option>
                   <option value="mlkit_summarization">ML Kit 요약</option>
@@ -666,7 +682,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                     })
                   }
                   aria-label="주입 LTM 기억 수"
-                  className="kora-input h-8 flex-1 min-w-0 px-2 rounded-lg text-[11px] font-mono text-slate-800 dark:text-slate-100"
+                  className="kora-input min-h-[44px] flex-1 min-w-0 px-3 rounded-xl text-[13px] font-mono text-slate-800 dark:text-slate-100"
                 >
                   {[2, 3, 4, 5, 6, 8].map((n) => (
                     <option key={n} value={n}>
@@ -710,7 +726,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                       key={n}
                       type="button"
                       onClick={() => onUpdateLtmSettings({ turnInterval: n })}
-                      className={`h-7 px-1 rounded-md text-[11px] font-semibold tabular-nums flex items-center justify-center transition-colors ${
+                      className={`min-h-[38px] px-1 rounded-md text-[12px] font-semibold tabular-nums flex items-center justify-center whitespace-nowrap transition-colors ${
                         ltmSettings.turnInterval === n
                           ? 'kora-glass-pill text-slate-900 dark:text-white'
                           : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -731,7 +747,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                     })
                   }
                   aria-label="LTM 추출 턴 간격 직접 입력"
-                  className="kora-input w-12 h-8 px-1.5 rounded-lg text-[11px] font-mono text-center text-slate-800 dark:text-slate-100 shrink-0"
+                  className="kora-input w-14 min-h-[44px] px-2 rounded-xl text-[13px] font-mono text-center text-slate-800 dark:text-slate-100 shrink-0"
                 />
               </div>
 
@@ -1224,7 +1240,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                 key={f.id}
                 type="button"
                 onClick={() => setScopeFilter(f.id)}
-                className={`h-7 px-2 rounded-[8px] text-[11.5px] font-semibold flex items-center justify-center whitespace-nowrap transition-colors ${
+                className={`h-7 px-2 rounded-[8px] text-[12px] font-semibold flex items-center justify-center whitespace-nowrap transition-colors ${
                   scopeFilter === f.id
                     ? 'kora-segmented-thumb text-[var(--kora-text)]'
                     : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
@@ -1286,7 +1302,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
               onClick={() =>
                 setImportanceFilter((prev) => (prev === opt.id ? 'all' : opt.id))
               }
-              className={`h-8 w-full px-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
+              className={`h-8 w-full px-1.5 rounded-xl text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                 importanceFilter === opt.id
                   ? 'bg-[var(--kora-accent-soft)] border border-[var(--kora-accent)] text-[var(--kora-accent-text)]'
                   : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
@@ -1306,11 +1322,11 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                   <p className="text-xs font-semibold text-slate-100 truncate">
                     3D 기억 네트워크
                   </p>
-                  <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+                  <span className="text-[12px] font-mono tabular-nums text-slate-400 shrink-0">
                     {filteredMemories.length}개
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-400 truncate">
+                <p className="text-[12px] text-slate-400 truncate">
                   드래그 회전 · 핀치 줌 · 광원 탭으로 연결 관계 확인
                 </p>
               </div>
@@ -1459,14 +1475,14 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                           const catMeta = LTM_CATEGORY_META[inferLtmCategory(selectedMemory)];
                           return (
                             <span
-                              className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
+                              className="px-2 py-0.5 rounded-full text-[12px] font-semibold"
                               style={{ backgroundColor: catMeta.bg, color: catMeta.color }}
                             >
                               {catMeta.label}
                             </span>
                           );
                         })()}
-                        <span className="px-2 py-0.5 rounded-full text-[10.5px] font-mono bg-amber-500/12 text-amber-600 dark:text-amber-300">
+                        <span className="px-2 py-0.5 rounded-full text-[12px] font-mono bg-amber-500/12 text-amber-600 dark:text-amber-300">
                           {'★'.repeat(selectedMemory.importance)}
                           {'☆'.repeat(5 - selectedMemory.importance)}
                         </span>
@@ -1474,12 +1490,12 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                       <h2 className="text-base font-bold text-slate-900 dark:text-white leading-snug">
                         {selectedMemory.title}
                       </h2>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+                      <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
                         {selectedMemory.scope === 'group' ? '그룹 채팅' : '1:1 채팅'} ·{' '}
                         {selectedMemory.sessionName} · 턴 {selectedMemory.turnRange[0]}–
                         {selectedMemory.turnRange[1]}
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                      <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                         감정: {selectedMemory.emotion} · {selectedMemory.createdAt}
                       </p>
                     </div>
@@ -1500,7 +1516,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
 
                   {/* Summary */}
                   <div className="pt-2.5 border-t border-slate-200/60 dark:border-white/[0.08] space-y-1">
-                    <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    <p className="text-[12px] font-semibold text-slate-500 dark:text-slate-400">
                       핵심 요약 (프롬프트 주입 내용)
                     </p>
                     <p className="text-xs sm:text-sm text-slate-800 dark:text-slate-100 leading-relaxed">
@@ -1511,7 +1527,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                   {/* Detailed Memory */}
                   {selectedMemory.detail && selectedMemory.detail !== selectedMemory.summary && (
                     <div className="pt-2.5 border-t border-slate-200/60 dark:border-white/[0.08] space-y-1">
-                      <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      <p className="text-[12px] font-semibold text-slate-500 dark:text-slate-400">
                         상세 기억 내용
                       </p>
                       <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">
@@ -1522,7 +1538,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
 
                   {/* Interactions (User <-> Char AND Char <-> Char) */}
                   <div className="pt-2.5 border-t border-slate-200/60 dark:border-white/[0.08] space-y-2">
-                    <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    <p className="text-[12px] font-semibold text-slate-500 dark:text-slate-400">
                       연결된 상호작용 ({selectedMemory.interactions.length})
                     </p>
                     {selectedMemory.interactions.length === 0 ? (
@@ -1543,7 +1559,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                                   {link.fromName} ↔ {link.toName}
                                 </span>
                                 <span
-                                  className="text-[11px] font-semibold shrink-0"
+                                  className="text-[12px] font-semibold shrink-0"
                                   style={{ color: meta.color }}
                                 >
                                   {meta.label}
@@ -1563,7 +1579,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                   {/* Keywords */}
                   {selectedMemory.keywords.length > 0 && (
                     <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.08]">
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <p className="text-[12px] text-slate-500 dark:text-slate-400">
                         키워드: {selectedMemory.keywords.join(' · ')}
                       </p>
                     </div>
@@ -1575,12 +1591,12 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setShowSourceExcerpt((v) => !v)}
-                        className="text-[11px] font-semibold text-[#3B9EFF] hover:underline"
+                        className="text-[12px] font-semibold text-[#3B9EFF] hover:underline"
                       >
                         {showSourceExcerpt ? '원본 대화 발췌 숨기기' : '원본 3~5턴 대화 발췌 보기'}
                       </button>
                       {showSourceExcerpt && (
-                        <pre className="text-[11px] font-mono text-slate-600 dark:text-slate-300 bg-white/25 dark:bg-black/25 p-2.5 rounded-xl whitespace-pre-wrap leading-relaxed max-h-40 overflow-y-auto">
+                        <pre className="text-[12px] font-mono text-slate-600 dark:text-slate-300 bg-white/25 dark:bg-black/25 p-2.5 rounded-xl whitespace-pre-wrap leading-relaxed max-h-40 overflow-y-auto">
                           {selectedMemory.sourceExcerpt}
                         </pre>
                       )}
@@ -1697,7 +1713,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                           style={{ backgroundColor: relMeta.color }}
                         />
                         <span
-                          className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0"
+                          className="px-1.5 py-0.5 rounded-md text-[12px] font-semibold shrink-0"
                           style={{ backgroundColor: catMeta.bg, color: catMeta.color }}
                         >
                           {catMeta.label}
@@ -1712,7 +1728,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                       <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
                         {mem.summary}
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                      <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
                         {mem.scope === 'group' ? '그룹' : '1:1'} · {mem.sessionName} · 턴{' '}
                         {mem.turnRange[0]}–{mem.turnRange[1]} · {mem.emotion}
                         {hasCharToChar ? ' · 캐릭터간 상호작용 포함' : ''} · {mem.createdAt}
@@ -1727,7 +1743,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                         >
                           {relMeta.label}
                         </p>
-                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                        <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                           관계 {mem.interactions.length} · {'★'.repeat(mem.importance)}
                         </p>
                       </div>
@@ -1738,7 +1754,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                             e.stopPropagation();
                             onUpdateMemory({ ...mem, pinned: !mem.pinned });
                           }}
-                          className={`h-7 px-2 rounded-lg text-[10.5px] font-semibold flex items-center gap-1 transition-colors ${
+                          className={`h-7 px-2 rounded-lg text-[12px] font-semibold flex items-center gap-1 transition-colors ${
                             mem.pinned
                               ? 'bg-amber-500/20 text-amber-600 dark:text-amber-300 border border-amber-400/40'
                               : 'kora-btn-glass text-slate-500 dark:text-slate-400'
@@ -1789,12 +1805,12 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                   <p className="text-sm font-semibold text-slate-100 truncate">
                     3D 기억 네트워크
                   </p>
-                  <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+                  <span className="text-[12px] font-mono tabular-nums text-slate-400 shrink-0">
                     {filteredMemories.length}개
                   </span>
                 </div>
                 {selectedMemory && (
-                  <p className="text-[11px] text-slate-400 truncate">
+                  <p className="text-[12px] text-slate-400 truncate">
                     선택: {selectedMemory.title}
                   </p>
                 )}
@@ -1894,12 +1910,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                     className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px]"
                   >
                     {characters.map((c) => {
-                      const count = computeBulkDeleteMemoryTargets(
-                        memories,
-                        sessionsByChar,
-                        groupSessions,
-                        { scope: 'character', characterId: c.id, preservePinned: false }
-                      ).matchedIds.length;
+                      const count = bulkDeleteCountByCharId.get(c.id) ?? 0;
                       return (
                         <option key={c.id} value={c.id}>
                           {c.name} ({count}건)

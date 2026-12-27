@@ -96,7 +96,7 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
               <h1 className="text-base sm:text-lg font-semibold tracking-tight text-[var(--kora-text)] truncate">
                 서버 · 기기 연동
               </h1>
-              <p className="text-xs text-[var(--kora-text-muted)] truncate">
+              <p className="text-xs text-[var(--kora-text-muted)] leading-snug">
                 {isDesktop
                   ? '로컬 CUDA · 모바일 노드 · 동기화 · 서버 전체 설정'
                   : 'PC 서버 · 노드 공유 · 동기화 · 원격 서버 관리'}
@@ -143,7 +143,7 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
                 </div>
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-[var(--kora-text)]">서버 연동</p>
-                  <p className="text-xs text-[var(--kora-text-muted)] truncate">
+                  <p className="text-xs text-[var(--kora-text-muted)] leading-snug">
                     {serverEnabled
                       ? serverConfigured
                         ? '켜짐 · PC 서버 연결 및 동기화 사용 가능'
@@ -224,10 +224,10 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
           {showEmbeddedServerSettings && (
             <div className="pt-2 space-y-3" data-testid="server-hub-admin-section">
               <div className="px-1 flex items-center justify-between gap-2">
-                <p className="text-[11px] font-semibold tracking-wide text-[var(--kora-text-muted)]">
+                <p className="text-[12px] font-semibold tracking-wide text-[var(--kora-text-muted)]">
                   PC 서버 상세 설정
                 </p>
-                <span className="text-[11px] text-[var(--kora-text-muted)]">
+                <span className="text-[12px] text-[var(--kora-text-muted)]">
                   경로 · 런타임 · LLM/MoE · SD · 보안
                 </span>
               </div>
@@ -252,7 +252,7 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
                 open={openBlocks.llmEngine}
                 onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, llmEngine: v }))}
                 headerRight={
-                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-500/12 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                  <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-slate-500/12 text-slate-600 dark:text-slate-300 whitespace-nowrap">
                     LLM · MoE
                   </span>
                 }
@@ -275,7 +275,7 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
                 open={openBlocks.sdEngine}
                 onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, sdEngine: v }))}
                 headerRight={
-                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-500/12 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                  <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-slate-500/12 text-slate-600 dark:text-slate-300 whitespace-nowrap">
                     SD · 업스케일러
                   </span>
                 }

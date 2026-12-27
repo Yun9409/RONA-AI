@@ -200,19 +200,43 @@ describe('Stage 3: ML Kit 독립형 한국어 통합 음성 라우터 · 클로�
 
     const sttDecision = resolveEffectiveSttRoute(cloudSettings, { isNativeAndroid: false });
     assert.equal(sttDecision.usesPcServer, false);
-    const ttsDecision = resolveEffectiveTtsRoute(
+    const presetTtsDecision = resolveEffectiveTtsRoute(
+      cloudSettings,
+      { id: 'c0', name: '아리아', voiceProfile: { mode: 'preset_voice' } },
+      { isNativeAndroid: false }
+    );
+    // 비-Android 환경에서는 label/route가 pc_supertonic3_ko를 가리키더라도
+    // allowPcNow(canUsePcAudioServerForTts)가 false이므로 실제 PC fetch가 0건으로 차단됨
+    assert.equal(presetTtsDecision.route, 'pc_supertonic3_ko');
+
+    // 명시적 cloned_voice 캐릭터(비-Android + PC 격리 + ElevenLabs 미설정):
+    // 무단 기본 기계음 폴백을 막기 위해 route는 pc_zonos3_clone을 유지하되 실행 시 오류를 던지고 PC fetch는 0건이어야 함
+    const clonedTtsDecision = resolveEffectiveTtsRoute(
       cloudSettings,
       { id: 'c1', name: '아리아', voiceProfile: { mode: 'cloned_voice', voiceBankId: 'v_aria' } },
       { isNativeAndroid: false }
     );
-    assert.equal(ttsDecision.usesPcServer, false);
+    assert.equal(clonedTtsDecision.route, 'pc_zonos3_clone');
 
-    await speakWithUnifiedTts({
-      itemId: 'cloud-isolation-check',
-      text: '안녕하세요, 테스트 발화입니다.',
-      settings: cloudSettings,
-      character: { id: 'c1', name: '아리아', voiceProfile: { mode: 'cloned_voice', voiceBankId: 'v_aria' } },
-    });
+    await assert.rejects(
+      () =>
+        speakWithUnifiedTts({
+          itemId: 'cloud-isolation-preset-check',
+          text: '안녕하세요, 테스트 발화입니다.',
+          settings: cloudSettings,
+          character: { id: 'c0', name: '아리아', voiceProfile: { mode: 'preset_voice' } },
+        }),
+      /사용 가능한 한국어 목소리가 준비되지 않았습니다/
+    );
+
+    await assert.rejects(() =>
+      speakWithUnifiedTts({
+        itemId: 'cloud-isolation-check',
+        text: '안녕하세요, 테스트 발화입니다.',
+        settings: cloudSettings,
+        character: { id: 'c1', name: '아리아', voiceProfile: { mode: 'cloned_voice', voiceBankId: 'v_aria' } },
+      })
+    );
 
     assert.equal(fetchedUrls.length, 0, `로컬 PC 서버로 요청이 누출됨: ${JSON.stringify(fetchedUrls)}`);
   });

@@ -1192,7 +1192,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
               <h1 className="text-sm font-bold text-[var(--kora-text)] truncate">
                 에셋 스튜디오
               </h1>
-              <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
+              <p className="text-[12px] text-[var(--kora-text-muted)] truncate">
                 외형·의상 고정 표정 번들 생성 · 저장됨 {savedCount}컷
               </p>
             </div>
@@ -1253,7 +1253,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
               <button
                 type="button"
                 onClick={() => setNotice(null)}
-                className="text-[11px] opacity-75 hover:opacity-100 shrink-0"
+                className="text-[12px] opacity-75 hover:opacity-100 shrink-0"
               >
                 닫기
               </button>
@@ -1265,7 +1265,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
               <button
                 type="button"
                 onClick={() => setErrorMsg(null)}
-                className="text-[11px] opacity-75 hover:opacity-100 shrink-0"
+                className="text-[12px] opacity-75 hover:opacity-100 shrink-0"
               >
                 닫기
               </button>
@@ -1287,7 +1287,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   data-testid="asset-studio-sync-now-btn"
                   disabled={busy || syncingAssets}
                   onClick={() => void runCharacterExpressionSync(selectedChar, { silent: false })}
-                  className="kora-btn-glass min-h-[36px] px-3 rounded-xl text-[11px] font-semibold text-[var(--kora-text)] inline-flex items-center gap-1.5 disabled:opacity-45 shrink-0"
+                  className="kora-btn-glass min-h-[36px] px-3 rounded-xl text-[12px] font-semibold text-[var(--kora-text)] inline-flex items-center gap-1.5 disabled:opacity-45 shrink-0"
                 >
                   {syncingAssets ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--kora-accent)]" />
@@ -1298,7 +1298,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                 </button>
               )}
             </div>
-            <p className="text-[11px] text-[var(--kora-text-muted)] leading-relaxed">
+            <p className="text-[12px] text-[var(--kora-text-muted)] leading-relaxed">
               생성·업로드된 표정은 캐릭터 전용 독립 저장소에 즉시 저장되어 공방·채팅에 바로 반영되며, 갤러리에서 이미지를 삭제해도 절대 손실되지 않습니다.
             </p>
 
@@ -1339,7 +1339,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                       )}
                       <div className="text-left min-w-0">
                         <p className="text-xs font-semibold truncate max-w-[110px]">{c.name}</p>
-                        <p className="text-[10px] text-[var(--kora-text-muted)] tabular-nums">
+                        <p className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
                           표정 {count}컷
                         </p>
                       </div>
@@ -1369,7 +1369,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     data-testid="asset-studio-export-json"
                     disabled={busy}
                     onClick={() => void handleExportTemplateJson()}
-                    className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-medium text-[var(--kora-text)] inline-flex items-center gap-1 disabled:opacity-45"
+                    className="kora-btn-glass h-7 px-2.5 rounded-lg text-[12px] font-medium text-[var(--kora-text)] inline-flex items-center gap-1 disabled:opacity-45"
                   >
                     <Download className="w-3 h-3" />
                     <span>.json 내보내기</span>
@@ -1379,7 +1379,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     data-testid="asset-studio-import-json"
                     disabled={busy}
                     onClick={() => jsonFileInputRef.current?.click()}
-                    className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-medium text-[var(--kora-text)] inline-flex items-center gap-1 disabled:opacity-45"
+                    className="kora-btn-glass h-7 px-2.5 rounded-lg text-[12px] font-medium text-[var(--kora-text)] inline-flex items-center gap-1 disabled:opacity-45"
                   >
                     <Upload className="w-3 h-3" />
                     <span>.json 가져오기</span>
@@ -1389,7 +1389,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     data-testid="asset-studio-json-modal-btn"
                     disabled={busy}
                     onClick={handleOpenJsonModal}
-                    className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-medium text-[var(--kora-text)] inline-flex items-center gap-1 disabled:opacity-45"
+                    className="kora-btn-glass h-7 px-2.5 rounded-lg text-[12px] font-medium text-[var(--kora-text)] inline-flex items-center gap-1 disabled:opacity-45"
                   >
                     <Code2 className="w-3 h-3" />
                     <span>JSON 복사 · 붙여넣기</span>
@@ -1431,7 +1431,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   )}
                 </button>
               </div>
-              <p className="text-[11px] text-[var(--kora-text-muted)]">
+              <p className="text-[12px] text-[var(--kora-text-muted)]">
                 캐릭터 정보와 요청사항을 연결된 AI 모델로 보내 외형·의상·전체 표정 태그를 한 번에 채우거나, JSON으로 외부 편집 후 가져올 수 있습니다.
               </p>
             </section>
@@ -1456,7 +1456,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     setOutfitPrompt(draft.outfitPrompt);
                     setNotice('캐릭터 카드의 외형·의상 초안을 다시 불러왔습니다.');
                   }}
-                  className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-medium text-[var(--kora-text-secondary)] inline-flex items-center gap-1"
+                  className="kora-btn-glass h-7 px-2.5 rounded-lg text-[12px] font-medium text-[var(--kora-text-secondary)] inline-flex items-center gap-1"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>캐릭터 정보에서 불러오기</span>
@@ -1465,7 +1465,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="block text-[11px] font-semibold text-[var(--kora-text-secondary)]">
+                  <label className="block text-[12px] font-semibold text-[var(--kora-text-secondary)]">
                     고정 외형 (얼굴 · 헤어 · 눈동자)
                   </label>
                   <textarea
@@ -1478,7 +1478,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="block text-[11px] font-semibold text-[var(--kora-text-secondary)]">
+                  <label className="block text-[12px] font-semibold text-[var(--kora-text-secondary)]">
                     고정 의상
                   </label>
                   <textarea
@@ -1493,7 +1493,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
               </div>
 
               <div className="space-y-1">
-                <label className="block text-[11px] font-semibold text-[var(--kora-text-secondary)]">
+                <label className="block text-[12px] font-semibold text-[var(--kora-text-secondary)]">
                   네거티브 프롬프트 (공통)
                 </label>
                 <input
@@ -1583,7 +1583,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <span className="text-[11px] text-[var(--kora-text-muted)] shrink-0">
+                      <span className="text-[12px] text-[var(--kora-text-muted)] shrink-0">
                         변화 강도 {denoisingStrength.toFixed(2)}
                       </span>
                       <input
@@ -1601,7 +1601,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                       type="button"
                       disabled={busy}
                       onClick={() => refImageInputRef.current?.click()}
-                      className="kora-btn-glass min-h-[36px] px-2.5 rounded-lg text-[11px] text-[var(--kora-text-secondary)] shrink-0"
+                      className="kora-btn-glass min-h-[36px] px-2.5 rounded-lg text-[12px] text-[var(--kora-text-secondary)] shrink-0"
                     >
                       참조 교체
                     </button>
@@ -1615,7 +1615,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   <span className="block text-xs font-semibold text-[var(--kora-text)]">
                     생성 시 갤러리에도 함께 저장
                   </span>
-                  <p className="text-[11px] text-[var(--kora-text-muted)]">
+                  <p className="text-[12px] text-[var(--kora-text-muted)]">
                     꺼두면 갤러리 목록을 채우지 않고 캐릭터 전용 에셋에만 깔끔하게 저장됩니다. (켜도 갤러리 삭제 시 캐릭터 표정은 유지됩니다)
                   </p>
                 </div>
@@ -1684,7 +1684,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
 
               {addingCustomOpen && (
                 <div className="kora-glass-tile rounded-xl p-3 space-y-2">
-                  <p className="text-[11px] font-semibold text-[var(--kora-text)]">
+                  <p className="text-[12px] font-semibold text-[var(--kora-text)]">
                     사용자 커스텀 표정 추가
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1714,14 +1714,14 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setAddingCustomOpen(false)}
-                      className="kora-btn-glass h-7 px-3 rounded-lg text-[11px] text-[var(--kora-text-secondary)]"
+                      className="kora-btn-glass h-7 px-3 rounded-lg text-[12px] text-[var(--kora-text-secondary)]"
                     >
                       취소
                     </button>
                     <button
                       type="button"
                       onClick={handleAddCustomEmotion}
-                      className="h-7 px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[11px] font-semibold"
+                      className="h-7 px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[12px] font-semibold"
                     >
                       추가
                     </button>
@@ -1758,12 +1758,12 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                           <span className="text-xs font-semibold text-[var(--kora-text)] truncate">
                             {item.labelKo}
                           </span>
-                          <span className="text-[10px] font-mono text-[var(--kora-text-muted)] shrink-0">
+                          <span className="text-[12px] font-mono text-[var(--kora-text-muted)] shrink-0">
                             {item.key}
                           </span>
                         </button>
                         {hasSaved && (
-                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 shrink-0">
+                          <span className="text-[12px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 shrink-0">
                             보유
                           </span>
                         )}
@@ -1776,7 +1776,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                           setTagOverrides((prev) => ({ ...prev, [item.key]: e.target.value }))
                         }
                         placeholder="영문 표정 태그"
-                        className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[11px] font-mono text-[var(--kora-text)]"
+                        className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[12px] font-mono text-[var(--kora-text)]"
                       />
                     </div>
                   );
@@ -1796,7 +1796,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   <h2 className="text-xs font-bold text-[var(--kora-text)]">
                     성인 · 로맨스 확장 감정 번들 (7종)
                   </h2>
-                  <p className="text-[11px] text-[var(--kora-text-muted)]">
+                  <p className="text-[12px] text-[var(--kora-text-muted)]">
                     민감 콘텐츠 표시가 켜져 있어 확장 감정 7종과 의상·분위기 변형 옵션을 사용할 수 있습니다.
                   </p>
                 </div>
@@ -1814,7 +1814,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
 
               {/* Outfit & Mood Variation Set */}
               <div className="space-y-2">
-                <span className="block text-[11px] font-semibold text-[var(--kora-text-secondary)]">
+                <span className="block text-[12px] font-semibold text-[var(--kora-text-secondary)]">
                   의상 · 분위기 변형 세트
                 </span>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
@@ -1833,7 +1833,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                         }`}
                       >
                         <p className="text-xs font-semibold truncate">{preset.labelKo}</p>
-                        <p className="text-[10px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                        <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
                           {preset.descriptionKo}
                         </p>
                       </button>
@@ -1881,12 +1881,12 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                           <span className="text-xs font-semibold text-[var(--kora-text)] truncate">
                             {item.labelKo}
                           </span>
-                          <span className="text-[10px] font-mono text-[var(--kora-text-muted)] shrink-0">
+                          <span className="text-[12px] font-mono text-[var(--kora-text-muted)] shrink-0">
                             {item.key}
                           </span>
                         </button>
                         {hasSaved && (
-                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 shrink-0">
+                          <span className="text-[12px] font-semibold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 shrink-0">
                             보유
                           </span>
                         )}
@@ -1899,7 +1899,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                           setTagOverrides((prev) => ({ ...prev, [item.key]: e.target.value }))
                         }
                         placeholder="영문 표정 태그"
-                        className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[11px] font-mono text-[var(--kora-text)]"
+                        className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[12px] font-mono text-[var(--kora-text)]"
                       />
                     </div>
                   );
@@ -1916,7 +1916,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   <p className="text-xs font-bold text-[var(--kora-text)]">
                     순차 안전 생성 큐
                   </p>
-                  <p className="text-[11px] text-[var(--kora-text-muted)]">
+                  <p className="text-[12px] text-[var(--kora-text-muted)]">
                     한 장씩 순차 생성해 메모리 과부하를 방지하며, 완성된 컷부터 즉시 캐릭터에 자동 저장됩니다.
                   </p>
                 </div>
@@ -1950,7 +1950,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       <span>{queueState.statusText}</span>
                     </span>
-                    <span className="font-mono text-[11px] text-[var(--kora-text-muted)] tabular-nums">
+                    <span className="font-mono text-[12px] text-[var(--kora-text-muted)] tabular-nums">
                       {queueState.completedCount}/{queueState.total} 완료
                     </span>
                   </div>
@@ -1981,7 +1981,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                 <h2 className="text-xs font-bold text-[var(--kora-text)]">
                   {selectedChar.name} 표정 에셋 미리보기 ({savedCount} / {allDisplayEmotions.combined.length})
                 </h2>
-                <span className="text-[11px] text-[var(--kora-text-muted)]">
+                <span className="text-[12px] text-[var(--kora-text-muted)]">
                   채팅 시 감지된 감정에 따라 크로스페이드로 자동 전환
                 </span>
               </div>
@@ -2008,17 +2008,17 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                         ) : (
                           <div className="text-center px-2 space-y-1">
                             <ImageIcon className="w-6 h-6 mx-auto text-[var(--kora-text-muted)] opacity-50" />
-                            <p className="text-[10px] text-[var(--kora-text-muted)]">미생성</p>
+                            <p className="text-[12px] text-[var(--kora-text-muted)]">미생성</p>
                           </div>
                         )}
                         {isActiveCut && (
                           <div className="absolute inset-0 bg-black/55 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1 text-white">
                             <Loader2 className="w-5 h-5 animate-spin" />
-                            <span className="text-[10px] font-semibold">생성 중...</span>
+                            <span className="text-[12px] font-semibold">생성 중...</span>
                           </div>
                         )}
                         {saved?.dataUrl && !isActiveCut && (
-                          <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-emerald-600/85 text-white text-[9px] font-semibold inline-flex items-center gap-0.5">
+                          <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-emerald-600/85 text-white text-[12px] font-semibold inline-flex items-center gap-0.5">
                             <Check className="w-2.5 h-2.5" />
                             적용됨
                           </span>
@@ -2030,7 +2030,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                           <p className="text-xs font-semibold text-[var(--kora-text)] truncate">
                             {item.labelKo}
                           </p>
-                          <p className="text-[10px] font-mono text-[var(--kora-text-muted)] truncate">
+                          <p className="text-[12px] font-mono text-[var(--kora-text-muted)] truncate">
                             {item.key}
                           </p>
                         </div>
@@ -2040,7 +2040,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                             type="button"
                             disabled={!lanaInstalled || busy}
                             onClick={() => void handleRegenerateSingleCut(item.key)}
-                            className="kora-btn-glass flex-1 h-7 px-2 rounded-lg text-[10.5px] font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1 disabled:opacity-45"
+                            className="kora-btn-glass flex-1 h-7 px-2 rounded-lg text-[12px] font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1 disabled:opacity-45"
                             title="이 컷만 1장 다시 생성"
                           >
                             <RefreshCw className="w-3 h-3" />
@@ -2133,7 +2133,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
               </div>
             </div>
 
-            <p className="text-[11px] text-[var(--kora-text-secondary)] shrink-0">
+            <p className="text-[12px] text-[var(--kora-text-secondary)] shrink-0">
               현재 템플릿을 복사해 외부 AI에서 편집한 뒤 붙여넣으면 외형·의상·표정 배열을 한 번에 적용합니다.
             </p>
 
@@ -2146,7 +2146,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
               }}
               rows={14}
               spellCheck={false}
-              className="kora-input flex-1 min-h-[220px] w-full rounded-xl p-3 font-mono text-[11.5px] leading-relaxed text-[var(--kora-text)] resize-y"
+              className="kora-input flex-1 min-h-[220px] w-full rounded-xl p-3 font-mono text-[12px] leading-relaxed text-[var(--kora-text)] resize-y"
             />
 
             {jsonModalError && (

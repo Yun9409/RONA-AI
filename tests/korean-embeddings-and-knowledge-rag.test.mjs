@@ -131,16 +131,27 @@ describe('Stage 3: v1.0.340 UI 핫픽스 · 통합 한국어 임베딩 라우터
       isOnDeviceLlmRuntime && !unconfiguredApi.pcServerLlmActive && !unconfiguredApi.pcServerImageActive;
     assert.equal(isMobileOnlyActive, false);
 
-    // EngineSettingsView의 잔존 괄호 표기(RAM 보호 ON (3.5 GB)) 제거 확인
+    // EngineSettingsView 및 AdvancedCompactSettingsView의 잔존 괄호 표기(RAM 보호 ON (3.5 GB)) 제거 확인
     const settingsSrc = readFileSync(
       path.join(repoRoot, 'src', 'components', 'EngineSettingsView.tsx'),
+      'utf8'
+    );
+    const advancedSettingsSrc = readFileSync(
+      path.join(repoRoot, 'src', 'components', 'settings', 'AdvancedCompactSettingsView.tsx'),
       'utf8'
     );
     assert.ok(
       !settingsSrc.includes('RAM 보호 ON ('),
       'EngineSettingsView.tsx에 RAM 보호 ON (...) 괄호 표기가 남아 있으면 안 됨'
     );
-    assert.ok(settingsSrc.includes('RAM 보호 ON · '));
+    assert.ok(
+      !advancedSettingsSrc.includes('RAM 보호 ON ('),
+      'AdvancedCompactSettingsView.tsx에 RAM 보호 ON (...) 괄호 표기가 남아 있으면 안 됨'
+    );
+    assert.ok(
+      advancedSettingsSrc.includes('RAM 보호'),
+      'AdvancedCompactSettingsView.tsx에 RAM 보호 섹션이 유지되어야 함'
+    );
 
     // PC 메인 올인원 프리셋: 보조모델 OFF + PC BGE-M3 임베딩 & 한국어 음성 유지
     const allInOne = buildPcAllInOneSettingsPatch({

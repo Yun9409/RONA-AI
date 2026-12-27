@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Sparkles, User } from 'lucide-react';
 import type { AppThemeMode, CharacterAvatarPosition, ChatTextColorSettings } from '../types/studio';
 import { EmotionCharacterAvatar } from './CharacterAvatar';
@@ -7,6 +7,10 @@ import {
   stripEmotionTagsForStreaming,
   type EmotionMotionVariant,
 } from '../utils/emotionEngine';
+import {
+  processRisuStreamingText,
+  type RisuStreamingContext,
+} from '../utils/risuRenderer';
 
 export interface StreamingSnapshot {
   content: string;
@@ -139,6 +143,7 @@ interface StreamingAssistantBubbleProps {
   emotionGlowColor?: string;
   enableEmotionFx?: boolean;
   typingBreathActive?: boolean;
+  risuStreamingCtx?: RisuStreamingContext;
   onContentTick?: () => void;
 }
 
@@ -163,6 +168,7 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
     emotionGlowColor,
     enableEmotionFx = false,
     typingBreathActive = false,
+    risuStreamingCtx,
     onContentTick,
   }) => {
     const [snap, setSnap] = useState<StreamingSnapshot>(() => channel.getSnapshot());
@@ -186,7 +192,11 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
       }
     }, [snap.content, snap.thinking]);
 
-    const displayContent = stripEmotionTagsForStreaming(snap.content);
+    const displayContent = useMemo(() => {
+      const stripped = stripEmotionTagsForStreaming(snap.content);
+      if (!stripped || !risuStreamingCtx) return stripped;
+      return processRisuStreamingText(stripped, risuStreamingCtx);
+    }, [snap.content, risuStreamingCtx]);
 
     const widthClass = compactGroupStyle
       ? bubbleWidth === 'compact'
@@ -223,12 +233,12 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
           </div>
 
           <div className={`${widthClass} kora-surface rounded-2xl px-3.5 py-2.5 space-y-2`}>
-            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2 text-[12px]">
               <span className="font-bold text-slate-900 dark:text-white">
                 {speakerName}
               </span>
               {modelBadge && (
-                <span className="text-[10px] font-mono text-slate-400 truncate max-w-[140px]">
+                <span className="text-[12px] font-mono text-slate-400 truncate max-w-[140px]">
                   · {modelBadge}
                 </span>
               )}
@@ -245,7 +255,7 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
                 <button
                   type="button"
                   onClick={() => setThinkingOpen((v) => !v)}
-                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/[0.06] dark:bg-white/[0.06] hover:bg-slate-900/[0.10] dark:hover:bg-white/[0.11] border border-slate-300/40 dark:border-white/[0.1] text-[11px] font-semibold text-slate-600 dark:text-slate-300 transition-colors"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/[0.06] dark:bg-white/[0.06] hover:bg-slate-900/[0.10] dark:hover:bg-white/[0.11] border border-slate-300/40 dark:border-white/[0.1] text-[12px] font-semibold text-slate-600 dark:text-slate-300 transition-colors"
                 >
                   <span>
                     {thinkingOpen ? '추론 과정 숨기기' : '추론 과정 보기'}
@@ -323,7 +333,7 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
             {modelBadge && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="text-[11px] truncate max-w-[180px]">{modelBadge}</span>
+                <span className="text-[12px] truncate max-w-[180px]">{modelBadge}</span>
               </>
             )}
           </div>
@@ -409,7 +419,7 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
             {modelBadge && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="text-[11px] truncate max-w-[180px]">
+                <span className="text-[12px] truncate max-w-[180px]">
                   {modelBadge}
                 </span>
               </>
@@ -434,7 +444,7 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
                 <button
                   type="button"
                   onClick={() => setThinkingOpen((v) => !v)}
-                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/[0.06] dark:bg-white/[0.06] hover:bg-slate-900/[0.10] dark:hover:bg-white/[0.11] border border-slate-300/40 dark:border-white/[0.1] text-[11px] font-semibold text-slate-600 dark:text-slate-300 transition-colors"
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/[0.06] dark:bg-white/[0.06] hover:bg-slate-900/[0.10] dark:hover:bg-white/[0.11] border border-slate-300/40 dark:border-white/[0.1] text-[12px] font-semibold text-slate-600 dark:text-slate-300 transition-colors"
                 >
                   <span>
                     {thinkingOpen ? '추론 과정 숨기기' : '추론 과정 보기'}

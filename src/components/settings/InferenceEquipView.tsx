@@ -6,6 +6,7 @@ import {
   Cloud,
   Cpu,
   Eye,
+  EyeOff,
   FileText,
   Image as ImageIcon,
   Layers,
@@ -110,6 +111,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
   const [pickerSlot, setPickerSlot] = useState<EquipPickerSlot>(null);
   const [comboNameDraft, setComboNameDraft] = useState('');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [showCloudApiKey, setShowCloudApiKey] = useState(false);
 
   const runtimeMode = resolveCurrentRuntimeMode(settings);
 
@@ -379,14 +381,14 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => handleSelectRuntimeMode(opt.id)}
-                  className={`h-9 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`min-h-[40px] px-2 rounded-lg text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
                     active
                       ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                       : 'text-[var(--kora-text-secondary)] hover:bg-[var(--kora-surface-2)]'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{opt.label}</span>
+                  <Icon className="w-3.5 h-3.5 shrink-0 hidden min-[400px]:block" />
+                  <span>{opt.label}</span>
                 </button>
               );
             })}
@@ -429,7 +431,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
 
         {runtimeMode === 'cloud' && (
           <section className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-4 space-y-3">
-            <div className="flex flex-wrap gap-1.5">
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
               {CLOUD_API_PRESETS.map((preset) => {
                 const selected = settings.llmBaseUrl.trim() === preset.url;
                 const hasSavedKey = Boolean(settings.providerApiKeys?.[preset.id]?.trim());
@@ -450,7 +452,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
                         providerApiKeys: nextMap,
                       });
                     }}
-                    className={`min-h-[38px] px-3 rounded-xl text-[12.5px] font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
+                    className={`min-h-[40px] px-2.5 rounded-xl text-[12.5px] font-semibold transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1.5 ${
                       selected
                         ? 'bg-[var(--kora-accent)] text-white'
                         : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
@@ -459,7 +461,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
                     <span>{preset.label}</span>
                     {hasSavedKey && (
                       <span
-                        className={`w-1.5 h-1.5 rounded-full ${
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                           selected ? 'bg-white' : 'bg-emerald-500'
                         }`}
                         aria-hidden="true"
@@ -484,23 +486,36 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
               placeholder="API 기본 주소"
               className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
             />
-            <input
-              type="password"
-              value={settings.llmAccessToken}
-              onChange={(e) => {
-                const val = e.target.value;
-                const curKeyId = resolveLlmProviderKey(settings.llmBaseUrl);
-                onUpdateSettings({
-                  llmAccessToken: val,
-                  providerApiKeys: {
-                    ...(settings.providerApiKeys || {}),
-                    [curKeyId]: val,
-                  },
-                });
-              }}
-              placeholder="API 키 (기기 간 안전 동기화)"
-              className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
-            />
+            <div className="flex items-center gap-1.5">
+              <input
+                type={showCloudApiKey ? 'text' : 'password'}
+                value={settings.llmAccessToken}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const curKeyId = resolveLlmProviderKey(settings.llmBaseUrl);
+                  onUpdateSettings({
+                    llmAccessToken: val,
+                    providerApiKeys: {
+                      ...(settings.providerApiKeys || {}),
+                      [curKeyId]: val,
+                    },
+                  });
+                }}
+                placeholder="API 키 (기기 간 안전 동기화)"
+                autoComplete="off"
+                spellCheck={false}
+                className="kora-input min-w-0 flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
+              />
+              <button
+                type="button"
+                data-testid="cloud-api-key-visibility-toggle"
+                onClick={() => setShowCloudApiKey((v) => !v)}
+                aria-label="API 키 표시 전환"
+                className="min-h-[44px] min-w-[44px] shrink-0 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] flex items-center justify-center transition-colors"
+              >
+                {showCloudApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
             <input
               type="text"
               value={settings.llmModelName}

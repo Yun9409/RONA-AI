@@ -109,10 +109,10 @@ const TriPillSelector: React.FC<{
 }> = ({ label, hint, value = 'default', onChange }) => (
   <div className="space-y-1">
     <div className="flex items-center justify-between gap-2">
-      <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+      <span className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
         {label}
       </span>
-      {hint && <span className="text-[10px] text-slate-400 truncate">{hint}</span>}
+      {hint && <span className="text-[12px] text-slate-400 truncate">{hint}</span>}
     </div>
     <div className="inline-flex rounded-xl p-0.5 bg-[var(--kora-surface-2)]">
       {TRI_LABELS.map((opt) => {
@@ -122,7 +122,7 @@ const TriPillSelector: React.FC<{
             key={opt.id}
             type="button"
             onClick={() => onChange(opt.id)}
-            className={`px-3 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+            className={`px-3 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
               active
                 ? 'kora-btn-primary shadow-sm'
                 : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -652,7 +652,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
         type="button"
         disabled={Boolean(pickingFieldKey)}
         onClick={() => void handlePickFieldFile(fieldKey, category, onPicked)}
-        className={`kora-btn-glass h-9 px-2.5 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1 whitespace-nowrap disabled:opacity-50 ${
+        className={`kora-btn-glass h-9 px-2.5 rounded-xl text-[12px] font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1 whitespace-nowrap disabled:opacity-50 ${
           fullWidth ? 'w-full justify-center' : 'shrink-0'
         }`}
         title="기기 파일 탐색기에서 선택해 앱 내부 보관함으로 복사"
@@ -693,7 +693,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
             {title}
           </span>
           {badge && (
-            <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${badgeCls}`}>
+            <span className={`px-2 py-0.5 rounded-full text-[12px] font-semibold shrink-0 ${badgeCls}`}>
               {badge}
             </span>
           )}
@@ -799,16 +799,16 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
       <div key={field}>
         <div className="flex items-center justify-between gap-1.5 mb-1">
           <div className="flex items-center gap-1 min-w-0">
-            <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+            <span className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
               {label}
             </span>
             {isRequiredEmpty && (
-              <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-300 shrink-0">
+              <span className="text-[12px] font-semibold text-amber-600 dark:text-amber-300 shrink-0">
                 필수
               </span>
             )}
             {isAutoBound && (
-              <span className="px-1.5 py-0.2 rounded-full text-[9.5px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 shrink-0">
+              <span className="px-1.5 py-0.2 rounded-full text-[12px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 shrink-0">
                 자동 연결
               </span>
             )}
@@ -824,7 +824,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                   nonce: Date.now(),
                 });
               }}
-              className="text-[10px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:underline shrink-0 whitespace-nowrap"
+              className="text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:underline shrink-0 whitespace-nowrap"
             >
               [허브에서 등록]
             </button>
@@ -854,7 +854,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
         </div>
         {currentVal && (
           <p
-            className="mt-1 text-[10px] font-mono text-slate-400 dark:text-slate-500 truncate"
+            className="mt-1 text-[12px] font-mono text-slate-400 dark:text-slate-500 truncate"
             title={currentVal}
           >
             {currentVal}
@@ -893,7 +893,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                 const headerVariant = resolveSdModelVariantTag(draft);
                 return headerVariant ? (
                   <span
-                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase shrink-0 border ${
+                    className={`px-1.5 py-0.5 rounded-md text-[12px] font-mono font-bold uppercase shrink-0 border ${
                       headerVariant === 'sft'
                         ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300 border-amber-500/35'
                         : 'bg-sky-500/18 text-sky-700 dark:text-sky-300 border-sky-500/35'
@@ -904,7 +904,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                 ) : null;
               })()}
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+            <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
               기본값이 아닌 항목만 이미지 생성에 적용됩니다.
             </p>
           </div>
@@ -930,14 +930,14 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
           )}
 
           {autoBoundFields.length > 0 && (
-            <div className="rounded-xl bg-emerald-500/12 border border-emerald-500/30 px-3 py-2 flex items-center justify-between gap-2 text-[11.5px] text-emerald-700 dark:text-emerald-300">
+            <div className="rounded-xl bg-emerald-500/12 border border-emerald-500/30 px-3 py-2 flex items-center justify-between gap-2 text-[12px] text-emerald-700 dark:text-emerald-300">
               <span>
                 동일 계통 보관함 부속품 {autoBoundFields.length}개를 자동 연결했습니다. [설정 저장]을 누르면 반영됩니다.
               </span>
               <button
                 type="button"
                 onClick={() => setAutoBoundFields([])}
-                className="text-[10.5px] font-semibold shrink-0 opacity-80 hover:opacity-100"
+                className="text-[12px] font-semibold shrink-0 opacity-80 hover:opacity-100"
               >
                 확인
               </button>
@@ -948,7 +948,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
           <div className={`${tileCls} rounded-2xl p-3.5 space-y-2.5`}>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   모델 표시 이름
                 </label>
                 <input
@@ -960,7 +960,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   모델 대분류
                 </label>
                 <div className="grid grid-cols-3 gap-1">
@@ -977,7 +977,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                         key={k.id}
                         type="button"
                         onClick={() => patchDraft({ kind: k.id })}
-                        className={`h-9 rounded-xl text-[11px] font-semibold border transition-colors ${
+                        className={`h-9 rounded-xl text-[12px] font-semibold border transition-colors ${
                           active
                             ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
                             : 'kora-btn-glass text-slate-700 dark:text-slate-200'
@@ -993,7 +993,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
 
             {draft.kind !== 'api' && (
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   모델 구분 태그
                 </label>
                 <div className="grid grid-cols-3 gap-1">
@@ -1010,7 +1010,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                         key={opt.id || 'auto'}
                         type="button"
                         onClick={() => patchDraft({ modelVariant: opt.id || undefined })}
-                        className={`h-8 rounded-xl text-[11px] font-mono font-semibold border transition-colors ${
+                        className={`h-8 rounded-xl text-[12px] font-mono font-semibold border transition-colors ${
                           active
                             ? opt.id === 'sft'
                               ? 'bg-amber-500 border-amber-500 text-white'
@@ -1030,7 +1030,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
 
             {draft.kind === 'dit' && (
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   DiT 아키텍처 계열
                 </label>
                 <ViewportSelect
@@ -1049,7 +1049,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
 
             {draft.kind === 'checkpoint' && (
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   체크포인트 아키텍처
                 </label>
                 <ViewportSelect
@@ -1069,7 +1069,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
             {draft.kind === 'api' && (
               <div className="space-y-2 rounded-xl bg-slate-900/[0.04] dark:bg-white/[0.04] p-2.5 border border-slate-200/70 dark:border-white/[0.08]">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                     API 엔드포인트 URL
                   </label>
                   <input
@@ -1082,7 +1082,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                       API 키
                     </label>
                     <input
@@ -1094,7 +1094,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                       API 모델명
                     </label>
                     <input
@@ -1107,7 +1107,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                   </div>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                     본문 템플릿 (JSON override)
                   </label>
                   <textarea
@@ -1116,7 +1116,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                     onChange={(e) => patchDraft({ apiBodyTemplate: e.target.value })}
                     spellCheck={false}
                     placeholder='{"prompt":"{{prompt}}","width":"{{width}}","height":"{{height}}"}'
-                    className="kora-input w-full p-2.5 rounded-xl text-[11px] font-mono text-slate-900 dark:text-slate-100 leading-relaxed"
+                    className="kora-input w-full p-2.5 rounded-xl text-[12px] font-mono text-slate-900 dark:text-slate-100 leading-relaxed"
                   />
                 </div>
               </div>
@@ -1135,7 +1135,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
             {openSections.files && (
               <div className="px-3.5 pb-3.5 pt-1 space-y-2.5 border-t border-slate-200/60 dark:border-white/[0.06]">
                 <div>
-                  <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                  <label className="block text-[12px] text-slate-500 dark:text-slate-400 mb-1">
                     Checkpoint (SD 1.5 / SDXL / Illustrious)
                   </label>
                   <div className="flex items-center gap-1.5">
@@ -1156,10 +1156,10 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <label className="text-[12px] text-slate-500 dark:text-slate-400">
                       Diffusion model (DiT · FLUX / MOSS / Z-Image / Qwen)
                     </label>
-                    <span className="text-[10px] font-mono text-violet-500 dark:text-violet-300">
+                    <span className="text-[12px] font-mono text-violet-500 dark:text-violet-300">
                       미지정 시 로드 옵션 q4_0 기본 지정
                     </span>
                   </div>
@@ -1182,7 +1182,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                    <label className="block text-[12px] text-slate-500 dark:text-slate-400 mb-1">
                       High-noise diffusion model
                     </label>
                     <div className="flex items-center gap-1.5">
@@ -1199,7 +1199,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                     </div>
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                    <label className="block text-[12px] text-slate-500 dark:text-slate-400 mb-1">
                       Unconditional diffusion model
                     </label>
                     <div className="flex items-center gap-1.5">
@@ -1225,10 +1225,10 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                   {Boolean(draft.vaePath?.trim()) && Boolean(draft.taePath?.trim()) && (
                     <div className="sm:col-span-2 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-900/[0.03] dark:bg-white/[0.03] p-2.5 space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                        <span className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
                           TAE 디코드 모드
                         </span>
-                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                        <span className="text-[12px] text-slate-500 dark:text-slate-400">
                           VAE + TAE 동시 지정 시 적용
                         </span>
                       </div>
@@ -1259,10 +1259,10 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                                   : 'border-slate-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-white/[0.02] text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'
                               }`}
                             >
-                              <div className="text-[11px] font-semibold leading-tight">
+                              <div className="text-[12px] font-semibold leading-tight">
                                 {opt.label}
                               </div>
-                              <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                              <div className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
                                 {opt.desc}
                               </div>
                             </button>
@@ -1329,7 +1329,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
             {openSections.loras && (
               <div className="px-3.5 pb-3.5 pt-2 space-y-3 border-t border-slate-200/60 dark:border-white/[0.06]">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                  <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
                     LoRA Apply Mode
                   </label>
                   <div className="flex flex-wrap gap-1.5">
@@ -1350,7 +1350,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           key={mode}
                           type="button"
                           onClick={() => patchDraft({ loraApplyMode: mode as SdLoraApplyMode })}
-                          className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors ${
+                          className={`px-3 py-1.5 rounded-xl text-[12px] font-semibold border transition-colors ${
                             active
                               ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -1366,11 +1366,11 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                 {/* Model Pinned LoRAs */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    <span className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300">
                       모델 고정 LoRA (가중치 범위 제한 없음 · Slider LoRA 지원)
                     </span>
                     {(draft.pinnedLoras?.length || 0) > 1 && (
-                      <span className="text-[10px] text-slate-400 shrink-0">
+                      <span className="text-[12px] text-slate-400 shrink-0">
                         길게 눌러 순서 변경
                       </span>
                     )}
@@ -1439,7 +1439,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                               </span>
                               <div className="flex items-center gap-1 flex-wrap">
                                 <span
-                                  className={`inline-block px-1.5 py-0.2 rounded text-[9.5px] font-semibold ${
+                                  className={`inline-block px-1.5 py-0.2 rounded text-[12px] font-semibold ${
                                     pinnedMeta?.baseModel
                                       ? 'bg-violet-500/18 text-violet-700 dark:text-violet-300'
                                       : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
@@ -1449,7 +1449,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                                 </span>
                                 {pinnedVariant && (
                                   <span
-                                    className={`inline-block px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold uppercase ${
+                                    className={`inline-block px-1.5 py-0.2 rounded text-[12px] font-mono font-bold uppercase ${
                                       pinnedVariant === 'sft'
                                         ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300'
                                         : 'bg-sky-500/18 text-sky-700 dark:text-sky-300'
@@ -1514,7 +1514,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           >
                             <div className="flex flex-wrap items-center justify-between gap-1.5">
                               <div className="flex flex-wrap items-center gap-1">
-                                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                                <span className="text-[12px] font-bold text-slate-500 dark:text-slate-400">
                                   트리거워드
                                 </span>
                                 {typeof pinnedMeta?.recommendedStrength === 'number' && (
@@ -1525,7 +1525,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                                       next[idx] = { ...l, weight: pinnedMeta.recommendedStrength! };
                                       patchDraft({ pinnedLoras: next });
                                     }}
-                                    className="kora-btn-glass px-1.5 py-0.5 rounded-md text-[10px] font-mono text-amber-600 dark:text-amber-300"
+                                    className="kora-btn-glass px-1.5 py-0.5 rounded-md text-[12px] font-mono text-amber-600 dark:text-amber-300"
                                     title="탭하여 추천 강도 적용"
                                   >
                                     추천 {pinnedMeta.recommendedStrength}
@@ -1548,7 +1548,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                                   );
                                   setEditPinnedBaseModel(pinnedMeta?.baseModel || '');
                                 }}
-                                className="kora-btn-glass h-6 px-2 rounded-lg text-[10px] font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1"
+                                className="kora-btn-glass h-6 px-2 rounded-lg text-[12px] font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1"
                               >
                                 <Edit3 className="w-2.5 h-2.5" />
                                 트리거/정보 편집
@@ -1560,7 +1560,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                                 {pinnedTriggers.map((tw) => (
                                   <span
                                     key={tw}
-                                    className="px-1.5 py-0.5 rounded-md bg-white/70 dark:bg-white/[0.06] border border-slate-300/60 dark:border-white/[0.1] text-[10px] font-mono text-slate-700 dark:text-slate-200"
+                                    className="px-1.5 py-0.5 rounded-md bg-white/70 dark:bg-white/[0.06] border border-slate-300/60 dark:border-white/[0.1] text-[12px] font-mono text-slate-700 dark:text-slate-200"
                                   >
                                     {tw}
                                   </span>
@@ -1575,14 +1575,14 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                                   value={editPinnedTriggers}
                                   onChange={(e) => setEditPinnedTriggers(e.target.value)}
                                   placeholder="트리거워드 · 쉼표 구분"
-                                  className="kora-input w-full h-8 px-2 rounded-lg text-[11px] font-mono text-slate-900 dark:text-white"
+                                  className="kora-input w-full h-8 px-2 rounded-lg text-[12px] font-mono text-slate-900 dark:text-white"
                                 />
                                 <input
                                   type="text"
                                   value={editPinnedBaseModel}
                                   onChange={(e) => setEditPinnedBaseModel(e.target.value)}
                                   placeholder="베이스 모델 태그 · 예: Illustrious, Pony, Flux.1 D"
-                                  className="kora-input w-full h-8 px-2 rounded-lg text-[11px] font-mono text-slate-900 dark:text-white"
+                                  className="kora-input w-full h-8 px-2 rounded-lg text-[12px] font-mono text-slate-900 dark:text-white"
                                 />
                                 <div className="flex items-center gap-1.5">
                                   <input
@@ -1602,12 +1602,12 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                                       }
                                     }}
                                     placeholder="기본 추천 강도 (예: 0.8)"
-                                    className="kora-input flex-1 h-8 px-2 rounded-lg text-[11px] font-mono text-slate-900 dark:text-white"
+                                    className="kora-input flex-1 h-8 px-2 rounded-lg text-[12px] font-mono text-slate-900 dark:text-white"
                                   />
                                   <button
                                     type="button"
                                     onClick={() => setEditingPinnedLoraId(null)}
-                                    className="kora-btn-glass h-8 px-2.5 rounded-lg text-[10.5px] font-semibold"
+                                    className="kora-btn-glass h-8 px-2.5 rounded-lg text-[12px] font-semibold"
                                   >
                                     취소
                                   </button>
@@ -1641,7 +1641,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                                       }
                                       setEditingPinnedLoraId(null);
                                     }}
-                                    className="kora-btn-primary h-8 px-3 rounded-lg text-[10.5px] font-semibold"
+                                    className="kora-btn-primary h-8 px-3 rounded-lg text-[12px] font-semibold"
                                   >
                                     저장
                                   </button>
@@ -1668,7 +1668,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                               manageCategory: 'lora',
                             });
                           }}
-                          className="kora-btn-glass h-8 w-full px-2.5 rounded-xl text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                          className="kora-btn-glass h-8 w-full px-2.5 rounded-xl text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                         >
                           <Layers className="w-3.5 h-3.5 shrink-0" />
                           <span className="truncate">모델 허브</span>
@@ -1677,7 +1677,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setPinnedPickerOpen((v) => !v)}
-                        className="kora-btn-primary h-8 w-full px-3 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                        className="kora-btn-primary h-8 w-full px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                       >
                         <Plus className="w-3.5 h-3.5 shrink-0" />
                         <span className="truncate">추가</span>
@@ -1693,7 +1693,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                             value={pinnedLoraSearch}
                             onChange={(e) => setPinnedLoraSearch(e.target.value)}
                             placeholder="표시명 · 원본 파일명 · 베이스 모델 검색..."
-                            className="kora-input w-full h-8 px-2.5 rounded-lg text-[11px] text-slate-900 dark:text-white"
+                            className="kora-input w-full h-8 px-2.5 rounded-lg text-[12px] text-slate-900 dark:text-white"
                           />
                           <div className="space-y-1 max-h-40 overflow-y-auto">
                             {vaultLoras.filter((vf) => {
@@ -1744,11 +1744,11 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                                       {vfDisplay}
                                     </p>
                                     {normalizeModelMatchKey(vfDisplay) !== normalizeModelMatchKey(vf.name) && (
-                                      <p className="text-[9.5px] font-mono text-slate-400 truncate">{vf.name}</p>
+                                      <p className="text-[12px] font-mono text-slate-400 truncate">{vf.name}</p>
                                     )}
                                     <div className="flex items-center gap-1 flex-wrap">
                                       <span
-                                        className={`inline-block px-1.5 py-0.2 rounded text-[9.5px] font-semibold ${
+                                        className={`inline-block px-1.5 py-0.2 rounded text-[12px] font-semibold ${
                                           vfMeta?.baseModel
                                             ? 'bg-violet-500/18 text-violet-700 dark:text-violet-300'
                                             : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
@@ -1758,7 +1758,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                                       </span>
                                       {vfVariant && (
                                         <span
-                                          className={`inline-block px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold uppercase ${
+                                          className={`inline-block px-1.5 py-0.2 rounded text-[12px] font-mono font-bold uppercase ${
                                             vfVariant === 'sft'
                                               ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300'
                                               : 'bg-sky-500/18 text-sky-700 dark:text-sky-300'
@@ -1769,7 +1769,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                                       )}
                                     </div>
                                   </div>
-                                  <span className="text-[10.5px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] shrink-0">
+                                  <span className="text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] shrink-0">
                                     {already ? '추가됨' : '+ 추가'}
                                   </span>
                                 </button>
@@ -1778,7 +1778,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           </div>
                           </>
                         ) : (
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          <p className="text-[12px] text-slate-500 dark:text-slate-400">
                             보관함에 등록된 LoRA가 없습니다. [모델 허브]에서 먼저 LoRA를 등록해 주세요.
                           </p>
                         )}
@@ -1823,7 +1823,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
 
                 {/* Textual Inversion Embeddings */}
                 <div className="space-y-2 pt-1 border-t border-slate-200/50 dark:border-white/[0.06]">
-                  <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <span className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300">
                     Textual Inversion 임베딩
                   </span>
                   {(draft.embeddings || []).map((emb, idx) => (
@@ -1836,7 +1836,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           {emb.name}
                         </p>
                         {emb.path && (
-                          <p className="text-[10px] font-mono text-slate-400 truncate">
+                          <p className="text-[12px] font-mono text-slate-400 truncate">
                             {emb.path}
                           </p>
                         )}
@@ -1934,7 +1934,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
             {openSections.runtime && (
               <div className="px-3.5 pb-3.5 pt-2 space-y-3 border-t border-slate-200/60 dark:border-white/[0.06]">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                  <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
                     Backend
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
@@ -1953,7 +1953,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           key={b}
                           type="button"
                           onClick={() => patchDraft({ backend: b })}
-                          className={`h-8 w-full px-2 rounded-xl text-[11px] font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
+                          className={`h-8 w-full px-2 rounded-xl text-[12px] font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                             active
                               ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -1968,7 +1968,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div>
-                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                    <label className="block text-[12px] text-slate-500 dark:text-slate-400 mb-1">
                       Devices
                     </label>
                     {draft.backend === 'hexagon' ? (
@@ -1993,7 +1993,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           <span className="font-mono font-semibold text-[#1A7FE8] dark:text-[#7CC4FF]">
                             HTP0
                           </span>
-                          <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                          <span className="text-[12px] text-slate-500 dark:text-slate-400">
                             단일 CDSP
                           </span>
                         </div>
@@ -2009,7 +2009,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                     )}
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                    <label className="block text-[12px] text-slate-500 dark:text-slate-400 mb-1">
                       VRAM budget (MB)
                     </label>
                     <OptionalNumericInput
@@ -2022,7 +2022,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                    <label className="block text-[12px] text-slate-500 dark:text-slate-400 mb-1">
                       CPU threads
                     </label>
                     <OptionalNumericInput
@@ -2057,11 +2057,11 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
               <div className="px-3.5 pb-3.5 pt-2 space-y-3 border-t border-slate-200/60 dark:border-white/[0.06]">
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    <label className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
                       Weight type (GGUF 양자화 · 로드 정밀도)
                     </label>
                     {isDit && (
-                      <span className="text-[10px] text-violet-500 dark:text-violet-300">
+                      <span className="text-[12px] text-violet-500 dark:text-violet-300">
                         DiT 기본값 q4_0 (자동 GGUF 변환 지원)
                       </span>
                     )}
@@ -2074,7 +2074,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           key={wt}
                           type="button"
                           onClick={() => patchDraft({ weightType: wt })}
-                          className={`h-8 w-full px-1.5 rounded-xl text-[11px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
+                          className={`h-8 w-full px-1.5 rounded-xl text-[12px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                             active
                               ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -2085,7 +2085,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                       );
                     })}
                   </div>
-                  <p className="mt-1.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                  <p className="mt-1.5 text-[12px] text-slate-500 dark:text-slate-400">
                     ※ .safetensors/.ckpt 모델에 q4_0·q8_0 등 양자화 포맷을 선택하면 저장·실행 시 기기 sd-cli가 실제 .gguf 파일로 변환해 로드합니다.
                   </p>
                   {isNativeAndroidApp() &&
@@ -2098,7 +2098,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           type="button"
                           disabled={convertingModel}
                           onClick={() => { void handleConvertNow(); }}
-                          className="kora-btn-glass h-8 w-full sm:w-auto px-3 rounded-xl text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center justify-center gap-1.5 disabled:opacity-45"
+                          className="kora-btn-glass h-8 w-full sm:w-auto px-3 rounded-xl text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center justify-center gap-1.5 disabled:opacity-45"
                         >
                           {convertingModel ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -2114,7 +2114,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                               } GGUF 변환`}
                         </button>
                         {convertNotice && (
-                          <span className="text-[10.5px] text-emerald-600 dark:text-emerald-300 break-all">
+                          <span className="text-[12px] text-emerald-600 dark:text-emerald-300 break-all">
                             {convertNotice}
                           </span>
                         )}
@@ -2123,7 +2123,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                  <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
                     Prediction
                   </label>
                   <div className="grid grid-cols-4 gap-1.5">
@@ -2134,7 +2134,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           key={pred}
                           type="button"
                           onClick={() => patchDraft({ prediction: pred })}
-                          className={`h-8 w-full px-1.5 rounded-xl text-[11px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
+                          className={`h-8 w-full px-1.5 rounded-xl text-[12px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                             active
                               ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -2148,7 +2148,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                  <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
                     VAE format
                   </label>
                   <div className="grid grid-cols-5 gap-1.5">
@@ -2159,7 +2159,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           key={vf}
                           type="button"
                           onClick={() => patchDraft({ vaeFormat: vf })}
-                          className={`h-8 w-full px-1.5 rounded-xl text-[11px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
+                          className={`h-8 w-full px-1.5 rounded-xl text-[12px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                             active
                               ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -2173,7 +2173,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                  <label className="block text-[12px] text-slate-500 dark:text-slate-400 mb-1">
                     Tensor type rules (예: #.*attn.*=f16)
                   </label>
                   <input
@@ -2240,7 +2240,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                  <label className="block text-[12px] text-slate-500 dark:text-slate-400 mb-1">
                     Extra load args
                   </label>
                   <input

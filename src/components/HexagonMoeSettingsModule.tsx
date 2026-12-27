@@ -152,8 +152,8 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
     label: string;
   }> = [
     { id: 'auto', label: '자동' },
-    { id: 'hexagon', label: 'Hexagon NPU' },
-    { id: 'vulkan', label: 'Vulkan GPU' },
+    { id: 'hexagon', label: 'Hexagon' },
+    { id: 'vulkan', label: 'Vulkan' },
     { id: 'opencl', label: 'OpenCL' },
     { id: 'cpu', label: 'CPU' },
   ];
@@ -168,11 +168,11 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
             <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
               Hexagon NPU 제어
             </span>
-            <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${actualRunningBadge.tone}`}>
+            <span className={`px-2 py-0.5 rounded-full text-[12px] font-semibold ${actualRunningBadge.tone}`}>
               {actualRunningBadge.label}
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="text-[12px] text-slate-500 dark:text-slate-400">
             이미지 생성 Hexagon NPU 가속과 일반 온디바이스 모델 가속 설정을 관리합니다.
           </p>
         </div>
@@ -181,7 +181,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
             <button
               type="button"
               onClick={onRefreshEngineStatus}
-              className="kora-btn-glass px-2 py-1 rounded-lg text-[10.5px] font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1"
+              className="kora-btn-glass px-2 py-1 rounded-lg text-[12px] font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1"
               title="상태 새로고침"
             >
               <RefreshCw className="w-3 h-3" />
@@ -192,7 +192,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
             <button
               type="button"
               onClick={onUninstallModule}
-              className="kora-btn-glass px-2 py-1 rounded-lg text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 hover:text-rose-500 flex items-center gap-1"
+              className="kora-btn-glass px-2 py-1 rounded-lg text-[12px] font-semibold text-slate-500 dark:text-slate-400 hover:text-rose-500 flex items-center gap-1"
               title="타일 숨기기"
             >
               <Trash2 className="w-3 h-3" />
@@ -204,7 +204,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
 
       {/* Hardware Detection Summary */}
       {engineStatus && (
-        <div className="rounded-xl bg-white/70 dark:bg-black/25 border border-slate-200/70 dark:border-white/[0.06] p-2.5 text-[11px]">
+        <div className="rounded-xl bg-white/70 dark:bg-black/25 border border-slate-200/70 dark:border-white/[0.06] p-2.5 text-[12px]">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 dark:text-slate-300 font-mono">
             <span>
               가용 RAM {engineStatus.freeRamGB.toFixed(1)} / {engineStatus.totalRamGB.toFixed(1)} GB
@@ -227,11 +227,11 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
           </span>
           {effectiveHtpDevices.length > 0 &&
             (supportsMultiHtp ? (
-              <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+              <span className="text-[12px] font-mono text-slate-500 dark:text-slate-400">
                 {detectedCdspCount} CDSP: {effectiveHtpDevices.join(', ')}
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF]">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[12px] font-mono font-semibold bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF]">
                 HTP0 · 단일 CDSP
               </span>
             ))}
@@ -240,10 +240,10 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
         {selectedSdModel && selectedSdModel.kind !== 'api' && onSelectSdBackend ? (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/60 dark:border-white/[0.06]">
             <div className="min-w-0 space-y-0.5">
-              <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300 block truncate">
+              <span className="text-[12px] font-medium text-slate-700 dark:text-slate-300 block truncate">
                 선택된 이미지 모델 · {selectedSdModel.name}
               </span>
-              <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block">
+              <span className="text-[12px] text-slate-500 dark:text-slate-400 block">
                 {selectedSdModel.backend === 'hexagon'
                   ? 'Hexagon NPU 가속으로 이미지 모델을 실행합니다.'
                   : '기본 연산 모드로 실행 중입니다.'}
@@ -257,7 +257,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
                     selectedSdModel.backend === 'hexagon' ? 'default' : 'hexagon'
                   )
                 }
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
                   selectedSdModel.backend === 'hexagon'
                     ? 'bg-[#3B9EFF] text-white'
                     : 'kora-btn-glass text-slate-700 dark:text-slate-200'
@@ -271,7 +271,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
                 <select
                   value={selectedSdModel.devices || 'HTP0'}
                   onChange={(e) => onUpdateSdDevices(e.target.value)}
-                  className="px-2 py-1 rounded-lg text-[11px] bg-white/80 dark:bg-white/[0.08] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200"
+                  className="px-2 py-1 rounded-lg text-[12px] bg-white/80 dark:bg-white/[0.08] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200"
                 >
                   <option value="HTP0">HTP0</option>
                   {effectiveHtpDevices.length >= 2 && (
@@ -289,7 +289,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
             </div>
           </div>
         ) : (
-          <p className="text-[11px] text-[var(--kora-text-muted)]">
+          <p className="text-[12px] text-[var(--kora-text-muted)]">
             Lana 이미지 스튜디오에서 로컬 SD 모델을 선택하면 Hexagon NPU 가속을 바로 전환할 수 있습니다.
           </p>
         )}
@@ -310,18 +310,18 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
                 ...(!isLlamaHexagon && settings.nGpuLayers === 0 ? { nGpuLayers: -1 } : {}),
               })
             }
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+            className={`min-h-[36px] px-2.5 rounded-lg text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
               isLlamaHexagon
                 ? 'bg-[#3B9EFF] text-white'
                 : 'kora-btn-glass text-slate-700 dark:text-slate-200'
             }`}
           >
-            {isLlamaHexagon ? 'LLM Hexagon 우선 켜짐' : 'LLM Hexagon 우선 켜기'}
+            {isLlamaHexagon ? 'Hexagon 우선 켜짐' : 'Hexagon 우선 켜기'}
           </button>
         </div>
 
-        <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
-          {acceleratorOptions.map((opt) => {
+        <div className="grid grid-cols-6 sm:grid-cols-5 gap-1.5">
+          {acceleratorOptions.map((opt, idx) => {
             const active = (settings.llamaAccelerator || 'auto') === opt.id;
             return (
               <button
@@ -335,7 +335,9 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
                       : {}),
                   })
                 }
-                className={`h-8 px-2 rounded-lg text-[11px] font-medium transition-colors ${
+                className={`${
+                  idx < 3 ? 'col-span-2' : 'col-span-3'
+                } sm:col-span-1 min-h-[38px] px-2 rounded-lg text-[12px] font-medium whitespace-nowrap transition-colors ${
                   active
                     ? 'kora-btn-primary'
                     : 'kora-btn-glass text-[var(--kora-text-secondary)]'
@@ -347,20 +349,20 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
           })}
         </div>
 
-        <p className="text-[11px] text-[var(--kora-text-muted)]">
+        <p className="text-[12px] text-[var(--kora-text-muted)]">
           모바일에서는 일반 Dense GGUF·LiteRT 모델 중심으로 가볍게 구동하며, 대형 MoE 모델은 PC 서버 연동에서 CUDA BigMoeOnEdge로 실행할 수 있습니다.
         </p>
 
         {isNative && activeLocalModel && (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[var(--kora-border)]">
-            <span className="text-[11px] text-[var(--kora-text-secondary)] truncate">
+            <span className="text-[12px] text-[var(--kora-text-secondary)] truncate">
               현재 로컬 모델: <strong className="text-[var(--kora-text)]">{activeLocalModel.name || activeLocalModel.fileName}</strong>
             </span>
             <button
               type="button"
               disabled={reloadingEngine}
               onClick={() => void handleReloadLocalModel()}
-              className="kora-btn-primary h-8 px-3 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+              className="kora-btn-primary h-8 px-3 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               {reloadingEngine ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -373,12 +375,12 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
         )}
 
         {engineNotice && (
-          <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-[11px] text-emerald-700 dark:text-emerald-300">
+          <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-[12px] text-emerald-700 dark:text-emerald-300">
             {engineNotice}
           </div>
         )}
         {engineError && (
-          <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-3 py-2 text-[11px] text-rose-600 dark:text-rose-300 whitespace-pre-wrap font-mono break-all max-h-40 overflow-y-auto">
+          <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-3 py-2 text-[12px] text-rose-600 dark:text-rose-300 whitespace-pre-wrap font-mono break-all max-h-40 overflow-y-auto">
             {engineError}
           </div>
         )}

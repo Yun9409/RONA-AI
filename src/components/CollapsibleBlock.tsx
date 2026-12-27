@@ -65,8 +65,8 @@ export const CollapsibleBlock: React.FC<CollapsibleBlockProps> = ({
             {subtitle && (
               <p
                 className={`${
-                  compact ? 'text-[11px]' : 'text-xs'
-                } text-slate-500 dark:text-[#9AA0A6] truncate mt-0.5`}
+                  compact ? 'text-[12px]' : 'text-xs'
+                } text-slate-500 dark:text-[#9AA0A6] leading-snug break-words mt-0.5`}
               >
                 {subtitle}
               </p>

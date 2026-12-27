@@ -1842,7 +1842,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 모바일 보관함{isDesktop && mobileNodeReachable ? ` (${mobileNodeUnifiedItems.length})` : ''}
               </button>
             </div>
-            <span className="text-[11px] text-[var(--kora-text-muted)] truncate">
+            <span className="text-[12px] text-[var(--kora-text-muted)] truncate">
               {manageSource === 'pc'
                 ? `PC 서버 (${resolvePcServerBase(settings)}) 스캔 목록`
                 : isDesktop
@@ -1865,18 +1865,18 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                     ? '연결된 모바일 보관함'
                     : 'RONA 통합 모델 보관함'}
               </span>
-              <span className="px-2 py-0.5 rounded-lg text-[11px] font-mono font-medium tabular-nums bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]">
+              <span className="px-2 py-0.5 rounded-lg text-[12px] font-mono font-medium tabular-nums bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]">
                 {manageSource === 'pc' && pcServerReady
                   ? `${pcUnifiedItems.length}개 · ${formatHubBytesLabel(totalUsedBytes)}`
                   : `사용 중 ${formatHubBytesLabel(totalUsedBytes)}`}
               </span>
               {manageSource === 'mobile' && engineStatus && typeof engineStatus.freeStorageGB === 'number' && engineStatus.freeStorageGB > 0 && (
-                <span className="text-[11px] font-mono tabular-nums text-[var(--kora-text-muted)]">
+                <span className="text-[12px] font-mono tabular-nums text-[var(--kora-text-muted)]">
                   기기 여유 {engineStatus.freeStorageGB} GB
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-[var(--kora-text-muted)]">
+            <p className="text-[12px] text-[var(--kora-text-muted)]">
               {manageSource === 'pc' && pcServerReady
                 ? 'PC 서버에 등록된 모델 폴더(LLM · 체크포인트 · DiT · LoRA · VAE · 인코더 · 업스케일러)를 실시간으로 조회합니다.'
                 : '직접 등록한 모델·LoRA·VAE·인코더는 모두 앱 내부 보관함에 저장되며, 여기에서 삭제하면 기기 파일도 함께 제거됩니다.'}
@@ -1933,7 +1933,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 <p className="text-xs font-semibold text-sky-800 dark:text-sky-200">
                   이어받기 대기 중인 미완료 다운로드 {partialVaultFiles.length}개
                 </p>
-                <p className="text-[10.5px] text-sky-700/85 dark:text-sky-300/80">
+                <p className="text-[12px] text-sky-700/85 dark:text-sky-300/80">
                   모델 허브에서 같은 파일을 다시 다운로드하면 끊긴 지점부터 이어받습니다. 필요 없다면 임시 파일을 정리할 수 있습니다.
                 </p>
               </div>
@@ -1945,10 +1945,10 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                   className="flex items-center justify-between gap-2 rounded-lg bg-white/60 dark:bg-white/[0.04] px-2.5 py-1.5"
                 >
                   <div className="min-w-0">
-                    <p className="text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-100 truncate">
+                    <p className="text-[12px] font-mono font-semibold text-slate-800 dark:text-slate-100 truncate">
                       {pf.targetName}
                     </p>
-                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                    <p className="text-[12px] text-slate-500 dark:text-slate-400">
                       임시 저장됨: {formatHubBytesLabel(pf.partBytes)} · {pf.category}
                     </p>
                   </div>
@@ -1967,7 +1967,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                         setBusyKey(null);
                       }
                     }}
-                    className="h-7 px-2.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-300 text-[10.5px] font-semibold whitespace-nowrap shrink-0"
+                    className="h-7 px-2.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-300 text-[12px] font-semibold whitespace-nowrap shrink-0"
                   >
                     임시 삭제
                   </button>
@@ -1987,7 +1987,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                   정리 가능한 잔여 원본 / 임시 파일 {storageInfo.junkFiles.length}개 감지됨 (
                   {formatHubBytesLabel(storageInfo.junkTotalBytes)} 회수 가능)
                 </p>
-                <p className="text-[10.5px] text-amber-700/85 dark:text-amber-300/80">
+                <p className="text-[12px] text-amber-700/85 dark:text-amber-300/80">
                   양자화 후 남은 원본, 중단된 .part 임시 파일 또는 미참조 파일을 안전하게 정리할 수 있습니다.
                 </p>
               </div>
@@ -1995,7 +1995,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             <button
               type="button"
               onClick={() => setCleanupModalOpen(true)}
-              className="h-8 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-white text-[11px] font-bold whitespace-nowrap shrink-0"
+              className="h-8 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-white text-[12px] font-bold whitespace-nowrap shrink-0"
             >
               불필요한 원본/임시 파일 정리
             </button>
@@ -2024,7 +2024,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                   key={cat.id}
                   type="button"
                   onClick={() => setCategoryFilter(cat.id)}
-                  className={`h-8 px-3 rounded-xl text-[11px] font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
+                  className={`h-8 px-3 rounded-xl text-[12px] font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
                     active
                       ? 'kora-btn-primary font-semibold'
                       : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
@@ -2032,7 +2032,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 >
                   <span>{cat.label}</span>
                   <span
-                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums leading-none ${
+                    className={`px-1.5 py-0.5 rounded-md text-[12px] font-mono tabular-nums leading-none ${
                       active ? 'bg-black/15 text-current' : 'bg-black/8 dark:bg-white/10'
                     }`}
                   >
@@ -2051,7 +2051,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             <Check className="w-4 h-4 shrink-0" />
             <span className="break-words">{notice}</span>
           </div>
-          <button type="button" onClick={() => setNotice(null)} className="text-[11px] shrink-0">
+          <button type="button" onClick={() => setNotice(null)} className="text-[12px] shrink-0">
             닫기
           </button>
         </div>
@@ -2063,7 +2063,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span className="break-words">{error}</span>
           </div>
-          <button type="button" onClick={() => setError(null)} className="text-[11px] shrink-0">
+          <button type="button" onClick={() => setError(null)} className="text-[12px] shrink-0">
             닫기
           </button>
         </div>
@@ -2084,7 +2084,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                     {hubDlSnap.pcConvert.sourceDisplayName || hubDlSnap.pcConvert.sourceFileName}
                   </span>
                 </p>
-                <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10.5px]">
+                <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[12px]">
                   <span
                     className={`px-1.5 py-0.5 rounded-md font-semibold ${
                       hubDlSnap.pcConvert.stage === 'dequantizing'
@@ -2115,13 +2115,13 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                <span className="px-2 py-0.5 rounded-md bg-violet-500/20 text-violet-700 dark:text-violet-200 text-[10.5px] font-mono font-semibold tabular-nums">
+                <span className="px-2 py-0.5 rounded-md bg-violet-500/20 text-violet-700 dark:text-violet-200 text-[12px] font-mono font-semibold tabular-nums">
                   {hubDlSnap.pcConvert.percent}%
                 </span>
                 <button
                   type="button"
                   onClick={() => void cancelPcServerSdConversion()}
-                  className="h-7 px-2.5 rounded-lg bg-rose-500 text-white text-[11px] font-semibold"
+                  className="h-7 px-2.5 rounded-lg bg-rose-500 text-white text-[12px] font-semibold"
                 >
                   취소
                 </button>
@@ -2134,7 +2134,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
               />
             </div>
             {hubDlSnap.pcConvert.message && (
-              <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 break-words">
+              <p className="text-[12px] font-mono text-slate-600 dark:text-slate-300 break-words">
                 {hubDlSnap.pcConvert.message}
               </p>
             )}
@@ -2174,20 +2174,20 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF] shrink-0">
+                        <span className="px-1.5 py-0.5 rounded-md text-[12px] font-bold bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF] shrink-0">
                           {categoryBadgeLabel(item.category)}
                         </span>
                         <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
                           {item.displayName}
                         </h3>
                         {isDefaultLocalLlm && (
-                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[#3B9EFF]/18 text-[#1A7FE8] dark:text-[#7CC4FF] shrink-0">
+                          <span className="px-1.5 py-0.5 rounded-md text-[12px] font-semibold bg-[#3B9EFF]/18 text-[#1A7FE8] dark:text-[#7CC4FF] shrink-0">
                             기본 모델
                           </span>
                         )}
                         {item.category === 'image' && item.modelVariant && (
                           <span
-                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold shrink-0 border ${
+                            className={`px-1.5 py-0.5 rounded-md text-[12px] font-mono font-semibold shrink-0 border ${
                               item.modelVariant === 'sft'
                                 ? 'bg-amber-500/14 text-amber-700 dark:text-amber-300 border-amber-500/25'
                                 : 'bg-sky-500/14 text-sky-700 dark:text-sky-300 border-sky-500/25'
@@ -2197,7 +2197,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                           </span>
                         )}
                         {item.isRunning && (
-                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-500/18 text-emerald-600 dark:text-emerald-300 shrink-0">
+                          <span className="px-1.5 py-0.5 rounded-md text-[12px] font-semibold bg-emerald-500/18 text-emerald-600 dark:text-emerald-300 shrink-0">
                             실행 중
                           </span>
                         )}
@@ -2207,7 +2207,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                       {item.category === 'lora' && (
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                            className={`px-2 py-0.5 rounded-md text-[12px] font-semibold ${
                               item.baseModel
                                 ? 'bg-violet-500/18 text-violet-700 dark:text-violet-300 border border-violet-500/30'
                                 : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
@@ -2217,7 +2217,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                           </span>
                           {item.modelVariant && (
                             <span
-                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border ${
+                              className={`px-1.5 py-0.5 rounded-md text-[12px] font-mono font-semibold border ${
                                 item.modelVariant === 'sft'
                                   ? 'bg-amber-500/14 text-amber-700 dark:text-amber-300 border-amber-500/25'
                                   : 'bg-sky-500/14 text-sky-700 dark:text-sky-300 border-sky-500/25'
@@ -2227,7 +2227,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                             </span>
                           )}
                           {item.isActive && (
-                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-pink-500/15 text-pink-600 dark:text-pink-300">
+                            <span className="px-1.5 py-0.5 rounded-md text-[12px] font-semibold bg-pink-500/15 text-pink-600 dark:text-pink-300">
                               라나 목록 연결됨
                             </span>
                           )}
@@ -2240,7 +2240,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
                     <span className="font-mono text-slate-500 dark:text-slate-400">
                       {item.subtitle}
                     </span>
@@ -2280,7 +2280,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                   </div>
 
                   {item.fileName && item.fileName !== item.displayName && (
-                    <p className="text-[10.5px] font-mono text-slate-400 dark:text-slate-500 truncate">
+                    <p className="text-[12px] font-mono text-slate-400 dark:text-slate-500 truncate">
                       원본 파일: {item.fileName}
                     </p>
                   )}
@@ -2292,7 +2292,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                         setNotice(`경로를 복사했습니다: ${item.filePath}`);
                       }}
                       title={item.filePath}
-                      className="block max-w-full text-left text-[10.5px] font-mono text-slate-400 dark:text-slate-500 hover:text-[var(--kora-accent-text)] truncate transition-colors"
+                      className="block max-w-full text-left text-[12px] font-mono text-slate-400 dark:text-slate-500 hover:text-[var(--kora-accent-text)] truncate transition-colors"
                     >
                       {formatCompactVaultPath(item.filePath, item.isolation)}
                     </button>
@@ -2316,7 +2316,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                               });
                               setNotice(`PC 서버 LLM 모델로 "${item.displayName}"을(를) 선택했습니다.`);
                             }}
-                            className={`h-8 px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 ${
+                            className={`h-8 px-2.5 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-1 ${
                               item.isActive
                                 ? 'bg-[#3B9EFF]/18 border border-[#3B9EFF]/45 text-[#1A7FE8] dark:text-[#7CC4FF]'
                                 : 'kora-btn-glass text-slate-700 dark:text-slate-200'
@@ -2339,7 +2339,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                               setNotice(`Lana PC 모델로 "${item.displayName}"을(를) 선택했습니다.`);
                               onOpenSdStudio?.();
                             }}
-                            className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center justify-center gap-1"
+                            className="kora-btn-glass h-8 px-2.5 rounded-xl text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center justify-center gap-1"
                           >
                             <Sparkles className="w-3 h-3 shrink-0" />
                             <span>라나에서 사용</span>
@@ -2358,7 +2358,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                               setPcConvertDeleteSource(Boolean(hubDlSnap.pcDeleteSourceAfterConvert));
                               setPcConvertTarget(item);
                             }}
-                            className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-violet-700 dark:text-violet-300 inline-flex items-center justify-center gap-1 disabled:opacity-50"
+                            className="kora-btn-glass h-8 px-2.5 rounded-xl text-[12px] font-semibold text-violet-700 dark:text-violet-300 inline-flex items-center justify-center gap-1 disabled:opacity-50"
                           >
                             <RefreshCw className="w-3 h-3 shrink-0" />
                             <span>GGUF 변환</span>
@@ -2370,7 +2370,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                             void navigator.clipboard?.writeText(item.filePath).catch(() => undefined);
                             setNotice(`경로를 복사했습니다: ${item.filePath}`);
                           }}
-                          className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1"
+                          className="kora-btn-glass h-8 px-2.5 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1"
                         >
                           <span>경로 복사</span>
                         </button>
@@ -2386,7 +2386,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                             void navigator.clipboard?.writeText(item.filePath).catch(() => undefined);
                             setNotice(`경로를 복사했습니다: ${item.filePath}`);
                           }}
-                          className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1"
+                          className="kora-btn-glass h-8 px-2.5 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1"
                         >
                           <span>경로 복사</span>
                         </button>
@@ -2490,7 +2490,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                               }
                             })();
                           }}
-                          className="kora-btn-glass w-full h-8 px-2.5 rounded-xl text-[11px] font-semibold text-violet-700 dark:text-violet-300 inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                          className="kora-btn-glass w-full h-8 px-2.5 rounded-xl text-[12px] font-semibold text-violet-700 dark:text-violet-300 inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
                         >
                           {isConvertingQ4 ? (
                             <Loader2 className="w-3 h-3 animate-spin shrink-0" />
@@ -2507,7 +2507,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                           type="button"
                           disabled={isIsolating}
                           onClick={() => void handleIsolateToVault(item)}
-                          className="kora-btn-glass w-full h-8 px-2.5 rounded-xl text-[11px] font-semibold text-amber-700 dark:text-amber-300 inline-flex items-center justify-center gap-1 disabled:opacity-50"
+                          className="kora-btn-glass w-full h-8 px-2.5 rounded-xl text-[12px] font-semibold text-amber-700 dark:text-amber-300 inline-flex items-center justify-center gap-1 disabled:opacity-50"
                         >
                           {isIsolating ? (
                             <Loader2 className="w-3 h-3 animate-spin shrink-0" />
@@ -2538,7 +2538,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                                 `"${item.displayName}" 모델을 기본 로컬 채팅 모델로 선택했습니다. [설정 > AI 엔진]에서 '로컬 모델' 전환 시 자동 로드됩니다.`
                               );
                             }}
-                            className={`h-8 px-1.5 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors min-w-0 ${
+                            className={`h-8 px-1.5 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-1 transition-colors min-w-0 ${
                               isDefaultLocalLlm
                                 ? 'bg-[#3B9EFF]/18 border border-[#3B9EFF]/45 text-[#1A7FE8] dark:text-[#7CC4FF]'
                                 : 'kora-btn-glass text-slate-700 dark:text-slate-200'
@@ -2563,7 +2563,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                               }
                               onOpenChat?.();
                             }}
-                            className="kora-btn-glass h-8 px-1.5 rounded-xl text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center justify-center gap-1 min-w-0"
+                            className="kora-btn-glass h-8 px-1.5 rounded-xl text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center justify-center gap-1 min-w-0"
                           >
                             <span className="truncate">채팅 사용</span>
                           </button>
@@ -2572,7 +2572,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                           <button
                             type="button"
                             onClick={onOpenSdStudio}
-                            className="kora-btn-glass h-8 px-1.5 rounded-xl text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center justify-center gap-1 min-w-0"
+                            className="kora-btn-glass h-8 px-1.5 rounded-xl text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center justify-center gap-1 min-w-0"
                           >
                             <Sparkles className="w-3 h-3 shrink-0" />
                             <span className="truncate">라나 열기</span>
@@ -2581,7 +2581,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                         <button
                           type="button"
                           onClick={() => openRenameModal(item)}
-                          className="kora-btn-glass h-8 px-1.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 min-w-0"
+                          className="kora-btn-glass h-8 px-1.5 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 min-w-0"
                         >
                           <Edit3 className="w-3 h-3 shrink-0" />
                           <span className="truncate">이름 변경</span>
@@ -2589,7 +2589,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                         <button
                           type="button"
                           onClick={() => setDeleteTarget(item)}
-                          className="h-8 px-1.5 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/30 text-[11px] font-semibold text-rose-600 dark:text-rose-300 inline-flex items-center justify-center gap-1 min-w-0"
+                          className="h-8 px-1.5 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/30 text-[12px] font-semibold text-rose-600 dark:text-rose-300 inline-flex items-center justify-center gap-1 min-w-0"
                         >
                           <Trash2 className="w-3 h-3 shrink-0" />
                           <span className="truncate">삭제</span>
@@ -2641,14 +2641,14 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
               <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                 {pcConvertTarget.displayName}
               </p>
-              <p className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 truncate">
                 {pcConvertTarget.fileName}
                 {pcConvertTarget.sizeBytes > 0 ? ` · ${formatHubBytesLabel(pcConvertTarget.sizeBytes)}` : ''}
               </p>
             </div>
 
             <div className="space-y-1.5">
-              <p className="text-[11.5px] font-semibold text-slate-700 dark:text-slate-200">
+              <p className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
                 양자화 등급 선택
               </p>
               <div className="grid grid-cols-1 gap-1.5">
@@ -2667,11 +2667,11 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                     >
                       <div className="min-w-0">
                         <span className="text-xs font-mono font-bold">{opt.label}</span>
-                        <span className="ml-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="ml-2 text-[12px] text-slate-500 dark:text-slate-400">
                           {opt.shortDesc}
                         </span>
                       </div>
-                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                      <span className="text-[12px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
                         {opt.sizeHint}
                       </span>
                     </button>
@@ -2680,7 +2680,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
               </div>
             </div>
 
-            <label className="flex items-start gap-2 rounded-xl bg-slate-900/[0.03] dark:bg-white/[0.04] px-3 py-2 text-[11.5px] text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+            <label className="flex items-start gap-2 rounded-xl bg-slate-900/[0.03] dark:bg-white/[0.04] px-3 py-2 text-[12px] text-slate-700 dark:text-slate-200 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={pcConvertDeleteSource}
@@ -2690,7 +2690,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
               <span>변환 검증 완료 후 원본 파일 삭제 (체크 해제 시 원본 보관)</span>
             </label>
 
-            <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-relaxed">
+            <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-relaxed">
               INT8 정밀도 모델은 자동으로 스트리밍 역양자화 전처리 후 GGUF로 변환되며, 완료 즉시 PC Lana 목록에 반영됩니다. Q4_0 포맷은 안드로이드 Lana에서도 그대로 사용할 수 있습니다.
             </p>
 
@@ -2774,7 +2774,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-[12px] text-slate-500 dark:text-slate-400">
               선택한 파일은 앱 전용 보관함에 복사되어 등록됩니다.
             </p>
             <div className="grid grid-cols-1 gap-2">
@@ -2829,7 +2829,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                   className="kora-glass-tile text-left rounded-2xl px-3.5 py-2.5 hover:border-[#3B9EFF]/60 transition-colors space-y-0.5"
                 >
                   <p className="text-xs font-bold text-slate-900 dark:text-white">{opt.title}</p>
-                  <p className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                  <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400">
                     {opt.desc}
                   </p>
                 </button>
@@ -2866,7 +2866,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             </div>
             <div className="space-y-2.5">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   표시 이름 (디스크 파일 경로·모델 설정 연결은 그대로 유지됨)
                 </label>
                 <input
@@ -2880,7 +2880,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
 
               {(renameTarget.category === 'lora' || (renameTarget.category === 'image' && renameTarget.sdModel?.kind !== 'api')) && (
                 <div className="space-y-1">
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300">
                     모델 구분 태그 (base / sft)
                   </label>
                   <div className="grid grid-cols-3 gap-1.5">
@@ -2895,7 +2895,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                         key={opt.id || 'auto'}
                         type="button"
                         onClick={() => setRenameVariantInput(opt.id)}
-                        className={`h-8 rounded-xl text-[11px] font-mono font-semibold border transition-colors ${
+                        className={`h-8 rounded-xl text-[12px] font-mono font-semibold border transition-colors ${
                           renameVariantInput === opt.id
                             ? opt.id === 'sft'
                               ? 'bg-amber-500 border-amber-500 text-white'
@@ -2914,7 +2914,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
 
               {renameTarget.category === 'lora' && (
                 <div className="space-y-1.5">
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300">
                     베이스 모델 태그 (이름을 바꿔도 항상 유지됨)
                   </label>
                   <input
@@ -2930,7 +2930,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                         key={bm}
                         type="button"
                         onClick={() => setRenameBaseModelInput(bm)}
-                        className={`h-8 w-full px-1.5 rounded-lg text-[10.5px] font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
+                        className={`h-8 w-full px-1.5 rounded-lg text-[12px] font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                           renameBaseModelInput.trim().toLowerCase() === bm.toLowerCase()
                             ? 'bg-violet-500 border-violet-500 text-white'
                             : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -2989,7 +2989,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
                   {deleteTarget.displayName}
                 </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-relaxed">
                   실행 중인 엔진은 먼저 안전하게 언로드되며, 앱 내부 보관함의 실제 파일(
                   {deleteTarget.sizeBytes > 0
                     ? formatHubBytesLabel(deleteTarget.sizeBytes)
@@ -3069,7 +3069,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                     <p className="text-xs font-mono font-semibold text-slate-800 dark:text-slate-100 truncate">
                       {jf.name}
                     </p>
-                    <p className="text-[10.5px] text-amber-600 dark:text-amber-300">
+                    <p className="text-[12px] text-amber-600 dark:text-amber-300">
                       {junkReasonLabel(jf.reason)}
                     </p>
                   </div>

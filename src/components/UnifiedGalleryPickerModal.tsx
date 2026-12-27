@@ -264,7 +264,7 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="columns-2 sm:columns-3 md:columns-4 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
                 {visibleFiltered.map((item) => {
                   const isSelected = Boolean(currentImageUrl && currentImageUrl === item.dataUrl);
                   const backendLabel = BACKEND_LABELS[item.backend] || item.backend;
@@ -291,7 +291,7 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
                             if (mountedRef.current) setSelectingId(null);
                           });
                       }}
-                      className={`group relative block w-full break-inside-avoid mb-2.5 rounded-2xl overflow-hidden text-left transition-all border ${
+                      className={`group relative block w-full rounded-2xl overflow-hidden text-left transition-all border ${
                         isBroken
                           ? 'opacity-45 cursor-not-allowed border-slate-300/40 dark:border-white/[0.06]'
                           : isSelected

@@ -193,13 +193,13 @@ interface HelpLabelProps {
 }
 
 const HelpLabel: React.FC<HelpLabelProps> = ({ id, label, helpText, openHelpId, onToggleHelp }) => (
-  <div className="relative flex items-center gap-1.5 min-w-0">
-    <span className="text-[13px] font-medium text-[var(--kora-text)] truncate">{label}</span>
+  <div className="relative flex items-start gap-1.5 flex-1 min-w-0">
+    <span className="text-[13px] font-medium text-[var(--kora-text)] leading-snug break-words">{label}</span>
     <button
       type="button"
       onClick={() => onToggleHelp(id)}
       aria-label={`${label} 도움말`}
-      className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--kora-text-muted)] hover:text-[var(--kora-accent-text)] shrink-0"
+      className="w-6 h-6 mt-0.5 rounded-full flex items-center justify-center text-[var(--kora-text-muted)] hover:text-[var(--kora-accent-text)] shrink-0"
     >
       <HelpCircle className="w-3.5 h-3.5" />
     </button>
@@ -533,7 +533,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
           >
             {(
               [
-                { id: 'engine', label: 'KV·MoE·로더', icon: Cpu },
+                { id: 'engine', label: 'KV·MoE', icon: Cpu },
                 { id: 'image', label: '이미지·TAE', icon: ImageIcon },
                 { id: 'rag_aux', label: 'RAG·보조', icon: Brain },
                 { id: 'sampling', label: '샘플링', icon: SlidersHorizontal },
@@ -549,7 +549,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                   aria-selected={active}
                   data-testid={`advanced-tab-${t.id}`}
                   onClick={() => setActiveTab(t.id)}
-                  className={`h-8 px-1.5 rounded-lg text-[11.5px] font-semibold flex items-center justify-center gap-1 transition-colors ${
+                  className={`min-h-[38px] px-2 rounded-lg text-[12px] font-semibold flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                       : 'text-[var(--kora-text-secondary)] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
@@ -574,12 +574,12 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                   <h2 className="text-xs font-semibold text-[var(--kora-text-muted)]">
                     가속 방식 · KV / MoE 캐시
                   </h2>
-                  <span className="text-[11px] font-mono text-[var(--kora-accent-text)] tabular-nums">
+                  <span className="text-[12px] font-mono text-[var(--kora-accent-text)] tabular-nums">
                     예상 KV 약 {estimatedKvMB} MB
                   </span>
                 </div>
                 <div className="rona-glass-card rounded-xl divide-y divide-[var(--kora-border)] overflow-hidden">
-                  <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="px-3.5 py-2.5 space-y-2">
                     <HelpLabel
                       id="accel"
                       label="하드웨어 가속"
@@ -587,13 +587,15 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                       openHelpId={openHelpId}
                       onToggleHelp={toggleHelp}
                     />
-                    <div className="flex flex-wrap gap-1">
-                      {ACCEL_OPTIONS.map((opt) => (
+                    <div className="grid grid-cols-6 sm:grid-cols-5 gap-1.5 w-full">
+                      {ACCEL_OPTIONS.map((opt, idx) => (
                         <button
                           key={opt.id}
                           type="button"
                           onClick={() => onUpdateSettings({ llamaAccelerator: opt.id })}
-                          className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                          className={`${
+                            idx < 3 ? 'col-span-2' : 'col-span-3'
+                          } sm:col-span-1 min-h-[38px] px-2 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap ${
                             currentAccel === opt.id
                               ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
@@ -659,7 +661,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                     </div>
                   </div>
 
-                  <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="px-3.5 py-2.5 space-y-2">
                     <HelpLabel
                       id="moeMode"
                       label="MoE 전문가 오프로딩 모드"
@@ -667,13 +669,13 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                       openHelpId={openHelpId}
                       onToggleHelp={toggleHelp}
                     />
-                    <div className="flex flex-wrap gap-1">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 w-full">
                       {MOE_MODE_OPTIONS.map((opt) => (
                         <button
                           key={opt.id}
                           type="button"
                           onClick={() => onUpdateSettings({ llamaMoeMode: opt.id })}
-                          className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                          className={`min-h-[38px] px-2.5 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap ${
                             (settings.llamaMoeMode || 'auto') === opt.id
                               ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
@@ -720,7 +722,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                           key={opt.id}
                           type="button"
                           onClick={() => onUpdateSettings({ flashAttn: opt.id })}
-                          className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                          className={`h-8 px-2.5 rounded-lg text-[12px] font-semibold transition-colors ${
                             settings.flashAttn === opt.id
                               ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
@@ -924,7 +926,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                           key={opt.id}
                           type="button"
                           onClick={() => onUpdateSettings({ visionAccelerator: opt.id })}
-                          className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold ${
+                          className={`h-8 px-2.5 rounded-lg text-[12px] font-semibold ${
                             (settings.visionAccelerator || 'auto') === opt.id
                               ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
@@ -1159,7 +1161,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                     <button
                       type="button"
                       onClick={onOpenSdStudio}
-                      className="h-7 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[11px] font-semibold"
+                      className="h-7 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold"
                     >
                       Lana 열기
                     </button>
@@ -1202,7 +1204,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                           <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
                             활성 로컬 SD 모델 · {selectedSdModel.name}
                           </p>
-                          <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
+                          <p className="text-[12px] text-[var(--kora-text-muted)] truncate">
                             연산 방식 {selectedSdModel.backend || 'default'} · TAE{' '}
                             {selectedSdModel.taePath ? selectedSdModel.taeDecodeMode || 'preview_only' : '미지정'}
                           </p>
@@ -1234,7 +1236,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                               key={b.id}
                               type="button"
                               onClick={() => patchSelectedSdModel({ backend: b.id })}
-                              className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold ${
+                              className={`h-8 px-2.5 rounded-lg text-[12px] font-semibold ${
                                 (selectedSdModel.backend || 'default') === b.id
                                   ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                                   : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
@@ -1265,7 +1267,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                               key={opt.id}
                               type="button"
                               onClick={() => patchSelectedSdModel({ taeDecodeMode: opt.id })}
-                              className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold ${
+                              className={`h-8 px-2.5 rounded-lg text-[12px] font-semibold ${
                                 (selectedSdModel.taeDecodeMode || 'preview_only') === opt.id
                                   ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                                   : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
@@ -1358,7 +1360,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                                   hiresFix: { ...hiresFix, upscaler: opt.id },
                                 })
                               }
-                              className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold ${
+                              className={`h-8 px-2.5 rounded-lg text-[12px] font-semibold ${
                                 hiresMode === opt.id
                                   ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                                   : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
@@ -1490,7 +1492,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                 <div className="rona-glass-card rounded-xl divide-y divide-[var(--kora-border)] overflow-hidden">
                   <div className="px-3.5 py-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <label className="space-y-1">
-                      <span className="block text-[11px] text-[var(--kora-text-muted)]">가로</span>
+                      <span className="block text-[12px] text-[var(--kora-text-muted)]">가로</span>
                       <input
                         type="number"
                         step={64}
@@ -1502,7 +1504,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                       />
                     </label>
                     <label className="space-y-1">
-                      <span className="block text-[11px] text-[var(--kora-text-muted)]">세로</span>
+                      <span className="block text-[12px] text-[var(--kora-text-muted)]">세로</span>
                       <input
                         type="number"
                         step={64}
@@ -1514,7 +1516,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                       />
                     </label>
                     <label className="space-y-1">
-                      <span className="block text-[11px] text-[var(--kora-text-muted)]">스텝</span>
+                      <span className="block text-[12px] text-[var(--kora-text-muted)]">스텝</span>
                       <input
                         type="number"
                         min={1}
@@ -1525,7 +1527,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                       />
                     </label>
                     <label className="space-y-1">
-                      <span className="block text-[11px] text-[var(--kora-text-muted)]">CFG</span>
+                      <span className="block text-[12px] text-[var(--kora-text-muted)]">CFG</span>
                       <input
                         type="number"
                         step={0.5}
@@ -1540,7 +1542,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
 
                   <div className="px-3.5 py-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <label className="space-y-1">
-                      <span className="block text-[11px] text-[var(--kora-text-muted)]">샘플러</span>
+                      <span className="block text-[12px] text-[var(--kora-text-muted)]">샘플러</span>
                       <input
                         type="text"
                         value={settings.imgSampler}
@@ -1550,7 +1552,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                       />
                     </label>
                     <label className="space-y-1">
-                      <span className="block text-[11px] text-[var(--kora-text-muted)]">스케줄러</span>
+                      <span className="block text-[12px] text-[var(--kora-text-muted)]">스케줄러</span>
                       <input
                         type="text"
                         value={settings.imgScheduler}
@@ -1605,7 +1607,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                       <p className="text-[13px] font-medium text-[var(--kora-text)]">
                         SLG (Skip Layer Guidance)
                       </p>
-                      <p className="text-[11px] text-[var(--kora-text-muted)]">
+                      <p className="text-[12px] text-[var(--kora-text-muted)]">
                         {typeof slgCfg.scale === 'number' && slgCfg.scale > 0
                           ? `scale ${slgCfg.scale} · layers ${slgCfg.skipLayers || '기본'}`
                           : 'MOSS-Image 등 DiT 세부 묘사 강화 프리셋'}
@@ -1694,7 +1696,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                     <button
                       type="button"
                       onClick={onOpenLtmView}
-                      className="h-7 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[11px] font-semibold inline-flex items-center gap-1"
+                      className="h-7 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold inline-flex items-center gap-1"
                     >
                       <Sparkles className="w-3 h-3" />
                       <span>기억 별자리 ({ltmMemoryCount})</span>

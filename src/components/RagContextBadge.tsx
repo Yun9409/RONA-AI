@@ -110,8 +110,8 @@ export const RagContextBadge: React.FC<RagContextBadgeProps> = ({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className={`kora-press inline-flex items-center gap-1.5 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors ${
-          compact ? 'h-7 px-2.5' : 'h-8 px-3'
+        className={`kora-press inline-flex items-center gap-1.5 rounded-full text-[12px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+          compact ? 'h-8 px-2.5' : 'h-8 px-3'
         } ${
           ragEnabled
             ? 'bg-[var(--kora-surface-1)] hover:bg-[var(--kora-surface-2)] text-slate-700 dark:text-[#E3E3E3]'

@@ -1260,7 +1260,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             <KeyRound className="w-3.5 h-3.5 text-amber-500 shrink-0" strokeWidth={1.75} />
             <span className="truncate">토큰 · 미러</span>
             <span
-              className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0 ${
+              className={`px-1.5 py-0.5 rounded-md text-[12px] font-medium shrink-0 ${
                 hasHfToken || hasCivitaiToken
                   ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                   : 'bg-slate-500/12 text-[var(--kora-text-muted)]'
@@ -1286,7 +1286,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               strokeWidth={1.75}
             />
             <span className="truncate">다운로드 큐</span>
-            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold tabular-nums bg-black/8 dark:bg-white/10 shrink-0">
+            <span className="px-1.5 py-0.5 rounded-md text-[12px] font-mono font-semibold tabular-nums bg-black/8 dark:bg-white/10 shrink-0">
               {totalQueueCount}
             </span>
           </button>
@@ -1295,10 +1295,10 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         {isNative && (
           <div className="kora-glass-tile rounded-xl px-3 py-2 flex items-center justify-between gap-2.5">
             <div className="min-w-0">
-              <p className="text-[11.5px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+              <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 truncate">
                 다운로드 후 Q4_0 GGUF 자동 변환
               </p>
-              <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
                 모바일 이미지·DiT 모델 다운로드 완료 시 기기 sd-cli로 Q4_0 GGUF 변환·등록
               </p>
             </div>
@@ -1307,7 +1307,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               role="switch"
               aria-checked={dlSnap.autoConvertQ4}
               onClick={() => setMobileHubAutoQ4Enabled(!dlSnap.autoConvertQ4)}
-              className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              className={`h-8 px-2.5 rounded-lg text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
                 dlSnap.autoConvertQ4
                   ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                   : 'kora-btn-glass text-[var(--kora-text-secondary)]'
@@ -1325,10 +1325,10 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           >
             <div className="flex items-center justify-between gap-2.5">
               <div className="min-w-0">
-                <p className="text-[11.5px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 truncate">
                   다운로드 후 GGUF 자동 변환 (PC)
                 </p>
-                <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
                   .safetensors(BF16·FP16·FP8·INT8) 다운로드 시 자동 역양자화 및 GGUF 양자화 변환
                 </p>
               </div>
@@ -1337,7 +1337,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 role="switch"
                 aria-checked={dlSnap.pcAutoConvertGguf}
                 onClick={() => setPcHubAutoConvertEnabled(!dlSnap.pcAutoConvertGguf)}
-                className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                className={`h-8 px-2.5 rounded-lg text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
                   dlSnap.pcAutoConvertGguf
                     ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                     : 'kora-btn-glass text-[var(--kora-text-secondary)]'
@@ -1364,19 +1364,19 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1">
-                          <span className="text-[11px] font-mono font-bold">{opt.label}</span>
-                          <span className="text-[9.5px] text-slate-500 dark:text-slate-400">
+                          <span className="text-[12px] font-mono font-bold">{opt.label}</span>
+                          <span className="text-[12px] text-slate-500 dark:text-slate-400">
                             {opt.sizeHint}
                           </span>
                         </div>
-                        <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                        <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
                           {opt.shortDesc}
                         </p>
                       </button>
                     );
                   })}
                 </div>
-                <label className="inline-flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                <label className="inline-flex items-center gap-2 text-[12px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={dlSnap.pcDeleteSourceAfterConvert}
@@ -1404,7 +1404,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => clearQueuedHubDownloads()}
-                  className="text-[11px] font-semibold text-rose-500 hover:underline"
+                  className="text-[12px] font-semibold text-rose-500 hover:underline"
                 >
                   대기열 비우기
                 </button>
@@ -1434,12 +1434,12 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => void cancelActiveHubDownload(false)}
-                      className="px-2.5 py-1 rounded-lg bg-rose-500 text-white text-[11px] font-semibold shrink-0"
+                      className="px-2.5 py-1 rounded-lg bg-rose-500 text-white text-[12px] font-semibold shrink-0"
                     >
                       취소
                     </button>
                   </div>
-                  <p className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                  <p className="text-[12px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
                     {dlSnap.nativeStatus?.percent ?? 0}%
                     {speedMBps ? ` · ${speedMBps} MB/s` : ''} ·{' '}
                     {dlSnap.activeItem.targetVault === 'sd_vault' ? '이미지 모델' : '언어 모델'}
@@ -1455,7 +1455,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                     <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
                       #{idx + 1} 대기 · {qItem.name}
                     </p>
-                    <p className="text-[10.5px] font-mono text-slate-500 truncate">
+                    <p className="text-[12px] font-mono text-slate-500 truncate">
                       {qItem.fileName} ({qItem.sizeLabel})
                     </p>
                   </div>
@@ -1482,7 +1482,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
                 다운로드 중: {pcDlActive ? pcDl?.fileName : dlSnap.nativeStatus?.fileName || dlSnap.activeItem?.fileName}
               </p>
-              <p className="text-[10.5px] text-slate-500 dark:text-slate-300 truncate">
+              <p className="text-[12px] text-slate-500 dark:text-slate-300 truncate">
                 {pcDlActive && pcDl?.autoConvertGguf
                   ? `완료 후 자동으로 ${pcDl.convertWeightType} GGUF 변환 및 Lana 등록`
                   : '완료 시 모델 목록에 자동 등록'}
@@ -1492,7 +1492,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             <button
               type="button"
               onClick={() => void cancelActiveHubDownload(false)}
-              className="min-h-[32px] px-2.5 rounded-lg bg-rose-500 text-white text-[11px] font-semibold flex items-center justify-center gap-1 shrink-0"
+              className="min-h-[32px] px-2.5 rounded-lg bg-rose-500 text-white text-[12px] font-semibold flex items-center justify-center gap-1 shrink-0"
             >
               <Square className="w-3 h-3" />
               취소
@@ -1506,7 +1506,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               }}
             />
           </div>
-          <p className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
+          <p className="text-[12px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
             {pcDlActive ? pcDl?.percent ?? 0 : dlSnap.nativeStatus?.percent ?? 0}% ·{' '}
             {(((pcDlActive ? pcDl?.downloadedBytes : dlSnap.nativeStatus?.downloadedBytes) ?? 0) / (1024 * 1024)).toFixed(1)} MB
             {(() => {
@@ -1532,7 +1532,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                   {pcConv.weightType} GGUF 변환 중: {pcConv.sourceDisplayName || pcConv.sourceFileName}
                 </span>
               </p>
-              <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10.5px]">
+              <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[12px]">
                 <span
                   className={`px-1.5 py-0.5 rounded-md font-semibold ${
                     pcConv.stage === 'dequantizing'
@@ -1561,13 +1561,13 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              <span className="px-2 py-0.5 rounded-md bg-violet-500/20 text-violet-700 dark:text-violet-200 text-[10.5px] font-mono font-semibold tabular-nums">
+              <span className="px-2 py-0.5 rounded-md bg-violet-500/20 text-violet-700 dark:text-violet-200 text-[12px] font-mono font-semibold tabular-nums">
                 {pcConv.percent}%
               </span>
               <button
                 type="button"
                 onClick={() => void cancelPcServerSdConversion()}
-                className="min-h-[30px] px-2.5 rounded-lg bg-rose-500 text-white text-[11px] font-semibold flex items-center gap-1"
+                className="min-h-[30px] px-2.5 rounded-lg bg-rose-500 text-white text-[12px] font-semibold flex items-center gap-1"
               >
                 <Square className="w-3 h-3" />
                 취소
@@ -1581,7 +1581,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             />
           </div>
           {pcConv.message && (
-            <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 break-words">
+            <p className="text-[12px] font-mono text-slate-600 dark:text-slate-300 break-words">
               {pcConv.message}
             </p>
           )}
@@ -1599,12 +1599,12 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                   Q4_0 GGUF 변환 중: {q4Convert.displayName || q4Convert.fileName}
                 </span>
               </p>
-              <p className="text-[10.5px] text-slate-600 dark:text-slate-300 truncate">
+              <p className="text-[12px] text-slate-600 dark:text-slate-300 truncate">
                 변환이 끝나면 Q4_0 GGUF 파일이 로컬 모델 목록에 자동 등록됩니다
                 {q4Convert.pendingCount > 0 ? ` · 변환 대기 ${q4Convert.pendingCount}개` : ''}
               </p>
             </div>
-            <span className="px-2 py-0.5 rounded-md bg-violet-500/20 text-violet-700 dark:text-violet-200 text-[10.5px] font-mono font-semibold shrink-0 tabular-nums">
+            <span className="px-2 py-0.5 rounded-md bg-violet-500/20 text-violet-700 dark:text-violet-200 text-[12px] font-mono font-semibold shrink-0 tabular-nums">
               {q4Convert.percent !== null ? `${q4Convert.percent}%` : '진행 중'}
             </span>
           </div>
@@ -1617,7 +1617,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             />
           </div>
           {q4Convert.progressLine && (
-            <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 break-words">
+            <p className="text-[12px] font-mono text-slate-600 dark:text-slate-300 break-words">
               {q4Convert.progressLine}
             </p>
           )}
@@ -1637,7 +1637,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               setLocalNotice(null);
               clearHubDownloadFeedback();
             }}
-            className="text-emerald-600 dark:text-emerald-300 text-[11px] shrink-0"
+            className="text-emerald-600 dark:text-emerald-300 text-[12px] shrink-0"
           >
             닫기
           </button>
@@ -1677,7 +1677,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setTokenModalOpen(true)}
-                className="kora-btn-primary h-8 w-full px-3 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
+                className="kora-btn-primary h-8 w-full px-3 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0"
               >
                 <KeyRound className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">토큰 설정 열기</span>
@@ -1689,7 +1689,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             dlSnap.nativeStatus.status === 'error' &&
             typeof dlSnap.nativeStatus.resumableBytes === 'number' &&
             dlSnap.nativeStatus.resumableBytes > 0 && (
-              <p className="pl-6 text-[11px] text-amber-700 dark:text-amber-200">
+              <p className="pl-6 text-[12px] text-amber-700 dark:text-amber-200">
                 이어받기 임시 데이터 보존됨 ({formatHubBytesLabel(dlSnap.nativeStatus.resumableBytes)}) · 같은 파일을 다시 누르면 끊긴 지점부터 자동 이어받기가 진행됩니다.
               </p>
             )}
@@ -1698,7 +1698,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setTokenModalOpen(true)}
-                className="kora-btn-glass h-8 px-3 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="kora-btn-glass h-8 px-3 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
                 <KeyRound className="w-3.5 h-3.5 shrink-0 text-[#3B9EFF]" />
                 <span>토큰 · 미러 설정 열기</span>
@@ -1713,7 +1713,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                   clearMobileHubQ4Feedback();
                   retryLastMobileHubQ4Conversion();
                 }}
-                className="kora-btn-primary h-8 px-3 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="kora-btn-primary h-8 px-3 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
                 <RefreshCw className="w-3.5 h-3.5 shrink-0" />
                 <span>Q4_0 변환 다시 시도</span>
@@ -1780,7 +1780,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                       saveModelHubPrefs({ hfFilter: chip.id });
                       void runHuggingFaceSearch(chip.id);
                     }}
-                    className={`h-8 px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 transition ${
+                    className={`h-8 px-2.5 rounded-xl text-[12px] font-semibold whitespace-nowrap shrink-0 transition ${
                       active
                         ? 'kora-btn-primary'
                         : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -1812,7 +1812,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                         saveModelHubPrefs({ hfSort: opt.id });
                         void runHuggingFaceSearch(undefined, undefined, opt.id);
                       }}
-                      className={`h-8 px-2 rounded-lg text-[11px] font-semibold whitespace-nowrap transition ${
+                      className={`h-8 px-2 rounded-lg text-[12px] font-semibold whitespace-nowrap transition ${
                         active
                           ? 'kora-segmented-thumb text-[var(--kora-text)]'
                           : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
@@ -1828,7 +1828,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setCuratedSheetOpen(true)}
-                  className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 min-w-0"
+                  className="kora-btn-glass h-8 px-2.5 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 min-w-0"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
                   <span className="truncate">추천 온디바이스</span>
@@ -1837,7 +1837,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSwitchPrimaryTab('manage')}
-                  className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 min-w-0"
+                  className="kora-btn-glass h-8 px-2.5 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 min-w-0"
                 >
                   <Layers className="w-3.5 h-3.5 text-[#0369A1] dark:text-[#3B9EFF] shrink-0" />
                   <span className="truncate">모델 관리</span>
@@ -1851,7 +1851,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                   <p className="text-xs font-bold text-[#1A7FE8] dark:text-[#7CC4FF]">
                     RONA 드래프트 모델 선택 모드
                   </p>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                  <p className="text-[12px] text-slate-600 dark:text-slate-300 leading-snug">
                     GGUF 다운로드 시 활성 메인 모델
                     {initialContext?.draftForMainModel
                       ? ` (${initialContext.draftForMainModel})`
@@ -1862,7 +1862,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setDraftModeActive(false)}
-                  className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0"
+                  className="kora-btn-glass h-8 px-2.5 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0"
                 >
                   드래프트 모드 해제
                 </button>
@@ -1903,7 +1903,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                   <ImageIcon className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
                   <span className="truncate">추천 이미지 모델 묶음</span>
                 </span>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0 whitespace-nowrap">
+                <span className="text-[12px] text-slate-500 dark:text-slate-400 shrink-0 whitespace-nowrap">
                   필수 구성품 자동 포함
                 </span>
               </div>
@@ -1927,12 +1927,12 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                             <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
                               {spec.title}
                             </p>
-                            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 break-all">
+                            <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 break-all">
                               {spec.repoId}
                             </p>
                           </div>
                           <span
-                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 whitespace-nowrap ${
+                            className={`px-1.5 py-0.5 rounded-md text-[12px] font-semibold shrink-0 whitespace-nowrap ${
                               installState === 'installed'
                                 ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                                 : installState === 'partial'
@@ -1947,14 +1947,14 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                 : '미설치'}
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
+                        <p className="text-[12px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
                           {spec.summary}
                         </p>
-                        <p className="text-[10.5px] text-slate-500 dark:text-slate-400 break-words">
+                        <p className="text-[12px] text-slate-500 dark:text-slate-400 break-words">
                           기본 설정: {spec.defaultPreset.summaryLabel} · {spec.approxSizeLabel}
                         </p>
                         {installState === 'partial' && bundleEval && bundleEval.missingLabels.length > 0 && (
-                          <p className="text-[10.5px] text-amber-700 dark:text-amber-300 break-words">
+                          <p className="text-[12px] text-amber-700 dark:text-amber-300 break-words">
                             누락: {bundleEval.missingLabels.join(', ')}
                           </p>
                         )}
@@ -1964,7 +1964,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           type="button"
                           disabled={installState === 'installed'}
                           onClick={() => void handleInstallRecommendedBundle(spec)}
-                          className={`h-9 px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 min-w-0 ${
+                          className={`h-9 px-2.5 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-1 min-w-0 ${
                             installState === 'installed'
                               ? 'border border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                               : 'kora-btn-primary'
@@ -1992,7 +1992,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                             setHfQuery(spec.searchQuery);
                             void runHuggingFaceSearch('sd_dit', spec.searchQuery, hfSort);
                           }}
-                          className="kora-btn-glass h-9 px-2.5 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1 min-w-0"
+                          className="kora-btn-glass h-9 px-2.5 rounded-xl text-[12px] font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1 min-w-0"
                         >
                           <Search className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
                           <span className="truncate">저장소 찾기</span>
@@ -2013,7 +2013,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                   <Sparkles className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
                   <span className="truncate">추천 ESRGAN 업스케일러</span>
                 </span>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0 whitespace-nowrap">
+                <span className="text-[12px] text-slate-500 dark:text-slate-400 shrink-0 whitespace-nowrap">
                   sd_models/upscalers 자동 배치
                 </span>
               </div>
@@ -2030,11 +2030,11 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
                             {spec.name}
                           </p>
-                          <span className="px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-700 dark:text-violet-300 text-[10px] font-mono font-semibold shrink-0">
+                          <span className="px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-700 dark:text-violet-300 text-[12px] font-mono font-semibold shrink-0">
                             {spec.scale}× · {spec.sizeLabel}
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-300 break-words">
+                        <p className="text-[12px] text-slate-600 dark:text-slate-300 break-words">
                           {spec.summary}
                         </p>
                       </div>
@@ -2045,7 +2045,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           void enqueueOrStartHubDownload(buildRecommendedUpscalerDownloadItem(spec));
                           setLocalNotice(`${spec.name} 업스케일러를 다운로드 대기열에 추가했습니다.`);
                         }}
-                        className={`h-9 px-3 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 ${
+                        className={`h-9 px-3 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 ${
                           installed
                             ? 'border border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                             : 'kora-btn-primary'
@@ -2078,7 +2078,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                   <Film className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
                   <span className="truncate">추천 영상 모델</span>
                 </span>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0 whitespace-nowrap">
+                <span className="text-[12px] text-slate-500 dark:text-slate-400 shrink-0 whitespace-nowrap">
                   필수 구성품 자동 묶음 설치
                 </span>
               </div>
@@ -2106,13 +2106,13 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                             <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
                               {item.title}
                             </p>
-                            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 break-all">
+                            <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 break-all">
                               {item.repoId}
                             </p>
                           </div>
                           {bundleEval ? (
                             <span
-                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 whitespace-nowrap ${
+                              className={`px-1.5 py-0.5 rounded-md text-[12px] font-semibold shrink-0 whitespace-nowrap ${
                                 installState === 'installed'
                                   ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                                   : installState === 'partial'
@@ -2128,18 +2128,18 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                             </span>
                           ) : (
                             item.isGguf && (
-                              <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold shrink-0 whitespace-nowrap">
+                              <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[12px] font-semibold shrink-0 whitespace-nowrap">
                                 GGUF
                               </span>
                             )
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-1">
-                          <span className="px-1.5 py-0.5 rounded-md bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] text-[10px] font-semibold">
+                          <span className="px-1.5 py-0.5 rounded-md bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] text-[12px] font-semibold">
                             {item.taskBadge}
                           </span>
                           <span
-                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${
+                            className={`px-1.5 py-0.5 rounded-md text-[12px] font-semibold ${
                               item.envTier === 'mobile_local'
                                 ? 'bg-sky-500/12 text-sky-700 dark:text-sky-300'
                                 : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
@@ -2147,15 +2147,15 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           >
                             {item.envBadge}
                           </span>
-                          <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                          <span className="text-[12px] text-slate-500 dark:text-slate-400">
                             {item.approxSizeLabel}
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
+                        <p className="text-[12px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
                           {item.summary}
                         </p>
                         {installState === 'partial' && bundleEval && bundleEval.missingLabels.length > 0 && (
-                          <p className="text-[10.5px] text-amber-700 dark:text-amber-300 break-words">
+                          <p className="text-[12px] text-amber-700 dark:text-amber-300 break-words">
                             누락: {bundleEval.missingLabels.slice(0, 4).join(', ')}
                             {bundleEval.missingLabels.length > 4
                               ? ` 외 ${bundleEval.missingLabels.length - 4}개`
@@ -2169,7 +2169,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                             type="button"
                             disabled={installState === 'installed'}
                             onClick={() => void handleInstallRecommendedBundle(item.modelKey)}
-                            className={`h-9 px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 min-w-0 ${
+                            className={`h-9 px-2.5 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-1 min-w-0 ${
                               installState === 'installed'
                                 ? 'border border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                                 : 'kora-btn-primary'
@@ -2198,7 +2198,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                             setHfQuery(item.searchQuery);
                             void runHuggingFaceSearch('video', item.searchQuery, hfSort);
                           }}
-                          className="kora-btn-glass h-9 w-full px-2.5 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1 min-w-0"
+                          className="kora-btn-glass h-9 w-full px-2.5 rounded-xl text-[12px] font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1 min-w-0"
                         >
                           <Search className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
                           <span className="truncate">저장소 찾기</span>
@@ -2247,7 +2247,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           {repo.repoId}
                         </p>
                         {Boolean(repo.gated) && (
-                          <span className="px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold inline-flex items-center gap-0.5">
+                          <span className="px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[12px] font-semibold inline-flex items-center gap-0.5">
                             <Lock className="w-2.5 h-2.5" />
                             Gated
                           </span>
@@ -2255,23 +2255,23 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                         {videoTaskBadges.map((task) => (
                           <span
                             key={task}
-                            className="px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-700 dark:text-violet-300 text-[10px] font-semibold"
+                            className="px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-700 dark:text-violet-300 text-[12px] font-semibold"
                           >
                             {task}
                           </span>
                         ))}
                         {isGgufRepo && (
-                          <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
+                          <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[12px] font-semibold">
                             GGUF
                           </span>
                         )}
                         {repo.pipelineTag && (
-                          <span className="px-1.5 py-0.5 rounded-md bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] text-[10px] font-mono">
+                          <span className="px-1.5 py-0.5 rounded-md bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] text-[12px] font-mono">
                             {repo.pipelineTag}
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words">
+                      <p className="text-[12px] text-slate-500 dark:text-slate-400 break-words">
                         다운로드 {repo.downloads.toLocaleString()} · 좋아요{' '}
                         {repo.likes.toLocaleString()}
                         {typeof repo.fileCount === 'number' && repo.fileCount > 0
@@ -2287,7 +2287,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleToggleHfDetail(repo)}
-                        className={`h-8 px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+                        className={`h-8 px-2.5 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
                           isDetailOpen
                             ? 'kora-btn-primary'
                             : 'kora-btn-glass text-[var(--kora-text-secondary)]'
@@ -2300,7 +2300,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleExpandHfRepo(repo)}
-                        className={`h-8 px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+                        className={`h-8 px-2.5 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
                           isOpen
                             ? 'kora-btn-primary'
                             : 'kora-btn-glass text-[var(--kora-accent-text)]'
@@ -2326,20 +2326,20 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-1">
                               {hfDetail.license && (
-                                <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[12px] font-semibold">
                                   License: {hfDetail.license}
                                 </span>
                               )}
                               {hfDetail.baseModels.map((bm) => (
                                 <span
                                   key={bm}
-                                  className="px-2 py-0.5 rounded-md bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF] text-[10px] font-mono font-semibold"
+                                  className="px-2 py-0.5 rounded-md bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF] text-[12px] font-mono font-semibold"
                                 >
                                   Base: {bm}
                                 </span>
                               ))}
                               {hfDetail.libraryName && (
-                                <span className="px-2 py-0.5 rounded-md bg-slate-500/15 text-slate-600 dark:text-slate-300 text-[10px] font-mono">
+                                <span className="px-2 py-0.5 rounded-md bg-slate-500/15 text-slate-600 dark:text-slate-300 text-[12px] font-mono">
                                   {hfDetail.libraryName}
                                 </span>
                               )}
@@ -2348,7 +2348,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                               href={hfDetail.sourceUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:underline shrink-0"
+                              className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:underline shrink-0"
                             >
                               <ExternalLink className="w-3 h-3" />
                               HuggingFace 원본 페이지 열기
@@ -2358,7 +2358,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           {hfDetail.instancePrompt && (
                             <div className="rounded-xl bg-[#3B9EFF]/10 border border-[#3B9EFF]/35 p-2.5 flex items-center justify-between gap-2">
                               <div className="min-w-0">
-                                <span className="block text-[10px] font-bold text-[#1A7FE8] dark:text-[#7CC4FF]">
+                                <span className="block text-[12px] font-bold text-[#1A7FE8] dark:text-[#7CC4FF]">
                                   Instance / Trigger Prompt
                                 </span>
                                 <span className="text-xs font-mono text-slate-900 dark:text-white break-all">
@@ -2370,7 +2370,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                 onClick={() =>
                                   handleCopyText(`hf-${repo.repoId}`, hfDetail.instancePrompt!)
                                 }
-                                className="kora-btn-glass h-7 px-2.5 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0"
+                                className="kora-btn-glass h-7 px-2.5 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 shrink-0"
                               >
                                 <Copy className="w-3 h-3" />
                                 {copiedKey === `hf-${repo.repoId}` ? '복사됨' : '복사'}
@@ -2383,7 +2383,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                               {hfDetail.tags.map((tg) => (
                                 <span
                                   key={tg}
-                                  className="px-1.5 py-0.5 rounded-md bg-slate-900/[0.06] dark:bg-white/[0.08] text-[10px] font-mono text-slate-600 dark:text-slate-300"
+                                  className="px-1.5 py-0.5 rounded-md bg-slate-900/[0.06] dark:bg-white/[0.08] text-[12px] font-mono text-slate-600 dark:text-slate-300"
                                 >
                                   {tg}
                                 </span>
@@ -2393,11 +2393,11 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
 
                           {hfDetail.readmeSafeHtml ? (
                             <div
-                              className="max-h-72 overflow-y-auto overscroll-contain rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/70 dark:border-white/[0.08] p-3 text-xs text-slate-700 dark:text-slate-200 leading-relaxed [&_h1]:text-sm [&_h1]:font-bold [&_h1]:mb-1.5 [&_h2]:text-xs [&_h2]:font-bold [&_h2]:mt-2.5 [&_h2]:mb-1 [&_h3]:text-xs [&_h3]:font-semibold [&_h3]:mt-2 [&_h3]:mb-1 [&_p]:mb-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ul]:mb-1.5 [&_ol]:list-decimal [&_ol]:pl-4 [&_ol]:mb-1.5 [&_pre]:bg-black/80 [&_pre]:text-slate-100 [&_pre]:p-2 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_pre]:text-[11px] [&_code]:font-mono [&_code]:text-[11px] [&_a]:text-[#3B9EFF] [&_a]:underline break-words"
+                              className="max-h-72 overflow-y-auto overscroll-contain rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/70 dark:border-white/[0.08] p-3 text-xs text-slate-700 dark:text-slate-200 leading-relaxed [&_h1]:text-sm [&_h1]:font-bold [&_h1]:mb-1.5 [&_h2]:text-xs [&_h2]:font-bold [&_h2]:mt-2.5 [&_h2]:mb-1 [&_h3]:text-xs [&_h3]:font-semibold [&_h3]:mt-2 [&_h3]:mb-1 [&_p]:mb-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ul]:mb-1.5 [&_ol]:list-decimal [&_ol]:pl-4 [&_ol]:mb-1.5 [&_pre]:bg-black/80 [&_pre]:text-slate-100 [&_pre]:p-2 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_pre]:text-[12px] [&_code]:font-mono [&_code]:text-[12px] [&_a]:text-[#3B9EFF] [&_a]:underline break-words"
                               dangerouslySetInnerHTML={{ __html: hfDetail.readmeSafeHtml }}
                             />
                           ) : (
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            <p className="text-[12px] text-slate-500 dark:text-slate-400">
                               이 저장소에는 표시할 README.md 본문이 없습니다.
                             </p>
                           )}
@@ -2466,7 +2466,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                             };
                             return (
                               <div className="rounded-xl border border-[#3B9EFF]/30 bg-[#3B9EFF]/8 p-2.5 space-y-2 min-w-0">
-                                <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 break-words">
+                                <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 break-words">
                                   Neodragon LiteRT 일괄 설치 · 자동 보관함 배치
                                 </p>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 min-w-0">
@@ -2474,7 +2474,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                     type="button"
                                     disabled={missingCore.length === 0}
                                     onClick={() => void enqueueBatch(missingCore, 'Neodragon 필수 세트')}
-                                    className="kora-btn-primary h-9 px-3 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 disabled:opacity-60"
+                                    className="kora-btn-primary h-9 px-3 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 disabled:opacity-60"
                                   >
                                     <Download className="w-3.5 h-3.5 shrink-0" />
                                     <span className="truncate">
@@ -2488,7 +2488,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                       type="button"
                                       disabled={missingSsd.length === 0}
                                       onClick={() => void enqueueBatch(missingSsd, 'T2V 첫 프레임 세트')}
-                                      className="kora-btn-glass h-9 px-3 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 min-w-0 disabled:opacity-60"
+                                      className="kora-btn-glass h-9 px-3 rounded-xl text-[12px] font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 min-w-0 disabled:opacity-60"
                                     >
                                       <Download className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
                                       <span className="truncate">
@@ -2560,11 +2560,11 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                 <p className="text-xs font-mono text-slate-800 dark:text-slate-100 truncate">
                                   {f.path}
                                 </p>
-                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-500">
+                                <div className="flex flex-wrap items-center gap-1.5 text-[12px] font-mono text-slate-500">
                                   <span>{sizeLabel}</span>
                                   <span>·</span>
                                   <span
-                                    className={`px-1.5 py-0.2 rounded text-[10px] font-sans font-semibold ${
+                                    className={`px-1.5 py-0.2 rounded text-[12px] font-sans font-semibold ${
                                       f.targetVault === 'sd_vault'
                                         ? 'bg-violet-500/15 text-violet-600 dark:text-violet-300'
                                         : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
@@ -2588,7 +2588,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                           `RONA 드래프트 모델(-md) 연결됨: ${matchedInstalledModel.fileName}`
                                         );
                                       }}
-                                      className={`min-h-[34px] px-2.5 rounded-xl text-[11px] font-semibold whitespace-nowrap ${
+                                      className={`min-h-[34px] px-2.5 rounded-xl text-[12px] font-semibold whitespace-nowrap ${
                                         isAlreadyLinkedDraft
                                           ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40'
                                           : 'kora-btn-primary'
@@ -2707,7 +2707,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                     <span>{hfLoadingMore ? '불러오는 중...' : '더 불러오기'}</span>
                   </button>
                 ) : (
-                  <span className="text-[11px] text-slate-400 dark:text-slate-500 py-1">
+                  <span className="text-[12px] text-slate-400 dark:text-slate-500 py-1">
                     목록 끝입니다
                   </span>
                 )}
@@ -2771,7 +2771,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               <div className="space-y-1 min-w-0">
                 <label
                   htmlFor="civitai-type-select"
-                  className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 px-0.5"
+                  className="block text-[12px] font-semibold text-slate-500 dark:text-slate-400 px-0.5"
                 >
                   타입
                 </label>
@@ -2798,7 +2798,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               <div className="space-y-1 min-w-0">
                 <label
                   htmlFor="civitai-base-combobox"
-                  className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 px-0.5"
+                  className="block text-[12px] font-semibold text-slate-500 dark:text-slate-400 px-0.5"
                 >
                   베이스 모델
                 </label>
@@ -2896,7 +2896,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               <div className="space-y-1 min-w-0">
                 <label
                   htmlFor="civitai-sort-select"
-                  className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 px-0.5"
+                  className="block text-[12px] font-semibold text-slate-500 dark:text-slate-400 px-0.5"
                 >
                   정렬
                 </label>
@@ -2923,7 +2923,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               <div className="space-y-1 min-w-0">
                 <label
                   htmlFor="civitai-period-select"
-                  className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 px-0.5"
+                  className="block text-[12px] font-semibold text-slate-500 dark:text-slate-400 px-0.5"
                 >
                   기간
                 </label>
@@ -2950,7 +2950,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             {/* LoRA Sub-Category Tag Chips */}
             {isCivitaiLoraType(civitaiType) && (
               <div className="space-y-1.5 pt-1 border-t border-slate-200/70 dark:border-white/[0.06]">
-                <span className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 px-0.5">
+                <span className="block text-[12px] font-semibold text-slate-500 dark:text-slate-400 px-0.5">
                   LoRA 세부 카테고리
                 </span>
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
@@ -2965,7 +2965,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           saveModelHubPrefs({ civitaiTag: opt.value });
                           void runCivitaiSearch({ tag: opt.value });
                         }}
-                        className={`h-8 w-full px-2 rounded-lg text-[11px] font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
+                        className={`h-8 w-full px-2 rounded-lg text-[12px] font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                           active
                             ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                             : 'border-slate-200/80 dark:border-white/[0.1] bg-white/60 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'
@@ -2982,7 +2982,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             {/* Checkpoint Type Chips */}
             {civitaiType === 'Checkpoint' && (
               <div className="space-y-1.5 pt-1 border-t border-slate-200/70 dark:border-white/[0.06]">
-                <span className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 px-0.5">
+                <span className="block text-[12px] font-semibold text-slate-500 dark:text-slate-400 px-0.5">
                   Checkpoint 유형
                 </span>
                 <div className="grid grid-cols-4 gap-1.5">
@@ -2997,7 +2997,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           saveModelHubPrefs({ civitaiCheckpointType: opt.value });
                           void runCivitaiSearch({ checkpointType: opt.value });
                         }}
-                        className={`h-8 w-full px-2 rounded-lg text-[11px] font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
+                        className={`h-8 w-full px-2 rounded-lg text-[12px] font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                           active
                             ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                             : 'border-slate-200/80 dark:border-white/[0.1] bg-white/60 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'
@@ -3054,7 +3054,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 ) : (
                   filteredBaseGroups.map((grp) => (
                     <div key={grp.group} className="mt-0.5 first:mt-0">
-                      <div className="px-3 py-1.5 text-[11px] font-medium text-[var(--kora-text-muted)] bg-[var(--kora-surface-2)] sticky top-0 z-10">
+                      <div className="px-3 py-1.5 text-[12px] font-medium text-[var(--kora-text-muted)] bg-[var(--kora-surface-2)] sticky top-0 z-10">
                         {grp.group}
                       </div>
                       {grp.models.map((bm) => {
@@ -3156,11 +3156,11 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
 
                         <div className="absolute top-2.5 left-2.5 right-2.5 z-20 flex items-start justify-between gap-2 pointer-events-none">
                           <div className="flex flex-wrap items-center gap-1 min-w-0">
-                            <span className="px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm border border-white/15 text-[10px] font-bold text-white">
+                            <span className="px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm border border-white/15 text-[12px] font-bold text-white">
                               {item.type}
                             </span>
                             {(activeVer?.baseModel || item.baseModel) && (
-                              <span className="px-2 py-0.5 rounded-md bg-[#3B9EFF]/90 text-[10px] font-bold text-white truncate max-w-[150px]">
+                              <span className="px-2 py-0.5 rounded-md bg-[#3B9EFF]/90 text-[12px] font-bold text-white truncate max-w-[150px]">
                                 {activeVer?.baseModel || item.baseModel}
                               </span>
                             )}
@@ -3179,7 +3179,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-snug truncate">
                             {item.name}
                           </h3>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                          <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
                             @{item.creator} · 다운로드 {item.downloads.toLocaleString()} · 좋아요{' '}
                             {item.likes.toLocaleString()}
                           </p>
@@ -3188,7 +3188,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           type="button"
                           aria-expanded={isDetailOpen}
                           onClick={() => void handleToggleCivitaiDetails(item)}
-                          className={`min-h-[34px] px-2.5 rounded-xl border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                          className={`min-h-[34px] px-2.5 rounded-xl border text-[12px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                             isDetailOpen
                               ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
                               : 'kora-btn-glass text-slate-700 dark:text-slate-200'
@@ -3219,7 +3219,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                               {displayTriggers.length > 0 && (
                                 <div className="rounded-xl bg-[#3B9EFF]/10 border border-[#3B9EFF]/30 p-2.5 space-y-1.5">
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[10.5px] font-bold text-[#1A7FE8] dark:text-[#7CC4FF]">
+                                    <span className="text-[12px] font-bold text-[#1A7FE8] dark:text-[#7CC4FF]">
                                       트리거워드 {displayTriggers.length}개
                                     </span>
                                     <button
@@ -3230,7 +3230,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                           displayTriggers.join(', ')
                                         )
                                       }
-                                      className="kora-btn-glass h-6 px-2 rounded-lg text-[10px] font-semibold inline-flex items-center gap-1"
+                                      className="kora-btn-glass h-6 px-2 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1"
                                     >
                                       <Copy className="w-3 h-3" />
                                       {copiedKey === `civ-${item.id}-${activeVer?.id || 0}`
@@ -3246,7 +3246,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                         onClick={() =>
                                           handleCopyText(`civ-tw-${item.id}-${tw}`, tw)
                                         }
-                                        className="px-2 py-0.5 rounded-lg bg-white/80 dark:bg-white/[0.08] border border-[#3B9EFF]/30 text-[11px] font-mono text-slate-800 dark:text-slate-100 hover:border-[#3B9EFF]"
+                                        className="px-2 py-0.5 rounded-lg bg-white/80 dark:bg-white/[0.08] border border-[#3B9EFF]/30 text-[12px] font-mono text-slate-800 dark:text-slate-100 hover:border-[#3B9EFF]"
                                         title="탭하여 복사"
                                       >
                                         {copiedKey === `civ-tw-${item.id}-${tw}` ? '✓ ' : ''}
@@ -3260,11 +3260,11 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                               {/* Selected Version Notes */}
                               {activeVerNotesHtml && (
                                 <div className="space-y-1">
-                                  <span className="block text-[10.5px] font-bold text-slate-600 dark:text-slate-300">
+                                  <span className="block text-[12px] font-bold text-slate-600 dark:text-slate-300">
                                     버전 노트 ({activeVer?.name || '선택 버전'})
                                   </span>
                                   <div
-                                    className="max-h-40 overflow-y-auto overscroll-contain rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/70 dark:border-white/[0.08] p-2.5 text-[11.5px] text-slate-700 dark:text-slate-200 leading-relaxed [&_p]:mb-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4 [&_a]:text-[#3B9EFF] [&_a]:underline [&_code]:font-mono break-words"
+                                    className="max-h-40 overflow-y-auto overscroll-contain rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/70 dark:border-white/[0.08] p-2.5 text-[12px] text-slate-700 dark:text-slate-200 leading-relaxed [&_p]:mb-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4 [&_a]:text-[#3B9EFF] [&_a]:underline [&_code]:font-mono break-words"
                                     dangerouslySetInnerHTML={{ __html: activeVerNotesHtml }}
                                   />
                                 </div>
@@ -3273,17 +3273,17 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                               {/* Creator Official Model Description */}
                               {detail?.descriptionHtml ? (
                                 <div className="space-y-1">
-                                  <span className="block text-[10.5px] font-bold text-slate-600 dark:text-slate-300">
+                                  <span className="block text-[12px] font-bold text-slate-600 dark:text-slate-300">
                                     제작자 모델 설명 · 권장 설정
                                   </span>
                                   <div
-                                    className="max-h-60 overflow-y-auto overscroll-contain rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/70 dark:border-white/[0.08] p-2.5 text-[11.5px] text-slate-700 dark:text-slate-200 leading-relaxed [&_h1]:text-xs [&_h1]:font-bold [&_h1]:mb-1 [&_h2]:text-xs [&_h2]:font-bold [&_h2]:mt-2 [&_h2]:mb-1 [&_h3]:text-xs [&_h3]:font-semibold [&_p]:mb-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ul]:mb-1.5 [&_ol]:list-decimal [&_ol]:pl-4 [&_ol]:mb-1.5 [&_a]:text-[#3B9EFF] [&_a]:underline [&_code]:font-mono break-words"
+                                    className="max-h-60 overflow-y-auto overscroll-contain rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/70 dark:border-white/[0.08] p-2.5 text-[12px] text-slate-700 dark:text-slate-200 leading-relaxed [&_h1]:text-xs [&_h1]:font-bold [&_h1]:mb-1 [&_h2]:text-xs [&_h2]:font-bold [&_h2]:mt-2 [&_h2]:mb-1 [&_h3]:text-xs [&_h3]:font-semibold [&_p]:mb-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ul]:mb-1.5 [&_ol]:list-decimal [&_ol]:pl-4 [&_ol]:mb-1.5 [&_a]:text-[#3B9EFF] [&_a]:underline [&_code]:font-mono break-words"
                                     dangerouslySetInnerHTML={{ __html: detail.descriptionHtml }}
                                   />
                                 </div>
                               ) : (
                                 !activeVerNotesHtml && (
-                                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  <p className="text-[12px] text-slate-500 dark:text-slate-400">
                                     제작자가 등록한 모델 설명이 없습니다.
                                   </p>
                                 )
@@ -3292,18 +3292,18 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                               {/* Aux Meta & Original Civitai Page Link */}
                               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                                 <div className="flex flex-wrap items-center gap-1">
-                                  <span className="px-1.5 py-0.5 rounded-md bg-slate-900/[0.06] dark:bg-white/[0.08] text-[10px] text-slate-600 dark:text-slate-300">
+                                  <span className="px-1.5 py-0.5 rounded-md bg-slate-900/[0.06] dark:bg-white/[0.08] text-[12px] text-slate-600 dark:text-slate-300">
                                     @{detail?.creator || item.creator}
                                   </span>
                                   {(activeVer?.baseModel || item.baseModel) && (
-                                    <span className="px-1.5 py-0.5 rounded-md bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF] text-[10px] font-mono">
+                                    <span className="px-1.5 py-0.5 rounded-md bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF] text-[12px] font-mono">
                                       {activeVer?.baseModel || item.baseModel}
                                     </span>
                                   )}
                                   {(detail?.tags || item.tags).slice(0, 6).map((tg) => (
                                     <span
                                       key={tg}
-                                      className="px-1.5 py-0.5 rounded-md bg-slate-900/[0.05] dark:bg-white/[0.06] text-[10px] text-slate-500 dark:text-slate-400"
+                                      className="px-1.5 py-0.5 rounded-md bg-slate-900/[0.05] dark:bg-white/[0.06] text-[12px] text-slate-500 dark:text-slate-400"
                                     >
                                       #{tg}
                                     </span>
@@ -3313,7 +3313,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                   href={civitaiPageUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:underline shrink-0"
+                                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:underline shrink-0"
                                 >
                                   <ExternalLink className="w-3 h-3" />
                                   Civitai 원본 페이지 열기
@@ -3335,7 +3335,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                   key={ver.id}
                                   type="button"
                                   onClick={() => handleSelectCivitaiVersion(item.id, ver.id)}
-                                  className={`px-2.5 py-1 rounded-lg text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
+                                  className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors ${
                                     isVerActive
                                       ? 'bg-[#3B9EFF] text-white'
                                       : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -3382,7 +3382,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                       {file.name}
                                     </p>
                                   </div>
-                                  <p className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                                  <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 truncate">
                                     {file.sizeLabel}
                                     {file.fp ? ` · ${file.fp}` : ''}
                                     {file.format ? ` · ${file.format}` : ''} ·{' '}
@@ -3440,7 +3440,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                   <span>{civitaiLoadingMore ? '불러오는 중...' : '더 불러오기'}</span>
                 </button>
               ) : (
-                <span className="text-[11px] text-slate-400 dark:text-slate-500 py-1">
+                <span className="text-[12px] text-slate-400 dark:text-slate-500 py-1">
                   목록 끝입니다
                 </span>
               )}
@@ -3529,7 +3529,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               <div className="min-w-0">
                 <p className="text-sm font-bold text-white truncate">{previewImage.title}</p>
                 {previewImage.subtitle && (
-                  <p className="text-[11px] text-slate-300 truncate">{previewImage.subtitle}</p>
+                  <p className="text-[12px] text-slate-300 truncate">{previewImage.subtitle}</p>
                 )}
               </div>
               <button

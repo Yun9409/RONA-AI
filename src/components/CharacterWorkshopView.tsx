@@ -2870,7 +2870,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
     const regenKey = `field-${field}-regenerate`;
     const editBusy = aiBusyKey === editKey;
     const regenBusy = aiBusyKey === regenKey;
-    const btnHeight = compact ? 'min-h-[28px] px-2 text-[10px]' : 'min-h-[32px] px-2.5 text-[11px]';
+    const btnHeight = compact ? 'min-h-[28px] px-2 text-[12px]' : 'min-h-[32px] px-2.5 text-[12px]';
 
     return (
       <div className="flex items-center gap-1 shrink-0">
@@ -3255,7 +3255,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-[11px] text-slate-500 dark:text-[#9AA0A6] truncate">
+              <span className="text-[12px] text-slate-500 dark:text-[#9AA0A6] truncate">
                 {activeChar.worldviewId
                   ? `연결된 세계관: ${worldviews.find((w) => w.id === activeChar.worldviewId)?.name || '알 수 없음'}`
                   : '연결된 공유 세계관 없음'}
@@ -3300,7 +3300,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`relative h-9 px-1.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-semibold flex items-center justify-center whitespace-nowrap transition-colors ${
+                className={`relative h-9 px-1.5 sm:px-3 rounded-xl text-xs font-semibold flex items-center justify-center whitespace-nowrap transition-colors ${
                   selected
                     ? 'text-[var(--kora-accent-text)]'
                     : 'text-slate-500 dark:text-[#9AA0A6] hover:text-slate-800 dark:hover:text-[#E3E3E3]'
@@ -3367,7 +3367,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     <Sparkles className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
                     AI 도우미
                   </h2>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
                     입력한 요청이 전체 생성과 항목별 수정에 함께 반영됩니다.
                   </p>
                 </div>
@@ -3385,7 +3385,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setAiRequest('')}
-                    className="absolute top-2 right-2 px-2 py-1 rounded-md text-[11px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    className="absolute top-2 right-2 px-2 py-1 rounded-md text-[12px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
                   >
                     지우기
                   </button>
@@ -3408,7 +3408,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   type="button"
                   disabled={Boolean(aiBusyKey)}
                   onClick={() => void handleAiWholeCard('generate')}
-                  className="kora-btn-primary h-10 w-full min-w-0 px-1.5 sm:px-2.5 rounded-xl text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 disabled:opacity-45 whitespace-nowrap overflow-hidden"
+                  className="kora-btn-primary h-10 w-full min-w-0 px-1.5 sm:px-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 disabled:opacity-45 whitespace-nowrap overflow-hidden"
                 >
                   <Sparkles
                     className={`w-3.5 h-3.5 shrink-0 ${aiBusyKey === 'whole-generate' ? 'animate-spin' : ''}`}
@@ -3419,7 +3419,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   type="button"
                   disabled={Boolean(aiBusyKey)}
                   onClick={() => void handleAiWholeCard('edit')}
-                  className="h-10 w-full min-w-0 px-1.5 sm:px-2.5 rounded-xl border border-[#3B9EFF]/55 bg-[#3B9EFF]/14 hover:bg-[#3B9EFF]/24 text-[#1A7FE8] dark:text-[#7CC4FF] text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 disabled:opacity-45 whitespace-nowrap overflow-hidden transition-colors"
+                  className="h-10 w-full min-w-0 px-1.5 sm:px-2.5 rounded-xl border border-[#3B9EFF]/55 bg-[#3B9EFF]/14 hover:bg-[#3B9EFF]/24 text-[#1A7FE8] dark:text-[#7CC4FF] text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 disabled:opacity-45 whitespace-nowrap overflow-hidden transition-colors"
                 >
                   <Wand2
                     className={`w-3.5 h-3.5 shrink-0 ${aiBusyKey === 'whole-edit' ? 'animate-spin' : ''}`}
@@ -3430,7 +3430,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   type="button"
                   disabled={Boolean(aiBusyKey)}
                   onClick={() => void handleAiWholeCard('regenerate')}
-                  className="kora-btn-glass h-10 w-full min-w-0 px-1.5 sm:px-2.5 rounded-xl text-slate-800 dark:text-slate-100 hover:text-[#3B9EFF] text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 disabled:opacity-45 whitespace-nowrap overflow-hidden transition-colors"
+                  className="kora-btn-glass h-10 w-full min-w-0 px-1.5 sm:px-2.5 rounded-xl text-slate-800 dark:text-slate-100 hover:text-[#3B9EFF] text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 disabled:opacity-45 whitespace-nowrap overflow-hidden transition-colors"
                 >
                   <RefreshCw
                     className={`w-3.5 h-3.5 shrink-0 ${aiBusyKey === 'whole-regenerate' ? 'animate-spin' : ''}`}
@@ -3461,7 +3461,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     ) : (
                       <div className="flex flex-col items-center gap-1 text-slate-400">
                         <ImageIcon className="w-6 h-6" />
-                        <span className="text-[11px]">이미지</span>
+                        <span className="text-[12px]">이미지</span>
                       </div>
                     )}
                   </button>
@@ -3469,7 +3469,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setGalleryPickerMode('avatar')}
-                      className="h-9 px-2.5 rounded-xl border border-[#3B9EFF]/45 bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] hover:bg-[#3B9EFF]/20 text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
+                      className="h-9 px-2.5 rounded-xl border border-[#3B9EFF]/45 bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] hover:bg-[#3B9EFF]/20 text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
                     >
                       <Images className="w-3.5 h-3.5 shrink-0" />
                       RONA 갤러리에서 선택
@@ -3478,7 +3478,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                       <button
                         type="button"
                         onClick={() => avatarInputRef.current?.click()}
-                        className="kora-btn-glass h-9 px-2.5 rounded-xl text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap"
+                        className="kora-btn-glass h-9 px-2.5 rounded-xl text-[12px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap"
                       >
                         <Upload className="w-3 h-3 shrink-0" />
                         기기 파일
@@ -3489,7 +3489,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                           onClick={() =>
                             updateCharField({ avatar: '', avatarPosition: undefined })
                           }
-                          className="kora-btn-glass h-9 px-2.5 rounded-xl text-[11px] text-slate-500 hover:text-rose-500 flex items-center justify-center whitespace-nowrap"
+                          className="kora-btn-glass h-9 px-2.5 rounded-xl text-[12px] text-slate-500 hover:text-rose-500 flex items-center justify-center whitespace-nowrap"
                         >
                           제거
                         </button>
@@ -3499,7 +3499,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setAvatarPosModalOpen(true)}
-                        className="kora-btn-glass h-9 px-2.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap"
+                        className="kora-btn-glass h-9 px-2.5 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap"
                       >
                         <Sliders className="w-3 h-3 text-[#3B9EFF] shrink-0" />
                         위치 조정
@@ -3611,7 +3611,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     <h3 className="text-xs font-bold text-slate-900 dark:text-[#E3E3E3]">
                       연결된 공유 세계관
                     </h3>
-                    <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6]">
+                    <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6]">
                       연결된 세계관의 개요와 공유 로어북이 1:1 채팅 및 공방 RAG에 자동 연동됩니다.
                     </p>
                   </div>
@@ -3624,14 +3624,14 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                         onSelectWorldview(activeChar.worldviewId!);
                         setTab('worldview');
                       }}
-                      className="kora-btn-tonal h-8 px-3 rounded-full text-[11px] font-semibold"
+                      className="kora-btn-tonal h-8 px-3 rounded-full text-[12px] font-semibold"
                     >
                       세계관 편집
                     </button>
                     <button
                       type="button"
                       onClick={() => updateCharField({ worldviewId: undefined })}
-                      className="kora-btn-glass h-8 px-3 rounded-full text-[11px] text-slate-600 dark:text-[#C4C7C5]"
+                      className="kora-btn-glass h-8 px-3 rounded-full text-[12px] text-slate-600 dark:text-[#C4C7C5]"
                     >
                       연결 해제
                     </button>
@@ -3661,7 +3661,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   : null;
                 if (!linkedWv) return null;
                 return (
-                  <p className="text-[11px] text-slate-600 dark:text-[#C4C7C5] bg-[var(--kora-surface-2)] rounded-2xl px-3 py-2 line-clamp-2 leading-relaxed">
+                  <p className="text-[12px] text-slate-600 dark:text-[#C4C7C5] bg-[var(--kora-surface-2)] rounded-2xl px-3 py-2 line-clamp-2 leading-relaxed">
                     {linkedWv.description || linkedWv.scenario || '세계관 설명이 아직 비어 있습니다.'}
                   </p>
                 );
@@ -3719,7 +3719,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                           onSyncFirstMessage(activeChar.id, activeChar.firstMessage);
                           setNotice('수정된 첫 메시지를 현재 1:1 채팅 첫 인사에 반영했습니다.');
                         }}
-                        className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center justify-center gap-1 whitespace-nowrap"
+                        className="kora-btn-glass h-7 px-2.5 rounded-lg text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center justify-center gap-1 whitespace-nowrap"
                         title="현재 활성 채팅방의 첫 인사말(0번 메시지)로 즉시 동기화"
                       >
                         <MessageSquare className="w-3 h-3 shrink-0" />
@@ -3797,7 +3797,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   {activeChar.alternateGreetings.map((greet, idx) => (
                     <div key={idx} className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="text-[11px] font-medium text-slate-500">
+                        <span className="text-[12px] font-medium text-slate-500">
                           대체 인사말 #{idx + 1}
                         </span>
                         <div className="flex items-center gap-1">
@@ -3805,7 +3805,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                             type="button"
                             disabled={Boolean(aiBusyKey)}
                             onClick={() => void handleAiAltGreetingAction(idx, 'edit')}
-                            className="min-h-[28px] px-2 rounded-lg border border-[#3B9EFF]/45 bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] text-[10px] font-semibold flex items-center justify-center gap-1 disabled:opacity-45 whitespace-nowrap"
+                            className="min-h-[28px] px-2 rounded-lg border border-[#3B9EFF]/45 bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] text-[12px] font-semibold flex items-center justify-center gap-1 disabled:opacity-45 whitespace-nowrap"
                           >
                             <Wand2
                               className={`w-3 h-3 ${aiBusyKey === `alt-${idx}-edit` ? 'animate-spin' : ''}`}
@@ -3816,7 +3816,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                             type="button"
                             disabled={Boolean(aiBusyKey)}
                             onClick={() => void handleAiAltGreetingAction(idx, 'regenerate')}
-                            className="kora-btn-glass min-h-[28px] px-2 rounded-lg text-slate-700 dark:text-slate-200 text-[10px] font-medium flex items-center justify-center gap-1 disabled:opacity-45 whitespace-nowrap"
+                            className="kora-btn-glass min-h-[28px] px-2 rounded-lg text-slate-700 dark:text-slate-200 text-[12px] font-medium flex items-center justify-center gap-1 disabled:opacity-45 whitespace-nowrap"
                           >
                             <RefreshCw
                               className={`w-3 h-3 ${aiBusyKey === `alt-${idx}-regenerate` ? 'animate-spin' : ''}`}
@@ -3832,7 +3832,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                                 ),
                               })
                             }
-                            className="min-h-[28px] px-2 rounded-lg text-[11px] text-rose-500 hover:bg-rose-500/10"
+                            className="min-h-[28px] px-2 rounded-lg text-[12px] text-rose-500 hover:bg-rose-500/10"
                           >
                             삭제
                           </button>
@@ -3863,7 +3863,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     이미지 전용 외형 · 의상 목록
                   </h3>
                 </div>
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-pink-500/10 text-pink-700 dark:text-pink-300 border border-pink-500/20">
+                <span className="text-[12px] font-medium px-2 py-0.5 rounded-full bg-pink-500/10 text-pink-700 dark:text-pink-300 border border-pink-500/20">
                   대화 프롬프트 제외
                 </span>
               </div>
@@ -3884,7 +3884,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                       에셋 스튜디오에서 표정 번들 만들기
                     </span>
                     {Object.keys(activeChar.expressionImages || {}).length > 0 && (
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-fuchsia-500/12 text-fuchsia-600 dark:text-fuchsia-300 shrink-0">
+                      <span className="text-[12px] font-mono px-1.5 py-0.5 rounded-full bg-fuchsia-500/12 text-fuchsia-600 dark:text-fuchsia-300 shrink-0">
                         {Object.keys(activeChar.expressionImages || {}).length}컷
                       </span>
                     )}
@@ -3977,7 +3977,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                             <button
                               type="button"
                               onClick={() => updateCharField({ activeOutfitId: outfit.id })}
-                              className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                              className={`shrink-0 px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
                                 isSelected
                                   ? 'bg-pink-500 text-white'
                                   : 'bg-slate-200/70 dark:bg-white/10 text-slate-700 dark:text-slate-300'
@@ -4063,7 +4063,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     </span>
                   </div>
                   <span
-                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                    className={`text-[12px] font-semibold px-2 py-0.5 rounded-full border ${
                       activeChar.comfyWorkflowJson?.trim()
                         ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
                         : 'bg-slate-500/10 text-slate-500 dark:text-slate-400 border-slate-300/40 dark:border-white/10'
@@ -4075,7 +4075,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   </span>
                 </div>
 
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-relaxed">
                   ComfyUI로 이미지를 생성할 때 글로벌 워크플로우보다 이 캐릭터의 API JSON을
                   최우선으로 실행합니다. (Negative 노드는 원본 그대로 보호)
                 </p>
@@ -4087,26 +4087,26 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                         <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
                           {activeChar.comfyWorkflowName || 'workflow-api.json'}
                         </span>
-                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-sky-500/12 text-sky-700 dark:text-sky-300">
+                        <span className="text-[12px] font-medium px-1.5 py-0.5 rounded bg-sky-500/12 text-sky-700 dark:text-sky-300">
                           부정(Negative) 보호됨
                         </span>
                       </div>
                       {charComfySummary?.ok && charComfySummary.summary && (
-                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                        <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 truncate">
                           {charComfySummary.summary}
                         </p>
                       )}
                     </div>
 
                     <div className="space-y-1">
-                      <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block">
+                      <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300 block">
                         Positive 프롬프트 주입 방식
                       </span>
                       <div className="grid grid-cols-2 gap-1.5">
                         <button
                           type="button"
                           onClick={() => updateCharField({ comfyPromptMode: 'append' })}
-                          className={`min-h-[36px] px-2.5 rounded-xl text-[11px] font-semibold transition-colors ${
+                          className={`min-h-[36px] px-2.5 rounded-xl text-[12px] font-semibold transition-colors ${
                             (activeChar.comfyPromptMode || 'append') === 'append'
                               ? 'kora-glass-pill border border-[#3B9EFF]/55 bg-[#3B9EFF]/14 text-[#1A7FE8] dark:text-[#7CC4FF]'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -4117,7 +4117,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                         <button
                           type="button"
                           onClick={() => updateCharField({ comfyPromptMode: 'replace' })}
-                          className={`min-h-[36px] px-2.5 rounded-xl text-[11px] font-semibold transition-colors ${
+                          className={`min-h-[36px] px-2.5 rounded-xl text-[12px] font-semibold transition-colors ${
                             activeChar.comfyPromptMode === 'replace'
                               ? 'kora-glass-pill border border-[#3B9EFF]/55 bg-[#3B9EFF]/14 text-[#1A7FE8] dark:text-[#7CC4FF]'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -4178,7 +4178,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                 )}
 
                 {charComfyError && (
-                  <div className="rounded-xl border border-rose-500/40 bg-rose-500/12 px-3 py-2 text-[11px] text-rose-600 dark:text-rose-300">
+                  <div className="rounded-xl border border-rose-500/40 bg-rose-500/12 px-3 py-2 text-[12px] text-rose-600 dark:text-rose-300">
                     {charComfyError}
                   </div>
                 )}
@@ -4193,18 +4193,18 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                       RAG 이미지 프롬프트 · 캐릭터 시트 생성
                     </span>
                   </div>
-                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] border border-[#3B9EFF]/25">
+                  <span className="text-[12px] font-medium px-2 py-0.5 rounded-md bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] border border-[#3B9EFF]/25">
                     {isPcServerImage(settings) ? 'PC 서버' : WORKSHOP_BACKEND_LABELS[settings.imageBackend] || settings.imageBackend}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end">
                   <div className="space-y-1">
-                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
+                    <span className="text-[12px] font-medium text-slate-500 dark:text-slate-400 block">
                       외형 · RAG 반영 (상단 전역 RAG 연동)
                     </span>
                     <div
-                      className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 truncate ${
+                      className={`h-8 px-2.5 rounded-lg border text-[12px] font-semibold flex items-center gap-1.5 truncate ${
                         ragEnabled
                           ? 'bg-[#3B9EFF]/12 border-[#3B9EFF]/30 text-[#1A7FE8] dark:text-[#7CC4FF]'
                           : 'border-slate-300/60 dark:border-white/10 text-slate-500 dark:text-slate-400'
@@ -4220,7 +4220,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   </div>
 
                   <div className="space-y-1">
-                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
+                    <span className="text-[12px] font-medium text-slate-500 dark:text-slate-400 block">
                       구도 · 시트 프리셋
                     </span>
                     <div className="grid grid-cols-4 gap-1">
@@ -4236,7 +4236,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                           key={p.id}
                           type="button"
                           onClick={() => setSheetPreset(p.id)}
-                          className={`h-8 px-1.5 rounded-lg text-[11px] font-medium border transition-colors truncate ${
+                          className={`h-8 px-1.5 rounded-lg text-[12px] font-medium border transition-colors truncate ${
                             sheetPreset === p.id
                               ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-transparent'
                               : 'border-slate-300/60 dark:border-white/10 text-slate-700 dark:text-slate-300'
@@ -4310,7 +4310,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
 
                 {generatingWorkshopImg && (
                   <div className="rounded-xl border border-[#3B9EFF]/35 bg-[#3B9EFF]/10 p-2.5 space-y-1.5">
-                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#1A7FE8] dark:text-[#7CC4FF]">
+                    <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#1A7FE8] dark:text-[#7CC4FF]">
                       <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                       <span className="truncate">{workshopImgStatus || '이미지 생성 중...'}</span>
                     </div>
@@ -4329,7 +4329,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
 
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    <label className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
                       조합된 이미지 생성 프롬프트 (Positive)
                     </label>
                     <ImagePromptRefineControl
@@ -4368,7 +4368,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     onClose={() => setTagFocusField(null)}
                   />
                   {lastVisualComposition && (
-                    <div className="flex flex-wrap gap-1.5 text-[10px]">
+                    <div className="flex flex-wrap gap-1.5 text-[12px]">
                       <span className="px-2 py-0.5 rounded-md bg-slate-900/[0.05] dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 font-mono">
                         hits={lastVisualComposition.ragResult.trace.hitCount} ({lastVisualComposition.ragResult.trace.durationMs}ms)
                       </span>
@@ -4403,7 +4403,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                             updateCharField({ avatar: workshopImgPreview });
                             setNotice('생성한 이미지를 캐릭터 아바타로 적용했습니다.');
                           }}
-                          className="h-8 px-2.5 rounded-lg bg-[#3B9EFF] text-white text-[11px] font-semibold flex items-center gap-1"
+                          className="h-8 px-2.5 rounded-lg bg-[#3B9EFF] text-white text-[12px] font-semibold flex items-center gap-1"
                         >
                           <Check className="w-3 h-3" />
                           아바타로 적용
@@ -4421,7 +4421,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                             updateCharField({ assets: [...activeChar.assets, newAsset] });
                             setNotice('생성한 이미지를 캐릭터 에셋에 추가했습니다.');
                           }}
-                          className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                          className="kora-btn-glass h-8 px-2.5 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200"
                         >
                           에셋에 추가
                         </button>
@@ -4442,7 +4442,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
                     표정 에셋 · 자동 연동 ({Object.keys(activeChar.expressionImages || {}).length}컷)
                   </span>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
                     에셋 스튜디오에서 생성·업로드한 표정이 별도 수동 등록 없이 즉시 반영되며, 갤러리에서 삭제해도 유지됩니다.
                   </p>
                 </div>
@@ -4478,10 +4478,10 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                       </div>
                       <div className="p-2 space-y-1.5">
                         <div className="min-w-0">
-                          <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                          <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 truncate">
                             {expr.label || exprKey}
                           </p>
-                          <p className="text-[10px] font-mono text-slate-400 truncate">
+                          <p className="text-[12px] font-mono text-slate-400 truncate">
                             {exprKey}
                           </p>
                         </div>
@@ -4492,7 +4492,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                               updateCharField({ avatar: expr.dataUrl });
                               setNotice(`"${expr.label || exprKey}" 표정을 대표 아바타로 적용했습니다.`);
                             }}
-                            className="kora-btn-glass flex-1 h-7 px-1.5 rounded-md text-[10px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center whitespace-nowrap"
+                            className="kora-btn-glass flex-1 h-7 px-1.5 rounded-md text-[12px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center whitespace-nowrap"
                           >
                             아바타로
                           </button>
@@ -4525,7 +4525,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
                     캐릭터 이미지 에셋 ({activeChar.assets.length})
                   </span>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
                     통합 갤러리나 파일에서 표정·장면 이미지를 추가합니다.
                   </p>
                 </div>
@@ -4568,7 +4568,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                             className="w-full h-full object-cover"
                           />
                         ) : (
-                          <div className="w-full h-full flex items-center justify-center text-[11px] font-mono text-slate-400">
+                          <div className="w-full h-full flex items-center justify-center text-[12px] font-mono text-slate-400">
                             {asset.ext || asset.type}
                           </div>
                         )}
@@ -4582,7 +4582,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                             next[idx] = { ...asset, name: e.target.value };
                             updateCharField({ assets: next });
                           }}
-                          className="kora-input w-full h-7 px-2 rounded-md text-[11px] font-mono text-slate-900 dark:text-slate-100"
+                          className="kora-input w-full h-7 px-2 rounded-md text-[12px] font-mono text-slate-900 dark:text-slate-100"
                           aria-label="에셋 이름"
                         />
                         <div className="flex items-center gap-1">
@@ -4592,7 +4592,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                               updateCharField({ avatar: asset.dataUrl });
                               setNotice(`"${asset.name}" 에셋을 대표 아바타로 적용했습니다.`);
                             }}
-                            className="kora-btn-glass flex-1 h-7 px-1.5 rounded-md text-[10px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center whitespace-nowrap"
+                            className="kora-btn-glass flex-1 h-7 px-1.5 rounded-md text-[12px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center whitespace-nowrap"
                           >
                             아바타로
                           </button>
@@ -4877,7 +4877,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     <Sparkles className="w-3.5 h-3.5 text-[#14B8A6]" />
                     AI 세계관 · 공유 로어북 생성
                   </h3>
-                  <span className="text-[11px] font-mono text-slate-500 dark:text-[#9AA0A6]">
+                  <span className="text-[12px] font-mono text-slate-500 dark:text-[#9AA0A6]">
                     {activeModelSummary}
                   </span>
                 </div>
@@ -5086,7 +5086,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                 <h2 className="text-base font-semibold text-slate-900 dark:text-white">
                   프로필 이미지 위치 조정
                 </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-[12px] text-slate-500 dark:text-slate-400">
                   사진을 드래그하거나 슬라이더로 얼굴 등 중심 위치를 맞추세요.
                 </p>
               </div>
@@ -5176,7 +5176,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setAvatarPreviewCircle(true)}
-                        className={`h-7 px-2.5 rounded-full text-[11px] font-semibold ${
+                        className={`h-7 px-2.5 rounded-full text-[12px] font-semibold ${
                           avatarPreviewCircle ? 'kora-btn-primary' : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                         }`}
                       >
@@ -5185,7 +5185,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setAvatarPreviewCircle(false)}
-                        className={`h-7 px-2.5 rounded-full text-[11px] font-semibold ${
+                        className={`h-7 px-2.5 rounded-full text-[12px] font-semibold ${
                           !avatarPreviewCircle ? 'kora-btn-primary' : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                         }`}
                       >
@@ -5196,7 +5196,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
 
                   <div className="space-y-2.5">
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px]">
+                      <div className="flex items-center justify-between text-[12px]">
                         <span className="font-medium text-slate-700 dark:text-slate-300">
                           가로 위치 (X)
                         </span>
@@ -5216,7 +5216,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     </div>
 
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px]">
+                      <div className="flex items-center justify-between text-[12px]">
                         <span className="font-medium text-slate-700 dark:text-slate-300">
                           세로 위치 (Y)
                         </span>
@@ -5236,7 +5236,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     </div>
 
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px]">
+                      <div className="flex items-center justify-between text-[12px]">
                         <span className="font-medium text-slate-700 dark:text-slate-300">
                           확대 (Scale)
                         </span>
@@ -5260,28 +5260,28 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     <button
                       type="button"
                       onClick={() => updatePos({ x: 50, y: 18, scale: 1 })}
-                      className="kora-btn-glass min-h-[38px] px-2 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                      className="kora-btn-glass min-h-[38px] px-2 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200"
                     >
                       상단(얼굴)
                     </button>
                     <button
                       type="button"
                       onClick={() => updatePos({ x: 50, y: 50, scale: 1 })}
-                      className="kora-btn-glass min-h-[38px] px-2 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                      className="kora-btn-glass min-h-[38px] px-2 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200"
                     >
                       중앙
                     </button>
                     <button
                       type="button"
                       onClick={() => updatePos({ x: 50, y: 50, scale: 1 })}
-                      className="kora-btn-glass min-h-[38px] px-2 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                      className="kora-btn-glass min-h-[38px] px-2 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200"
                     >
                       초기화
                     </button>
                     <button
                       type="button"
                       onClick={() => setAvatarPosModalOpen(false)}
-                      className="kora-btn-primary min-h-[38px] px-2 rounded-xl text-[11px] font-semibold"
+                      className="kora-btn-primary min-h-[38px] px-2 rounded-xl text-[12px] font-semibold"
                     >
                       완료
                     </button>
@@ -5429,7 +5429,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                       setManageMenuOpen(false);
                       (hasLlmReady ? onOpenSettings : onOpenModels)();
                     }}
-                    className="text-[11px] font-mono text-[var(--kora-accent-text)] hover:underline truncate max-w-[170px]"
+                    className="text-[12px] font-mono text-[var(--kora-accent-text)] hover:underline truncate max-w-[170px]"
                   >
                     {activeModelSummary}
                   </button>
@@ -5451,7 +5451,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   <button
                     type="button"
                     onClick={() => presetImportRef.current?.click()}
-                    className="kora-btn-glass h-9 px-3 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0"
+                    className="kora-btn-glass h-9 px-3 rounded-xl text-[12px] font-semibold whitespace-nowrap shrink-0"
                   >
                     .risup
                   </button>
@@ -5469,12 +5469,12 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                 {/* Custom Agent Selector for Workshop */}
                 <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.08] space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-slate-700 dark:text-[#C4C7C5] flex items-center gap-1.5">
+                    <span className="text-[12px] font-semibold text-slate-700 dark:text-[#C4C7C5] flex items-center gap-1.5">
                       <Bot className="w-3.5 h-3.5 text-violet-500 shrink-0" />
                       커스텀 에이전트 (공방)
                     </span>
                     {activeWorkshopAgent && (
-                      <span className="text-[10px] font-mono text-violet-600 dark:text-violet-300">
+                      <span className="text-[12px] font-mono text-violet-600 dark:text-violet-300">
                         {formatAgentEngineModeLabel(activeWorkshopAgent.engineMode)}
                       </span>
                     )}
@@ -5511,7 +5511,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     전역 RAG · 청크 {ragChunkSummary.total}
                   </span>
                   {(lastGlobalRagSync || ragLogs[0]) && (
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-mono">
+                    <span className="text-[12px] px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-mono">
                       {ragLogs[0]
                         ? ragLogs[0].called
                           ? `hits=${ragLogs[0].hitCount} · ${ragLogs[0].durationMs}ms`
@@ -5525,7 +5525,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   <button
                     type="button"
                     onClick={handleToggleGlobalRag}
-                    className={`h-8 w-full px-2.5 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 ${
+                    className={`h-8 w-full px-2.5 rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 ${
                       ragEnabled
                         ? 'kora-btn-primary'
                         : 'kora-btn-glass text-slate-600 dark:text-[#C4C7C5]'
@@ -5537,7 +5537,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   <button
                     type="button"
                     onClick={handleBatchApplyGlobalRag}
-                    className="kora-btn-tonal h-8 w-full px-2.5 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                    className="kora-btn-tonal h-8 w-full px-2.5 rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                   >
                     <RefreshCw className="w-3 h-3 shrink-0" />
                     <span className="truncate">일괄 적용</span>
@@ -5545,7 +5545,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   <button
                     type="button"
                     onClick={handleResetGlobalRag}
-                    className="kora-btn-glass h-8 w-full px-2.5 rounded-full text-[11px] text-slate-600 dark:text-[#C4C7C5] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                    className="kora-btn-glass h-8 w-full px-2.5 rounded-full text-[12px] text-slate-600 dark:text-[#C4C7C5] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                   >
                     <RotateCcw className="w-3 h-3 shrink-0" />
                     <span className="truncate">초기화</span>
@@ -5553,7 +5553,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setRagDebugOpen((prev) => !prev)}
-                    className="kora-btn-glass h-8 w-full px-2.5 rounded-full text-[11px] font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                    className="kora-btn-glass h-8 w-full px-2.5 rounded-full text-[12px] font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                   >
                     <span className="truncate">로그 {unifiedRagLogs.length + ragLogs.length}</span>
                     {ragDebugOpen ? (
@@ -5593,7 +5593,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                             allowEmptyQueryFallback: true,
                           })
                         }
-                        className="kora-btn-tonal h-8 px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap"
+                        className="kora-btn-tonal h-8 px-2.5 rounded-lg text-[12px] font-semibold whitespace-nowrap"
                       >
                         검색 테스트
                       </button>
@@ -5605,14 +5605,14 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                           setRagLogs([]);
                           setUnifiedRagLogs([]);
                         }}
-                        className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] whitespace-nowrap"
+                        className="kora-btn-glass h-8 px-2.5 rounded-lg text-[12px] whitespace-nowrap"
                       >
                         로그 지우기
                       </button>
                     </div>
 
                     {unifiedRagLogs.length === 0 && ragLogs.length === 0 ? (
-                      <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6]">
+                      <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6]">
                         아직 실행된 RAG 검색 기록이 없습니다.
                       </p>
                     ) : (
@@ -5620,7 +5620,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                         {unifiedRagLogs.map((log) => (
                           <div
                             key={log.id}
-                            className="rounded-lg bg-black/15 px-2.5 py-1.5 text-[11px] space-y-0.5"
+                            className="rounded-lg bg-black/15 px-2.5 py-1.5 text-[12px] space-y-0.5"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-1 font-mono">
                               <span className="font-semibold">
@@ -5638,7 +5638,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                         {ragLogs.map((log) => (
                           <div
                             key={log.id}
-                            className="rounded-lg bg-black/15 px-2.5 py-1.5 text-[11px] space-y-0.5"
+                            className="rounded-lg bg-black/15 px-2.5 py-1.5 text-[12px] space-y-0.5"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-1 font-mono">
                               <span className="font-semibold">

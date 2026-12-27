@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, CloudOff, Loader2, RefreshCw, RotateCcw } from 'lucide-react';
 import type { EngineSettings } from '../types/studio';
+import { resolveLlmProviderKey } from './settings/InferenceEquipView';
 import { getDesktopBridge, isDesktopApp } from '../utils/desktopBridgeAdapter';
 import {
   getRonaSyncState,
@@ -18,9 +19,57 @@ import {
 import { CollapsibleBlock } from './CollapsibleBlock';
 
 interface DataSyncSettingsCardProps {
-  settings?: Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken'>;
+  settings?: Partial<EngineSettings>;
   open?: boolean;
   onOpenChange?: (next: boolean) => void;
+}
+
+const PROVIDER_DISPLAY_LABELS: Record<string, string> = {
+  gemini: 'Gemini',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  openrouter: 'OpenRouter',
+  deepseek: 'DeepSeek',
+  xai: 'xAI',
+  custom: '커스텀 API',
+};
+
+function summarizeSavedApiKeys(settings?: Partial<EngineSettings>): string[] {
+  if (!settings) return [];
+  const labels: string[] = [];
+  const seen = new Set<string>();
+  const push = (label: string) => {
+    if (!seen.has(label)) {
+      seen.add(label);
+      labels.push(label);
+    }
+  };
+  if (settings.providerApiKeys && typeof settings.providerApiKeys === 'object') {
+    for (const [k, v] of Object.entries(settings.providerApiKeys)) {
+      if (typeof v === 'string' && v.trim()) {
+        push(PROVIDER_DISPLAY_LABELS[k] || k);
+      }
+    }
+  }
+  if (typeof settings.llmAccessToken === 'string' && settings.llmAccessToken.trim()) {
+    const inferred = resolveLlmProviderKey(settings.llmBaseUrl || '');
+    push(PROVIDER_DISPLAY_LABELS[inferred] || 'LLM');
+  }
+  if (settings.voiceRouting?.elevenLabsApiKey?.trim()) push('ElevenLabs');
+  if (settings.hfToken?.trim()) push('HF');
+  if (settings.civitaiToken?.trim()) push('Civitai');
+  if (settings.novelAiAccessToken?.trim()) push('NovelAI');
+  if (
+    settings.imageAccessToken?.trim() ||
+    settings.comfyAccessToken?.trim() ||
+    settings.forgeAccessToken?.trim() ||
+    settings.customImageAccessToken?.trim() ||
+    settings.sdAccessToken?.trim()
+  ) {
+    push('이미지 API');
+  }
+  if (settings.embeddingRouting?.customApiKey?.trim()) push('임베딩 API');
+  return labels;
 }
 
 const NAMESPACE_ITEMS: Array<{ id: SyncNamespace; label: string }> = [
@@ -133,6 +182,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
 
   const risuHubCount = state.counts.risuData ?? 0;
   const secretsEnabled = prefs.syncApiTokens !== false;
+  const savedApiKeyLabels = summarizeSavedApiKeys(settings);
   const totalCount =
     state.counts.characters +
     state.counts.chats +
@@ -187,7 +237,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
       onOpenChange={onOpenChange}
       headerRight={
         <span
-          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+          className={`px-2.5 py-0.5 rounded-full text-[12px] font-semibold whitespace-nowrap ${
             !prefs.enabled
               ? 'bg-slate-500/12 text-slate-500 dark:text-[#9AA0A6]'
               : state.syncing
@@ -203,12 +253,12 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
     >
       <div className="space-y-3 pt-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 min-w-0 flex-1">
+          <div className="text-[12px] text-slate-500 dark:text-slate-400 min-w-0 flex-1">
             외부 클라우드 없이 PC 로컬 허브를 통해 기기 간 데이터를 자동 병합합니다.
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <span
-              className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold inline-flex items-center gap-1 ${
+              className={`px-2 py-0.5 rounded-md text-[12px] font-semibold inline-flex items-center gap-1 ${
                 state.syncing
                   ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
                   : state.connected
@@ -238,32 +288,49 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
         </div>
 
         {/* API 키 · 토큰 안전 동기화 (기본 ON, 빈칸 덮어쓰기 방지) */}
-        <div className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-2)]/60 p-3 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[13.5px] font-semibold text-[var(--kora-text)]">
-              API 키 · 토큰 함께 동기화
-            </p>
-            <p className="text-[12px] text-[var(--kora-text-muted)] leading-relaxed mt-0.5">
-              Gemini · OpenAI · Anthropic · OpenRouter, 일레븐랩스, HuggingFace · Civitai 키를 인증된 PC↔모바일 채널로 안전 병합합니다.
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            data-testid="sync-api-tokens-toggle"
-            aria-checked={secretsEnabled}
-            disabled={!prefs.enabled}
-            onClick={() => saveRonaSyncPrefs({ syncApiTokens: !secretsEnabled })}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-45 ${
-              secretsEnabled ? 'bg-[var(--kora-accent)]' : 'bg-slate-400/40 dark:bg-white/15'
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
-                secretsEnabled ? 'translate-x-[22px]' : 'translate-x-[2px]'
+        <div className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-2)]/60 p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[13.5px] font-semibold text-[var(--kora-text)]">
+                API 키 · 토큰 함께 동기화
+              </p>
+              <p className="text-[12px] text-[var(--kora-text-muted)] leading-relaxed mt-0.5">
+                Gemini · OpenAI · Anthropic · OpenRouter, 일레븐랩스, HuggingFace · Civitai 키를 인증된 PC↔모바일 채널로 안전 병합합니다.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              data-testid="sync-api-tokens-toggle"
+              aria-checked={secretsEnabled}
+              disabled={!prefs.enabled}
+              onClick={() => saveRonaSyncPrefs({ syncApiTokens: !secretsEnabled })}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-45 ${
+                secretsEnabled ? 'bg-[var(--kora-accent)]' : 'bg-slate-400/40 dark:bg-white/15'
               }`}
-            />
-          </button>
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                  secretsEnabled ? 'translate-x-[22px]' : 'translate-x-[2px]'
+                }`}
+              />
+            </button>
+          </div>
+          <div
+            data-testid="sync-saved-api-keys-summary"
+            className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--kora-border)]/80"
+          >
+            {savedApiKeyLabels.length > 0 ? (
+              <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 px-2.5 py-1 rounded-lg bg-emerald-500/12 border border-emerald-500/25 text-[12px] font-medium text-emerald-700 dark:text-emerald-300 leading-snug">
+                <span className="font-semibold tabular-nums">저장됨 {savedApiKeyLabels.length}건:</span>
+                <span>{savedApiKeyLabels.map((lbl) => `${lbl} ✓`).join(' · ')}</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-500/10 text-[12px] font-medium text-[var(--kora-text-muted)]">
+                저장된 API 키 없음
+              </span>
+            )}
+          </div>
         </div>
 
         {/* 항목별 체크박스 */}
@@ -320,7 +387,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
         </div>
 
         {/* 상태 요약 및 지금 동기화 / 직전 동기화 되돌리기 버튼 */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-white/[0.06] text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-white/[0.06] text-[12px]">
           <div className="text-slate-600 dark:text-slate-300 space-y-0.5 min-w-0 flex-1">
             <div>
               마지막 동기화: <span className="font-mono">{formatLastSynced(state.lastSyncedAt)}</span> · 총{' '}

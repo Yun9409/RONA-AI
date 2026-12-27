@@ -81,6 +81,17 @@ export function isExternalCloudApiLlm(
   );
 }
 
+/**
+ * Allows Voice Studio management actions (status, catalog, model install, voice bank)
+ * whenever a PC server is configured, independent of external cloud LLM routing.
+ * Automatic chat STT/TTS routing isolation remains enforced in unifiedVoiceRouter.
+ */
+export function canAccessPcVoiceStudio(
+  settings: Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerEnabled'>
+): boolean {
+  return hasPcServerConfigured(settings);
+}
+
 // ───────────── LLM ─────────────
 
 export async function sendLocalLlmChat(
@@ -338,6 +349,17 @@ export function composePromptWithLanaPreset(
  * seamlessly falling back to per-model saved state (`sdPerModelSettings`) and `imgPromptPrefixPresets`
  * so Lana direct generation, Asset Studio, and Chat scene generation always stay in sync.
  */
+export function normalizeSdPerModelKey(isServer: boolean, modelId?: string | null): string {
+  const clean = (modelId || '').trim();
+  if (isServer) {
+    if (!clean) return 'server:__default__';
+    return clean.startsWith('server:') ? clean : `server:${clean}`;
+  }
+  if (!clean) return 'local:__default__';
+  if (clean.startsWith('local:') || clean.startsWith('server:')) return clean;
+  return `local:${clean}`;
+}
+
 export function resolveActiveLanaPrefixPreset(
   settings: EngineSettings
 ): ResolvedLanaPrefixPreset {
@@ -346,12 +368,12 @@ export function resolveActiveLanaPrefixPreset(
   const isServer = isPcServerImage(settings);
   const candidateKeys: string[] = [];
   if (isServer) {
-    if (settings.pcServerSdModelId) candidateKeys.push(`server:${settings.pcServerSdModelId}`);
+    if (settings.pcServerSdModelId) candidateKeys.push(normalizeSdPerModelKey(true, settings.pcServerSdModelId));
     candidateKeys.push('server:__default__');
   } else {
     if (studio.selectedModelId) {
+      candidateKeys.push(normalizeSdPerModelKey(false, studio.selectedModelId));
       candidateKeys.push(studio.selectedModelId);
-      candidateKeys.push(`local:${studio.selectedModelId}`);
     }
     candidateKeys.push('local:__default__');
   }
@@ -504,7 +526,12 @@ export function generateStudioImage(settings: EngineSettings, params: GenerateIm
     };
     return generateSdViaMobileNode(prepared.settings, prepared.params);
   }
-  if (isPcServerImage(prepared.settings)) return generatePcServerImage(prepared.settings, prepared.params);
+  if (
+    isPcServerImage(prepared.settings) ||
+    (isDesktopApp() && prepared.settings.imageBackend === 'sd')
+  ) {
+    return generatePcServerImage(prepared.settings, prepared.params);
+  }
   return coreGenerateStudioImage(prepareLocalSdExecutionSettings(prepared.settings), prepared.params);
 }
 

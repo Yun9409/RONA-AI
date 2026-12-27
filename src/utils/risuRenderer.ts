@@ -13,10 +13,13 @@ export interface ExtendedCbsEvalContext extends CbsEvalContext {
   hypaMemoryText?: string;
   activeModuleNames?: string[];
   globalVars?: Record<string, string>;
+  slotContent?: string;
+  slotMap?: Record<string, string>;
 }
 
 /**
  * Extended CBS evaluator wrapping `@rona/core-codecs`'s balanced AST evaluator with:
+ * - `{{slot}}` and `{{slot::key}}` macro expansion
  * - `{{hypamemory}}`, `{{memory}}`, `{{slot::memory}}` mapping
  * - `{{module_enabled::name}}` checks
  * - `{{setglobalvar::k::v}}` / `{{getglobalvar::k}}` support
@@ -37,6 +40,14 @@ export function evaluateRisuCbs(input: string, opts: ExtendedCbsEvalContext): st
     return '';
   });
 
+  // Support {{getglobalvar::k}}
+  if (/getglobalvar::/i.test(text)) {
+    text = text.replace(/\{\{\s*getglobalvar::([^:{}]+)\s*\}\}/gi, (_m, k: string) => {
+      const key = k.trim();
+      return opts.globalVars?.[key] ?? opts.vars[key] ?? '';
+    });
+  }
+
   // Support {{module_enabled::name}}
   if (/module_enabled::/i.test(text)) {
     const activeSet = new Set(
@@ -50,11 +61,24 @@ export function evaluateRisuCbs(input: string, opts: ExtendedCbsEvalContext): st
   // Run core balanced AST CBS evaluator ({{user}}, {{char}}, {{getvar}}, {{setvar}}, {{addvar}}, {{#if}}, {{#when}})
   let out = coreEvaluateRisuCbs(text, opts);
 
+  // Support {{slot::key}} (including memory) and bare {{slot}}
+  if (/\{\{\s*slot(?:|::[^{}]+)\s*\}\}/i.test(out)) {
+    out = out.replace(/\{\{\s*slot::([^{}]+)\s*\}\}/gi, (_m, rawKey: string) => {
+      const key = rawKey.trim().toLowerCase();
+      if (opts.slotMap && key in opts.slotMap) return opts.slotMap[key];
+      if (key === 'memory' && opts.hypaMemoryText !== undefined) return opts.hypaMemoryText;
+      return '';
+    });
+    if (opts.slotContent !== undefined) {
+      out = out.replace(/\{\{\s*slot\s*\}\}/gi, () => opts.slotContent ?? '');
+    }
+  }
+
   // Inject HypaMemory at preset-specified position ({{hypamemory}}, {{memory}}, {{slot::memory}})
   if (opts.hypaMemoryText !== undefined) {
     out = out.replace(
       /\{\{\s*(?:hypamemory|memory|slot::memory)\s*\}\}/gi,
-      opts.hypaMemoryText
+      () => opts.hypaMemoryText ?? ''
     );
   }
 

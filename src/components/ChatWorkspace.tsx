@@ -78,10 +78,16 @@ import type {
   VisionReversePromptResult,
 } from '../types/studio';
 import {
+  applyRisuModuleRegexScripts,
   compileActiveModulesBundle,
   isRisuModuleActiveForContext,
+  matchModuleLorebookEntries,
   resolveActiveRisuModules,
 } from '../utils/risuModuleStore';
+import {
+  applyPresetSamplingAndContext,
+  assemblePresetOrderedMessages,
+} from '../utils/risuChatPipeline';
 import {
   hasPresetMemoryMacro,
   maybeAutoSummarizeHypaAsync,
@@ -1438,15 +1444,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const ltmPromptBlock = presetUsesMemoryMacro
       ? ''
       : activeHypaText || formatLtmPromptBlock(resolvedLtmNodes);
-    const activeModuleLoreSection = risuModBundle.lorebook
-      .filter((l) => {
-        if (l.alwaysActive || l.constant) return true;
-        const hay = `${queryText} ${historySource
-          .slice(-4)
-          .map((m) => m.content)
-          .join(' ')}`.toLowerCase();
-        return (l.keys || []).some((k) => k && hay.includes(k.toLowerCase()));
-      })
+    const activeModuleLoreSection = matchModuleLorebookEntries(
+      risuModBundle.lorebook,
+      [...historySource.slice(-6).map((m) => m.content), queryText],
+      {
+        scanDepth: activeChar.loreSettings?.scanDepth ?? 6,
+        tokenBudget: activeChar.loreSettings?.tokenBudget ?? 1500,
+      }
+    )
       .map((l) => `[모듈 로어북: ${l.name}]\n${evalPromptCbs(l.content)}`)
       .join('\n\n');
 
@@ -2129,7 +2134,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   const runCompletionForHistory = async (
     historyToSend: ChatMessage[],
-    options?: { appendToLastAssistant?: boolean }
+    options?: { appendToLastAssistant?: boolean; isRegenerate?: boolean }
   ) => {
     if (!activeChar || !activeSession || sendingLockRef.current) return;
     sendingLockRef.current = true;
@@ -2185,9 +2190,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         [...historyToSend].reverse().find((m) => m.role === 'user')?.content || '';
       if (ltmSettings?.enabled && ltmSettings.hypaEnabled !== false && ltmMemories.length > 0) {
         try {
+          const validSessionIds = Object.values(sessionsByChar)
+            .flat()
+            .map((s) => s.id)
+            .filter(Boolean);
           const hypaRes = await selectHypaMemoryContextAsync({
             memories: ltmMemories,
             queryText: lastQueryForRun,
+            recentMessages: historyToSend.filter((m) => !m.disabled).map((m) => m.content),
+            validSessionIds,
+            effectiveContextSize: getEffectiveContextSizeForRuntime(settings),
             scope: 'solo',
             characterId: activeChar.id,
             sessionId: activeSession?.id,
@@ -2218,7 +2230,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       const hasVisionInput = apiMessages.some(
         (m) => Boolean(m.images && m.images.length > 0)
       );
-      const baseChatSettings = applyPresetSampling(settings, activePreset);
+      const baseChatSettings = applyPresetSamplingAndContext(settings, activePreset);
       const effectiveChatSettings: EngineSettings = resolveEffectiveSettingsForCustomAgent(
         baseChatSettings,
         activeCustomAgent,
@@ -2251,12 +2263,43 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             activeLocalDisplayName
           )
         : effectiveChatSettings.llmModelName || '';
+      const presetOrdered = assemblePresetOrderedMessages({
+        preset: activePreset,
+        historyMessages: apiMessages,
+        evalCbs: (raw) =>
+          evaluateRisuCbs(raw, {
+            charName: effectiveCharName,
+            userName: effectiveUserName,
+            assets: [...(activeChar.assets || []), ...risuModBundle.assets],
+            vars: {
+              ...(activeChar.risuVars || {}),
+              ...(activeSession?.scriptState || {}),
+              ...mergedToggleValues,
+            },
+            role: 'system',
+            card: activeChar,
+            personaDesc: activePersona?.description || '',
+            authorNote: activeSession?.authorNote || '',
+            globalNote: activeChar.replaceGlobalNote?.trim() || activePreset?.postHistory || '',
+            activeModuleNames: risuModBundle.enabledModuleNames,
+            ...(turnHypaMemoryRef.current !== undefined ? { hypaMemoryText: turnHypaMemoryRef.current } : {}),
+          }),
+        charDescription: activeChar.description || '',
+        personaBlock: activePersona?.description || '',
+        memoryBlock: turnHypaMemoryRef.current || '',
+        globalNote: activeChar.replaceGlobalNote?.trim() || activePreset?.postHistory || '',
+        jailbreakPrompt: activePreset?.jailbreakPrompt || '',
+        authorNote: activeSession?.authorNote || '',
+        prefill: activePreset?.prefill || '',
+        baseStaticSystemPrompt: promptBundleForRun.staticSystemPrompt,
+        dynamicTurnContext: promptBundleForRun.dynamicTurnContext,
+      });
       const kvPromptApplied = applyDynamicTurnContextForKvPrefix({
         isKvPrefixCached: isKvCachedRuntimeForRun,
         customAgentPromptBlock,
-        staticSystemPrompt: promptBundleForRun.staticSystemPrompt,
-        dynamicTurnContext: promptBundleForRun.dynamicTurnContext,
-        apiMessages,
+        staticSystemPrompt: presetOrdered.systemPrompt,
+        dynamicTurnContext: presetOrdered.hasExplicitChatOrder ? '' : promptBundleForRun.dynamicTurnContext,
+        apiMessages: presetOrdered.messages,
       });
       const systemPromptForRun = kvPromptApplied.systemPromptForRun;
       apiMessages.splice(0, apiMessages.length, ...kvPromptApplied.apiMessages);
@@ -2847,10 +2890,26 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         return;
       }
 
-      const rawPostProcessed = applyRegexScripts(
+      const rawPostProcessed = applyRisuModuleRegexScripts(
         localRes.text,
         allRegexScripts,
-        'editoutput'
+        'editoutput',
+        {
+          isRegenerate: Boolean(options?.isRegenerate),
+          cbsCtx: {
+            charName: effectiveCharName,
+            userName: effectiveUserName,
+            assets: [...(activeChar.assets || []), ...risuModBundle.assets],
+            vars: {
+              ...(activeChar.risuVars || {}),
+              ...(activeSession?.scriptState || {}),
+              ...mergedToggleValues,
+            },
+            role: 'char',
+            card: activeChar,
+            activeModuleNames: risuModBundle.enabledModuleNames,
+          },
+        }
       );
       const emotionEngineOn = effectiveChatSettings.emotionEngineEnabled !== false;
       const parsedEmotionResult = parseEmotionAndCleanText(rawPostProcessed, {
@@ -3068,6 +3127,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               { id: activeChar.id, name: effectiveCharName, kind: 'char' },
             ],
             models,
+            regexScripts: allRegexScripts,
+            isRegenerate: Boolean(options?.isRegenerate),
           })
             .then((node) => {
               if (!node) return;
@@ -3397,10 +3458,25 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     ) {
       return;
     }
-    const processedInput = applyRegexScripts(
+    const processedInput = applyRisuModuleRegexScripts(
       rawDraft,
       allRegexScripts,
-      'editinput'
+      'editinput',
+      {
+        cbsCtx: {
+          charName: effectiveCharName,
+          userName: effectiveUserName,
+          assets: [...(activeChar.assets || []), ...risuModBundle.assets],
+          vars: {
+            ...(activeChar.risuVars || {}),
+            ...(activeSession?.scriptState || {}),
+            ...mergedToggleValues,
+          },
+          role: 'user',
+          card: activeChar,
+          activeModuleNames: risuModBundle.enabledModuleNames,
+        },
+      }
     );
     const attachedForTurn = pendingChatImage || undefined;
     const metaForTurn = attachedForTurn ? pendingChatImageMeta || undefined : undefined;
@@ -3550,7 +3626,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       ...(clampLtmPatchForMessages(trimmed) || {}),
       deletedMessages,
     });
-    await runCompletionForHistory(trimmed);
+    await runCompletionForHistory(trimmed, { isRegenerate: true });
   };
 
   const handleContinueLast = async () => {

@@ -1,6 +1,7 @@
 import '../adapters/bootstrapCodecs';
+import { RPACK_DECODE_MAP } from '@rona/core-codecs';
 export * from '@rona/core-codecs';
-import type { PresetToggle } from '../types/studio';
+import type { PresetToggle, RisuPreset } from '../types/studio';
 
 function isInteractiveToggleKind(kind?: PresetToggle['kind']): boolean {
   return kind === 'boolean' || kind === 'select' || kind === 'text' || kind === 'number' || !kind;
@@ -266,4 +267,228 @@ export function parseRisuCustomToggles(
   }
 
   return { toggles, initialValues };
+}
+
+const RPACK_ENCODE_MAP = (() => {
+  const inv = new Uint8Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    inv[RPACK_DECODE_MAP[i]] = i;
+  }
+  return inv;
+})();
+
+export function encodeRPack(bytes: Uint8Array): Uint8Array {
+  const out = new Uint8Array(bytes.length);
+  for (let i = 0; i < bytes.length; i += 1) {
+    out[i] = RPACK_ENCODE_MAP[bytes[i]];
+  }
+  return out;
+}
+
+export function encodeMsgpack(value: unknown): Uint8Array {
+  const encoder = new TextEncoder();
+  const chunks: number[] = [];
+
+  const pushUint16 = (n: number) => {
+    chunks.push((n >>> 8) & 0xff, n & 0xff);
+  };
+  const pushUint32 = (n: number) => {
+    chunks.push((n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff);
+  };
+  const pushFloat64 = (n: number) => {
+    const buf = new ArrayBuffer(8);
+    new DataView(buf).setFloat64(0, n, false);
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < 8; i += 1) chunks.push(bytes[i]);
+  };
+
+  const write = (v: unknown) => {
+    if (v === null || v === undefined) {
+      chunks.push(0xc0);
+      return;
+    }
+    if (typeof v === 'boolean') {
+      chunks.push(v ? 0xc3 : 0xc2);
+      return;
+    }
+    if (typeof v === 'number') {
+      if (!Number.isFinite(v)) {
+        chunks.push(0xc0);
+        return;
+      }
+      if (Number.isInteger(v)) {
+        if (v >= 0 && v <= 0x7f) {
+          chunks.push(v);
+        } else if (v >= -32 && v < 0) {
+          chunks.push(v & 0xff);
+        } else if (v >= 0 && v <= 0xff) {
+          chunks.push(0xcc, v);
+        } else if (v >= 0 && v <= 0xffff) {
+          chunks.push(0xcd);
+          pushUint16(v);
+        } else if (v >= 0 && v <= 0xffffffff) {
+          chunks.push(0xce);
+          pushUint32(v);
+        } else if (v >= -128 && v < 0) {
+          chunks.push(0xd0, v & 0xff);
+        } else if (v >= -32768 && v < 0) {
+          chunks.push(0xd1);
+          pushUint16(v & 0xffff);
+        } else if (v >= -2147483648 && v < 0) {
+          chunks.push(0xd2);
+          pushUint32(v >>> 0);
+        } else {
+          chunks.push(0xcb);
+          pushFloat64(v);
+        }
+        return;
+      }
+      chunks.push(0xcb);
+      pushFloat64(v);
+      return;
+    }
+    if (typeof v === 'string') {
+      const bytes = encoder.encode(v);
+      const len = bytes.length;
+      if (len <= 31) {
+        chunks.push(0xa0 | len);
+      } else if (len <= 0xff) {
+        chunks.push(0xd9, len);
+      } else if (len <= 0xffff) {
+        chunks.push(0xda);
+        pushUint16(len);
+      } else {
+        chunks.push(0xdb);
+        pushUint32(len);
+      }
+      for (let i = 0; i < len; i += 1) chunks.push(bytes[i]);
+      return;
+    }
+    if (v instanceof Uint8Array) {
+      const len = v.length;
+      if (len <= 0xff) {
+        chunks.push(0xc4, len);
+      } else if (len <= 0xffff) {
+        chunks.push(0xc5);
+        pushUint16(len);
+      } else {
+        chunks.push(0xc6);
+        pushUint32(len);
+      }
+      for (let i = 0; i < len; i += 1) chunks.push(v[i]);
+      return;
+    }
+    if (Array.isArray(v)) {
+      const len = v.length;
+      if (len <= 15) {
+        chunks.push(0x90 | len);
+      } else if (len <= 0xffff) {
+        chunks.push(0xdc);
+        pushUint16(len);
+      } else {
+        chunks.push(0xdd);
+        pushUint32(len);
+      }
+      for (let i = 0; i < len; i += 1) write(v[i]);
+      return;
+    }
+    if (typeof v === 'object') {
+      const entries = Object.entries(v as Record<string, unknown>).filter(([, val]) => val !== undefined);
+      const len = entries.length;
+      if (len <= 15) {
+        chunks.push(0x80 | len);
+      } else if (len <= 0xffff) {
+        chunks.push(0xde);
+        pushUint16(len);
+      } else {
+        chunks.push(0xdf);
+        pushUint32(len);
+      }
+      for (const [k, val] of entries) {
+        write(k);
+        write(val);
+      }
+      return;
+    }
+    chunks.push(0xc0);
+  };
+
+  write(value);
+  return new Uint8Array(chunks);
+}
+
+export async function encryptRisuAesGcm(plainBytes: Uint8Array): Promise<Uint8Array> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error('WebCrypto SubtleCrypto를 사용할 수 없는 환경입니다.');
+  }
+  const keyBytes = await subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode('risupreset')
+  );
+  const cryptoKey = await subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'AES-GCM' },
+    false,
+    ['encrypt']
+  );
+  const iv = new Uint8Array(12);
+  const copy = new Uint8Array(plainBytes.byteLength);
+  copy.set(plainBytes);
+  const cipher = await subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, copy);
+  return new Uint8Array(cipher);
+}
+
+export function buildRisuPresetExportObject(preset: RisuPreset): Record<string, unknown> {
+  const ov = preset.samplingOverrides || {};
+  return {
+    name: preset.name,
+    mainPrompt: preset.systemTemplate || '',
+    globalNote: preset.postHistory || '',
+    jailbreak: preset.jailbreakPrompt || '',
+    assistantPrefill: preset.prefill || '',
+    customPromptTemplateToggle: preset.customToggleSpec || '',
+    ...(ov.temperature !== undefined ? { temperature: Math.round(ov.temperature * 100) } : {}),
+    ...(ov.topP !== undefined ? { top_p: ov.topP } : {}),
+    ...(ov.topK !== undefined ? { top_k: ov.topK } : {}),
+    ...(ov.minP !== undefined ? { min_p: ov.minP } : {}),
+    ...(ov.repeatPenalty !== undefined ? { repetitionPenalty: ov.repeatPenalty } : {}),
+    ...(ov.frequencyPenalty !== undefined ? { frequencyPenalty: Math.round(ov.frequencyPenalty * 100) } : {}),
+    ...(ov.presencePenalty !== undefined ? { PresencePenalty: Math.round(ov.presencePenalty * 100) } : {}),
+    ...(ov.maxTokens !== undefined ? { maxResponse: ov.maxTokens } : {}),
+    ...(ov.maxContext !== undefined ? { maxContext: ov.maxContext } : {}),
+    promptTemplate: (preset.promptBlocks || []).map((b) => ({
+      name: b.name,
+      role: b.role || 'system',
+      type: b.type || 'plain',
+      text: b.content || '',
+      enabled: b.enabled !== false,
+    })),
+    regex: (preset.regexScripts || []).map((r) => ({
+      comment: r.name,
+      type: r.phase,
+      in: r.pattern,
+      flag: r.flags || 'g',
+      out: r.replacement,
+      disabled: !r.enabled,
+    })),
+    toggleValues: preset.toggleValues || {},
+  };
+}
+
+/**
+ * Encodes a RisuPreset into an authentic `.risup` binary container
+ * (MsgPack -> AES-GCM('risupreset') -> outer MsgPack -> RPack) compatible with `decodeRisupContainer`.
+ */
+export async function encodeRisupContainer(preset: RisuPreset): Promise<Uint8Array> {
+  const innerObj = buildRisuPresetExportObject(preset);
+  const innerBytes = encodeMsgpack(innerObj);
+  const cipherBytes = await encryptRisuAesGcm(innerBytes);
+  const outerBytes = encodeMsgpack({
+    presetVersion: 2,
+    type: 'preset',
+    preset: cipherBytes,
+  });
+  return encodeRPack(outerBytes);
 }

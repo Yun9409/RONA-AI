@@ -47,7 +47,8 @@ import {
   stopUnifiedTts,
 } from '../utils/unifiedVoiceRouter';
 import { base64ToArrayBuffer } from '../utils/elevenLabsAudioConditioner';
-import { parseRisuPresetFile } from '../utils/fileParsers';
+import { parseRisuPresetBytes, parseRisuPresetFile } from '../utils/fileParsers';
+import { encodeRisupContainer } from '../utils/risupCodec';
 import { summarizeTurnsWithLtmRouting, type LtmTurnInput } from '../utils/ltmEngine';
 
 export interface DomainRpcV15Deps {
@@ -775,6 +776,58 @@ export async function handleDomainV15ExtensionRpc(
             jsonText: JSON.stringify(found, null, 2),
           },
         };
+      }
+
+      case 'presets.importPresetFile': {
+        const fileName = String(params.fileName || 'preset.risup');
+        const base64 = String(params.base64 || '').trim();
+        if (!base64) {
+          return { handled: true, result: { ok: false, error: '가져올 파일 데이터가 비어 있습니다.' } };
+        }
+        try {
+          const cleanB64 = base64.includes(',') ? base64.slice(base64.indexOf(',') + 1) : base64;
+          const rawStr = atob(cleanB64);
+          const bytes = new Uint8Array(rawStr.length);
+          for (let i = 0; i < rawStr.length; i += 1) bytes[i] = rawStr.charCodeAt(i);
+          const parsed = await parseRisuPresetBytes(bytes, fileName);
+          deps.onAddPreset?.(parsed);
+          return { handled: true, result: { ok: true, preset: parsed } };
+        } catch (err) {
+          return {
+            handled: true,
+            result: { ok: false, error: err instanceof Error ? err.message : '프리셋 파일을 읽지 못했습니다.' },
+          };
+        }
+      }
+
+      case 'presets.exportPresetRisup': {
+        const id = String(params.id || '');
+        const found = presets.find((p) => p.id === id);
+        if (!found) {
+          return { handled: true, result: { ok: false, error: '내보낼 프리셋을 찾지 못했습니다.' } };
+        }
+        try {
+          const encoded = await encodeRisupContainer(found);
+          let binary = '';
+          const step = 0x8000;
+          for (let i = 0; i < encoded.length; i += step) {
+            binary += String.fromCharCode(...encoded.subarray(i, i + step));
+          }
+          const safeName = found.name.replace(/[^\w\uAC00-\uD7A3.-]+/g, '_') || 'preset';
+          return {
+            handled: true,
+            result: {
+              ok: true,
+              fileName: `${safeName}.risup`,
+              base64: btoa(binary),
+            },
+          };
+        } catch (err) {
+          return {
+            handled: true,
+            result: { ok: false, error: err instanceof Error ? err.message : '프리셋 내보내기에 실패했습니다.' },
+          };
+        }
       }
     }
   }

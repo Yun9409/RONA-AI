@@ -40,6 +40,7 @@ import {
   conditionAudioFileInBrowser,
   deleteLocalVoiceBlob,
   listLocalVoiceBlobs,
+  reconcileVoiceBankWithPcServer,
   registerConditionedVoice,
   syncLocalVoiceBlobToPcServer,
   type ConditionedReferenceAudio,
@@ -54,7 +55,7 @@ import {
   type PcVoiceBankEntry,
 } from '../utils/mobileNodeClient';
 import { hasPcServerConfigured } from '../utils/pcServerClient';
-import { isExternalCloudApiLlm } from '../utils/pcServerRouting';
+import { canAccessPcVoiceStudio } from '../utils/pcServerRouting';
 import {
   getEffectiveVoiceRouting,
   speakWithUnifiedTts,
@@ -173,7 +174,8 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
 
   const profile: CharacterVoiceProfile = character.voiceProfile ?? { mode: 'inherit' };
   const voiceRouting = getEffectiveVoiceRouting(settings);
-  const pcReady = hasPcServerConfigured(settings) && !isExternalCloudApiLlm(settings);
+  const lastSyncedElKeyRef = useRef<string>(voiceRouting.elevenLabsApiKey?.trim() || '');
+  const pcReady = canAccessPcVoiceStudio(settings);
 
   const [pcVoices, setPcVoices] = useState<PcVoiceBankEntry[]>([]);
   const [localVoices, setLocalVoices] = useState<LocalVoiceBankRecord[]>([]);
@@ -312,6 +314,14 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
   const refreshVoiceBanks = useCallback(async () => {
     setLoadingBank(true);
     try {
+      if (pcReady) {
+        const reconciled = await reconcileVoiceBankWithPcServer(settings).catch(() => null);
+        if (reconciled) {
+          setLocalVoices(reconciled.locals);
+          setPcVoices(reconciled.pcVoices);
+          return;
+        }
+      }
       const [locals, pcRes] = await Promise.all([
         listLocalVoiceBlobs().catch(() => [] as LocalVoiceBankRecord[]),
         pcReady ? fetchPcVoiceBank(settings).catch(() => null) : Promise.resolve(null),
@@ -332,10 +342,20 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
   }, [refreshVoiceBanks]);
 
   useEffect(() => {
-    const key = voiceRouting.elevenLabsApiKey?.trim();
-    if (key && autoLoadedElKeyRef.current !== key) {
-      autoLoadedElKeyRef.current = key;
+    const key = voiceRouting.elevenLabsApiKey?.trim() || '';
+    if (!key) {
+      lastSyncedElKeyRef.current = '';
+      return;
+    }
+    const syncKeyChanged = lastSyncedElKeyRef.current !== key;
+    if (syncKeyChanged) {
+      lastSyncedElKeyRef.current = key;
+      setElApiKey((prev) => (prev === key ? prev : key));
+    } else {
       setElApiKey((prev) => (prev ? prev : key));
+    }
+    if (autoLoadedElKeyRef.current !== key) {
+      autoLoadedElKeyRef.current = key;
       void handleLoadElevenLabsVoices({ apiKey: key, silent: true });
     }
   }, [voiceRouting.elevenLabsApiKey, handleLoadElevenLabsVoices]);

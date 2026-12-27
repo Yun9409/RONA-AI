@@ -17,6 +17,7 @@ import type {
   RpgMakerGameEntry,
   RpgMakerPlayerPrefs,
   SdModelConfig,
+  SdModelWorkState,
   SdTriState,
   UserPersona,
 } from '../types/studio';
@@ -93,7 +94,7 @@ import {
   runWithImageBackendLifecycle,
   runWithLocalLlmLifecycle,
 } from '../utils/onDeviceLifecycle';
-import { sanitizeHiresUpscalerModelStem } from '../utils/pcServerRouting';
+import { normalizeSdPerModelKey, sanitizeHiresUpscalerModelStem } from '../utils/pcServerRouting';
 import {
   deleteWebRpgMakerGame,
   loadRpgMakerLibrary,
@@ -820,12 +821,12 @@ export async function buildSdStudioSnapshot(
     }
   }
   const isServerImg = isPcServerImage(settings);
-  const activeModelId = isServerImg
-    ? settings.pcServerSdModelId
-      ? `server:${settings.pcServerSdModelId}`
-      : 'server:__default__'
-    : studio.selectedModelId || selected?.id || 'local:__default__';
-  const activeWork = activeModelId ? studio.sdPerModelSettings?.[activeModelId] : undefined;
+  const rawActiveId = isServerImg ? settings.pcServerSdModelId : studio.selectedModelId || selected?.id;
+  const activeModelId = normalizeSdPerModelKey(isServerImg, rawActiveId);
+  const legacyLocalId = !isServerImg ? (studio.selectedModelId || selected?.id || '').trim() : '';
+  const activeWork =
+    studio.sdPerModelSettings?.[activeModelId] ??
+    (legacyLocalId ? studio.sdPerModelSettings?.[legacyLocalId] : undefined);
   const effectivePrefixPresets =
     Array.isArray(settings.imgPromptPrefixPresets) && settings.imgPromptPrefixPresets.length > 0
       ? settings.imgPromptPrefixPresets
@@ -908,6 +909,7 @@ export async function buildSdStudioSnapshot(
     offloadParamsToCpu: selected?.offloadParamsToCpu || 'default',
     keepClipOnCpu: selected?.keepClipOnCpu || 'default',
     keepVaeOnCpu: selected?.keepVaeOnCpu || 'default',
+    sdPerModelSettings: (studio.sdPerModelSettings || {}) as unknown as Record<string, Record<string, unknown>>,
     activeGeneration: getHostBridgeImageGenerationSnapshot(),
     serverBaseUrl: serverIntegrationEnabled ? resolvePcServerBase(settings) : '',
     serverSelectedModelId: settings.pcServerSdModelId || '',
@@ -1144,7 +1146,10 @@ function startHostBridgeImageGeneration(input: {
             const iterStudio = resolveSdStudioSettings(input.effSettings.sdStudio);
             const isMobileNodeTarget =
               isDesktopApp() && input.effSettings.desktopImageTarget === 'mobile_node';
-            const isPcServerTarget = isPcServerImage(input.effSettings) && !isMobileNodeTarget;
+            const isPcServerTarget =
+              (isPcServerImage(input.effSettings) ||
+                (isDesktopApp() && input.effSettings.imageBackend === 'sd')) &&
+              !isMobileNodeTarget;
             const isServerTarget = isPcServerTarget || isMobileNodeTarget;
             const isExternalA1111 =
               !isServerTarget &&
@@ -2534,28 +2539,35 @@ export function createRonaHostBridge(
       sdStudio: mergedStudio,
     };
     const isServerImg = isPcServerImage(mergedSettings);
-    const activeId = isServerImg
+    const rawActiveId = isServerImg
       ? mergedSettings.pcServerSdModelId
-        ? `server:${mergedSettings.pcServerSdModelId}`
-        : 'server:__default__'
-      : mergedStudio.selectedModelId || getSelectedSdModelConfig(mergedSettings)?.id || 'local:__default__';
+      : mergedStudio.selectedModelId || getSelectedSdModelConfig(mergedSettings)?.id;
+    const activeId = normalizeSdPerModelKey(isServerImg, rawActiveId);
     if (!activeId) return patch;
     const extracted = extractSdModelWorkStateFromSettings(mergedSettings);
+    const legacyLocalId = !isServerImg
+      ? (mergedStudio.selectedModelId || getSelectedSdModelConfig(mergedSettings)?.id || '').trim()
+      : '';
+    const existingEntry =
+      mergedStudio.sdPerModelSettings?.[activeId] ??
+      (legacyLocalId ? mergedStudio.sdPerModelSettings?.[legacyLocalId] : undefined);
     const resolvedPrefixId =
       promptPrefixIdOverride !== undefined
         ? promptPrefixIdOverride
-        : extracted.promptPrefixId || mergedStudio.sdPerModelSettings?.[activeId]?.promptPrefixId || '';
+        : extracted.promptPrefixId || existingEntry?.promptPrefixId || '';
+    const nextPerModelMap: Record<string, SdModelWorkState> = {
+      ...(mergedStudio.sdPerModelSettings || {}),
+      [activeId]: {
+        ...extracted,
+        promptPrefixId: resolvedPrefixId,
+        updatedAt: new Date().toISOString(),
+      },
+    };
     return {
       ...patch,
       sdStudio: {
         ...mergedStudio,
-        sdPerModelSettings: {
-          ...(mergedStudio.sdPerModelSettings || {}),
-          [activeId]: {
-            ...extracted,
-            promptPrefixId: resolvedPrefixId,
-          },
-        },
+        sdPerModelSettings: nextPerModelMap,
       },
     };
   };
@@ -2897,12 +2909,89 @@ export function createRonaHostBridge(
           if (typeof params.imageBackend === 'string' && validBackends.includes(params.imageBackend as ImageBackendMode)) {
             patch.imageBackend = params.imageBackend as ImageBackendMode;
           }
-          const serverRequested = params.imageBackend === 'server' && isPcServerFeatureEnabled(base);
+          const serverRequested =
+            (params.imageBackend === 'server' && isPcServerFeatureEnabled(base)) ||
+            (isDesktopApp() && params.imageBackend === 'sd');
           if (serverRequested) {
             patch.imageBackend = 'custom_api';
             patch.pcServerImageActive = true;
           } else if (params.imageBackend === 'server' && !isPcServerFeatureEnabled(base)) {
             patch.imageBackend = 'sd';
+          }
+          if (params.sdPerModelSettings && typeof params.sdPerModelSettings === 'object' && !Array.isArray(params.sdPerModelSettings)) {
+            const curStudioForMerge = patch.sdStudio ? resolveSdStudioSettings(patch.sdStudio) : studio;
+            const mergedPerModel: Record<string, SdModelWorkState> = {
+              ...(curStudioForMerge.sdPerModelSettings || {}),
+            };
+            const toEpoch = (v: unknown): number => {
+              if (typeof v === 'number' && Number.isFinite(v)) return v;
+              if (typeof v === 'string' && v.trim()) {
+                const parsed = Date.parse(v);
+                if (Number.isFinite(parsed)) return parsed;
+              }
+              return 0;
+            };
+            const fallbackWork = extractSdModelWorkStateFromSettings(base);
+            for (const [rawKey, rawVal] of Object.entries(params.sdPerModelSettings as Record<string, unknown>)) {
+              if (!rawKey || !rawVal || typeof rawVal !== 'object' || Array.isArray(rawVal)) continue;
+              const v = rawVal as Record<string, unknown>;
+              const normKey = normalizeSdPerModelKey(rawKey.startsWith('server:'), rawKey);
+              const existing = mergedPerModel[normKey];
+              const existingTs = existing ? toEpoch(existing.updatedAt) : 0;
+              const incomingTs = toEpoch(v.updatedAt);
+              if (existing && existingTs > incomingTs) continue;
+              const rawLoras = Array.isArray(v.loras)
+                ? v.loras
+                : Array.isArray(v.activeLoras)
+                  ? v.activeLoras
+                  : undefined;
+              const mappedLoras: ActiveLoraItem[] = rawLoras
+                ? rawLoras
+                    .filter((l): l is Record<string, unknown> => Boolean(l && typeof l === 'object'))
+                    .map((l) => ({
+                      id: typeof l.id === 'string' ? l.id : typeof l.path === 'string' ? l.path : String(l.name || ''),
+                      name: typeof l.name === 'string' ? l.name : '',
+                      weight: typeof l.weight === 'number' && Number.isFinite(l.weight) ? l.weight : 0.8,
+                      enabled: l.enabled !== false,
+                      ...(typeof l.path === 'string' && l.path ? { filePath: l.path } : {}),
+                    }))
+                    .filter((l) => Boolean(l.id))
+                : existing?.loras || fallbackWork.loras;
+              const baseWork = existing || fallbackWork;
+              mergedPerModel[normKey] = {
+                ...baseWork,
+                ...(typeof v.prompt === 'string' ? { prompt: v.prompt } : {}),
+                ...(typeof v.negativePrompt === 'string' ? { negativePrompt: v.negativePrompt } : {}),
+                ...(typeof v.promptPrefixId === 'string' ? { promptPrefixId: v.promptPrefixId } : {}),
+                ...(typeof v.promptPrefixText === 'string' ? { promptPrefixText: v.promptPrefixText } : {}),
+                ...(typeof v.width === 'number' && Number.isFinite(v.width) ? { width: Math.round(v.width) } : {}),
+                ...(typeof v.height === 'number' && Number.isFinite(v.height) ? { height: Math.round(v.height) } : {}),
+                ...(typeof v.steps === 'number' && Number.isFinite(v.steps) ? { steps: Math.round(v.steps) } : {}),
+                ...(typeof v.cfgScale === 'number' && Number.isFinite(v.cfgScale) ? { cfgScale: v.cfgScale } : {}),
+                ...(typeof v.sampler === 'string' && v.sampler ? { sampler: v.sampler } : {}),
+                ...(typeof v.scheduler === 'string' && v.scheduler ? { scheduler: v.scheduler } : {}),
+                ...(typeof v.hiresFixEnabled === 'boolean' || v.hiresFixScale !== undefined || typeof v.hiresFixDenoise === 'number' || typeof v.hiresFixSteps === 'number'
+                  ? {
+                      hiresFix: {
+                        ...baseWork.hiresFix,
+                        ...(typeof v.hiresFixEnabled === 'boolean' ? { enabled: v.hiresFixEnabled ? 'on' : 'off' } : {}),
+                        ...(v.hiresFixScale !== undefined ? { scale: normalizeHiresFixScale(v.hiresFixScale as number) } : {}),
+                        ...(typeof v.hiresFixDenoise === 'number' ? { denoisingStrength: clampHiresFixDenoise(v.hiresFixDenoise) } : {}),
+                        ...(typeof v.hiresFixSteps === 'number' ? { steps: normalizeHiresFixStepsInput(v.hiresFixSteps) } : {}),
+                      },
+                    }
+                  : {}),
+                loras: mappedLoras,
+                updatedAt:
+                  typeof v.updatedAt === 'string' && v.updatedAt.trim()
+                    ? v.updatedAt.trim()
+                    : new Date(incomingTs || Date.now()).toISOString(),
+              };
+            }
+            patch.sdStudio = {
+              ...curStudioForMerge,
+              sdPerModelSettings: mergedPerModel,
+            };
           }
           if (
             params.desktopImageTarget === 'local_cuda' ||
@@ -3025,23 +3114,24 @@ export function createRonaHostBridge(
           if (params.imageBackend !== undefined && prevServerActive !== serverWillBeActive) {
             const curStudio = patch.sdStudio ? resolveSdStudioSettings(patch.sdStudio) : studio;
             const nextPerModel = { ...(curStudio.sdPerModelSettings || {}) };
-            const prevModeKey = prevServerActive
-              ? prevServerModelId
-                ? `server:${prevServerModelId}`
-                : 'server:__default__'
-              : prevLocalModelId || 'local:__default__';
-            const targetModeKey = serverWillBeActive
-              ? nextServerModelId
-                ? `server:${nextServerModelId}`
-                : 'server:__default__'
-              : prevLocalModelId || 'local:__default__';
+            const prevModeKey = normalizeSdPerModelKey(
+              prevServerActive,
+              prevServerActive ? prevServerModelId : prevLocalModelId
+            );
+            const targetModeKey = normalizeSdPerModelKey(
+              serverWillBeActive,
+              serverWillBeActive ? nextServerModelId : prevLocalModelId
+            );
             const prevExisting = nextPerModel[prevModeKey];
             const prevExtracted = extractSdModelWorkStateFromSettings(base);
             nextPerModel[prevModeKey] = {
               ...prevExtracted,
               promptPrefixId: prevExtracted.promptPrefixId || prevExisting?.promptPrefixId || '',
+              updatedAt: new Date().toISOString(),
             };
-            const targetState = nextPerModel[targetModeKey];
+            const targetState =
+              nextPerModel[targetModeKey] ??
+              (!serverWillBeActive && prevLocalModelId ? nextPerModel[prevLocalModelId] : undefined);
             if (targetState) {
               if (params.prompt === undefined) patch.imgPositivePrompt = targetState.prompt;
               if (params.promptPrefixText === undefined) patch.imgPromptPrefix = targetState.promptPrefixText;
@@ -3093,14 +3183,17 @@ export function createRonaHostBridge(
           ) {
             const curStudio = patch.sdStudio ? resolveSdStudioSettings(patch.sdStudio) : studio;
             const nextPerModel = { ...(curStudio.sdPerModelSettings || {}) };
-            const prevKey = `server:${prevServerModelId}`;
+            const prevKey = normalizeSdPerModelKey(true, prevServerModelId);
             const prevExisting = nextPerModel[prevKey];
             const prevExtracted = extractSdModelWorkStateFromSettings(base);
             nextPerModel[prevKey] = {
               ...prevExtracted,
               promptPrefixId: prevExtracted.promptPrefixId || prevExisting?.promptPrefixId || '',
+              updatedAt: new Date().toISOString(),
             };
-            const targetServerState = nextServerModelId ? nextPerModel[`server:${nextServerModelId}`] : undefined;
+            const targetServerState = nextServerModelId
+              ? nextPerModel[normalizeSdPerModelKey(true, nextServerModelId)]
+              : undefined;
             if (targetServerState) {
               if (params.prompt === undefined) patch.imgPositivePrompt = targetServerState.prompt;
               if (params.promptPrefixText === undefined) patch.imgPromptPrefix = targetServerState.promptPrefixText;
@@ -3187,7 +3280,9 @@ export function createRonaHostBridge(
           if (!prompt.trim()) throw new Error('이미지 프롬프트가 비어 있습니다.');
           let base = options.getSettings();
           const serverRequestedGen =
-            params.backend === 'server' || (typeof params.backend !== 'string' && isPcServerImage(base));
+            params.backend === 'server' ||
+            (isDesktopApp() && params.backend === 'sd') ||
+            (typeof params.backend !== 'string' && isPcServerImage(base));
           if (!serverRequestedGen && typeof params.modelId === 'string' && params.modelId.trim()) {
             const studio = resolveSdStudioSettings(base.sdStudio);
             const targetModel = studio.models.find((m) => m.id === params.modelId);
@@ -4418,6 +4513,7 @@ export function createRonaHostBridge(
           const nextModels = studio.models.filter((m) => m.id !== modelId);
           const nextPerModel = { ...(studio.sdPerModelSettings || {}) };
           delete nextPerModel[modelId];
+          delete nextPerModel[normalizeSdPerModelKey(false, modelId)];
           const clearedSelected = studio.selectedModelId === modelId;
           let deletePatch: Partial<EngineSettings>;
           if (clearedSelected && nextModels.length > 0) {

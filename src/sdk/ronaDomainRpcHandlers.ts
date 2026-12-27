@@ -75,6 +75,7 @@ import {
   deleteLocalVoiceBlob,
   getLocalVoiceBlob,
   listLocalVoiceBlobs,
+  reconcileVoiceBankWithPcServer,
   registerConditionedVoice,
   renameLocalVoiceBlob,
   syncLocalVoiceBlobToPcServer,
@@ -175,7 +176,7 @@ import {
   unregisterBackgroundLlmController,
 } from '../utils/onDeviceLifecycle';
 import { fetchPcServerStatus, hasPcServerConfigured } from '../utils/pcServerClient';
-import { isExternalCloudApiLlm } from '../utils/pcServerRouting';
+import { canAccessPcVoiceStudio, isExternalCloudApiLlm } from '../utils/pcServerRouting';
 import { recordSyncDeletion } from '../utils/ronaSyncClient';
 import {
   flushAllPendingPersistedWrites,
@@ -681,7 +682,7 @@ export async function handleDomainExtensionRpc(
     const isAndroid = isNativeAndroidApp();
     const pcConfigured = hasPcServerConfigured(settings);
     const externalIsolated = isExternalCloudApiLlm(settings);
-    const pcAllowed = pcConfigured && !externalIsolated;
+    const pcAllowed = canAccessPcVoiceStudio(settings);
 
     switch (method) {
       case 'voice.getStatus': {
@@ -936,10 +937,15 @@ export async function handleDomainExtensionRpc(
       }
 
       case 'voice.listVoiceBank': {
-        const [locals, pcRes] = await Promise.all([
-          listLocalVoiceBlobs().catch(() => []),
-          pcAllowed ? fetchPcVoiceBank(settings).catch(() => null) : Promise.resolve(null),
-        ]);
+        const reconciled = pcAllowed
+          ? await reconcileVoiceBankWithPcServer(settings).catch(() => null)
+          : null;
+        const [locals, pcRes] = reconciled
+          ? [reconciled.locals, { ok: true as const, voices: reconciled.pcVoices, folderPath: reconciled.folderPath }]
+          : await Promise.all([
+              listLocalVoiceBlobs().catch(() => []),
+              pcAllowed ? fetchPcVoiceBank(settings).catch(() => null) : Promise.resolve(null),
+            ]);
         const pcVoices: RonaVoiceBankEntry[] = (pcRes?.ok && Array.isArray(pcRes.voices) ? pcRes.voices : []).map((v) => ({
           id: v.id,
           name: v.name,

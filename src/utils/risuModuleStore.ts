@@ -1,3 +1,4 @@
+import { estimateTextTokens } from '@rona/core-ai';
 import type {
   CharacterCard,
   CharxAsset,
@@ -7,9 +8,10 @@ import type {
   RegexScript,
   RisuModule,
 } from '../types/studio';
-import { parseRisumBuffer } from './fileParsers';
-import { parseRisuCustomToggles } from './risupCodec';
-import { idbGetValue, idbSetValue, PERSIST_KEYS } from './studioPersistenceIdb';
+import { parseRisumBuffer } from './fileParsers.ts';
+import { evaluateRisuCbs, type ExtendedCbsEvalContext } from './risuRenderer.ts';
+import { parseRisuCustomToggles } from './risupCodec.ts';
+import { idbGetValue, idbSetValue, PERSIST_KEYS } from './studioPersistenceIdb.ts';
 
 const LS_KEY = 'kora_risu_modules_v1';
 
@@ -83,23 +85,29 @@ function normalizeRegexList(raw: unknown, prefix: string): RegexScript[] {
     .map((item, idx) => {
       const r = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
       const rawType = String(r.phase || r.type || 'editdisplay').trim().toLowerCase();
-      const phase: RegexScript['phase'] =
+      const phase = (
         rawType === 'editinput' ||
         rawType === 'editoutput' ||
         rawType === 'editdisplay' ||
-        rawType === 'editprocess'
+        rawType === 'editprocess' ||
+        rawType === 'regenerate'
           ? rawType
-          : 'editdisplay';
+          : 'editdisplay'
+      ) as RegexScript['phase'];
       const pattern = String(r.pattern ?? r.in ?? '');
       if (!pattern) return null;
+      const flags =
+        r.ableFlag === false
+          ? 'g'
+          : String(r.flags ?? r.flag ?? 'g');
       return {
         id: typeof r.id === 'string' && r.id.trim() ? r.id.trim() : `${prefix}-rx-${idx}`,
-        name: String(r.name || r.comment || `정규식 #${idx + 1}`),
+        name: String(r.name || r.comment || `정규식 ${idx + 1}`),
         phase,
         pattern,
-        flags: String(r.flags ?? r.flag ?? 'g'),
+        flags: flags || 'g',
         replacement: String(r.replacement ?? r.out ?? ''),
-        enabled: r.enabled !== false && r.disable !== true,
+        enabled: r.enabled !== false && r.disable !== true && r.disabled !== true,
       };
     })
     .filter((x): x is RegexScript => x !== null);
@@ -134,12 +142,16 @@ export function normalizeRisuModuleObject(
         initialValues: { ...savedToggleValues },
       };
 
+  const priorityRaw = Number(inner.priority);
+  const priority = Number.isFinite(priorityRaw) ? Math.round(priorityRaw) : undefined;
+
   return {
     id,
     name,
     description: String(inner.description || '').trim(),
     namespace: typeof inner.namespace === 'string' ? inner.namespace.trim() || undefined : undefined,
     version: typeof inner.version === 'string' ? inner.version.trim() || undefined : undefined,
+    ...(priority !== undefined ? { priority } : {}),
     enabledGlobally: inner.enabledGlobally !== false,
     lorebook: normalizeLorebookList(inner.lorebook, id),
     regexScripts: normalizeRegexList(inner.regexScripts ?? inner.regex, id),
@@ -308,7 +320,168 @@ export function resolveActiveRisuModules(
   session?: Pick<ChatSession | GroupChatSession, 'enabledModuleIds' | 'disabledModuleIds'> | null
 ): RisuModule[] {
   if (!Array.isArray(allModules) || allModules.length === 0) return [];
-  return allModules.filter((m) => isRisuModuleActiveForContext(m, character, session));
+  return allModules
+    .map((mod, index) => ({ mod, index }))
+    .filter(({ mod }) => isRisuModuleActiveForContext(mod, character, session))
+    .sort((a, b) => {
+      const pa = typeof a.mod.priority === 'number' && Number.isFinite(a.mod.priority) ? a.mod.priority : Number.MAX_SAFE_INTEGER;
+      const pb = typeof b.mod.priority === 'number' && Number.isFinite(b.mod.priority) ? b.mod.priority : Number.MAX_SAFE_INTEGER;
+      if (pa !== pb) return pa - pb;
+      return a.index - b.index;
+    })
+    .map(({ mod }) => mod);
+}
+
+const HAS_NESTED_QUANTIFIER_RE = /\([^)]*(?:[+*]|\{\d+,?\d*\})[^)]*\)[+*{]/;
+
+function isSafeRegexPattern(pattern: string): boolean {
+  return Boolean(pattern) && pattern.length <= 500 && !HAS_NESTED_QUANTIFIER_RE.test(pattern);
+}
+
+function testLoreKeyMatch(
+  haystack: string,
+  key: string,
+  opts: { useRegex: boolean; caseSensitive: boolean }
+): boolean {
+  const trimmed = key.trim();
+  if (!trimmed) return false;
+  if (opts.useRegex) {
+    let pattern = trimmed;
+    let flags = opts.caseSensitive ? '' : 'i';
+    const lit = trimmed.match(/^\/(.+)\/([gimsuy]*)$/);
+    if (lit) {
+      pattern = lit[1];
+      flags = lit[2].replace(/g/g, '');
+      if (!opts.caseSensitive && !flags.includes('i')) flags += 'i';
+    }
+    if (!isSafeRegexPattern(pattern)) return false;
+    try {
+      return new RegExp(pattern, flags).test(haystack);
+    } catch {
+      return false;
+    }
+  }
+  return opts.caseSensitive
+    ? haystack.includes(trimmed)
+    : haystack.toLowerCase().includes(trimmed.toLowerCase());
+}
+
+/**
+ * Matches active module lorebook entries honoring:
+ * - `enabled !== false`
+ * - `alwaysActive || constant`
+ * - keyword / regex matching (`useRegex`, `caseSensitive`)
+ * - selective secondary key AND condition (`selective && secondaryKeys?.length`)
+ * - `insertionOrder` priority and `tokenBudget` cap
+ */
+export function matchModuleLorebookEntries(
+  entries: LorebookEntry[],
+  recentTexts: string[],
+  opts: { scanDepth?: number; tokenBudget?: number; defaultCaseSensitive?: boolean } = {}
+): LorebookEntry[] {
+  if (!Array.isArray(entries) || entries.length === 0) return [];
+  const scanDepth =
+    typeof opts.scanDepth === 'number' && opts.scanDepth > 0
+      ? Math.floor(opts.scanDepth)
+      : 6;
+  const tokenBudget =
+    typeof opts.tokenBudget === 'number' && opts.tokenBudget > 0
+      ? Math.floor(opts.tokenBudget)
+      : 1500;
+  const haystack = recentTexts
+    .filter((t) => typeof t === 'string' && t.trim().length > 0)
+    .slice(-scanDepth)
+    .join('\n');
+
+  const matched: LorebookEntry[] = [];
+  for (const entry of entries) {
+    if (!entry || entry.enabled === false || !entry.content?.trim()) continue;
+    if (entry.alwaysActive || entry.constant) {
+      matched.push(entry);
+      continue;
+    }
+    const keys = (entry.keys || []).filter((k) => typeof k === 'string' && k.trim().length > 0);
+    if (keys.length === 0 || !haystack) continue;
+    const matchOpts = {
+      useRegex: Boolean(entry.useRegex),
+      caseSensitive: entry.caseSensitive ?? Boolean(opts.defaultCaseSensitive),
+    };
+    const primaryHit = keys.some((k) => testLoreKeyMatch(haystack, k, matchOpts));
+    if (!primaryHit) continue;
+    if (entry.selective && Array.isArray(entry.secondaryKeys) && entry.secondaryKeys.length > 0) {
+      const secondaryHit = entry.secondaryKeys.some((k) => testLoreKeyMatch(haystack, k, matchOpts));
+      if (!secondaryHit) continue;
+    }
+    matched.push(entry);
+  }
+
+  matched.sort((a, b) => (a.insertionOrder ?? 100) - (b.insertionOrder ?? 100));
+
+  const selected: LorebookEntry[] = [];
+  let usedTokens = 0;
+  for (const entry of matched) {
+    const tk = Math.max(1, estimateTextTokens(entry.content) + 8);
+    if (selected.length > 0 && usedTokens + tk > tokenBudget) continue;
+    if (usedTokens + tk > tokenBudget && !entry.alwaysActive && !entry.constant) continue;
+    selected.push(entry);
+    usedTokens += tk;
+  }
+  return selected;
+}
+
+/**
+ * Applies regex scripts for all 5 phases (`editinput`, `editoutput`, `editdisplay`, `editprocess`, `regenerate`).
+ * When `isRegenerate === true` and `phase === 'editoutput'`, applies `editoutput` first and then `regenerate`.
+ * Evaluates CBS macros inside replacement strings when `cbsCtx` is provided.
+ */
+export function applyRisuModuleRegexScripts(
+  text: string,
+  scripts: RegexScript[],
+  phase: RegexScript['phase'] | 'regenerate',
+  opts?: { isRegenerate?: boolean; cbsCtx?: ExtendedCbsEvalContext }
+): string {
+  if (!text || !Array.isArray(scripts) || scripts.length === 0) return text;
+
+  const phasesToRun: Array<RegexScript['phase'] | 'regenerate'> =
+    opts?.isRegenerate && phase === 'editoutput' ? ['editoutput', 'regenerate'] : [phase];
+
+  let working = text;
+  const shielded: string[] = [];
+  if (phase === 'editoutput') {
+    working = working.replace(
+      /<(send_image|reply|dream_state)[^>]*>[\s\S]*?<\/\1>/gi,
+      (match) => {
+        const token = `__ENVELOPE_SHIELD_${shielded.length}__`;
+        shielded.push(match);
+        return token;
+      }
+    );
+  }
+
+  for (const currentPhase of phasesToRun) {
+    for (const script of scripts) {
+      if (!script || script.enabled === false || script.phase !== currentPhase || !script.pattern) continue;
+      if (!isSafeRegexPattern(script.pattern)) continue;
+      try {
+        const cleanFlags =
+          Array.from(new Set((script.flags || 'g').replace(/[^gimsuy]/g, '').split(''))).join('') ||
+          'g';
+        const re = new RegExp(script.pattern, cleanFlags);
+        const replacement = opts?.cbsCtx
+          ? evaluateRisuCbs(script.replacement ?? '', opts.cbsCtx)
+          : script.replacement ?? '';
+        working = working.replace(re, replacement);
+      } catch {
+        // Ignore invalid user regex safely
+      }
+    }
+  }
+
+  shielded.forEach((orig, idx) => {
+    working = working.replace(`__ENVELOPE_SHIELD_${idx}__`, () => orig);
+  });
+
+  return working;
 }
 
 export interface CompiledModulesBundle {

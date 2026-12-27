@@ -8,11 +8,11 @@ import {
   summarizeWithMlKit,
 } from '@rona/core-ai';
 import { configureRagLtmAdapters } from '@rona/core-rag-ltm';
-import { runWithAuxiliaryRouting, sendLocalLlmChat } from '../utils/pcServerRouting';
+import { runWithAuxiliaryRouting, sendLocalLlmChat } from '../utils/pcServerRouting.ts';
 import {
   embedTextsUnified,
   isUnifiedSemanticEmbeddingUsable,
-} from '../utils/unifiedEmbeddingRouter';
+} from '../utils/unifiedEmbeddingRouter.ts';
 
 let ragLtmInitialized = false;
 

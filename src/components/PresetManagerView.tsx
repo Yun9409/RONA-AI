@@ -28,6 +28,7 @@ import {
   parseRisuModuleFile,
 } from '../utils/risuModuleStore';
 import { parseRisuPresetFile } from '../utils/fileParsers';
+import { encodeRisupContainer } from '../utils/risupCodec';
 import { downloadBlobCrossPlatform } from '../utils/nativeFileDownload';
 import { resolveActivePreset } from '../utils/presetUtils';
 import { NumericInput } from './NumericInput';
@@ -190,6 +191,41 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
     });
     void downloadBlobCrossPlatform(blob, `${safeName}.json`);
     showNotice(`"${activePreset.name}.json" 파일로 내보냈습니다.`);
+  };
+
+  const handleExportPresetRisup = async () => {
+    if (!activePreset) return;
+    try {
+      const encoded = await encodeRisupContainer(activePreset);
+      const copy = new Uint8Array(encoded.byteLength);
+      copy.set(encoded);
+      const safeName = activePreset.name.replace(/[^\w\uAC00-\uD7A3.-]+/g, '_') || 'preset';
+      const blob = new Blob([copy.buffer as ArrayBuffer], { type: 'application/octet-stream' });
+      await downloadBlobCrossPlatform(blob, `${safeName}.risup`);
+      showNotice(`"${activePreset.name}.risup" 파일로 내보냈습니다.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '프리셋 내보내기에 실패했습니다.');
+      setNotice(null);
+    }
+  };
+
+  const handleMoveModule = (modId: string, delta: -1 | 1) => {
+    if (!onUpdateRisuModule) return;
+    const ordered = risuModules
+      .map((m, idx) => ({ m, idx }))
+      .sort((a, b) => (a.m.priority ?? a.idx * 10) - (b.m.priority ?? b.idx * 10));
+    const pos = ordered.findIndex((item) => item.m.id === modId);
+    const nextPos = pos + delta;
+    if (pos < 0 || nextPos < 0 || nextPos >= ordered.length) return;
+    const swapped = [...ordered];
+    const [moved] = swapped.splice(pos, 1);
+    swapped.splice(nextPos, 0, moved);
+    swapped.forEach((item, idx) => {
+      const nextPriority = (idx + 1) * 10;
+      if (item.m.priority !== nextPriority) {
+        onUpdateRisuModule({ ...item.m, priority: nextPriority });
+      }
+    });
   };
 
   const handleUpdateToggle = (
@@ -412,7 +448,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
 
             <div
               data-testid="preset-action-row"
-              className={`grid ${activePreset ? 'grid-cols-3 sm:grid-cols-6' : 'grid-cols-2'} gap-1.5 w-full`}
+              className={`grid ${activePreset ? 'grid-cols-3 sm:grid-cols-7' : 'grid-cols-2'} gap-1.5 w-full`}
             >
               <button
                 type="button"
@@ -448,7 +484,16 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                     className="kora-btn-glass min-h-[42px] w-full px-2.5 sm:px-3 rounded-xl text-[12.5px] sm:text-[13px] font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                   >
                     <Download className="w-3.5 h-3.5 shrink-0" />
-                    <span>내보내기</span>
+                    <span>JSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportPresetRisup()}
+                    title="RISUP 내보내기"
+                    className="kora-btn-glass min-h-[42px] w-full px-2.5 sm:px-3 rounded-xl text-[12.5px] sm:text-[13px] font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                  >
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span>RISUP</span>
                   </button>
                   <button
                     type="button"
@@ -733,6 +778,25 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                                 {mod.backgroundHTML ? ' · 상태창 스타일' : ''}
                               </p>
                             </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              aria-label={`${mod.name} 우선순위 올리기`}
+                              disabled={!onUpdateRisuModule}
+                              onClick={() => handleMoveModule(mod.id, -1)}
+                              className="kora-btn-glass h-8 w-8 rounded-lg flex items-center justify-center text-slate-500 disabled:opacity-35"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`${mod.name} 우선순위 내리기`}
+                              disabled={!onUpdateRisuModule}
+                              onClick={() => handleMoveModule(mod.id, 1)}
+                              className="kora-btn-glass h-8 w-8 rounded-lg flex items-center justify-center text-slate-500 disabled:opacity-35"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
                             <button
                               type="button"
                               role="switch"
@@ -757,6 +821,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                                 }`}
                               />
                             </button>
+                          </div>
                           </div>
 
                           <div className={`grid gap-2 ${toggleCount > 0 ? 'grid-cols-3' : 'grid-cols-2'}`}>
@@ -1050,6 +1115,68 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                       }
                       placeholder="대화 및 생성 지시 끝에 덧붙일 공통 규칙을 입력하세요."
                       className="kora-input w-full rounded-xl p-3 text-xs font-mono text-slate-900 dark:text-slate-100 leading-relaxed"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      탈옥 지시문
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={activePreset.jailbreakPrompt || ''}
+                      onChange={(e) =>
+                        onUpdatePreset({
+                          ...activePreset,
+                          jailbreakPrompt: e.target.value,
+                        })
+                      }
+                      placeholder="대화 후반부에 추가할 탈옥 지시문을 입력하세요."
+                      className="kora-input w-full rounded-xl p-3 text-xs font-mono text-slate-900 dark:text-slate-100 leading-relaxed"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      응답 시작 문구
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={activePreset.prefill || ''}
+                      onChange={(e) =>
+                        onUpdatePreset({
+                          ...activePreset,
+                          prefill: e.target.value,
+                        })
+                      }
+                      placeholder="모델 응답 첫 머리에 미리 넣을 문구를 입력하세요."
+                      className="kora-input w-full rounded-xl p-3 text-xs font-mono text-slate-900 dark:text-slate-100 leading-relaxed"
+                    />
+                  </div>
+
+                  <div className="kora-glass-tile flex items-center justify-between gap-3 p-3 rounded-xl">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                        프리셋 컨텍스트 한도
+                      </p>
+                      <p className="text-[12px] text-slate-500 dark:text-slate-400">
+                        이 프리셋 사용 시 적용할 최대 컨텍스트 토큰 수입니다.
+                      </p>
+                    </div>
+                    <NumericInput
+                      value={activePreset.samplingOverrides?.maxContext ?? settings.contextSize}
+                      min={512}
+                      max={200000}
+                      onChange={(val) =>
+                        onUpdatePreset({
+                          ...activePreset,
+                          samplingOverrides: {
+                            ...(activePreset.samplingOverrides || {}),
+                            maxContext: val,
+                          },
+                        })
+                      }
+                      className="kora-input w-28 min-h-[44px] px-3 rounded-xl text-xs font-mono tabular-nums text-right text-[var(--kora-text)]"
                     />
                   </div>
 

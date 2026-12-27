@@ -946,7 +946,9 @@ export function buildRonaBootstrapScript(options: {
       importPresetJson: function (jsonText) {
         return sendRpc('presets.importPresetJson', typeof jsonText === 'string' ? { jsonText: jsonText } : (jsonText || {}));
       },
-      exportPresetJson: function (id) { return sendRpc('presets.exportPresetJson', { id: id }); }
+      exportPresetJson: function (id) { return sendRpc('presets.exportPresetJson', { id: id }); },
+      importPresetFile: function (params) { return sendRpc('presets.importPresetFile', params || {}); },
+      exportPresetRisup: function (id) { return sendRpc('presets.exportPresetRisup', { id: id }); }
     },
     deviceSync: {
       getState: function () { return sendRpc('deviceSync.getState'); },

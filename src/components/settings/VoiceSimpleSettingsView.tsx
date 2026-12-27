@@ -37,8 +37,7 @@ import {
   isNativeAndroidApp,
   KoraOnDevice,
 } from '../../utils/nativeBridge';
-import { hasPcServerConfigured } from '../../utils/pcServerClient';
-import { isExternalCloudApiLlm } from '../../utils/pcServerRouting';
+import { canAccessPcVoiceStudio } from '../../utils/pcServerRouting';
 
 interface VoiceSimpleSettingsViewProps {
   settings: EngineSettings;
@@ -79,7 +78,7 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
 }) => {
   const voiceCfg = useMemo(() => getEffectiveVoiceRouting(settings), [settings]);
   const isNative = isNativeAndroidApp();
-  const canQueryPc = hasPcServerConfigured(settings) && !isExternalCloudApiLlm(settings);
+  const canQueryPc = canAccessPcVoiceStudio(settings);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [pickerOpen, setPickerOpen] = useState(false);

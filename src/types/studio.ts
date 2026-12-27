@@ -571,6 +571,8 @@ export interface RegexScript {
   enabled: boolean;
 }
 
+export type ExtendedRegexScriptPhase = RegexScript['phase'] | 'regenerate';
+
 export interface CharxAsset {
   name: string;
   alias?: string;
@@ -612,6 +614,7 @@ export interface RisuModule {
   description: string;
   namespace?: string;
   version?: string;
+  priority?: number;
   enabledGlobally: boolean;
   lorebook: LorebookEntry[];
   regexScripts: RegexScript[];
@@ -796,6 +799,7 @@ export interface PresetSamplingOverrides {
   frequencyPenalty?: number;
   presencePenalty?: number;
   maxTokens?: number;
+  maxContext?: number;
 }
 
 export interface RisuPreset {
@@ -805,6 +809,8 @@ export interface RisuPreset {
   description: string;
   systemTemplate: string;
   postHistory: string;
+  jailbreakPrompt?: string;
+  prefill?: string;
   toggles: PresetToggle[];
   customToggleSpec?: string;
   toggleValues?: Record<string, string>;
@@ -1534,16 +1540,28 @@ export interface LtmMemoryNode {
 
 export type HypaEmbeddingMode = 'auto' | 'api' | 'pc_local' | 'ondevice' | 'lexical';
 export type HypaInjectionFormat = 'bracket' | 'xml' | 'markdown' | 'plain';
+export type HypaSummaryModelRole = 'main' | 'aux';
 
 export interface HypaMemoryPreset {
   id: string;
   name: string;
   description?: string;
   summaryPrompt: string;
+  reSummaryPrompt?: string;
+  summaryModelRole?: HypaSummaryModelRole;
   summaryIntervalTurns: number;
   maxInjectTokens: number;
+  memoryTokensRatio?: number;
+  extraSummarizationRatio?: number;
+  maxChatsPerSummary?: number;
+  queryChatCount?: number;
+  chunkSeparatorRegex?: string;
   recentRatio: number;
   similarityRatio: number;
+  randomRatio?: number;
+  preserveOrphanedMemory?: boolean;
+  applyRegexOnRegenerate?: boolean;
+  doNotSummarizeUserMessage?: boolean;
   embeddingMode: HypaEmbeddingMode;
   injectionFormat: HypaInjectionFormat;
   injectionTemplate?: string;
@@ -1559,8 +1577,8 @@ export interface LtmSettings {
   /** Max retrieved LTM nodes injected into prompt context */
   maxInjectedMemories: number;
   includeCharToCharInSolo: boolean;
-  /** Summarizer engine override: 'auto' uses auxiliary routing/main LLM; 'mlkit_summarization' prefers ML Kit Summarization API with fallback */
-  summarizerEngine?: 'auto' | 'mlkit_summarization' | 'llm';
+  /** Summarizer engine override: 'auto' uses auxiliary routing/main LLM; 'main' uses active main LLM; 'aux' prefers auxiliary with fallback to main */
+  summarizerEngine?: 'auto' | 'main' | 'aux' | 'mlkit_summarization' | 'llm';
   /** HypaV3-style memory pipeline settings */
   hypaEnabled?: boolean;
   activeHypaPresetId?: string;

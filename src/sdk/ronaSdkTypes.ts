@@ -762,6 +762,7 @@ export interface RonaSdStudioSnapshot {
   offloadParamsToCpu?: string;
   keepClipOnCpu?: string;
   keepVaeOnCpu?: string;
+  sdPerModelSettings?: Record<string, Record<string, unknown>>;
   activeGeneration?: RonaBridgeImageGenerationSnapshot | null;
 }
 
@@ -787,6 +788,8 @@ export interface RonaBridgeImageGenerationSnapshot {
     model: string;
     backend: string;
     elapsedMs: number;
+    width?: number;
+    height?: number;
     galleryItemId?: string;
     timingSummary?: string;
   } | null;

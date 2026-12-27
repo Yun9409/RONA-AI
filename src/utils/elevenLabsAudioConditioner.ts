@@ -1,7 +1,12 @@
 import type { EngineSettings } from '../types/studio';
 import { hasPcServerConfigured } from './pcServerClient';
 import { isExternalCloudApiLlm } from './pcServerRouting';
-import { importPcVoiceBankEntry, type PcVoiceBankEntry } from './mobileNodeClient';
+import {
+  fetchPcVoiceBank,
+  getPcVoiceBankAudioUrl,
+  importPcVoiceBankEntry,
+  type PcVoiceBankEntry,
+} from './mobileNodeClient';
 
 const TARGET_SAMPLE_RATE = 44100;
 const STT_SAMPLE_RATE = 16000;
@@ -704,4 +709,140 @@ export async function syncLocalVoiceBlobToPcServer(
     updatedAt: Date.now(),
   });
   return { localRecord: updated, pcEntry: res.voice };
+}
+
+let voiceBankReconcileInFlight: Promise<{
+  locals: LocalVoiceBankRecord[];
+  pcVoices: PcVoiceBankEntry[];
+  folderPath?: string;
+}> | null = null;
+let voiceBankReconcileLastTs = 0;
+
+/**
+ * Bidirectional reconciliation between IndexedDB local voice bank and PC server `/api/audio/voices`.
+ * Deduplicates by `pcVoiceBankId`, `id`, or `(name + elevenLabsVoiceId)`.
+ */
+export async function reconcileVoiceBankWithPcServer(
+  settings: EngineSettings,
+  opts?: { force?: boolean }
+): Promise<{
+  locals: LocalVoiceBankRecord[];
+  pcVoices: PcVoiceBankEntry[];
+  folderPath?: string;
+}> {
+  if (!hasPcServerConfigured(settings)) {
+    const locals = await listLocalVoiceBlobs().catch(() => [] as LocalVoiceBankRecord[]);
+    return { locals, pcVoices: [] };
+  }
+  if (voiceBankReconcileInFlight) {
+    return voiceBankReconcileInFlight;
+  }
+  if (!opts?.force && Date.now() - voiceBankReconcileLastTs < 5_000) {
+    const [locals, pcRes] = await Promise.all([
+      listLocalVoiceBlobs().catch(() => [] as LocalVoiceBankRecord[]),
+      fetchPcVoiceBank(settings).catch(() => null),
+    ]);
+    return {
+      locals,
+      pcVoices: pcRes?.ok && Array.isArray(pcRes.voices) ? pcRes.voices : [],
+      folderPath: (pcRes as unknown as { folderPath?: string } | null)?.folderPath,
+    };
+  }
+
+  voiceBankReconcileInFlight = (async () => {
+    try {
+      const [initialLocals, pcRes] = await Promise.all([
+        listLocalVoiceBlobs().catch(() => [] as LocalVoiceBankRecord[]),
+        fetchPcVoiceBank(settings).catch(() => null),
+      ]);
+      const pcVoices: PcVoiceBankEntry[] =
+        pcRes?.ok && Array.isArray(pcRes.voices) ? [...pcRes.voices] : [];
+      const folderPath = (pcRes as unknown as { folderPath?: string } | null)?.folderPath;
+      if (!pcRes?.ok) {
+        return { locals: initialLocals, pcVoices: [], folderPath };
+      }
+
+      const locals: LocalVoiceBankRecord[] = [...initialLocals];
+      const matchedPcIds = new Set<string>();
+
+      for (let i = 0; i < locals.length; i++) {
+        const rec = locals[i];
+        if (rec.pcVoiceBankId) {
+          const hit = pcVoices.find((pv) => pv.id === rec.pcVoiceBankId);
+          if (hit) {
+            matchedPcIds.add(hit.id);
+            continue;
+          }
+        }
+        const byMatch = pcVoices.find(
+          (pv) =>
+            pv.id === rec.id ||
+            (pv.name.trim().toLowerCase() === rec.name.trim().toLowerCase() &&
+              (!rec.elevenLabsVoiceId || pv.elevenLabsVoiceId === rec.elevenLabsVoiceId))
+        );
+        if (byMatch) {
+          matchedPcIds.add(byMatch.id);
+          const linked = await saveLocalVoiceBlob({
+            ...rec,
+            pcVoiceBankId: byMatch.id,
+            promptText: rec.promptText || byMatch.promptText || '',
+            savedFilePath: rec.savedFilePath || byMatch.savedFilePath || byMatch.wavFile,
+            updatedAt: Date.now(),
+          }).catch(() => rec);
+          locals[i] = linked;
+        } else {
+          const uploaded = await syncLocalVoiceBlobToPcServer(settings, rec.id).catch(() => null);
+          if (uploaded) {
+            locals[i] = uploaded.localRecord;
+            pcVoices.push(uploaded.pcEntry);
+            matchedPcIds.add(uploaded.pcEntry.id);
+          }
+        }
+      }
+
+      const token = (settings.pcServerAccessToken || '').trim();
+      for (const pv of pcVoices) {
+        if (matchedPcIds.has(pv.id)) continue;
+        if (locals.some((lv) => lv.pcVoiceBankId === pv.id || lv.id === pv.id)) continue;
+        const audioUrl = getPcVoiceBankAudioUrl(settings, pv.id);
+        if (!audioUrl) continue;
+        try {
+          const resp = await fetch(audioUrl, {
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          });
+          if (!resp.ok) continue;
+          const buf = await resp.arrayBuffer();
+          if (buf.byteLength < 44) continue;
+          const saved = await saveLocalVoiceBlob({
+            id: `pc_${pv.id}`,
+            name: pv.name || pv.id,
+            characterId: pv.characterId,
+            fileName: pv.sourceFileName || pv.wavFile || `${pv.id}.wav`,
+            promptText: pv.promptText || '',
+            language: pv.language || 'ko',
+            durationSec: pv.durationSec || 0,
+            sampleRate: pv.sampleRate || TARGET_SAMPLE_RATE,
+            wavBase64: arrayBufferToBase64(buf),
+            waveformPeaks: Array.isArray(pv.peaks) ? pv.peaks : [],
+            pcVoiceBankId: pv.id,
+            savedFilePath: pv.savedFilePath || pv.wavFile,
+            elevenLabsVoiceId: pv.elevenLabsVoiceId,
+            elevenLabsHistoryItemId: pv.elevenLabsHistoryItemId,
+            createdAt: pv.createdAt || Date.now(),
+            updatedAt: pv.updatedAt || Date.now(),
+          });
+          locals.push(saved);
+        } catch {
+          /* skip individual failed audio pull */
+        }
+      }
+
+      voiceBankReconcileLastTs = Date.now();
+      return { locals, pcVoices, folderPath };
+    } finally {
+      voiceBankReconcileInFlight = null;
+    }
+  })();
+
+  return voiceBankReconcileInFlight;
 }

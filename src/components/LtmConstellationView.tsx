@@ -661,12 +661,14 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                       summarizerEngine: e.target.value as LtmSettings['summarizerEngine'],
                     })
                   }
-                  aria-label="LTM 요약 엔진"
+                  aria-label="LTM 요약 모델"
                   className="kora-input min-h-[44px] flex-1 min-w-0 px-3 rounded-xl text-[13px] text-slate-800 dark:text-slate-100"
                 >
-                  <option value="auto">자동</option>
-                  <option value="mlkit_summarization">ML Kit 요약</option>
-                  <option value="llm">기존 LLM</option>
+                  <option value="auto">자동 선택</option>
+                  <option value="main">메인 모델</option>
+                  <option value="aux">보조 모델</option>
+                  <option value="mlkit_summarization">기기 요약 엔진</option>
+                  <option value="llm">기존 모델</option>
                 </select>
               </div>
 
@@ -842,7 +844,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                     하이파메모리 자동 요약 · 하이브리드 주입
                   </p>
                   <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    중요 고정 기억 + 최근 요약 + 유사도 Top-K를 토큰 예산 안에 조합해 주입합니다. ({'{{hypamemory}}'} · {'{{memory}}'} 위치 지원)
+                    중요 고정 기억과 최근 요약, 유사도 검색 결과를 토큰 예산 안에 조합해 대화에 반영합니다.
                   </p>
                 </div>
                 <button
@@ -953,17 +955,147 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                   요약 프롬프트
                 </span>
                 <textarea
-                  rows={2}
+                  rows={3}
                   value={hypaDraft.summaryPrompt}
                   onChange={(e) => setHypaDraft((d) => ({ ...d, summaryPrompt: e.target.value }))}
                   className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-white leading-relaxed"
                 />
               </label>
 
+              <label className="space-y-1 block">
+                <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                  재요약 프롬프트
+                </span>
+                <textarea
+                  rows={3}
+                  value={hypaDraft.reSummaryPrompt || ''}
+                  onChange={(e) => setHypaDraft((d) => ({ ...d, reSummaryPrompt: e.target.value }))}
+                  placeholder="누적 요약이 한도를 넘을 때 다시 압축할 프롬프트"
+                  className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-white leading-relaxed"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <label className="space-y-1 block">
+                  <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                    요약 모델
+                  </span>
+                  <select
+                    value={hypaDraft.summaryModelRole || 'aux'}
+                    onChange={(e) =>
+                      setHypaDraft((d) => ({
+                        ...d,
+                        summaryModelRole: e.target.value === 'main' ? 'main' : 'aux',
+                      }))
+                    }
+                    className="kora-input w-full min-h-[44px] px-3 py-2.5 rounded-xl text-[13px]"
+                  >
+                    <option value="main">메인 모델</option>
+                    <option value="aux">보조 모델</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1 block">
+                  <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                    메모리 토큰 비율
+                  </span>
+                  <input
+                    type="number"
+                    min={0.05}
+                    max={0.95}
+                    step={0.05}
+                    value={hypaDraft.memoryTokensRatio ?? 0.25}
+                    onChange={(e) =>
+                      setHypaDraft((d) => ({
+                        ...d,
+                        memoryTokensRatio: Math.max(0.05, Math.min(0.95, Number(e.target.value) || 0.25)),
+                      }))
+                    }
+                    className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] font-mono tabular-nums"
+                  />
+                </label>
+
+                <label className="space-y-1 block">
+                  <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                    추가 요약 비율
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={2}
+                    step={0.05}
+                    value={hypaDraft.extraSummarizationRatio ?? 0.2}
+                    onChange={(e) =>
+                      setHypaDraft((d) => ({
+                        ...d,
+                        extraSummarizationRatio: Math.max(0, Math.min(2, Number(e.target.value) || 0)),
+                      }))
+                    }
+                    className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] font-mono tabular-nums"
+                  />
+                </label>
+
+                <label className="space-y-1 block">
+                  <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                    요약본당 최대 메시지 수
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={hypaDraft.maxChatsPerSummary ?? hypaDraft.summaryIntervalTurns}
+                    onChange={(e) =>
+                      setHypaDraft((d) => ({
+                        ...d,
+                        maxChatsPerSummary: Math.max(1, Math.min(60, Number(e.target.value) || 6)),
+                      }))
+                    }
+                    className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] font-mono tabular-nums"
+                  />
+                </label>
+
+                <label className="space-y-1 block">
+                  <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                    쿼리 채팅 수
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={hypaDraft.queryChatCount ?? 3}
+                    onChange={(e) =>
+                      setHypaDraft((d) => ({
+                        ...d,
+                        queryChatCount: Math.max(1, Math.min(30, Number(e.target.value) || 3)),
+                      }))
+                    }
+                    className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] font-mono tabular-nums"
+                  />
+                </label>
+
+                <label className="space-y-1 block">
+                  <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                    청크 구분자 정규식
+                  </span>
+                  <input
+                    type="text"
+                    value={hypaDraft.chunkSeparatorRegex || ''}
+                    onChange={(e) =>
+                      setHypaDraft((d) => ({
+                        ...d,
+                        chunkSeparatorRegex: e.target.value,
+                      }))
+                    }
+                    placeholder="/(?!)/"
+                    className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] font-mono"
+                  />
+                </label>
+              </div>
+
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <label className="space-y-1 block">
                   <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
-                    요약 주기 (턴)
+                    요약 주기
                   </span>
                   <input
                     type="number"
@@ -987,13 +1119,13 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                   <input
                     type="number"
                     min={200}
-                    max={8000}
+                    max={16000}
                     step={100}
                     value={hypaDraft.maxInjectTokens}
                     onChange={(e) =>
                       setHypaDraft((d) => ({
                         ...d,
-                        maxInjectTokens: Math.max(200, Math.min(8000, Number(e.target.value) || 1200)),
+                        maxInjectTokens: Math.max(200, Math.min(16000, Number(e.target.value) || 1200)),
                       }))
                     }
                     className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] font-mono tabular-nums"
@@ -1024,7 +1156,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
 
                 <label className="space-y-1 block">
                   <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
-                    주입 포맷
+                    주입 형식
                   </span>
                   <select
                     value={hypaDraft.injectionFormat}
@@ -1036,41 +1168,106 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                     }
                     className="kora-input w-full min-h-[44px] px-3 py-2.5 rounded-xl text-[13px]"
                   >
-                    <option value="bracket">대괄호 ([장기기억])</option>
-                    <option value="xml">XML (&lt;hypamemory&gt;)</option>
-                    <option value="markdown">마크다운 (### 요약)</option>
-                    <option value="plain">평문</option>
+                    <option value="bracket">대괄호 형식</option>
+                    <option value="xml">XML 태그 형식</option>
+                    <option value="markdown">마크다운 형식</option>
+                    <option value="plain">일반 문장 형식</option>
                   </select>
                 </label>
               </div>
 
-              <label className="space-y-1.5 block">
+              <div className="space-y-2">
                 <div className="flex items-center justify-between text-[12px]">
                   <span className="font-semibold text-slate-600 dark:text-slate-300">
-                    최근 요약 / 유사도 검색 비율
+                    최근 · 유사 · 무작위 메모리 비율
                   </span>
                   <span className="font-mono font-semibold text-[var(--kora-accent-text)] tabular-nums">
-                    최근 {Math.round(hypaDraft.recentRatio * 100)}% · 유사도{' '}
-                    {Math.round((1 - hypaDraft.recentRatio) * 100)}%
+                    최근 {Math.round(hypaDraft.recentRatio * 100)}% · 유사 {Math.round(hypaDraft.similarityRatio * 100)}% · 무작위 {Math.round((hypaDraft.randomRatio ?? 0) * 100)}%
                   </span>
                 </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={Math.round(hypaDraft.recentRatio * 100)}
-                  onChange={(e) => {
-                    const recent = Number(e.target.value) / 100;
-                    setHypaDraft((d) => ({
-                      ...d,
-                      recentRatio: Number(recent.toFixed(2)),
-                      similarityRatio: Number((1 - recent).toFixed(2)),
-                    }));
-                  }}
-                  className="w-full"
-                />
-              </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="space-y-1 block">
+                    <span className="text-[12px] text-slate-500 dark:text-slate-400">최근 비율</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={Math.round(hypaDraft.recentRatio * 100)}
+                      onChange={(e) => {
+                        const recent = Number(e.target.value) / 100;
+                        const rand = Math.min(hypaDraft.randomRatio ?? 0, Math.max(0, 1 - recent));
+                        const sim = Math.max(0, 1 - recent - rand);
+                        setHypaDraft((d) => ({
+                          ...d,
+                          recentRatio: Number(recent.toFixed(2)),
+                          similarityRatio: Number(sim.toFixed(2)),
+                          randomRatio: Number(rand.toFixed(2)),
+                        }));
+                      }}
+                      className="w-full"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="text-[12px] text-slate-500 dark:text-slate-400">무작위 비율</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={Math.round((hypaDraft.randomRatio ?? 0) * 100)}
+                      onChange={(e) => {
+                        const rand = Number(e.target.value) / 100;
+                        const recent = Math.min(hypaDraft.recentRatio, Math.max(0, 1 - rand));
+                        const sim = Math.max(0, 1 - recent - rand);
+                        setHypaDraft((d) => ({
+                          ...d,
+                          recentRatio: Number(recent.toFixed(2)),
+                          similarityRatio: Number(sim.toFixed(2)),
+                          randomRatio: Number(rand.toFixed(2)),
+                        }));
+                      }}
+                      className="w-full"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                <label className="flex items-center gap-2 text-[12px] font-medium text-slate-700 dark:text-slate-200 min-h-[38px]">
+                  <input
+                    type="checkbox"
+                    checked={hypaDraft.preserveOrphanedMemory !== false}
+                    onChange={(e) =>
+                      setHypaDraft((d) => ({ ...d, preserveOrphanedMemory: e.target.checked }))
+                    }
+                    className="accent-[var(--kora-accent)]"
+                  />
+                  <span>고아 메모리 보존</span>
+                </label>
+                <label className="flex items-center gap-2 text-[12px] font-medium text-slate-700 dark:text-slate-200 min-h-[38px]">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(hypaDraft.applyRegexOnRegenerate)}
+                    onChange={(e) =>
+                      setHypaDraft((d) => ({ ...d, applyRegexOnRegenerate: e.target.checked }))
+                    }
+                    className="accent-[var(--kora-accent)]"
+                  />
+                  <span>재생성 시 정규식 스크립트 적용</span>
+                </label>
+                <label className="flex items-center gap-2 text-[12px] font-medium text-slate-700 dark:text-slate-200 min-h-[38px]">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(hypaDraft.doNotSummarizeUserMessage)}
+                    onChange={(e) =>
+                      setHypaDraft((d) => ({ ...d, doNotSummarizeUserMessage: e.target.checked }))
+                    }
+                    className="accent-[var(--kora-accent)]"
+                  />
+                  <span>유저 메시지 요약하지 않기</span>
+                </label>
+              </div>
 
               {hypaNotice && (
                 <p className="text-[12px] font-semibold text-emerald-600 dark:text-emerald-300">

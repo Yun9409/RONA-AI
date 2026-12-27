@@ -388,9 +388,13 @@ export function isPcServerLlm(
 }
 
 export function isPcServerImage(
-  s: Pick<EngineSettings, 'pcServerImageActive' | 'pcServerEnabled'>
+  s: Pick<EngineSettings, 'pcServerImageActive' | 'pcServerEnabled'> &
+    Partial<Pick<EngineSettings, 'imageBackend'>>
 ): boolean {
-  return isPcServerFeatureEnabled(s) && s.pcServerImageActive === true;
+  if (!isPcServerFeatureEnabled(s)) return false;
+  if (s.pcServerImageActive === true) return true;
+  if (isDesktopApp() && s.imageBackend === 'sd') return true;
+  return false;
 }
 
 export function getEffectiveLlmRuntime(
@@ -507,6 +511,13 @@ export function resolvePcServerBase(settings: Pick<EngineSettings, 'pcServerBase
         .replace(/\/+$/, '')
         .replace(/\/(v1|api)$/i, '');
     }
+    const rawDesktop = (settings.pcServerBaseUrl || '').trim();
+    if (!rawDesktop || /^https?:\/\/(127\.0\.0\.1|localhost):8081(\/|$)/i.test(rawDesktop)) {
+      return 'http://127.0.0.1:8787';
+    }
+    return normalizeUrl(rawDesktop)
+      .replace(/\/+$/, '')
+      .replace(/\/(v1|api)$/i, '');
   }
   const raw = (settings.pcServerBaseUrl || '').trim();
   if (!raw) return '';
@@ -1374,10 +1385,38 @@ export async function generatePcServerImage(
     let job: PcSdJob;
     let lastPreviewStep = -1;
     let lastPreviewDataUrl: string | undefined;
+    const MAX_POLL_RETRIES = 7;
+    let pollRetryCount = 0;
     for (;;) {
       if (ctrl.signal.aborted) throw createAbortError();
       const qs = lastPreviewStep >= 0 ? `?lastPreviewStep=${lastPreviewStep}` : '';
-      job = await pcJson<PcSdJob>(settings, `/api/sd/jobs/${encodeURIComponent(jobId)}${qs}`, { signal: ctrl.signal });
+      try {
+        job = await pcJson<PcSdJob>(settings, `/api/sd/jobs/${encodeURIComponent(jobId)}${qs}`, {
+          timeoutMs: 12000,
+          signal: ctrl.signal,
+        });
+        pollRetryCount = 0;
+      } catch (pollErr) {
+        if (ctrl.signal.aborted || (pollErr instanceof Error && pollErr.name === 'AbortError')) {
+          throw createAbortError();
+        }
+        const msg = pollErr instanceof Error ? pollErr.message : String(pollErr);
+        const nonRetryable = /인증에 실패|API 토큰|404|지원하지 않|찾을 수 없/i.test(msg);
+        pollRetryCount += 1;
+        if (nonRetryable || pollRetryCount > MAX_POLL_RETRIES) {
+          throw pollErr;
+        }
+        const backoffMs = Math.min(8000, Math.round(600 * Math.pow(1.8, pollRetryCount - 1)));
+        params.onProgress?.({
+          phase: `연결 지연 · 재시도 ${pollRetryCount}/${MAX_POLL_RETRIES}`,
+          percent: 0,
+          ...(lastPreviewDataUrl ? { previewDataUrl: lastPreviewDataUrl } : {}),
+          alive: true,
+          accelerator: 'PC GPU 서버',
+        } as Parameters<NonNullable<GenerateImageParams['onProgress']>>[0]);
+        await sleep(backoffMs);
+        continue;
+      }
       if (job.previewDataUrl && typeof job.previewStep === 'number' && job.previewStep >= 0) {
         lastPreviewStep = job.previewStep;
         lastPreviewDataUrl = job.previewDataUrl;
@@ -1414,8 +1453,21 @@ export async function generatePcServerImage(
       if (job.status === 'error') throw new Error(job.error || '이미지 생성에 실패했습니다.');
       await sleep(380);
     }
-    const res = await pcFetch(settings, `/api/sd/jobs/${encodeURIComponent(jobId)}/image`, { timeoutMs: 120000, signal: ctrl.signal });
-    if (!res.ok) throw new Error(await readError(res));
+    let res: Response | null = null;
+    for (let dlTry = 1; dlTry <= 3; dlTry += 1) {
+      if (ctrl.signal.aborted) throw createAbortError();
+      try {
+        res = await pcFetch(settings, `/api/sd/jobs/${encodeURIComponent(jobId)}/image`, {
+          timeoutMs: 120000,
+          signal: ctrl.signal,
+        });
+        if (res.ok || res.status < 500) break;
+      } catch (dlErr) {
+        if (ctrl.signal.aborted || dlTry >= 3) throw dlErr;
+      }
+      if (dlTry < 3) await sleep(800 * dlTry);
+    }
+    if (!res || !res.ok) throw new Error(res ? await readError(res) : '결과 이미지를 내려받지 못했습니다.');
     const bytes = new Uint8Array(await res.arrayBuffer());
     const dataUrl = `data:image/png;base64,${bytesToBase64(bytes)}`;
     const elapsed = job.elapsedMs || Date.now() - startedAt;

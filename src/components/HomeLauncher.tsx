@@ -183,25 +183,31 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
       data-launching={isLaunching ? 'true' : undefined}
       className="h-full w-full overflow-y-auto overflow-x-hidden flex flex-col"
     >
-      <div className="min-h-full w-full max-w-md mx-auto flex flex-col px-5 pt-[max(1rem,var(--safe-top))] pb-[max(1.5rem,var(--safe-bottom))]">
+      <div className="min-h-full w-full max-w-md md:max-w-[920px] mx-auto flex flex-col px-5 md:px-8 pt-[max(1rem,var(--safe-top))] pb-[max(1.5rem,var(--safe-bottom))]">
         {/* 1. Top Right: Single Translucent Circular Recent Chat History Button */}
-        <div className="flex items-center justify-end shrink-0">
+        <div className="w-full flex items-center justify-end shrink-0">
           <button
             type="button"
             data-testid="home-history-btn"
             aria-label="최근 대화 기록"
             title="최근 대화 기록"
             onClick={() => setHistoryOpen(true)}
-            className="w-9 h-9 rounded-full rona-glass-interactive flex items-center justify-center text-[var(--kora-text)]"
+            className="w-10 h-10 rounded-full rona-glass-interactive flex items-center justify-center text-[var(--kora-text)]"
           >
-            <Clock className="w-4 h-4" strokeWidth={1.85} />
+            <Clock className="w-4.5 h-4.5" strokeWidth={1.85} />
           </button>
         </div>
 
-        {/* Balanced Hero-to-Thumb-Zone Group: Enlarged Hero Profile + Pinned Apps + 3 Menu Bars */}
-        <div className="flex-1 min-h-0 flex flex-col justify-between sm:justify-center gap-6 sm:gap-8 py-2">
-          {/* 2. Hero: Enlarged Circular Character Profile (176~216px) — Tap to Start Chat */}
-          <div className="flex-1 sm:flex-none flex flex-col items-center justify-center text-center py-2 shrink-0">
+        {/* Mobile 1-column balanced layout / Desktop 2-column wide layout */}
+        <div
+          data-testid="home-wide-layout"
+          className="flex-1 min-h-0 flex flex-col justify-between gap-4 py-1 md:grid md:grid-cols-[minmax(280px,360px)_minmax(0,1fr)] md:items-center md:gap-10 md:py-4"
+        >
+          {/* 2. Left Column: Enlarged Circular Character Profile — Tap to Start Chat */}
+          <div
+            data-testid="home-left-col"
+            className="flex-1 md:flex-none flex flex-col items-center justify-center text-center py-1 md:py-4 shrink-0"
+          >
             <button
               type="button"
               data-testid="home-hero-profile"
@@ -214,7 +220,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                   onOpenApp('chat', origin, '#38BDF8');
                 }
               }}
-              className="rona-hero-ring relative w-[clamp(176px,46vw,216px)] h-[clamp(176px,46vw,216px)] rounded-full p-[3px] focus:outline-none group shrink-0"
+              className="rona-hero-ring relative w-[clamp(224px,62vw,264px)] h-[clamp(224px,62vw,264px)] md:w-[clamp(240px,26vw,264px)] md:h-[clamp(240px,26vw,264px)] rounded-full p-[3px] focus:outline-none group shrink-0"
             >
               <div className="w-full h-full rounded-full overflow-hidden bg-[#0e1322] relative flex items-center justify-center transition-transform duration-200 group-active:scale-95">
                 {activeChar?.avatar ? (
@@ -233,7 +239,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                           'linear-gradient(135deg, var(--rona-emblem-from), var(--rona-emblem-to))',
                       }}
                     />
-                    <span className="relative text-[48px] font-bold tracking-tight text-white drop-shadow">
+                    <span className="relative text-[56px] md:text-[64px] font-bold tracking-tight text-white drop-shadow">
                       {activeInitial}
                     </span>
                   </>
@@ -241,21 +247,21 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
               </div>
             </button>
 
-            <h1 className="mt-4 text-[18px] font-semibold tracking-tight text-[var(--kora-text)] max-w-[240px] truncate">
+            <h1 className="mt-3.5 md:mt-5 text-[21px] md:text-[22px] font-bold tracking-tight text-[var(--kora-text)] max-w-[280px] truncate">
               {activeDisplayName}
             </h1>
-            <p className="mt-0.5 text-[12px] text-[var(--kora-text-muted)]">
+            <p className="mt-1 text-[13px] text-[var(--kora-text-muted)]">
               프로필을 탭하여 대화 시작
             </p>
           </div>
 
-          {/* 3 & 4. Pinned Apps Row (Max 6, Unified Transparent Squircle Icons) + 3 Balanced 56px Glass Menu Bars */}
-          <div className="space-y-4 sm:space-y-5 shrink-0">
+          {/* 3 & 4. Right Column: Pinned Apps Grid + 3 Balanced Glass Menu Cards */}
+          <div data-testid="home-right-col" className="space-y-4 md:space-y-6 shrink-0">
             {pinnedApps.length > 0 && (
               <div
                 data-testid="home-pinned-apps"
                 aria-label="고정된 미니앱"
-                className="w-full flex items-start flex-nowrap justify-evenly gap-1"
+                className="w-full flex items-start flex-nowrap justify-evenly gap-1 md:grid md:grid-cols-3 lg:grid-cols-6 md:gap-3 md:p-4 md:rounded-2xl md:border md:border-[var(--kora-border)] md:bg-[var(--kora-surface-1)]/60"
               >
                 {pinnedApps.map((pack) => {
                   const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
@@ -271,7 +277,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                       type="button"
                       data-testid={`home-pinned-${pack.id}`}
                       onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
-                      className="flex flex-col items-center gap-1.5 group w-[48px] min-[390px]:w-[52px] sm:w-[56px] shrink-0 focus:outline-none"
+                      className="flex flex-col items-center gap-1.5 group w-[48px] min-[390px]:w-[52px] sm:w-[56px] md:w-full shrink-0 focus:outline-none"
                     >
                       {useDedicatedIcon && dedicatedIconSrc ? (
                         <WorkspaceBrandIcon
@@ -303,8 +309,8 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
               </div>
             )}
 
-            {/* 3 Balanced Single-Row Glass Navigation Bars (56px / h-14, text-[15px]) */}
-            <nav aria-label="홈 메뉴" className="space-y-3">
+            {/* 3 Balanced Single-Row Glass Navigation Bars */}
+            <nav aria-label="홈 메뉴" className="space-y-2.5 md:space-y-3">
               <button
                 type="button"
                 data-testid="home-nav-personas"

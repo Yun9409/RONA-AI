@@ -205,6 +205,7 @@ import {
   touchUserProfileUpdatedAt,
   type SecretSyncEntry,
 } from './utils/ronaSyncClient';
+import { applyApiSecretsToSettings } from './utils/secretSyncMerge';
 import { isRisuRemoteDbPendingReload } from './utils/risuSyncStorage';
 import {
   loadActiveChatAgentId,
@@ -370,65 +371,6 @@ function collectApiSecretsFromSettings(
     }
   }
   return out;
-}
-
-function applyApiSecretsToSettings(
-  prev: EngineSettings,
-  entries: Record<string, SecretSyncEntry>
-): EngineSettings {
-  const pick = (key: string, cur: string | undefined): string => {
-    const e = entries[key];
-    if (!e) return cur || '';
-    if (e.value && e.value.trim()) return e.value.trim();
-    if (e.clearedAt && !e.value) return '';
-    return cur || '';
-  };
-
-  const nextProviderKeys: Record<string, string> = { ...(prev.providerApiKeys || {}) };
-  const nextSdModelKeys: Record<string, string> = {};
-  for (const [k, e] of Object.entries(entries)) {
-    if (k.startsWith('provider:')) {
-      const pk = k.slice('provider:'.length);
-      if (!pk) continue;
-      if (e.value && e.value.trim()) nextProviderKeys[pk] = e.value.trim();
-      else if (e.clearedAt && !e.value) delete nextProviderKeys[pk];
-    } else if (k.startsWith('sdModel:')) {
-      const mid = k.slice('sdModel:'.length);
-      if (mid) nextSdModelKeys[mid] = e.value || '';
-    }
-  }
-
-  const nextElevenLabsKey = pick('elevenLabsApiKey', prev.voiceRouting?.elevenLabsApiKey);
-  const nextEmbeddingKey = pick('embeddingCustomApiKey', prev.embeddingRouting?.customApiKey);
-
-  return {
-    ...prev,
-    llmAccessToken: pick('llmAccessToken', prev.llmAccessToken),
-    providerApiKeys: nextProviderKeys,
-    hfToken: pick('hfToken', prev.hfToken),
-    civitaiToken: pick('civitaiToken', prev.civitaiToken),
-    sdAccessToken: pick('sdAccessToken', prev.sdAccessToken),
-    imageAccessToken: pick('imageAccessToken', prev.imageAccessToken),
-    novelAiAccessToken: pick('novelAiAccessToken', prev.novelAiAccessToken),
-    customImageAccessToken: pick('customImageAccessToken', prev.customImageAccessToken),
-    forgeAccessToken: pick('forgeAccessToken', prev.forgeAccessToken),
-    comfyAccessToken: pick('comfyAccessToken', prev.comfyAccessToken),
-    voiceRouting: prev.voiceRouting
-      ? { ...prev.voiceRouting, elevenLabsApiKey: nextElevenLabsKey }
-      : prev.voiceRouting,
-    embeddingRouting: prev.embeddingRouting
-      ? { ...prev.embeddingRouting, customApiKey: nextEmbeddingKey }
-      : prev.embeddingRouting,
-    sdStudio:
-      prev.sdStudio && Object.keys(nextSdModelKeys).length > 0
-        ? {
-            ...prev.sdStudio,
-            models: (prev.sdStudio.models || []).map((m) =>
-              m.id in nextSdModelKeys ? { ...m, apiKey: nextSdModelKeys[m.id] } : m
-            ),
-          }
-        : prev.sdStudio,
-  };
 }
 
 function saveFastSettingsMirror(s: EngineSettings): number {
@@ -2573,6 +2515,7 @@ export default function App() {
     activeHypaPresetId: ltmSettings.activeHypaPresetId,
     imgPromptPrefixPresets: settings.imgPromptPrefixPresets,
     imgPromptPrefix: settings.imgPromptPrefix,
+    sdPerModelSettings: settings.sdStudio?.sdPerModelSettings,
   });
   syncSnapshotRef.current = {
     characters,
@@ -2589,6 +2532,7 @@ export default function App() {
     activeHypaPresetId: ltmSettings.activeHypaPresetId,
     imgPromptPrefixPresets: settings.imgPromptPrefixPresets,
     imgPromptPrefix: settings.imgPromptPrefix,
+    sdPerModelSettings: settings.sdStudio?.sdPerModelSettings,
   };
 
   const syncAutoPushPrimedRef = useRef(false);
@@ -2733,16 +2677,38 @@ export default function App() {
             ...(patch.activeHypaPresetId ? { activeHypaPresetId: patch.activeHypaPresetId } : {}),
           }));
         }
-        if (patch.imgPromptPrefixPresets !== undefined || patch.imgPromptPrefix !== undefined) {
-          setSettings((prev) => ({
-            ...prev,
-            ...(patch.imgPromptPrefixPresets !== undefined
-              ? { imgPromptPrefixPresets: patch.imgPromptPrefixPresets }
-              : {}),
-            ...(patch.imgPromptPrefix !== undefined
-              ? { imgPromptPrefix: patch.imgPromptPrefix }
-              : {}),
-          }));
+        if (
+          patch.imgPromptPrefixPresets !== undefined ||
+          patch.imgPromptPrefix !== undefined ||
+          patch.sdPerModelSettings !== undefined
+        ) {
+          setSettings((prev) => {
+            let nextSdStudio = prev.sdStudio;
+            if (patch.sdPerModelSettings && nextSdStudio) {
+              const mergedPerModel = { ...(nextSdStudio.sdPerModelSettings || {}) };
+              for (const [k, incoming] of Object.entries(patch.sdPerModelSettings)) {
+                const cur = mergedPerModel[k];
+                const curTs = cur ? readEntityTimestampMs(cur, 0) : 0;
+                const inTs = incoming ? readEntityTimestampMs(incoming, 0) : 0;
+                if (cur && curTs > inTs) continue;
+                mergedPerModel[k] = incoming;
+              }
+              nextSdStudio = {
+                ...nextSdStudio,
+                sdPerModelSettings: mergedPerModel,
+              };
+            }
+            return {
+              ...prev,
+              ...(patch.imgPromptPrefixPresets !== undefined
+                ? { imgPromptPrefixPresets: patch.imgPromptPrefixPresets }
+                : {}),
+              ...(patch.imgPromptPrefix !== undefined
+                ? { imgPromptPrefix: patch.imgPromptPrefix }
+                : {}),
+              ...(nextSdStudio !== prev.sdStudio ? { sdStudio: nextSdStudio } : {}),
+            };
+          });
         }
         if (patch.apiSecrets) {
           const curTs = loadLocalSecretTimestamps();
@@ -2832,6 +2798,7 @@ export default function App() {
     settings.providerApiKeys,
     settings.voiceRouting?.elevenLabsApiKey,
     settings.embeddingRouting?.customApiKey,
+    settings.sdStudio?.sdPerModelSettings,
     settings.hfToken,
     settings.civitaiToken,
   ]);

@@ -302,24 +302,28 @@ export function resolveEffectiveEmbeddingProvider(
   if (cfg.provider === 'pc_bge_m3') {
     if (allowPc) return 'pc_bge_m3';
     if (nativeAndroid && env.embeddingGemmaAvailable !== false) return 'ondevice_embedding_gemma';
+    if (cfg.customEndpointUrl) return 'openai_compatible_embedding';
     return mlKitOk ? 'mlkit_embedding' : 'lexical_only';
   }
   if (cfg.provider === 'ondevice_embedding_gemma') {
     if (nativeAndroid && env.embeddingGemmaAvailable !== false) return 'ondevice_embedding_gemma';
+    if (cfg.customEndpointUrl) return 'openai_compatible_embedding';
     return mlKitOk ? 'mlkit_embedding' : 'lexical_only';
   }
   if (cfg.provider === 'mlkit_embedding') {
     return mlKitOk ? 'mlkit_embedding' : 'lexical_only';
   }
 
-  // auto_korean_best:
-  // 1) PC 서버 활성 & 외부 클라우드 API가 아닐 때 -> PC BGE-M3 제로 VRAM
+  // auto_korean_best fallback order (works with AI Core & MLKit completely OFF):
+  // 1) PC BGE-M3 (when PC server enabled & not isolated external cloud LLM)
   if (allowPc) return 'pc_bge_m3';
-  // 2) 외부 API 격리 또는 모바일 단독 -> 온디바이스 EmbeddingGemma
+  // 2) On-device EmbeddingGemma
   if (nativeAndroid && env.embeddingGemmaAvailable !== false) return 'ondevice_embedding_gemma';
-  // 3) ML Kit 임베딩이 명시적으로 켜져 있을 때만 사용
+  // 3) OpenAI-compatible embedding API (when endpoint configured)
+  if (cfg.customEndpointUrl) return 'openai_compatible_embedding';
+  // 4) ML Kit embedding (only when explicitly enabled)
   if (mlKitOk) return 'mlkit_embedding';
-  // 4) 최종 어휘·어간·서브워드 폴백
+  // 5) Lexical fallback
   return 'lexical_only';
 }
 
@@ -465,13 +469,21 @@ export async function embedTextsUnified(
   const candidateRoutes: EmbeddingProviderChoice[] = [primary];
   const nativeAndroid = opts?.env?.isNativeAndroid ?? isNativeAndroidApp();
   const mlKitOk = Boolean(settings && isMlKitFeatureUsable('embedding', settings));
-  if (primary === 'pc_bge_m3' && cfg.provider === 'auto_korean_best') {
-    if (nativeAndroid && opts?.env?.embeddingGemmaAvailable !== false) {
+  if (cfg.provider === 'auto_korean_best') {
+    if (
+      primary === 'pc_bge_m3' &&
+      nativeAndroid &&
+      opts?.env?.embeddingGemmaAvailable !== false &&
+      !candidateRoutes.includes('ondevice_embedding_gemma')
+    ) {
       candidateRoutes.push('ondevice_embedding_gemma');
     }
-    if (mlKitOk) candidateRoutes.push('mlkit_embedding');
-  } else if (primary === 'ondevice_embedding_gemma' && cfg.provider === 'auto_korean_best') {
-    if (mlKitOk) candidateRoutes.push('mlkit_embedding');
+    if (cfg.customEndpointUrl && !candidateRoutes.includes('openai_compatible_embedding')) {
+      candidateRoutes.push('openai_compatible_embedding');
+    }
+    if (mlKitOk && !candidateRoutes.includes('mlkit_embedding')) {
+      candidateRoutes.push('mlkit_embedding');
+    }
   }
 
   for (const route of candidateRoutes) {

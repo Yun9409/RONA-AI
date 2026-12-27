@@ -15,6 +15,7 @@ import type {
   LtmMemoryNode,
   RisuModule,
   RisuPreset,
+  SdModelWorkState,
   UserPersona,
 } from '../types/studio';
 import {
@@ -179,6 +180,7 @@ export interface RonaLocalSyncSnapshot {
   imgPromptPrefixPresets?: ImagePrefixPreset[];
   imgPromptPrefix?: string;
   imgPromptPrefixUpdatedAt?: number;
+  sdPerModelSettings?: Record<string, SdModelWorkState>;
   customAgents: KoraCustomAgent[];
   customSkills: KoraCustomSkill[];
   activeChatAgentId: string;
@@ -202,6 +204,7 @@ export interface RonaPulledMergePatch {
   activeHypaPresetId?: string;
   imgPromptPrefixPresets?: ImagePrefixPreset[];
   imgPromptPrefix?: string;
+  sdPerModelSettings?: Record<string, SdModelWorkState>;
   customAgents?: KoraCustomAgent[];
   customSkills?: KoraCustomSkill[];
   activeChatAgentId?: string;
@@ -1415,8 +1418,7 @@ function countLocalEntitiesByNamespace(snap: RonaLocalSyncSnapshot): Record<Sync
   const presetCount =
     (snap.presets || []).filter((p) => Boolean(p?.id)).length +
     (snap.risuModules || []).filter((m) => Boolean(m?.id)).length +
-    (snap.hypaPresets || []).filter((hp) => Boolean(hp?.id)).length +
-    (snap.activeHypaPresetId ? 1 : 0) +
+    Object.keys(snap.sdPerModelSettings || {}).length +
     (snap.customAgents || []).filter((a) => a?.id && !isUnmodifiedDefaultAgent(a)).length +
     (snap.customSkills || []).filter((s) => s?.id && !isUnmodifiedDefaultSkill(s)).length +
     (snap.activeChatAgentId || snap.activeWorkshopAgentId ? 1 : 0);
@@ -1428,7 +1430,10 @@ function countLocalEntitiesByNamespace(snap: RonaLocalSyncSnapshot): Record<Sync
   return {
     characters: charCount,
     chats: chatCount,
-    ltm: (snap.ltmMemories || []).filter((m) => Boolean(m?.id)).length,
+    ltm:
+      (snap.ltmMemories || []).filter((m) => Boolean(m?.id)).length +
+      (snap.hypaPresets || []).filter((hp) => Boolean(hp?.id)).length +
+      (snap.activeHypaPresetId ? 1 : 0),
     presets: presetCount,
     galleryMeta: 0,
     risuData: 0,
@@ -2730,6 +2735,22 @@ export function buildLocalChangesFromSnapshot(
       if (!node?.id) continue;
       pushEntity('ltm', node.id, node, node);
     }
+    for (const hp of snap.hypaPresets || []) {
+      if (!hp?.id) continue;
+      pushEntity('ltm', `hypa-preset:${hp.id}`, hp, { kind: 'hypaPreset', data: hp });
+    }
+    if (snap.activeHypaPresetId) {
+      pushEntity(
+        'ltm',
+        'hypa-settings:active',
+        null,
+        {
+          kind: 'hypaActive',
+          activeHypaPresetId: snap.activeHypaPresetId,
+        },
+        now
+      );
+    }
   }
 
   if (nsSet.has('presets')) {
@@ -2771,21 +2792,14 @@ export function buildLocalChangesFromSnapshot(
       if (!mod?.id) continue;
       pushEntity('presets', `risumod:${mod.id}`, mod, { kind: 'risuModule', data: mod });
     }
-    for (const hp of snap.hypaPresets || []) {
-      if (!hp?.id) continue;
-      pushEntity('presets', `hypa-preset:${hp.id}`, hp, { kind: 'hypaPreset', data: hp });
-    }
-    if (snap.activeHypaPresetId) {
-      pushEntity(
-        'presets',
-        'hypa-settings:active',
-        null,
-        {
-          kind: 'hypaActive',
-          activeHypaPresetId: snap.activeHypaPresetId,
-        },
-        now
-      );
+    for (const [modelKey, workState] of Object.entries(snap.sdPerModelSettings || {})) {
+      const cleanKey = (modelKey || '').trim();
+      if (!cleanKey || !workState || typeof workState !== 'object') continue;
+      pushEntity('presets', `sd-per-model:${cleanKey}`, workState, {
+        kind: 'sdPerModelSetting',
+        modelKey: cleanKey,
+        data: workState,
+      });
     }
     if (Array.isArray(snap.imgPromptPrefixPresets) || typeof snap.imgPromptPrefix === 'string') {
       const prefixTs =
@@ -2893,6 +2907,7 @@ export async function applyPulledRecordsToLocal(
   const presetMap = new Map((snap.presets || []).map((p) => [p.id, p]));
   const risuModuleMap = new Map((snap.risuModules || []).map((m) => [m.id, m]));
   const hypaPresetMap = new Map((snap.hypaPresets || []).map((hp) => [hp.id, hp]));
+  const sdPerModelMap: Record<string, SdModelWorkState> = { ...(snap.sdPerModelSettings || {}) };
   const agentMap = new Map((snap.customAgents || []).map((a) => [a.id, a]));
   const skillMap = new Map((snap.customSkills || []).map((s) => [s.id, s]));
   let mergedSecrets: Record<string, SecretSyncEntry> = { ...(snap.apiSecrets || {}) };
@@ -2906,6 +2921,7 @@ export async function applyPulledRecordsToLocal(
   let presetDirty = false;
   let risuModuleDirty = false;
   let hypaPresetDirty = false;
+  let sdPerModelDirty = false;
   let pulledActiveHypaPresetId: string | undefined;
   let pulledImgPrefixPresets: ImagePrefixPreset[] | undefined;
   let pulledImgPromptPrefix: string | undefined;
@@ -3127,6 +3143,18 @@ export async function applyPulledRecordsToLocal(
           }
           recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
           if (hypaPresetMap.delete(hid)) hypaPresetDirty = true;
+        } else if (rawRec.id.startsWith('sd-per-model:')) {
+          const mk = rawRec.id.slice('sd-per-model:'.length);
+          const existing = mk ? sdPerModelMap[mk] : undefined;
+          if (shouldLocalSurvive(existing, false)) {
+            markLocalSurvivor();
+            continue;
+          }
+          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
+          if (mk && mk in sdPerModelMap) {
+            delete sdPerModelMap[mk];
+            sdPerModelDirty = true;
+          }
         } else {
           const existing = presetMap.get(rawRec.id);
           if (shouldLocalSurvive(existing, false)) {
@@ -3454,20 +3482,46 @@ export async function applyPulledRecordsToLocal(
       }
     } else if (rec.namespace === 'ltm') {
       if (rec.payload && typeof rec.payload === 'object') {
-        const node = rec.payload as LtmMemoryNode;
-        if (node.id) {
-          const existingNode = ltmMap.get(node.id);
-          const localTs = existingNode ? readEntityTimestampMs(existingNode, 0) : 0;
-          if (existingNode && localTs > recUpdatedAt) {
+        const obj = rec.payload as {
+          kind?: string;
+          data?: Record<string, unknown>;
+          activeHypaPresetId?: string;
+        };
+        if (obj.kind === 'hypaPreset' && obj.data && typeof obj.data.id === 'string') {
+          const incomingHp = obj.data as unknown as HypaMemoryPreset;
+          const existingHp = hypaPresetMap.get(incomingHp.id);
+          const localTs = existingHp ? readEntityTimestampMs(existingHp, 0) : 0;
+          if (existingHp && localTs > recUpdatedAt) {
             localWonKeySet.add(recKey);
             delete syncedHashes[recKey];
             continue;
           }
-          ltmMap.set(node.id, {
-            ...node,
+          hypaPresetMap.set(incomingHp.id, {
+            ...incomingHp,
             ...(recUpdatedIso ? { updatedAt: recUpdatedIso } : {}),
           });
-          ltmDirty = true;
+          hypaPresetDirty = true;
+        } else if (obj.kind === 'hypaActive') {
+          const inActive = obj.activeHypaPresetId;
+          if (typeof inActive === 'string' && inActive.trim()) {
+            pulledActiveHypaPresetId = inActive.trim();
+          }
+        } else {
+          const node = rec.payload as LtmMemoryNode;
+          if (node.id) {
+            const existingNode = ltmMap.get(node.id);
+            const localTs = existingNode ? readEntityTimestampMs(existingNode, 0) : 0;
+            if (existingNode && localTs > recUpdatedAt) {
+              localWonKeySet.add(recKey);
+              delete syncedHashes[recKey];
+              continue;
+            }
+            ltmMap.set(node.id, {
+              ...node,
+              ...(recUpdatedIso ? { updatedAt: recUpdatedIso } : {}),
+            });
+            ltmDirty = true;
+          }
         }
       }
     } else if (rec.namespace === 'presets') {
@@ -3552,6 +3606,28 @@ export async function applyPulledRecordsToLocal(
           const inActive = (rec.payload as { activeHypaPresetId?: string }).activeHypaPresetId;
           if (typeof inActive === 'string' && inActive.trim()) {
             pulledActiveHypaPresetId = inActive.trim();
+          }
+        } else if (
+          obj.kind === 'sdPerModelSetting' &&
+          typeof (rec.payload as { modelKey?: unknown }).modelKey === 'string' &&
+          obj.data &&
+          typeof obj.data === 'object'
+        ) {
+          const mk = String((rec.payload as { modelKey: string }).modelKey).trim();
+          if (mk) {
+            const incomingWork = obj.data as unknown as SdModelWorkState;
+            const existingWork = sdPerModelMap[mk];
+            const localTs = existingWork ? readEntityTimestampMs(existingWork, 0) : 0;
+            if (existingWork && localTs > recUpdatedAt) {
+              localWonKeySet.add(recKey);
+              delete syncedHashes[recKey];
+              continue;
+            }
+            sdPerModelMap[mk] = {
+              ...incomingWork,
+              ...(recUpdatedIso ? { updatedAt: recUpdatedIso } : {}),
+            };
+            sdPerModelDirty = true;
           }
         } else if (obj.kind === 'imgPrefixPresets') {
           const rawObj = rec.payload as {
@@ -3711,6 +3787,7 @@ export async function applyPulledRecordsToLocal(
   if (presetDirty) patch.presets = Array.from(presetMap.values());
   if (risuModuleDirty) patch.risuModules = Array.from(risuModuleMap.values());
   if (hypaPresetDirty) patch.hypaPresets = Array.from(hypaPresetMap.values());
+  if (sdPerModelDirty) patch.sdPerModelSettings = sdPerModelMap;
   if (pulledActiveHypaPresetId) patch.activeHypaPresetId = pulledActiveHypaPresetId;
   if (pulledImgPrefixPresets !== undefined) patch.imgPromptPrefixPresets = pulledImgPrefixPresets;
   if (pulledImgPromptPrefix !== undefined) patch.imgPromptPrefix = pulledImgPromptPrefix;

@@ -126,7 +126,7 @@ import {
   pullElevenLabsVoiceToPcServer,
   startPcAudioInstall,
 } from '../utils/mobileNodeClient';
-import { getDesktopBridge } from '../utils/desktopBridgeAdapter';
+import { getDesktopBridge, isDesktopApp } from '../utils/desktopBridgeAdapter';
 import {
   handleDomainV15ExtensionRpc,
   type DomainRpcV15Deps,
@@ -167,7 +167,7 @@ import {
   runWithLocalLlmLifecycle,
   unregisterBackgroundLlmController,
 } from '../utils/onDeviceLifecycle';
-import { hasPcServerConfigured } from '../utils/pcServerClient';
+import { fetchPcServerStatus, hasPcServerConfigured } from '../utils/pcServerClient';
 import { isExternalCloudApiLlm } from '../utils/pcServerRouting';
 import { recordSyncDeletion } from '../utils/ronaSyncClient';
 import {
@@ -675,21 +675,78 @@ export async function handleDomainExtensionRpc(
 
     switch (method) {
       case 'voice.getStatus': {
-        const [pcAudioStatus, pcInstallStatus, sherpaStatus, zonosStatus] = await Promise.all([
-          pcAllowed ? fetchPcAudioStatus(settings).catch(() => null) : Promise.resolve(null),
-          pcAllowed ? fetchPcAudioInstallStatus(settings).catch(() => null) : Promise.resolve(null),
-          isAndroid ? getSherpaVoiceStatus().catch(() => null) : Promise.resolve(null),
-          isAndroid ? getZonosVoiceStatus().catch(() => null) : Promise.resolve(null),
-        ]);
+        const desktopEnv = isDesktopApp();
+        const desktopBridge = desktopEnv ? getDesktopBridge() : null;
+        const [pcAudioStatus, pcInstallStatus, pcServerRaw, desktopServerInfo, sherpaStatus, zonosStatus] =
+          await Promise.all([
+            pcAllowed ? fetchPcAudioStatus(settings).catch(() => null) : Promise.resolve(null),
+            pcAllowed ? fetchPcAudioInstallStatus(settings).catch(() => null) : Promise.resolve(null),
+            pcAllowed ? fetchPcServerStatus(settings).catch(() => null) : Promise.resolve(null),
+            desktopBridge && pcAllowed
+              ? desktopBridge.getServerInfo().catch(() => null)
+              : Promise.resolve(null),
+            isAndroid ? getSherpaVoiceStatus().catch(() => null) : Promise.resolve(null),
+            isAndroid ? getZonosVoiceStatus().catch(() => null) : Promise.resolve(null),
+          ]);
         const zonosDl = zonosStatus?.activeDownload?.active
           ? zonosStatus.activeDownload
           : { ...androidZonosDownloadState };
+        const pcAudioExt = pcAudioStatus as unknown as Record<string, unknown> | null;
+        const pcServerStatus = pcServerRaw
+          ? {
+              version: pcServerRaw.version,
+              state: pcServerRaw.state,
+              stateLabel: pcServerRaw.stateLabel,
+              gpu: pcServerRaw.gpu
+                ? {
+                    backend: pcServerRaw.gpu.backend,
+                    deviceName: pcServerRaw.gpu.deviceName,
+                    vramTotalMb: pcServerRaw.gpu.vramTotalMb,
+                    vramUsedMb: pcServerRaw.gpu.vramUsedMb,
+                    vramFreeMb: pcServerRaw.gpu.vramFreeMb,
+                    driverVersion: pcServerRaw.gpu.driverVersion,
+                  }
+                : undefined,
+              cuda: pcServerRaw.cuda
+                ? {
+                    source: pcServerRaw.cuda.source,
+                    version: pcServerRaw.cuda.version,
+                    path: pcServerRaw.cuda.path,
+                  }
+                : undefined,
+              cpu: (() => {
+                const rawCpu = (
+                  pcServerRaw as unknown as {
+                    cpu?: { model?: string; cores?: number; logicalCores?: number };
+                  }
+                ).cpu;
+                if (!rawCpu) return undefined;
+                return {
+                  model: rawCpu.model,
+                  cores: rawCpu.logicalCores ?? rawCpu.cores,
+                };
+              })(),
+            }
+          : desktopServerInfo?.gpu
+            ? {
+                version: desktopServerInfo.version,
+                state: desktopServerInfo.state,
+                stateLabel: desktopServerInfo.stateLabel,
+                gpu: desktopServerInfo.gpu,
+              }
+            : null;
+        const pcVoiceBankFolder =
+          typeof pcAudioExt?.voiceBankDir === 'string' ? pcAudioExt.voiceBankDir : undefined;
         const snap: RonaVoiceStatusSnapshot = {
           isNativeAndroid: isAndroid,
+          isDesktopApp: desktopEnv,
           pcConfigured,
           pcAllowed,
           externalCloudIsolated: externalIsolated,
-          pcAudioStatus: pcAudioStatus as unknown as Record<string, unknown> | null,
+          pcServerBaseUrl: pcAllowed ? settings.pcServerBaseUrl : undefined,
+          pcVoiceBankFolder,
+          pcServerStatus,
+          pcAudioStatus: pcAudioExt,
           pcInstallStatus: pcInstallStatus
             ? {
                 running: Boolean(pcInstallStatus.running),
@@ -742,8 +799,10 @@ export async function handleDomainExtensionRpc(
                 kind: a.category,
                 description: a.description,
                 sizeHint: a.sizeHint,
+                sizeBytes: (a as unknown as { sizeBytes?: number }).sizeBytes,
                 recommended: a.recommended,
                 installed: Boolean(a.installed),
+                path: a.targetPath,
               }))
             : [],
           pcInstallStatus: pcCat?.installStatus
@@ -887,7 +946,14 @@ export async function handleDomainExtensionRpc(
           pcVoiceId: lv.pcVoiceBankId,
           elevenLabsVoiceId: lv.elevenLabsVoiceId,
         }));
-        return { handled: true, result: { pcReady: pcAllowed, pcVoices, localVoices } };
+        const folderPath =
+          pcRes && typeof (pcRes as unknown as { folderPath?: unknown }).folderPath === 'string'
+            ? (pcRes as unknown as { folderPath: string }).folderPath
+            : undefined;
+        return {
+          handled: true,
+          result: { pcReady: pcAllowed, pcVoices, localVoices, ...(folderPath ? { folderPath } : {}) },
+        };
       }
 
       case 'voice.listElevenLabsVoices': {

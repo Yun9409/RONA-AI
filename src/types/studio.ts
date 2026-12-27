@@ -471,6 +471,7 @@ export interface GeneratedImageItem {
   stepCacheMode?: string;
   seed: number;
   model: string;
+  loras?: string[];
   backend: ImageBackendMode;
   source?: GallerySourceType;
   fileName?: string;

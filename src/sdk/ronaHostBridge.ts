@@ -1765,6 +1765,9 @@ function startHostBridgeImageGeneration(input: {
               resolvedWidth = dims.width;
               resolvedHeight = dims.height;
               galleryItemId = `rona-gal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+              const enabledLoraNames = (iterSettings.activeLoras || [])
+                .filter((l) => l && l.enabled !== false && l.name)
+                .map((l) => l.name);
               await saveGalleryImageToIdb(
                 {
                   id: galleryItemId,
@@ -1787,6 +1790,7 @@ function startHostBridgeImageGeneration(input: {
                     : {}),
                   seed: actualSeed,
                   model: resolvedModelName,
+                  ...(enabledLoraNames.length > 0 ? { loras: enabledLoraNames } : {}),
                   backend: snap?.backend || result.backend,
                   source: 'webui',
                   createdAt,
@@ -3722,6 +3726,17 @@ export function createRonaHostBridge(
               : params.backend === 'server'
                 ? 'custom_api'
                 : s.imageBackend;
+          const rawLorasParam = Array.isArray(params.loras)
+            ? params.loras
+                .map((l) =>
+                  typeof l === 'string'
+                    ? l
+                    : l && typeof l === 'object' && typeof (l as { name?: unknown }).name === 'string'
+                      ? (l as { name: string }).name
+                      : ''
+                )
+                .filter(Boolean)
+            : [];
           await saveGalleryImageToIdb(
             {
               id,
@@ -3737,6 +3752,7 @@ export function createRonaHostBridge(
               sampler: typeof params.sampler === 'string' ? params.sampler : s.imgSampler,
               seed: typeof params.seed === 'number' ? params.seed : -1,
               model: typeof params.model === 'string' ? params.model : s.sdModelName || backend,
+              ...(rawLorasParam.length > 0 ? { loras: rawLorasParam } : {}),
               backend,
               source: 'webui',
               createdAt: new Date().toISOString(),

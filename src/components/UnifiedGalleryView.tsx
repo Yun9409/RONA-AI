@@ -1,17 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpDown,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
   Download,
   Film,
+  Filter,
   Globe,
+  Heart,
   Images,
   Loader2,
   Monitor,
   Play,
   RefreshCw,
+  RotateCcw,
   Search,
   Shuffle,
   SlidersHorizontal,
@@ -69,6 +74,26 @@ import {
   resolveRemixTargetDimensions,
   type GalleryRemixAspectRatioId,
 } from '../utils/galleryRemixHelpers';
+import {
+  GALLERY_ORIENTATION_FILTERS,
+  GALLERY_RATIO_PRESETS,
+  GALLERY_SORT_OPTIONS,
+  aggregateGalleryFacets,
+  distributeItemsRowMajor,
+  extractGalleryMetadataForIndex,
+  matchesGalleryAttributeFilters,
+  readGalleryFavoriteIds,
+  readGalleryMetaIndex,
+  resolveGalleryColumnCount,
+  resolveGalleryItemMeta,
+  sortGalleryItems,
+  toggleGalleryFavoriteId,
+  writeGalleryMetaIndex,
+  type GalleryAspectFilter,
+  type GalleryIndexedMetadata,
+  type GalleryLoraMatchMode,
+  type GallerySortOption,
+} from '../utils/galleryFilterSort';
 import {
   checkMlKitFeatureReadyOrExplain,
   ensureMlKitCapabilitiesChecked,
@@ -687,6 +712,20 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   const [query, setQuery] = useState('');
+  const [checkpointFilter, setCheckpointFilter] = useState<string>('');
+  const [selectedLoras, setSelectedLoras] = useState<string[]>([]);
+  const [loraMatchMode, setLoraMatchMode] = useState<GalleryLoraMatchMode>('any');
+  const [loraSearch, setLoraSearch] = useState('');
+  const [aspectFilter, setAspectFilter] = useState<GalleryAspectFilter>('all');
+  const [sortBy, setSortBy] = useState<GallerySortOption>('newest');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => readGalleryFavoriteIds());
+  const [metaIndex, setMetaIndex] = useState<Record<string, GalleryIndexedMetadata>>(() =>
+    readGalleryMetaIndex(),
+  );
+  const [columnCount, setColumnCount] = useState<number>(() =>
+    resolveGalleryColumnCount(typeof window !== 'undefined' ? window.innerWidth : 390),
+  );
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [statusToastTone, setStatusToastTone] = useState<'info' | 'success' | 'error'>('info');
 
@@ -764,7 +803,11 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
   }, []);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const gridScrollRef = useRef<HTMLDivElement | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const metaIndexRef = useRef<Record<string, GalleryIndexedMetadata>>(metaIndex);
+  metaIndexRef.current = metaIndex;
+  const metaIndexingInFlightRef = useRef(false);
   const mountedRef = useRef(true);
   const syncInFlightRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
@@ -1058,6 +1101,143 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
     return getCachedGallerySemanticScores(items, query);
   }, [items, query, semanticTick, semanticSearchEnabled]);
 
+  const itemMetaMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof resolveGalleryItemMeta>>();
+    for (const item of items) {
+      map.set(item.id, resolveGalleryItemMeta(item, metaIndex));
+    }
+    return map;
+  }, [items, metaIndex]);
+
+  const facets = useMemo(
+    () => aggregateGalleryFacets(items, itemMetaMap),
+    [items, itemMetaMap],
+  );
+
+  // Measure gallery scroll container width to choose responsive row-major column count (2~5 columns)
+  useEffect(() => {
+    const node = gridScrollRef.current;
+    const updateCols = (width: number) => {
+      if (!width || width <= 0) return;
+      const nextCols = resolveGalleryColumnCount(width);
+      setColumnCount((prev) => (prev === nextCols ? prev : nextCols));
+    };
+    if (node) {
+      updateCols(node.clientWidth);
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver((entries) => {
+          const w = entries[0]?.contentRect?.width;
+          if (w) updateCols(w);
+        });
+        ro.observe(node);
+        return () => ro.disconnect();
+      }
+    }
+    const onResize = () => updateCols(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Incrementally extract & cache PNG/WebP/JPEG metadata for stored images so Checkpoint/LoRA filters stay accurate
+  useEffect(() => {
+    if (loading || items.length === 0 || metaIndexingInFlightRef.current) return;
+    const unindexed = items.filter((it) => {
+      if (isVideoGalleryItem(it)) return false;
+      if (metaIndexRef.current[it.id]) return false;
+      return Boolean(it.hasFullDataUrl || (it.dataUrl && it.dataUrl.startsWith('data:image/')));
+    });
+    if (unindexed.length === 0) return;
+
+    let cancelled = false;
+    metaIndexingInFlightRef.current = true;
+    const batch = unindexed.slice(0, 60);
+
+    const run = async () => {
+      const additions: Record<string, GalleryIndexedMetadata> = {};
+      let addedCount = 0;
+      for (const item of batch) {
+        if (cancelled || !mountedRef.current) break;
+        try {
+          let rawUrl = item.dataUrl && item.dataUrl.startsWith('data:image/') ? item.dataUrl : '';
+          if (!rawUrl && item.hasFullDataUrl) {
+            const full = await loadFullGalleryImageById(item.id);
+            rawUrl = full?.dataUrl || '';
+          }
+          additions[item.id] = extractGalleryMetadataForIndex(rawUrl);
+          addedCount += 1;
+        } catch {
+          additions[item.id] = { loras: [], indexedAt: Date.now() };
+          addedCount += 1;
+        }
+        if (addedCount % 6 === 0) {
+          await new Promise<void>((r) => window.setTimeout(r, 30));
+        }
+      }
+      if (!cancelled && mountedRef.current && addedCount > 0) {
+        setMetaIndex((prev) => {
+          const merged = { ...prev, ...additions };
+          writeGalleryMetaIndex(merged);
+          return merged;
+        });
+      }
+    };
+
+    const timer = window.setTimeout(() => {
+      void run().finally(() => {
+        metaIndexingInFlightRef.current = false;
+      });
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      metaIndexingInFlightRef.current = false;
+    };
+  }, [items, loading]);
+
+  const handleToggleFavorite = useCallback(
+    (id: string) => {
+      setFavoriteIds((prev) => {
+        const { next, favorite } = toggleGalleryFavoriteId(prev, id);
+        showToast(favorite ? '즐겨찾기에 추가했습니다.' : '즐겨찾기에서 해제했습니다.');
+        return next;
+      });
+    },
+    [showToast],
+  );
+
+  const toggleLoraFilter = useCallback((loraKey: string) => {
+    setSelectedLoras((prev) =>
+      prev.includes(loraKey) ? prev.filter((k) => k !== loraKey) : [...prev, loraKey],
+    );
+  }, []);
+
+  const resetAllFilters = useCallback(() => {
+    setSourceFilter('all');
+    setMediaFilter('all');
+    setCheckpointFilter('');
+    setSelectedLoras([]);
+    setLoraMatchMode('any');
+    setLoraSearch('');
+    setAspectFilter('all');
+    setQuery('');
+  }, []);
+
+  const activeAttributeFilterCount =
+    (checkpointFilter ? 1 : 0) + selectedLoras.length + (aspectFilter !== 'all' ? 1 : 0);
+
+  const hasAnyActiveFilter =
+    sourceFilter !== 'all' ||
+    mediaFilter !== 'all' ||
+    activeAttributeFilterCount > 0 ||
+    query.trim().length > 0;
+
+  const filteredLorasForPicker = useMemo(() => {
+    const q = loraSearch.trim().toLowerCase();
+    if (!q) return facets.loras;
+    return facets.loras.filter((l) => l.label.toLowerCase().includes(q));
+  }, [facets.loras, loraSearch]);
+
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = items.filter((item) => {
@@ -1066,12 +1246,25 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
       const isVid = isVideoGalleryItem(item);
       if (mediaFilter === 'image' && isVid) return false;
       if (mediaFilter === 'video' && !isVid) return false;
+      const itemMeta = itemMetaMap.get(item.id) || resolveGalleryItemMeta(item, metaIndex);
+      if (
+        !matchesGalleryAttributeFilters(itemMeta, {
+          checkpoint: checkpointFilter,
+          loras: selectedLoras,
+          loraMatchMode,
+          aspect: aspectFilter,
+        })
+      ) {
+        return false;
+      }
       if (!q) return true;
       const meta = SOURCE_META[cat] || SOURCE_META.webui;
       const mlDesc = (mlKitDescriptions[item.id] || '').toLowerCase();
       const lexicalMatch =
         (item.prompt || '').toLowerCase().includes(q) ||
         (item.model || '').toLowerCase().includes(q) ||
+        itemMeta.checkpoint.toLowerCase().includes(q) ||
+        itemMeta.loras.some((l) => l.toLowerCase().includes(q)) ||
         (item.fileName || '').toLowerCase().includes(q) ||
         mlDesc.includes(q) ||
         meta.label.toLowerCase().includes(q);
@@ -1080,7 +1273,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
       const sim = semanticResult.scores.get(item.id) ?? 0;
       return sim >= 0.42;
     });
-    if (q && (gemmaSearchActive || semanticResult.active)) {
+    if (q && sortBy === 'newest' && (gemmaSearchActive || semanticResult.active)) {
       return [...list].sort((a, b) => {
         const ga = gemmaScores.get(a.id) ?? 0;
         const gb = gemmaScores.get(b.id) ?? 0;
@@ -1090,25 +1283,46 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
         return sb - sa;
       });
     }
-    return list;
+    return sortGalleryItems(list, sortBy, itemMetaMap, favoriteIds);
   }, [
     items,
     sourceFilter,
     mediaFilter,
+    checkpointFilter,
+    selectedLoras,
+    loraMatchMode,
+    aspectFilter,
+    sortBy,
     query,
     mlKitDescriptions,
     semanticResult,
     gemmaSearchActive,
     gemmaScores,
+    itemMetaMap,
+    metaIndex,
+    favoriteIds,
   ]);
 
   useEffect(() => {
     setVisibleCount(GALLERY_PAGE_SIZE);
-  }, [sourceFilter, mediaFilter, query]);
+  }, [
+    sourceFilter,
+    mediaFilter,
+    checkpointFilter,
+    selectedLoras,
+    loraMatchMode,
+    aspectFilter,
+    sortBy,
+    query,
+  ]);
 
   const visibleItems = useMemo(
     () => filteredItems.slice(0, visibleCount),
     [filteredItems, visibleCount],
+  );
+  const masonryColumns = useMemo(
+    () => distributeItemsRowMajor(visibleItems, columnCount),
+    [visibleItems, columnCount],
   );
   const hasMoreVisible = visibleCount < filteredItems.length;
 
@@ -1174,6 +1388,23 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
         ? { ...selectedMetaItem, dataUrl: selectedFull.dataUrl }
         : selectedMetaItem,
     [selectedMetaItem, selectedFull],
+  );
+  // Index full-res metadata immediately whenever user opens an unindexed image in the lightbox
+  useEffect(() => {
+    if (!selectedItem || isVideoGalleryItem(selectedItem)) return;
+    if (!selectedItem.dataUrl || !selectedItem.dataUrl.startsWith('data:image/')) return;
+    if (metaIndexRef.current[selectedItem.id]) return;
+    const extracted = extractGalleryMetadataForIndex(selectedItem.dataUrl);
+    setMetaIndex((prev) => {
+      if (prev[selectedItem.id]) return prev;
+      const merged = { ...prev, [selectedItem.id]: extracted };
+      writeGalleryMetaIndex(merged);
+      return merged;
+    });
+  }, [selectedItem]);
+  const selectedItemResolvedMeta = useMemo(
+    () => (selectedItem ? itemMetaMap.get(selectedItem.id) || resolveGalleryItemMeta(selectedItem, metaIndex) : null),
+    [selectedItem, itemMetaMap, metaIndex],
   );
   const selectedRemixMeta = useMemo(
     () => resolveRemixMetadata(selectedItem),
@@ -1246,8 +1477,10 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
           if (fp) seenFingerprints.add(fp);
           const dims = await probeImageDimensions(dataUrl);
           const thumbDataUrl = await generateLightweightThumbnail(dataUrl);
+          const extractedIdx = extractGalleryMetadataForIndex(dataUrl);
+          const itemId = `import-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
           const item: GeneratedImageItem = {
-            id: `import-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            id: itemId,
             dataUrl,
             ...(thumbDataUrl && thumbDataUrl !== dataUrl ? { thumbnailDataUrl: thumbDataUrl } : {}),
             mediaType: 'image',
@@ -1260,7 +1493,8 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
             cfgScale: 0,
             sampler: 'import',
             seed: 0,
-            model: '가져온 이미지',
+            model: extractedIdx.checkpoint || '가져온 이미지',
+            ...(extractedIdx.loras.length > 0 ? { loras: extractedIdx.loras } : {}),
             backend: 'custom_api',
             source: 'import',
             fileName: file.name,
@@ -1268,6 +1502,11 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
             createdAt: new Date().toISOString(),
           };
           const metaItem = await saveGalleryImageToIdb(item, { force: true });
+          setMetaIndex((prev) => {
+            const merged = { ...prev, [metaItem.id]: extractedIdx };
+            writeGalleryMetaIndex(merged);
+            return merged;
+          });
           imported.push(metaItem);
         }
         added += 1;
@@ -1731,6 +1970,9 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
           : nextSeed;
       lastRemixSeedRef.current = resolvedSeed;
 
+      const remixLoras = (settings.activeLoras || [])
+        .filter((l) => l && l.enabled !== false && l.name)
+        .map((l) => l.name);
       const newItem: GeneratedImageItem = {
         id: `remix-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         dataUrl: res.dataUrl,
@@ -1744,6 +1986,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
         sampler: settings.imgSampler,
         seed: resolvedSeed,
         model: res.model,
+        ...(remixLoras.length > 0 ? { loras: remixLoras } : {}),
         backend: res.backend,
         source: resolvedSource,
         createdAt: new Date().toISOString(),
@@ -1823,8 +2066,13 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 <h1 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white truncate">
                   갤러리
                 </h1>
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] text-slate-600 dark:text-slate-300">
-                  {items.length}개
+                <span
+                  data-testid="gallery-result-count"
+                  className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] text-slate-600 dark:text-slate-300 tabular-nums"
+                >
+                  {hasAnyActiveFilter
+                    ? `${filteredItems.length} / ${items.length}개`
+                    : `${items.length}개`}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
@@ -2030,6 +2278,366 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
               </span>
             )}
           </div>
+
+          {/* Model/Attribute Filter Toggle, Sort Selector & Quick Reset Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <button
+                type="button"
+                data-testid="gallery-filter-toggle"
+                aria-expanded={filtersOpen}
+                onClick={() => setFiltersOpen((v) => !v)}
+                className={`h-8 px-2.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                  filtersOpen || activeAttributeFilterCount > 0
+                    ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                    : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
+                }`}
+              >
+                <Filter className="w-3.5 h-3.5 shrink-0" />
+                <span>모델 · 비율 필터</span>
+                {activeAttributeFilterCount > 0 && (
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
+                    {activeAttributeFilterCount}
+                  </span>
+                )}
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                    filtersOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              <div className="relative flex items-center shrink-0">
+                <ArrowUpDown className="w-3.5 h-3.5 text-[var(--kora-text-muted)] absolute left-2.5 pointer-events-none" />
+                <select
+                  aria-label="갤러리 정렬 기준"
+                  data-testid="gallery-sort-select"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as GallerySortOption)}
+                  className="kora-input h-8 pl-7 pr-6 rounded-xl text-xs font-semibold text-[var(--kora-text)] cursor-pointer"
+                >
+                  {GALLERY_SORT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[11px] font-medium text-[var(--kora-text-muted)] tabular-nums">
+                {hasAnyActiveFilter
+                  ? `검색 결과 ${filteredItems.length}개`
+                  : `총 ${filteredItems.length}개`}
+              </span>
+              {hasAnyActiveFilter && (
+                <button
+                  type="button"
+                  data-testid="gallery-filter-reset-btn"
+                  onClick={resetAllFilters}
+                  className="h-8 px-2.5 rounded-xl border border-[var(--kora-border-strong)] bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.1] text-[11px] font-semibold text-[var(--kora-text)] inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3 h-3 shrink-0" />
+                  <span>필터 초기화</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Expandable Model / LoRA / Aspect Ratio Filter Panel */}
+          {filtersOpen && (
+            <div
+              data-testid="gallery-attribute-filters"
+              className="rona-glass-card rounded-2xl p-3 space-y-3 border border-[var(--kora-border)]"
+            >
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {/* 1) Checkpoint Filter */}
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="gallery-checkpoint-select"
+                      className="text-[11px] font-semibold text-[var(--kora-text-secondary)]"
+                    >
+                      체크포인트 모델 ({facets.checkpoints.length}종)
+                    </label>
+                    {checkpointFilter && (
+                      <button
+                        type="button"
+                        onClick={() => setCheckpointFilter('')}
+                        className="text-[10.5px] font-medium text-[var(--kora-accent-text)] hover:underline"
+                      >
+                        해제
+                      </button>
+                    )}
+                  </div>
+                  <select
+                    id="gallery-checkpoint-select"
+                    data-testid="gallery-checkpoint-select"
+                    value={checkpointFilter}
+                    onChange={(e) => setCheckpointFilter(e.target.value)}
+                    className="kora-input w-full h-9 px-2.5 rounded-xl text-xs font-medium text-[var(--kora-text)]"
+                  >
+                    <option value="">전체 체크포인트 ({items.length})</option>
+                    {facets.checkpoints.map((cp) => (
+                      <option key={cp.value} value={cp.value}>
+                        {cp.label} ({cp.count})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* 2) Aspect Ratio Filter */}
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[var(--kora-text-secondary)]">
+                      화면 비율
+                    </span>
+                    {aspectFilter !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => setAspectFilter('all')}
+                        className="text-[10.5px] font-medium text-[var(--kora-accent-text)] hover:underline"
+                      >
+                        전체 비율
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {GALLERY_ORIENTATION_FILTERS.map((opt) => {
+                      const active = aspectFilter === opt.id;
+                      const cnt = facets.aspectCounts[opt.id];
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-testid={`gallery-aspect-${opt.id}`}
+                          onClick={() => setAspectFilter(opt.id)}
+                          className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold border transition-colors tabular-nums ${
+                            active
+                              ? 'border-[var(--kora-accent)] bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                              : 'border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
+                          }`}
+                        >
+                          {opt.label}
+                          {opt.id !== 'all' && cnt > 0 ? ` ${cnt}` : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {GALLERY_RATIO_PRESETS.map((preset) => {
+                      const active = aspectFilter === preset.id;
+                      const cnt = facets.aspectCounts[preset.id];
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          data-testid={`gallery-aspect-${preset.id}`}
+                          onClick={() => setAspectFilter(active ? 'all' : preset.id)}
+                          className={`h-7 px-2 rounded-lg text-[11px] font-medium border transition-colors tabular-nums ${
+                            active
+                              ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
+                              : cnt > 0
+                                ? 'border-[var(--kora-border)] bg-[var(--kora-surface-1)] text-[var(--kora-text-secondary)] hover:border-[var(--kora-border-strong)]'
+                                : 'border-[var(--kora-border)] bg-transparent text-[var(--kora-text-muted)] opacity-60 hover:opacity-100'
+                          }`}
+                        >
+                          {preset.label}
+                          {cnt > 0 ? ` (${cnt})` : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* 3) LoRA Multi-Select & Search Filter */}
+              <div className="space-y-2 pt-2 border-t border-[var(--kora-border)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-[var(--kora-text-secondary)]">
+                    LoRA 필터 ({facets.loras.length}종{selectedLoras.length > 0 ? ` · ${selectedLoras.length}개 선택` : ''})
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {selectedLoras.length >= 2 && (
+                      <div className="inline-flex rounded-lg border border-[var(--kora-border)] overflow-hidden text-[10.5px] font-semibold">
+                        <button
+                          type="button"
+                          onClick={() => setLoraMatchMode('any')}
+                          className={`h-6 px-2 ${
+                            loraMatchMode === 'any'
+                              ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                              : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
+                          }`}
+                        >
+                          하나 이상
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLoraMatchMode('all')}
+                          className={`h-6 px-2 ${
+                            loraMatchMode === 'all'
+                              ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                              : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
+                          }`}
+                        >
+                          모두 일치
+                        </button>
+                      </div>
+                    )}
+                    {selectedLoras.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedLoras([])}
+                        className="text-[10.5px] font-medium text-[var(--kora-accent-text)] hover:underline"
+                      >
+                        선택 해제
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {facets.loras.length === 0 ? (
+                  <p className="text-[11px] text-[var(--kora-text-muted)]">
+                    저장된 이미지 메타데이터에서 감지된 LoRA가 아직 없습니다.
+                  </p>
+                ) : (
+                  <>
+                    {facets.loras.length > 6 && (
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-[var(--kora-text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          data-testid="gallery-lora-search"
+                          value={loraSearch}
+                          onChange={(e) => setLoraSearch(e.target.value)}
+                          placeholder="LoRA 이름 검색..."
+                          className="kora-input w-full h-8 pl-8 pr-7 rounded-lg text-xs"
+                        />
+                        {loraSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setLoraSearch('')}
+                            aria-label="LoRA 검색어 지우기"
+                            className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md flex items-center justify-center text-[var(--kora-text-muted)]"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-0.5">
+                      {filteredLorasForPicker.slice(0, 60).map((lora) => {
+                        const active = selectedLoras.includes(lora.value);
+                        return (
+                          <button
+                            key={lora.value}
+                            type="button"
+                            onClick={() => toggleLoraFilter(lora.value)}
+                            className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border inline-flex items-center gap-1 transition-colors max-w-[220px] ${
+                              active
+                                ? 'border-[var(--kora-accent)] bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] font-semibold'
+                                : 'border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text)] hover:border-[var(--kora-accent)]/50'
+                            }`}
+                          >
+                            {active && <Check className="w-3 h-3 shrink-0" />}
+                            <span className="truncate">{lora.label}</span>
+                            <span className="text-[10px] opacity-80 tabular-nums shrink-0">
+                              ({lora.count})
+                            </span>
+                          </button>
+                        );
+                      })}
+                      {filteredLorasForPicker.length === 0 && (
+                        <span className="text-[11px] text-[var(--kora-text-muted)]">
+                          일치하는 LoRA가 없습니다.
+                        </span>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Active Applied Filter Chips */}
+          {hasAnyActiveFilter && (
+            <div
+              data-testid="gallery-active-filter-chips"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {checkpointFilter && (
+                <button
+                  type="button"
+                  onClick={() => setCheckpointFilter('')}
+                  className="h-7 px-2.5 rounded-full bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[11px] font-semibold text-[var(--kora-accent-text)] inline-flex items-center gap-1 max-w-[220px]"
+                >
+                  <span className="truncate">
+                    모델: {facets.checkpoints.find((c) => c.value === checkpointFilter)?.label || checkpointFilter}
+                  </span>
+                  <X className="w-3 h-3 shrink-0" />
+                </button>
+              )}
+              {selectedLoras.map((loraKey) => {
+                const label = facets.loras.find((l) => l.value === loraKey)?.label || loraKey;
+                return (
+                  <button
+                    key={loraKey}
+                    type="button"
+                    onClick={() => toggleLoraFilter(loraKey)}
+                    className="h-7 px-2.5 rounded-full bg-violet-500/15 border border-violet-500/35 text-[11px] font-semibold text-violet-700 dark:text-violet-200 inline-flex items-center gap-1 max-w-[200px]"
+                  >
+                    <span className="truncate">LoRA: {label}</span>
+                    <X className="w-3 h-3 shrink-0" />
+                  </button>
+                );
+              })}
+              {aspectFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setAspectFilter('all')}
+                  className="h-7 px-2.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-semibold text-emerald-700 dark:text-emerald-200 inline-flex items-center gap-1"
+                >
+                  <span>
+                    비율:{' '}
+                    {GALLERY_ORIENTATION_FILTERS.find((o) => o.id === aspectFilter)?.label ||
+                      aspectFilter}
+                  </span>
+                  <X className="w-3 h-3 shrink-0" />
+                </button>
+              )}
+              {sourceFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setSourceFilter('all')}
+                  className="h-7 px-2.5 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] text-[11px] font-semibold text-[var(--kora-text-secondary)] inline-flex items-center gap-1"
+                >
+                  <span>출처: {SOURCE_META[sourceFilter]?.label || sourceFilter}</span>
+                  <X className="w-3 h-3 shrink-0" />
+                </button>
+              )}
+              {mediaFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setMediaFilter('all')}
+                  className="h-7 px-2.5 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] text-[11px] font-semibold text-[var(--kora-text-secondary)] inline-flex items-center gap-1"
+                >
+                  <span>유형: {mediaFilter === 'image' ? '이미지' : '영상'}</span>
+                  <X className="w-3 h-3 shrink-0" />
+                </button>
+              )}
+              {query.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="h-7 px-2.5 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] text-[11px] font-semibold text-[var(--kora-text-secondary)] inline-flex items-center gap-1 max-w-[180px]"
+                >
+                  <span className="truncate">검색: {query.trim()}</span>
+                  <X className="w-3 h-3 shrink-0" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {selectionMode && (
@@ -2096,8 +2704,8 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
         )}
       </div>
 
-      {/* Gallery Grid */}
-      <div className="flex-1 overflow-y-auto p-3 sm:p-5">
+      {/* Gallery Grid (Row-Major Left-to-Right Masonry) */}
+      <div ref={gridScrollRef} className="flex-1 overflow-y-auto p-3 sm:p-5">
         {loading ? (
           <div className="h-full flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
             불러오는 중...
@@ -2109,13 +2717,25 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
             </div>
             <div className="space-y-1">
               <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                {items.length === 0 ? '저장된 이미지 · 영상이 없습니다' : '검색 결과가 없습니다'}
+                {items.length === 0 ? '저장된 이미지 · 영상이 없습니다' : '조건에 맞는 결과가 없습니다'}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Lana(이미지 생성) 또는 WebUI 브라우저에서 이미지나 영상을 생성하면 이곳에 모입니다.
+                {items.length === 0
+                  ? 'Lana(이미지 생성) 또는 WebUI 브라우저에서 이미지나 영상을 생성하면 이곳에 모입니다.'
+                  : '적용 중인 모델·LoRA·비율 필터를 변경하거나 초기화해 보세요.'}
               </p>
             </div>
             <div className="grid grid-cols-2 sm:flex items-center justify-center gap-2 pt-1 w-full sm:w-auto max-w-xs sm:max-w-none">
+              {hasAnyActiveFilter && (
+                <button
+                  type="button"
+                  onClick={resetAllFilters}
+                  className="kora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  필터 초기화
+                </button>
+              )}
               {onOpenSdStudio && (
                 <button
                   type="button"
@@ -2138,153 +2758,175 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
           </div>
         ) : (
           <>
-          <div className="columns-2 sm:columns-3 md:columns-4 lg:columns-5 gap-2.5 sm:gap-3">
-            {visibleItems.map((item) => {
-              const cat = getGallerySourceCategory(item);
-              const meta = SOURCE_META[cat] || SOURCE_META.webui;
-              const isSelected = selectionMode && selectedIds.has(item.id);
-              const isVideo = isVideoGalleryItem(item);
-              const gridThumb = isVideo ? null : resolveGridThumbnailSrc(item);
-              const posterUrl = isVideo
-                ? resolveGalleryPosterUrl(item)
-                : runtimeThumbMap[item.id] || gridThumb?.src || '';
-              const videoUrl = isVideo && !posterUrl ? resolveGalleryVideoUrl(item) : '';
-              const imgSrc = posterUrl;
-              const waitingThumb = !isVideo && !imgSrc && Boolean(gridThumb?.needsAsyncThumbnail);
-              const isBroken =
-                brokenMediaIds.has(item.id) ||
-                (isVideo && !posterUrl ? !videoUrl : !imgSrc && !waitingThumb);
-              const durLabel = formatDuration(item.durationSec);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onPointerDown={(e) => {
-                    if (e.button !== 0 && e.pointerType === 'mouse') return;
-                    longPressFiredRef.current = false;
-                    clearLongPressTimer();
-                    longPressStartRef.current = { x: e.clientX, y: e.clientY };
-                    longPressTimerRef.current = window.setTimeout(() => {
-                      longPressFiredRef.current = true;
-                      longPressTimerRef.current = null;
-                      setSelectionMode(true);
-                      setSelectedIds((prev) => {
-                        const next = new Set(prev);
-                        next.add(item.id);
-                        return next;
-                      });
-                      try {
-                        navigator.vibrate?.(20);
-                      } catch {
-                        // Ignore
-                      }
-                    }, 450);
-                  }}
-                  onPointerMove={(e) => {
-                    const start = longPressStartRef.current;
-                    if (!start) return;
-                    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) {
-                      clearLongPressTimer();
-                    }
-                  }}
-                  onPointerUp={clearLongPressTimer}
-                  onPointerCancel={clearLongPressTimer}
-                  onPointerLeave={clearLongPressTimer}
-                  onContextMenu={(e) => e.preventDefault()}
-                  onClick={() => {
-                    if (longPressFiredRef.current) {
-                      longPressFiredRef.current = false;
-                      return;
-                    }
-                    if (selectionMode) {
-                      toggleSelectItem(item.id);
-                      return;
-                    }
-                    setSelectedId(item.id);
-                  }}
-                  className={`group relative block w-full break-inside-avoid mb-3 min-h-[72px] rounded-[16px] overflow-hidden bg-slate-900/20 border transition-[border-color,opacity,transform] duration-150 text-left select-none ${
-                    isSelected
-                      ? 'border-[var(--kora-accent)] ring-2 ring-[var(--kora-accent)] scale-[0.98]'
-                      : 'border-[var(--kora-border)] hover:border-[var(--kora-border-strong)]'
-                  }`}
-                >
-                  {isBroken ? (
-                    <div className="aspect-[4/3] w-full flex flex-col items-center justify-center gap-1 bg-slate-900/60 text-slate-400 p-2 text-center">
-                      <Images className="w-5 h-5 opacity-60" strokeWidth={1.75} />
-                      <span className="text-[10px] leading-tight">미디어를 불러올 수 없습니다</span>
-                    </div>
-                  ) : waitingThumb ? (
-                    <div
-                      className="w-full bg-slate-900/40 animate-pulse"
-                      style={{
-                        aspectRatio:
-                          item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : '4 / 3',
+          <div
+            data-testid="gallery-row-major-grid"
+            data-columns={columnCount}
+            className="flex items-start gap-2.5 sm:gap-3"
+          >
+            {masonryColumns.map((colItems, colIdx) => (
+              <div
+                key={`gallery-col-${colIdx}`}
+                className="flex-1 min-w-0 flex flex-col gap-2.5 sm:gap-3"
+              >
+                {colItems.map((item) => {
+                  const cat = getGallerySourceCategory(item);
+                  const meta = SOURCE_META[cat] || SOURCE_META.webui;
+                  const isSelected = selectionMode && selectedIds.has(item.id);
+                  const isFav = favoriteIds.has(item.id);
+                  const isVideo = isVideoGalleryItem(item);
+                  const gridThumb = isVideo ? null : resolveGridThumbnailSrc(item);
+                  const posterUrl = isVideo
+                    ? resolveGalleryPosterUrl(item)
+                    : runtimeThumbMap[item.id] || gridThumb?.src || '';
+                  const videoUrl = isVideo && !posterUrl ? resolveGalleryVideoUrl(item) : '';
+                  const imgSrc = posterUrl;
+                  const waitingThumb = !isVideo && !imgSrc && Boolean(gridThumb?.needsAsyncThumbnail);
+                  const isBroken =
+                    brokenMediaIds.has(item.id) ||
+                    (isVideo && !posterUrl ? !videoUrl : !imgSrc && !waitingThumb);
+                  const durLabel = formatDuration(item.durationSec);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onPointerDown={(e) => {
+                        if (e.button !== 0 && e.pointerType === 'mouse') return;
+                        longPressFiredRef.current = false;
+                        clearLongPressTimer();
+                        longPressStartRef.current = { x: e.clientX, y: e.clientY };
+                        longPressTimerRef.current = window.setTimeout(() => {
+                          longPressFiredRef.current = true;
+                          longPressTimerRef.current = null;
+                          setSelectionMode(true);
+                          setSelectedIds((prev) => {
+                            const next = new Set(prev);
+                            next.add(item.id);
+                            return next;
+                          });
+                          try {
+                            navigator.vibrate?.(20);
+                          } catch {
+                            // Ignore
+                          }
+                        }, 450);
                       }}
-                    />
-                  ) : isVideo && !posterUrl ? (
-                    <video
-                      src={videoUrl}
-                      muted
-                      playsInline
-                      preload="metadata"
-                      onError={() => markMediaBroken(item.id)}
-                      className="block w-full h-auto object-contain transition-opacity duration-150 group-hover:opacity-95"
-                    />
-                  ) : (
-                    <img
-                      src={imgSrc}
-                      alt={item.prompt || (isVideo ? '생성 영상' : '생성 이미지')}
-                      loading="lazy"
-                      decoding="async"
-                      draggable={false}
-                      onError={() => markMediaBroken(item.id)}
-                      className="block w-full h-auto object-contain transition-opacity duration-150 group-hover:opacity-95"
-                    />
-                  )}
-                  {isVideo && (
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                      <span className="w-10 h-10 rounded-full bg-black/60 border border-white/35 text-white flex items-center justify-center shadow-md backdrop-blur-xs">
-                        <Play className="w-4 h-4 fill-current ml-0.5" />
-                      </span>
-                    </div>
-                  )}
-                  <div className="absolute inset-x-0 top-0 p-1.5 sm:p-2 flex items-center justify-between gap-1 overflow-hidden bg-gradient-to-b from-black/65 via-black/25 to-transparent">
-                    <span
-                      className={`min-w-0 truncate whitespace-nowrap text-[10px] leading-tight font-semibold px-1.5 py-0.5 rounded-md border backdrop-blur-sm ${meta.tileBadgeClass}`}
+                      onPointerMove={(e) => {
+                        const start = longPressStartRef.current;
+                        if (!start) return;
+                        if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) {
+                          clearLongPressTimer();
+                        }
+                      }}
+                      onPointerUp={clearLongPressTimer}
+                      onPointerCancel={clearLongPressTimer}
+                      onPointerLeave={clearLongPressTimer}
+                      onContextMenu={(e) => e.preventDefault()}
+                      onClick={() => {
+                        if (longPressFiredRef.current) {
+                          longPressFiredRef.current = false;
+                          return;
+                        }
+                        if (selectionMode) {
+                          toggleSelectItem(item.id);
+                          return;
+                        }
+                        setSelectedId(item.id);
+                      }}
+                      className={`group relative block w-full min-h-[72px] rounded-[16px] overflow-hidden bg-slate-900/20 border transition-[border-color,opacity,transform] duration-150 text-left select-none ${
+                        isSelected
+                          ? 'border-[var(--kora-accent)] ring-2 ring-[var(--kora-accent)] scale-[0.98]'
+                          : 'border-[var(--kora-border)] hover:border-[var(--kora-border-strong)]'
+                      }`}
                     >
-                      {meta.label}
-                    </span>
-                    {selectionMode ? (
-                      <span
-                        className={`shrink-0 w-5 h-5 rounded-full border flex items-center justify-center transition-colors ${
-                          isSelected
-                            ? 'bg-[#3B9EFF] border-white text-white shadow-sm'
-                            : 'bg-black/45 border-white/75 text-transparent'
-                        }`}
-                      >
-                        <Check className="w-3 h-3" />
-                      </span>
-                    ) : isVideo ? (
-                      <span className="shrink-0 whitespace-nowrap text-[10px] leading-tight font-semibold px-1.5 py-0.5 rounded-md border border-indigo-400/40 bg-indigo-600/85 text-white font-mono">
-                        {durLabel ? `VIDEO · ${durLabel}` : 'VIDEO'}
-                      </span>
-                    ) : (
-                      item.width > 0 &&
-                      item.height > 0 && (
-                        <span className="shrink-0 whitespace-nowrap text-[10px] leading-tight font-mono font-medium px-1.5 py-0.5 rounded-md border border-white/15 bg-black/60 text-white/95 backdrop-blur-sm tabular-nums">
-                          {item.width}×{item.height}
-                        </span>
-                      )
-                    )}
-                  </div>
-                  <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/75 via-black/30 to-transparent">
-                    <p className="text-[11px] text-white/95 truncate font-medium">
-                      {item.prompt || item.fileName || meta.label}
-                    </p>
-                  </div>
-                </button>
-              );
-            })}
+                      {isBroken ? (
+                        <div className="aspect-[4/3] w-full flex flex-col items-center justify-center gap-1 bg-slate-900/60 text-slate-400 p-2 text-center">
+                          <Images className="w-5 h-5 opacity-60" strokeWidth={1.75} />
+                          <span className="text-[10px] leading-tight">미디어를 불러올 수 없습니다</span>
+                        </div>
+                      ) : waitingThumb ? (
+                        <div
+                          className="w-full bg-slate-900/40 animate-pulse"
+                          style={{
+                            aspectRatio:
+                              item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : '4 / 3',
+                          }}
+                        />
+                      ) : isVideo && !posterUrl ? (
+                        <video
+                          src={videoUrl}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          onError={() => markMediaBroken(item.id)}
+                          className="block w-full h-auto object-contain transition-opacity duration-150 group-hover:opacity-95"
+                        />
+                      ) : (
+                        <img
+                          src={imgSrc}
+                          alt={item.prompt || (isVideo ? '생성 영상' : '생성 이미지')}
+                          loading="lazy"
+                          decoding="async"
+                          draggable={false}
+                          onError={() => markMediaBroken(item.id)}
+                          className="block w-full h-auto object-contain transition-opacity duration-150 group-hover:opacity-95"
+                        />
+                      )}
+                      {isVideo && (
+                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                          <span className="w-10 h-10 rounded-full bg-black/60 border border-white/35 text-white flex items-center justify-center shadow-md backdrop-blur-xs">
+                            <Play className="w-4 h-4 fill-current ml-0.5" />
+                          </span>
+                        </div>
+                      )}
+                      <div className="absolute inset-x-0 top-0 p-1.5 sm:p-2 flex items-center justify-between gap-1 overflow-hidden bg-gradient-to-b from-black/65 via-black/25 to-transparent">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span
+                            className={`min-w-0 truncate whitespace-nowrap text-[10px] leading-tight font-semibold px-1.5 py-0.5 rounded-md border backdrop-blur-sm ${meta.tileBadgeClass}`}
+                          >
+                            {meta.label}
+                          </span>
+                          {isFav && (
+                            <span
+                              aria-label="즐겨찾기됨"
+                              className="shrink-0 w-4 h-4 rounded-full bg-rose-500 text-white flex items-center justify-center shadow-sm"
+                            >
+                              <Heart className="w-2.5 h-2.5 fill-current" />
+                            </span>
+                          )}
+                        </div>
+                        {selectionMode ? (
+                          <span
+                            className={`shrink-0 w-5 h-5 rounded-full border flex items-center justify-center transition-colors ${
+                              isSelected
+                                ? 'bg-[#3B9EFF] border-white text-white shadow-sm'
+                                : 'bg-black/45 border-white/75 text-transparent'
+                            }`}
+                          >
+                            <Check className="w-3 h-3" />
+                          </span>
+                        ) : isVideo ? (
+                          <span className="shrink-0 whitespace-nowrap text-[10px] leading-tight font-semibold px-1.5 py-0.5 rounded-md border border-indigo-400/40 bg-indigo-600/85 text-white font-mono">
+                            {durLabel ? `VIDEO · ${durLabel}` : 'VIDEO'}
+                          </span>
+                        ) : (
+                          item.width > 0 &&
+                          item.height > 0 && (
+                            <span className="shrink-0 whitespace-nowrap text-[10px] leading-tight font-mono font-medium px-1.5 py-0.5 rounded-md border border-white/15 bg-black/60 text-white/95 backdrop-blur-sm tabular-nums">
+                              {item.width}×{item.height}
+                            </span>
+                          )
+                        )}
+                      </div>
+                      <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/75 via-black/30 to-transparent">
+                        <p className="text-[11px] text-white/95 truncate font-medium">
+                          {item.prompt || item.fileName || meta.label}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </div>
           {hasMoreVisible && (
             <div ref={loadMoreSentinelRef} className="pt-4 pb-2 flex justify-center">
@@ -2433,14 +3075,31 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                     </span>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedId(null)}
-                  className="shrink-0 w-8 h-8 rounded-xl hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08] flex items-center justify-center text-slate-500 dark:text-slate-400"
-                  aria-label="닫기"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="gallery-detail-favorite-btn"
+                    onClick={() => handleToggleFavorite(selectedItem.id)}
+                    aria-label={favoriteIds.has(selectedItem.id) ? '즐겨찾기 해제' : '즐겨찾기 추가'}
+                    className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${
+                      favoriteIds.has(selectedItem.id)
+                        ? 'bg-rose-500/15 text-rose-500'
+                        : 'hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08] text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    <Heart
+                      className={`w-4 h-4 ${favoriteIds.has(selectedItem.id) ? 'fill-current' : ''}`}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedId(null)}
+                    className="w-8 h-8 rounded-xl hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08] flex items-center justify-center text-slate-500 dark:text-slate-400"
+                    aria-label="닫기"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               <div className="flex-1 overflow-y-auto p-4 space-y-3.5 text-xs">
@@ -2478,9 +3137,22 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                     </div>
                   )}
                   <div className="flex flex-wrap gap-1.5 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
-                    {selectedItem.model && (
+                    {(selectedItemResolvedMeta?.checkpoint || selectedItem.model) && (
                       <span className="px-2 py-0.5 rounded-md bg-slate-900/[0.05] dark:bg-white/[0.06]">
-                        {selectedItem.model}
+                        {selectedItemResolvedMeta?.checkpoint || selectedItem.model}
+                      </span>
+                    )}
+                    {selectedItemResolvedMeta?.loras?.map((lora) => (
+                      <span
+                        key={lora}
+                        className="px-2 py-0.5 rounded-md bg-violet-500/12 text-violet-700 dark:text-violet-200 border border-violet-500/25"
+                      >
+                        LoRA: {lora}
+                      </span>
+                    ))}
+                    {selectedItemResolvedMeta?.standardRatio && (
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-700 dark:text-emerald-200 border border-emerald-500/25 tabular-nums">
+                        {selectedItemResolvedMeta.standardRatio}
                       </span>
                     )}
                     {selectedItem.backend &&

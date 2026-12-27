@@ -20,6 +20,7 @@ import type {
   LorebookEntry,
   LorebookSettings,
   RegexScript,
+  RisuModule,
 } from '../types/studio';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { CollapsibleBlock } from './CollapsibleBlock';
@@ -40,6 +41,7 @@ interface CharacterConfigModalProps {
   isSummarizing: boolean;
   settings: EngineSettings;
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
+  risuModules?: RisuModule[];
 }
 
 export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
@@ -54,6 +56,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
   isSummarizing,
   settings,
   onUpdateSettings,
+  risuModules = [],
 }) => {
   useOverlayBackHandler(isOpen, onClose);
 
@@ -1533,6 +1536,75 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
               </div>
             </div>
           </CollapsibleBlock>
+
+          {/* Block 9: Per-character RisuAI Module ON/OFF overrides */}
+          {risuModules.length > 0 && (
+            <CollapsibleBlock
+              title="적용 모듈 (캐릭터별 ON/OFF)"
+              subtitle={`등록된 모듈 ${risuModules.length}개 · 전역 설정을 캐릭터별로 재정의`}
+              defaultOpen={false}
+            >
+              <div className="space-y-2.5 pt-2">
+                {risuModules.map((mod) => {
+                  const isForcedOn = Boolean(card.enabledModuleIds?.includes(mod.id));
+                  const isForcedOff = Boolean(card.disabledModuleIds?.includes(mod.id));
+                  const mode: 'global' | 'on' | 'off' = isForcedOn
+                    ? 'on'
+                    : isForcedOff
+                      ? 'off'
+                      : 'global';
+                  const setMode = (nextMode: 'global' | 'on' | 'off') => {
+                    const nextOn = (card.enabledModuleIds || []).filter((id) => id !== mod.id);
+                    const nextOff = (card.disabledModuleIds || []).filter((id) => id !== mod.id);
+                    if (nextMode === 'on') nextOn.push(mod.id);
+                    if (nextMode === 'off') nextOff.push(mod.id);
+                    onUpdateCharacter({
+                      ...card,
+                      enabledModuleIds: nextOn,
+                      disabledModuleIds: nextOff,
+                    });
+                  };
+                  return (
+                    <div
+                      key={mod.id}
+                      className="kora-glass-tile rounded-xl p-3 space-y-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[13.5px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {mod.name}
+                        </p>
+                        <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
+                          전역: {mod.enabledGlobally ? '켜짐' : '꺼짐'} · 로어북 {mod.lorebook.length} · 정규식 {mod.regexScripts.length}
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: 'global', label: '전역 따름' },
+                            { id: 'on', label: '켜기' },
+                            { id: 'off', label: '끄기' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setMode(opt.id)}
+                            className={`min-h-[42px] px-2 rounded-xl text-[12.5px] font-semibold transition-colors whitespace-nowrap ${
+                              mode === opt.id
+                                ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                                : 'kora-btn-glass text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </CollapsibleBlock>
+          )}
         </div>
       </div>
 

@@ -603,6 +603,27 @@ export interface PresetToggle {
   value?: string;
   multiSelect?: boolean;
   hasPlusOption?: boolean;
+  description?: string;
+}
+
+export interface RisuModule {
+  id: string;
+  name: string;
+  description: string;
+  namespace?: string;
+  version?: string;
+  enabledGlobally: boolean;
+  lorebook: LorebookEntry[];
+  regexScripts: RegexScript[];
+  backgroundHTML: string;
+  customModuleToggle?: string;
+  toggles?: PresetToggle[];
+  toggleValues?: Record<string, string>;
+  assets?: CharxAsset[];
+  hideIcon?: boolean;
+  lowLevelAccess?: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface CharacterCard {
@@ -669,6 +690,9 @@ export interface CharacterCard {
   expressionImages?: Record<string, CharacterExpressionImage>;
   /** Optional per-emotion voice sample overrides (single default voice works when omitted) */
   emotionVoiceSamples?: Record<string, CharacterEmotionVoiceSample>;
+  /** Optional per-character RisuAI module activation overrides */
+  enabledModuleIds?: string[];
+  disabledModuleIds?: string[];
   updatedAt?: string;
 }
 
@@ -911,6 +935,9 @@ export interface ChatSession {
   clearedBeforeTs?: number;
   /** Emotional continuity state carried from the previous assistant turn */
   lastEmotion?: ChatEmotionState;
+  /** Optional per-chat RisuAI module activation overrides */
+  enabledModuleIds?: string[];
+  disabledModuleIds?: string[];
 }
 
 export type ChatColorPresetId =
@@ -919,6 +946,21 @@ export type ChatColorPresetId =
   | 'risu_warm'
   | 'risu_light'
   | 'custom';
+
+export interface ChatColorPalette {
+  /** Plain narration text color (empty string = theme default) */
+  plainColor: string;
+  /** *asterisk* action / narration color */
+  asteriskColor: string;
+  /** Render *asterisk* spans in italic */
+  asteriskItalic: boolean;
+  /** "double quote" dialogue color */
+  doubleQuoteColor: string;
+  /** 'single quote' thought / inner voice color */
+  singleQuoteColor: string;
+  /** **bold** emphasis color (empty string = theme default) */
+  boldColor?: string;
+}
 
 export interface ChatTextColorSettings {
   enabled: boolean;
@@ -936,6 +978,10 @@ export interface ChatTextColorSettings {
   singleQuoteColor: string;
   /** **bold** emphasis color (empty string = inherit) */
   boldColor?: string;
+  /** Optional independent light-mode custom palette */
+  lightColors?: ChatColorPalette;
+  /** Optional independent dark-mode custom palette */
+  darkColors?: ChatColorPalette;
   /** Also colorize user-sent messages */
   applyToUserMessages: boolean;
 }
@@ -1130,7 +1176,14 @@ export interface EngineSettings {
   llmFetchedModels: string[];
   llmExtraHeadersJson: string;
   customLlmApiPresets: CustomApiEndpointPreset[];
+  /** Per-provider saved LLM API keys (openrouter, openai, gemini, anthropic, deepseek, groq, xai, custom...) */
+  providerApiKeys?: Record<string, string>;
   rememberTokens: boolean;
+  /** Optional ElevenLabs v3/v4 voice generation tuning & emotion audio tags */
+  elevenLabsAudioTagsEnabled?: boolean;
+  elevenLabsStability?: number;
+  elevenLabsSimilarityBoost?: number;
+  elevenLabsStyle?: number;
 
   // PC 서버(Server 모드) 연결 · 선택 모델
   /** 모바일/웹 환경에서 PC 서버 연동·동기화·모바일 노드 전체 기능 마스터 토글 (기본 true) */
@@ -1400,6 +1453,11 @@ export interface GroupChatSession {
   ltmLastSummarizedCount: number;
   /** Per-message deletion tombstones (`msgId -> deletedAtMs`) for LWW sync */
   deletedMessages?: Record<string, number>;
+  /** Per-chat CBS variable state for group chat modules & status cards */
+  scriptState?: Record<string, string>;
+  /** Optional per-group RisuAI module activation overrides */
+  enabledModuleIds?: string[];
+  disabledModuleIds?: string[];
   /** Conversation clear cutoff timestamp (ms) for LWW sync */
   clearedBeforeTs?: number;
   updatedAt: string;
@@ -1474,6 +1532,25 @@ export interface LtmMemoryNode {
   updatedAt?: string;
 }
 
+export type HypaEmbeddingMode = 'auto' | 'api' | 'pc_local' | 'ondevice' | 'lexical';
+export type HypaInjectionFormat = 'bracket' | 'xml' | 'markdown' | 'plain';
+
+export interface HypaMemoryPreset {
+  id: string;
+  name: string;
+  description?: string;
+  summaryPrompt: string;
+  summaryIntervalTurns: number;
+  maxInjectTokens: number;
+  recentRatio: number;
+  similarityRatio: number;
+  embeddingMode: HypaEmbeddingMode;
+  injectionFormat: HypaInjectionFormat;
+  injectionTemplate?: string;
+  includePinnedFirst: boolean;
+  updatedAt: string;
+}
+
 export interface LtmSettings {
   enabled: boolean;
   autoSummarize: boolean;
@@ -1484,6 +1561,10 @@ export interface LtmSettings {
   includeCharToCharInSolo: boolean;
   /** Summarizer engine override: 'auto' uses auxiliary routing/main LLM; 'mlkit_summarization' prefers ML Kit Summarization API with fallback */
   summarizerEngine?: 'auto' | 'mlkit_summarization' | 'llm';
+  /** HypaV3-style memory pipeline settings */
+  hypaEnabled?: boolean;
+  activeHypaPresetId?: string;
+  hypaPresets?: HypaMemoryPreset[];
 }
 
 export type RpgMakerEngine =

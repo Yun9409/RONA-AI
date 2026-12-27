@@ -481,7 +481,7 @@ describe('Stage 3: ML Kit 독립형 한국어 통합 음성 라우터 · 클로�
           });
         };
 
-        // 실제 채팅 메시지: 큰따옴표 대사만 발화, 평문 서술문 침묵, 레거시 eleven_v4_turbo -> eleven_turbo_v2_5 교정
+        // 실제 채팅 메시지: 큰따옴표 대사만 발화, 평문 서술문 침묵, eleven_v4_turbo 모델 유지 및 v4 규격 voice_settings 검증
         await speakWithUnifiedTts({
           itemId: 'msg-quote-1',
           text: '조용히 미소 지었다. "선생님, 반가워요!" \'속마음\'',
@@ -494,9 +494,26 @@ describe('Stage 3: ML Kit 독립형 한국어 통합 음성 라우터 · 클로�
         });
         assert.equal(elRequests.length, 1);
         assert.ok(elRequests[0].url.includes('/v1/text-to-speech/el_from_local_blob'));
-        assert.equal(elRequests[0].body.text, '선생님, 반가워요!');
-        assert.equal(elRequests[0].body.model_id, 'eleven_turbo_v2_5');
+        assert.equal(elRequests[0].body.text, '[warmly] 선생님, 반가워요!');
+        assert.equal(elRequests[0].body.model_id, 'eleven_v4_turbo');
+        assert.equal(elRequests[0].body.voice_settings?.speed, undefined);
+        assert.equal(elRequests[0].body.voice_settings?.style, undefined);
         assert.equal(browserSpeakCalls, 0);
+
+        // audio tags 비활성 시 순수 대사만 전달됨을 함께 확인
+        await speakWithUnifiedTts({
+          itemId: 'msg-quote-no-tag',
+          text: '조용히 미소 지었다. "선생님, 반가워요!" \'속마음\'',
+          settings: { ...cloudSettingsWithEl, elevenLabsAudioTagsEnabled: false },
+          character: {
+            id: 'c_blob',
+            name: '하늘',
+            voiceProfile: { mode: 'cloned_voice', localVoiceBlobId: localId },
+          },
+        });
+        assert.equal(elRequests.length, 2);
+        assert.equal(elRequests[1].body.text, '선생님, 반가워요!');
+        elRequests.pop();
 
         // 실제 채팅 메시지: 따옴표 없는 순수 서술문 -> 무음(호출 0회)
         await speakWithUnifiedTts({

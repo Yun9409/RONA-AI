@@ -18,12 +18,17 @@ import {
 import {
   DEFAULT_KOREAN_VOICE_TEST_SAMPLE,
   KOREAN_VOICE_TEST_PRESETS,
-  normalizeElevenLabsModelId,
   type CharacterVoiceProfile,
   type ElevenLabsAccountVoiceItem,
   type ElevenLabsModelChoice,
   type SpeechQuoteFilterChoice,
 } from '@rona/core-ai';
+import {
+  ELEVENLABS_STATIC_MODELS,
+  fetchElevenLabsModels,
+  getElevenLabsModelCapabilities,
+  normalizeElevenLabsModelIdV4,
+} from '../utils/elevenLabsV4';
 import type {
   CharacterCard,
   CharacterEmotionVoiceSample,
@@ -76,12 +81,11 @@ const SPEAKER_OPTIONS = Array.from({ length: 10 }, (_, idx) => ({
 
 const PREVIEW_SAMPLE_STORAGE_KEY = 'rona_voice_preview_sample_v1';
 
-const ELEVENLABS_MODEL_OPTIONS: Array<{ value: ElevenLabsModelChoice; label: string }> = [
-  { value: 'eleven_flash_v2_5', label: 'Flash v2.5 · 한국어 초저지연' },
-  { value: 'eleven_turbo_v2_5', label: 'Turbo v2.5 · 한국어 균형' },
-  { value: 'eleven_multilingual_v2', label: 'Multilingual v2 · 다국어 표현' },
-  { value: 'eleven_v3', label: 'v3 · 고표현' },
-];
+const ELEVENLABS_MODEL_OPTIONS: Array<{ value: ElevenLabsModelChoice; label: string }> =
+  ELEVENLABS_STATIC_MODELS.map((m) => ({
+    value: m.id as ElevenLabsModelChoice,
+    label: m.label,
+  }));
 
 type ReadingScopeValue = 'normal' | 'double' | 'single' | 'both' | 'all_narration';
 
@@ -482,7 +486,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
 
   const handleEquipElevenLabsVoice = (voice: ElevenLabsAccountVoiceItem) => {
     const apiKey = elApiKey.trim() || voiceRouting.elevenLabsApiKey;
-    const modelId = normalizeElevenLabsModelId(profile.elevenLabsModelId || voiceRouting.elevenLabsModelId);
+    const modelId = normalizeElevenLabsModelIdV4(profile.elevenLabsModelId || voiceRouting.elevenLabsModelId) as ElevenLabsModelChoice;
     patchProfile({
       mode: 'elevenlabs_direct',
       elevenLabsVoiceId: voice.voiceId,
@@ -543,7 +547,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
             ...profile,
             mode: 'elevenlabs_direct',
             elevenLabsVoiceId: voice.voiceId,
-            elevenLabsModelId: normalizeElevenLabsModelId(profile.elevenLabsModelId || voiceRouting.elevenLabsModelId),
+            elevenLabsModelId: normalizeElevenLabsModelIdV4(profile.elevenLabsModelId || voiceRouting.elevenLabsModelId) as ElevenLabsModelChoice,
             sampleLabel: voice.name,
           },
         },
@@ -991,17 +995,17 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
             value={elApiKey}
             onChange={(e) => setElApiKey(e.target.value)}
             placeholder="ElevenLabs API 키 입력"
-            className="kora-input sm:col-span-5 h-9 px-3 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+            className="kora-input sm:col-span-5 min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-slate-100"
           />
           <select
             aria-label="ElevenLabs 기본 모델"
-            value={normalizeElevenLabsModelId(voiceRouting.elevenLabsModelId)}
+            value={normalizeElevenLabsModelIdV4(voiceRouting.elevenLabsModelId)}
             onChange={(e) =>
               updateVoiceRoutingPatch({
                 elevenLabsModelId: e.target.value as ElevenLabsModelChoice,
               })
             }
-            className="kora-input sm:col-span-4 h-9 px-2.5 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+            className="kora-input sm:col-span-4 min-h-[44px] px-3 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-slate-100"
           >
             {ELEVENLABS_MODEL_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
@@ -1012,17 +1016,39 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
           <button
             type="button"
             disabled={elVoicesLoading}
-            onClick={() => void handleLoadElevenLabsVoices({ forceRefresh: true })}
-            className="kora-btn-primary sm:col-span-3 h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+            onClick={() => {
+              void handleLoadElevenLabsVoices({ forceRefresh: true });
+              if (elApiKey.trim()) {
+                void fetchElevenLabsModels(elApiKey.trim(), { forceRefresh: true }).then((res) => {
+                  if (res.ok && res.models.length > 0 && onNotice) {
+                    onNotice(`일레븐랩스 모델 ${res.models.length}개 확인됨`);
+                  }
+                });
+              }
+            }}
+            className="kora-btn-primary sm:col-span-3 min-h-[44px] px-3 rounded-xl text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
             {elVoicesLoading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
-              <RefreshCw className="w-3.5 h-3.5" />
+              <RefreshCw className="w-4 h-4" />
             )}
-            <span>보이스 목록 불러오기</span>
+            <span>목록 불러오기</span>
           </button>
         </div>
+
+        {onUpdateSettings &&
+          getElevenLabsModelCapabilities(voiceRouting.elevenLabsModelId).supportsAudioTags && (
+            <label className="flex items-center justify-between gap-3 pt-1 text-[13px] text-slate-700 dark:text-slate-300 cursor-pointer">
+              <span>감정 오디오 태그 자동 연동 ([whispers] · [laughs] 등)</span>
+              <input
+                type="checkbox"
+                checked={settings.elevenLabsAudioTagsEnabled !== false}
+                onChange={(e) => onUpdateSettings({ elevenLabsAudioTagsEnabled: e.target.checked })}
+                className="accent-sky-500 w-4 h-4 shrink-0"
+              />
+            </label>
+          )}
 
         {elVoicesError && (
           <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-700 dark:text-rose-200">
@@ -1581,11 +1607,11 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
           />
           <select
             aria-label="ElevenLabs 모델 선택"
-            value={normalizeElevenLabsModelId(profile.elevenLabsModelId || voiceRouting.elevenLabsModelId)}
+            value={normalizeElevenLabsModelIdV4(profile.elevenLabsModelId || voiceRouting.elevenLabsModelId)}
             onChange={(e) =>
               patchProfile({ elevenLabsModelId: e.target.value as ElevenLabsModelChoice })
             }
-            className="kora-input h-9 px-2.5 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+            className="kora-input min-h-[44px] px-3 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-slate-100"
           >
             {ELEVENLABS_MODEL_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>

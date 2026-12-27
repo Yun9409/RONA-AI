@@ -8,9 +8,11 @@ import type {
   GeneratedImageItem,
   GroupChatSession,
   GroupWorldview,
+  HypaMemoryPreset,
   KoraCustomAgent,
   KoraCustomSkill,
   LtmMemoryNode,
+  RisuModule,
   RisuPreset,
   UserPersona,
 } from '../types/studio';
@@ -50,7 +52,14 @@ import {
   type RisuSyncEntryPayload,
 } from './risuSyncStorage';
 
-export type SyncNamespace = 'characters' | 'chats' | 'ltm' | 'presets' | 'galleryMeta' | 'risuData';
+export type SyncNamespace =
+  | 'characters'
+  | 'chats'
+  | 'ltm'
+  | 'presets'
+  | 'galleryMeta'
+  | 'risuData'
+  | 'secrets';
 
 export const ALL_SYNC_NAMESPACES: readonly SyncNamespace[] = [
   'characters',
@@ -59,14 +68,27 @@ export const ALL_SYNC_NAMESPACES: readonly SyncNamespace[] = [
   'presets',
   'galleryMeta',
   'risuData',
+  'secrets',
 ];
 
 export type RonaSyncMode = 'auto_2m' | 'on_change' | 'manual';
+
+export interface SecretSyncEntry {
+  value: string;
+  updatedAt: number;
+  clearedAt?: number;
+}
+
+export interface SecretsSyncPayload {
+  kind: 'api_secrets_v1';
+  entries: Record<string, SecretSyncEntry>;
+}
 
 export interface RonaSyncPrefs {
   enabled: boolean;
   namespaces: SyncNamespace[];
   syncGalleryBlobs: boolean;
+  syncApiTokens?: boolean;
   syncMode: RonaSyncMode;
 }
 
@@ -148,11 +170,15 @@ export interface RonaLocalSyncSnapshot {
   groupSessions: GroupChatSession[];
   ltmMemories: LtmMemoryNode[];
   presets: RisuPreset[];
+  risuModules?: RisuModule[];
+  hypaPresets?: HypaMemoryPreset[];
+  activeHypaPresetId?: string;
   customAgents: KoraCustomAgent[];
   customSkills: KoraCustomSkill[];
   activeChatAgentId: string;
   activeWorkshopAgentId: string;
   agentBindingsUpdatedAt?: number;
+  apiSecrets?: Record<string, SecretSyncEntry>;
 }
 
 export interface RonaPulledMergePatch {
@@ -165,10 +191,14 @@ export interface RonaPulledMergePatch {
   groupSessions?: GroupChatSession[];
   ltmMemories?: LtmMemoryNode[];
   presets?: RisuPreset[];
+  risuModules?: RisuModule[];
+  hypaPresets?: HypaMemoryPreset[];
+  activeHypaPresetId?: string;
   customAgents?: KoraCustomAgent[];
   customSkills?: KoraCustomSkill[];
   activeChatAgentId?: string;
   activeWorkshopAgentId?: string;
+  apiSecrets?: Record<string, SecretSyncEntry>;
 }
 
 type PcConnSettings = Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken' | 'pcServerEnabled'>;
@@ -189,6 +219,73 @@ const PRE_SYNC_SNAPSHOTS_IDB_KEY = 'rona_sync_pre_pull_snapshots_v1';
 const PENDING_QUEUE_IDB_KEY = 'rona_sync_pending_queue_v1';
 const RISU_LEDGER_KEY = 'rona_sync_risu_ledger_v1';
 const RISU_OPTIN_MIGRATED_KEY = 'rona_sync_risu_optin_migrated_v1';
+const SECRETS_OPTIN_MIGRATED_KEY = 'rona_sync_secrets_optin_migrated_v1';
+const SECRET_TIMESTAMPS_KEY = 'rona_secret_ts_v1';
+
+/** Non-Empty LWW secret merge shared between client and server semantics. */
+export function mergeSecretsEntriesNonEmptyLww(
+  existing: Record<string, SecretSyncEntry>,
+  incoming: Record<string, SecretSyncEntry>
+): Record<string, SecretSyncEntry> {
+  const keys = new Set([...Object.keys(existing || {}), ...Object.keys(incoming || {})]);
+  const out: Record<string, SecretSyncEntry> = {};
+  for (const k of keys) {
+    const a = existing?.[k];
+    const b = incoming?.[k];
+    if (a && !b) {
+      if (a.value || a.clearedAt) out[k] = a;
+      continue;
+    }
+    if (!a && b) {
+      if (b.value || b.clearedAt) out[k] = b;
+      continue;
+    }
+    if (!a || !b) continue;
+    const aCleared = Boolean(a.clearedAt && !a.value);
+    const bCleared = Boolean(b.clearedAt && !b.value);
+    if (bCleared && !aCleared) {
+      out[k] = (b.clearedAt || 0) >= a.updatedAt ? b : a;
+      continue;
+    }
+    if (aCleared && !bCleared) {
+      out[k] = b.value && b.updatedAt > (a.clearedAt || 0) ? b : a;
+      continue;
+    }
+    if (a.value && !b.value) {
+      out[k] = a;
+      continue;
+    }
+    if (!a.value && b.value) {
+      out[k] = b;
+      continue;
+    }
+    out[k] = b.updatedAt >= a.updatedAt ? b : a;
+  }
+  return out;
+}
+
+export function loadLocalSecretTimestamps(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(SECRET_TIMESTAMPS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed || {})) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = Math.round(v);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalSecretTimestamps(map: Record<string, number>): void {
+  try {
+    localStorage.setItem(SECRET_TIMESTAMPS_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore */
+  }
+}
 
 const MAX_PRE_SYNC_SNAPSHOTS = 3;
 const AUTO_PUSH_DEBOUNCE_MS = 3_000;
@@ -519,6 +616,7 @@ const DEFAULT_COUNTS: RonaSyncRuntimeState['counts'] = {
   presets: 0,
   galleryMeta: 0,
   risuData: 0,
+  secrets: 0,
   blobs: 0,
 };
 
@@ -625,6 +723,7 @@ export function loadRonaSyncPrefs(): RonaSyncPrefs {
     enabled: true,
     namespaces: [...ALL_SYNC_NAMESPACES],
     syncGalleryBlobs: true,
+    syncApiTokens: true,
     syncMode: 'auto_2m',
   };
   try {
@@ -636,6 +735,7 @@ export function loadRonaSyncPrefs(): RonaSyncPrefs {
           (ALL_SYNC_NAMESPACES as readonly string[]).includes(n)
         )
       : fallback.namespaces;
+    let mutatedPrefs = false;
     if (
       Array.isArray(parsed.namespaces) &&
       namespaces.length > 0 &&
@@ -643,12 +743,37 @@ export function loadRonaSyncPrefs(): RonaSyncPrefs {
       localStorage.getItem(RISU_OPTIN_MIGRATED_KEY) !== '1'
     ) {
       namespaces.push('risuData');
+      mutatedPrefs = true;
       try {
         localStorage.setItem(RISU_OPTIN_MIGRATED_KEY, '1');
+      } catch {
+        /* 무시 */
+      }
+    }
+    const syncApiTokens =
+      typeof parsed.syncApiTokens === 'boolean' ? parsed.syncApiTokens : true;
+    if (
+      syncApiTokens &&
+      Array.isArray(parsed.namespaces) &&
+      namespaces.length > 0 &&
+      !namespaces.includes('secrets') &&
+      localStorage.getItem(SECRETS_OPTIN_MIGRATED_KEY) !== '1'
+    ) {
+      namespaces.push('secrets');
+      mutatedPrefs = true;
+      try {
+        localStorage.setItem(SECRETS_OPTIN_MIGRATED_KEY, '1');
+      } catch {
+        /* 무시 */
+      }
+    }
+    if (mutatedPrefs) {
+      try {
         localStorage.setItem(
           PREFS_KEY,
           JSON.stringify({
             ...parsed,
+            syncApiTokens,
             namespaces: [...new Set(namespaces)],
           })
         );
@@ -662,8 +787,9 @@ export function loadRonaSyncPrefs(): RonaSyncPrefs {
         : fallback.syncMode;
     return {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : fallback.enabled,
-      namespaces,
+      namespaces: [...new Set(namespaces)],
       syncGalleryBlobs: typeof parsed.syncGalleryBlobs === 'boolean' ? parsed.syncGalleryBlobs : fallback.syncGalleryBlobs,
+      syncApiTokens,
       syncMode,
     };
   } catch {
@@ -677,16 +803,32 @@ export function saveRonaSyncPrefs(patch: Partial<RonaSyncPrefs>): RonaSyncPrefs 
     patch.syncMode === 'auto_2m' || patch.syncMode === 'on_change' || patch.syncMode === 'manual'
       ? patch.syncMode
       : cur.syncMode;
+  const nextSyncApiTokens =
+    typeof patch.syncApiTokens === 'boolean'
+      ? patch.syncApiTokens
+      : cur.syncApiTokens !== false;
+  let nextNamespaces = Array.isArray(patch.namespaces)
+    ? [...new Set(patch.namespaces)]
+    : [...cur.namespaces];
+  if (typeof patch.syncApiTokens === 'boolean') {
+    nextNamespaces = nextSyncApiTokens
+      ? [...new Set([...nextNamespaces, 'secrets' as SyncNamespace])]
+      : nextNamespaces.filter((x) => x !== 'secrets');
+  }
   const next: RonaSyncPrefs = {
     enabled: typeof patch.enabled === 'boolean' ? patch.enabled : cur.enabled,
-    namespaces: Array.isArray(patch.namespaces) ? [...new Set(patch.namespaces)] : cur.namespaces,
+    namespaces: nextNamespaces,
     syncGalleryBlobs: typeof patch.syncGalleryBlobs === 'boolean' ? patch.syncGalleryBlobs : cur.syncGalleryBlobs,
+    syncApiTokens: nextSyncApiTokens,
     syncMode: nextMode,
   };
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(next));
     if (Array.isArray(patch.namespaces)) {
       localStorage.setItem(RISU_OPTIN_MIGRATED_KEY, '1');
+    }
+    if (typeof patch.syncApiTokens === 'boolean' || Array.isArray(patch.namespaces)) {
+      localStorage.setItem(SECRETS_OPTIN_MIGRATED_KEY, '1');
     }
   } catch {
     /* 무시 */
@@ -1238,9 +1380,16 @@ function countLocalEntitiesByNamespace(snap: RonaLocalSyncSnapshot): Record<Sync
 
   const presetCount =
     (snap.presets || []).filter((p) => Boolean(p?.id)).length +
+    (snap.risuModules || []).filter((m) => Boolean(m?.id)).length +
+    (snap.hypaPresets || []).filter((hp) => Boolean(hp?.id)).length +
+    (snap.activeHypaPresetId ? 1 : 0) +
     (snap.customAgents || []).filter((a) => a?.id && !isUnmodifiedDefaultAgent(a)).length +
     (snap.customSkills || []).filter((s) => s?.id && !isUnmodifiedDefaultSkill(s)).length +
     (snap.activeChatAgentId || snap.activeWorkshopAgentId ? 1 : 0);
+
+  const secretEntryCount = Object.values(snap.apiSecrets || {}).some((e) => e?.value?.trim())
+    ? 1
+    : 0;
 
   return {
     characters: charCount,
@@ -1249,6 +1398,7 @@ function countLocalEntitiesByNamespace(snap: RonaLocalSyncSnapshot): Record<Sync
     presets: presetCount,
     galleryMeta: 0,
     risuData: 0,
+    secrets: secretEntryCount,
   };
 }
 
@@ -2549,6 +2699,49 @@ export function buildLocalChangesFromSnapshot(
         bindingsTs
       );
     }
+    for (const mod of snap.risuModules || []) {
+      if (!mod?.id) continue;
+      pushEntity('presets', `risumod:${mod.id}`, mod, { kind: 'risuModule', data: mod });
+    }
+    for (const hp of snap.hypaPresets || []) {
+      if (!hp?.id) continue;
+      pushEntity('presets', `hypa-preset:${hp.id}`, hp, { kind: 'hypaPreset', data: hp });
+    }
+    if (snap.activeHypaPresetId) {
+      pushEntity(
+        'presets',
+        'hypa-settings:active',
+        null,
+        {
+          kind: 'hypaActive',
+          activeHypaPresetId: snap.activeHypaPresetId,
+        },
+        now
+      );
+    }
+  }
+
+  if (nsSet.has('secrets') && prefs.syncApiTokens !== false && snap.apiSecrets) {
+    const entries: Record<string, SecretSyncEntry> = {};
+    let maxTs = 0;
+    for (const [k, entry] of Object.entries(snap.apiSecrets)) {
+      const val = typeof entry?.value === 'string' ? entry.value.trim() : '';
+      const clearedAt =
+        typeof entry?.clearedAt === 'number' && Number.isFinite(entry.clearedAt) && entry.clearedAt > 0
+          ? Math.round(entry.clearedAt)
+          : undefined;
+      if (!val && !clearedAt) continue;
+      const ts =
+        typeof entry?.updatedAt === 'number' && Number.isFinite(entry.updatedAt) && entry.updatedAt > 0
+          ? Math.round(entry.updatedAt)
+          : now;
+      if (ts > maxTs) maxTs = ts;
+      entries[k] = clearedAt ? { value: val, updatedAt: ts, clearedAt } : { value: val, updatedAt: ts };
+    }
+    if (Object.keys(entries).length > 0) {
+      const payload: SecretsSyncPayload = { kind: 'api_secrets_v1', entries };
+      pushEntity('secrets', 'api-keys', null, payload, maxTs || now);
+    }
   }
 
   return built;
@@ -2613,8 +2806,11 @@ export async function applyPulledRecordsToLocal(
   const groupMap = new Map((snap.groupSessions || []).map((g) => [g.id, g]));
   const ltmMap = new Map((snap.ltmMemories || []).map((n) => [n.id, n]));
   const presetMap = new Map((snap.presets || []).map((p) => [p.id, p]));
+  const risuModuleMap = new Map((snap.risuModules || []).map((m) => [m.id, m]));
+  const hypaPresetMap = new Map((snap.hypaPresets || []).map((hp) => [hp.id, hp]));
   const agentMap = new Map((snap.customAgents || []).map((a) => [a.id, a]));
   const skillMap = new Map((snap.customSkills || []).map((s) => [s.id, s]));
+  let mergedSecrets: Record<string, SecretSyncEntry> = { ...(snap.apiSecrets || {}) };
 
   let charDirty = false;
   let personaDirty = false;
@@ -2623,8 +2819,12 @@ export async function applyPulledRecordsToLocal(
   let groupDirty = false;
   let ltmDirty = false;
   let presetDirty = false;
+  let risuModuleDirty = false;
+  let hypaPresetDirty = false;
+  let pulledActiveHypaPresetId: string | undefined;
   let agentDirty = false;
   let skillDirty = false;
+  let secretsDirty = false;
   let pulledActivePersonaId: string | undefined;
   let pulledUserName: string | undefined;
   let pulledProfileTs = 0;
@@ -2818,6 +3018,24 @@ export async function applyPulledRecordsToLocal(
           }
           recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
           if (skillMap.delete(sid)) skillDirty = true;
+        } else if (rawRec.id.startsWith('risumod:')) {
+          const mid = rawRec.id.slice(8);
+          const existing = risuModuleMap.get(mid);
+          if (shouldLocalSurvive(existing, false)) {
+            markLocalSurvivor();
+            continue;
+          }
+          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
+          if (risuModuleMap.delete(mid)) risuModuleDirty = true;
+        } else if (rawRec.id.startsWith('hypa-preset:')) {
+          const hid = rawRec.id.slice(12);
+          const existing = hypaPresetMap.get(hid);
+          if (shouldLocalSurvive(existing, false)) {
+            markLocalSurvivor();
+            continue;
+          }
+          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
+          if (hypaPresetMap.delete(hid)) hypaPresetDirty = true;
         } else {
           const existing = presetMap.get(rawRec.id);
           if (shouldLocalSurvive(existing, false)) {
@@ -3211,6 +3429,39 @@ export async function applyPulledRecordsToLocal(
             ...(recUpdatedIso ? { updatedAt: recUpdatedIso } : {}),
           });
           skillDirty = true;
+        } else if (obj.kind === 'risuModule' && obj.data && typeof obj.data.id === 'string') {
+          const incomingMod = obj.data as unknown as RisuModule;
+          const existingMod = risuModuleMap.get(incomingMod.id);
+          const localTs = existingMod ? readEntityTimestampMs(existingMod, 0) : 0;
+          if (existingMod && localTs > recUpdatedAt) {
+            localWonKeySet.add(recKey);
+            delete syncedHashes[recKey];
+            continue;
+          }
+          risuModuleMap.set(incomingMod.id, {
+            ...incomingMod,
+            ...(recUpdatedIso ? { updatedAt: recUpdatedIso } : {}),
+          });
+          risuModuleDirty = true;
+        } else if (obj.kind === 'hypaPreset' && obj.data && typeof obj.data.id === 'string') {
+          const incomingHp = obj.data as unknown as HypaMemoryPreset;
+          const existingHp = hypaPresetMap.get(incomingHp.id);
+          const localTs = existingHp ? readEntityTimestampMs(existingHp, 0) : 0;
+          if (existingHp && localTs > recUpdatedAt) {
+            localWonKeySet.add(recKey);
+            delete syncedHashes[recKey];
+            continue;
+          }
+          hypaPresetMap.set(incomingHp.id, {
+            ...incomingHp,
+            ...(recUpdatedIso ? { updatedAt: recUpdatedIso } : {}),
+          });
+          hypaPresetDirty = true;
+        } else if (obj.kind === 'hypaActive') {
+          const inActive = (rec.payload as { activeHypaPresetId?: string }).activeHypaPresetId;
+          if (typeof inActive === 'string' && inActive.trim()) {
+            pulledActiveHypaPresetId = inActive.trim();
+          }
         } else if (obj.kind === 'agentBindings') {
           const inChat = typeof obj.activeChatAgentId === 'string' ? obj.activeChatAgentId.trim() : '';
           const inWorkshop =
@@ -3242,6 +3493,16 @@ export async function applyPulledRecordsToLocal(
             });
             presetDirty = true;
           }
+        }
+      }
+    } else if (rec.namespace === 'secrets' && prefs.syncApiTokens !== false) {
+      if (rec.payload && typeof rec.payload === 'object') {
+        const raw = rec.payload as { entries?: Record<string, SecretSyncEntry> };
+        const entries = raw.entries && typeof raw.entries === 'object' ? raw.entries : {};
+        const nextMerged = mergeSecretsEntriesNonEmptyLww(mergedSecrets, entries);
+        if (JSON.stringify(nextMerged) !== JSON.stringify(mergedSecrets)) {
+          mergedSecrets = nextMerged;
+          secretsDirty = true;
         }
       }
     } else if (rec.namespace === 'galleryMeta' && rec.payload && typeof rec.payload === 'object') {
@@ -3334,6 +3595,10 @@ export async function applyPulledRecordsToLocal(
   if (groupDirty) patch.groupSessions = Array.from(groupMap.values());
   if (ltmDirty) patch.ltmMemories = Array.from(ltmMap.values());
   if (presetDirty) patch.presets = Array.from(presetMap.values());
+  if (risuModuleDirty) patch.risuModules = Array.from(risuModuleMap.values());
+  if (hypaPresetDirty) patch.hypaPresets = Array.from(hypaPresetMap.values());
+  if (pulledActiveHypaPresetId) patch.activeHypaPresetId = pulledActiveHypaPresetId;
+  if (secretsDirty) patch.apiSecrets = mergedSecrets;
   if (agentDirty) patch.customAgents = Array.from(agentMap.values());
   if (skillDirty) patch.customSkills = Array.from(skillMap.values());
   if (pulledActiveChatAgentId !== undefined) patch.activeChatAgentId = pulledActiveChatAgentId;

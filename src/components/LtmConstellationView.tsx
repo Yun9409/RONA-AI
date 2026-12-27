@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Check,
+  ChevronDown,
   Download,
   Edit3,
   Maximize2,
@@ -10,6 +11,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Sliders,
   Trash2,
   Upload,
   Users,
@@ -17,7 +19,12 @@ import {
 } from 'lucide-react';
 import type {
   CharacterCard,
+  ChatSession,
   EngineSettings,
+  GroupChatSession,
+  HypaEmbeddingMode,
+  HypaInjectionFormat,
+  HypaMemoryPreset,
   LocalModel,
   LtmCategory,
   LtmEntityRef,
@@ -26,6 +33,17 @@ import type {
   LtmRelationType,
   LtmSettings,
 } from '../types/studio';
+import {
+  clampHypaPreset,
+  computeBulkDeleteMemoryTargets,
+  DEFAULT_HYPA_PRESETS,
+  exportHypaPresetJson,
+  getHypaPresetsList,
+  importHypaPresetJson,
+  resolveActiveHypaPreset,
+  type BulkDeleteMemoryRequest,
+  type BulkDeleteMemoryScope,
+} from '../utils/hypaMemoryEngine';
 import {
   clampLtmTurnInterval,
   inferLtmCategory,
@@ -44,12 +62,15 @@ interface LtmConstellationViewProps {
   settings?: EngineSettings;
   models?: LocalModel[];
   characters: CharacterCard[];
+  groupSessions?: GroupChatSession[];
+  sessionsByChar?: Record<string, ChatSession[]>;
   userName: string;
   initialFilterSessionId?: string | null;
   onUpdateLtmSettings: (patch: Partial<LtmSettings>) => void;
   onAddMemory: (node: LtmMemoryNode) => void;
   onUpdateMemory: (node: LtmMemoryNode) => void;
   onDeleteMemory: (id: string) => void;
+  onBulkDeleteMemories?: (req: BulkDeleteMemoryRequest) => void;
   onImportMemories: (nodes: LtmMemoryNode[]) => void;
   onOpenGroupChat: () => void;
   onOpenSoloChat: () => void;
@@ -66,12 +87,15 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
   settings,
   models,
   characters,
+  groupSessions = [],
+  sessionsByChar = {},
   userName,
   initialFilterSessionId,
   onUpdateLtmSettings,
   onAddMemory,
   onUpdateMemory,
   onDeleteMemory,
+  onBulkDeleteMemories,
   onImportMemories,
   onOpenGroupChat,
   onOpenSoloChat,
@@ -108,6 +132,155 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
   const [addModalOpen, setAddModalOpen] = useState(false);
   useOverlayBackHandler(addModalOpen, () => setAddModalOpen(false));
   const [newTitle, setNewTitle] = useState('');
+
+  // HypaMemory Preset Editor state
+  const [hypaPanelOpen, setHypaPanelOpen] = useState(false);
+  const [hypaDraft, setHypaDraft] = useState<HypaMemoryPreset>(() =>
+    resolveActiveHypaPreset(ltmSettings)
+  );
+  const [hypaNotice, setHypaNotice] = useState<string | null>(null);
+  const hypaImportInputRef = useRef<HTMLInputElement | null>(null);
+  const hypaPresetsList = useMemo(() => getHypaPresetsList(ltmSettings), [ltmSettings]);
+  const activeHypaPreset = useMemo(
+    () => resolveActiveHypaPreset(ltmSettings),
+    [ltmSettings]
+  );
+
+  useEffect(() => {
+    setHypaDraft(activeHypaPreset);
+  }, [activeHypaPreset]);
+
+  const showHypaNotice = (msg: string) => {
+    setHypaNotice(msg);
+    window.setTimeout(() => setHypaNotice((prev) => (prev === msg ? null : prev)), 2600);
+  };
+
+  const handleSaveHypaDraft = () => {
+    const saved = clampHypaPreset({ ...hypaDraft, updatedAt: new Date().toISOString() });
+    const exists = hypaPresetsList.some((p) => p.id === saved.id);
+    const nextList = exists
+      ? hypaPresetsList.map((p) => (p.id === saved.id ? saved : p))
+      : [...hypaPresetsList, saved];
+    onUpdateLtmSettings({
+      hypaPresets: nextList,
+      activeHypaPresetId: saved.id,
+      turnInterval: Math.max(2, Math.min(20, saved.summaryIntervalTurns)),
+    });
+    showHypaNotice(`"${saved.name}" 하이파 프리셋을 저장했습니다.`);
+  };
+
+  const handleCreateHypaPreset = () => {
+    const fresh = clampHypaPreset({
+      ...DEFAULT_HYPA_PRESETS[0],
+      id: `hypa-${Date.now().toString(36)}`,
+      name: `하이파 프리셋 ${hypaPresetsList.length + 1}`,
+      updatedAt: new Date().toISOString(),
+    });
+    const nextList = [...hypaPresetsList, fresh];
+    onUpdateLtmSettings({
+      hypaPresets: nextList,
+      activeHypaPresetId: fresh.id,
+    });
+    setHypaDraft(fresh);
+    showHypaNotice(`새 프리셋 "${fresh.name}"을 만들었습니다.`);
+  };
+
+  const handleDuplicateHypaPreset = () => {
+    const dup = clampHypaPreset({
+      ...hypaDraft,
+      id: `hypa-${Date.now().toString(36)}`,
+      name: `${hypaDraft.name} 사본`,
+      updatedAt: new Date().toISOString(),
+    });
+    onUpdateLtmSettings({
+      hypaPresets: [...hypaPresetsList, dup],
+      activeHypaPresetId: dup.id,
+    });
+    setHypaDraft(dup);
+    showHypaNotice(`"${dup.name}"으로 복제했습니다.`);
+  };
+
+  const handleDeleteHypaPreset = () => {
+    if (hypaPresetsList.length <= 1) {
+      showHypaNotice('최소 1개의 하이파 프리셋이 필요합니다.');
+      return;
+    }
+    const nextList = hypaPresetsList.filter((p) => p.id !== activeHypaPreset.id);
+    onUpdateLtmSettings({
+      hypaPresets: nextList,
+      activeHypaPresetId: nextList[0].id,
+    });
+    setHypaDraft(nextList[0]);
+    showHypaNotice(`"${activeHypaPreset.name}" 프리셋을 삭제했습니다.`);
+  };
+
+  const handleExportHypaPreset = async () => {
+    const json = exportHypaPresetJson(hypaDraft);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const safeName = (hypaDraft.name || 'hypa-preset').replace(/[\\/:*?"<>|]+/g, '_');
+    await downloadBlobCrossPlatform(blob, `${safeName}.hypa.json`);
+    showHypaNotice(`"${hypaDraft.name}" 프리셋을 내보냈습니다.`);
+  };
+
+  const handleImportHypaPreset = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const imported = importHypaPresetJson(text);
+      onUpdateLtmSettings({
+        hypaPresets: [...hypaPresetsList, imported],
+        activeHypaPresetId: imported.id,
+      });
+      setHypaDraft(imported);
+      showHypaNotice(`"${imported.name}" 프리셋을 가져왔습니다.`);
+    } catch (err) {
+      showHypaNotice(err instanceof Error ? err.message : '프리셋을 불러오지 못했습니다.');
+    }
+  };
+
+  // Multi-Scope Bulk Delete Modal state
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  useOverlayBackHandler(bulkDeleteOpen, () => setBulkDeleteOpen(false));
+  const [bulkTab, setBulkTab] = useState<'character' | 'group' | 'all'>('character');
+  const [bulkGroupSubMode, setBulkGroupSubMode] = useState<'group_all' | 'group_single'>('group_all');
+  const [bulkCharId, setBulkCharId] = useState<string>(characters[0]?.id || '');
+  const [bulkGroupId, setBulkGroupId] = useState<string>(groupSessions[0]?.id || '');
+  const [bulkPreservePinned, setBulkPreservePinned] = useState(true);
+
+  const effectiveBulkRequest: BulkDeleteMemoryRequest = useMemo(() => {
+    const scope: BulkDeleteMemoryScope =
+      bulkTab === 'all' ? 'all' : bulkTab === 'character' ? 'character' : bulkGroupSubMode;
+    return {
+      scope,
+      characterId: bulkCharId || characters[0]?.id,
+      groupId: bulkGroupId || groupSessions[0]?.id,
+      preservePinned: bulkPreservePinned,
+    };
+  }, [bulkTab, bulkGroupSubMode, bulkCharId, bulkGroupId, bulkPreservePinned, characters, groupSessions]);
+
+  const bulkTargets = useMemo(
+    () =>
+      computeBulkDeleteMemoryTargets(
+        memories,
+        sessionsByChar,
+        groupSessions,
+        effectiveBulkRequest
+      ),
+    [memories, sessionsByChar, groupSessions, effectiveBulkRequest]
+  );
+
+  const bulkScopeLabel = useMemo(() => {
+    if (effectiveBulkRequest.scope === 'all') return '전체 장기 기억 (모든 캐릭터 · 그룹)';
+    if (effectiveBulkRequest.scope === 'character') {
+      const c = characters.find((x) => x.id === effectiveBulkRequest.characterId);
+      return c ? `캐릭터: ${c.name} (1:1 기억)` : '선택 캐릭터';
+    }
+    if (effectiveBulkRequest.scope === 'group_all') return '그룹 채팅 전체 기억';
+    const g = groupSessions.find((x) => x.id === effectiveBulkRequest.groupId);
+    return g ? `그룹 방: ${g.name}` : '선택 그룹 방';
+  }, [effectiveBulkRequest, characters, groupSessions]);
   const [newCategory, setNewCategory] = useState<LtmCategory>('event');
   const [newSummary, setNewSummary] = useState('');
   const [newDetail, setNewDetail] = useState('');
@@ -575,28 +748,321 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                   1:1에 캐릭터간 기억 포함
                 </label>
 
-                <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto">
+                <div className="grid grid-cols-3 gap-1.5 w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={() => importInputRef.current?.click()}
-                    className="kora-btn-glass h-8 w-full px-2.5 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap"
+                    className="kora-btn-glass min-h-[42px] w-full px-3 rounded-xl text-[12.5px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap"
                   >
-                    <Upload className="w-3 h-3 shrink-0" />
+                    <Upload className="w-3.5 h-3.5 shrink-0" />
                     불러오기
                   </button>
                   <button
                     type="button"
                     onClick={handleExportJson}
                     disabled={memories.length === 0}
-                    className="kora-btn-glass h-8 w-full px-2.5 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-40"
+                    className="kora-btn-glass min-h-[42px] w-full px-3 rounded-xl text-[12.5px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-40"
                   >
-                    <Download className="w-3 h-3 shrink-0" />
+                    <Download className="w-3.5 h-3.5 shrink-0" />
                     내보내기
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="ltm-bulk-delete-open-btn"
+                    disabled={memories.length === 0 || !onBulkDeleteMemories}
+                    onClick={() => {
+                      if (!bulkCharId && characters[0]) setBulkCharId(characters[0].id);
+                      if (!bulkGroupId && groupSessions[0]) setBulkGroupId(groupSessions[0].id);
+                      setBulkPreservePinned(true);
+                      setBulkDeleteOpen(true);
+                    }}
+                    className="min-h-[42px] w-full px-3 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-300 text-[12.5px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-40"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    일괄 삭제
                   </button>
                 </div>
               </div>
             </div>
           </div>
+        </section>
+
+        {/* HypaMemory (HypaV3-Style) & Hypa Presets Section */}
+        <section className="kora-surface rounded-2xl overflow-hidden">
+          <input
+            ref={hypaImportInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={(e) => void handleImportHypaPreset(e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            data-testid="hypa-panel-toggle"
+            onClick={() => setHypaPanelOpen((v) => !v)}
+            className="w-full min-h-[48px] px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-black/[0.02] dark:hover:bg-white/[0.03]"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Sliders className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
+              <span className="text-[15px] font-bold text-slate-900 dark:text-white truncate">
+                하이파메모리 · 프리셋
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold whitespace-nowrap shrink-0">
+                {activeHypaPreset.name}
+              </span>
+            </div>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+                hypaPanelOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {hypaPanelOpen && (
+            <div className="px-4 pb-4 pt-2 border-t border-[var(--kora-border)] space-y-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[14px] font-semibold text-slate-900 dark:text-slate-100">
+                    하이파메모리 자동 요약 · 하이브리드 주입
+                  </p>
+                  <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    중요 고정 기억 + 최근 요약 + 유사도 Top-K를 토큰 예산 안에 조합해 주입합니다. ({'{{hypamemory}}'} · {'{{memory}}'} 위치 지원)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={ltmSettings.hypaEnabled !== false}
+                  onClick={() =>
+                    onUpdateLtmSettings({ hypaEnabled: ltmSettings.hypaEnabled === false })
+                  }
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                    ltmSettings.hypaEnabled !== false
+                      ? 'bg-[var(--kora-accent)]'
+                      : 'bg-slate-300/80 dark:bg-white/15'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                      ltmSettings.hypaEnabled !== false ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="space-y-1 block">
+                  <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                    활성 프리셋 선택
+                  </span>
+                  <select
+                    value={activeHypaPreset.id}
+                    onChange={(e) => {
+                      const found = hypaPresetsList.find((p) => p.id === e.target.value);
+                      if (found) {
+                        onUpdateLtmSettings({ activeHypaPresetId: found.id });
+                        setHypaDraft(found);
+                      }
+                    }}
+                    className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-white"
+                  >
+                    {hypaPresetsList.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1 block">
+                  <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                    프리셋 이름
+                  </span>
+                  <input
+                    type="text"
+                    value={hypaDraft.name}
+                    onChange={(e) => setHypaDraft((d) => ({ ...d, name: e.target.value }))}
+                    className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-white"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                <button
+                  type="button"
+                  onClick={handleSaveHypaDraft}
+                  className="kora-btn-primary min-h-[42px] px-2.5 rounded-xl text-[13px] font-semibold whitespace-nowrap"
+                >
+                  저장
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCreateHypaPreset}
+                  className="kora-btn-glass min-h-[42px] px-2.5 rounded-xl text-[13px] font-semibold whitespace-nowrap"
+                >
+                  새 프리셋
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDuplicateHypaPreset}
+                  className="kora-btn-glass min-h-[42px] px-2.5 rounded-xl text-[13px] font-semibold whitespace-nowrap"
+                >
+                  복제
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteHypaPreset}
+                  className="min-h-[42px] px-2.5 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-300 text-[13px] font-semibold whitespace-nowrap"
+                >
+                  삭제
+                </button>
+                <button
+                  type="button"
+                  onClick={() => hypaImportInputRef.current?.click()}
+                  className="kora-btn-glass min-h-[42px] px-2.5 rounded-xl text-[13px] font-semibold whitespace-nowrap"
+                >
+                  가져오기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExportHypaPreset()}
+                  className="kora-btn-glass min-h-[42px] px-2.5 rounded-xl text-[13px] font-semibold whitespace-nowrap"
+                >
+                  내보내기
+                </button>
+              </div>
+
+              <label className="space-y-1 block">
+                <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                  요약 프롬프트
+                </span>
+                <textarea
+                  rows={2}
+                  value={hypaDraft.summaryPrompt}
+                  onChange={(e) => setHypaDraft((d) => ({ ...d, summaryPrompt: e.target.value }))}
+                  className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-white leading-relaxed"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <label className="space-y-1 block">
+                  <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                    요약 주기 (턴)
+                  </span>
+                  <input
+                    type="number"
+                    min={2}
+                    max={40}
+                    value={hypaDraft.summaryIntervalTurns}
+                    onChange={(e) =>
+                      setHypaDraft((d) => ({
+                        ...d,
+                        summaryIntervalTurns: Math.max(2, Math.min(40, Number(e.target.value) || 6)),
+                      }))
+                    }
+                    className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] font-mono tabular-nums"
+                  />
+                </label>
+
+                <label className="space-y-1 block">
+                  <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                    최대 주입 토큰
+                  </span>
+                  <input
+                    type="number"
+                    min={200}
+                    max={8000}
+                    step={100}
+                    value={hypaDraft.maxInjectTokens}
+                    onChange={(e) =>
+                      setHypaDraft((d) => ({
+                        ...d,
+                        maxInjectTokens: Math.max(200, Math.min(8000, Number(e.target.value) || 1200)),
+                      }))
+                    }
+                    className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] font-mono tabular-nums"
+                  />
+                </label>
+
+                <label className="space-y-1 block">
+                  <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                    임베딩 방식
+                  </span>
+                  <select
+                    value={hypaDraft.embeddingMode}
+                    onChange={(e) =>
+                      setHypaDraft((d) => ({
+                        ...d,
+                        embeddingMode: e.target.value as HypaEmbeddingMode,
+                      }))
+                    }
+                    className="kora-input w-full min-h-[44px] px-3 py-2.5 rounded-xl text-[13px]"
+                  >
+                    <option value="auto">자동 선택</option>
+                    <option value="api">API 임베딩</option>
+                    <option value="pc_local">PC 로컬 임베딩</option>
+                    <option value="ondevice">기기 직접 임베딩</option>
+                    <option value="lexical">키워드 검색</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1 block">
+                  <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                    주입 포맷
+                  </span>
+                  <select
+                    value={hypaDraft.injectionFormat}
+                    onChange={(e) =>
+                      setHypaDraft((d) => ({
+                        ...d,
+                        injectionFormat: e.target.value as HypaInjectionFormat,
+                      }))
+                    }
+                    className="kora-input w-full min-h-[44px] px-3 py-2.5 rounded-xl text-[13px]"
+                  >
+                    <option value="bracket">대괄호 ([장기기억])</option>
+                    <option value="xml">XML (&lt;hypamemory&gt;)</option>
+                    <option value="markdown">마크다운 (### 요약)</option>
+                    <option value="plain">평문</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="space-y-1.5 block">
+                <div className="flex items-center justify-between text-[12px]">
+                  <span className="font-semibold text-slate-600 dark:text-slate-300">
+                    최근 요약 / 유사도 검색 비율
+                  </span>
+                  <span className="font-mono font-semibold text-[var(--kora-accent-text)] tabular-nums">
+                    최근 {Math.round(hypaDraft.recentRatio * 100)}% · 유사도{' '}
+                    {Math.round((1 - hypaDraft.recentRatio) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round(hypaDraft.recentRatio * 100)}
+                  onChange={(e) => {
+                    const recent = Number(e.target.value) / 100;
+                    setHypaDraft((d) => ({
+                      ...d,
+                      recentRatio: Number(recent.toFixed(2)),
+                      similarityRatio: Number((1 - recent).toFixed(2)),
+                    }));
+                  }}
+                  className="w-full"
+                />
+              </label>
+
+              {hypaNotice && (
+                <p className="text-[12px] font-semibold text-emerald-600 dark:text-emerald-300">
+                  {hypaNotice}
+                </p>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Manual Memory Creation Form (Collapsible) */}
@@ -1358,6 +1824,201 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
 
             <div className="pb-[max(0.5rem,var(--safe-bottom))] bg-[#07080D] shrink-0">
               {renderCategoryPillBar(true)}
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Multi-Scope Bulk Memory Delete Confirmation Modal */}
+      {bulkDeleteOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="장기 기억 일괄 삭제"
+            data-testid="ltm-bulk-delete-modal"
+            className="fixed inset-0 z-[110] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setBulkDeleteOpen(false)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] shadow-2xl p-5 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[16px] font-bold text-[var(--kora-text)]">
+                  장기 기억 일괄 삭제
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setBulkDeleteOpen(false)}
+                  aria-label="닫기"
+                  className="w-9 h-9 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center text-[var(--kora-text-muted)]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-black/[0.04] dark:bg-white/[0.06]">
+                {(
+                  [
+                    { id: 'character', label: '특정 캐릭터' },
+                    { id: 'group', label: '그룹 채팅' },
+                    { id: 'all', label: '전체 기억' },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    data-testid={`bulk-delete-tab-${t.id}`}
+                    onClick={() => setBulkTab(t.id)}
+                    className={`min-h-[42px] px-2 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap ${
+                      bulkTab === t.id
+                        ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                        : 'text-[var(--kora-text-secondary)]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {bulkTab === 'character' && (
+                <label className="space-y-1 block">
+                  <span className="text-[12px] font-semibold text-[var(--kora-text-secondary)]">
+                    삭제할 캐릭터 선택 (1:1 기억 · 요약)
+                  </span>
+                  <select
+                    value={bulkCharId}
+                    onChange={(e) => setBulkCharId(e.target.value)}
+                    className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px]"
+                  >
+                    {characters.map((c) => {
+                      const count = computeBulkDeleteMemoryTargets(
+                        memories,
+                        sessionsByChar,
+                        groupSessions,
+                        { scope: 'character', characterId: c.id, preservePinned: false }
+                      ).matchedIds.length;
+                      return (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({count}건)
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+              )}
+
+              {bulkTab === 'group' && (
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBulkGroupSubMode('group_all')}
+                      className={`min-h-[42px] px-3 rounded-xl text-[13px] font-semibold whitespace-nowrap border ${
+                        bulkGroupSubMode === 'group_all'
+                          ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent)] text-[var(--kora-text)]'
+                          : 'kora-btn-glass text-[var(--kora-text-secondary)]'
+                      }`}
+                    >
+                      전체 그룹 기억
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkGroupSubMode('group_single')}
+                      className={`min-h-[42px] px-3 rounded-xl text-[13px] font-semibold whitespace-nowrap border ${
+                        bulkGroupSubMode === 'group_single'
+                          ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent)] text-[var(--kora-text)]'
+                          : 'kora-btn-glass text-[var(--kora-text-secondary)]'
+                      }`}
+                    >
+                      특정 그룹 방
+                    </button>
+                  </div>
+
+                  {bulkGroupSubMode === 'group_single' && (
+                    <select
+                      value={bulkGroupId}
+                      onChange={(e) => setBulkGroupId(e.target.value)}
+                      className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px]"
+                    >
+                      {groupSessions.length === 0 ? (
+                        <option value="">등록된 그룹 방 없음</option>
+                      ) : (
+                        groupSessions.map((g) => {
+                          const count = computeBulkDeleteMemoryTargets(
+                            memories,
+                            sessionsByChar,
+                            groupSessions,
+                            { scope: 'group_single', groupId: g.id, preservePinned: false }
+                          ).matchedIds.length;
+                          return (
+                            <option key={g.id} value={g.id}>
+                              {g.name} ({count}건)
+                            </option>
+                          );
+                        })
+                      )}
+                    </select>
+                  )}
+                </div>
+              )}
+
+              {bulkTab === 'all' && (
+                <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-[13px] text-rose-700 dark:text-rose-200 leading-relaxed">
+                  모든 캐릭터(1:1)와 그룹 채팅의 장기 기억이 초기화됩니다. 이 작업은 기기 간 동기화에도 반영됩니다.
+                </div>
+              )}
+
+              <label className="flex items-center gap-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-2)]/60 px-3.5 py-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={bulkPreservePinned}
+                  onChange={(e) => setBulkPreservePinned(e.target.checked)}
+                  className="accent-[var(--kora-accent)] w-4 h-4 shrink-0"
+                />
+                <span className="text-[13px] font-semibold text-[var(--kora-text)]">
+                  고정(Pin)된 중요 기억은 유지
+                </span>
+              </label>
+
+              <div className="rounded-xl border border-[var(--kora-border)] bg-black/[0.03] dark:bg-white/[0.04] p-3 text-[13px] space-y-1">
+                <p className="font-semibold text-[var(--kora-text)]">
+                  대상 범위: {bulkScopeLabel}
+                </p>
+                <p className="text-[var(--kora-text-secondary)]">
+                  삭제 예정 <strong className="text-rose-600 dark:text-rose-400 tabular-nums">{bulkTargets.deleteIds.length}건</strong>
+                  {bulkPreservePinned && bulkTargets.preservedPinnedIds.length > 0
+                    ? ` · 고정 기억 ${bulkTargets.preservedPinnedIds.length}건 유지`
+                    : ''}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setBulkDeleteOpen(false)}
+                  className="kora-btn-glass min-h-[44px] px-4 rounded-xl text-[14px] font-semibold whitespace-nowrap"
+                >
+                  취소
+                </button>
+                <button
+                  type="button"
+                  data-testid="ltm-bulk-delete-confirm-btn"
+                  disabled={bulkTargets.deleteIds.length === 0}
+                  onClick={() => {
+                    onBulkDeleteMemories?.(effectiveBulkRequest);
+                    setBulkDeleteOpen(false);
+                    if (selectedMemoryId && bulkTargets.deleteIds.includes(selectedMemoryId)) {
+                      setSelectedMemoryId(null);
+                    }
+                  }}
+                  className="min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[14px] font-semibold whitespace-nowrap disabled:opacity-40"
+                >
+                  {bulkTargets.deleteIds.length}건 일괄 삭제
+                </button>
+              </div>
             </div>
           </div>,
           document.body

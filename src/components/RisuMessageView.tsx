@@ -50,6 +50,15 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
   const onGenerateCodePromptRef = useRef(onGenerateCodePrompt);
   onGenerateCodePromptRef.current = onGenerateCodePrompt;
   const [height, setHeight] = useState<number>(48);
+  const [sysDarkTick, setSysDarkTick] = useState(0);
+
+  useEffect(() => {
+    if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const bump = () => setSysDarkTick((n) => n + 1);
+    mq.addEventListener?.('change', bump);
+    return () => mq.removeEventListener?.('change', bump);
+  }, [theme]);
 
   // Extract sanitized <style> blocks from card backgroundHTML and neutralize viewport-filling `100vh` rules
   const cardStyles = useMemo(() => {
@@ -66,18 +75,40 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
       .replace(/\bheight\s*:\s*100(?:d|s|l)?vh\b/gi, 'height: auto');
   }, [backgroundHTML]);
 
+  // Also neutralize viewport-filling rules in inline <style> tags inside message HTML
+  const normalizedHtml = useMemo(() => {
+    if (!html || !/<style\b/i.test(html)) return html;
+    return html.replace(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi, (_m, attrs: string, css: string) => {
+      const safeCss = css
+        .replace(/min-height\s*:\s*\d+(?:\.\d+)?(?:d|s|l)?vh\b/gi, 'min-height: 0')
+        .replace(/\bheight\s*:\s*100(?:d|s|l)?vh\b/gi, 'height: auto')
+        .replace(/position\s*:\s*fixed\b/gi, 'position: relative');
+      return `<style${attrs}>${safeCss}</style>`;
+    });
+  }, [html]);
+
   const hasCardStyles = Boolean(cardStyles.trim());
 
   const srcDoc = useMemo(() => {
+    void sysDarkTick;
     const isDark = resolveEffectiveTheme(theme) === 'dark';
     const cfg = chatTextColors || DEFAULT_CHAT_TEXT_COLORS;
     const colorActive = cfg.enabled && (!isUser || cfg.applyToUserMessages);
     const resolvedPalette = resolveChatColorsForTheme(cfg, !isDark, isUser);
     const textColor =
       (colorActive && resolvedPalette.plainColor) || (isDark ? '#ECEFF4' : '#1E293B');
-    const boldColor = colorActive && resolvedPalette.boldColor ? resolvedPalette.boldColor : '';
+    const boldColor =
+      colorActive && resolvedPalette.boldColor
+        ? resolvedPalette.boldColor
+        : isDark
+          ? '#F8FAFC'
+          : '#0F172A';
     const asteriskColor =
       colorActive && resolvedPalette.asteriskColor ? resolvedPalette.asteriskColor : '';
+    const doubleQuoteColor =
+      colorActive && resolvedPalette.doubleQuoteColor ? resolvedPalette.doubleQuoteColor : '';
+    const singleQuoteColor =
+      colorActive && resolvedPalette.singleQuoteColor ? resolvedPalette.singleQuoteColor : '';
     const mutedColor = isDark ? '#94A3B8' : '#64748B';
     const surfaceBg = isDark ? '#1A1E28' : '#F1F5F9';
     const borderColor = isDark ? '#2B3242' : '#CBD5E1';
@@ -142,6 +173,11 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
   em, i {
     font-style: ${colorActive && !resolvedPalette.asteriskItalic ? 'normal' : 'italic'};
     font-synthesis: weight style;${asteriskColor ? `\n    color: ${asteriskColor};` : ''}
+  }
+  .kora-dq {
+    font-weight: 500;${doubleQuoteColor ? `\n    color: ${doubleQuoteColor};` : ''}
+  }
+  .kora-sq {${singleQuoteColor ? `\n    color: ${singleQuoteColor};` : ''}
   }
   img, video {
     max-width: 100%;
@@ -324,11 +360,20 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
     border-radius: 8px;
     padding: 2px 8px;
   }
+  .kora-table-scroll {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    margin: 8px 0;
+  }
   table {
     width: 100%;
     border-collapse: collapse;
     margin: 8px 0;
     font-size: 13px;
+    display: block;
+    overflow-x: auto;
+    max-width: 100%;
   }
   th, td {
     border: 1px solid ${borderColor};
@@ -384,10 +429,10 @@ ${cardStyles}
 </style>
 </head>
 <body>
-  <div id="kora-risu-root" class="chattext risu-chat">${html}</div>
+  <div id="kora-risu-root" class="chattext risu-chat">${normalizedHtml}</div>
 </body>
 </html>`;
-  }, [html, cardStyles, hasCardStyles, theme, chatTextColors, isUser, largePortrait, chatFontSize, chatLineHeight, Boolean(onGenerateCodePrompt)]);
+  }, [normalizedHtml, cardStyles, hasCardStyles, theme, sysDarkTick, chatTextColors, isUser, largePortrait, chatFontSize, chatLineHeight, Boolean(onGenerateCodePrompt)]);
 
   useEffect(() => {
     const iframe = iframeRef.current;

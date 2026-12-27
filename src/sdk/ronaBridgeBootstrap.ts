@@ -870,6 +870,7 @@ export function buildRonaBootstrapScript(options: {
       },
       renameVoice: function (payload) { return sendRpc('voice.renameVoice', payload || {}); },
       listElevenLabsVoices: function (params) { return sendRpc('voice.listElevenLabsVoices', params || {}); },
+      listElevenLabsModels: function (params) { return sendRpc('voice.listElevenLabsModels', params || {}); },
       pullElevenLabs: function (payload) { return sendRpc('voice.pullElevenLabs', payload || {}); },
       exportVoiceToDownloads: function (params) { return sendRpc('voice.exportVoiceToDownloads', params || {}); },
       openVoicesFolder: function () { return sendRpc('voice.openVoicesFolder'); },

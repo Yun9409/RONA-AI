@@ -81,6 +81,10 @@ import {
 } from '../utils/elevenLabsAudioConditioner';
 import { fetchElevenLabsAccountVoices } from '../utils/elevenLabsVoicesClient';
 import {
+  fetchElevenLabsModels,
+  normalizeElevenLabsModelIdV4,
+} from '../utils/elevenLabsV4';
+import {
   deleteGalleryItemsCompletely,
   loadFullGalleryImageById,
   loadGalleryImagesFromIdb,
@@ -982,6 +986,15 @@ export async function handleDomainExtensionRpc(
         return { handled: true, result: res };
       }
 
+      case 'voice.listElevenLabsModels': {
+        const routing = getEffectiveVoiceRouting(settings);
+        const apiKey = String(params.apiKey || routing.elevenLabsApiKey || '').trim();
+        const res = await fetchElevenLabsModels(apiKey, {
+          forceRefresh: params.forceRefresh === true,
+        });
+        return { handled: true, result: res };
+      }
+
       case 'voice.importVoice': {
         if (typeof params.localVoiceId === 'string' && params.localVoiceId && params.syncToPc) {
           if (!pcAllowed) {
@@ -1328,22 +1341,74 @@ export async function handleDomainExtensionRpc(
       }
 
       case 'voice.getRouting': {
-        return { handled: true, result: getEffectiveVoiceRouting(settings) };
+        return {
+          handled: true,
+          result: {
+            ...getEffectiveVoiceRouting(settings),
+            elevenLabsAudioTagsEnabled: settings.elevenLabsAudioTagsEnabled !== false,
+            ...(typeof settings.elevenLabsStability === 'number'
+              ? { elevenLabsStability: settings.elevenLabsStability }
+              : {}),
+            ...(typeof settings.elevenLabsSimilarityBoost === 'number'
+              ? { elevenLabsSimilarityBoost: settings.elevenLabsSimilarityBoost }
+              : {}),
+            ...(typeof settings.elevenLabsStyle === 'number'
+              ? { elevenLabsStyle: settings.elevenLabsStyle }
+              : {}),
+          },
+        };
       }
 
       case 'voice.updateRouting': {
         const cur = getEffectiveVoiceRouting(settings);
-        const merged = {
+        const rawPatch = params as Record<string, unknown>;
+        const merged: VoiceRoutingConfig = {
           ...DEFAULT_KOREAN_VOICE_ROUTING,
           ...cur,
           ...(params as Partial<VoiceRoutingConfig>),
+          ...(rawPatch.elevenLabsModelId !== undefined
+            ? {
+                elevenLabsModelId: normalizeElevenLabsModelIdV4(
+                  rawPatch.elevenLabsModelId
+                ) as VoiceRoutingConfig['elevenLabsModelId'],
+              }
+            : {}),
         };
         const next: VoiceRoutingConfig = getEffectiveVoiceRouting({
           ...settings,
           voiceRouting: merged,
         });
-        deps.onUpdateSettings?.({ voiceRouting: next });
-        return { handled: true, result: next };
+        const extraSettingsPatch: Partial<EngineSettings> = {};
+        if (typeof rawPatch.elevenLabsAudioTagsEnabled === 'boolean') {
+          extraSettingsPatch.elevenLabsAudioTagsEnabled = rawPatch.elevenLabsAudioTagsEnabled;
+        }
+        if (typeof rawPatch.elevenLabsStability === 'number' && Number.isFinite(rawPatch.elevenLabsStability)) {
+          extraSettingsPatch.elevenLabsStability = Math.max(0, Math.min(1, rawPatch.elevenLabsStability));
+        }
+        if (typeof rawPatch.elevenLabsSimilarityBoost === 'number' && Number.isFinite(rawPatch.elevenLabsSimilarityBoost)) {
+          extraSettingsPatch.elevenLabsSimilarityBoost = Math.max(0, Math.min(1, rawPatch.elevenLabsSimilarityBoost));
+        }
+        if (typeof rawPatch.elevenLabsStyle === 'number' && Number.isFinite(rawPatch.elevenLabsStyle)) {
+          extraSettingsPatch.elevenLabsStyle = Math.max(0, Math.min(1, rawPatch.elevenLabsStyle));
+        }
+        deps.onUpdateSettings?.({ voiceRouting: next, ...extraSettingsPatch });
+        return {
+          handled: true,
+          result: {
+            ...next,
+            elevenLabsAudioTagsEnabled:
+              extraSettingsPatch.elevenLabsAudioTagsEnabled ?? settings.elevenLabsAudioTagsEnabled !== false,
+            ...(extraSettingsPatch.elevenLabsStability !== undefined || typeof settings.elevenLabsStability === 'number'
+              ? { elevenLabsStability: extraSettingsPatch.elevenLabsStability ?? settings.elevenLabsStability }
+              : {}),
+            ...(extraSettingsPatch.elevenLabsSimilarityBoost !== undefined || typeof settings.elevenLabsSimilarityBoost === 'number'
+              ? { elevenLabsSimilarityBoost: extraSettingsPatch.elevenLabsSimilarityBoost ?? settings.elevenLabsSimilarityBoost }
+              : {}),
+            ...(extraSettingsPatch.elevenLabsStyle !== undefined || typeof settings.elevenLabsStyle === 'number'
+              ? { elevenLabsStyle: extraSettingsPatch.elevenLabsStyle ?? settings.elevenLabsStyle }
+              : {}),
+          },
+        };
       }
 
       case 'voice.previewSpeak': {

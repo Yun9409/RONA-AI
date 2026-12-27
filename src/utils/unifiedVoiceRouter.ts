@@ -1,8 +1,6 @@
 import {
   DEFAULT_KOREAN_VOICE_ROUTING,
-  buildElevenLabsTtsPayload,
   extractKoreanSpeakableText,
-  normalizeElevenLabsModelId,
   sanitizeVoiceRoutingConfig,
   splitKoreanSpeakableChunks,
   type CharacterVoiceProfile,
@@ -10,6 +8,12 @@ import {
   type SpeechQuoteFilterChoice,
   type SttProviderChoice,
 } from '@rona/core-ai';
+import {
+  applyElevenLabsEmotionAudioTags,
+  buildElevenLabsTtsPayloadV4,
+  getElevenLabsModelCapabilities,
+  normalizeElevenLabsModelIdV4,
+} from './elevenLabsV4';
 import type {
   CharacterCard,
   ChatEmotionState,
@@ -120,6 +124,7 @@ export function getEffectiveVoiceRouting(settings: EngineSettings): VoiceRouting
   return {
     ...sanitized,
     ttsProvider,
+    elevenLabsModelId: normalizeElevenLabsModelIdV4(raw?.elevenLabsModelId || sanitized.elevenLabsModelId) as ElevenLabsModelChoice,
     minStreamCharsBeforeTts,
   };
 }
@@ -301,9 +306,9 @@ export function resolveEffectiveTtsRoute(
     env.localVoiceElevenLabsId?.trim() ||
     cfg.elevenLabsVoiceId?.trim() ||
     undefined;
-  const elevenLabsModelId: ElevenLabsModelChoice = normalizeElevenLabsModelId(
+  const elevenLabsModelId: ElevenLabsModelChoice = normalizeElevenLabsModelIdV4(
     profile?.elevenLabsModelId || cfg.elevenLabsModelId
-  );
+  ) as ElevenLabsModelChoice;
   const readNarration =
     typeof profile?.readNarration === 'boolean' ? profile.readNarration : cfg.readNarrationByDefault;
   const quoteFilter: SpeechQuoteFilterChoice =
@@ -756,7 +761,9 @@ async function synthesizeAndPlayElevenLabsDirect(
   resolved: ResolvedTtsRoute,
   generation: number,
   throwOnFailure: boolean,
-  modulation?: EmotionVoiceModulation
+  modulation?: EmotionVoiceModulation,
+  activeEmotion?: ChatEmotionState | null,
+  settings?: EngineSettings
 ): Promise<boolean> {
   if (!cfg.elevenLabsApiKey) {
     if (throwOnFailure) {
@@ -770,22 +777,33 @@ async function synthesizeAndPlayElevenLabsDirect(
     }
     return false;
   }
-  const effectiveVoiceSettings =
-    resolved.elevenLabsModelId === 'eleven_v3'
-      ? modulation
-        ? {
-            stability: modulation.elevenLabs.stability,
-            style: modulation.elevenLabs.style,
-          }
-        : undefined
-      : modulation
-        ? {
-            speed: modulation.elevenLabs.speed,
-            stability: modulation.elevenLabs.stability,
-            style: modulation.elevenLabs.style,
-            similarity_boost: modulation.elevenLabs.similarityBoost,
-          }
-        : { speed: resolved.speed };
+  const caps = getElevenLabsModelCapabilities(resolved.elevenLabsModelId);
+  const userStability =
+    typeof settings?.elevenLabsStability === 'number' && Number.isFinite(settings.elevenLabsStability)
+      ? settings.elevenLabsStability
+      : undefined;
+  const userSimilarity =
+    typeof settings?.elevenLabsSimilarityBoost === 'number' && Number.isFinite(settings.elevenLabsSimilarityBoost)
+      ? settings.elevenLabsSimilarityBoost
+      : undefined;
+  const userStyle =
+    typeof settings?.elevenLabsStyle === 'number' && Number.isFinite(settings.elevenLabsStyle)
+      ? settings.elevenLabsStyle
+      : undefined;
+
+  const effectiveVoiceSettings = {
+    stability: userStability ?? modulation?.elevenLabs.stability ?? 0.5,
+    ...(caps.supportsSimilarityBoost
+      ? { similarityBoost: userSimilarity ?? modulation?.elevenLabs.similarityBoost ?? 0.78 }
+      : {}),
+    ...(caps.supportsStyle
+      ? { style: userStyle ?? modulation?.elevenLabs.style ?? 0 }
+      : {}),
+    ...(caps.supportsSpeed
+      ? { speed: modulation?.elevenLabs.speed ?? resolved.speed }
+      : {}),
+    ...(caps.supportsSpeakerBoost ? { useSpeakerBoost: true } : {}),
+  };
   const endpoint = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(resolved.elevenLabsVoiceId)}`;
   const sendReq = async (bodyObj: Record<string, unknown>) =>
     fetch(endpoint, {
@@ -808,22 +826,27 @@ async function synthesizeAndPlayElevenLabsDirect(
       ? rawSegments
       : [{ text: speakable, pauseAfterMs: 0, boundaryKind: 'none' as const }];
 
-  for (const seg of segments) {
+  for (let segIdx = 0; segIdx < segments.length; segIdx += 1) {
+    const seg = segments[segIdx];
     if (generation !== activePlaybackGeneration) return true;
-    const payload = buildElevenLabsTtsPayload({
-      text: seg.text,
+    // Inject emotion audio tag on first spoken segment for v3/v4 models, strip for legacy v2/flash
+    const taggedText =
+      segIdx === 0
+        ? applyElevenLabsEmotionAudioTags(seg.text, activeEmotion, {
+            enabled: settings?.elevenLabsAudioTagsEnabled !== false,
+            modelId: resolved.elevenLabsModelId,
+          })
+        : applyElevenLabsEmotionAudioTags(seg.text, null, {
+            enabled: false,
+            modelId: resolved.elevenLabsModelId,
+          });
+    const payload = buildElevenLabsTtsPayloadV4({
+      text: taggedText,
       modelId: resolved.elevenLabsModelId,
-      languageCode: 'ko',
-      koreanLanguageLock: cfg.koreanLanguageLock,
-      voiceSettings: effectiveVoiceSettings as Parameters<typeof buildElevenLabsTtsPayload>[0]['voiceSettings'],
+      languageCode: cfg.koreanLanguageLock ? 'ko' : undefined,
+      voiceSettings: effectiveVoiceSettings,
     });
     const bodyObj: Record<string, unknown> = { ...(payload as unknown as Record<string, unknown>) };
-    if (effectiveVoiceSettings) {
-      bodyObj.voice_settings = {
-        ...((bodyObj.voice_settings as Record<string, unknown>) || {}),
-        ...effectiveVoiceSettings,
-      };
-    }
 
     let res: Response;
     try {
@@ -878,10 +901,11 @@ async function synthesizeAndPlaySingleText(
       (tagStrippedText ? inferEmotionFromTextFallback(tagStrippedText, showSensitive) : null)
     : null;
 
-  // Optional per-character emotion voice sample override (default single voice works seamlessly when absent)
-  const emotionSample = activeEmotion
-    ? resolveEmotionVoiceSample(character, activeEmotion.key, { showSensitiveContent: showSensitive })
-    : null;
+  // Optional per-character emotion voice sample override (do NOT hijack explicit elevenlabs_direct mode)
+  const emotionSample =
+    activeEmotion && character?.voiceProfile?.mode !== 'elevenlabs_direct'
+      ? resolveEmotionVoiceSample(character, activeEmotion.key, { showSensitiveContent: showSensitive })
+      : null;
   const effectiveCharacter = emotionSample
     ? {
         id: character?.id || 'char',
@@ -1039,7 +1063,9 @@ async function synthesizeAndPlaySingleText(
       resolved,
       generation,
       true,
-      emotionEnabled ? modulation : undefined
+      emotionEnabled ? modulation : undefined,
+      activeEmotion,
+      settings
     );
     return;
   }

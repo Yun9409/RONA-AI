@@ -132,6 +132,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
   };
 
   const risuHubCount = state.counts.risuData ?? 0;
+  const secretsEnabled = prefs.syncApiTokens !== false;
   const totalCount =
     state.counts.characters +
     state.counts.chats +
@@ -236,14 +237,43 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
           </div>
         </div>
 
+        {/* API 키 · 토큰 안전 동기화 (기본 ON, 빈칸 덮어쓰기 방지) */}
+        <div className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-2)]/60 p-3 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[13.5px] font-semibold text-[var(--kora-text)]">
+              API 키 · 토큰 함께 동기화
+            </p>
+            <p className="text-[12px] text-[var(--kora-text-muted)] leading-relaxed mt-0.5">
+              Gemini · OpenAI · Anthropic · OpenRouter, 일레븐랩스, HuggingFace · Civitai 키를 인증된 PC↔모바일 채널로 안전 병합합니다.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            data-testid="sync-api-tokens-toggle"
+            aria-checked={secretsEnabled}
+            disabled={!prefs.enabled}
+            onClick={() => saveRonaSyncPrefs({ syncApiTokens: !secretsEnabled })}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-45 ${
+              secretsEnabled ? 'bg-[var(--kora-accent)]' : 'bg-slate-400/40 dark:bg-white/15'
+            }`}
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                secretsEnabled ? 'translate-x-[22px]' : 'translate-x-[2px]'
+              }`}
+            />
+          </button>
+        </div>
+
         {/* 항목별 체크박스 */}
-        <div className="flex flex-wrap gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {NAMESPACE_ITEMS.map((item) => {
             const checked = prefs.namespaces.includes(item.id);
             return (
               <label
                 key={item.id}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                className={`min-h-[42px] inline-flex items-center gap-2 px-3 py-2 rounded-xl text-[12.5px] font-semibold border cursor-pointer transition-colors whitespace-nowrap ${
                   checked
                     ? 'bg-[#3B9EFF]/12 border-[#3B9EFF]/35 text-slate-800 dark:text-slate-100'
                     : 'border-slate-200/70 dark:border-white/10 text-slate-500 dark:text-slate-400'
@@ -254,9 +284,9 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
                   checked={checked}
                   disabled={!prefs.enabled}
                   onChange={(e) => toggleNamespace(item.id, e.target.checked)}
-                  className="accent-[#3B9EFF] w-3.5 h-3.5"
+                  className="accent-[#3B9EFF] w-4 h-4 shrink-0"
                 />
-                {item.label}
+                <span className="truncate">{item.label}</span>
               </label>
             );
           })}
@@ -264,10 +294,10 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
 
         {/* 동기화 주기 선택 */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+          <span className="text-[13px] font-semibold text-slate-600 dark:text-slate-300">
             동기화 주기
           </span>
-          <div className="inline-flex rounded-lg border border-slate-200/80 dark:border-white/10 p-0.5 bg-slate-100/70 dark:bg-white/[0.04]">
+          <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 p-1 bg-slate-100/70 dark:bg-white/[0.04]">
             {SYNC_MODE_ITEMS.map((mode) => {
               const active = prefs.syncMode === mode.id;
               return (
@@ -276,7 +306,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
                   type="button"
                   disabled={!prefs.enabled}
                   onClick={() => saveRonaSyncPrefs({ syncMode: mode.id })}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap disabled:opacity-50 ${
+                  className={`min-h-[42px] px-3 rounded-lg text-[12.5px] font-semibold transition-colors whitespace-nowrap disabled:opacity-50 ${
                     active
                       ? 'bg-[#3B9EFF] text-white shadow-xs'
                       : 'text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10'
@@ -337,7 +367,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
             )}
             {state.lastError && <div className="text-rose-600 dark:text-rose-300">{state.lastError}</div>}
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 shrink-0 w-full sm:w-auto">
             <button
               type="button"
               disabled={rollingBack || state.syncing || state.preSyncSnapshotCount === 0}
@@ -347,15 +377,15 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
                   ? `마지막 스냅샷 시각: ${formatLastSynced(state.lastPreSyncSnapshotAt)}`
                   : '보관된 직전 동기화 스냅샷이 없습니다.'
               }
-              className="h-8 px-2.5 rounded-lg border border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-white/[0.05] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 whitespace-nowrap"
+              className="min-h-[42px] px-3.5 rounded-xl border border-slate-300/80 dark:border-white/15 bg-white/70 dark:bg-white/[0.05] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-45 whitespace-nowrap"
             >
               {rollingBack ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <RotateCcw className="w-3.5 h-3.5" />
+                <RotateCcw className="w-4 h-4" />
               )}
               <span>
-                직전 동기화 되돌리기
+                되돌리기
                 {state.lastPreSyncSnapshotAt ? ` (${formatLastSynced(state.lastPreSyncSnapshotAt)})` : ''}
               </span>
             </button>
@@ -363,10 +393,10 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
               type="button"
               disabled={state.syncing || rollingBack || !prefs.enabled}
               onClick={() => void handleSyncNow()}
-              className="kora-btn-primary h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+              className="kora-btn-primary min-h-[42px] px-3.5 rounded-xl text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
             >
-              {state.syncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-              지금 동기화
+              {state.syncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+              <span>지금 동기화</span>
             </button>
           </div>
         </div>

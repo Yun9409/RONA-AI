@@ -8,6 +8,10 @@
 
 export interface StoredTokens {
   llmAccessToken: string;
+  providerApiKeys?: Record<string, string>;
+  elevenLabsApiKey?: string;
+  embeddingCustomApiKey?: string;
+  sdStudioModelApiKeys?: Record<string, string>;
   sdAccessToken?: string;
   imageAccessToken?: string;
   novelAiAccessToken?: string;
@@ -16,6 +20,44 @@ export interface StoredTokens {
   comfyAccessToken: string;
   hfToken: string;
   civitaiToken: string;
+}
+
+export function redactSecretsInText(
+  text: string,
+  tokens?: Partial<StoredTokens> | null
+): string {
+  if (!text || !tokens) return text;
+  const values: string[] = [];
+  const pushVal = (v: unknown) => {
+    if (typeof v === 'string') {
+      const trimmed = v.trim();
+      if (trimmed.length >= 8) values.push(trimmed);
+    }
+  };
+  pushVal(tokens.llmAccessToken);
+  pushVal(tokens.elevenLabsApiKey);
+  pushVal(tokens.embeddingCustomApiKey);
+  pushVal(tokens.sdAccessToken);
+  pushVal(tokens.imageAccessToken);
+  pushVal(tokens.novelAiAccessToken);
+  pushVal(tokens.customImageAccessToken);
+  pushVal(tokens.forgeAccessToken);
+  pushVal(tokens.comfyAccessToken);
+  pushVal(tokens.hfToken);
+  pushVal(tokens.civitaiToken);
+  if (tokens.providerApiKeys) {
+    Object.values(tokens.providerApiKeys).forEach(pushVal);
+  }
+  if (tokens.sdStudioModelApiKeys) {
+    Object.values(tokens.sdStudioModelApiKeys).forEach(pushVal);
+  }
+  let out = text;
+  for (const secret of values) {
+    if (out.includes(secret)) {
+      out = out.split(secret).join('***');
+    }
+  }
+  return out;
 }
 
 const DB_NAME = 'kora_device_keystore_v1';
@@ -196,8 +238,10 @@ export async function saveTokensToDevice(tokens: StoredTokens): Promise<void> {
 function sanitizeLoadedTokenRecord(
   record: Partial<StoredTokens> | null
 ): Partial<StoredTokens> {
-  const keys: Array<keyof StoredTokens> = [
+  const keys: Array<Exclude<keyof StoredTokens, 'providerApiKeys' | 'sdStudioModelApiKeys'>> = [
     'llmAccessToken',
+    'elevenLabsApiKey',
+    'embeddingCustomApiKey',
     'sdAccessToken',
     'imageAccessToken',
     'novelAiAccessToken',
@@ -211,6 +255,22 @@ function sanitizeLoadedTokenRecord(
   for (const k of keys) {
     const v = typeof record?.[k] === 'string' ? record[k]!.trim() : '';
     if (v) out[k] = v;
+  }
+  if (record?.providerApiKeys && typeof record.providerApiKeys === 'object') {
+    const pMap: Record<string, string> = {};
+    for (const [pk, pv] of Object.entries(record.providerApiKeys)) {
+      const clean = typeof pv === 'string' ? pv.trim() : '';
+      if (pk.trim() && clean) pMap[pk.trim()] = clean;
+    }
+    if (Object.keys(pMap).length > 0) out.providerApiKeys = pMap;
+  }
+  if (record?.sdStudioModelApiKeys && typeof record.sdStudioModelApiKeys === 'object') {
+    const sMap: Record<string, string> = {};
+    for (const [sk, sv] of Object.entries(record.sdStudioModelApiKeys)) {
+      const clean = typeof sv === 'string' ? sv.trim() : '';
+      if (sk.trim() && clean) sMap[sk.trim()] = clean;
+    }
+    if (Object.keys(sMap).length > 0) out.sdStudioModelApiKeys = sMap;
   }
   return out;
 }

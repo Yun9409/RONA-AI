@@ -72,10 +72,22 @@ import type {
   LtmSettings,
   MlKitAgentToolId,
   PresetToggle,
+  RisuModule,
   RisuPreset,
   UserPersona,
   VisionReversePromptResult,
 } from '../types/studio';
+import {
+  compileActiveModulesBundle,
+  isRisuModuleActiveForContext,
+  resolveActiveRisuModules,
+} from '../utils/risuModuleStore';
+import {
+  hasPresetMemoryMacro,
+  maybeAutoSummarizeHypaAsync,
+  scheduleHypaIdleTask,
+  selectHypaMemoryContextAsync,
+} from '../utils/hypaMemoryEngine';
 import {
   applyRegexScripts,
   parseCharacterFile,
@@ -144,6 +156,7 @@ import {
   type ComfyPcWorkflowSchemaCache,
 } from '../utils/modelHubAndComfy';
 import { ChatImageAnalysisCard } from './ChatImageAnalysisCard';
+import { PresetToggleControlList } from './PresetToggleControlList';
 import { MlKitTextAssistBar, MlKitTtsButton } from './MlKitAssistWidgets';
 import {
   enqueueStreamingTtsSentence,
@@ -295,6 +308,8 @@ interface ChatWorkspaceProps {
   onOpenLtm?: (sessionId?: string) => void;
   onBack?: () => void;
   worldviews?: GroupWorldview[];
+  risuModules?: RisuModule[];
+  onUpdateRisuModule?: (mod: RisuModule) => void;
 }
 
 function isImageAsset(asset: CharxAsset): boolean {
@@ -410,7 +425,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onOpenLtm,
   onBack,
   worldviews = [],
+  risuModules = [],
+  onUpdateRisuModule,
 }) => {
+  const turnHypaMemoryRef = useRef<string | undefined>(undefined);
   const activeChar =
     characters.find((c) => c.id === activeCharId) || characters[0];
   const activePreset = resolveActivePreset(presets, activePresetId);
@@ -983,11 +1001,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     el.scrollTop = el.scrollHeight;
   }, [messages.length, isSending, settings.autoScrollOnStream]);
 
+  const activeRisuModules = useMemo(
+    () => resolveActiveRisuModules(risuModules, activeChar, activeSession),
+    [risuModules, activeChar, activeSession]
+  );
+
+  const risuModBundle = useMemo(
+    () => compileActiveModulesBundle(activeRisuModules),
+    [activeRisuModules]
+  );
+
   const allRegexScripts = useMemo(() => {
     const presetRx = activePreset?.regexScripts || [];
     const charRx = charxEnabled ? activeChar?.regexScripts || [] : [];
-    return [...presetRx, ...charRx];
-  }, [activePreset, activeChar, charxEnabled]);
+    const modRx = risuModBundle.regexScripts || [];
+    return [...presetRx, ...charRx, ...modRx];
+  }, [activePreset, activeChar, charxEnabled, risuModBundle.regexScripts]);
 
   const mergedToggleValues = useMemo(() => {
     const map: Record<string, string> = {};
@@ -1015,11 +1044,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         }
       }
     }
+    Object.assign(map, risuModBundle.toggleValues);
     for (const [k, v] of Object.entries({ ...map })) {
       if (!k.startsWith('toggle_')) map[`toggle_${k}`] = v;
     }
     return map;
-  }, [activePreset, activeChar, charxEnabled]);
+  }, [activePreset, activeChar, charxEnabled, risuModBundle.toggleValues]);
 
   const firstMsgGreetingIdx = messages[0]?.greetingIndex ?? 0;
 
@@ -1050,6 +1080,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           lastMessageText: prevMsgText,
           prevCharChat: prevCharText,
           prevUserChat: prevUserText,
+          extraBackgroundHtml: risuModBundle.backgroundHTML,
+          extraAssets: risuModBundle.assets,
+          activeModuleNames: risuModBundle.enabledModuleNames,
         }
       );
       prevMsgText = cleanContent;
@@ -1071,6 +1104,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     activeSession?.scriptState,
     activePersona?.description,
     activeSession?.authorNote,
+    risuModBundle.backgroundHTML,
+    risuModBundle.assets,
+    risuModBundle.enabledModuleNames,
   ]);
 
   const linkedWorldview = useMemo(
@@ -1260,11 +1296,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const stabilizeStaticMacros = (raw: string): string =>
       stabilizeStaticPrefixMacros(raw, sessionKvAnchorRef.current, isKvCachedRuntime);
 
+    const presetUsesMemoryMacro = hasPresetMemoryMacro(
+      activePreset?.promptBlocks,
+      activePreset?.systemTemplate
+    );
+    const activeHypaText = turnHypaMemoryRef.current;
+
     const evalPromptCbs = (raw: string, forStaticPrefix = false) =>
       evaluateRisuCbs(forStaticPrefix ? stabilizeStaticMacros(raw) : raw, {
         charName: effectiveCharName,
         userName: effectiveUserName,
-        assets: activeChar.assets,
+        assets: [...(activeChar.assets || []), ...risuModBundle.assets],
         vars: cbsVars,
         messageIndex: forStaticPrefix && isKvCachedRuntime ? 0 : Math.max(0, historySource.length - 1),
         lastMessageId: forStaticPrefix && isKvCachedRuntime ? 0 : Math.max(0, historySource.length - 1),
@@ -1276,6 +1318,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         globalNote: effectiveGlobalNote,
         modelName: activeCbsModelName,
         maxContext: effectiveRuntimeCtx,
+        activeModuleNames: risuModBundle.enabledModuleNames,
+        ...(activeHypaText !== undefined ? { hypaMemoryText: activeHypaText } : {}),
       }).trim();
 
     const activeRawBlockText = (activePreset?.promptBlocks || [])
@@ -1356,7 +1400,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       .map((h) => (h.chunk.ltmNodeId ? ltmById.get(h.chunk.ltmNodeId) : undefined))
       .filter((n): n is LtmMemoryNode => Boolean(n))
       .sort((a, b) => a.turnRange[0] - b.turnRange[0] || a.turnRange[1] - b.turnRange[1]);
-    const ltmPromptBlock = formatLtmPromptBlock(resolvedLtmNodes);
+    const ltmPromptBlock = presetUsesMemoryMacro
+      ? ''
+      : activeHypaText || formatLtmPromptBlock(resolvedLtmNodes);
+    const activeModuleLoreSection = risuModBundle.lorebook
+      .filter((l) => {
+        if (l.alwaysActive || l.constant) return true;
+        const hay = `${queryText} ${historySource
+          .slice(-4)
+          .map((m) => m.content)
+          .join(' ')}`.toLowerCase();
+        return (l.keys || []).some((k) => k && hay.includes(k.toLowerCase()));
+      })
+      .map((l) => `[모듈 로어북: ${l.name}]\n${evalPromptCbs(l.content)}`)
+      .join('\n\n');
 
     const personaDesc = activePersona?.description?.trim()
       ? evalPromptCbs(activePersona.description, true)
@@ -1427,6 +1484,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const dynamicBlocks = [
       isKvCachedRuntime ? memorySummaryBlock : '',
       ltmPromptBlock,
+      activeModuleLoreSection,
       dynamicLoreSection ? `[활성 로어북 · RAG 컨텍스트]\n${dynamicLoreSection}` : '',
       settings.emotionEngineEnabled !== false
         ? buildEmotionContinuityLine(
@@ -2090,6 +2148,25 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
       const lastQueryForRun =
         [...historyToSend].reverse().find((m) => m.role === 'user')?.content || '';
+      if (ltmSettings?.enabled && ltmSettings.hypaEnabled !== false && ltmMemories.length > 0) {
+        try {
+          const hypaRes = await selectHypaMemoryContextAsync({
+            memories: ltmMemories,
+            queryText: lastQueryForRun,
+            scope: 'solo',
+            characterId: activeChar.id,
+            sessionId: activeSession?.id,
+            ltmSettings,
+            engineSettings: settings,
+            signal: controller.signal,
+          });
+          turnHypaMemoryRef.current = hypaRes.text || undefined;
+        } catch {
+          turnHypaMemoryRef.current = undefined;
+        }
+      } else {
+        turnHypaMemoryRef.current = undefined;
+      }
       const turnRagResult = await runSoloUnifiedRagAsync(
         historyToSend,
         lastQueryForRun,
@@ -2917,6 +2994,61 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           : {}),
         updatedAt: nowTimeStamp(),
       }));
+
+      if (
+        !ltmPendingChunk &&
+        activeSession &&
+        ltmSettings?.enabled &&
+        ltmSettings.autoSummarize &&
+        ltmSettings.hypaEnabled !== false &&
+        onAddLtmMemory
+      ) {
+        const hypaSessionSnap = activeSession;
+        const hypaHistorySnap = [...historyToSend, assistantMsg];
+        const hypaTurnCount = hypaHistorySnap.filter((m) => m.role !== 'system').length;
+        const hypaLast =
+          ltmSummarizedCountRef.current[hypaSessionSnap.id] ??
+          hypaSessionSnap.ltmLastSummarizedCount ??
+          0;
+        scheduleHypaIdleTask(() => {
+          void maybeAutoSummarizeHypaAsync({
+            scope: 'solo',
+            sessionId: hypaSessionSnap.id,
+            sessionName: `${effectiveCharName} · ${hypaSessionSnap.name}`,
+            primaryCharId: activeChar.id,
+            turns: hypaHistorySnap.map((m) => ({
+              speakerId: m.role === 'user' ? 'user' : activeChar.id,
+              speakerName: m.role === 'user' ? effectiveUserName : effectiveCharName,
+              speakerKind: m.role === 'user' ? 'user' : 'char',
+              content: m.content,
+            })),
+            totalTurnCount: hypaTurnCount,
+            lastSummarizedCount: hypaLast,
+            existingMemories: ltmMemories,
+            ltmSettings,
+            engineSettings: effectiveChatSettings,
+            userName: effectiveUserName,
+            participants: [
+              { id: 'user', name: effectiveUserName, kind: 'user' },
+              { id: activeChar.id, name: effectiveCharName, kind: 'char' },
+            ],
+            models,
+          })
+            .then((node) => {
+              if (!node) return;
+              ltmSummarizedCountRef.current[hypaSessionSnap.id] = Math.max(
+                ltmSummarizedCountRef.current[hypaSessionSnap.id] ?? 0,
+                hypaTurnCount
+              );
+              onAddLtmMemory(node);
+              patchTargetSession(targetCharId, hypaSessionSnap.id, (sess) => ({
+                ...sess,
+                ltmLastSummarizedCount: hypaTurnCount,
+              }));
+            })
+            .catch(() => undefined);
+        });
+      }
 
       if (ltmPendingChunk && activeSession) {
         const sessionIdSnap = activeSession.id;
@@ -4073,186 +4205,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   ).length;
   const activeRegexCount = allRegexScripts.filter((r) => r.enabled).length;
 
-  const renderToggleControlList = (list: PresetToggle[], isCharModule: boolean) => {
-    const q = presetFilter.trim().toLowerCase();
-    const filtered = q
-      ? list.filter((t) =>
-          `${t.label} ${t.key} ${t.group} ${(t.options || []).join(' ')}`
-            .toLowerCase()
-            .includes(q)
-        )
-      : list;
-    if (filtered.length === 0) {
-      return (
-        <div className="kora-glass-tile p-6 text-center text-xs text-slate-500 dark:text-slate-400 rounded-xl border-dashed">
-          {q ? '검색 결과와 일치하는 설정이 없습니다.' : '표시할 설정 항목이 없습니다.'}
-        </div>
-      );
-    }
-    return (
-      <>
-        {filtered.map((toggle) => {
-          if (toggle.kind === 'divider' || toggle.kind === 'group') {
-            return (
-              <div
-                key={toggle.id}
-                className="pt-2.5 pb-1 px-1 flex items-center gap-2 border-b border-slate-200/60 dark:border-white/[0.08]"
-              >
-                <span className="text-xs font-bold tracking-wide text-slate-700 dark:text-slate-200">
-                  {toggle.label}
-                </span>
-              </div>
-            );
-          }
-          if (toggle.kind === 'caption') {
-            return (
-              <div
-                key={toggle.id}
-                className="kora-glass-tile px-3.5 py-2.5 rounded-xl text-xs text-slate-600 dark:text-slate-300 leading-relaxed"
-              >
-                {toggle.label}
-              </div>
-            );
-          }
-          if (toggle.kind === 'select' && toggle.options && toggle.options.length > 0) {
-            const curVal = toggle.value ?? '0';
-            const isMulti = Boolean(toggle.multiSelect);
-            const selectedIndices = parseMultiSelectIndices(curVal, toggle.options.length);
-            return (
-              <div key={toggle.id} className="kora-glass-tile p-3.5 rounded-xl space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{toggle.label}</p>
-                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                      {toggle.group} · {toggle.key}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isMulti) {
-                        const firstIdx = selectedIndices[0] ?? '0';
-                        const firstLabel = toggle.options?.[Number(firstIdx)] || firstIdx;
-                        updatePresetToggleField(toggle.id, {
-                          multiSelect: false,
-                          value: firstIdx,
-                          enabled: firstIdx !== '0',
-                          promptSnippet: `${toggle.label}: ${firstLabel}`,
-                        }, isCharModule);
-                      } else {
-                        updatePresetToggleField(toggle.id, { multiSelect: true }, isCharModule);
-                      }
-                    }}
-                    className={`h-7 px-2.5 rounded-lg text-[10px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${
-                      isMulti
-                        ? 'border-[#3B9EFF]/55 bg-[#3B9EFF]/14 text-[#1A7FE8] dark:text-[#7CC4FF]'
-                        : 'kora-btn-glass text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {isMulti ? '다중선택 켜짐' : '다중선택'}
-                  </button>
-                </div>
-                {!isMulti ? (
-                  <select
-                    value={selectedIndices[0] ?? '0'}
-                    onChange={(e) => {
-                      const nextVal = e.target.value;
-                      const optLabel = toggle.options?.[Number(nextVal)] || nextVal;
-                      updatePresetToggleField(toggle.id, {
-                        value: nextVal,
-                        enabled: nextVal !== '0',
-                        promptSnippet: `${toggle.label}: ${optLabel}`,
-                      }, isCharModule);
-                    }}
-                    className="kora-input w-full h-10 px-3 rounded-xl text-xs text-slate-900 dark:text-slate-100"
-                  >
-                    {toggle.options.map((opt, oIdx) => (
-                      <option key={`${toggle.id}-opt-${oIdx}`} value={String(oIdx)}>{opt}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    {toggle.options.map((opt, oIdx) => {
-                      const idxStr = String(oIdx);
-                      const active = selectedIndices.includes(idxStr);
-                      return (
-                        <button
-                          key={`${toggle.id}-mopt-${oIdx}`}
-                          type="button"
-                          onClick={() => {
-                            const nextVal = toggleMultiSelectIndex(curVal, idxStr, toggle.options || []);
-                            updatePresetToggleField(toggle.id, { value: nextVal, enabled: nextVal !== '0' }, isCharModule);
-                          }}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs border transition-colors whitespace-nowrap shrink-0 ${
-                            active
-                              ? 'bg-[#3B9EFF]/14 border-[#3B9EFF]/55 text-[#1A7FE8] dark:text-[#7CC4FF] font-semibold'
-                              : 'kora-btn-glass text-slate-600 dark:text-slate-300'
-                          }`}
-                        >
-                          {opt}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          }
-          if (toggle.kind === 'text' || toggle.kind === 'number') {
-            return (
-              <div key={toggle.id} className="kora-glass-tile p-3.5 rounded-xl space-y-2">
-                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{toggle.label}</p>
-                <input
-                  type="text"
-                  inputMode={toggle.kind === 'number' ? 'decimal' : 'text'}
-                  value={toggle.value ?? ''}
-                  onChange={(e) =>
-                    updatePresetToggleField(toggle.id, {
-                      value: e.target.value,
-                      enabled: Boolean(e.target.value.trim()),
-                      promptSnippet: e.target.value,
-                    }, isCharModule)
-                  }
-                  placeholder={`${toggle.label} 입력`}
-                  className="kora-input w-full h-9 px-3 rounded-xl text-xs text-slate-900 dark:text-slate-100"
-                />
-              </div>
-            );
-          }
-          return (
-            <div key={toggle.id} className="kora-glass-tile flex items-center justify-between gap-4 p-3.5 rounded-xl">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{toggle.label}</p>
-                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                  {toggle.group} · {toggle.key}
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={toggle.enabled}
-                onClick={() =>
-                  updatePresetToggleField(toggle.id, {
-                    enabled: !toggle.enabled,
-                    value: !toggle.enabled ? '1' : '0',
-                  }, isCharModule)
-                }
-                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                  toggle.enabled ? 'bg-[#3B9EFF]' : 'bg-slate-300/80 dark:bg-white/15'
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
-                    toggle.enabled ? 'translate-x-6' : 'translate-x-1'
-                  }`}
-                />
-              </button>
-            </div>
-          );
-        })}
-      </>
-    );
-  };
+  const renderToggleControlList = (list: PresetToggle[], isCharModule: boolean) => (
+    <PresetToggleControlList
+      toggles={list}
+      filterQuery={presetFilter}
+      onUpdateToggle={(toggleId, patch) =>
+        updatePresetToggleField(toggleId, patch, isCharModule)
+      }
+    />
+  );
 
   const emotionFxEnabled = settings.emotionEngineEnabled !== false;
   const showSensitive = Boolean(settings.showSensitiveContent);
@@ -4908,7 +4869,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         className={`overflow-hidden ${
                           isNovelView
                             ? isUser
-                              ? 'rounded-xl pl-3.5 py-2 border-l-2 border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]/35 text-[var(--kora-text)]'
+                              ? settings.chatTextColors?.enabled &&
+                                settings.chatTextColors?.applyToUserMessages
+                                ? 'rounded-xl pl-3.5 py-2 border-l-2 border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]/35 text-[var(--kora-text)]'
+                                : 'rounded-xl pl-3.5 py-2 border-l-2 border-[var(--kora-border-strong)] bg-black/[0.03] dark:bg-white/[0.04] text-[var(--kora-text)]'
                               : useRisuFrame
                                 ? 'rounded-xl p-1 text-[var(--kora-text)]'
                                 : 'py-0.5 text-[var(--kora-text)]'
@@ -4993,6 +4957,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               colors={settings.chatTextColors}
                               theme={settings.theme}
                               isUser={isUser}
+                              isNovel={isNovelView}
                               onGeneratePrompt={
                                 !isUser
                                   ? (code) =>
@@ -6138,8 +6103,88 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   </div>
                 ))}
 
-              {presetTab === 'module' &&
-                renderToggleControlList(activeChar?.moduleToggles || [], true)}
+              {presetTab === 'module' && (
+                <div className="space-y-3">
+                  {risuModules.length > 0 && activeSession && (
+                    <div className="space-y-2 pb-2 border-b border-[var(--kora-border)]">
+                      <p className="text-[13px] font-semibold text-slate-700 dark:text-slate-200">
+                        이 대화방 적용 모듈
+                      </p>
+                      {risuModules.map((mod) => {
+                        const isActive = isRisuModuleActiveForContext(mod, activeChar, activeSession);
+                        return (
+                          <div
+                            key={mod.id}
+                            className="kora-glass-tile rounded-xl p-3 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="text-[14px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                  {mod.name}
+                                </p>
+                                <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
+                                  전역 {mod.enabledGlobally ? '켬' : '끔'} · 로어북 {mod.lorebook.length} · 정규식 {mod.regexScripts.length}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={isActive}
+                                onClick={() => {
+                                  const nextOn = (activeSession.enabledModuleIds || []).filter((id) => id !== mod.id);
+                                  const nextOff = (activeSession.disabledModuleIds || []).filter((id) => id !== mod.id);
+                                  if (isActive) nextOff.push(mod.id);
+                                  else nextOn.push(mod.id);
+                                  updateActiveSession({
+                                    enabledModuleIds: nextOn,
+                                    disabledModuleIds: nextOff,
+                                  });
+                                }}
+                                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                                  isActive ? 'bg-[#3B9EFF]' : 'bg-slate-300/80 dark:bg-white/15'
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                                    isActive ? 'translate-x-6' : 'translate-x-1'
+                                  }`}
+                                />
+                              </button>
+                            </div>
+                            {isActive && mod.toggles && mod.toggles.length > 0 && onUpdateRisuModule && (
+                              <PresetToggleControlList
+                                toggles={mod.toggles}
+                                filterQuery={presetFilter}
+                                onUpdateToggle={(toggleId, patch) => {
+                                  const nextToggles = (mod.toggles || []).map((t) =>
+                                    t.id === toggleId ? { ...t, ...patch } : t
+                                  );
+                                  const nextVals = { ...(mod.toggleValues || {}) };
+                                  const changed = nextToggles.find((t) => t.id === toggleId);
+                                  if (changed && changed.key) {
+                                    nextVals[changed.key] =
+                                      changed.value !== undefined
+                                        ? String(changed.value)
+                                        : changed.enabled
+                                          ? '1'
+                                          : '0';
+                                  }
+                                  onUpdateRisuModule({
+                                    ...mod,
+                                    toggles: nextToggles,
+                                    toggleValues: nextVals,
+                                  });
+                                }}
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {renderToggleControlList(activeChar?.moduleToggles || [], true)}
+                </div>
+              )}
 
               {presetTab === 'regex' && (() => {
                 const q = presetFilter.trim().toLowerCase();
@@ -6229,6 +6274,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           isSummarizing={isSummarizing}
           settings={settings}
           onUpdateSettings={onUpdateSettings}
+          risuModules={risuModules}
         />
       )}
 

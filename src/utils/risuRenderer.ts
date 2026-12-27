@@ -1,2 +1,204 @@
 import '../adapters/bootstrapCodecs';
+import {
+  evaluateRisuCbs as coreEvaluateRisuCbs,
+  processRisuDisplayContent as coreProcessRisuDisplayContent,
+  sanitizeRisuHtml,
+  type CbsEvalContext,
+  type ProcessedRisuMessage,
+} from '@rona/core-codecs';
 export * from '@rona/core-codecs';
+import type { CharacterCard, CharxAsset, RegexScript } from '../types/studio';
+
+export interface ExtendedCbsEvalContext extends CbsEvalContext {
+  hypaMemoryText?: string;
+  activeModuleNames?: string[];
+  globalVars?: Record<string, string>;
+}
+
+/**
+ * Extended CBS evaluator wrapping `@rona/core-codecs`'s balanced AST evaluator with:
+ * - `{{hypamemory}}`, `{{memory}}`, `{{slot::memory}}` mapping
+ * - `{{module_enabled::name}}` checks
+ * - `{{setglobalvar::k::v}}` / `{{getglobalvar::k}}` support
+ * - Guaranteed `{{user}}`, `{{char}}`, `{{getvar::...}}`, `{{setvar::...}}`, `{{addvar::...}}`, `{{#if ...}}...{{/if}}`
+ */
+export function evaluateRisuCbs(input: string, opts: ExtendedCbsEvalContext): string {
+  if (!input) return '';
+  let text = input;
+
+  // Support {{setglobalvar::k::v}} before core pass
+  text = text.replace(/\{\{\s*setglobalvar::([^:{}]+)::([^{}]*)\s*\}\}/gi, (_m, k: string, v: string) => {
+    const key = k.trim();
+    if (key) {
+      if (opts.globalVars) opts.globalVars[key] = v;
+      opts.vars[key] = v;
+      if (!key.startsWith('toggle_')) opts.vars[`toggle_${key}`] = v;
+    }
+    return '';
+  });
+
+  // Support {{module_enabled::name}}
+  if (/module_enabled::/i.test(text)) {
+    const activeSet = new Set(
+      (opts.activeModuleNames || []).map((n) => n.trim().toLowerCase()).filter(Boolean)
+    );
+    text = text.replace(/\{\{\s*module_enabled::([^{}]+)\s*\}\}/gi, (_m, rawName: string) => {
+      return activeSet.has(rawName.trim().toLowerCase()) ? '1' : '0';
+    });
+  }
+
+  // Run core balanced AST CBS evaluator ({{user}}, {{char}}, {{getvar}}, {{setvar}}, {{addvar}}, {{#if}}, {{#when}})
+  let out = coreEvaluateRisuCbs(text, opts);
+
+  // Inject HypaMemory at preset-specified position ({{hypamemory}}, {{memory}}, {{slot::memory}})
+  if (opts.hypaMemoryText !== undefined) {
+    out = out.replace(
+      /\{\{\s*(?:hypamemory|memory|slot::memory)\s*\}\}/gi,
+      opts.hypaMemoryText
+    );
+  }
+
+  return out;
+}
+
+/**
+ * Wraps plain-text dialogue (`"..."`, `“...”`, `「...」`) and inner thoughts (`'...'`, `‘...’`, `『...』`)
+ * in `.kora-dq` / `.kora-sq` spans ONLY inside HTML text nodes outside `<style>`, `<pre>`, `<code>`, `<script>`.
+ * Ensures RisuMessageView applies user `doubleQuoteColor` & `singleQuoteColor` 100%!
+ */
+export function wrapQuoteMarkupInHtml(html: string): string {
+  if (!html) return html;
+  const parts = html.split(/(<[^>]+>)/g);
+  let skipDepth = 0;
+  const out: string[] = [];
+
+  for (const part of parts) {
+    if (!part) continue;
+    if (part.startsWith('<')) {
+      const openMatch = part.match(/^<\s*(style|pre|code|script|textarea)\b[^>]*>/i);
+      const closeMatch = part.match(/^<\s*\/\s*(style|pre|code|script|textarea)\s*>/i);
+      if (openMatch && !part.endsWith('/>')) skipDepth += 1;
+      else if (closeMatch && skipDepth > 0) skipDepth -= 1;
+      out.push(part);
+      continue;
+    }
+    if (skipDepth > 0) {
+      out.push(part);
+      continue;
+    }
+    // Avoid touching HTML entities like &quot; or &#39;
+    let seg = part;
+    seg = seg.replace(/(&quot;|“|「)([^&\n<]{1,400}?)(&quot;|”|」)/g, (m, o, inner, c) => {
+      if ((o === '&quot;' && c !== '&quot;') || (o === '“' && c !== '”') || (o === '「' && c !== '」')) {
+        return m;
+      }
+      return `<span class="kora-dq">${o}${inner}${c}</span>`;
+    });
+    seg = seg.replace(/(^|[\s(>])(&#39;|‘|『)([^&\n<]{1,300}?)(&#39;|’|』)(?=$|[\s.,!?<):])/g, (m, pre, o, inner, c) => {
+      if ((o === '&#39;' && c !== '&#39;') || (o === '‘' && c !== '’') || (o === '『' && c !== '』')) {
+        return m;
+      }
+      return `${pre}<span class="kora-sq">${o}${inner}${c}</span>`;
+    });
+    out.push(seg);
+  }
+  return out.join('');
+}
+
+export interface ExtendedDisplayExtraCtx {
+  messageIndex?: number;
+  lastMessageId?: number;
+  firstMsgIndex?: number;
+  role?: string;
+  charxEnabled?: boolean;
+  toggleValues?: Record<string, string>;
+  scriptState?: Record<string, string>;
+  personaDesc?: string;
+  authorNote?: string;
+  lastMessageText?: string;
+  prevCharChat?: string;
+  prevUserChat?: string;
+  extraBackgroundHtml?: string;
+  extraAssets?: CharxAsset[];
+  activeModuleNames?: string[];
+  hypaMemoryText?: string;
+  enableQuoteMarkup?: boolean;
+}
+
+export function processRisuDisplayContent(
+  rawText: string,
+  card: CharacterCard | undefined,
+  regexScripts: RegexScript[],
+  userName: string,
+  extraCtx?: ExtendedDisplayExtraCtx
+): ProcessedRisuMessage {
+  const effectiveCard =
+    card || extraCtx?.extraBackgroundHtml || extraCtx?.extraAssets?.length
+      ? ({
+          ...(card || {
+            id: 'mod-virtual',
+            spec: 'risum',
+            name: '캐릭터',
+            subtitle: '',
+            creator: '',
+            version: '1.0',
+            avatar: '',
+            description: '',
+            personality: '',
+            scenario: '',
+            firstMessage: '',
+            alternateGreetings: [],
+            mesExample: '',
+            systemPrompt: '',
+            postHistoryInstructions: '',
+            tags: [],
+            lorebook: [],
+            regexScripts: [],
+            assets: [],
+            responseLang: '한국어',
+            auxStatusMode: 'off',
+          }),
+          assets: [...(card?.assets || []), ...(extraCtx?.extraAssets || [])],
+          backgroundHTML: [card?.backgroundHTML || '', extraCtx?.extraBackgroundHtml || '']
+            .filter((s) => s.trim().length > 0)
+            .join('\n'),
+        } as CharacterCard)
+      : undefined;
+
+  // Shield fenced code blocks (e.g. ```html ... ```) so code examples do NOT break fence detection
+  const fenceHolders: string[] = [];
+  const textWithoutFences = (rawText || '').replace(/```[\s\S]*?```/g, (block) => {
+    const idx = fenceHolders.length;
+    fenceHolders.push(block);
+    return `__RONA_FENCE_${idx}__`;
+  });
+
+  // Pre-evaluate module_enabled / hypamemory on un-fenced text if present
+  let prepped = textWithoutFences;
+  if (extraCtx?.activeModuleNames?.length && /module_enabled::/i.test(prepped)) {
+    const activeSet = new Set(extraCtx.activeModuleNames.map((n) => n.trim().toLowerCase()));
+    prepped = prepped.replace(/\{\{\s*module_enabled::([^{}]+)\s*\}\}/gi, (_m, n: string) =>
+      activeSet.has(n.trim().toLowerCase()) ? '1' : '0'
+    );
+  }
+  // Restore fences before running full core pipeline
+  let restoredInput = prepped.replace(/__RONA_FENCE_(\d+)__/g, (_m, i: string) => fenceHolders[Number(i)] || '');
+
+  // Detect whether HTML exists ONLY outside fenced code blocks
+  const hasRealHtmlOutsideFences = /<[a-z][\s\S]*>/i.test(prepped);
+
+  const res = coreProcessRisuDisplayContent(restoredInput, effectiveCard, regexScripts, userName, extraCtx);
+
+  // If the only `<...>` tags were inside fenced code blocks (e.g. ```html ... ``` or ```image-prompt), keep plainText mode!
+  const hasModuleBg = Boolean(extraCtx?.extraBackgroundHtml?.trim());
+  const finalHasRichUi = hasRealHtmlOutsideFences || hasModuleBg ? res.hasRichUiOrAssets : false;
+  const finalHtml =
+    extraCtx?.enableQuoteMarkup !== false ? wrapQuoteMarkupInHtml(res.html) : res.html;
+
+  return {
+    ...res,
+    html: finalHtml,
+    backgroundHtml: res.backgroundHtml ? sanitizeRisuHtml(res.backgroundHtml) : '',
+    hasRichUiOrAssets: finalHasRichUi,
+  };
+}

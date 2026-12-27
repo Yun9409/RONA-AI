@@ -1,6 +1,10 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import type { PresetToggle, RisuPreset } from '../types/studio';
-import { parseMultiSelectIndices, toggleMultiSelectIndex } from '../utils/risupCodec';
+import {
+  normalizeTogglesWithCaptions,
+  parseMultiSelectIndices,
+  toggleMultiSelectIndex,
+} from '../utils/risupCodec';
 
 export type PresetRegexScriptItem = RisuPreset['regexScripts'][number];
 
@@ -15,18 +19,23 @@ export const PresetToggleControlList: React.FC<PresetToggleControlListProps> = (
   filterQuery,
   onUpdateToggle,
 }) => {
+  const normalizedToggles = useMemo(
+    () => normalizeTogglesWithCaptions(toggles),
+    [toggles]
+  );
+
   const q = filterQuery.trim().toLowerCase();
   const filtered = q
-    ? toggles.filter((t) =>
-        `${t.label} ${t.key} ${t.group} ${(t.options || []).join(' ')}`
+    ? normalizedToggles.filter((t) =>
+        `${t.label} ${t.key} ${t.group} ${t.description || ''} ${t.promptSnippet || ''} ${(t.options || []).join(' ')}`
           .toLowerCase()
           .includes(q)
       )
-    : toggles;
+    : normalizedToggles;
 
   if (filtered.length === 0) {
     return (
-      <div className="kora-glass-tile p-6 text-center text-xs text-slate-500 dark:text-slate-400 rounded-xl border-dashed">
+      <div className="kora-glass-tile p-6 text-center text-[13px] text-slate-500 dark:text-slate-400 rounded-xl border-dashed">
         {q ? '검색 결과와 일치하는 설정이 없습니다.' : '표시할 설정 항목이 없습니다.'}
       </div>
     );
@@ -39,9 +48,9 @@ export const PresetToggleControlList: React.FC<PresetToggleControlListProps> = (
           return (
             <div
               key={toggle.id}
-              className="pt-2.5 pb-1 px-1 flex items-center gap-2 border-b border-slate-200/60 dark:border-white/[0.08]"
+              className="pt-3 pb-1.5 px-1 flex items-center gap-2 border-b border-slate-200/60 dark:border-white/[0.08]"
             >
-              <span className="text-xs font-bold tracking-wide text-slate-700 dark:text-slate-200">
+              <span className="text-[15px] font-bold tracking-tight text-slate-800 dark:text-slate-100">
                 {toggle.label}
               </span>
             </div>
@@ -52,7 +61,7 @@ export const PresetToggleControlList: React.FC<PresetToggleControlListProps> = (
           return (
             <div
               key={toggle.id}
-              className="kora-glass-tile px-3.5 py-2.5 rounded-xl text-xs text-slate-600 dark:text-slate-300 leading-relaxed"
+              className="kora-glass-tile px-3.5 py-2.5 rounded-xl text-[12px] text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line"
             >
               {toggle.label}
             </div>
@@ -71,10 +80,10 @@ export const PresetToggleControlList: React.FC<PresetToggleControlListProps> = (
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                  <p className="text-[14px] font-medium text-slate-900 dark:text-slate-100">
                     {toggle.label}
                   </p>
-                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                  <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                     {toggle.group} · {toggle.key}
                   </p>
                 </div>
@@ -94,7 +103,7 @@ export const PresetToggleControlList: React.FC<PresetToggleControlListProps> = (
                       onUpdateToggle(toggle.id, { multiSelect: true });
                     }
                   }}
-                  className={`h-7 px-2.5 rounded-lg text-[10px] font-mono font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                  className={`min-h-[42px] px-3 rounded-xl text-[12px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                     isMulti
                       ? 'border-[#3B9EFF]/55 bg-[#3B9EFF]/14 text-[#1A7FE8] dark:text-[#7CC4FF]'
                       : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -116,9 +125,9 @@ export const PresetToggleControlList: React.FC<PresetToggleControlListProps> = (
                       promptSnippet: `${toggle.label}: ${optLabel}`,
                     });
                   }}
-                  className="kora-input w-full h-10 px-3 rounded-xl text-xs text-slate-900 dark:text-slate-100"
+                  className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-slate-100"
                 >
-                  {toggle.options.map((opt, oIdx) => (
+                  {toggle.options.map((opt: string, oIdx: number) => (
                     <option key={`${toggle.id}-opt-${oIdx}`} value={String(oIdx)}>
                       {opt}
                     </option>
@@ -126,7 +135,7 @@ export const PresetToggleControlList: React.FC<PresetToggleControlListProps> = (
                 </select>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
-                  {toggle.options.map((opt, oIdx) => {
+                  {toggle.options.map((opt: string, oIdx: number) => {
                     const idxStr = String(oIdx);
                     const active = selectedIndices.includes(idxStr);
                     return (
@@ -144,7 +153,7 @@ export const PresetToggleControlList: React.FC<PresetToggleControlListProps> = (
                             enabled: nextVal !== '0',
                           });
                         }}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs border transition-colors whitespace-nowrap shrink-0 ${
+                        className={`min-h-[42px] px-3 rounded-xl text-[13px] border transition-colors whitespace-nowrap shrink-0 ${
                           active
                             ? 'bg-[#3B9EFF]/14 border-[#3B9EFF]/55 text-[#1A7FE8] dark:text-[#7CC4FF] font-semibold'
                             : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -155,6 +164,12 @@ export const PresetToggleControlList: React.FC<PresetToggleControlListProps> = (
                     );
                   })}
                 </div>
+              )}
+
+              {toggle.description && (
+                <p className="mt-1.5 text-[12px] leading-relaxed whitespace-pre-line text-slate-600 dark:text-slate-400">
+                  {toggle.description}
+                </p>
               )}
             </div>
           );
@@ -167,10 +182,10 @@ export const PresetToggleControlList: React.FC<PresetToggleControlListProps> = (
               className="kora-glass-tile p-3.5 rounded-xl space-y-2"
             >
               <div className="min-w-0">
-                <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                <p className="text-[14px] font-medium text-slate-900 dark:text-slate-100">
                   {toggle.label}
                 </p>
-                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                   {toggle.group} · {toggle.key}
                 </p>
               </div>
@@ -186,8 +201,13 @@ export const PresetToggleControlList: React.FC<PresetToggleControlListProps> = (
                   })
                 }
                 placeholder={`${toggle.label} 입력...`}
-                className="kora-input w-full h-9 px-3 rounded-xl text-xs text-slate-900 dark:text-slate-100"
+                className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-slate-100"
               />
+              {toggle.description && (
+                <p className="mt-1.5 text-[12px] leading-relaxed whitespace-pre-line text-slate-600 dark:text-slate-400">
+                  {toggle.description}
+                </p>
+              )}
             </div>
           );
         }
@@ -195,36 +215,43 @@ export const PresetToggleControlList: React.FC<PresetToggleControlListProps> = (
         return (
           <div
             key={toggle.id}
-            className="kora-glass-tile flex items-center justify-between gap-4 p-3.5 rounded-xl"
+            className="kora-glass-tile p-3.5 rounded-xl space-y-1.5"
           >
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                {toggle.label}
-              </p>
-              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                {toggle.group} · {toggle.key}
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={toggle.enabled}
-              onClick={() =>
-                onUpdateToggle(toggle.id, {
-                  enabled: !toggle.enabled,
-                  value: !toggle.enabled ? '1' : '0',
-                })
-              }
-              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                toggle.enabled ? 'bg-[#3B9EFF]' : 'bg-slate-300/80 dark:bg-white/15'
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
-                  toggle.enabled ? 'translate-x-6' : 'translate-x-1'
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-[14px] font-medium text-slate-900 dark:text-slate-100">
+                  {toggle.label}
+                </p>
+                <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                  {toggle.group} · {toggle.key}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={toggle.enabled}
+                onClick={() =>
+                  onUpdateToggle(toggle.id, {
+                    enabled: !toggle.enabled,
+                    value: !toggle.enabled ? '1' : '0',
+                  })
+                }
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                  toggle.enabled ? 'bg-[#3B9EFF]' : 'bg-slate-300/80 dark:bg-white/15'
                 }`}
-              />
-            </button>
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                    toggle.enabled ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+            {toggle.description && (
+              <p className="mt-1.5 text-[12px] leading-relaxed whitespace-pre-line text-slate-600 dark:text-slate-400">
+                {toggle.description}
+              </p>
+            )}
           </div>
         );
       })}
@@ -250,7 +277,7 @@ export const PresetRegexControlList: React.FC<PresetRegexControlListProps> = ({
 
   if (filtered.length === 0) {
     return (
-      <div className="kora-glass-tile p-6 text-center text-xs text-slate-500 dark:text-slate-400 rounded-xl border-dashed">
+      <div className="kora-glass-tile p-6 text-center text-[13px] text-slate-500 dark:text-slate-400 rounded-xl border-dashed">
         {q ? '검색 결과와 일치하는 설정이 없습니다.' : '표시할 설정 항목이 없습니다.'}
       </div>
     );
@@ -264,10 +291,10 @@ export const PresetRegexControlList: React.FC<PresetRegexControlListProps> = ({
           className="kora-glass-tile flex items-center justify-between gap-4 p-3.5 rounded-xl"
         >
           <div className="min-w-0">
-            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+            <p className="text-[14px] font-medium text-slate-900 dark:text-slate-100">
               {script.name}
             </p>
-            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+            <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
               [{script.phase}] /{script.pattern}/{script.flags}
             </p>
           </div>

@@ -337,15 +337,34 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
                 <span>Thinking...</span>
               </span>
             )}
-            {displayContent && (
-              <div data-no-i18n="true" className="break-words">
-                <ChatFormattedText
-                  text={displayContent}
-                  colors={chatTextColors}
-                  theme={theme}
-                  isUser={false}
-                  isStreaming
-                />
+              {snap.thinking && (
+                <button
+                  type="button"
+                  onClick={() => setThinkingOpen((v) => !v)}
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/[0.06] dark:bg-white/[0.06] hover:bg-slate-900/[0.10] dark:hover:bg-white/[0.11] border border-slate-300/40 dark:border-white/[0.1] text-[12px] font-semibold text-slate-600 dark:text-slate-300 transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#3B9EFF]" />
+                  <span>{thinkingOpen ? '추론 과정 숨기기' : '추론 과정 보기'}</span>
+                </button>
+              )}
+              {thinkingOpen && snap.thinking && (
+                <div
+                  data-no-i18n="true"
+                  className="p-2.5 rounded-xl bg-slate-900/[0.04] dark:bg-black/30 border border-slate-200/60 dark:border-white/[0.08] text-[12.5px] text-slate-600 dark:text-slate-300 whitespace-pre-wrap break-words leading-relaxed max-h-56 overflow-y-auto"
+                >
+                  {snap.thinking}
+                </div>
+              )}
+              {displayContent && (
+                <div data-no-i18n="true" className="break-words">
+                  <ChatFormattedText
+                    text={displayContent}
+                    colors={chatTextColors}
+                    theme={theme}
+                    isUser={false}
+                    isNovel
+                    isStreaming
+                  />
                 {typingBreathActive && (
                   <span
                     aria-hidden="true"

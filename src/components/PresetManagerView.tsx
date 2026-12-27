@@ -18,9 +18,15 @@ import {
 } from 'lucide-react';
 import type {
   EngineSettings,
+  PresetToggle,
+  RisuModule,
   RisuPreset,
   RisuPromptBlock,
 } from '../types/studio';
+import {
+  exportRisuModuleJson,
+  parseRisuModuleFile,
+} from '../utils/risuModuleStore';
 import { parseRisuPresetFile } from '../utils/fileParsers';
 import { downloadBlobCrossPlatform } from '../utils/nativeFileDownload';
 import { resolveActivePreset } from '../utils/presetUtils';
@@ -41,9 +47,13 @@ interface PresetManagerViewProps {
   onDeletePreset: (id: string) => void;
   settings: EngineSettings;
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
+  risuModules?: RisuModule[];
+  onAddRisuModule?: (mod: RisuModule) => void;
+  onUpdateRisuModule?: (mod: RisuModule) => void;
+  onDeleteRisuModule?: (id: string) => void;
 }
 
-type PresetManagerTab = 'sampling' | 'toggles' | 'blocks' | 'regex' | 'rules';
+type PresetManagerTab = 'sampling' | 'toggles' | 'blocks' | 'regex' | 'rules' | 'modules';
 
 export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
   presets,
@@ -54,13 +64,44 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
   onDeletePreset,
   settings,
   onUpdateSettings,
+  risuModules = [],
+  onAddRisuModule,
+  onUpdateRisuModule,
+  onDeleteRisuModule,
 }) => {
   const [activeTab, setActiveTab] = useState<PresetManagerTab>('sampling');
   const [presetSheetOpen, setPresetSheetOpen] = useState(false);
   const [filterQuery, setFilterQuery] = useState('');
+  const [expandedModuleIds, setExpandedModuleIds] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const moduleFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleImportModuleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onAddRisuModule) return;
+    try {
+      const parsed = await parseRisuModuleFile(file);
+      onAddRisuModule(parsed);
+      setExpandedModuleIds((prev) => ({ ...prev, [parsed.id]: true }));
+      showNotice(`"${parsed.name}" 모듈을 가져왔습니다.`);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : '모듈(.risum / JSON) 파일을 읽지 못했습니다.'
+      );
+      setNotice(null);
+    }
+  };
+
+  const handleExportModule = async (mod: RisuModule) => {
+    const json = exportRisuModuleJson(mod);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const safeName = (mod.name || 'risu-module').replace(/[\\/:*?"<>|]+/g, '_');
+    await downloadBlobCrossPlatform(blob, `${safeName}.risu-module.json`);
+    showNotice(`"${mod.name}" 모듈을 JSON으로 내보냈습니다.`);
+  };
 
   const activePreset = useMemo(
     () => resolveActivePreset(presets, activePresetId),
@@ -589,20 +630,206 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                       label: '출력 규칙',
                       icon: <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.75} />,
                     },
+                    {
+                      value: 'modules',
+                      label: '모듈',
+                      count: risuModules.length,
+                      icon: <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />,
+                    },
                   ]}
                 />
               </div>
             </div>
 
             <div className="p-4 sm:p-5 space-y-4">
-              {(activeTab === 'toggles' || activeTab === 'regex') && (
+              {(activeTab === 'toggles' || activeTab === 'regex' || activeTab === 'modules') && (
                 <input
                   type="text"
                   value={filterQuery}
                   onChange={(e) => setFilterQuery(e.target.value)}
-                  placeholder="이름, 옵션, 정규식 패턴, 키로 필터링..."
-                  className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-slate-900 dark:text-slate-100"
+                  placeholder="이름, 설명, 옵션, 정규식 패턴, 키로 필터링..."
+                  className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-slate-100"
                 />
+              )}
+
+              {activeTab === 'modules' && (
+                <div className="space-y-3" data-testid="preset-modules-panel">
+                  <input
+                    ref={moduleFileInputRef}
+                    type="file"
+                    accept=".risum,.json,application/json"
+                    onChange={(e) => void handleImportModuleFile(e)}
+                    className="hidden"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[12px] text-[var(--kora-text-muted)] leading-relaxed">
+                      RisuAI 모듈(.risum / JSON)을 전역 적용하거나 캐릭터·채팅별로 켜고 끌 수 있습니다.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={!onAddRisuModule}
+                      onClick={() => moduleFileInputRef.current?.click()}
+                      className="kora-btn-primary min-h-[44px] px-4 rounded-xl text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45 shrink-0"
+                    >
+                      <Upload className="w-4 h-4" />
+                      <span>.risum / JSON 가져오기</span>
+                    </button>
+                  </div>
+
+                  {(() => {
+                    const q = filterQuery.trim().toLowerCase();
+                    const filteredMods = q
+                      ? risuModules.filter((m) =>
+                          `${m.name} ${m.description} ${m.namespace || ''} ${(m.toggles || [])
+                            .map((t) => `${t.label} ${t.description || ''}`)
+                            .join(' ')}`
+                            .toLowerCase()
+                            .includes(q)
+                        )
+                      : risuModules;
+
+                    if (filteredMods.length === 0) {
+                      return (
+                        <div className="kora-glass-tile rounded-xl p-6 text-center text-[13px] text-slate-500 dark:text-slate-400 border-dashed">
+                          {q
+                            ? '검색 결과와 일치하는 모듈이 없습니다.'
+                            : '등록된 RisuAI 모듈이 없습니다. 위 버튼으로 .risum 또는 JSON 파일을 추가해 보세요.'}
+                        </div>
+                      );
+                    }
+
+                    return filteredMods.map((mod) => {
+                      const isExpanded = Boolean(expandedModuleIds[mod.id]);
+                      const toggleCount = (mod.toggles || []).filter(
+                        (t) => t.kind !== 'divider' && t.kind !== 'group' && t.kind !== 'caption'
+                      ).length;
+                      return (
+                        <div
+                          key={mod.id}
+                          className="kora-glass-tile rounded-2xl p-3.5 space-y-3"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="text-[15px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                  {mod.name}
+                                </h3>
+                                {mod.enabledGlobally && (
+                                  <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold whitespace-nowrap">
+                                    전역 적용
+                                  </span>
+                                )}
+                              </div>
+                              {mod.description && (
+                                <p className="text-[12px] leading-relaxed text-slate-600 dark:text-slate-400 whitespace-pre-line">
+                                  {mod.description}
+                                </p>
+                              )}
+                              <p className="text-[12px] text-slate-500 dark:text-slate-400 font-mono">
+                                로어북 {mod.lorebook.length} · 정규식 {mod.regexScripts.length} · 토글 {toggleCount}
+                                {mod.backgroundHTML ? ' · 상태창 스타일' : ''}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-label={`${mod.name} 전역 적용`}
+                              aria-checked={mod.enabledGlobally}
+                              disabled={!onUpdateRisuModule}
+                              onClick={() =>
+                                onUpdateRisuModule?.({
+                                  ...mod,
+                                  enabledGlobally: !mod.enabledGlobally,
+                                })
+                              }
+                              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                                mod.enabledGlobally
+                                  ? 'bg-[#3B9EFF]'
+                                  : 'bg-slate-300/80 dark:bg-white/15'
+                              }`}
+                            >
+                              <span
+                                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                                  mod.enabledGlobally ? 'translate-x-6' : 'translate-x-1'
+                                }`}
+                              />
+                            </button>
+                          </div>
+
+                          <div className={`grid gap-2 ${toggleCount > 0 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                            {toggleCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedModuleIds((prev) => ({
+                                    ...prev,
+                                    [mod.id]: !prev[mod.id],
+                                  }))
+                                }
+                                className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-[13px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap"
+                              >
+                                <ChevronDown
+                                  className={`w-4 h-4 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                                />
+                                <span>토글 설정</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void handleExportModule(mod)}
+                              className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                            >
+                              <Download className="w-4 h-4" />
+                              <span>내보내기</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!onDeleteRisuModule}
+                              onClick={() => {
+                                onDeleteRisuModule?.(mod.id);
+                                showNotice(`"${mod.name}" 모듈을 삭제했습니다.`);
+                              }}
+                              className="min-h-[42px] px-3 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-300 text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                              <span>삭제</span>
+                            </button>
+                          </div>
+
+                          {isExpanded && mod.toggles && mod.toggles.length > 0 && (
+                            <div className="pt-2 border-t border-[var(--kora-border)] space-y-2">
+                              <PresetToggleControlList
+                                toggles={mod.toggles}
+                                filterQuery={filterQuery}
+                                onUpdateToggle={(toggleId, patch: Partial<PresetToggle>) => {
+                                  if (!onUpdateRisuModule) return;
+                                  const nextToggles = (mod.toggles || []).map((t) =>
+                                    t.id === toggleId ? { ...t, ...patch } : t
+                                  );
+                                  const nextVals = { ...(mod.toggleValues || {}) };
+                                  const changed = nextToggles.find((t) => t.id === toggleId);
+                                  if (changed && changed.key) {
+                                    nextVals[changed.key] =
+                                      changed.value !== undefined
+                                        ? String(changed.value)
+                                        : changed.enabled
+                                          ? '1'
+                                          : '0';
+                                  }
+                                  onUpdateRisuModule({
+                                    ...mod,
+                                    toggles: nextToggles,
+                                    toggleValues: nextVals,
+                                  });
+                                }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
               )}
 
               {activeTab === 'sampling' && (

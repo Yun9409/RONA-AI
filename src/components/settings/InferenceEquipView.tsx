@@ -32,14 +32,28 @@ export type RuntimeModeChoice = 'device' | 'pc' | 'cloud';
 
 type EquipPickerSlot = 'llm' | 'preset' | 'vision' | 'image' | 'persona' | 'combo' | null;
 
-const CLOUD_API_PRESETS: ReadonlyArray<{ label: string; url: string }> = [
-  { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1' },
-  { label: 'OpenAI', url: 'https://api.openai.com/v1' },
-  { label: 'Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai' },
-  { label: 'DeepSeek', url: 'https://api.deepseek.com/v1' },
-  { label: 'Groq', url: 'https://api.groq.com/openai/v1' },
-  { label: 'xAI', url: 'https://api.x.ai/v1' },
+const CLOUD_API_PRESETS: ReadonlyArray<{ id: string; label: string; url: string }> = [
+  { id: 'openrouter', label: 'OpenRouter', url: 'https://openrouter.ai/api/v1' },
+  { id: 'openai', label: 'OpenAI', url: 'https://api.openai.com/v1' },
+  { id: 'gemini', label: 'Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+  { id: 'anthropic', label: 'Anthropic', url: 'https://api.anthropic.com/v1' },
+  { id: 'deepseek', label: 'DeepSeek', url: 'https://api.deepseek.com/v1' },
+  { id: 'groq', label: 'Groq', url: 'https://api.groq.com/openai/v1' },
+  { id: 'xai', label: 'xAI', url: 'https://api.x.ai/v1' },
 ];
+
+export function resolveLlmProviderKey(baseUrl: string): string {
+  const clean = (baseUrl || '').trim().toLowerCase().replace(/\/+$/, '');
+  if (!clean) return 'custom';
+  if (clean.includes('openrouter.ai')) return 'openrouter';
+  if (clean.includes('api.openai.com')) return 'openai';
+  if (clean.includes('generativelanguage.googleapis.com')) return 'gemini';
+  if (clean.includes('api.anthropic.com')) return 'anthropic';
+  if (clean.includes('api.deepseek.com')) return 'deepseek';
+  if (clean.includes('api.groq.com')) return 'groq';
+  if (clean.includes('api.x.ai')) return 'xai';
+  return `custom:${clean.replace(/^https?:\/\//, '').slice(0, 64)}`;
+}
 
 const IMAGE_BACKEND_OPTIONS: ReadonlyArray<{ id: ImageBackendMode; label: string }> = [
   { id: 'sd', label: '로컬 SD 엔진' },
@@ -418,18 +432,39 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
             <div className="flex flex-wrap gap-1.5">
               {CLOUD_API_PRESETS.map((preset) => {
                 const selected = settings.llmBaseUrl.trim() === preset.url;
+                const hasSavedKey = Boolean(settings.providerApiKeys?.[preset.id]?.trim());
                 return (
                   <button
                     key={preset.label}
                     type="button"
-                    onClick={() => onUpdateSettings({ llmBaseUrl: preset.url })}
-                    className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors ${
+                    onClick={() => {
+                      const curKeyId = resolveLlmProviderKey(settings.llmBaseUrl);
+                      const nextMap = { ...(settings.providerApiKeys || {}) };
+                      if (settings.llmAccessToken?.trim()) {
+                        nextMap[curKeyId] = settings.llmAccessToken.trim();
+                      }
+                      const nextToken = nextMap[preset.id] || '';
+                      onUpdateSettings({
+                        llmBaseUrl: preset.url,
+                        llmAccessToken: nextToken,
+                        providerApiKeys: nextMap,
+                      });
+                    }}
+                    className={`min-h-[38px] px-3 rounded-xl text-[12.5px] font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
                       selected
                         ? 'bg-[var(--kora-accent)] text-white'
                         : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
                     }`}
                   >
-                    {preset.label}
+                    <span>{preset.label}</span>
+                    {hasSavedKey && (
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          selected ? 'bg-white' : 'bg-emerald-500'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -437,15 +472,33 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
             <input
               type="url"
               value={settings.llmBaseUrl}
-              onChange={(e) => onUpdateSettings({ llmBaseUrl: e.target.value })}
+              onChange={(e) => {
+                const nextUrl = e.target.value;
+                const nextKeyId = resolveLlmProviderKey(nextUrl);
+                const savedForNext = settings.providerApiKeys?.[nextKeyId];
+                onUpdateSettings({
+                  llmBaseUrl: nextUrl,
+                  ...(savedForNext && !settings.llmAccessToken ? { llmAccessToken: savedForNext } : {}),
+                });
+              }}
               placeholder="API 기본 주소"
               className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
             />
             <input
               type="password"
               value={settings.llmAccessToken}
-              onChange={(e) => onUpdateSettings({ llmAccessToken: e.target.value })}
-              placeholder="API 키"
+              onChange={(e) => {
+                const val = e.target.value;
+                const curKeyId = resolveLlmProviderKey(settings.llmBaseUrl);
+                onUpdateSettings({
+                  llmAccessToken: val,
+                  providerApiKeys: {
+                    ...(settings.providerApiKeys || {}),
+                    [curKeyId]: val,
+                  },
+                });
+              }}
+              placeholder="API 키 (기기 간 안전 동기화)"
               className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
             />
             <input
@@ -455,6 +508,11 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
               placeholder="사용할 모델 이름"
               className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
             />
+            {Object.values(settings.providerApiKeys || {}).some((v) => v?.trim()) && (
+              <p className="text-[12px] text-[var(--kora-text-muted)]">
+                저장된 API 키 {Object.values(settings.providerApiKeys || {}).filter((v) => v?.trim()).length}개 (마스킹 보관)
+              </p>
+            )}
           </section>
         )}
 

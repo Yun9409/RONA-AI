@@ -87,10 +87,15 @@ const RISU_CLEAR_LIGHT: ChatColorPalette = {
   boldColor: '#0F172A',
 };
 
+export const DEFAULT_LIGHT_CHAT_PALETTE: ChatColorPalette = { ...RISU_CLASSIC_LIGHT };
+export const DEFAULT_DARK_CHAT_PALETTE: ChatColorPalette = { ...RISU_CLASSIC_DARK };
+
 export const DEFAULT_CHAT_TEXT_COLORS: ChatTextColorSettings = {
   enabled: true,
   presetId: 'risu_classic',
   ...RISU_CLASSIC_DARK,
+  lightColors: { ...RISU_CLASSIC_LIGHT },
+  darkColors: { ...RISU_CLASSIC_DARK },
   applyToUserMessages: true,
 };
 
@@ -367,6 +372,54 @@ export function inferChatColorPresetId(cfg: ChatTextColorSettings): ChatColorPre
   return 'custom';
 }
 
+export function getEffectivePaletteForMode(
+  cfgInput: ChatTextColorSettings | undefined,
+  mode: 'light' | 'dark'
+): ChatColorPalette {
+  const cfg = cfgInput || DEFAULT_CHAT_TEXT_COLORS;
+  const presetId = inferChatColorPresetId(cfg);
+  if (presetId !== 'custom') {
+    const preset = CHAT_COLOR_PRESETS.find((p) => p.id === presetId);
+    if (preset) {
+      return mode === 'light' ? { ...preset.lightColors } : { ...preset.darkColors };
+    }
+  }
+  const explicit = mode === 'light' ? cfg.lightColors : cfg.darkColors;
+  if (explicit) {
+    return {
+      plainColor: explicit.plainColor ?? '',
+      asteriskColor: explicit.asteriskColor || (mode === 'light' ? '#475569' : '#94A3B8'),
+      asteriskItalic: explicit.asteriskItalic ?? cfg.asteriskItalic,
+      doubleQuoteColor: explicit.doubleQuoteColor || (mode === 'light' ? '#0369A1' : '#7DD3FC'),
+      singleQuoteColor: explicit.singleQuoteColor || (mode === 'light' ? '#B45309' : '#FCD34D'),
+      boldColor:
+        explicit.boldColor !== undefined && explicit.boldColor !== ''
+          ? explicit.boldColor
+          : mode === 'light'
+            ? '#0F172A'
+            : '#F8FAFC',
+    };
+  }
+  // Legacy flat custom config: avoid blindly leaking white bold (#F8FAFC) into light mode
+  const rawBold = (cfg.boldColor || '').trim();
+  const isLightMode = mode === 'light';
+  const boldRgb = parseHexRgb(rawBold);
+  const safeLegacyBold =
+    !rawBold || (isLightMode && boldRgb && relativeLuminanceFromRgb(boldRgb[0], boldRgb[1], boldRgb[2]) > 0.72)
+      ? isLightMode
+        ? '#0F172A'
+        : '#F8FAFC'
+      : rawBold;
+  return {
+    plainColor: cfg.plainColor || '',
+    asteriskColor: cfg.asteriskColor || (isLightMode ? '#475569' : '#94A3B8'),
+    asteriskItalic: cfg.asteriskItalic,
+    doubleQuoteColor: cfg.doubleQuoteColor || (isLightMode ? '#0369A1' : '#7DD3FC'),
+    singleQuoteColor: cfg.singleQuoteColor || (isLightMode ? '#B45309' : '#FCD34D'),
+    boldColor: safeLegacyBold,
+  };
+}
+
 export interface ResolvedChatColors {
   presetId: ChatColorPresetId;
   bgHex: string;
@@ -375,63 +428,71 @@ export interface ResolvedChatColors {
   asteriskItalic: boolean;
   doubleQuoteColor: string;
   singleQuoteColor: string;
-  boldColor?: string;
+  boldColor: string;
+  /** True if any requested color had to be darkened/lightened for readability */
+  autoAdjustedKeys?: Array<keyof ChatColorPalette>;
 }
 
 export function resolveChatColorsForTheme(
   cfgInput: ChatTextColorSettings | undefined,
   isLight: boolean,
-  isUserBubble = false
+  isUserBubble = false,
+  isNovel = false
 ): ResolvedChatColors {
   const cfg = cfgInput || DEFAULT_CHAT_TEXT_COLORS;
   const presetId = inferChatColorPresetId(cfg);
+  const mode: 'light' | 'dark' = isLight ? 'light' : 'dark';
   const bgHex = isLight
-    ? isUserBubble
-      ? '#DBEAFE'
-      : '#F8FAFC'
-    : isUserBubble
-      ? '#1E3A5F'
-      : '#161B26';
+    ? isNovel
+      ? '#EFF7FD'
+      : isUserBubble
+        ? '#DBEAFE'
+        : '#F8FAFC'
+    : isNovel
+      ? '#0B0E17'
+      : isUserBubble
+        ? '#25182B'
+        : '#161B26';
 
-  const preset =
-    presetId !== 'custom'
-      ? CHAT_COLOR_PRESETS.find((p) => p.id === presetId) || null
-      : null;
+  const basePalette = getEffectivePaletteForMode(cfg, mode);
+  const autoAdjustedKeys: Array<keyof ChatColorPalette> = [];
 
-  const basePalette: ChatColorPalette = preset
-    ? isLight
-      ? preset.lightColors
-      : preset.darkColors
-    : {
-        plainColor: cfg.plainColor || '',
-        asteriskColor: cfg.asteriskColor || (isLight ? '#475569' : '#94A3B8'),
-        asteriskItalic: cfg.asteriskItalic,
-        doubleQuoteColor: cfg.doubleQuoteColor || (isLight ? '#0369A1' : '#7DD3FC'),
-        singleQuoteColor: cfg.singleQuoteColor || (isLight ? '#B45309' : '#FCD34D'),
-        boldColor: cfg.boldColor || '',
-      };
-
-  const fixColor = (raw: string | undefined): string | undefined => {
+  const fixColor = (
+    raw: string | undefined,
+    key: keyof ChatColorPalette
+  ): string | undefined => {
     const trimmed = (raw || '').trim();
     if (!trimmed) return undefined;
-    return ensureReadableHexForTheme(trimmed, bgHex, 4.5);
+    const adjusted = ensureReadableHexForTheme(trimmed, bgHex, 4.5);
+    const origRgb = parseHexRgb(trimmed);
+    if (origRgb) {
+      const normalizedOrig = rgbToHex(origRgb[0], origRgb[1], origRgb[2]);
+      if (adjusted.toUpperCase() !== normalizedOrig.toUpperCase()) {
+        autoAdjustedKeys.push(key);
+      }
+    }
+    return adjusted;
   };
+
+  const defaultBold = isLight ? '#0F172A' : '#F8FAFC';
 
   return {
     presetId,
     bgHex,
-    plainColor: fixColor(basePalette.plainColor),
+    plainColor: fixColor(basePalette.plainColor, 'plainColor'),
     asteriskColor:
-      fixColor(basePalette.asteriskColor) ||
+      fixColor(basePalette.asteriskColor, 'asteriskColor') ||
       ensureReadableHexForTheme(isLight ? '#475569' : '#94A3B8', bgHex, 4.5),
-    asteriskItalic: cfg.asteriskItalic,
+    asteriskItalic: basePalette.asteriskItalic ?? cfg.asteriskItalic,
     doubleQuoteColor:
-      fixColor(basePalette.doubleQuoteColor) ||
+      fixColor(basePalette.doubleQuoteColor, 'doubleQuoteColor') ||
       ensureReadableHexForTheme(isLight ? '#0369A1' : '#7DD3FC', bgHex, 4.5),
     singleQuoteColor:
-      fixColor(basePalette.singleQuoteColor) ||
+      fixColor(basePalette.singleQuoteColor, 'singleQuoteColor') ||
       ensureReadableHexForTheme(isLight ? '#B45309' : '#FCD34D', bgHex, 4.5),
-    boldColor: fixColor(basePalette.boldColor),
+    boldColor:
+      fixColor(basePalette.boldColor || defaultBold, 'boldColor') || defaultBold,
+    autoAdjustedKeys,
   };
 }
 
@@ -811,8 +872,169 @@ export type MarkdownBlock =
   | { kind: 'blockquote'; lines: string[] }
   | { kind: 'ul'; items: string[] }
   | { kind: 'ol'; items: string[] }
+  | { kind: 'table'; headers: string[]; alignments: Array<'left' | 'center' | 'right'>; rows: string[][] }
+  | { kind: 'details'; summary: string; body: string; defaultOpen?: boolean }
+  | { kind: 'statusHtml'; html: string; styleCss?: string; title?: string }
   | { kind: 'hr' }
   | { kind: 'paragraph'; text: string };
+
+const IMAGE_PROMPT_CODE_LANGS = new Set([
+  'image-prompt',
+  'imageprompt',
+  'prompt',
+  'prompts',
+  'sd',
+  'sd-prompt',
+  'tags',
+  'img-prompt',
+]);
+
+const STATUS_CODE_LANGS = new Set([
+  'status',
+  'hud',
+  'stats',
+  'stat',
+  'statusbar',
+  'sheet',
+  'yaml',
+  'yml',
+  'ini',
+  'toml',
+  'text',
+  'txt',
+]);
+
+export function isImagePromptCodeLang(lang: string): boolean {
+  return IMAGE_PROMPT_CODE_LANGS.has((lang || '').trim().toLowerCase());
+}
+
+export function isStatusCodeBlock(lang: string, code: string): boolean {
+  const norm = (lang || '').trim().toLowerCase();
+  if (!norm || IMAGE_PROMPT_CODE_LANGS.has(norm)) return false;
+  if (!STATUS_CODE_LANGS.has(norm)) return false;
+  if (norm === 'status' || norm === 'hud' || norm === 'stats' || norm === 'stat' || norm === 'statusbar' || norm === 'sheet') {
+    return true;
+  }
+  const lines = (code || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return false;
+  const kvCount = lines.filter((l) => /^[^:=[\]]{1,24}\s*[:=]\s*.+/.test(l) || /^[│┃|┌┐└┘├┤─═\[]/.test(l)).length;
+  return kvCount >= 2;
+}
+
+export function sanitizeScopedStatusCss(rawCss: string): string {
+  if (!rawCss) return '';
+  let css = rawCss
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/@import[^;]*;?/gi, '')
+    .replace(/@charset[^;]*;?/gi, '')
+    .replace(/expression\s*\([^)]*\)/gi, '')
+    .replace(/javascript\s*:/gi, '')
+    .replace(/vbscript\s*:/gi, '')
+    .replace(/behavior\s*:[^;{}]+;?/gi, '')
+    .replace(/position\s*:\s*fixed\b/gi, 'position: relative')
+    .replace(/min-height\s*:\s*\d+(?:\.\d+)?(?:d|s|l)?vh\b/gi, 'min-height: 0')
+    .replace(/\bheight\s*:\s*100(?:d|s|l)?vh\b/gi, 'height: auto');
+
+  // Prefix plain selectors with `.rona-status-card-scope` to prevent leaking into app shell
+  css = css.replace(/(^|\})\s*([^{}@]+?)\s*\{/g, (_match, prefix: string, selectors: string) => {
+    const trimmed = selectors.trim();
+    if (!trimmed || trimmed.startsWith('@') || trimmed.startsWith('from') || trimmed.startsWith('to') || /^\d+%/.test(trimmed)) {
+      return `${prefix} ${selectors} {`;
+    }
+    const scoped = trimmed
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => {
+        if (s === 'body' || s === 'html' || s === ':root') return '.rona-status-card-scope';
+        if (s.includes('.rona-status-card-scope')) return s;
+        return `.rona-status-card-scope ${s}`;
+      })
+      .join(', ');
+    return `${prefix} ${scoped} {`;
+  });
+  return css;
+}
+
+export function sanitizeLightweightStatusHtml(rawHtml: string): {
+  html: string;
+  styleCss: string;
+  title?: string;
+} {
+  if (!rawHtml) return { html: '', styleCss: '' };
+  const styles: string[] = [];
+  let html = rawHtml.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_m, css: string) => {
+    styles.push(css);
+    return '';
+  });
+
+  // Drop dangerous tags completely including inner content
+  html = html.replace(
+    /<\s*(script|iframe|frame|frameset|object|embed|applet|noscript|template|textarea|select|form|button)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi,
+    ''
+  );
+  // Drop self-closing / dangling dangerous tags
+  html = html.replace(
+    /<\s*\/?\s*(script|iframe|frame|frameset|object|embed|applet|meta|link|base|input|form)\b[^>]*\/?>/gi,
+    ''
+  );
+  // Remove inline event handlers (on*="...", on*='...', on*=value)
+  html = html.replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  // Neutralize javascript:/vbscript:/data:text/html URLs in href/src/action/xlink:href
+  html = html.replace(
+    /\s+(href|src|action|formaction|xlink:href)\s*=\s*(["']?)\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"'>\s]*\2/gi,
+    ''
+  );
+  // Remove dangerous CSS expression/url(javascript:) inside inline style attributes
+  html = html.replace(/\bstyle\s*=\s*("([^"]*)"|'([^']*)')/gi, (_m, _full, dq, sq) => {
+    const val = String(dq ?? sq ?? '')
+      .replace(/expression\s*\([^)]*\)/gi, '')
+      .replace(/javascript\s*:[^;]*/gi, '')
+      .replace(/position\s*:\s*fixed\b/gi, 'position: relative')
+      .replace(/min-height\s*:\s*\d+(?:\.\d+)?(?:d|s|l)?vh\b/gi, 'min-height: 0');
+    return `style="${val.replace(/"/g, '&quot;')}"`;
+  });
+
+  const titleMatch = html.match(/<(?:h[1-5]|summary|caption|div[^>]*class=["'][^"']*(?:title|header)[^"']*["'])[^>]*>([\s\S]{1,80}?)<\/(?:h[1-5]|summary|caption|div)>/i);
+  const title = titleMatch
+    ? titleMatch[1].replace(/<[^>]+>/g, '').trim() || undefined
+    : undefined;
+
+  return {
+    html: html.trim(),
+    styleCss: styles.map((s) => sanitizeScopedStatusCss(s)).filter(Boolean).join('\n'),
+    title,
+  };
+}
+
+function splitMarkdownTableRow(rowLine: string): string[] {
+  let trimmed = rowLine.trim();
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
+  return trimmed.split('|').map((c) => c.trim());
+}
+
+function parseTableAlignRow(sepLine: string): Array<'left' | 'center' | 'right'> | null {
+  const trimmed = sepLine.trim();
+  if (!trimmed.includes('|') && !trimmed.includes('-')) return null;
+  const cells = splitMarkdownTableRow(trimmed);
+  if (cells.length === 0) return null;
+  const alignments: Array<'left' | 'center' | 'right'> = [];
+  for (const c of cells) {
+    if (!/^:?-{2,}:?$/.test(c)) return null;
+    if (c.startsWith(':') && c.endsWith(':')) alignments.push('center');
+    else if (c.endsWith(':')) alignments.push('right');
+    else alignments.push('left');
+  }
+  return alignments;
+}
+
+function isStructuralHtmlOpenLine(line: string): boolean {
+  return /^\s*(?:<style\b|<div\b|<section\b|<article\b|<table\b|<aside\b|<header\b)/i.test(line);
+}
 
 export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
   const normalized = (input || '').replace(/\r\n/g, '\n');
@@ -840,14 +1062,95 @@ export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
       continue;
     }
 
-    // 2. Horizontal rule
+    // 1.5 Collapsible <details><summary>...</summary>...</details>
+    if (/^\s*<details\b/i.test(line)) {
+      const openTagMatch = line.match(/^\s*<details\b([^>]*)>/i);
+      const defaultOpen = Boolean(openTagMatch && /\bopen\b/i.test(openTagMatch[1] || ''));
+      const rawLines: string[] = [line];
+      let depth = (line.match(/<details\b/gi) || []).length - (line.match(/<\/details\s*>/gi) || []).length;
+      i += 1;
+      while (i < lines.length && depth > 0) {
+        const cur = lines[i];
+        rawLines.push(cur);
+        depth += (cur.match(/<details\b/gi) || []).length - (cur.match(/<\/details\s*>/gi) || []).length;
+        i += 1;
+      }
+      const joined = rawLines.join('\n');
+      const inner = joined
+        .replace(/^\s*<details\b[^>]*>/i, '')
+        .replace(/<\/details\s*>\s*$/i, '');
+      const summaryMatch = inner.match(/<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i);
+      const summary = summaryMatch
+        ? summaryMatch[1].replace(/<[^>]+>/g, '').trim() || '상태창 보기'
+        : '상태창 보기';
+      const body = summaryMatch
+        ? inner.replace(summaryMatch[0], '').trim()
+        : inner.trim();
+      blocks.push({ kind: 'details', summary, body, defaultOpen });
+      continue;
+    }
+
+    // 1.6 Lightweight HTML/CSS status window card (<style>, <div>, <section>, <table>, ...)
+    if (isStructuralHtmlOpenLine(line)) {
+      const startLine = i;
+      const htmlLines: string[] = [];
+      let depth = 0;
+      let sawClose = false;
+      const tagOpenRe = /<(div|section|article|table|aside|header|style)\b[^>]*>/gi;
+      const tagCloseRe = /<\/(div|section|article|table|aside|header|style)\s*>/gi;
+      while (i < lines.length) {
+        const cur = lines[i];
+        const opens = (cur.match(tagOpenRe) || []).length;
+        const closes = (cur.match(tagCloseRe) || []).length;
+        const selfCloses = (cur.match(/<(div|section|article|table|aside|header|style)\b[^>]*\/>/gi) || []).length;
+        depth += opens - selfCloses - closes;
+        htmlLines.push(cur);
+        i += 1;
+        if (closes > 0) sawClose = true;
+        if (depth <= 0 && (sawClose || selfCloses > 0)) break;
+        if (!cur.trim() && depth <= 0) break;
+      }
+      const rawHtml = htmlLines.join('\n');
+      const sanitized = sanitizeLightweightStatusHtml(rawHtml);
+      if (sanitized.html || sanitized.styleCss) {
+        blocks.push({
+          kind: 'statusHtml',
+          html: sanitized.html,
+          styleCss: sanitized.styleCss || undefined,
+          title: sanitized.title,
+        });
+        continue;
+      }
+      i = startLine + 1;
+      continue;
+    }
+
+    // 2. GFM Markdown table
+    if (line.includes('|') && i + 1 < lines.length) {
+      const alignments = parseTableAlignRow(lines[i + 1]);
+      if (alignments) {
+        const headers = splitMarkdownTableRow(line);
+        if (headers.length >= 1 && headers.some((h) => h.length > 0)) {
+          i += 2;
+          const rows: string[][] = [];
+          while (i < lines.length && lines[i].trim() && lines[i].includes('|') && !/^\s*```/.test(lines[i])) {
+            rows.push(splitMarkdownTableRow(lines[i]));
+            i += 1;
+          }
+          blocks.push({ kind: 'table', headers, alignments, rows });
+          continue;
+        }
+      }
+    }
+
+    // 3. Horizontal rule
     if (/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(line)) {
       blocks.push({ kind: 'hr' });
       i += 1;
       continue;
     }
 
-    // 3. Heading (# .. ####)
+    // 4. Heading (# .. ####)
     const headingMatch = line.match(/^\s*(#{1,4})\s+(.+)$/);
     if (headingMatch) {
       blocks.push({
@@ -859,7 +1162,7 @@ export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
       continue;
     }
 
-    // 4. Blockquote (> ...)
+    // 5. Blockquote (> ...)
     if (/^\s*>\s?/.test(line)) {
       const qLines: string[] = [];
       while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
@@ -870,7 +1173,7 @@ export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
       continue;
     }
 
-    // 5. Unordered list (- / * / + )
+    // 6. Unordered list (- / * / + )
     if (/^\s*[-*+]\s+/.test(line)) {
       const items: string[] = [];
       while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
@@ -881,7 +1184,7 @@ export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
       continue;
     }
 
-    // 6. Ordered list (1. ...)
+    // 7. Ordered list (1. ...)
     if (/^\s*\d+\.\s+/.test(line)) {
       const items: string[] = [];
       while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
@@ -898,12 +1201,15 @@ export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
       continue;
     }
 
-    // 7. Paragraph lines (collect until blank line or next block marker)
+    // 8. Paragraph lines (collect until blank line or next block marker)
     const paraLines: string[] = [];
     while (
       i < lines.length &&
       lines[i].trim() &&
       !/^\s*```/.test(lines[i]) &&
+      !/^\s*<details\b/i.test(lines[i]) &&
+      !isStructuralHtmlOpenLine(lines[i]) &&
+      !(lines[i].includes('|') && i + 1 < lines.length && parseTableAlignRow(lines[i + 1])) &&
       !/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(lines[i]) &&
       !/^\s*(#{1,4})\s+/.test(lines[i]) &&
       !/^\s*>\s?/.test(lines[i]) &&

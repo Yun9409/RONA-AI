@@ -41,12 +41,17 @@ import type {
   LtmEntityRef,
   LtmMemoryNode,
   LtmSettings,
+  RisuModule,
   RisuPreset,
   UserPersona,
 } from '../types/studio';
 import type { ModelHubLaunchContext } from '../utils/modelHubAndComfy';
 import { applyRegexScripts } from '../utils/fileParsers';
-import { evaluateRisuCbs } from '../utils/risuRenderer';
+import { evaluateRisuCbs, processRisuDisplayContent } from '../utils/risuRenderer';
+import {
+  compileActiveModulesBundle,
+  resolveActiveRisuModules,
+} from '../utils/risuModuleStore';
 import {
   getUnifiedRagEngine,
   mergeAutonomousToolRagResults,
@@ -106,6 +111,7 @@ import {
   IsolatedChatComposer,
   type IsolatedChatComposerHandle,
   MemoizedChatFormattedText,
+  MemoizedRisuMessageView,
   StreamingElapsedBadge,
   StreamingTpsBadge,
 } from './ChatPerfPrimitives';
@@ -167,6 +173,8 @@ interface GroupChatViewProps {
   onOpenModelHub?: (ctx: ModelHubLaunchContext) => void;
   onBack?: () => void;
   onUpdateSettings?: (patch: Partial<EngineSettings>) => void;
+  risuModules?: RisuModule[];
+  onUpdateRisuModule?: (mod: RisuModule) => void;
 }
 
 function nowTimeLabel(): string {
@@ -227,6 +235,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
   onOpenModelHub,
   onBack,
   onUpdateSettings,
+  risuModules = [],
 }) => {
   const activeGroup = useMemo(
     () => groupSessions.find((g) => g.id === activeGroupId) || groupSessions[0] || null,
@@ -884,10 +893,14 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       .join('\n');
 
     const speakerDisplayName = speaker.nickname?.trim() || speaker.name;
+    const activeSpeakerModules = resolveActiveRisuModules(risuModules, speaker, groupSnapshot);
+    const speakerModBundle = compileActiveModulesBundle(activeSpeakerModules);
     const cbsVars: Record<string, string> = {
       ...(speaker.risuVars || {}),
+      ...(groupSnapshot.scriptState || {}),
       ...(activePreset?.toggleValues || {}),
       ...(speaker.moduleToggleValues || {}),
+      ...speakerModBundle.toggleValues,
     };
     const effectiveGlobalNote =
       speaker.replaceGlobalNote?.trim() || activePreset?.postHistory || '';
@@ -896,7 +909,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       evaluateRisuCbs(raw, {
         charName: speakerDisplayName,
         userName,
-        assets: speaker.assets || [],
+        assets: [...(speaker.assets || []), ...speakerModBundle.assets],
         vars: { ...cbsVars },
         role,
         card: speaker,
@@ -905,6 +918,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
         globalNote: effectiveGlobalNote,
         modelName: settings.llmModelName,
         maxContext: effectiveRuntimeCtx,
+        activeModuleNames: speakerModBundle.enabledModuleNames,
       }).trim();
 
     const presetGuide = buildPresetGuidanceText(activePreset, {
@@ -913,8 +927,13 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       modelName: settings.llmModelName,
       maxContext: effectiveRuntimeCtx,
     });
-    const loreBlock = unifiedRag.loreHits
-      .map((h) => {
+    const moduleLoreBlock = speakerModBundle.lorebook
+      .filter((l) => l.alwaysActive || l.constant)
+      .map((l) => `[모듈 로어북: ${l.name}]\n${evalGroupCbs(l.content)}`)
+      .join('\n\n');
+    const loreBlock = [
+      moduleLoreBlock,
+      ...unifiedRag.loreHits.map((h) => {
         const tag =
           h.chunk.sourceType === 'world_overview' || h.chunk.sourceType === 'world_lore'
             ? `공유 세계관`
@@ -924,11 +943,14 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                 ? `연관:${h.hopFromTitle}`
                 : `로어:${h.chunk.characterName || speaker.name}`;
         return `[${tag}: ${h.chunk.title}]\n${evalGroupCbs(h.chunk.content)}`;
-      })
+      }),
+    ]
+      .filter(Boolean)
       .join('\n\n');
     const speakerRegexScripts = [
       ...(activePreset?.regexScripts || []),
       ...(speaker.regexScripts || []),
+      ...speakerModBundle.regexScripts,
     ];
 
     const isLocalRuntime = isOnDeviceLocalRuntime(settings);
@@ -1545,6 +1567,38 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     const cleaned = postRegexText
       .trim()
       .replace(new RegExp(`^\\[?${speaker.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]?\\s*[:：]\\s*`), '');
+    // Probe CBS setvar/addvar mutations and persist into groupSession.scriptState
+    const groupBaseVars: Record<string, string> = {
+      ...(speaker.risuVars || {}),
+      ...(groupSnapshot.scriptState || {}),
+      ...(activePreset?.toggleValues || {}),
+      ...speakerModBundle.toggleValues,
+    };
+    const groupVarProbe: Record<string, string> = { ...groupBaseVars };
+    evaluateRisuCbs(cleaned, {
+      charName: speakerDisplayName,
+      userName,
+      assets: [...(speaker.assets || []), ...speakerModBundle.assets],
+      vars: groupVarProbe,
+      role: 'char',
+      card: speaker,
+      activeModuleNames: speakerModBundle.enabledModuleNames,
+    });
+    const mutatedGroupVars: Record<string, string> = {};
+    for (const [k, v] of Object.entries(groupVarProbe)) {
+      if (!k.startsWith('toggle_') && groupBaseVars[k] !== v) {
+        mutatedGroupVars[k] = v;
+      }
+    }
+    if (Object.keys(mutatedGroupVars).length > 0 && onPatchGroup) {
+      onPatchGroup(groupSnapshot.id, (prev) => ({
+        ...prev,
+        scriptState: {
+          ...(prev.scriptState || {}),
+          ...mutatedGroupVars,
+        },
+      }));
+    }
     if (groupAutoReadTurn && groupTtsSplitter && cleaned) {
       const tailSentences = [
         ...groupTtsSplitter.pushCumulative(cleaned),
@@ -1755,9 +1809,13 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     abortBackgroundLlm();
     const rawText = rawDraft;
     const firstMember = activeMembers[0];
+    const groupModBundle = compileActiveModulesBundle(
+      resolveActiveRisuModules(risuModules, firstMember, activeGroup)
+    );
     const rxScripts = [
       ...(activePreset?.regexScripts || []),
       ...(firstMember?.regexScripts || []),
+      ...groupModBundle.regexScripts,
     ];
     const text = applyRegexScripts(rawText, rxScripts, 'editinput');
     const imgData = pendingImage || undefined;
@@ -2350,7 +2408,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                   return (
                     <div
                       key={msg.id}
-                      className="text-center py-1 text-[11px] text-slate-500 dark:text-slate-400"
+                      className="text-center py-1 text-[12px] text-slate-500 dark:text-slate-400"
                     >
                       {msg.content} · {msg.createdAt}
                     </div>
@@ -2358,6 +2416,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                 }
 
                 const isUser = msg.role === 'user';
+                const isNovelView = settings.chatViewMode === 'novel';
                 const speakerCard = msg.speakerCharId
                   ? charById.get(msg.speakerCharId)
                   : undefined;
@@ -2365,9 +2424,11 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                 return (
                   <div
                     key={msg.id}
-                    className={`flex gap-2.5 ${isUser ? 'justify-end' : 'justify-start'}`}
+                    className={`flex gap-2.5 ${
+                      isNovelView ? 'justify-start' : isUser ? 'justify-end' : 'justify-start'
+                    }`}
                   >
-                    {!isUser && (
+                    {!isUser && !isNovelView && (
                       <div className="shrink-0 mt-0.5">
                         {speakerCard?.avatar ? (
                           <CharacterAvatar
@@ -2386,15 +2447,27 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
 
                     <div
                       className={`${
-                        settings.chatBubbleWidth === 'compact'
-                          ? 'max-w-[74%] sm:max-w-[66%]'
-                          : settings.chatBubbleWidth === 'wide'
-                            ? 'max-w-[94%] sm:max-w-[88%]'
-                            : 'max-w-[85%] sm:max-w-[74%]'
-                      } kora-surface rounded-2xl px-3.5 py-2.5 space-y-1.5 ${
-                        isUser
-                          ? '!border-[#3B9EFF]/40 bg-[#3B9EFF]/10'
-                          : ''
+                        isNovelView
+                          ? isUser
+                            ? settings.chatTextColors?.enabled &&
+                              settings.chatTextColors?.applyToUserMessages
+                              ? 'w-full rounded-xl pl-3.5 py-2 border-l-2 border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]/35 space-y-1.5'
+                              : 'w-full rounded-xl pl-3.5 py-2 border-l-2 border-[var(--kora-border-strong)] bg-black/[0.03] dark:bg-white/[0.04] space-y-1.5'
+                            : 'w-full py-2 border-b border-[var(--kora-border)]/60 space-y-1.5'
+                          : `${
+                              settings.chatBubbleWidth === 'compact'
+                                ? 'max-w-[74%] sm:max-w-[66%]'
+                                : settings.chatBubbleWidth === 'wide'
+                                  ? 'max-w-[94%] sm:max-w-[88%]'
+                                  : 'max-w-[85%] sm:max-w-[74%]'
+                            } rounded-2xl px-3.5 py-2.5 space-y-1.5 ${
+                              isUser
+                                ? settings.chatTextColors?.enabled &&
+                                  settings.chatTextColors?.applyToUserMessages
+                                  ? 'kora-bubble-user-tinted text-slate-900 dark:text-white'
+                                  : 'kora-bubble-user-solid'
+                                : 'kora-surface'
+                            }`
                       }`}
                     >
                       <div className="flex items-center justify-between gap-3 text-[11px]">
@@ -2507,16 +2580,71 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                           }}
                           className="min-w-0 max-w-full text-slate-800 dark:text-slate-100 break-words"
                         >
-                          <MemoizedChatFormattedText
-                            text={
-                              isUser
-                                ? msg.content
-                                : extractThinkingAndContent(msg.content).content
+                          {(() => {
+                            if (isUser) {
+                              return (
+                                <MemoizedChatFormattedText
+                                  text={msg.content}
+                                  colors={settings.chatTextColors}
+                                  theme={settings.theme}
+                                  isUser
+                                  isNovel={isNovelView}
+                                />
+                              );
                             }
-                            colors={settings.chatTextColors}
-                            theme={settings.theme}
-                            isUser={isUser}
-                          />
+                            const msgModBundle = compileActiveModulesBundle(
+                              resolveActiveRisuModules(risuModules, speakerCard, activeGroup)
+                            );
+                            const msgRx = [
+                              ...(activePreset?.regexScripts || []),
+                              ...(speakerCard?.regexScripts || []),
+                              ...msgModBundle.regexScripts,
+                            ];
+                            const cleanBody = extractThinkingAndContent(msg.content).content;
+                            const processed = processRisuDisplayContent(
+                              cleanBody,
+                              speakerCard,
+                              msgRx,
+                              userName,
+                              {
+                                role: 'char',
+                                toggleValues: {
+                                  ...(activePreset?.toggleValues || {}),
+                                  ...(speakerCard?.moduleToggleValues || {}),
+                                  ...msgModBundle.toggleValues,
+                                },
+                                scriptState: activeGroup.scriptState,
+                                personaDesc: activePersona?.description,
+                                authorNote: activeGroup.authorNote,
+                                extraBackgroundHtml: msgModBundle.backgroundHTML,
+                                extraAssets: msgModBundle.assets,
+                                activeModuleNames: msgModBundle.enabledModuleNames,
+                              }
+                            );
+                            if (settings.renderRisuCustomUi !== false && processed.hasRichUiOrAssets) {
+                              return (
+                                <MemoizedRisuMessageView
+                                  html={processed.html}
+                                  backgroundHTML={processed.backgroundHtml}
+                                  theme={settings.theme}
+                                  chatTextColors={settings.chatTextColors}
+                                  isUser={false}
+                                  largePortrait={speakerCard?.largePortrait}
+                                  chatFontSize={settings.chatFontSize ?? 15}
+                                  chatLineHeight={settings.chatLineHeight ?? 1.65}
+                                />
+                              );
+                            }
+                            return (
+                              <MemoizedChatFormattedText
+                                text={processed.plainText || cleanBody}
+                                colors={settings.chatTextColors}
+                                theme={settings.theme}
+                                isUser={false}
+                                isNovel={isNovelView}
+                              />
+                            );
+                          })()}
                           {msg.attachedImage && (
                             <div className="mt-2 pt-2 border-t border-slate-200/60 dark:border-white/[0.08]">
                               <img
@@ -2576,6 +2704,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                     chatTextColors={settings.chatTextColors}
                     theme={settings.theme}
                     autoExpandThinking={Boolean(settings.autoExpandThinking)}
+                    novelView={settings.chatViewMode === 'novel'}
                     compactGroupStyle
                     onContentTick={handleStreamingContentTick}
                   />

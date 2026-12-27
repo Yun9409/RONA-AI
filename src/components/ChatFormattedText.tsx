@@ -1,13 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, Copy, Sparkles } from 'lucide-react';
 import type { ChatTextColorSettings } from '../types/studio';
 import {
   CHAT_COLOR_PRESETS,
   DEFAULT_CHAT_TEXT_COLORS,
+  DEFAULT_DARK_CHAT_PALETTE,
+  DEFAULT_LIGHT_CHAT_PALETTE,
   ensureReadableHexForTheme,
+  getEffectivePaletteForMode,
   inferChatColorPresetId,
+  isImagePromptCodeLang,
+  isStatusCodeBlock,
   parseMarkdownBlocks,
   resolveChatColorsForTheme,
+  sanitizeLightweightStatusHtml,
   tokenizeChatText,
   type ChatColorPalette,
   type ChatColorPresetItem,
@@ -20,10 +26,16 @@ import { stripEmotionTags, stripEmotionTagsForStreaming } from '../utils/emotion
 export {
   CHAT_COLOR_PRESETS,
   DEFAULT_CHAT_TEXT_COLORS,
+  DEFAULT_DARK_CHAT_PALETTE,
+  DEFAULT_LIGHT_CHAT_PALETTE,
   ensureReadableHexForTheme,
+  getEffectivePaletteForMode,
   inferChatColorPresetId,
+  isImagePromptCodeLang,
+  isStatusCodeBlock,
   parseMarkdownBlocks,
   resolveChatColorsForTheme,
+  sanitizeLightweightStatusHtml,
   tokenizeChatText,
   type ChatColorPalette,
   type ChatColorPresetItem,
@@ -31,6 +43,26 @@ export {
   type MarkdownBlock,
   type ResolvedChatColors,
 };
+
+function useResolvedIsLight(theme: 'dark' | 'light' | 'system'): boolean {
+  const [systemDark, setSystemDark] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return true;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  });
+
+  useEffect(() => {
+    if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    setSystemDark(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, [theme]);
+
+  if (theme === 'dark') return false;
+  if (theme === 'light') return true;
+  return !systemDark;
+}
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
@@ -62,8 +94,9 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 const ChatCodeBlock: React.FC<{
   lang: string;
   code: string;
+  isLight?: boolean;
   onGeneratePrompt?: (code: string) => void;
-}> = ({ lang, code, onGeneratePrompt }) => {
+}> = ({ lang, code, isLight = false, onGeneratePrompt }) => {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
 
@@ -88,10 +121,25 @@ const ChatCodeBlock: React.FC<{
     }, 1800);
   };
 
+  const containerCls = isLight
+    ? 'border-slate-300/80 bg-slate-100 text-slate-900'
+    : 'border-white/[0.12] bg-[#111622] text-slate-100';
+  const headerCls = isLight
+    ? 'bg-slate-200/70 border-slate-300/70'
+    : 'bg-white/[0.06] border-white/[0.08]';
+  const langCls = isLight ? 'text-slate-600' : 'text-slate-300';
+  const copyCls = copied
+    ? isLight
+      ? 'bg-emerald-600/15 text-emerald-700'
+      : 'bg-emerald-500/20 text-emerald-300'
+    : isLight
+      ? 'bg-white/80 hover:bg-white text-slate-700 border border-slate-300/70'
+      : 'bg-white/[0.08] hover:bg-white/[0.15] text-slate-200';
+
   return (
-    <div className="my-1.5 min-w-0 max-w-full rounded-xl overflow-hidden border border-slate-300/70 dark:border-white/[0.12] bg-[#111622] text-slate-100">
-      <div className="px-3 py-1.5 bg-white/[0.06] border-b border-white/[0.08] flex items-center justify-between gap-2">
-        <span className="text-[10.5px] font-mono text-slate-300 uppercase tracking-wide truncate">
+    <div className={`my-1.5 min-w-0 max-w-full rounded-xl overflow-hidden border ${containerCls}`}>
+      <div className={`px-3 py-1.5 border-b flex items-center justify-between gap-2 ${headerCls}`}>
+        <span className={`text-[12px] font-mono uppercase tracking-wide truncate ${langCls}`}>
           {lang || 'CODE'}
         </span>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -99,31 +147,31 @@ const ChatCodeBlock: React.FC<{
             <button
               type="button"
               onClick={() => onGeneratePrompt(code)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#3B9EFF]/22 hover:bg-[#3B9EFF]/35 text-[#7CC4FF] transition-colors shrink-0"
+              className={`inline-flex items-center gap-1 min-h-[28px] px-2.5 py-0.5 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                isLight
+                  ? 'bg-sky-600/15 hover:bg-sky-600/25 text-sky-700'
+                  : 'bg-[#3B9EFF]/22 hover:bg-[#3B9EFF]/35 text-[#7CC4FF]'
+              }`}
               aria-label="이 프롬프트로 이미지 생성"
             >
-              <Sparkles className="w-3 h-3" />
+              <Sparkles className="w-3.5 h-3.5" />
               <span>생성</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => void handleCopy()}
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors shrink-0 ${
-              copied
-                ? 'bg-emerald-500/20 text-emerald-300'
-                : 'bg-white/[0.08] hover:bg-white/[0.15] text-slate-200'
-            }`}
+            className={`inline-flex items-center gap-1 min-h-[28px] px-2.5 py-0.5 rounded-lg text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 ${copyCls}`}
             aria-label="코드 복사"
           >
             {copied ? (
               <>
-                <Check className="w-3 h-3" />
-                <span>복사됨 ✓</span>
+                <Check className="w-3.5 h-3.5" />
+                <span>복사됨</span>
               </>
             ) : (
               <>
-                <Copy className="w-3 h-3" />
+                <Copy className="w-3.5 h-3.5" />
                 <span>복사</span>
               </>
             )}
@@ -152,11 +200,174 @@ const ChatCodeBlock: React.FC<{
   );
 };
 
+const StatusCodeCard: React.FC<{
+  lang: string;
+  code: string;
+  isLight: boolean;
+}> = ({ lang, code, isLight }) => {
+  const [open, setOpen] = useState(true);
+  const [copied, setCopied] = useState(false);
+
+  const lines = useMemo(
+    () =>
+      code
+        .split(/\r?\n/)
+        .map((l) => l.trimEnd())
+        .filter((l) => l.trim().length > 0),
+    [code]
+  );
+
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const ok = await copyTextToClipboard(code);
+    if (!ok) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1800);
+  };
+
+  const titleLabel =
+    lang.toLowerCase() === 'hud'
+      ? '상태 HUD'
+      : lang.toLowerCase() === 'yaml' || lang.toLowerCase() === 'yml'
+        ? '상태 정보'
+        : '상태창';
+
+  return (
+    <div
+      className={`my-2 rounded-xl overflow-hidden border ${
+        isLight
+          ? 'border-sky-200/90 bg-white/95 text-slate-800 shadow-xs'
+          : 'border-sky-400/25 bg-[#121927]/95 text-slate-100'
+      }`}
+    >
+      <div
+        className={`flex items-center justify-between gap-2 px-3 min-h-[40px] border-b ${
+          isLight
+            ? 'border-sky-200/70 bg-sky-50/90'
+            : 'border-white/[0.08] bg-sky-500/10'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="flex items-center gap-1.5 min-w-0 flex-1 text-left py-1.5"
+        >
+          <ChevronDown
+            className={`w-4 h-4 shrink-0 transition-transform ${
+              isLight ? 'text-sky-700' : 'text-sky-300'
+            } ${open ? '' : '-rotate-90'}`}
+          />
+          <span
+            className={`text-[13px] font-semibold truncate ${
+              isLight ? 'text-sky-900' : 'text-sky-200'
+            }`}
+          >
+            {titleLabel}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={(e) => void handleCopy(e)}
+          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[12px] font-medium whitespace-nowrap shrink-0 ${
+            isLight
+              ? 'text-slate-600 hover:bg-sky-100'
+              : 'text-slate-300 hover:bg-white/10'
+          }`}
+        >
+          {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+          <span>{copied ? '복사됨' : '복사'}</span>
+        </button>
+      </div>
+      {open && (
+        <div className="px-3.5 py-2.5 space-y-1 text-[13px] leading-relaxed">
+          {lines.map((line, idx) => {
+            const kv = line.match(/^([^:=\[\]]{1,28})\s*[:=]\s*(.+)$/);
+            if (kv && !line.trim().startsWith('http')) {
+              return (
+                <div key={idx} className="flex items-start justify-between gap-3">
+                  <span
+                    className={`font-semibold shrink-0 ${
+                      isLight ? 'text-slate-600' : 'text-sky-300/90'
+                    }`}
+                  >
+                    {kv[1].trim()}
+                  </span>
+                  <span
+                    className={`text-right break-words min-w-0 ${
+                      isLight ? 'text-slate-900' : 'text-slate-100'
+                    }`}
+                  >
+                    {kv[2].trim()}
+                  </span>
+                </div>
+              );
+            }
+            return (
+              <div
+                key={idx}
+                className={`whitespace-pre-wrap break-words font-mono text-[12.5px] ${
+                  isLight ? 'text-slate-700' : 'text-slate-200'
+                }`}
+              >
+                {line}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const StatusHtmlCard: React.FC<{
+  html: string;
+  styleCss?: string;
+  title?: string;
+  isLight: boolean;
+}> = ({ html, styleCss, title, isLight }) => {
+  const [open, setOpen] = useState(true);
+  const safe = useMemo(() => sanitizeLightweightStatusHtml(html), [html]);
+  const safeStyle = styleCss || safe.styleCss;
+
+  return (
+    <div
+      className={`my-2 rounded-xl overflow-hidden border ${
+        isLight
+          ? 'border-slate-300/80 bg-white/95 text-slate-900'
+          : 'border-white/[0.12] bg-[#121826]/95 text-slate-100'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className={`w-full px-3 min-h-[40px] flex items-center justify-between gap-2 border-b text-left ${
+          isLight
+            ? 'border-slate-200 bg-slate-50/90 text-slate-800'
+            : 'border-white/[0.08] bg-white/[0.04] text-slate-200'
+        }`}
+      >
+        <span className="text-[13px] font-semibold truncate">{title || safe.title || '상태창'}</span>
+        <span className="inline-flex items-center gap-1 text-[12px] text-[var(--kora-text-muted)] shrink-0 whitespace-nowrap">
+          <span>{open ? '접기' : '펼치기'}</span>
+          <ChevronDown className={`w-4 h-4 transition-transform ${open ? '' : '-rotate-90'}`} />
+        </span>
+      </button>
+      {open && (
+        <div className="rona-status-card-scope px-3.5 py-3 overflow-x-auto text-[13px] leading-relaxed [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:px-2.5 [&_th]:py-1.5 [&_td]:border [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border-slate-300/70 [&_td]:border-slate-300/70 dark:[&_th]:border-white/15 dark:[&_td]:border-white/15">
+          {safeStyle ? <style>{safeStyle}</style> : null}
+          <div dangerouslySetInnerHTML={{ __html: safe.html }} />
+        </div>
+      )}
+    </div>
+  );
+};
+
 interface ChatFormattedTextProps {
   text: string;
   colors?: ChatTextColorSettings;
   theme?: 'dark' | 'light' | 'system';
   isUser?: boolean;
+  isNovel?: boolean;
   isStreaming?: boolean;
   className?: string;
   onGeneratePrompt?: (code: string) => void;
@@ -167,6 +378,7 @@ export const ChatFormattedText: React.FC<ChatFormattedTextProps> = React.memo(({
   colors,
   theme = 'dark',
   isUser = false,
+  isNovel = false,
   isStreaming = false,
   className,
   onGeneratePrompt,
@@ -180,25 +392,18 @@ export const ChatFormattedText: React.FC<ChatFormattedTextProps> = React.memo(({
   );
   const blocks = useMemo(() => parseMarkdownBlocks(sanitizedText), [sanitizedText]);
 
-  const resolvedDark =
-    theme === 'dark'
-      ? true
-      : theme === 'light'
-        ? false
-        : typeof window !== 'undefined' &&
-            window.matchMedia?.('(prefers-color-scheme: dark)').matches;
-  const isLight = !resolvedDark;
+  const isLight = useResolvedIsLight(theme);
 
   const resolvedColors = useMemo(
-    () => resolveChatColorsForTheme(cfg, isLight, isUser),
-    [cfg, isLight, isUser]
+    () => resolveChatColorsForTheme(cfg, isLight, isUser, isNovel),
+    [cfg, isLight, isUser, isNovel]
   );
 
   const resolvedPlain = colorActive ? resolvedColors.plainColor : undefined;
   const resolvedAsterisk = colorActive ? resolvedColors.asteriskColor : undefined;
   const resolvedDoubleQuote = colorActive ? resolvedColors.doubleQuoteColor : undefined;
   const resolvedSingleQuote = colorActive ? resolvedColors.singleQuoteColor : undefined;
-  const resolvedBold = colorActive ? resolvedColors.boldColor : undefined;
+  const resolvedBold = colorActive ? resolvedColors.boldColor : isLight ? '#0F172A' : '#F8FAFC';
 
   const renderTokens = (
     list: FormattedToken[],
@@ -320,12 +525,137 @@ export const ChatFormattedText: React.FC<ChatFormattedTextProps> = React.memo(({
         const key = `b-${bIdx}`;
         switch (block.kind) {
           case 'code':
+            if (!isUser && isStatusCodeBlock(block.lang, block.code)) {
+              return (
+                <StatusCodeCard
+                  key={key}
+                  lang={block.lang}
+                  code={block.code}
+                  isLight={isLight}
+                />
+              );
+            }
             return (
               <ChatCodeBlock
                 key={key}
                 lang={block.lang}
                 code={block.code}
+                isLight={isLight}
                 onGeneratePrompt={!isUser ? onGeneratePrompt : undefined}
+              />
+            );
+          case 'table':
+            return (
+              <div
+                key={key}
+                className={`my-2 w-full max-w-full overflow-x-auto rounded-xl border ${
+                  isLight
+                    ? 'border-slate-300/80 bg-white/95'
+                    : 'border-white/[0.12] bg-[#121826]/90'
+                }`}
+              >
+                <table className="w-full border-collapse text-[13px] leading-snug">
+                  <thead
+                    className={
+                      isLight
+                        ? 'bg-sky-50/90 text-slate-800'
+                        : 'bg-white/[0.06] text-slate-100'
+                    }
+                  >
+                    <tr>
+                      {block.headers.map((h, hIdx) => {
+                        const align = block.alignments[hIdx] || 'left';
+                        return (
+                          <th
+                            key={`${key}-h-${hIdx}`}
+                            style={{ textAlign: align }}
+                            className={`px-3 py-2 font-semibold border-b whitespace-nowrap ${
+                              isLight ? 'border-slate-300/70' : 'border-white/[0.12]'
+                            }`}
+                          >
+                            {renderInline(h, `${key}-h-${hIdx}`)}
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row, rIdx) => (
+                      <tr
+                        key={`${key}-r-${rIdx}`}
+                        className={
+                          rIdx % 2 === 1
+                            ? isLight
+                              ? 'bg-slate-50/70'
+                              : 'bg-white/[0.025]'
+                            : undefined
+                        }
+                      >
+                        {block.headers.map((_, cIdx) => {
+                          const align = block.alignments[cIdx] || 'left';
+                          return (
+                            <td
+                              key={`${key}-r-${rIdx}-c-${cIdx}`}
+                              style={{ textAlign: align }}
+                              className={`px-3 py-2 border-t break-words ${
+                                isLight ? 'border-slate-200/80' : 'border-white/[0.08]'
+                              }`}
+                            >
+                              {renderInline(row[cIdx] ?? '', `${key}-r-${rIdx}-c-${cIdx}`)}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          case 'details':
+            return (
+              <details
+                key={key}
+                open={block.defaultOpen}
+                className={`group my-2 rounded-xl overflow-hidden border ${
+                  isLight
+                    ? 'border-slate-300/80 bg-white/95 text-slate-900'
+                    : 'border-white/[0.12] bg-[#121826]/90 text-slate-100'
+                }`}
+              >
+                <summary
+                  className={`cursor-pointer select-none list-none min-h-[42px] px-3.5 py-2 flex items-center justify-between gap-2 text-[13.5px] font-semibold ${
+                    isLight
+                      ? 'bg-slate-100/80 text-slate-800 hover:bg-slate-100'
+                      : 'bg-white/[0.05] text-slate-100 hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <span className="truncate">{block.summary}</span>
+                  <ChevronDown className="w-4 h-4 shrink-0 text-[var(--kora-text-muted)] transition-transform group-open:rotate-180" />
+                </summary>
+                <div
+                  className={`px-3.5 py-2.5 border-t ${
+                    isLight ? 'border-slate-200/80' : 'border-white/[0.08]'
+                  }`}
+                >
+                  <ChatFormattedText
+                    text={block.body}
+                    colors={cfg}
+                    theme={theme}
+                    isUser={isUser}
+                    isNovel={isNovel}
+                    onGeneratePrompt={!isUser ? onGeneratePrompt : undefined}
+                  />
+                </div>
+              </details>
+            );
+          case 'statusHtml':
+            return (
+              <StatusHtmlCard
+                key={key}
+                html={block.html}
+                styleCss={block.styleCss}
+                title={block.title}
+                isLight={isLight}
               />
             );
           case 'heading': {
@@ -345,7 +675,9 @@ export const ChatFormattedText: React.FC<ChatFormattedTextProps> = React.memo(({
             return (
               <blockquote
                 key={key}
-                className="my-1 pl-3 border-l-2 border-[#3B9EFF]/70 text-slate-600 dark:text-slate-300/90 space-y-0.5 whitespace-pre-wrap break-words"
+                className={`my-1 pl-3 border-l-2 border-[#3B9EFF]/70 space-y-0.5 whitespace-pre-wrap break-words ${
+                  isLight ? 'text-slate-700' : 'text-slate-300'
+                }`}
               >
                 {renderInline(block.lines.join('\n'), key)}
               </blockquote>

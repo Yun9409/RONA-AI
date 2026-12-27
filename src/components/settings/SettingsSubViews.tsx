@@ -24,8 +24,10 @@ import {
   CHAT_COLOR_PRESETS,
   ChatFormattedText,
   DEFAULT_CHAT_TEXT_COLORS,
+  getEffectivePaletteForMode,
   inferChatColorPresetId,
   resolveChatColorsForTheme,
+  type ChatColorPalette,
 } from '../ChatFormattedText';
 import { getDesktopBridge, type DesktopUpdateCheckResult } from '../../utils/desktopBridgeAdapter';
 import {
@@ -207,6 +209,9 @@ export const ChatStyleSettingsView: React.FC<{
 }> = ({ settings, onUpdateSettings, onBack }) => {
   const isDark = resolveEffectiveTheme(settings.theme) === 'dark';
   const [chatColorDetailOpen, setChatColorDetailOpen] = useState(false);
+  const [editingPaletteMode, setEditingPaletteMode] = useState<'light' | 'dark'>(
+    isDark ? 'dark' : 'light'
+  );
 
   const chatColors: ChatTextColorSettings = useMemo(
     () => ({
@@ -229,12 +234,47 @@ export const ChatStyleSettingsView: React.FC<{
   );
 
   const activeChatPresetId = useMemo(() => inferChatColorPresetId(chatColors), [chatColors]);
+  const editingIsLight = editingPaletteMode === 'light';
+  const editingPalette: ChatColorPalette = useMemo(
+    () => getEffectivePaletteForMode(chatColors, editingPaletteMode),
+    [chatColors, editingPaletteMode]
+  );
   const resolvedChatPreview = useMemo(
-    () => resolveChatColorsForTheme(chatColors, !isDark, false),
-    [chatColors, isDark]
+    () =>
+      resolveChatColorsForTheme(
+        chatColors,
+        editingIsLight,
+        false,
+        settings.chatViewMode === 'novel'
+      ),
+    [chatColors, editingIsLight, settings.chatViewMode]
+  );
+  const updatePaletteToken = useCallback(
+    (key: keyof ChatColorPalette, value: string) => {
+      const nextLight = getEffectivePaletteForMode(chatColors, 'light');
+      const nextDark = getEffectivePaletteForMode(chatColors, 'dark');
+      const target = editingPaletteMode === 'light' ? nextLight : nextDark;
+      const updatedTarget: ChatColorPalette = { ...target, [key]: value };
+      const finalLight = editingPaletteMode === 'light' ? updatedTarget : nextLight;
+      const finalDark = editingPaletteMode === 'dark' ? updatedTarget : nextDark;
+      const activeMirror = isDark ? finalDark : finalLight;
+      updateChatColors({
+        presetId: 'custom',
+        ...activeMirror,
+        lightColors: finalLight,
+        darkColors: finalDark,
+      });
+    },
+    [chatColors, editingPaletteMode, isDark, updateChatColors]
   );
   const preventUserImpersonation = settings.preventUserImpersonation !== false;
   const chatViewMode = settings.chatViewMode === 'novel' ? 'novel' : 'bubble';
+  const previewMaxWidthClass =
+    (settings.chatBubbleWidth || 'normal') === 'compact'
+      ? 'max-w-[74%]'
+      : (settings.chatBubbleWidth || 'normal') === 'wide'
+        ? 'max-w-[96%]'
+        : 'max-w-[86%]';
 
   return (
     <div data-testid="settings-chat-output-style" className="h-full flex flex-col overflow-hidden">
@@ -281,9 +321,17 @@ export const ChatStyleSettingsView: React.FC<{
             <ToggleRow
               label="*별표* 기울임 (*이탤릭*) 렌더링"
               description="별표로 감싼 행동·지문을 기울임체로 표시"
-              checked={chatColors.asteriskItalic}
+              checked={editingPalette.asteriskItalic}
               testId="settings-chat-italic-toggle"
-              onChange={(v) => updateChatColors({ asteriskItalic: v })}
+              onChange={(v) => {
+                const nextLight = getEffectivePaletteForMode(chatColors, 'light');
+                const nextDark = getEffectivePaletteForMode(chatColors, 'dark');
+                updateChatColors({
+                  asteriskItalic: v,
+                  lightColors: { ...nextLight, asteriskItalic: v },
+                  darkColors: { ...nextDark, asteriskItalic: v },
+                });
+              }}
             />
 
             <ToggleRow
@@ -323,19 +371,52 @@ export const ChatStyleSettingsView: React.FC<{
               onChange={(v) => onUpdateSettings({ emotionTypingBreathEnabled: v })}
             />
 
-            {/* Dual-Theme Chat Color Presets (4 presets) */}
-            <div className="px-3.5 py-3 space-y-2">
+            {/* Dual-Theme Palette Mode Switcher (Light | Dark) + Presets */}
+            <div className="px-3.5 py-3.5 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[var(--kora-text-secondary)]">
-                  듀얼 테마 색상 프리셋
+                <span className="text-[13px] font-semibold text-[var(--kora-text)]">
+                  라이트 · 다크 팔레트 편집
                 </span>
-                <span className="text-[11px] text-[var(--kora-text-muted)]">
-                  {isDark ? '다크 팔레트 적용 중' : '라이트 팔레트 적용 중'}
+                <span className="text-[12px] text-[var(--kora-text-muted)] whitespace-nowrap">
+                  현재 화면: {isDark ? '다크' : '라이트'}
                 </span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+
+              <div
+                role="tablist"
+                aria-label="팔레트 모드 선택"
+                className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-black/[0.04] dark:bg-white/[0.06]"
+              >
+                {(
+                  [
+                    { id: 'light', label: '라이트 팔레트' },
+                    { id: 'dark', label: '다크 팔레트' },
+                  ] as const
+                ).map((modeOpt) => {
+                  const active = editingPaletteMode === modeOpt.id;
+                  return (
+                    <button
+                      key={modeOpt.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      data-testid={`chat-palette-tab-${modeOpt.id}`}
+                      onClick={() => setEditingPaletteMode(modeOpt.id)}
+                      className={`min-h-[42px] px-3 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                          : 'text-[var(--kora-text-secondary)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      {modeOpt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {CHAT_COLOR_PRESETS.map((preset) => {
-                  const swatch = isDark ? preset.darkColors : preset.lightColors;
+                  const swatch = editingIsLight ? preset.lightColors : preset.darkColors;
                   const selected = activeChatPresetId === preset.id;
                   return (
                     <button
@@ -343,14 +424,17 @@ export const ChatStyleSettingsView: React.FC<{
                       type="button"
                       data-testid={`chat-color-preset-${preset.id}`}
                       aria-pressed={selected}
-                      onClick={() =>
+                      onClick={() => {
+                        const mirror = isDark ? preset.darkColors : preset.lightColors;
                         updateChatColors({
                           enabled: true,
                           presetId: preset.id,
-                          ...preset.darkColors,
-                        })
-                      }
-                      className={`h-9 px-2.5 rounded-lg text-left flex items-center gap-1.5 transition-colors border ${
+                          ...mirror,
+                          lightColors: { ...preset.lightColors },
+                          darkColors: { ...preset.darkColors },
+                        });
+                      }}
+                      className={`min-h-[42px] px-2.5 rounded-xl text-left flex items-center gap-1.5 transition-colors border whitespace-nowrap ${
                         selected
                           ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent)] text-[var(--kora-text)]'
                           : 'bg-black/[0.03] dark:bg-white/[0.04] border-[var(--kora-border)] text-[var(--kora-text-secondary)]'
@@ -358,19 +442,19 @@ export const ChatStyleSettingsView: React.FC<{
                     >
                       <span className="flex items-center gap-0.5 shrink-0">
                         <span
-                          className="w-2.5 h-2.5 rounded-full"
+                          className="w-2.5 h-2.5 rounded-full border border-black/15 dark:border-white/20"
                           style={{ backgroundColor: swatch.doubleQuoteColor }}
                         />
                         <span
-                          className="w-2.5 h-2.5 rounded-full"
+                          className="w-2.5 h-2.5 rounded-full border border-black/15 dark:border-white/20"
                           style={{ backgroundColor: swatch.asteriskColor }}
                         />
                         <span
-                          className="w-2.5 h-2.5 rounded-full"
+                          className="w-2.5 h-2.5 rounded-full border border-black/15 dark:border-white/20"
                           style={{ backgroundColor: swatch.boldColor }}
                         />
                       </span>
-                      <span className="text-xs font-semibold truncate">{preset.label}</span>
+                      <span className="text-[12.5px] font-semibold truncate">{preset.label}</span>
                     </button>
                   );
                 })}
@@ -383,10 +467,10 @@ export const ChatStyleSettingsView: React.FC<{
                 type="button"
                 data-testid="settings-chat-colors-expand"
                 onClick={() => setChatColorDetailOpen((v) => !v)}
-                className="w-full min-h-[44px] px-3.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
+                className="w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
               >
-                <span className="text-[13px] font-medium text-[var(--kora-text)]">
-                  대사 · 지문 · 볼드 색상 세부 조정
+                <span className="text-[14px] font-medium text-[var(--kora-text)]">
+                  {editingIsLight ? '라이트 팔레트' : '다크 팔레트'} 색상 세부 조정
                 </span>
                 <ChevronDown
                   className={`w-4 h-4 text-[var(--kora-text-muted)] transition-transform ${
@@ -413,9 +497,8 @@ export const ChatStyleSettingsView: React.FC<{
                       {
                         key: 'boldColor',
                         label: '**볼드** · 굵은 강조 색상',
-                        hint: '예: **중요한 약속**',
-                        effectiveHex:
-                          resolvedChatPreview.boldColor || (isDark ? '#F8FAFC' : '#0F172A'),
+                        hint: editingIsLight ? '라이트 기본 #0F172A' : '다크 기본 #F8FAFC',
+                        effectiveHex: resolvedChatPreview.boldColor,
                       },
                       {
                         key: 'singleQuoteColor',
@@ -428,11 +511,11 @@ export const ChatStyleSettingsView: React.FC<{
                         label: '일반 서술 텍스트 색상',
                         hint: '비우면 테마 기본색',
                         effectiveHex:
-                          resolvedChatPreview.plainColor || (isDark ? '#ECEFF4' : '#1E293B'),
+                          resolvedChatPreview.plainColor || (editingIsLight ? '#1E293B' : '#ECEFF4'),
                       },
                     ] as const
                   ).map((item) => {
-                    const rawVal = chatColors[item.key] || '';
+                    const rawVal = (editingPalette[item.key] as string) || '';
                     const displayedVal =
                       activeChatPresetId === 'custom'
                         ? rawVal
@@ -442,16 +525,24 @@ export const ChatStyleSettingsView: React.FC<{
                     const pickerHex = /^#[0-9a-fA-F]{6}$/.test(displayedVal)
                       ? displayedVal
                       : item.effectiveHex;
+                    const wasAdjusted = resolvedChatPreview.autoAdjustedKeys?.includes(item.key);
                     return (
                       <div
                         key={item.key}
-                        className="px-3.5 py-2 flex items-center justify-between gap-2.5"
+                        className="px-3.5 py-2.5 flex items-center justify-between gap-2.5"
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs font-semibold text-[var(--kora-text)] truncate">
-                            {item.label}
-                          </p>
-                          <p className="text-[10.5px] text-[var(--kora-text-muted)] truncate">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
+                              {item.label}
+                            </p>
+                            {wasAdjusted && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[12px] font-medium whitespace-nowrap">
+                                가독성 자동 보정됨
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[12px] text-[var(--kora-text-muted)] truncate">
                             {item.hint}
                           </p>
                         </div>
@@ -459,28 +550,18 @@ export const ChatStyleSettingsView: React.FC<{
                           <input
                             type="color"
                             value={pickerHex}
-                            onChange={(e) =>
-                              updateChatColors({
-                                presetId: 'custom',
-                                [item.key]: e.target.value,
-                              })
-                            }
+                            onChange={(e) => updatePaletteToken(item.key, e.target.value)}
                             aria-label={`${item.label} 선택`}
-                            className="w-8 h-8 rounded-lg border border-[var(--kora-border-strong)] bg-transparent cursor-pointer p-0.5"
+                            className="w-10 h-11 rounded-lg border border-[var(--kora-border-strong)] bg-transparent cursor-pointer p-0.5"
                           />
                           <input
                             type="text"
                             value={displayedVal}
-                            onChange={(e) =>
-                              updateChatColors({
-                                presetId: 'custom',
-                                [item.key]: e.target.value,
-                              })
-                            }
+                            onChange={(e) => updatePaletteToken(item.key, e.target.value)}
                             placeholder="자동"
                             aria-label={`${item.label} HEX`}
                             spellCheck={false}
-                            className="kora-input w-[76px] h-8 px-2 rounded-lg text-[11px] font-mono tabular-nums"
+                            className="kora-input w-[92px] min-h-[44px] px-3 py-2 rounded-xl text-[13px] font-mono tabular-nums"
                           />
                         </div>
                       </div>
@@ -491,14 +572,14 @@ export const ChatStyleSettingsView: React.FC<{
             </div>
 
             {/* Chat View Mode (Bubble vs Novel) + Font Size & Line Height */}
-            <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+            <div className="px-3.5 py-3 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 min-w-0">
                 <Type className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
-                <span className="text-[13px] font-medium text-[var(--kora-text)] truncate">
+                <span className="text-[14px] font-medium text-[var(--kora-text)] truncate">
                   대화 보기 방식
                 </span>
               </div>
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="grid grid-cols-2 gap-1 shrink-0">
                 {(
                   [
                     { id: 'bubble', label: '말풍선 뷰' },
@@ -510,7 +591,7 @@ export const ChatStyleSettingsView: React.FC<{
                     type="button"
                     data-testid={`settings-chat-view-${opt.id}`}
                     onClick={() => onUpdateSettings({ chatViewMode: opt.id })}
-                    className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition-colors ${
+                    className={`min-h-[42px] px-3 rounded-xl text-[13px] font-semibold transition-colors whitespace-nowrap ${
                       chatViewMode === opt.id
                         ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-muted)]'
@@ -522,9 +603,9 @@ export const ChatStyleSettingsView: React.FC<{
               </div>
             </div>
 
-            <div className="px-3.5 py-2.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
+            <div className="px-3.5 py-3 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[13px]">
                   <span className="text-[var(--kora-text-secondary)] font-medium">글자 크기</span>
                   <span className="font-mono font-semibold text-[var(--kora-accent-text)] tabular-nums">
                     {settings.chatFontSize ?? 15}px
@@ -540,8 +621,8 @@ export const ChatStyleSettingsView: React.FC<{
                   className="studio-slider w-full"
                 />
               </div>
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[13px]">
                   <span className="text-[var(--kora-text-secondary)] font-medium">줄 간격</span>
                   <span className="font-mono font-semibold text-[var(--kora-accent-text)] tabular-nums">
                     {(settings.chatLineHeight ?? 1.65).toFixed(2)}
@@ -559,11 +640,11 @@ export const ChatStyleSettingsView: React.FC<{
               </div>
             </div>
 
-            <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-              <span className="text-[13px] font-medium text-[var(--kora-text)] shrink-0">
+            <div className="px-3.5 py-3 flex items-center justify-between gap-3">
+              <span className="text-[14px] font-medium text-[var(--kora-text)] shrink-0">
                 말풍선 너비
               </span>
-              <div className="flex items-center gap-1">
+              <div className="grid grid-cols-3 gap-1.5">
                 {(
                   [
                     { id: 'compact', label: '좁게' },
@@ -575,10 +656,10 @@ export const ChatStyleSettingsView: React.FC<{
                     key={opt.id}
                     type="button"
                     onClick={() => onUpdateSettings({ chatBubbleWidth: opt.id })}
-                    className={`h-7 px-2.5 rounded-lg text-xs font-semibold transition-colors ${
+                    className={`min-h-[42px] px-3 rounded-xl text-[13px] font-semibold transition-colors whitespace-nowrap ${
                       (settings.chatBubbleWidth || 'normal') === opt.id
                         ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
-                        : 'text-[var(--kora-text-muted)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06]'
+                        : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-muted)]'
                     }`}
                   >
                     {opt.label}
@@ -587,43 +668,76 @@ export const ChatStyleSettingsView: React.FC<{
               </div>
             </div>
 
-            {/* Live Preview */}
+            {/* Live Preview in selected Light/Dark Palette Mode */}
             <div
               data-testid="settings-chat-style-preview"
-              className="px-3.5 py-3 space-y-2 bg-black/[0.02] dark:bg-white/[0.02]"
+              className={`px-3.5 py-3.5 space-y-2.5 ${
+                editingIsLight
+                  ? 'bg-[#EFF7FD] text-[#0F172A]'
+                  : 'bg-[#0B0E17] text-[#F1F5F9]'
+              }`}
             >
-              <div className="flex items-center justify-between text-[11px] text-[var(--kora-text-muted)]">
-                <span className="font-semibold">실시간 미리보기</span>
-                <span>1:1 · 그룹 대화 공통 적용</span>
+              <div
+                className={`flex items-center justify-between text-[12px] ${
+                  editingIsLight ? 'text-slate-600' : 'text-slate-400'
+                }`}
+              >
+                <span className="font-semibold">
+                  실시간 미리보기 ({editingIsLight ? '라이트' : '다크'} ·{' '}
+                  {chatViewMode === 'novel' ? '소설 몰입 뷰' : '말풍선 뷰'})
+                </span>
+                <span>1:1 · 그룹 대화 공통</span>
               </div>
               <div
                 style={{
                   fontSize: `${settings.chatFontSize ?? 15}px`,
                   lineHeight: settings.chatLineHeight ?? 1.65,
                 }}
-                className="space-y-2"
+                className="space-y-2.5"
               >
-                <ChatFormattedText
-                  text={
-                    '창밖으로 빗방울이 잔잔하게 떨어졌다. *그녀는 천천히 고개를 들어 미소 지었다.* "오래 기다렸지? 이제 바로 시작하자." \'오늘 대화는 꼭 기억해 두어야겠어.\' **중요한 약속**이었다.'
+                <div
+                  className={
+                    chatViewMode === 'novel'
+                      ? 'py-0.5'
+                      : `${previewMaxWidthClass} rounded-2xl px-3.5 py-2.5 border ${
+                          editingIsLight
+                            ? 'bg-[#F8FAFC] border-slate-200 text-slate-900'
+                            : 'bg-[#161B26] border-white/10 text-slate-100'
+                        }`
                   }
-                  colors={chatColors}
-                  theme={settings.theme}
-                />
-                {chatColors.applyToUserMessages && (
-                  <div className="flex justify-end">
-                    <div className="max-w-[90%] rounded-xl px-3 py-1.5 kora-bubble-user-tinted text-xs sm:text-sm">
-                      <ChatFormattedText
-                        text={
-                          '*우산을 접어두며* "괜찮아, 나도 방금 도착했어." \'생각보다 일찍 만났네.\''
-                        }
-                        colors={chatColors}
-                        theme={settings.theme}
-                        isUser
-                      />
-                    </div>
+                >
+                  <ChatFormattedText
+                    text={
+                      '창밖으로 빗방울이 잔잔하게 떨어졌다. *그녀는 천천히 고개를 들어 미소 지었다.* "오래 기다렸지? 이제 바로 시작하자." \'오늘 대화는 꼭 기억해 두어야겠어.\' **중요한 약속**이었다.\n\n```status\n장소: 조용한 카페\n기분: 설렘 (78%)\n```\n\n| 항목 | 상태 |\n|---|---|\n| 호감도 | 높음 |\n| 시간 | 오후 4:20 |'
+                    }
+                    colors={chatColors}
+                    theme={editingPaletteMode}
+                    isNovel={chatViewMode === 'novel'}
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <div
+                    className={`${previewMaxWidthClass} rounded-2xl px-3.5 py-2 text-sm border ${
+                      chatColors.enabled && chatColors.applyToUserMessages
+                        ? editingIsLight
+                          ? 'bg-[#DBEAFE] border-sky-300/70 text-slate-900'
+                          : 'bg-[#25182B] border-pink-400/35 text-slate-100'
+                        : editingIsLight
+                          ? 'bg-[#0284C7] border-[#0284C7] text-white'
+                          : 'bg-[#38BDF8] border-[#38BDF8] text-[#090D16]'
+                    }`}
+                  >
+                    <ChatFormattedText
+                      text={
+                        '*우산을 접어두며* "괜찮아, 나도 방금 도착했어." \'생각보다 일찍 만났네.\''
+                      }
+                      colors={chatColors}
+                      theme={editingPaletteMode}
+                      isUser
+                      isNovel={chatViewMode === 'novel'}
+                    />
                   </div>
-                )}
+                </div>
               </div>
             </div>
           </section>

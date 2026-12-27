@@ -15,6 +15,7 @@ import type {
   LocalModel,
   LtmMemoryNode,
   LtmSettings,
+  RisuModule,
   RisuPreset,
   UserPersona,
 } from './types/studio';
@@ -61,7 +62,17 @@ import {
   loadTokensFromDevice,
   loadTokensSyncFallback,
   saveTokensToDevice,
+  type StoredTokens,
 } from './utils/tokenVault';
+import {
+  loadRisuModulesFromStorage,
+  saveRisuModulesToStorage,
+} from './utils/risuModuleStore';
+import {
+  computeBulkDeleteMemoryTargets,
+  type BulkDeleteMemoryRequest,
+} from './utils/hypaMemoryEngine';
+import { clearPersistentEmbeddingCache } from './utils/unifiedEmbeddingRouter';
 import { normalizePreset, normalizePresetList } from './utils/presetUtils';
 import type { PendingRisuCardImport } from './components/RisuFullMiniApp';
 import {
@@ -180,13 +191,17 @@ import {
   isEchoSuppressed,
   isSyncTombstoned,
   isSyncTombstonedAt,
+  loadLocalSecretTimestamps,
   loadUserProfileUpdatedAt,
+  mergeSecretsEntriesNonEmptyLww,
   readEntityTimestampMs,
   recordSyncDeletion,
   recordSyncDeletions,
+  saveLocalSecretTimestamps,
   scheduleAutoSyncPush,
   stopRonaSyncRuntime,
   touchUserProfileUpdatedAt,
+  type SecretSyncEntry,
 } from './utils/ronaSyncClient';
 import { isRisuRemoteDbPendingReload } from './utils/risuSyncStorage';
 import {
@@ -296,6 +311,7 @@ function stripSensitiveTokensFromSettings(s: EngineSettings): EngineSettings {
   return {
     ...s,
     llmAccessToken: '',
+    providerApiKeys: {},
     sdAccessToken: '',
     imageAccessToken: '',
     novelAiAccessToken: '',
@@ -304,6 +320,112 @@ function stripSensitiveTokensFromSettings(s: EngineSettings): EngineSettings {
     customImageAccessToken: '',
     hfToken: '',
     civitaiToken: '',
+    voiceRouting: s.voiceRouting ? { ...s.voiceRouting, elevenLabsApiKey: '' } : s.voiceRouting,
+    embeddingRouting: s.embeddingRouting
+      ? { ...s.embeddingRouting, customApiKey: '' }
+      : s.embeddingRouting,
+    sdStudio: s.sdStudio
+      ? {
+          ...s.sdStudio,
+          models: (s.sdStudio.models || []).map((m) => (m.apiKey ? { ...m, apiKey: '' } : m)),
+        }
+      : s.sdStudio,
+  };
+}
+
+function collectApiSecretsFromSettings(
+  s: EngineSettings,
+  timestamps: Record<string, number>
+): Record<string, SecretSyncEntry> {
+  const out: Record<string, SecretSyncEntry> = {};
+  const add = (key: string, rawVal: unknown) => {
+    const val = typeof rawVal === 'string' ? rawVal.trim() : '';
+    const ts = timestamps[key] || 0;
+    if (val) {
+      out[key] = { value: val, updatedAt: ts > 0 ? ts : Date.now() };
+    }
+  };
+  // Intentionally EXCLUDES pcServerAccessToken and pcServerBaseUrl so hub auth is never clobbered
+  add('llmAccessToken', s.llmAccessToken);
+  add('hfToken', s.hfToken);
+  add('civitaiToken', s.civitaiToken);
+  add('sdAccessToken', s.sdAccessToken);
+  add('imageAccessToken', s.imageAccessToken);
+  add('novelAiAccessToken', s.novelAiAccessToken);
+  add('customImageAccessToken', s.customImageAccessToken);
+  add('forgeAccessToken', s.forgeAccessToken);
+  add('comfyAccessToken', s.comfyAccessToken);
+  add('elevenLabsApiKey', s.voiceRouting?.elevenLabsApiKey);
+  add('embeddingCustomApiKey', s.embeddingRouting?.customApiKey);
+  if (s.providerApiKeys && typeof s.providerApiKeys === 'object') {
+    for (const [pk, pv] of Object.entries(s.providerApiKeys)) {
+      if (pk.trim()) add(`provider:${pk.trim()}`, pv);
+    }
+  }
+  if (s.sdStudio?.models) {
+    for (const m of s.sdStudio.models) {
+      if (m.id && m.apiKey) add(`sdModel:${m.id}`, m.apiKey);
+    }
+  }
+  return out;
+}
+
+function applyApiSecretsToSettings(
+  prev: EngineSettings,
+  entries: Record<string, SecretSyncEntry>
+): EngineSettings {
+  const pick = (key: string, cur: string | undefined): string => {
+    const e = entries[key];
+    if (!e) return cur || '';
+    if (e.value && e.value.trim()) return e.value.trim();
+    if (e.clearedAt && !e.value) return '';
+    return cur || '';
+  };
+
+  const nextProviderKeys: Record<string, string> = { ...(prev.providerApiKeys || {}) };
+  const nextSdModelKeys: Record<string, string> = {};
+  for (const [k, e] of Object.entries(entries)) {
+    if (k.startsWith('provider:')) {
+      const pk = k.slice('provider:'.length);
+      if (!pk) continue;
+      if (e.value && e.value.trim()) nextProviderKeys[pk] = e.value.trim();
+      else if (e.clearedAt && !e.value) delete nextProviderKeys[pk];
+    } else if (k.startsWith('sdModel:')) {
+      const mid = k.slice('sdModel:'.length);
+      if (mid) nextSdModelKeys[mid] = e.value || '';
+    }
+  }
+
+  const nextElevenLabsKey = pick('elevenLabsApiKey', prev.voiceRouting?.elevenLabsApiKey);
+  const nextEmbeddingKey = pick('embeddingCustomApiKey', prev.embeddingRouting?.customApiKey);
+
+  return {
+    ...prev,
+    llmAccessToken: pick('llmAccessToken', prev.llmAccessToken),
+    providerApiKeys: nextProviderKeys,
+    hfToken: pick('hfToken', prev.hfToken),
+    civitaiToken: pick('civitaiToken', prev.civitaiToken),
+    sdAccessToken: pick('sdAccessToken', prev.sdAccessToken),
+    imageAccessToken: pick('imageAccessToken', prev.imageAccessToken),
+    novelAiAccessToken: pick('novelAiAccessToken', prev.novelAiAccessToken),
+    customImageAccessToken: pick('customImageAccessToken', prev.customImageAccessToken),
+    forgeAccessToken: pick('forgeAccessToken', prev.forgeAccessToken),
+    comfyAccessToken: pick('comfyAccessToken', prev.comfyAccessToken),
+    voiceRouting: prev.voiceRouting
+      ? { ...prev.voiceRouting, elevenLabsApiKey: nextElevenLabsKey }
+      : prev.voiceRouting,
+    embeddingRouting: prev.embeddingRouting
+      ? { ...prev.embeddingRouting, customApiKey: nextEmbeddingKey }
+      : prev.embeddingRouting,
+    sdStudio:
+      prev.sdStudio && Object.keys(nextSdModelKeys).length > 0
+        ? {
+            ...prev.sdStudio,
+            models: (prev.sdStudio.models || []).map((m) =>
+              m.id in nextSdModelKeys ? { ...m, apiKey: nextSdModelKeys[m.id] } : m
+            ),
+          }
+        : prev.sdStudio,
   };
 }
 
@@ -1256,6 +1378,41 @@ export default function App() {
       captureOriginalIfMissing: true,
     }).filter((p) => p && !isSyncTombstonedAt('presets', p.id, readEntityTimestampMs(p, 0)))
   );
+  const [risuModules, setRisuModules] = useState<RisuModule[]>([]);
+  useEffect(() => {
+    let active = true;
+    void loadRisuModulesFromStorage()
+      .then((list) => {
+        if (active && Array.isArray(list) && list.length > 0) {
+          setRisuModules(
+            list.filter(
+              (m) => m?.id && !isSyncTombstonedAt('presets', `risumod:${m.id}`, readEntityTimestampMs(m, 0))
+            )
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!storageHydrated) return;
+    void saveRisuModulesToStorage(risuModules);
+  }, [risuModules, storageHydrated]);
+  const handleAddRisuModule = useCallback((mod: RisuModule) => {
+    const stamped: RisuModule = { ...mod, updatedAt: new Date().toISOString() };
+    setRisuModules((prev) => [stamped, ...prev.filter((m) => m.id !== stamped.id)]);
+  }, []);
+  const handleUpdateRisuModule = useCallback((mod: RisuModule) => {
+    const stamped: RisuModule = { ...mod, updatedAt: new Date().toISOString() };
+    setRisuModules((prev) => prev.map((m) => (m.id === stamped.id ? stamped : m)));
+  }, []);
+  const handleDeleteRisuModule = useCallback((id: string) => {
+    recordSyncDeletion('presets', `risumod:${id}`);
+    setRisuModules((prev) => prev.filter((m) => m.id !== id));
+    scheduleImmediateDeleteFlush();
+  }, []);
   const [activePresetId, setActivePresetId] = useState<string>(() =>
     loadSavedState('activePresetId', INITIAL_PRESETS[0].id)
   );
@@ -1823,6 +1980,12 @@ export default function App() {
           setSettings((prev) => ({
             ...prev,
             llmAccessToken: prev.llmAccessToken || stored.llmAccessToken || '',
+            providerApiKeys: {
+              ...(stored.providerApiKeys || {}),
+              ...(Object.fromEntries(
+                Object.entries(prev.providerApiKeys || {}).filter(([, v]) => Boolean(v?.trim()))
+              )),
+            },
             sdAccessToken: prev.sdAccessToken || stored.sdAccessToken || '',
             imageAccessToken: prev.imageAccessToken || stored.imageAccessToken || '',
             novelAiAccessToken: prev.novelAiAccessToken || stored.novelAiAccessToken || '',
@@ -1832,6 +1995,25 @@ export default function App() {
               prev.customImageAccessToken || stored.customImageAccessToken || '',
             hfToken: prev.hfToken || stored.hfToken || '',
             civitaiToken: prev.civitaiToken || stored.civitaiToken || '',
+            voiceRouting:
+              prev.voiceRouting && !prev.voiceRouting.elevenLabsApiKey && stored.elevenLabsApiKey
+                ? { ...prev.voiceRouting, elevenLabsApiKey: stored.elevenLabsApiKey }
+                : prev.voiceRouting,
+            embeddingRouting:
+              prev.embeddingRouting && !prev.embeddingRouting.customApiKey && stored.embeddingCustomApiKey
+                ? { ...prev.embeddingRouting, customApiKey: stored.embeddingCustomApiKey }
+                : prev.embeddingRouting,
+            sdStudio:
+              prev.sdStudio && stored.sdStudioModelApiKeys
+                ? {
+                    ...prev.sdStudio,
+                    models: (prev.sdStudio.models || []).map((m) =>
+                      !m.apiKey && stored.sdStudioModelApiKeys?.[m.id]
+                        ? { ...m, apiKey: stored.sdStudioModelApiKeys[m.id] }
+                        : m
+                    ),
+                  }
+                : prev.sdStudio,
           }));
         }
       }
@@ -1843,17 +2025,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storageHydrated]);
 
-  const pendingTokenSaveRef = useRef<{
-    llmAccessToken: string;
-    sdAccessToken?: string;
-    imageAccessToken?: string;
-    novelAiAccessToken?: string;
-    forgeAccessToken: string;
-    comfyAccessToken: string;
-    customImageAccessToken?: string;
-    hfToken: string;
-    civitaiToken: string;
-  } | null>(null);
+  const pendingTokenSaveRef = useRef<StoredTokens | null>(null);
   const pendingTokenTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -1870,7 +2042,9 @@ export default function App() {
     });
   }, []);
 
-  // Persist or wipe tokens whenever they change
+  const lastTrackedSecretValuesRef = useRef<Record<string, string>>({});
+
+  // Persist or wipe tokens whenever they change (+ record per-key timestamps for Non-Empty LWW sync)
   useEffect(() => {
     if (!storageHydrated || !vaultReady) return;
     if (!settings.rememberTokens) {
@@ -1882,8 +2056,16 @@ export default function App() {
       void clearTokensFromDevice();
       return;
     }
-    const payload = {
+    const sdModelApiKeys: Record<string, string> = {};
+    for (const m of settings.sdStudio?.models || []) {
+      if (m.id && m.apiKey?.trim()) sdModelApiKeys[m.id] = m.apiKey.trim();
+    }
+    const payload: StoredTokens = {
       llmAccessToken: settings.llmAccessToken,
+      providerApiKeys: settings.providerApiKeys || {},
+      elevenLabsApiKey: settings.voiceRouting?.elevenLabsApiKey || '',
+      embeddingCustomApiKey: settings.embeddingRouting?.customApiKey || '',
+      sdStudioModelApiKeys: sdModelApiKeys,
       sdAccessToken: settings.sdAccessToken,
       imageAccessToken: settings.imageAccessToken,
       novelAiAccessToken: settings.novelAiAccessToken,
@@ -1893,6 +2075,45 @@ export default function App() {
       hfToken: settings.hfToken,
       civitaiToken: settings.civitaiToken,
     };
+    const flatNow: Record<string, string> = {
+      llmAccessToken: payload.llmAccessToken || '',
+      elevenLabsApiKey: payload.elevenLabsApiKey || '',
+      embeddingCustomApiKey: payload.embeddingCustomApiKey || '',
+      sdAccessToken: payload.sdAccessToken || '',
+      imageAccessToken: payload.imageAccessToken || '',
+      novelAiAccessToken: payload.novelAiAccessToken || '',
+      customImageAccessToken: payload.customImageAccessToken || '',
+      forgeAccessToken: payload.forgeAccessToken || '',
+      comfyAccessToken: payload.comfyAccessToken || '',
+      hfToken: payload.hfToken || '',
+      civitaiToken: payload.civitaiToken || '',
+    };
+    for (const [pk, pv] of Object.entries(payload.providerApiKeys || {})) {
+      if (pk.trim()) flatNow[`provider:${pk.trim()}`] = pv || '';
+    }
+    for (const [mid, mv] of Object.entries(sdModelApiKeys)) {
+      flatNow[`sdModel:${mid}`] = mv || '';
+    }
+    const prevVals = lastTrackedSecretValuesRef.current;
+    const isInitialTrack = Object.keys(prevVals).length === 0;
+    const tsMap = loadLocalSecretTimestamps();
+    let tsChanged = false;
+    const nowTs = Date.now();
+    for (const [k, v] of Object.entries(flatNow)) {
+      const trimmed = v.trim();
+      if (isInitialTrack) {
+        if (trimmed && !tsMap[k]) {
+          tsMap[k] = nowTs;
+          tsChanged = true;
+        }
+      } else if ((prevVals[k] || '').trim() !== trimmed) {
+        tsMap[k] = nowTs;
+        tsChanged = true;
+      }
+    }
+    lastTrackedSecretValuesRef.current = flatNow;
+    if (tsChanged) saveLocalSecretTimestamps(tsMap);
+
     pendingTokenSaveRef.current = payload;
     const timer = window.setTimeout(() => {
       pendingTokenTimerRef.current = null;
@@ -1911,6 +2132,10 @@ export default function App() {
     vaultReady,
     settings.rememberTokens,
     settings.llmAccessToken,
+    settings.providerApiKeys,
+    settings.voiceRouting?.elevenLabsApiKey,
+    settings.embeddingRouting?.customApiKey,
+    settings.sdStudio?.models,
     settings.sdAccessToken,
     settings.imageAccessToken,
     settings.novelAiAccessToken,
@@ -2326,6 +2551,9 @@ export default function App() {
     groupSessions,
     ltmMemories,
     presets,
+    risuModules,
+    hypaPresets: ltmSettings.hypaPresets,
+    activeHypaPresetId: ltmSettings.activeHypaPresetId,
   });
   syncSnapshotRef.current = {
     characters,
@@ -2337,6 +2565,9 @@ export default function App() {
     groupSessions,
     ltmMemories,
     presets,
+    risuModules,
+    hypaPresets: ltmSettings.hypaPresets,
+    activeHypaPresetId: ltmSettings.activeHypaPresetId,
   };
 
   const syncAutoPushPrimedRef = useRef(false);
@@ -2377,6 +2608,14 @@ export default function App() {
         activeChatAgentId: loadActiveChatAgentId(),
         activeWorkshopAgentId: loadActiveWorkshopAgentId(),
         agentBindingsUpdatedAt: loadAgentBindingsUpdatedAt(),
+        ...(vaultReady
+          ? {
+              apiSecrets: collectApiSecretsFromSettings(
+                latestSettingsRef.current,
+                loadLocalSecretTimestamps()
+              ),
+            }
+          : {}),
       }),
       onApplyPulled: (patch) => {
         if (patch.characters) {
@@ -2461,6 +2700,52 @@ export default function App() {
         if (patch.presets) {
           setPresets(patch.presets);
         }
+        if (patch.risuModules) {
+          setRisuModules(patch.risuModules);
+          void saveRisuModulesToStorage(patch.risuModules);
+        }
+        if (patch.hypaPresets || patch.activeHypaPresetId) {
+          setLtmSettings((prev) => ({
+            ...prev,
+            ...(patch.hypaPresets ? { hypaPresets: patch.hypaPresets } : {}),
+            ...(patch.activeHypaPresetId ? { activeHypaPresetId: patch.activeHypaPresetId } : {}),
+          }));
+        }
+        if (patch.apiSecrets) {
+          const curTs = loadLocalSecretTimestamps();
+          const curEntries = collectApiSecretsFromSettings(latestSettingsRef.current, curTs);
+          const mergedEntries = mergeSecretsEntriesNonEmptyLww(curEntries, patch.apiSecrets);
+          const nextTs: Record<string, number> = { ...curTs };
+          for (const [k, e] of Object.entries(mergedEntries)) {
+            if (e?.updatedAt) nextTs[k] = Math.max(nextTs[k] || 0, e.updatedAt);
+          }
+          saveLocalSecretTimestamps(nextTs);
+          setSettings((prev) => {
+            const next = applyApiSecretsToSettings(prev, mergedEntries);
+            const sdModelApiKeys: Record<string, string> = {};
+            for (const m of next.sdStudio?.models || []) {
+              if (m.id && m.apiKey?.trim()) sdModelApiKeys[m.id] = m.apiKey.trim();
+            }
+            if (next.rememberTokens) {
+              void saveTokensToDevice({
+                llmAccessToken: next.llmAccessToken,
+                providerApiKeys: next.providerApiKeys || {},
+                elevenLabsApiKey: next.voiceRouting?.elevenLabsApiKey || '',
+                embeddingCustomApiKey: next.embeddingRouting?.customApiKey || '',
+                sdStudioModelApiKeys: sdModelApiKeys,
+                sdAccessToken: next.sdAccessToken,
+                imageAccessToken: next.imageAccessToken,
+                novelAiAccessToken: next.novelAiAccessToken,
+                forgeAccessToken: next.forgeAccessToken,
+                comfyAccessToken: next.comfyAccessToken,
+                customImageAccessToken: next.customImageAccessToken,
+                hfToken: next.hfToken,
+                civitaiToken: next.civitaiToken,
+              });
+            }
+            return next;
+          });
+        }
         if (patch.customAgents) {
           saveCustomAgents(patch.customAgents, { silent: true });
         }
@@ -2495,6 +2780,7 @@ export default function App() {
     scheduleAutoSyncPush();
   }, [
     storageHydrated,
+    vaultReady,
     settings.pcServerEnabled,
     settings.pcServerBaseUrl,
     characters,
@@ -2506,6 +2792,15 @@ export default function App() {
     groupSessions,
     ltmMemories,
     presets,
+    risuModules,
+    ltmSettings.hypaPresets,
+    ltmSettings.activeHypaPresetId,
+    settings.llmAccessToken,
+    settings.providerApiKeys,
+    settings.voiceRouting?.elevenLabsApiKey,
+    settings.embeddingRouting?.customApiKey,
+    settings.hfToken,
+    settings.civitaiToken,
   ]);
 
   const handleChangeWallpaper = useCallback((dataUrl: string, dim?: number) => {
@@ -3509,18 +3804,7 @@ export default function App() {
   );
 
   const handleExportBackup = async () => {
-    const safeSettings: EngineSettings = {
-      ...settings,
-      llmAccessToken: '',
-      sdAccessToken: '',
-      imageAccessToken: '',
-      novelAiAccessToken: '',
-      forgeAccessToken: '',
-      comfyAccessToken: '',
-      customImageAccessToken: '',
-      hfToken: '',
-      civitaiToken: '',
-    };
+    const safeSettings: EngineSettings = stripSensitiveTokensFromSettings(settings);
     const allStoredAssets = await loadAllCharAssetsFromIdb().catch(
       () =>
         ({} as Record<
@@ -4423,6 +4707,8 @@ export default function App() {
                   navigateToTab('ltm');
                 }}
                 worldviews={groupWorldviews}
+                risuModules={risuModules}
+                onUpdateRisuModule={handleUpdateRisuModule}
               />
           </KeepAliveTabLayer>
         )}
@@ -4498,6 +4784,7 @@ export default function App() {
                 onOpenQuickModelRouting={() => setQuickModelRoutingOpen(true)}
                 onOpenAiCore={() => navigateToTab('aicore')}
                 onOpenModelHub={openModelHubWithContext}
+                risuModules={risuModules}
               />
             ) : (
               <OtaSlotInstallCard
@@ -4522,6 +4809,8 @@ export default function App() {
                 settings={settings}
                 models={models}
                 characters={characters}
+                groupSessions={groupSessions}
+                sessionsByChar={sessionsByChar}
                 userName={effectiveUserName}
                 initialFilterSessionId={ltmInitialSessionId}
                 onUpdateLtmSettings={(patch) =>
@@ -4545,6 +4834,42 @@ export default function App() {
                 onDeleteMemory={(id) => {
                   recordSyncDeletion('ltm', id);
                   setLtmMemories((prev) => prev.filter((m) => m.id !== id));
+                  scheduleImmediateDeleteFlush();
+                }}
+                onBulkDeleteMemories={(req: BulkDeleteMemoryRequest) => {
+                  const targets = computeBulkDeleteMemoryTargets(
+                    ltmMemories,
+                    sessionsByChar,
+                    groupSessions,
+                    req
+                  );
+                  if (targets.deleteIds.length === 0) return;
+                  const delSet = new Set(targets.deleteIds);
+                  recordSyncDeletions(targets.deleteIds.map((id) => ({ namespace: 'ltm' as const, id })));
+                  setLtmMemories((prev) => prev.filter((m) => !delSet.has(m.id)));
+                  if (targets.affectedSoloSessionKeys.length > 0) {
+                    const byChar = new Map<string, Set<string>>();
+                    for (const k of targets.affectedSoloSessionKeys) {
+                      if (!byChar.has(k.charId)) byChar.set(k.charId, new Set());
+                      byChar.get(k.charId)!.add(k.sessionId);
+                    }
+                    setSessionsByChar((prev) => {
+                      const next = { ...prev };
+                      for (const [cid, sids] of byChar.entries()) {
+                        next[cid] = (next[cid] || []).map((s) =>
+                          sids.has(s.id) ? { ...s, ltmLastSummarizedCount: 0 } : s
+                        );
+                      }
+                      return next;
+                    });
+                  }
+                  if (targets.affectedGroupIds.length > 0) {
+                    const gSet = new Set(targets.affectedGroupIds);
+                    setGroupSessions((prev) =>
+                      prev.map((g) => (gSet.has(g.id) ? { ...g, ltmLastSummarizedCount: 0 } : g))
+                    );
+                  }
+                  void clearPersistentEmbeddingCache().catch(() => undefined);
                   scheduleImmediateDeleteFlush();
                 }}
                 onImportMemories={(nodes) =>
@@ -5225,6 +5550,10 @@ export default function App() {
                 }}
                 settings={settings}
                 onUpdateSettings={updateSettings}
+                risuModules={risuModules}
+                onAddRisuModule={handleAddRisuModule}
+                onUpdateRisuModule={handleUpdateRisuModule}
+                onDeleteRisuModule={handleDeleteRisuModule}
               />
             ) : (
               <OtaSlotInstallCard
@@ -5382,13 +5711,19 @@ export default function App() {
                     setActiveGroupId('');
                   }
                   if (clearLtm) {
+                    if (ltmMemories.length > 0) {
+                      recordSyncDeletions(ltmMemories.map((m) => ({ namespace: 'ltm' as const, id: m.id })));
+                      scheduleImmediateDeleteFlush();
+                    }
                     setLtmMemories([]);
+                    void clearPersistentEmbeddingCache().catch(() => undefined);
                   }
                 }}
                 onClearSavedTokens={() => {
                   void clearTokensFromDevice();
                   updateSettings({
                     llmAccessToken: '',
+                    providerApiKeys: {},
                     sdAccessToken: '',
                     imageAccessToken: '',
                     novelAiAccessToken: '',
@@ -5397,6 +5732,12 @@ export default function App() {
                     customImageAccessToken: '',
                     hfToken: '',
                     civitaiToken: '',
+                    voiceRouting: settings.voiceRouting
+                      ? { ...settings.voiceRouting, elevenLabsApiKey: '' }
+                      : settings.voiceRouting,
+                    embeddingRouting: settings.embeddingRouting
+                      ? { ...settings.embeddingRouting, customApiKey: '' }
+                      : settings.embeddingRouting,
                   });
                 }}
                 onOpenChat={() => navigateToTab('chat')}

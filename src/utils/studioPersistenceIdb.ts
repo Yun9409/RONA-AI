@@ -42,6 +42,7 @@ export const PERSIST_KEYS = {
   WORKSHOP_COPILOT: 'workshop_copilot',
   CUSTOM_AGENTS: 'custom_agents',
   CUSTOM_SKILLS: 'custom_skills',
+  RISU_MODULES: 'risu_modules',
 } as const;
 
 let dbPromise: Promise<IDBDatabase> | null = null;

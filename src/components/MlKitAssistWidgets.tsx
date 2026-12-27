@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type {
   CharacterCard,
+  ChatEmotionState,
   EngineSettings,
   LocalModel,
   MlKitGenAiFeatureId,
@@ -544,6 +545,7 @@ interface MlKitTtsButtonProps {
   settings: EngineSettings;
   character?: CharacterCard;
   models?: LocalModel[];
+  emotion?: ChatEmotionState | null;
   locale?: string;
   compact?: boolean;
   onNotice?: (msg: string) => void;
@@ -556,6 +558,7 @@ export const MlKitTtsButton: React.FC<MlKitTtsButtonProps> = ({
   settings,
   character,
   models,
+  emotion,
   compact = false,
   onNotice,
   className = '',
@@ -590,6 +593,7 @@ export const MlKitTtsButton: React.FC<MlKitTtsButtonProps> = ({
         settings,
         character,
         models,
+        emotion,
       });
     } catch (err) {
       onNotice?.(err instanceof Error ? err.message : formatMlKitError(err));

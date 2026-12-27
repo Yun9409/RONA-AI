@@ -131,6 +131,7 @@ const SLOT_LABELS: Record<RonaModuleSlot, string> = {
   workshop: '공방',
   group_chat: '그룹 대화',
   presets: '프리셋',
+  asset_studio: '에셋 스튜디오',
   device_sync: '서버 · 기기 연동',
 };
 
@@ -152,6 +153,7 @@ const SLOT_DEFAULT_ICON: Record<RonaModuleSlot, CartridgeIconKey> = {
   workshop: 'book',
   group_chat: 'users',
   presets: 'sliders',
+  asset_studio: 'palette',
   device_sync: 'layers',
 };
 
@@ -173,6 +175,7 @@ const SLOT_DEFAULT_ACCENT: Record<RonaModuleSlot, string> = {
   workshop: '#F59E0B',
   group_chat: '#10B981',
   presets: '#0D9488',
+  asset_studio: '#D946EF',
   device_sync: '#0284C7',
 };
 
@@ -183,6 +186,7 @@ const BUILTIN_CORE_ORDER = [
   'pack-ltm',
   'pack-image',
   'pack-group',
+  'pack-asset-studio',
 ];
 
 const BUILTIN_CORE_DISPLAY_NAMES: Record<string, string> = {
@@ -192,6 +196,7 @@ const BUILTIN_CORE_DISPLAY_NAMES: Record<string, string> = {
   'pack-ltm': '장기 기억 · 문서',
   'pack-image': '갤러리',
   'pack-group': '그룹 대화',
+  'pack-asset-studio': '에셋 스튜디오',
 };
 
 const VALID_CARTRIDGE_ICON_KEYS = new Set<CartridgeIconKey>([
@@ -214,6 +219,7 @@ const VALID_CARTRIDGE_ICON_KEYS = new Set<CartridgeIconKey>([
   'sliders',
   'bot',
   'mic',
+  'palette',
 ]);
 
 function resolveModuleIconKey(raw?: string, slot?: RonaModuleSlot): CartridgeIconKey {
@@ -568,6 +574,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
       'pack-ltm': 'memory_docs',
       'pack-image': 'gallery',
       'pack-group': 'group_chat',
+      'pack-asset-studio': 'asset_studio',
     };
     const slot = slotMap[pack.id];
     if (slot && onOpenSlot) {

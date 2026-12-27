@@ -422,6 +422,17 @@ export const CartridgeIcon: React.FC<CartridgeIconProps> = ({
         </svg>
       );
 
+    case 'palette':
+      return (
+        <svg {...shared}>
+          <path d="M12 3.5a8.5 8.5 0 1 0 0 17h1.4a2.2 2.2 0 0 0 2.2-2.2c0-.56-.22-1.08-.6-1.46a2.1 2.1 0 0 1 1.48-3.58h1.52A2.5 2.5 0 0 0 20.5 10.76 7.5 7.5 0 0 0 12 3.5Z" />
+          <circle cx="8.2" cy="10.2" r="1.1" fill="currentColor" stroke="none" />
+          <circle cx="11.4" cy="7.6" r="1.1" fill="currentColor" stroke="none" />
+          <circle cx="15.2" cy="8.8" r="1.1" fill="currentColor" stroke="none" />
+          <circle cx="7.8" cy="14" r="1.1" fill="currentColor" stroke="none" />
+        </svg>
+      );
+
     case 'terminal':
       return (
         <svg {...shared}>

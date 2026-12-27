@@ -57,6 +57,7 @@ export type AppTab =
   | 'locale'
   | 'media'
   | 'voice_studio'
+  | 'asset_studio'
   | 'tag_dict'
   | 'models'
   | 'model_hub'
@@ -664,7 +665,39 @@ export interface CharacterCard {
   auxStatusMode: 'aux' | 'main' | 'off';
   /** Per-character Korean TTS & ElevenLabs zero-shot voice cloning profile */
   voiceProfile?: CharacterVoiceProfile;
+  /** Optional per-emotion expression portrait images (persisted independently in IDB) */
+  expressionImages?: Record<string, CharacterExpressionImage>;
+  /** Optional per-emotion voice sample overrides (single default voice works when omitted) */
+  emotionVoiceSamples?: Record<string, CharacterEmotionVoiceSample>;
   updatedAt?: string;
+}
+
+export interface CharacterExpressionImage {
+  emotionKey: string;
+  dataUrl: string;
+  label?: string;
+  prompt?: string;
+  expressionTags?: string;
+  seed?: number;
+  galleryItemId?: string;
+  updatedAt: string;
+}
+
+export interface CharacterEmotionVoiceSample {
+  emotionKey: string;
+  localVoiceBlobId?: string;
+  voiceBankId?: string;
+  sampleLabel?: string;
+  promptText?: string;
+  updatedAt?: string;
+}
+
+export interface ChatEmotionState {
+  key: string;
+  /** 0.1..1.0 */
+  intensity: number;
+  source?: 'tag' | 'fallback';
+  updatedAt?: number;
 }
 
 export interface CharacterAvatarPosition {
@@ -839,6 +872,8 @@ export interface ChatMessage {
   visionAnalysis?: VisionReversePromptResult;
   /** PocketRisu per-message context exclusion (still shown in UI, skipped from LLM prompt) */
   disabled?: boolean;
+  /** Parsed emotion signal for this assistant turn */
+  emotion?: ChatEmotionState;
   statusCard?: {
     location: string;
     time: string;
@@ -874,6 +909,8 @@ export interface ChatSession {
   deletedMessages?: Record<string, number>;
   /** Conversation clear cutoff timestamp (ms) for LWW sync */
   clearedBeforeTs?: number;
+  /** Emotional continuity state carried from the previous assistant turn */
+  lastEmotion?: ChatEmotionState;
 }
 
 export type ChatColorPresetId =
@@ -1276,6 +1313,10 @@ export interface EngineSettings {
   compactAppIcons?: boolean;
   hapticsEnabled?: boolean;
   showSensitiveContent?: boolean;
+  /** Enable expanded emotion signal protocol, aura tint & expression auto-switching (default: true) */
+  emotionEngineEnabled?: boolean;
+  /** Enable subtle breathing cadence at '...' pauses during live chat streaming (default: true) */
+  emotionTypingBreathEnabled?: boolean;
   autoCheckUpdates?: boolean;
   visionAccelerator?: 'auto' | 'gpu' | 'npu' | 'cpu';
   visionMaxImagePx?: number;

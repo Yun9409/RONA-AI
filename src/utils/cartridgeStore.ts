@@ -168,6 +168,19 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     createdAt: 'builtin',
   },
   {
+    id: 'pack-asset-studio',
+    name: '에셋 스튜디오',
+    subtitle: '캐릭터 표정 · 에셋 번들 일괄 생성',
+    version: 'builtin',
+    author: 'RONA',
+    kind: 'builtin_asset_studio',
+    icon: 'palette',
+    accent: '#D946EF',
+    mounted: false,
+    builtin: true,
+    createdAt: 'builtin',
+  },
+  {
     id: 'pack-tag-dict',
     name: '한국어 태그 사전',
     subtitle: '한글·영문 태그 검색 · 커스텀 태그',
@@ -623,6 +636,7 @@ const VALID_ICONS: CartridgeIconKey[] = [
   'languages',
   'film',
   'mic',
+  'palette',
 ];
 
 function resolveSafeCustomPackId(rawId: unknown, prefix = 'pack-custom'): string {
@@ -661,6 +675,7 @@ export const BUILTIN_CORE_MINIAPP_IDS = new Set<string>([
   'pack-ltm',
   'pack-image',
   'pack-group',
+  'pack-asset-studio',
 ]);
 
 export const BUILTIN_CORE_MINIAPP_MODULE_IDS = new Set<string>([
@@ -670,6 +685,7 @@ export const BUILTIN_CORE_MINIAPP_MODULE_IDS = new Set<string>([
   'rona-mod-memory-docs',
   'rona-mod-gallery',
   'rona-mod-group-chat',
+  'rona-mod-asset-studio',
 ]);
 
 export function isBuiltinCoreMiniAppId(id: string): boolean {
@@ -755,6 +771,7 @@ const CONCISE_SLOT_SUBTITLES: Record<string, string> = {
   memory_docs: '기억 별자리 · 한국어 참조 문서',
   'memory-docs': '기억 별자리 · 한국어 참조 문서',
   presets: '프롬프트 블록 · 샘플링 · 정규식',
+  asset_studio: '캐릭터 표정 · 에셋 번들 일괄 생성',
   device_sync: 'PC 서버 · 모바일 노드 · 동기화',
 };
 
@@ -775,6 +792,7 @@ const CONCISE_MODULE_ID_SUBTITLES: Record<string, string> = {
   'rona-mod-presets': '프롬프트 블록 · 샘플링 · 정규식',
   'rona-mod-device-sync': 'PC 서버 · 모바일 노드 · 동기화',
   'rona-mod-gallery': '생성 이미지 · 영상 통합 보관함',
+  'rona-mod-asset-studio': '캐릭터 표정 · 에셋 번들 일괄 생성',
 };
 
 export function resolveRonaModuleTileSubtitle(

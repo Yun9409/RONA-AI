@@ -262,6 +262,7 @@ const VALID_MODULE_SLOTS = new Set<RonaModuleSlot>([
   'workshop',
   'group_chat',
   'presets',
+  'asset_studio',
   'device_sync',
 ]);
 

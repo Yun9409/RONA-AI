@@ -70,6 +70,7 @@ import {
   loadCharAvatarsOnlyFromIdb,
   loadSingleCharAssetsFromIdb,
   saveCharAssetsToIdb,
+  saveCharExpressionImagesToIdb,
   updateCharAvatarInIdb,
   upsertCharAssetInIdb,
 } from './utils/assetStore';
@@ -91,6 +92,9 @@ const UnifiedGalleryView = lazy(() =>
 );
 const CharacterWorkshopView = lazy(() =>
   import('./components/CharacterWorkshopView').then((m) => ({ default: m.CharacterWorkshopView }))
+);
+const AssetStudioView = lazy(() =>
+  import('./components/AssetStudioView').then((m) => ({ default: m.AssetStudioView }))
 );
 const QuickModelRoutingSheet = lazy(() =>
   import('./components/QuickModelRoutingSheet').then((m) => ({ default: m.QuickModelRoutingSheet }))
@@ -491,6 +495,7 @@ const APP_TITLES: Record<Exclude<AppTab, 'pack'>, string> = {
   sd_studio: 'Lana',
   webui: '웹 스튜디오',
   workshop: '공방',
+  asset_studio: '에셋 스튜디오',
   rpgmaker: '게임',
   locale: '언어 복구',
   media: '미디어',
@@ -681,6 +686,10 @@ export default function App() {
   );
   const groupInstalled = useMemo(
     () => isBuiltinMiniAppInstalled(cartridges, 'pack-group'),
+    [cartridges]
+  );
+  const assetStudioInstalled = useMemo(
+    () => isBuiltinMiniAppInstalled(cartridges, 'pack-asset-studio'),
     [cartridges]
   );
   const lanaModuleInstalled = useMemo(
@@ -1934,18 +1943,30 @@ export default function App() {
     }
   }, [settings.language]);
 
-  // On-demand CharX/PNG asset hydration: load heavy base64 assets ONLY for the active character
-  // when inside Chat or Workshop, and release inactive characters' asset arrays from RAM (kept safely in IDB).
+  // On-demand CharX/PNG asset & expression portrait hydration: load heavy base64 assets ONLY for the active character
+  // when inside Chat, Workshop, or Asset Studio, and release inactive characters' heavy media from RAM (kept safely in IDB).
   useEffect(() => {
     if (!storageHydrated || !activeCharId) return;
-    const needsAssets = activeTab === 'chat' || activeTab === 'workshop';
+    const needsAssets =
+      activeTab === 'chat' || activeTab === 'workshop' || activeTab === 'asset_studio';
     if (!needsAssets) {
       hydratedAssetCharIdRef.current = null;
       setCharacters((prev) => {
-        if (!prev.some((c) => c.assets.length > 0)) return prev;
+        if (
+          !prev.some(
+            (c) =>
+              c.assets.length > 0 ||
+              (c.expressionImages && Object.keys(c.expressionImages).length > 0)
+          )
+        ) {
+          return prev;
+        }
         return prev.map((c) => {
-          if (c.assets.length > 0) {
-            return { ...c, assets: [] };
+          if (
+            c.assets.length > 0 ||
+            (c.expressionImages && Object.keys(c.expressionImages).length > 0)
+          ) {
+            return { ...c, assets: [], expressionImages: undefined };
           }
           return c;
         });
@@ -1964,15 +1985,34 @@ export default function App() {
         let changed = false;
         const next = prev.map((c) => {
           if (c.id === activeCharId) {
-            if (media && media.assets.length > 0 && c.assets.length === 0) {
+            const needAssetsHydrate = Boolean(
+              media && media.assets.length > 0 && c.assets.length === 0
+            );
+            const needExprHydrate = Boolean(
+              media?.expressionImages &&
+                Object.keys(media.expressionImages).length > 0 &&
+                (!c.expressionImages || Object.keys(c.expressionImages).length === 0)
+            );
+            if (needAssetsHydrate || needExprHydrate) {
               changed = true;
-              return { ...c, avatar: media.avatar || c.avatar, assets: media.assets };
+              return {
+                ...c,
+                avatar: media?.avatar || c.avatar,
+                assets: needAssetsHydrate && media ? media.assets : c.assets,
+                expressionImages:
+                  needExprHydrate && media?.expressionImages
+                    ? media.expressionImages
+                    : c.expressionImages,
+              };
             }
             return c;
           }
-          if (c.assets.length > 0) {
+          if (
+            c.assets.length > 0 ||
+            (c.expressionImages && Object.keys(c.expressionImages).length > 0)
+          ) {
             changed = true;
-            return { ...c, assets: [] };
+            return { ...c, assets: [], expressionImages: undefined };
           }
           return c;
         });
@@ -2077,10 +2117,24 @@ export default function App() {
     const onCleanup = (ev: Event) => {
       releaseDormantRisuSafely(ev.type === 'kora:engine-memory-trim');
       setCharacters((prev) => {
-        const keepId = activeTab === 'chat' || activeTab === 'workshop' ? activeCharId : '';
+        const keepId =
+          activeTab === 'chat' || activeTab === 'workshop' || activeTab === 'asset_studio'
+            ? activeCharId
+            : '';
         if (!keepId) hydratedAssetCharIdRef.current = null;
-        return prev.some((c) => c.id !== keepId && c.assets.length > 0)
-          ? prev.map((c) => (c.id !== keepId && c.assets.length > 0 ? { ...c, assets: [] } : c))
+        return prev.some(
+          (c) =>
+            c.id !== keepId &&
+            (c.assets.length > 0 ||
+              (c.expressionImages && Object.keys(c.expressionImages).length > 0))
+        )
+          ? prev.map((c) =>
+              c.id !== keepId &&
+              (c.assets.length > 0 ||
+                (c.expressionImages && Object.keys(c.expressionImages).length > 0))
+                ? { ...c, assets: [], expressionImages: undefined }
+                : c
+            )
           : prev;
       });
     };
@@ -2120,6 +2174,7 @@ export default function App() {
       const compactCharacters = snap.characters.map((c) => ({
         ...c,
         avatar: c.avatar.length > 220_000 ? '' : c.avatar,
+        expressionImages: undefined,
         comfyWorkflowJson:
           c.comfyWorkflowJson && c.comfyWorkflowJson.length > 120_000
             ? undefined
@@ -2160,10 +2215,12 @@ export default function App() {
     const savedAt = saveFastSettingsMirror(sanitizedSettings);
     lastSettingsSavedAtRef.current = savedAt;
 
-    // 1. Primary unlimited persistence in IndexedDB (character media assets live in kora_studio_assets_v1
-    //    to avoid duplicating 100MB+ base64 arrays in STUDIO_CORE & keeping boot RAM lightweight)
+    // 1. Primary unlimited persistence in IndexedDB (character media assets & expression portraits live in
+    //    kora_studio_assets_v1 to avoid duplicating 100MB+ base64 arrays in STUDIO_CORE & keeping boot RAM lightweight)
     const lightCharacters = characters.map((c) =>
-      c.assets.length > 0 ? { ...c, assets: [] } : c
+      c.assets.length > 0 || (c.expressionImages && Object.keys(c.expressionImages).length > 0)
+        ? { ...c, assets: [], expressionImages: undefined }
+        : c
     );
     const fullPayload = {
       characters: lightCharacters,
@@ -2812,6 +2869,9 @@ export default function App() {
           setWorkshopInitialTab('character');
           navigateToTab('workshop');
           return;
+        case 'builtin_asset_studio':
+          navigateToTab('asset_studio');
+          return;
         case 'builtin_group':
           navigateToTab('group');
           return;
@@ -2888,6 +2948,7 @@ export default function App() {
           'pack-ltm': 'ltm',
           'pack-image': 'image',
           'pack-group': 'group',
+          'pack-asset-studio': 'asset_studio',
         };
         const closedTab = packToTab[id];
         if (closedTab && activeTabRef.current === closedTab) {
@@ -3230,6 +3291,9 @@ export default function App() {
         case 'workshop':
           navigateToTab('workshop');
           return;
+        case 'asset_studio':
+          navigateToTab('asset_studio');
+          return;
         case 'tag_dict':
           navigateToTab('tag_dict');
           return;
@@ -3292,10 +3356,21 @@ export default function App() {
     clearSyncTombstone('characters', `char:${card.id}`);
     const stampedCard: CharacterCard = { ...card, updatedAt: new Date().toISOString() };
     setCharacters((prev) => [stampedCard, ...prev]);
-    if (stampedCard.assets.length > 0 || stampedCard.avatar.length > 50_000) {
-      void saveCharAssetsToIdb(stampedCard.id, stampedCard.assets, stampedCard.avatar).then(() => {
+    if (
+      stampedCard.assets.length > 0 ||
+      stampedCard.avatar.length > 50_000 ||
+      (stampedCard.expressionImages && Object.keys(stampedCard.expressionImages).length > 0)
+    ) {
+      void saveCharAssetsToIdb(
+        stampedCard.id,
+        stampedCard.assets,
+        stampedCard.avatar,
+        stampedCard.expressionImages
+      ).then(() => {
         if (
-          (activeTabRef.current === 'chat' || activeTabRef.current === 'workshop') &&
+          (activeTabRef.current === 'chat' ||
+            activeTabRef.current === 'workshop' ||
+            activeTabRef.current === 'asset_studio') &&
           activeCharIdRef.current === stampedCard.id
         ) {
           hydratedAssetCharIdRef.current = stampedCard.id;
@@ -3530,8 +3605,11 @@ export default function App() {
         setCharacters(normalizedCharacters);
         setActiveCharId(normalizedCharacters[0].id);
         for (const card of normalizedCharacters) {
-          if (card.assets.length > 0 || card.avatar) {
-            void saveCharAssetsToIdb(card.id, card.assets, card.avatar);
+          const hasExpr = Boolean(
+            card.expressionImages && Object.keys(card.expressionImages).length > 0
+          );
+          if (card.assets.length > 0 || card.avatar || hasExpr) {
+            void saveCharAssetsToIdb(card.id, card.assets, card.avatar, card.expressionImages);
           } else {
             void deleteCharAssetsFromIdb(card.id);
           }
@@ -3682,22 +3760,33 @@ export default function App() {
   const persistCharacterUpdate = useCallback((rawCard: CharacterCard) => {
     const card: CharacterCard = { ...rawCard, updatedAt: new Date().toISOString() };
     const isHydrated = hydratedAssetCharIdRef.current === card.id;
+    const hasExpressions = Boolean(
+      card.expressionImages && Object.keys(card.expressionImages).length > 0
+    );
+    const inMediaTab =
+      activeTabRef.current === 'chat' ||
+      activeTabRef.current === 'workshop' ||
+      activeTabRef.current === 'asset_studio';
+
     if (isHydrated) {
       setCharacters((prev) =>
         prev.map((c) => (c.id === card.id ? card : c))
       );
-      if (card.assets.length === 0 && !card.avatar) {
+      if (card.assets.length === 0 && !card.avatar && !hasExpressions) {
         void deleteCharAssetsFromIdb(card.id);
       } else {
-        void saveCharAssetsToIdb(card.id, card.assets, card.avatar);
+        void saveCharAssetsToIdb(
+          card.id,
+          card.assets,
+          card.avatar,
+          card.expressionImages
+        );
       }
       return;
     }
 
     if (card.assets.length > 0) {
-      const canHoldAssets =
-        (activeTabRef.current === 'chat' || activeTabRef.current === 'workshop') &&
-        activeCharIdRef.current === card.id;
+      const canHoldAssets = inMediaTab && activeCharIdRef.current === card.id;
       if (canHoldAssets) {
         setCharacters((prev) =>
           prev.map((c) => (c.id === card.id ? card : c))
@@ -3721,23 +3810,47 @@ export default function App() {
           ),
           ...card.assets,
         ];
+        const mergedExpressions = card.expressionImages ?? existing?.expressionImages;
         if (
-          (activeTabRef.current === 'chat' || activeTabRef.current === 'workshop') &&
+          (activeTabRef.current === 'chat' ||
+            activeTabRef.current === 'workshop' ||
+            activeTabRef.current === 'asset_studio') &&
           activeCharIdRef.current === card.id
         ) {
           hydratedAssetCharIdRef.current = card.id;
           setCharacters((prev) =>
-            prev.map((c) => (c.id === card.id ? { ...c, assets: mergedAssets } : c))
+            prev.map((c) =>
+              c.id === card.id
+                ? { ...c, assets: mergedAssets, expressionImages: mergedExpressions }
+                : c
+            )
           );
         }
-        void saveCharAssetsToIdb(card.id, mergedAssets, card.avatar || existing?.avatar || '');
+        void saveCharAssetsToIdb(
+          card.id,
+          mergedAssets,
+          card.avatar || existing?.avatar || '',
+          mergedExpressions
+        );
       });
     } else {
-      // Never wipe existing IDB assets when metadata updates arrive before asset hydration finishes
+      // Never wipe existing IDB assets when metadata or expression updates arrive before hydration finishes
       setCharacters((prev) =>
-        prev.map((c) => (c.id === card.id ? { ...card, assets: c.assets } : c))
+        prev.map((c) =>
+          c.id === card.id
+            ? {
+                ...card,
+                assets: c.assets,
+                expressionImages: card.expressionImages ?? c.expressionImages,
+              }
+            : c
+        )
       );
-      void updateCharAvatarInIdb(card.id, card.avatar);
+      if (card.expressionImages !== undefined) {
+        void saveCharExpressionImagesToIdb(card.id, card.expressionImages);
+      } else {
+        void updateCharAvatarInIdb(card.id, card.avatar);
+      }
     }
   }, []);
 
@@ -3767,6 +3880,7 @@ export default function App() {
     sd_studio: 'Lana',
     webui: '웹 스튜디오',
     workshop: t('app.workshop'),
+    asset_studio: '에셋 스튜디오',
     rpgmaker: t('app.rpgmaker'),
     locale: t('app.locale'),
     media: t('app.media'),
@@ -3819,6 +3933,7 @@ export default function App() {
     activeTab === 'chat' ||
     activeTab === 'group' ||
     activeTab === 'store' ||
+    (activeTab === 'asset_studio' && assetStudioInstalled) ||
     activeTab === 'settings' ||
     activeTab === 'models';
 
@@ -4192,6 +4307,9 @@ export default function App() {
                   setWorkshopInitialTab('character');
                   navigateToTab('workshop');
                 }}
+                onOpenAssetStudio={
+                  assetStudioInstalled ? () => navigateToTab('asset_studio') : undefined
+                }
                 onOpenLtm={(sessionId) => {
                   setLtmInitialSessionId(sessionId || null);
                   navigateToTab('ltm');
@@ -4584,6 +4702,9 @@ export default function App() {
                 onOpenSettings={() => navigateToTab('settings')}
                 onOpenModels={() => navigateToTab('models')}
                 onOpenQuickModelRouting={() => setQuickModelRoutingOpen(true)}
+                onOpenAssetStudio={
+                  assetStudioInstalled ? () => navigateToTab('asset_studio') : undefined
+                }
               />
             ) : (
               <OtaSlotInstallCard
@@ -4592,6 +4713,34 @@ export default function App() {
                 description="공방 미니앱을 설치하면 AI 상담으로 캐릭터·세계관·로어북을 제작하고 편집할 수 있습니다."
                 isBuiltinFeature
                 onInstallBuiltin={() => handleSetCartridgeMounted('pack-workshop', true)}
+                onGoHome={() => navigateToTab('home')}
+                onOpenStore={() => setVaultOpen(true)}
+              />
+            )}
+          </KeepAliveTabLayer>
+        )}
+
+        {mountedTabSet.has('asset_studio') && (
+          <KeepAliveTabLayer active={activeTab === 'asset_studio'}>
+            {assetStudioInstalled ? (
+              <AssetStudioView
+                characters={characters}
+                activeCharId={activeCharId}
+                onSelectChar={setActiveCharId}
+                onUpdateCharacter={persistCharacterUpdate}
+                settings={settings}
+                lanaInstalled={lanaModuleInstalled}
+                onOpenStore={() => setVaultOpen(true)}
+                onOpenLana={() => navigateToTab('sd_studio')}
+                onBack={() => stepBackNavigation('ui')}
+              />
+            ) : (
+              <OtaSlotInstallCard
+                slot="asset_studio"
+                title="에셋 스튜디오"
+                description="에셋 스튜디오 미니앱을 설치하면 캐릭터의 외형과 의상을 고정한 채 다양한 표정·에셋 번들을 한 번에 제작할 수 있습니다."
+                isBuiltinFeature
+                onInstallBuiltin={() => handleSetCartridgeMounted('pack-asset-studio', true)}
                 onGoHome={() => navigateToTab('home')}
                 onOpenStore={() => setVaultOpen(true)}
               />

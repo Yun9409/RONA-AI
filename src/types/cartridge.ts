@@ -15,6 +15,7 @@ export type CartridgeKind =
   | 'builtin_locale'
   | 'builtin_media'
   | 'builtin_voice_studio'
+  | 'builtin_asset_studio'
   | 'builtin_tag_dict'
   | 'custom_endpoint'
   | 'custom_webapp';
@@ -38,7 +39,8 @@ export type CartridgeIconKey =
   | 'gamepad'
   | 'languages'
   | 'film'
-  | 'mic';
+  | 'mic'
+  | 'palette';
 
 export interface KoraCartridge {
   id: string;

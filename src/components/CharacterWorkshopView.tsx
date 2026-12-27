@@ -4,6 +4,7 @@ import {
   Bot,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Copy,
   Database,
@@ -15,6 +16,7 @@ import {
   Loader2,
   MessageSquare,
   MoreVertical,
+  Palette,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -200,6 +202,7 @@ interface CharacterWorkshopViewProps {
   onOpenSettings: () => void;
   onOpenModels: () => void;
   onOpenQuickModelRouting?: () => void;
+  onOpenAssetStudio?: () => void;
 }
 
 interface GeneratedCharacterDraft {
@@ -526,6 +529,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
   onOpenSettings,
   onOpenModels,
   onOpenQuickModelRouting,
+  onOpenAssetStudio,
 }) => {
   const activeChar = useMemo(
     () => characters.find((c) => c.id === activeCharId) || characters[0],
@@ -3745,6 +3749,9 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
               character={activeChar}
               settings={settings}
               onUpdateVoiceProfile={(voiceProfile) => updateCharField({ voiceProfile })}
+              onUpdateEmotionVoiceSamples={(emotionVoiceSamples) =>
+                updateCharField({ emotionVoiceSamples })
+              }
               onNotice={setNotice}
             />
 
@@ -3858,6 +3865,28 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 아래 외형과 의상은 채팅 LLM 컨텍스트에 포함되지 않고, 채팅 중 [장면 생성] 시 이미지 프롬프트에만 반영됩니다.
               </p>
+
+              {onOpenAssetStudio && (
+                <button
+                  type="button"
+                  data-testid="workshop-asset-studio-shortcut"
+                  onClick={onOpenAssetStudio}
+                  className="kora-glass-tile kora-press w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left border border-fuchsia-500/25 hover:border-fuchsia-500/45 transition-colors"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Palette className="w-4 h-4 text-fuchsia-500 shrink-0" />
+                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                      에셋 스튜디오에서 표정 번들 만들기
+                    </span>
+                    {Object.keys(activeChar.expressionImages || {}).length > 0 && (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-fuchsia-500/12 text-fuchsia-600 dark:text-fuchsia-300 shrink-0">
+                        {Object.keys(activeChar.expressionImages || {}).length}컷
+                      </span>
+                    )}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+              )}
 
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">

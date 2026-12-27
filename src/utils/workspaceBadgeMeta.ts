@@ -44,6 +44,8 @@ export function getWorkspaceBadgeMeta(
       return { bg: '#0EA5E9', meta: '음성 복제 · 모델' };
     case 'builtin_tag_dict':
       return { bg: '#14B8A6', meta: '태그 사전' };
+    case 'builtin_asset_studio':
+      return { bg: '#D946EF', meta: '표정 · 에셋 생성' };
     default:
       return { bg: fallbackAccent || '#4285F4', meta: '커스텀 앱' };
   }

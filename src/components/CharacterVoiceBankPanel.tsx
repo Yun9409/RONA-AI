@@ -24,7 +24,12 @@ import {
   type ElevenLabsModelChoice,
   type SpeechQuoteFilterChoice,
 } from '@rona/core-ai';
-import type { CharacterCard, EngineSettings } from '../types/studio';
+import type {
+  CharacterCard,
+  CharacterEmotionVoiceSample,
+  EngineSettings,
+} from '../types/studio';
+import { getAvailableEmotionDefinitions } from '../utils/emotionEngine';
 import {
   conditionAudioArrayBuffer,
   conditionAudioFileInBrowser,
@@ -57,6 +62,9 @@ interface CharacterVoiceBankPanelProps {
   character: CharacterCard;
   settings: EngineSettings;
   onUpdateVoiceProfile: (next: CharacterVoiceProfile | undefined) => void;
+  onUpdateEmotionVoiceSamples?: (
+    next: Record<string, CharacterEmotionVoiceSample> | undefined
+  ) => void;
   onUpdateSettings?: (patch: Partial<EngineSettings>) => void;
   onNotice?: (msg: string) => void;
 }
@@ -145,10 +153,15 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
   character,
   settings,
   onUpdateVoiceProfile,
+  onUpdateEmotionVoiceSamples,
   onUpdateSettings,
   onNotice,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const emotionSampleFileRef = useRef<HTMLInputElement | null>(null);
+  const [emotionSamplesOpen, setEmotionSamplesOpen] = useState(false);
+  const [uploadingEmotionKey, setUploadingEmotionKey] = useState<string | null>(null);
+  const pendingEmotionUploadKeyRef = useRef<string | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const rawBufferRef = useRef<{ buffer: ArrayBuffer; fileName: string; mimeType: string } | null>(null);
   const sampleDebounceRef = useRef<number | null>(null);
@@ -1577,6 +1590,207 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
           <span>이 캐릭터 답변 자동 음성 낭독</span>
         </label>
       </div>
+
+      {/* 5. (선택 옵션) 감정별 추가 목소리 샘플 */}
+      {onUpdateEmotionVoiceSamples && (() => {
+        const availableEmotions = getAvailableEmotionDefinitions({
+          showSensitiveContent: Boolean(settings.showSensitiveContent),
+        });
+        const emotionMap = character.emotionVoiceSamples || {};
+        const registeredCount = Object.values(emotionMap).filter(
+          (s) => Boolean(s?.localVoiceBlobId || s?.voiceBankId)
+        ).length;
+
+        const handlePickEmotionSampleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          const targetKey = pendingEmotionUploadKeyRef.current;
+          pendingEmotionUploadKeyRef.current = null;
+          if (!file || !targetKey) return;
+          setUploadingEmotionKey(targetKey);
+          try {
+            const conditioned = await conditionAudioFileInBrowser(file, {
+              fileName: file.name,
+              mimeType: file.type || '',
+            });
+            const emoDef = availableEmotions.find((d) => d.key === targetKey);
+            const registered = await registerConditionedVoice({
+              settings,
+              conditioned,
+              name: `${character.name} · ${emoDef?.shortLabelKo || targetKey}`,
+              fileName: file.name,
+              characterId: character.id,
+              promptText: '',
+            });
+            onUpdateEmotionVoiceSamples({
+              ...emotionMap,
+              [targetKey]: {
+                emotionKey: targetKey,
+                localVoiceBlobId: registered.localRecord.id,
+                voiceBankId: registered.pcEntry?.id,
+                sampleLabel: registered.pcEntry?.name || registered.localRecord.name,
+                promptText: registered.localRecord.promptText,
+                updatedAt: new Date().toISOString(),
+              },
+            });
+            await refreshVoiceBanks();
+            notify(`'${emoDef?.labelKo || targetKey}' 감정 음성 샘플을 등록했습니다.`);
+          } catch (err) {
+            notify(err instanceof Error ? err.message : '감정 음성 샘플 등록에 실패했습니다.');
+          } finally {
+            setUploadingEmotionKey(null);
+          }
+        };
+
+        const handleRemoveEmotionSample = (targetKey: string) => {
+          const next = { ...emotionMap };
+          delete next[targetKey];
+          onUpdateEmotionVoiceSamples(Object.keys(next).length > 0 ? next : undefined);
+          notify('해당 감정 음성 샘플을 해제했습니다. 기본 목소리로 발화합니다.');
+        };
+
+        const handleAssignExistingVoice = (targetKey: string, compositeVal: string) => {
+          if (!compositeVal) {
+            handleRemoveEmotionSample(targetKey);
+            return;
+          }
+          const [kind, id] = compositeVal.split('::');
+          if (kind === 'local') {
+            const hit = localVoices.find((v) => v.id === id);
+            if (!hit) return;
+            onUpdateEmotionVoiceSamples({
+              ...emotionMap,
+              [targetKey]: {
+                emotionKey: targetKey,
+                localVoiceBlobId: hit.id,
+                voiceBankId: hit.pcVoiceBankId,
+                sampleLabel: hit.name,
+                promptText: hit.promptText,
+                updatedAt: new Date().toISOString(),
+              },
+            });
+          } else if (kind === 'pc') {
+            const hit = pcVoices.find((v) => v.id === id);
+            if (!hit) return;
+            onUpdateEmotionVoiceSamples({
+              ...emotionMap,
+              [targetKey]: {
+                emotionKey: targetKey,
+                voiceBankId: hit.id,
+                sampleLabel: hit.name,
+                promptText: hit.promptText,
+                updatedAt: new Date().toISOString(),
+              },
+            });
+          }
+        };
+
+        return (
+          <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.08] space-y-2.5">
+            <input
+              ref={emotionSampleFileRef}
+              type="file"
+              accept="audio/*,.wav,.mp3,.m4a,.ogg"
+              className="hidden"
+              onChange={(e) => void handlePickEmotionSampleFile(e)}
+            />
+            <button
+              type="button"
+              onClick={() => setEmotionSamplesOpen((v) => !v)}
+              className="w-full flex items-center justify-between gap-2 text-left py-1"
+            >
+              <div className="min-w-0">
+                <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  감정별 추가 목소리 샘플{registeredCount > 0 ? ` · ${registeredCount}개 등록` : ''}
+                </span>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  등록하지 않아도 기본 목소리 1개로 모든 감정이 자연스럽게 동작합니다.
+                </p>
+              </div>
+              {emotionSamplesOpen ? (
+                <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+              )}
+            </button>
+
+            {emotionSamplesOpen && (
+              <div className="space-y-1.5 max-h-72 overflow-y-auto pr-0.5">
+                {availableEmotions.map((emo) => {
+                  const assigned = emotionMap[emo.key];
+                  const selectedValue = assigned?.localVoiceBlobId
+                    ? `local::${assigned.localVoiceBlobId}`
+                    : assigned?.voiceBankId
+                      ? `pc::${assigned.voiceBankId}`
+                      : '';
+                  const isBusy = uploadingEmotionKey === emo.key;
+                  return (
+                    <div
+                      key={emo.key}
+                      className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200/70 dark:border-white/[0.08] bg-black/[0.02] dark:bg-white/[0.025] px-2.5 py-2"
+                    >
+                      <div className="min-w-[104px] flex-1">
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 block truncate">
+                          {emo.labelKo}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-400">
+                          {emo.key}
+                        </span>
+                      </div>
+                      <select
+                        aria-label={`${emo.labelKo} 감정 음성 선택`}
+                        value={selectedValue}
+                        onChange={(e) => handleAssignExistingVoice(emo.key, e.target.value)}
+                        className="kora-input h-8 px-2 rounded-lg text-[11px] text-slate-800 dark:text-slate-100 max-w-[165px]"
+                      >
+                        <option value="">기본 목소리 사용</option>
+                        {localVoices.map((lv) => (
+                          <option key={`local-${lv.id}`} value={`local::${lv.id}`}>
+                            {lv.name}
+                          </option>
+                        ))}
+                        {pcVoices
+                          .filter((pv) => !localVoices.some((lv) => lv.pcVoiceBankId === pv.id))
+                          .map((pv) => (
+                            <option key={`pc-${pv.id}`} value={`pc::${pv.id}`}>
+                              PC · {pv.name}
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => {
+                          pendingEmotionUploadKeyRef.current = emo.key;
+                          emotionSampleFileRef.current?.click();
+                        }}
+                        className="kora-btn-glass h-8 px-2 rounded-lg text-[11px] font-medium text-sky-600 dark:text-sky-300 inline-flex items-center gap-1 shrink-0"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Upload className="w-3 h-3" />
+                        )}
+                        <span>WAV</span>
+                      </button>
+                      {assigned && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveEmotionSample(emo.key)}
+                          aria-label={`${emo.labelKo} 샘플 해제`}
+                          className="kora-btn-glass h-8 w-8 rounded-lg inline-flex items-center justify-center text-rose-500 shrink-0"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </section>
   );
 };

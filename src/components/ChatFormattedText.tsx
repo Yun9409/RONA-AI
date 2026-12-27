@@ -15,6 +15,7 @@ import {
   type MarkdownBlock,
   type ResolvedChatColors,
 } from '../utils/chatFormatting';
+import { stripEmotionTags, stripEmotionTagsForStreaming } from '../utils/emotionEngine';
 
 export {
   CHAT_COLOR_PRESETS,
@@ -156,6 +157,7 @@ interface ChatFormattedTextProps {
   colors?: ChatTextColorSettings;
   theme?: 'dark' | 'light' | 'system';
   isUser?: boolean;
+  isStreaming?: boolean;
   className?: string;
   onGeneratePrompt?: (code: string) => void;
 }
@@ -165,13 +167,18 @@ export const ChatFormattedText: React.FC<ChatFormattedTextProps> = React.memo(({
   colors,
   theme = 'dark',
   isUser = false,
+  isStreaming = false,
   className,
   onGeneratePrompt,
 }) => {
   const cfg = colors || DEFAULT_CHAT_TEXT_COLORS;
   const colorActive = cfg.enabled && (!isUser || cfg.applyToUserMessages);
 
-  const blocks = useMemo(() => parseMarkdownBlocks(text), [text]);
+  const sanitizedText = useMemo(
+    () => (isStreaming ? stripEmotionTagsForStreaming(text) : stripEmotionTags(text)),
+    [text, isStreaming]
+  );
+  const blocks = useMemo(() => parseMarkdownBlocks(sanitizedText), [sanitizedText]);
 
   const resolvedDark =
     theme === 'dark'

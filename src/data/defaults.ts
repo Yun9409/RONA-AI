@@ -439,6 +439,8 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   homeTileOpacity: 80,
   liquidGlassEnabled: true,
   smoothMotionEnabled: true,
+  emotionEngineEnabled: true,
+  emotionTypingBreathEnabled: true,
 
   // Granular Streaming, Connection & llama.cpp Diagnostics
   streamEnabled: true,

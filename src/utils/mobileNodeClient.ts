@@ -639,6 +639,9 @@ export function synthesizeSpeechViaPcServer(
     steps?: number;
     readNarration?: boolean;
     language?: string;
+    emotion?: string;
+    emotionIntensity?: number;
+    prosodyPause?: boolean;
   }
 ): Promise<{
   ok: boolean;

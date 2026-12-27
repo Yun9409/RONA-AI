@@ -1869,6 +1869,126 @@ input[type="range"].lana-range-slider::-moz-range-thumb {
   }
 }
 
+/* =====================================================================
+ * Emotion Expression Engine — Subtle Aurora Tint, Crossfade & Avatar FX
+ * ===================================================================== */
+
+.rona-chat-emotion-aura {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  transition: opacity 650ms ease, background 650ms ease;
+  will-change: opacity;
+}
+
+.rona-emo-crossfade-img {
+  transition: opacity 320ms ease-out;
+  will-change: opacity;
+}
+
+@keyframes ronaEmoBounce {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  45% {
+    transform: translate3d(0, -2px, 0) scale(1.03);
+  }
+}
+
+@keyframes ronaEmoBlush {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.035);
+  }
+}
+
+@keyframes ronaEmoTremble {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-1.4px, 0, 0);
+  }
+  40% {
+    transform: translate3d(1.4px, -0.4px, 0);
+  }
+  60% {
+    transform: translate3d(-1px, 0.4px, 0);
+  }
+  80% {
+    transform: translate3d(0.8px, 0, 0);
+  }
+}
+
+@keyframes ronaEmoDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, 1.8px, 0);
+  }
+}
+
+@keyframes ronaEmoVelvet {
+  0%, 100% {
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.028) rotate(-0.8deg);
+  }
+}
+
+@keyframes ronaTypingBreathPulse {
+  0%, 100% {
+    opacity: 0.32;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.08);
+  }
+}
+
+.rona-emo-motion-bounce {
+  animation: ronaEmoBounce 2.6s ease-in-out infinite;
+}
+
+.rona-emo-motion-blush {
+  animation: ronaEmoBlush 2.9s ease-in-out infinite;
+}
+
+.rona-emo-motion-tremble {
+  animation: ronaEmoTremble 0.46s ease-in-out 2;
+}
+
+.rona-emo-motion-drift {
+  animation: ronaEmoDrift 3.8s ease-in-out infinite;
+}
+
+.rona-emo-motion-cool {
+  transition: box-shadow 450ms ease, border-color 450ms ease;
+}
+
+.rona-emo-motion-velvet {
+  animation: ronaEmoVelvet 4.2s ease-in-out infinite;
+}
+
+.rona-typing-breath-dot {
+  animation: ronaTypingBreathPulse 1.05s ease-in-out infinite;
+}
+
+:root[data-smooth-motion="off"] .rona-emo-motion-bounce,
+:root[data-smooth-motion="off"] .rona-emo-motion-blush,
+:root[data-smooth-motion="off"] .rona-emo-motion-tremble,
+:root[data-smooth-motion="off"] .rona-emo-motion-drift,
+:root[data-smooth-motion="off"] .rona-emo-motion-velvet,
+:root[data-smooth-motion="off"] .rona-typing-breath-dot {
+  animation: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1881,7 +2001,13 @@ input[type="range"].lana-range-slider::-moz-range-thumb {
   .kora-caustic-orbit,
   .kora-caustic-swell,
   .kora-water-track,
-  .rona-hero-ring::before {
+  .rona-hero-ring::before,
+  .rona-emo-motion-bounce,
+  .rona-emo-motion-blush,
+  .rona-emo-motion-tremble,
+  .rona-emo-motion-drift,
+  .rona-emo-motion-velvet,
+  .rona-typing-breath-dot {
     animation: none !important;
   }
 }

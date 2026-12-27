@@ -1,0 +1,243 @@
+import {
+  clampEmotionIntensity,
+  getEmotionDefinition,
+  normalizeEmotionKey,
+  stripEmotionTags,
+} from './emotionEngine';
+
+export interface ProsodySegment {
+  text: string;
+  /** Natural breathing silence padding after this segment (0 or 200..450ms) */
+  pauseAfterMs: number;
+  boundaryKind: 'none' | 'ellipsis' | 'dash' | 'punct_shift';
+}
+
+export interface EmotionVoiceModulation {
+  emotionKey: string;
+  intensity: number;
+  /** Safe speed adjusted within ±5~10% of baseSpeed (clamped 0.5..2.0) */
+  speed: number;
+  /** Safe pitch adjusted within ±5~10% of basePitch (clamped 0.5..2.0) */
+  pitch: number;
+  /** Percentage delta applied to speed (-0.10..+0.10) */
+  speedDeltaRatio: number;
+  /** Percentage delta applied to pitch (-0.10..+0.10) */
+  pitchDeltaRatio: number;
+  /** ElevenLabs dynamic voice_settings tuning */
+  elevenLabs: {
+    stability: number;
+    style: number;
+    similarityBoost: number;
+    speed: number;
+  };
+  /** Base silence multiplier for prosody pauses (keeps final pause in 200..450ms) */
+  pauseScale: number;
+}
+
+interface RawVoiceProfile {
+  /** Signed ratio at intensity=1.0, strictly within [-0.10, +0.10] */
+  speedDelta: number;
+  /** Signed ratio at intensity=1.0, strictly within [-0.10, +0.10] */
+  pitchDelta: number;
+  stability: number;
+  style: number;
+  pauseScale: number;
+}
+
+const VOICE_PROFILES: Record<string, RawVoiceProfile> = {
+  neutral: { speedDelta: 0.0, pitchDelta: 0.0, stability: 0.56, style: 0.16, pauseScale: 1.0 },
+  happy: { speedDelta: 0.06, pitchDelta: 0.05, stability: 0.44, style: 0.44, pauseScale: 0.9 },
+  laugh: { speedDelta: 0.09, pitchDelta: 0.08, stability: 0.36, style: 0.58, pauseScale: 0.85 },
+  surprised: { speedDelta: 0.08, pitchDelta: 0.09, stability: 0.36, style: 0.55, pauseScale: 0.88 },
+  teasing: { speedDelta: 0.05, pitchDelta: 0.06, stability: 0.42, style: 0.48, pauseScale: 0.94 },
+  shy: { speedDelta: -0.06, pitchDelta: 0.03, stability: 0.48, style: 0.36, pauseScale: 1.12 },
+  love: { speedDelta: -0.05, pitchDelta: 0.03, stability: 0.48, style: 0.42, pauseScale: 1.1 },
+  sad: { speedDelta: -0.08, pitchDelta: -0.06, stability: 0.42, style: 0.48, pauseScale: 1.18 },
+  angry: { speedDelta: 0.06, pitchDelta: -0.04, stability: 0.35, style: 0.6, pauseScale: 0.88 },
+  contempt: { speedDelta: -0.06, pitchDelta: -0.07, stability: 0.7, style: 0.28, pauseScale: 1.08 },
+  serious: { speedDelta: -0.05, pitchDelta: -0.05, stability: 0.68, style: 0.24, pauseScale: 1.06 },
+  fear: { speedDelta: 0.05, pitchDelta: 0.06, stability: 0.38, style: 0.5, pauseScale: 0.95 },
+  sleepy: { speedDelta: -0.09, pitchDelta: -0.07, stability: 0.6, style: 0.28, pauseScale: 1.2 },
+  // Sensitive 7 emotions
+  seductive: { speedDelta: -0.08, pitchDelta: -0.06, stability: 0.52, style: 0.48, pauseScale: 1.2 },
+  flirty: { speedDelta: -0.04, pitchDelta: 0.04, stability: 0.44, style: 0.5, pauseScale: 1.05 },
+  flustered: { speedDelta: 0.05, pitchDelta: 0.05, stability: 0.38, style: 0.52, pauseScale: 1.05 },
+  mesmerized: { speedDelta: -0.08, pitchDelta: -0.04, stability: 0.54, style: 0.44, pauseScale: 1.18 },
+  pleading: { speedDelta: -0.05, pitchDelta: 0.05, stability: 0.4, style: 0.54, pauseScale: 1.12 },
+  intimate: { speedDelta: -0.09, pitchDelta: -0.05, stability: 0.56, style: 0.44, pauseScale: 1.22 },
+  afterglow: { speedDelta: -0.1, pitchDelta: -0.06, stability: 0.62, style: 0.34, pauseScale: 1.24 },
+};
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function round3(v: number): number {
+  return Math.round(v * 1000) / 1000;
+}
+
+/**
+ * Computes emotion-aware dynamic voice speed/pitch modulation strictly within
+ * safe ±10% of the user's baseline settings, plus ElevenLabs stability/style parameters.
+ */
+export function resolveEmotionVoiceModulation(params: {
+  emotionKey?: string | null;
+  intensity?: number | null;
+  baseSpeed?: number | null;
+  basePitch?: number | null;
+}): EmotionVoiceModulation {
+  const normKey = normalizeEmotionKey(params.emotionKey);
+  const intensity = clampEmotionIntensity(params.intensity, 0.72);
+  const baseSpeed =
+    typeof params.baseSpeed === 'number' && Number.isFinite(params.baseSpeed)
+      ? clamp(params.baseSpeed, 0.5, 2.0)
+      : 1.0;
+  const basePitch =
+    typeof params.basePitch === 'number' && Number.isFinite(params.basePitch)
+      ? clamp(params.basePitch, 0.5, 2.0)
+      : 1.0;
+
+  let profile = VOICE_PROFILES[normKey];
+  if (!profile) {
+    const def = getEmotionDefinition(normKey);
+    const parent = def.fallbackChain.find((fb) => Boolean(VOICE_PROFILES[fb])) || 'neutral';
+    profile = VOICE_PROFILES[parent] || VOICE_PROFILES.neutral;
+  }
+
+  // Smooth scaling by intensity (minimum 0.55 weight so moderate emotions are clearly audible)
+  const scale = normKey === 'neutral' ? 0 : 0.55 + 0.45 * intensity;
+  const speedDeltaRatio = clamp(profile.speedDelta * scale, -0.1, 0.1);
+  const pitchDeltaRatio = clamp(profile.pitchDelta * scale, -0.1, 0.1);
+
+  const speed = round3(clamp(baseSpeed * (1 + speedDeltaRatio), 0.5, 2.0));
+  const pitch = round3(clamp(basePitch * (1 + pitchDeltaRatio), 0.5, 2.0));
+
+  const neutralStab = VOICE_PROFILES.neutral.stability;
+  const neutralStyle = VOICE_PROFILES.neutral.style;
+  const stability = round3(
+    clamp(neutralStab + (profile.stability - neutralStab) * scale, 0.28, 0.82)
+  );
+  const style = round3(
+    clamp(neutralStyle + (profile.style - neutralStyle) * scale, 0.05, 0.72)
+  );
+
+  // ElevenLabs API accepts speed in [0.7, 1.2]
+  const elevenLabsSpeed = round3(clamp(speed, 0.7, 1.2));
+
+  return {
+    emotionKey: normKey,
+    intensity,
+    speed,
+    pitch,
+    speedDeltaRatio: round3(speedDeltaRatio),
+    pitchDeltaRatio: round3(pitchDeltaRatio),
+    elevenLabs: {
+      stability,
+      style,
+      similarityBoost: 0.78,
+      speed: elevenLabsSpeed,
+    },
+    pauseScale: profile.pauseScale,
+  };
+}
+
+function hasRealSpeechChars(text: string): boolean {
+  return /[가-힣a-zA-Z0-9]/.test(text);
+}
+
+/**
+ * Splits speakable text at natural prosody breathing boundaries (`...`, `…`, `—`, `--`,
+ * and `!`/`?` transitions) and attaches 200~450ms silence padding between segments.
+ * Never splits tiny fragments (< 2 speakable chars) so synthesis stays clean and natural.
+ */
+export function splitTextWithProsodyPauses(
+  rawText: string,
+  options: {
+    pauseScale?: number;
+    maxSegmentChars?: number;
+  } = {}
+): ProsodySegment[] {
+  const cleaned = stripEmotionTags(rawText).replace(/\s+/g, ' ').trim();
+  if (!cleaned || !hasRealSpeechChars(cleaned)) return [];
+
+  const pauseScale =
+    typeof options.pauseScale === 'number' && Number.isFinite(options.pauseScale)
+      ? clamp(options.pauseScale, 0.8, 1.3)
+      : 1.0;
+
+  // Match prosody break points:
+  // 1) Ellipsis (... or …) followed by more text
+  // 2) Em-dash / double hyphen (— or --)
+  // 3) Exclamation/question shift (! or ? followed by space and another clause)
+  const boundaryRe = /(\.{3,}|…+|—|--|[!?]+)(?=\s*[^\s])/g;
+
+  const rawParts: Array<{ text: string; kind: ProsodySegment['boundaryKind']; basePause: number }> = [];
+  let cursor = 0;
+  let m: RegExpExecArray | null;
+
+  while ((m = boundaryRe.exec(cleaned)) !== null) {
+    const token = m[1];
+    const tokenEnd = m.index + token.length;
+    const isDash = token === '—' || token === '--';
+    const isEllipsis = token.includes('…') || token.includes('...');
+    const isPunctShift = !isDash && !isEllipsis;
+
+    // For ! / ?, split only when followed by whitespace (avoid splitting mid-token)
+    if (isPunctShift) {
+      const nextChar = cleaned[tokenEnd] || '';
+      if (nextChar && !/[\s"'”’)\]]/.test(nextChar)) {
+        continue;
+      }
+    }
+
+    // Keep terminal punctuation attached to the preceding clause (except standalone dashes)
+    const sliceEnd = isDash ? m.index : tokenEnd;
+    const piece = cleaned.slice(cursor, sliceEnd).trim();
+    const rest = cleaned.slice(tokenEnd).trim();
+
+    if (!piece || !hasRealSpeechChars(piece) || !rest || !hasRealSpeechChars(rest)) {
+      continue;
+    }
+
+    // Avoid over-fragmenting very short 1-char interjections unless followed by ellipsis
+    const speakableLen = piece.replace(/[^가-힣a-zA-Z0-9]/g, '').length;
+    if (speakableLen < 2 && !isEllipsis) {
+      continue;
+    }
+
+    const basePause = isEllipsis ? 350 : isDash ? 300 : 240;
+    const kind: ProsodySegment['boundaryKind'] = isEllipsis
+      ? 'ellipsis'
+      : isDash
+        ? 'dash'
+        : 'punct_shift';
+
+    rawParts.push({ text: piece, kind, basePause });
+    cursor = tokenEnd;
+  }
+
+  const tail = cleaned.slice(cursor).trim();
+  if (tail && hasRealSpeechChars(tail)) {
+    rawParts.push({ text: tail, kind: 'none', basePause: 0 });
+  } else if (rawParts.length > 0) {
+    rawParts[rawParts.length - 1].kind = 'none';
+    rawParts[rawParts.length - 1].basePause = 0;
+  }
+
+  if (rawParts.length === 0) {
+    return [{ text: cleaned, pauseAfterMs: 0, boundaryKind: 'none' }];
+  }
+
+  return rawParts.map((part, idx) => {
+    const isLast = idx === rawParts.length - 1;
+    const pauseAfterMs =
+      isLast || part.basePause <= 0
+        ? 0
+        : Math.round(clamp(part.basePause * pauseScale, 200, 450));
+    return {
+      text: part.text,
+      pauseAfterMs,
+      boundaryKind: isLast ? 'none' : part.kind,
+    };
+  });
+}

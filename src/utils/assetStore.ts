@@ -1,4 +1,4 @@
-import type { CharxAsset } from '../types/studio';
+import type { CharacterExpressionImage, CharxAsset } from '../types/studio';
 
 const ASSET_DB_NAME = 'kora_studio_assets_v1';
 const ASSET_STORE_NAME = 'char_assets';
@@ -7,6 +7,7 @@ interface StoredCharMedia {
   charId: string;
   avatar: string;
   assets: CharxAsset[];
+  expressionImages?: Record<string, CharacterExpressionImage>;
   updatedAt: number;
 }
 
@@ -35,7 +36,8 @@ function openAssetDb(): Promise<IDBDatabase> {
 export async function saveCharAssetsToIdb(
   charId: string,
   assets: CharxAsset[],
-  avatar: string
+  avatar: string,
+  expressionImages?: Record<string, CharacterExpressionImage>
 ): Promise<void> {
   if (!charId) return;
   let db: IDBDatabase | null = null;
@@ -43,18 +45,73 @@ export async function saveCharAssetsToIdb(
     db = await openAssetDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db!.transaction(ASSET_STORE_NAME, 'readwrite');
-      const record: StoredCharMedia = {
-        charId,
-        avatar,
-        assets,
-        updatedAt: Date.now(),
+      const store = tx.objectStore(ASSET_STORE_NAME);
+      const getReq = store.get(charId);
+      getReq.onsuccess = () => {
+        const existing = getReq.result as StoredCharMedia | undefined;
+        const resolvedExpr =
+          expressionImages !== undefined ? expressionImages : existing?.expressionImages;
+        const record: StoredCharMedia = {
+          charId,
+          avatar,
+          assets,
+          ...(resolvedExpr && Object.keys(resolvedExpr).length > 0
+            ? { expressionImages: resolvedExpr }
+            : {}),
+          updatedAt: Date.now(),
+        };
+        store.put(record);
       };
-      tx.objectStore(ASSET_STORE_NAME).put(record);
+      getReq.onerror = () => reject(getReq.error);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
   } catch {
     // Ignore storage errors gracefully if private browsing restricts IDB
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+export async function saveCharExpressionImagesToIdb(
+  charId: string,
+  expressionImages: Record<string, CharacterExpressionImage>
+): Promise<void> {
+  if (!charId) return;
+  let db: IDBDatabase | null = null;
+  try {
+    db = await openAssetDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db!.transaction(ASSET_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(ASSET_STORE_NAME);
+      const getReq = store.get(charId);
+      getReq.onsuccess = () => {
+        const existing = getReq.result as StoredCharMedia | undefined;
+        const existingAssets = Array.isArray(existing?.assets) ? existing.assets : [];
+        const existingAvatar = existing?.avatar || '';
+        const hasExpr = Object.keys(expressionImages).length > 0;
+        if (!existingAvatar && existingAssets.length === 0 && !hasExpr) {
+          store.delete(charId);
+        } else {
+          store.put({
+            charId,
+            avatar: existingAvatar,
+            assets: existingAssets,
+            ...(hasExpr ? { expressionImages } : {}),
+            updatedAt: Date.now(),
+          } satisfies StoredCharMedia);
+        }
+      };
+      getReq.onerror = () => reject(getReq.error);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Ignore storage errors gracefully
   } finally {
     try {
       db?.close();
@@ -83,13 +140,16 @@ export async function updateCharAvatarInIdb(
       getReq.onsuccess = () => {
         const existing = getReq.result as StoredCharMedia | undefined;
         const existingAssets = Array.isArray(existing?.assets) ? existing.assets : [];
-        if (!avatar && existingAssets.length === 0) {
+        const existingExpr = existing?.expressionImages;
+        const hasExpr = Boolean(existingExpr && Object.keys(existingExpr).length > 0);
+        if (!avatar && existingAssets.length === 0 && !hasExpr) {
           store.delete(charId);
         } else {
           store.put({
             charId,
             avatar,
             assets: existingAssets,
+            ...(hasExpr ? { expressionImages: existingExpr } : {}),
             updatedAt: Date.now(),
           } satisfies StoredCharMedia);
         }
@@ -136,6 +196,9 @@ export async function upsertCharAssetInIdb(
           charId,
           avatar: existing?.avatar || '',
           assets: nextAssets,
+          ...(existing?.expressionImages && Object.keys(existing.expressionImages).length > 0
+            ? { expressionImages: existing.expressionImages }
+            : {}),
           updatedAt: Date.now(),
         } satisfies StoredCharMedia);
       };
@@ -236,7 +299,11 @@ export async function loadCharAvatarsOnlyFromIdb(): Promise<
  */
 export async function loadSingleCharAssetsFromIdb(
   charId: string
-): Promise<{ avatar: string; assets: CharxAsset[] } | null> {
+): Promise<{
+  avatar: string;
+  assets: CharxAsset[];
+  expressionImages?: Record<string, CharacterExpressionImage>;
+} | null> {
   if (!charId) return null;
   let db: IDBDatabase | null = null;
   try {
@@ -251,6 +318,9 @@ export async function loadSingleCharAssetsFromIdb(
     return {
       avatar: rec.avatar || '',
       assets: Array.isArray(rec.assets) ? rec.assets : [],
+      ...(rec.expressionImages && Object.keys(rec.expressionImages).length > 0
+        ? { expressionImages: rec.expressionImages }
+        : {}),
     };
   } catch {
     return null;

@@ -1,8 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Sparkles, User } from 'lucide-react';
 import type { AppThemeMode, CharacterAvatarPosition, ChatTextColorSettings } from '../types/studio';
-import { CharacterAvatar } from './CharacterAvatar';
+import { EmotionCharacterAvatar } from './CharacterAvatar';
 import { ChatFormattedText } from './ChatFormattedText';
+import {
+  stripEmotionTagsForStreaming,
+  type EmotionMotionVariant,
+} from '../utils/emotionEngine';
 
 export interface StreamingSnapshot {
   content: string;
@@ -130,6 +134,11 @@ interface StreamingAssistantBubbleProps {
   theme?: AppThemeMode;
   autoExpandThinking?: boolean;
   compactGroupStyle?: boolean;
+  emotionKey?: string;
+  emotionMotion?: EmotionMotionVariant;
+  emotionGlowColor?: string;
+  enableEmotionFx?: boolean;
+  typingBreathActive?: boolean;
   onContentTick?: () => void;
 }
 
@@ -149,6 +158,11 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
     theme = 'dark',
     autoExpandThinking = false,
     compactGroupStyle = false,
+    emotionKey,
+    emotionMotion,
+    emotionGlowColor,
+    enableEmotionFx = false,
+    typingBreathActive = false,
     onContentTick,
   }) => {
     const [snap, setSnap] = useState<StreamingSnapshot>(() => channel.getSnapshot());
@@ -172,6 +186,8 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
       }
     }, [snap.content, snap.thinking]);
 
+    const displayContent = stripEmotionTagsForStreaming(snap.content);
+
     const widthClass = compactGroupStyle
       ? bubbleWidth === 'compact'
         ? 'max-w-[74%] sm:max-w-[66%]'
@@ -189,10 +205,14 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
         <div className="flex gap-2.5 justify-start">
           <div className="shrink-0 mt-0.5">
             {avatar ? (
-              <CharacterAvatar
+              <EmotionCharacterAvatar
                 src={avatar}
                 alt={speakerName}
                 position={avatarPosition}
+                emotionKey={emotionKey}
+                emotionMotion={emotionMotion}
+                emotionGlowColor={emotionGlowColor}
+                enableEmotionFx={enableEmotionFx}
                 className="w-9 h-9 rounded-xl border border-white/40 dark:border-white/15"
               />
             ) : (
@@ -248,7 +268,7 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
               </div>
             )}
 
-            {snap.content && (
+            {displayContent && (
               <div
                 data-no-i18n="true"
                 style={{
@@ -258,11 +278,22 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
                 className="text-slate-800 dark:text-slate-100 break-words"
               >
                 <ChatFormattedText
-                  text={snap.content}
+                  text={displayContent}
                   colors={chatTextColors}
                   theme={theme}
                   isUser={false}
+                  isStreaming
                 />
+                {typingBreathActive && (
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex items-center gap-0.5 ml-1.5 align-middle text-[var(--kora-accent)]"
+                  >
+                    <span className="w-1 h-1 rounded-full bg-current rona-typing-breath-dot" />
+                    <span className="w-1 h-1 rounded-full bg-current rona-typing-breath-dot" style={{ animationDelay: '180ms' }} />
+                    <span className="w-1 h-1 rounded-full bg-current rona-typing-breath-dot" style={{ animationDelay: '360ms' }} />
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -275,10 +306,14 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
         <div className="py-4 space-y-2 w-full">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             {avatar && (
-              <CharacterAvatar
+              <EmotionCharacterAvatar
                 src={avatar}
                 alt={speakerName}
                 position={avatarPosition}
+                emotionKey={emotionKey}
+                emotionMotion={emotionMotion}
+                emotionGlowColor={emotionGlowColor}
+                enableEmotionFx={enableEmotionFx}
                 className="w-6 h-6 rounded-full shrink-0 border border-white/25 dark:border-white/10"
               />
             )}
@@ -296,20 +331,31 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
             style={{ fontSize: `${fontSize}px`, lineHeight }}
             className="py-0.5 text-[var(--kora-text)] space-y-2"
           >
-            {(!snap.content || snap.isThinking) && (
+            {(!displayContent || snap.isThinking) && (
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--kora-accent-text)]">
                 <Sparkles className="w-3.5 h-3.5 animate-pulse shrink-0" />
                 <span>Thinking...</span>
               </span>
             )}
-            {snap.content && (
+            {displayContent && (
               <div data-no-i18n="true" className="break-words">
                 <ChatFormattedText
-                  text={snap.content}
+                  text={displayContent}
                   colors={chatTextColors}
                   theme={theme}
                   isUser={false}
+                  isStreaming
                 />
+                {typingBreathActive && (
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex items-center gap-0.5 ml-1.5 align-middle text-[var(--kora-accent)]"
+                  >
+                    <span className="w-1 h-1 rounded-full bg-current rona-typing-breath-dot" />
+                    <span className="w-1 h-1 rounded-full bg-current rona-typing-breath-dot" style={{ animationDelay: '180ms' }} />
+                    <span className="w-1 h-1 rounded-full bg-current rona-typing-breath-dot" style={{ animationDelay: '360ms' }} />
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -320,10 +366,14 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
     return (
       <div className="flex gap-3 justify-start">
         {avatar ? (
-          <CharacterAvatar
+          <EmotionCharacterAvatar
             src={avatar}
             alt={speakerName}
             position={avatarPosition}
+            emotionKey={emotionKey}
+            emotionMotion={emotionMotion}
+            emotionGlowColor={emotionGlowColor}
+            enableEmotionFx={enableEmotionFx}
             className="w-9 h-9 rounded-xl shrink-0 mt-0.5 border border-white/25 dark:border-white/10"
           />
         ) : (
@@ -388,14 +438,25 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
               </div>
             )}
 
-            {snap.content && (
+            {displayContent && (
               <div data-no-i18n="true" className="break-words">
                 <ChatFormattedText
-                  text={snap.content}
+                  text={displayContent}
                   colors={chatTextColors}
                   theme={theme}
                   isUser={false}
+                  isStreaming
                 />
+                {typingBreathActive && (
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex items-center gap-0.5 ml-1.5 align-middle text-[var(--kora-accent)]"
+                  >
+                    <span className="w-1 h-1 rounded-full bg-current rona-typing-breath-dot" />
+                    <span className="w-1 h-1 rounded-full bg-current rona-typing-breath-dot" style={{ animationDelay: '180ms' }} />
+                    <span className="w-1 h-1 rounded-full bg-current rona-typing-breath-dot" style={{ animationDelay: '360ms' }} />
+                  </span>
+                )}
               </div>
             )}
           </div>

@@ -25,6 +25,7 @@ import {
   MessageSquare,
   MessageSquarePlus,
   MoreVertical,
+  Palette,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -32,6 +33,7 @@ import {
   Server,
   Settings2,
   Sliders,
+  Smile,
   Sparkles,
   Square,
   Trash2,
@@ -56,6 +58,7 @@ import {
 import type {
   CharacterCard,
   CharxAsset,
+  ChatEmotionState,
   ChatMessage,
   ChatSession,
   EngineSettings,
@@ -173,7 +176,18 @@ import {
   ImageMetaGenerateModal,
   type MetaGenerateSubmission,
 } from './ImageMetaGenerateModal';
-import { CharacterAvatar, getAvatarImageStyle } from './CharacterAvatar';
+import { CharacterAvatar, EmotionCharacterAvatar, getAvatarImageStyle } from './CharacterAvatar';
+import {
+  buildEmotionContinuityLine,
+  buildEmotionSystemInstruction,
+  extractExplicitEmotionTag,
+  getEmotionDefinition,
+  parseEmotionAndCleanText,
+  resolveExpressionImageForEmotion,
+  shouldTriggerEmotionHaptic,
+  stripEmotionTags,
+  stripEmotionTagsForStreaming,
+} from '../utils/emotionEngine';
 import {
   abortBackgroundLlm,
   getEffectiveContextSizeForRuntime,
@@ -274,6 +288,7 @@ interface ChatWorkspaceProps {
   onAddLtmMemory?: (node: LtmMemoryNode) => void;
   onOpenGroupChat?: () => void;
   onOpenWorkshop?: () => void;
+  onOpenAssetStudio?: () => void;
   onOpenLtm?: (sessionId?: string) => void;
   onBack?: () => void;
   worldviews?: GroupWorldview[];
@@ -388,6 +403,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onAddLtmMemory,
   onOpenGroupChat,
   onOpenWorkshop,
+  onOpenAssetStudio,
   onOpenLtm,
   onBack,
   worldviews = [],
@@ -718,6 +734,70 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editingMsgDraft, setEditingMsgDraft] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+
+  // Expanded Emotion Expression Engine state (live stream emotion, typing breath, haptic guard)
+  const [liveStreamEmotion, setLiveStreamEmotion] = useState<ChatEmotionState | null>(null);
+  const [typingBreathActive, setTypingBreathActive] = useState(false);
+  const typingBreathTimerRef = useRef<number | null>(null);
+  const lastStreamEllipsisCountRef = useRef<number>(0);
+  const lastStreamEmotionRef = useRef<ChatEmotionState | null>(null);
+  const lastHapticEmotionRef = useRef<ChatEmotionState | null>(null);
+
+  const clearTypingBreathTimer = useCallback(() => {
+    if (typingBreathTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(typingBreathTimerRef.current);
+      typingBreathTimerRef.current = null;
+    }
+    setTypingBreathActive(false);
+  }, []);
+
+  const triggerTypingBreathPulse = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    setTypingBreathActive(true);
+    if (typingBreathTimerRef.current !== null) {
+      window.clearTimeout(typingBreathTimerRef.current);
+    }
+    typingBreathTimerRef.current = window.setTimeout(() => {
+      typingBreathTimerRef.current = null;
+      setTypingBreathActive(false);
+    }, 240);
+  }, []);
+
+  const triggerEmotionHapticIfNeeded = useCallback(
+    (nextEmotion: ChatEmotionState | null | undefined) => {
+      if (!nextEmotion) return;
+      const pattern = shouldTriggerEmotionHaptic(
+        lastHapticEmotionRef.current,
+        nextEmotion,
+        settings.hapticsEnabled !== false
+      );
+      lastHapticEmotionRef.current = nextEmotion;
+      if (pattern && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(pattern);
+        } catch {
+          // Ignore unsupported vibration permission
+        }
+      }
+    },
+    [settings.hapticsEnabled]
+  );
+
+  useEffect(() => {
+    setLiveStreamEmotion(null);
+    lastStreamEmotionRef.current = null;
+    lastStreamEllipsisCountRef.current = 0;
+    lastHapticEmotionRef.current = null;
+    clearTypingBreathTimer();
+  }, [activeCharId, activeSessionByChar[activeCharId], clearTypingBreathTimer]);
+
+  useEffect(() => {
+    return () => {
+      if (typingBreathTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(typingBreathTimerRef.current);
+      }
+    };
+  }, []);
 
   // Custom Agents & Skills Hub integration
   const [customAgents, setCustomAgents] = useState<KoraCustomAgent[]>(() => loadCustomAgents());
@@ -1332,12 +1412,23 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       !isKvCachedRuntime ? memorySummaryBlock : '',
       staticLoreSection ? `[핵심 고정 설정 · 로어북]\n${staticLoreSection}` : '',
       ...buildChatStyleRuleBlocks(settings, { compact: isLocalRuntime }),
+      buildEmotionSystemInstruction({
+        settings,
+        character: activeChar,
+        compact: isLocalRuntime,
+      }),
     ].filter(Boolean);
 
     const dynamicBlocks = [
       isKvCachedRuntime ? memorySummaryBlock : '',
       ltmPromptBlock,
       dynamicLoreSection ? `[활성 로어북 · RAG 컨텍스트]\n${dynamicLoreSection}` : '',
+      settings.emotionEngineEnabled !== false
+        ? buildEmotionContinuityLine(
+            activeSession?.lastEmotion,
+            Boolean(settings.showSensitiveContent)
+          )
+        : '',
     ].filter(Boolean);
 
     return {
@@ -1846,8 +1937,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       '중단됨';
 
     if ((partialContent || partialThinking) && historySnap && targetSnap) {
+      const parsedPartial = parseEmotionAndCleanText(partialContent, {
+        showSensitiveContent: Boolean(settings.showSensitiveContent),
+        emotionEngineEnabled: settings.emotionEngineEnabled !== false,
+      });
       const displayContent =
-        partialContent || '(생성이 중단되었습니다. 위의 [추론 과정 보기]를 확인해 주세요.)';
+        parsedPartial.cleanText ||
+        '(생성이 중단되었습니다. 위의 [추론 과정 보기]를 확인해 주세요.)';
+      const partialEmotion =
+        settings.emotionEngineEnabled !== false && parsedPartial.cleanText
+          ? parsedPartial.emotion
+          : undefined;
       if (appendMode && historySnap.length > 0 && historySnap[historySnap.length - 1].role === 'assistant') {
         const lastMsg = historySnap[historySnap.length - 1];
         const targetAppendId = lastMsg.id;
@@ -1862,6 +1962,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               thinking: partialThinking
                 ? [m.thinking, partialThinking].filter(Boolean).join('\n\n---\n\n')
                 : m.thinking,
+              ...(partialEmotion ? { emotion: partialEmotion } : {}),
               modelUsed: stoppedModelBadge || m.modelUsed || '중단됨',
               updatedAt: Date.now(),
             };
@@ -1869,6 +1970,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           return {
             ...sess,
             messages: nextMessages,
+            ...(partialEmotion ? { lastEmotion: partialEmotion } : {}),
             updatedAt: nowTimeStamp(),
           };
         });
@@ -1880,6 +1982,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           role: 'assistant',
           content: displayContent,
           ...(partialThinking ? { thinking: partialThinking } : {}),
+          ...(partialEmotion ? { emotion: partialEmotion } : {}),
           createdAt: new Date(partialTs).toLocaleTimeString('ko-KR', {
             hour: '2-digit',
             minute: '2-digit',
@@ -1892,9 +1995,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           messages: sess.messages.some((m) => m.id === partialId)
             ? sess.messages
             : [...sess.messages, partialMsg],
+          ...(partialEmotion ? { lastEmotion: partialEmotion } : {}),
           updatedAt: nowTimeStamp(),
         }));
-        if (partialThinking && (!partialContent || settings.autoExpandThinking)) {
+        if (partialThinking && (!parsedPartial.cleanText || settings.autoExpandThinking)) {
           setExpandedThinkingIds((prev) => ({ ...prev, [partialId]: true }));
         }
       }
@@ -1906,6 +2010,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     pendingModelLabelRef.current = '';
     streamingContentRef.current = '';
     streamingThinkingRef.current = '';
+    lastStreamEmotionRef.current = null;
+    lastStreamEllipsisCountRef.current = 0;
+    setLiveStreamEmotion(null);
+    clearTypingBreathTimer();
     sendingLockRef.current = false;
     setIsSending(false);
     setLlmStatusMsg(null);
@@ -1938,6 +2046,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     pendingTargetRef.current = { charId: targetCharId, sessionId: targetSessionId };
     streamingContentRef.current = '';
     streamingThinkingRef.current = '';
+    lastStreamEmotionRef.current = null;
+    lastStreamEllipsisCountRef.current = 0;
+    setLiveStreamEmotion(null);
+    clearTypingBreathTimer();
     shouldAutoScrollRef.current = true;
     setChatError(null);
     if (abortedBg > 0) {
@@ -2074,21 +2186,59 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             if (runId !== generationRunIdRef.current || controller.signal.aborted) return;
             streamingContentRef.current = upd.content;
             streamingThinkingRef.current = upd.thinking;
-            streamChannelRef.current?.push(upd);
-            if (streamTtsSplitter && upd.content) {
-              const readySentences = streamTtsSplitter.pushCumulative(upd.content);
+
+            const emoEngineOn = effectiveChatSettings.emotionEngineEnabled !== false;
+            const showSensitive = Boolean(effectiveChatSettings.showSensitiveContent);
+            if (emoEngineOn && upd.content) {
+              const detected = extractExplicitEmotionTag(upd.content, showSensitive);
+              if (
+                detected &&
+                (!lastStreamEmotionRef.current ||
+                  lastStreamEmotionRef.current.key !== detected.key ||
+                  Math.abs(lastStreamEmotionRef.current.intensity - detected.intensity) >= 0.15)
+              ) {
+                lastStreamEmotionRef.current = detected;
+                setLiveStreamEmotion(detected);
+                triggerEmotionHapticIfNeeded(detected);
+              }
+            }
+
+            const cleanedStreamContent = stripEmotionTagsForStreaming(upd.content);
+            if (
+              emoEngineOn &&
+              effectiveChatSettings.emotionTypingBreathEnabled !== false &&
+              cleanedStreamContent
+            ) {
+              const ellipsisMatches = cleanedStreamContent.match(/(?:\.{3,}|…|—)/g);
+              const ellipsisCount = ellipsisMatches ? ellipsisMatches.length : 0;
+              if (ellipsisCount > lastStreamEllipsisCountRef.current) {
+                lastStreamEllipsisCountRef.current = ellipsisCount;
+                triggerTypingBreathPulse();
+              }
+            }
+
+            streamChannelRef.current?.push({
+              ...upd,
+              content: cleanedStreamContent,
+            });
+            if (streamTtsSplitter && cleanedStreamContent) {
+              const readySentences = streamTtsSplitter.pushCumulative(cleanedStreamContent);
+              const liveEmotionForTts = emoEngineOn
+                ? lastStreamEmotionRef.current || activeSession?.lastEmotion || undefined
+                : undefined;
               for (const sentence of readySentences) {
                 enqueueStreamingTtsSentence({
                   itemId: streamTtsItemId,
                   sentence,
                   settings: effectiveChatSettings,
                   character: activeChar,
+                  emotion: liveEmotionForTts,
                 });
               }
             }
             const nextPhase = upd.isThinking
               ? 'thinking'
-              : upd.content
+              : cleanedStreamContent
                 ? 'writing'
                 : 'preparing';
             setStreamPhase((prev) => (prev === nextPhase ? prev : nextPhase));
@@ -2132,8 +2282,26 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   onDelta: (delta) => {
                     if (runId !== generationRunIdRef.current || controller.signal.aborted) return;
                     streamingContentRef.current += delta;
+                    const cleanedAgentStream = stripEmotionTagsForStreaming(
+                      streamingContentRef.current
+                    );
+                    if (effectiveChatSettings.emotionEngineEnabled !== false) {
+                      const detected = extractExplicitEmotionTag(
+                        streamingContentRef.current,
+                        Boolean(effectiveChatSettings.showSensitiveContent)
+                      );
+                      if (
+                        detected &&
+                        (!lastStreamEmotionRef.current ||
+                          lastStreamEmotionRef.current.key !== detected.key)
+                      ) {
+                        lastStreamEmotionRef.current = detected;
+                        setLiveStreamEmotion(detected);
+                        triggerEmotionHapticIfNeeded(detected);
+                      }
+                    }
                     streamChannelRef.current?.push({
-                      content: streamingContentRef.current,
+                      content: cleanedAgentStream,
                       thinking: streamingThinkingRef.current,
                       isThinking: false,
                     });
@@ -2562,11 +2730,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         return;
       }
 
-      const postProcessed = applyRegexScripts(
+      const rawPostProcessed = applyRegexScripts(
         localRes.text,
         allRegexScripts,
         'editoutput'
       );
+      const emotionEngineOn = effectiveChatSettings.emotionEngineEnabled !== false;
+      const parsedEmotionResult = parseEmotionAndCleanText(rawPostProcessed, {
+        showSensitiveContent: Boolean(effectiveChatSettings.showSensitiveContent),
+        emotionEngineEnabled: emotionEngineOn,
+      });
+      const postProcessed = parsedEmotionResult.cleanText;
+      const resolvedTurnEmotion =
+        emotionEngineOn && postProcessed.trim() ? parsedEmotionResult.emotion : undefined;
+      if (resolvedTurnEmotion) {
+        triggerEmotionHapticIfNeeded(resolvedTurnEmotion);
+      }
       if (autoReadTurn && streamTtsSplitter && postProcessed.trim()) {
         const remainingFromStream = [
           ...streamTtsSplitter.pushCumulative(postProcessed),
@@ -2578,6 +2757,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             sentence,
             settings: effectiveChatSettings,
             character: activeChar,
+            emotion: resolvedTurnEmotion,
           });
         }
       }
@@ -2638,6 +2818,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 thinking: localRes.thinking
                   ? [m.thinking, localRes.thinking].filter(Boolean).join('\n\n---\n\n')
                   : m.thinking,
+                ...(resolvedTurnEmotion ? { emotion: resolvedTurnEmotion } : {}),
                 modelUsed: localRes.model,
                 updatedAt: Date.now(),
               };
@@ -2645,6 +2826,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             return {
               ...sess,
               messages: nextMsgs,
+              ...(resolvedTurnEmotion ? { lastEmotion: resolvedTurnEmotion } : {}),
               ...(Object.keys(cleanMutatedVars).length > 0
                 ? {
                     scriptState: {
@@ -2667,6 +2849,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         role: 'assistant',
         content: finalAssistantContent,
         ...(localRes.thinking ? { thinking: localRes.thinking } : {}),
+        ...(resolvedTurnEmotion ? { emotion: resolvedTurnEmotion } : {}),
         createdAt: new Date(assistantTs).toLocaleTimeString('ko-KR', {
           hour: '2-digit',
           minute: '2-digit',
@@ -2718,6 +2901,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         messages: sess.messages.some((m) => m.id === assistantId)
           ? sess.messages
           : [...sess.messages, assistantMsg],
+        ...(resolvedTurnEmotion ? { lastEmotion: resolvedTurnEmotion } : {}),
         ...(Object.keys(cleanMutatedVars).length > 0
           ? {
               scriptState: {
@@ -2813,6 +2997,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         setStreamPhase('preparing');
         tpsChannelRef.current?.set(null);
         lastTpsUpdateAtRef.current = 0;
+        lastStreamEmotionRef.current = null;
+        lastStreamEllipsisCountRef.current = 0;
+        setLiveStreamEmotion(null);
+        clearTypingBreathTimer();
         setIsSending(false);
       }
     }
@@ -4055,6 +4243,32 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     );
   };
 
+  const emotionFxEnabled = settings.emotionEngineEnabled !== false;
+  const showSensitive = Boolean(settings.showSensitiveContent);
+  const latestMsgEmotion = (() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].role === 'assistant' && messages[i].emotion?.key) {
+        return messages[i].emotion;
+      }
+    }
+    return null;
+  })();
+  const activeChatEmotion = emotionFxEnabled
+    ? (isSending && liveStreamEmotion) || activeSession?.lastEmotion || latestMsgEmotion || null
+    : null;
+  const activeEmotionDef = activeChatEmotion
+    ? getEmotionDefinition(activeChatEmotion.key)
+    : null;
+  const headerAvatarResolved = resolveExpressionImageForEmotion(
+    activeChar,
+    activeChatEmotion?.key,
+    { showSensitiveContent: showSensitive }
+  );
+  const auraOpacity =
+    emotionFxEnabled && activeEmotionDef && activeEmotionDef.key !== 'neutral'
+      ? Math.min(1, 0.55 + (activeChatEmotion?.intensity ?? 0.7) * 0.45)
+      : 0;
+
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden relative">
       {/* Hidden file inputs */}
@@ -4250,7 +4464,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       )}
 
       {/* Main Chat Column */}
-      <div className="kora-studio-canvas flex flex-1 flex-col min-w-0">
+      <div className="kora-studio-canvas relative flex flex-1 flex-col min-w-0">
+        {emotionFxEnabled && activeEmotionDef && activeEmotionDef.key !== 'neutral' && (
+          <div
+            aria-hidden="true"
+            data-chat-emotion-aura={activeEmotionDef.key}
+            className="rona-chat-emotion-aura"
+            style={{
+              opacity: auraOpacity,
+              background: `radial-gradient(ellipse 92% 55% at 20% 8%, ${activeEmotionDef.tintPrimary}, transparent 68%), radial-gradient(ellipse 84% 58% at 84% 88%, ${activeEmotionDef.tintSecondary}, transparent 72%)`,
+            }}
+          />
+        )}
         {/* Slim 1-Row Immersive Top Header */}
         <header className="kora-header pt-[var(--safe-top)] px-2 sm:px-4 shrink-0 z-20">
           <div className="h-[54px] flex items-center justify-between gap-2">
@@ -4272,11 +4497,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 className="kora-press min-h-[44px] px-2 rounded-2xl flex items-center gap-2.5 min-w-0 hover:bg-black/5 dark:hover:bg-white/[0.05] text-left"
                 title="캐릭터 목록 열기"
               >
-                {activeChar?.avatar ? (
-                  <CharacterAvatar
-                    src={activeChar.avatar}
-                    alt={activeChar.name}
-                    position={activeChar.avatarPosition}
+                {headerAvatarResolved.src ? (
+                  <EmotionCharacterAvatar
+                    src={headerAvatarResolved.src}
+                    alt={activeChar?.name || '캐릭터'}
+                    position={activeChar?.avatarPosition}
+                    emotionKey={activeEmotionDef?.key}
+                    emotionMotion={activeEmotionDef?.motion}
+                    emotionGlowColor={activeEmotionDef?.glowColor}
+                    enableEmotionFx={emotionFxEnabled}
                     className="w-8 h-8 rounded-full shrink-0"
                   />
                 ) : (
@@ -4288,8 +4517,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <h1 className="text-sm font-semibold text-slate-900 dark:text-[#E3E3E3] truncate">
                     {activeChar?.name || '채팅'}
                   </h1>
-                  <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] truncate">
-                    {activeSession?.name || '채팅 #1'}
+                  <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] truncate flex items-center gap-1">
+                    <span className="truncate">{activeSession?.name || '채팅 #1'}</span>
+                    {emotionFxEnabled && activeEmotionDef && activeEmotionDef.key !== 'neutral' && (
+                      <span
+                        data-testid="chat-active-emotion-pill"
+                        className="shrink-0 inline-flex items-center px-1.5 py-0.2 rounded-full text-[10px] font-medium bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]"
+                      >
+                        {activeEmotionDef.shortLabelKo}
+                      </span>
+                    )}
                   </p>
                 </div>
               </button>
@@ -4465,7 +4702,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             shouldAutoScrollRef.current =
               el.scrollHeight - el.scrollTop - el.clientHeight < 120;
           }}
-          className="flex-1 overflow-y-auto px-3 sm:px-4 py-4 space-y-4"
+          className="relative z-10 flex-1 overflow-y-auto px-3 sm:px-4 py-4 space-y-4"
         >
           <div
             data-chat-view-mode={settings.chatViewMode === 'novel' ? 'novel' : 'bubble'}
@@ -4484,6 +4721,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 (idx === 0 && Boolean(activeSession?.firstMessageDisabled));
 
               const processed = processedMessages[idx];
+              const msgEmotionKey = !isUser
+                ? msg.emotion?.key ||
+                  (idx === messages.length - 1 ? activeChatEmotion?.key : undefined)
+                : undefined;
+              const msgEmotionDef = msgEmotionKey ? getEmotionDefinition(msgEmotionKey) : null;
+              const msgResolvedAvatar =
+                !isUser && activeChar
+                  ? resolveExpressionImageForEmotion(activeChar, msgEmotionKey, {
+                      showSensitiveContent: showSensitive,
+                    })
+                  : null;
+              const isLatestAssistant = !isUser && idx === messages.length - 1;
 
               const useRisuFrame =
                 !isUser &&
@@ -4503,11 +4752,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   }
                 >
                   {!isNovelView && !isUser && activeChar && (
-                    activeChar.avatar ? (
-                      <CharacterAvatar
-                        src={activeChar.avatar}
+                    msgResolvedAvatar?.src ? (
+                      <EmotionCharacterAvatar
+                        src={msgResolvedAvatar.src}
                         alt={activeChar.name}
                         position={activeChar.avatarPosition}
+                        emotionKey={msgEmotionDef?.key}
+                        emotionMotion={msgEmotionDef?.motion}
+                        emotionGlowColor={msgEmotionDef?.glowColor}
+                        enableEmotionFx={emotionFxEnabled && isLatestAssistant}
                         className="w-9 h-9 rounded-xl shrink-0 mt-0.5 border border-white/25 dark:border-white/10"
                       />
                     ) : (
@@ -4532,11 +4785,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   >
                     {((!isUser && activeChar) || isNovelView) && (
                       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                        {isNovelView && !isUser && activeChar?.avatar && (
-                          <CharacterAvatar
-                            src={activeChar.avatar}
+                        {isNovelView && !isUser && msgResolvedAvatar?.src && (
+                          <EmotionCharacterAvatar
+                            src={msgResolvedAvatar.src}
                             alt={activeChar.name}
                             position={activeChar.avatarPosition}
+                            emotionKey={msgEmotionDef?.key}
+                            emotionMotion={msgEmotionDef?.motion}
+                            emotionGlowColor={msgEmotionDef?.glowColor}
+                            enableEmotionFx={emotionFxEnabled && isLatestAssistant}
                             className="w-6 h-6 rounded-full shrink-0 border border-white/25 dark:border-white/10"
                           />
                         )}
@@ -4881,10 +5138,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
                         {!isUser && (
                           <MlKitTtsButton
-                            text={extractThinkingAndContent(processed.plainText).content}
+                            text={stripEmotionTags(
+                              extractThinkingAndContent(processed.plainText).content
+                            )}
                             itemId={msg.id}
                             settings={settings}
                             character={activeChar || undefined}
+                            emotion={msg.emotion}
                             models={models}
                             compact
                             onNotice={showMlKitToast}
@@ -4921,7 +5181,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           onClick={() =>
                             void handleCopyMessage(
                               msg.id,
-                              isUser ? msg.content : processed.plainText || msg.content
+                              isUser
+                                ? msg.content
+                                : stripEmotionTags(processed.plainText || msg.content)
                             )
                           }
                           className="min-h-[30px] text-xs leading-none whitespace-nowrap shrink-0 text-slate-400 hover:text-[#3B9EFF] transition-colors inline-flex items-center justify-center gap-1"
@@ -4991,11 +5253,19 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             })}
 
             {/* Active Character Turn Bubble during Generation / Thinking (Isolated Streaming Renderer) */}
-            {isSending && activeChar && streamChannelRef.current && (
+            {isSending && activeChar && streamChannelRef.current && (() => {
+              const streamEmo = liveStreamEmotion || activeChatEmotion;
+              const streamEmoDef = streamEmo ? getEmotionDefinition(streamEmo.key) : null;
+              const streamAvatar = resolveExpressionImageForEmotion(
+                activeChar,
+                streamEmo?.key,
+                { showSensitiveContent: showSensitive }
+              );
+              return (
               <StreamingAssistantBubble
                 channel={streamChannelRef.current}
                 speakerName={effectiveCharName}
-                avatar={activeChar.avatar}
+                avatar={streamAvatar.src || activeChar.avatar}
                 avatarPosition={activeChar.avatarPosition}
                 modelBadge={
                   settings.showModelBadge !== false
@@ -5015,14 +5285,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 chatTextColors={settings.chatTextColors}
                 theme={settings.theme}
                 autoExpandThinking={Boolean(settings.autoExpandThinking)}
+                emotionKey={streamEmoDef?.key}
+                emotionMotion={streamEmoDef?.motion}
+                emotionGlowColor={streamEmoDef?.glowColor}
+                enableEmotionFx={emotionFxEnabled}
+                typingBreathActive={typingBreathActive}
                 onContentTick={handleStreamingContentTick}
               />
-            )}
+              );
+            })()}
           </div>
         </div>
 
         {/* Bottom Composer (Inline status inside composer pill, Material 3 Dark) */}
-        <div className="px-3 pt-1.5 sm:px-4 sm:pt-2 pb-[max(0.75rem,var(--safe-bottom))] space-y-1.5 shrink-0">
+        <div className="relative z-10 px-3 pt-1.5 sm:px-4 sm:pt-2 pb-[max(0.75rem,var(--safe-bottom))] space-y-1.5 shrink-0">
           <div className="max-w-3xl mx-auto flex items-center justify-between gap-2 px-1">
             <div className="flex items-center gap-1.5 min-w-0">
               <RagContextBadge
@@ -7137,6 +7413,71 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 >
                   <Users className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>그룹</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateSettings({
+                    emotionEngineEnabled: settings.emotionEngineEnabled === false,
+                  });
+                }}
+                className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center justify-between gap-3 text-left"
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <Smile className="w-4 h-4 text-pink-400 shrink-0" />
+                  <span className="truncate">감정 표현 엔진</span>
+                </span>
+                <span
+                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                    settings.emotionEngineEnabled !== false
+                      ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                      : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {settings.emotionEngineEnabled !== false ? '켜짐' : '꺼짐'}
+                </span>
+              </button>
+
+              {settings.emotionEngineEnabled !== false && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateSettings({
+                      emotionTypingBreathEnabled:
+                        settings.emotionTypingBreathEnabled === false,
+                    });
+                  }}
+                  className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center justify-between gap-3 text-left"
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Sparkles className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span className="truncate">말줄임표(...) 타이핑 호흡</span>
+                  </span>
+                  <span
+                    className={`text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                      settings.emotionTypingBreathEnabled !== false
+                        ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                        : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {settings.emotionTypingBreathEnabled !== false ? '켜짐' : '꺼짐'}
+                  </span>
+                </button>
+              )}
+
+              {onOpenAssetStudio && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    onOpenAssetStudio();
+                  }}
+                  className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left"
+                >
+                  <Palette className="w-4 h-4 text-fuchsia-400 shrink-0" />
+                  <span>에셋 스튜디오</span>
                 </button>
               )}
 

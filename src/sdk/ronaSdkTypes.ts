@@ -27,7 +27,8 @@ export type RonaPermission =
   | 'rag'
   | 'group_chat'
   | 'presets'
-  | 'device_sync';
+  | 'device_sync'
+  | 'asset_studio';
 
 export type RonaExtensionPermission = RonaPermission;
 
@@ -50,7 +51,8 @@ export type RonaModuleSlot =
   | 'workshop'
   | 'group_chat'
   | 'presets'
-  | 'device_sync';
+  | 'device_sync'
+  | 'asset_studio';
 
 export type RonaExtensionSlot = RonaModuleSlot;
 

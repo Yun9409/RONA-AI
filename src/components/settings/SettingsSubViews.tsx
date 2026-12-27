@@ -298,6 +298,22 @@ export const ChatStyleSettingsView: React.FC<{
               onChange={(v) => onUpdateSettings({ preventUserImpersonation: v })}
             />
 
+            <ToggleRow
+              label="감정 표현 엔진"
+              description="대화 감정에 맞춰 배경 색감·표정 전환·목소리 호흡과 말투를 자연스럽게 반영"
+              checked={settings.emotionEngineEnabled !== false}
+              testId="settings-emotion-engine-toggle"
+              onChange={(v) => onUpdateSettings({ emotionEngineEnabled: v })}
+            />
+
+            <ToggleRow
+              label="말줄임표(...) 타이핑 호흡 연출"
+              description="답변에 말줄임표 구간이 나올 때 은은한 호흡 리듬을 표시"
+              checked={settings.emotionTypingBreathEnabled !== false}
+              testId="settings-emotion-typing-breath-toggle"
+              onChange={(v) => onUpdateSettings({ emotionTypingBreathEnabled: v })}
+            />
+
             {/* Dual-Theme Chat Color Presets (4 presets) */}
             <div className="px-3.5 py-3 space-y-2">
               <div className="flex items-center justify-between gap-2">

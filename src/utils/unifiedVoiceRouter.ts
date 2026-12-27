@@ -12,11 +12,23 @@ import {
 } from '@rona/core-ai';
 import type {
   CharacterCard,
+  ChatEmotionState,
   EngineSettings,
   LocalModel,
   TtsProviderChoice,
   VoiceRoutingConfig,
 } from '../types/studio';
+import {
+  extractExplicitEmotionTag,
+  inferEmotionFromTextFallback,
+  resolveEmotionVoiceSample,
+  stripEmotionTags,
+} from './emotionEngine';
+import {
+  resolveEmotionVoiceModulation,
+  splitTextWithProsodyPauses,
+  type EmotionVoiceModulation,
+} from './voiceEmotionProsody';
 import {
   encodeFloat32ToWav16BitMono,
   getLocalVoiceBlob,
@@ -547,8 +559,27 @@ interface QueuedTtsJob {
   itemId: string;
   text: string;
   settings: EngineSettings;
-  character?: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile'> | null;
+  character?: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile' | 'emotionVoiceSamples'> | null;
   models?: LocalModel[];
+  emotion?: ChatEmotionState | null;
+}
+
+function sleepInterruptible(ms: number, generation: number): Promise<void> {
+  if (!Number.isFinite(ms) || ms <= 0 || generation !== activePlaybackGeneration) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const clamped = Math.max(0, Math.min(800, Math.round(ms)));
+    const timer = setTimeout(() => resolve(), clamped);
+    const check = setInterval(() => {
+      if (generation !== activePlaybackGeneration) {
+        clearTimeout(timer);
+        clearInterval(check);
+        resolve();
+      }
+    }, 50);
+    setTimeout(() => clearInterval(check), clamped + 20);
+  });
 }
 
 const streamingQueue: QueuedTtsJob[] = [];
@@ -724,7 +755,8 @@ async function synthesizeAndPlayElevenLabsDirect(
   cfg: VoiceRoutingConfig,
   resolved: ResolvedTtsRoute,
   generation: number,
-  throwOnFailure: boolean
+  throwOnFailure: boolean,
+  modulation?: EmotionVoiceModulation
 ): Promise<boolean> {
   if (!cfg.elevenLabsApiKey) {
     if (throwOnFailure) {
@@ -738,13 +770,22 @@ async function synthesizeAndPlayElevenLabsDirect(
     }
     return false;
   }
-  const payload = buildElevenLabsTtsPayload({
-    text: speakable,
-    modelId: resolved.elevenLabsModelId,
-    languageCode: 'ko',
-    koreanLanguageLock: cfg.koreanLanguageLock,
-    voiceSettings: resolved.elevenLabsModelId === 'eleven_v3' ? undefined : { speed: resolved.speed },
-  });
+  const effectiveVoiceSettings =
+    resolved.elevenLabsModelId === 'eleven_v3'
+      ? modulation
+        ? {
+            stability: modulation.elevenLabs.stability,
+            style: modulation.elevenLabs.style,
+          }
+        : undefined
+      : modulation
+        ? {
+            speed: modulation.elevenLabs.speed,
+            stability: modulation.elevenLabs.stability,
+            style: modulation.elevenLabs.style,
+            similarity_boost: modulation.elevenLabs.similarityBoost,
+          }
+        : { speed: resolved.speed };
   const endpoint = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(resolved.elevenLabsVoiceId)}`;
   const sendReq = async (bodyObj: Record<string, unknown>) =>
     fetch(endpoint, {
@@ -757,44 +798,107 @@ async function synthesizeAndPlayElevenLabsDirect(
       body: JSON.stringify(bodyObj),
     });
 
-  let res: Response;
-  try {
-    res = await sendReq(payload as unknown as Record<string, unknown>);
-    if (!res.ok && resolved.elevenLabsModelId === 'eleven_v3' && (res.status === 400 || res.status === 422)) {
-      const stripped: Record<string, unknown> = { ...(payload as unknown as Record<string, unknown>) };
-      delete stripped.voice_settings;
-      res = await sendReq(stripped);
+  // Only split into multiple ElevenLabs requests on explicit ellipsis/dash breaks when clauses are substantial
+  const rawSegments = splitTextWithProsodyPauses(speakable, {
+    pauseScale: modulation?.pauseScale ?? 1.0,
+  });
+  const segments =
+    rawSegments.length > 1 &&
+    rawSegments.some((s) => s.boundaryKind === 'ellipsis' || s.boundaryKind === 'dash')
+      ? rawSegments
+      : [{ text: speakable, pauseAfterMs: 0, boundaryKind: 'none' as const }];
+
+  for (const seg of segments) {
+    if (generation !== activePlaybackGeneration) return true;
+    const payload = buildElevenLabsTtsPayload({
+      text: seg.text,
+      modelId: resolved.elevenLabsModelId,
+      languageCode: 'ko',
+      koreanLanguageLock: cfg.koreanLanguageLock,
+      voiceSettings: effectiveVoiceSettings as Parameters<typeof buildElevenLabsTtsPayload>[0]['voiceSettings'],
+    });
+    const bodyObj: Record<string, unknown> = { ...(payload as unknown as Record<string, unknown>) };
+    if (effectiveVoiceSettings) {
+      bodyObj.voice_settings = {
+        ...((bodyObj.voice_settings as Record<string, unknown>) || {}),
+        ...effectiveVoiceSettings,
+      };
     }
-  } catch (err) {
-    if (throwOnFailure) {
-      const reason = err instanceof Error ? err.message : '네트워크 오류';
-      throw new Error(`일레븐랩스 서버에 연결하지 못했습니다: ${reason}`);
+
+    let res: Response;
+    try {
+      res = await sendReq(bodyObj);
+      if (!res.ok && (res.status === 400 || res.status === 422)) {
+        const stripped: Record<string, unknown> = { ...bodyObj };
+        delete stripped.voice_settings;
+        res = await sendReq(stripped);
+      }
+    } catch (err) {
+      if (throwOnFailure) {
+        const reason = err instanceof Error ? err.message : '네트워크 오류';
+        throw new Error(`일레븐랩스 서버에 연결하지 못했습니다: ${reason}`);
+      }
+      return false;
     }
-    return false;
-  }
-  if (res.ok) {
+    if (!res.ok) {
+      const rawBody = await res.text().catch(() => '');
+      if (throwOnFailure) {
+        throw new Error(formatElevenLabsTtsError(res.status, rawBody));
+      }
+      return false;
+    }
     const blob = await res.blob();
     await playAudioBlobOrBase64({ blob }, generation);
-    return true;
+    if (seg.pauseAfterMs > 0) {
+      await sleepInterruptible(seg.pauseAfterMs, generation);
+    }
   }
-  const rawBody = await res.text().catch(() => '');
-  if (throwOnFailure) {
-    throw new Error(formatElevenLabsTtsError(res.status, rawBody));
-  }
-  return false;
+  return true;
 }
 
 async function synthesizeAndPlaySingleText(
   text: string,
   settings: EngineSettings,
-  character: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile'> | null | undefined,
+  character: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile' | 'emotionVoiceSamples'> | null | undefined,
   generation: number,
-  opts: { isPreviewSample?: boolean; alreadyExtracted?: boolean } = {}
+  opts: { isPreviewSample?: boolean; alreadyExtracted?: boolean; emotion?: ChatEmotionState | null } = {}
 ): Promise<void> {
   if (generation !== activePlaybackGeneration) return;
   const cfg = getEffectiveVoiceRouting(settings);
   const nativeAndroid = isNativeAndroidApp();
-  const localBlobId = character?.voiceProfile?.localVoiceBlobId?.trim() || '';
+  const showSensitive = Boolean(settings.showSensitiveContent);
+  const emotionEnabled = settings.emotionEngineEnabled !== false;
+
+  // Strip hidden [[EMO:...]] tags BEFORE any speech extraction or synthesis
+  const explicitTagEmo = extractExplicitEmotionTag(text, showSensitive);
+  const tagStrippedText = stripEmotionTags(text);
+  const activeEmotion: ChatEmotionState | null = emotionEnabled
+    ? opts.emotion ??
+      explicitTagEmo ??
+      (tagStrippedText ? inferEmotionFromTextFallback(tagStrippedText, showSensitive) : null)
+    : null;
+
+  // Optional per-character emotion voice sample override (default single voice works seamlessly when absent)
+  const emotionSample = activeEmotion
+    ? resolveEmotionVoiceSample(character, activeEmotion.key, { showSensitiveContent: showSensitive })
+    : null;
+  const effectiveCharacter = emotionSample
+    ? {
+        id: character?.id || 'char',
+        name: character?.name || '',
+        voiceProfile: {
+          ...(character?.voiceProfile || { mode: 'cloned_voice' as const }),
+          mode: 'cloned_voice' as const,
+          localVoiceBlobId: emotionSample.localVoiceBlobId || character?.voiceProfile?.localVoiceBlobId,
+          voiceBankId: emotionSample.voiceBankId || character?.voiceProfile?.voiceBankId,
+          promptText: emotionSample.promptText || character?.voiceProfile?.promptText,
+          sampleLabel: emotionSample.sampleLabel || character?.voiceProfile?.sampleLabel,
+        },
+        emotionVoiceSamples: character?.emotionVoiceSamples,
+      }
+    : character;
+
+  const localBlobId = effectiveCharacter?.voiceProfile?.localVoiceBlobId?.trim() || '';
 
   // 격리 규칙 준수: PC 오디오 상태는 PC 허용 시에만 조회, 로컬 보이스 블롭·안드로이드 ZONOS3 상태도 함께 조회
   const [pcStatus, sherpaStatus, zonosStatus, localBlob] = await Promise.all([
@@ -807,7 +911,7 @@ async function synthesizeAndPlaySingleText(
   ]);
 
   if (generation !== activePlaybackGeneration) return;
-  const resolved = resolveEffectiveTtsRoute(settings, character, {
+  const baseResolved = resolveEffectiveTtsRoute(settings, effectiveCharacter, {
     isNativeAndroid: nativeAndroid,
     pcAudioStatus: pcStatus,
     sherpaStatus,
@@ -815,31 +919,54 @@ async function synthesizeAndPlaySingleText(
     localVoiceElevenLabsId: localBlob?.elevenLabsVoiceId?.trim() || undefined,
   });
 
+  const modulation = resolveEmotionVoiceModulation({
+    emotionKey: activeEmotion?.key || 'neutral',
+    intensity: activeEmotion?.intensity ?? 0.7,
+    baseSpeed: baseResolved.speed,
+    basePitch: baseResolved.pitch,
+  });
+  const resolved: ResolvedTtsRoute = emotionEnabled
+    ? {
+        ...baseResolved,
+        speed: modulation.speed,
+        pitch: modulation.pitch,
+      }
+    : baseResolved;
+
   const preserveExpressiveTags =
     resolved.route === 'pc_supertonic3_ko' || resolved.route === 'ondevice_supertonic3_ko';
 
   let speakable = '';
   if (opts.alreadyExtracted) {
-    speakable = extractKoreanSpeakableText(text, {
+    speakable = extractKoreanSpeakableText(tagStrippedText, {
       readNarration: true,
       quoteFilter: 'none',
       preserveExpressiveTags,
     });
   } else {
-    speakable = extractKoreanSpeakableText(text, {
+    speakable = extractKoreanSpeakableText(tagStrippedText, {
       readNarration: resolved.readNarration,
       quoteFilter: resolved.quoteFilter,
       preserveExpressiveTags,
     });
     if (!speakable && opts.isPreviewSample && resolved.quoteFilter !== 'none') {
-      speakable = extractKoreanSpeakableText(text, {
+      speakable = extractKoreanSpeakableText(tagStrippedText, {
         readNarration: resolved.readNarration,
         quoteFilter: 'none',
         preserveExpressiveTags,
       });
     }
   }
+  speakable = stripEmotionTags(speakable);
   if (!speakable) return;
+
+  const prosodySegments = splitTextWithProsodyPauses(speakable, {
+    pauseScale: modulation.pauseScale,
+  });
+  const effectiveSegments =
+    prosodySegments.length > 0
+      ? prosodySegments
+      : [{ text: speakable, pauseAfterMs: 0, boundaryKind: 'none' as const }];
 
   emitTtsState({
     activeItemId: currentTtsState.activeItemId,
@@ -849,7 +976,7 @@ async function synthesizeAndPlaySingleText(
 
   const allowPcNow = canUsePcAudioServerForTts(settings, cfg.ttsProvider);
   const explicitCloned =
-    character?.voiceProfile?.mode === 'cloned_voice' ||
+    effectiveCharacter?.voiceProfile?.mode === 'cloned_voice' ||
     cfg.ttsProvider === 'pc_zonos3_clone' ||
     cfg.ttsProvider === 'ondevice_zonos3_clone' ||
     cfg.ttsProvider === 'pc_external_clone';
@@ -878,21 +1005,27 @@ async function synthesizeAndPlaySingleText(
         ? resolved.label
         : '기기에서 바로 사용 · ZONOS3-Mini',
     });
-    const chunks = splitKoreanSpeakableChunks(speakable, 160);
-    for (const chunk of chunks) {
+    for (const seg of effectiveSegments) {
       if (generation !== activePlaybackGeneration) return true;
-      const normalizedChunk = normalizeKoreanTextForLocalTts(chunk);
-      if (!normalizedChunk) continue;
-      const res = await KoraOnDevice.synthesizeZonosClone({
-        text: normalizedChunk,
-        voiceId: voiceKey,
-        referenceWavBase64: refBase64,
-        referenceWavPath: refPath,
-        speed: resolved.speed,
-        requestId: `zonos-tts-${generation}`,
-      });
-      if (res?.cancelled || generation !== activePlaybackGeneration) {
-        return true;
+      const chunks = splitKoreanSpeakableChunks(seg.text, 160);
+      for (const chunk of chunks) {
+        if (generation !== activePlaybackGeneration) return true;
+        const normalizedChunk = normalizeKoreanTextForLocalTts(chunk);
+        if (!normalizedChunk) continue;
+        const res = await KoraOnDevice.synthesizeZonosClone({
+          text: normalizedChunk,
+          voiceId: voiceKey,
+          referenceWavBase64: refBase64,
+          referenceWavPath: refPath,
+          speed: resolved.speed,
+          requestId: `zonos-tts-${generation}`,
+        });
+        if (res?.cancelled || generation !== activePlaybackGeneration) {
+          return true;
+        }
+      }
+      if (seg.pauseAfterMs > 0) {
+        await sleepInterruptible(seg.pauseAfterMs, generation);
       }
     }
     return true;
@@ -900,7 +1033,14 @@ async function synthesizeAndPlaySingleText(
 
   // 1) 일레븐랩스 직접 합성 (실패 시 시스템 기본 기계음으로 절대 폴백하지 않음)
   if (resolved.route === 'elevenlabs_direct') {
-    await synthesizeAndPlayElevenLabsDirect(speakable, cfg, resolved, generation, true);
+    await synthesizeAndPlayElevenLabsDirect(
+      speakable,
+      cfg,
+      resolved,
+      generation,
+      true,
+      emotionEnabled ? modulation : undefined
+    );
     return;
   }
 
@@ -923,7 +1063,14 @@ async function synthesizeAndPlaySingleText(
             speaking: true,
             engineLabel: '일레븐랩스 실시간 합성',
           });
-          await synthesizeAndPlayElevenLabsDirect(speakable, cfg, resolved, generation, true);
+          await synthesizeAndPlayElevenLabsDirect(
+            speakable,
+            cfg,
+            resolved,
+            generation,
+            true,
+            emotionEnabled ? modulation : undefined
+          );
           return;
         }
         throw new Error(
@@ -958,6 +1105,13 @@ async function synthesizeAndPlaySingleText(
           steps: resolved.supertonicSteps,
           readNarration: resolved.readNarration,
           language: 'ko',
+          ...(emotionEnabled && activeEmotion
+            ? {
+                emotion: activeEmotion.key,
+                emotionIntensity: activeEmotion.intensity,
+                prosodyPause: true,
+              }
+            : { prosodyPause: true }),
         });
         if (pcRes.ok && pcRes.audioBase64 && pcRes.fallback !== 'browser') {
           await playAudioBlobOrBase64(
@@ -987,7 +1141,14 @@ async function synthesizeAndPlaySingleText(
         speaking: true,
         engineLabel: '일레븐랩스 실시간 합성',
       });
-      const ok = await synthesizeAndPlayElevenLabsDirect(speakable, cfg, resolved, generation, explicitCloned);
+      const ok = await synthesizeAndPlayElevenLabsDirect(
+        speakable,
+        cfg,
+        resolved,
+        generation,
+        explicitCloned,
+        emotionEnabled ? modulation : undefined
+      );
       if (ok) return;
     }
     if (explicitCloned) {
@@ -1010,19 +1171,25 @@ async function synthesizeAndPlaySingleText(
         speaking: true,
         engineLabel: `기본 한국어 목소리 · 화자 ${resolved.supertonicSpeakerId + 1}`,
       });
-      const chunks = splitKoreanSpeakableChunks(speakable, 200);
-      for (const chunk of chunks) {
+      for (const seg of effectiveSegments) {
         if (generation !== activePlaybackGeneration) return;
-        const normalizedChunk = normalizeKoreanTextForLocalTts(chunk);
-        if (!normalizedChunk) continue;
-        await KoraOnDevice.synthesizeSherpaTts({
-          text: normalizedChunk,
-          speakerId: resolved.supertonicSpeakerId,
-          steps: resolved.supertonicSteps,
-          speed: resolved.speed,
-          lang: 'ko',
-          requestId: `sherpa-tts-${generation}`,
-        });
+        const chunks = splitKoreanSpeakableChunks(seg.text, 200);
+        for (const chunk of chunks) {
+          if (generation !== activePlaybackGeneration) return;
+          const normalizedChunk = normalizeKoreanTextForLocalTts(chunk);
+          if (!normalizedChunk) continue;
+          await KoraOnDevice.synthesizeSherpaTts({
+            text: normalizedChunk,
+            speakerId: resolved.supertonicSpeakerId,
+            steps: resolved.supertonicSteps,
+            speed: resolved.speed,
+            lang: 'ko',
+            requestId: `sherpa-tts-${generation}`,
+          });
+        }
+        if (seg.pauseAfterMs > 0) {
+          await sleepInterruptible(seg.pauseAfterMs, generation);
+        }
       }
       return;
     }
@@ -1090,7 +1257,19 @@ async function synthesizeAndPlaySingleText(
       speaking: true,
       engineLabel: '브라우저 음성 합성',
     });
-    await playBrowserSpeechSynthesis(normalizedLocal || speakable, resolved.speed, resolved.pitch, generation);
+    for (const seg of effectiveSegments) {
+      if (generation !== activePlaybackGeneration) return;
+      const normalizedLocal = normalizeKoreanTextForLocalTts(seg.text);
+      await playBrowserSpeechSynthesis(
+        normalizedLocal || seg.text,
+        resolved.speed,
+        resolved.pitch,
+        generation
+      );
+      if (seg.pauseAfterMs > 0) {
+        await sleepInterruptible(seg.pauseAfterMs, generation);
+      }
+    }
     return;
   }
 
@@ -1101,9 +1280,10 @@ export async function speakWithUnifiedTts(params: {
   itemId: string;
   text: string;
   settings: EngineSettings;
-  character?: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile'> | null;
+  character?: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile' | 'emotionVoiceSamples'> | null;
   models?: LocalModel[];
   isPreviewSample?: boolean;
+  emotion?: ChatEmotionState | null;
 }): Promise<void> {
   await stopUnifiedTts();
   const generation = activePlaybackGeneration;
@@ -1111,6 +1291,7 @@ export async function speakWithUnifiedTts(params: {
   try {
     await synthesizeAndPlaySingleText(params.text, params.settings, params.character, generation, {
       isPreviewSample: params.isPreviewSample === true,
+      emotion: params.emotion ?? null,
     });
   } finally {
     if (generation === activePlaybackGeneration) {
@@ -1134,6 +1315,7 @@ async function drainStreamingTtsQueue(): Promise<void> {
       try {
         await synthesizeAndPlaySingleText(job.text, job.settings, job.character, job.generation, {
           alreadyExtracted: true,
+          emotion: job.emotion ?? null,
         });
       } catch {
         /* 스트리밍 자동 낭독 중 단일 청크 오류는 다음 문장으로 계속 진행 */
@@ -1155,9 +1337,10 @@ export function enqueueStreamingTtsSentence(params: {
   itemId: string;
   sentence: string;
   settings: EngineSettings;
-  character?: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile'> | null;
+  character?: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile' | 'emotionVoiceSamples'> | null;
+  emotion?: ChatEmotionState | null;
 }): void {
-  const clean = params.sentence.trim();
+  const clean = stripEmotionTags(params.sentence).trim();
   if (!clean) return;
   if (!isUnifiedTtsAvailable(params.settings)) return;
   streamingQueue.push({
@@ -1166,6 +1349,7 @@ export function enqueueStreamingTtsSentence(params: {
     text: clean,
     settings: params.settings,
     character: params.character,
+    emotion: params.emotion ?? null,
   });
   void drainStreamingTtsQueue();
 }

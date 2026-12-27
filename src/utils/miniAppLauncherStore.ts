@@ -33,6 +33,7 @@ const DEFAULT_PIN_PRIORITY: ReadonlyArray<string> = [
   'pack-webui',
   'pack-aicore',
   'pack-locale',
+  'pack-asset-studio',
 ];
 
 const SYSTEM_EXCLUDED_PACK_IDS = new Set<string>([
@@ -76,6 +77,7 @@ export function getShortLauncherAppName(
   if (pack.id === 'pack-ltm' || pack.kind === 'builtin_ltm') return '장기 기억';
   if (pack.id === 'pack-tag-dict' || pack.kind === 'builtin_tag_dict') return '태그 사전';
   if (pack.id === 'pack-aicore' || pack.kind === 'builtin_aicore') return 'AI Core';
+  if (pack.id === 'pack-asset-studio' || pack.kind === 'builtin_asset_studio') return '에셋 스튜디오';
   return pack.name;
 }
 

@@ -258,6 +258,7 @@ export interface RonaImageGenerateRequest {
   vaeTileSize?: number;
   promptPrefixId?: string;
   promptPrefixText?: string;
+  promptSuffixText?: string;
   loras?: RonaLoraInput[];
   initImageDataUrl?: string;
   denoisingStrength?: number;
@@ -700,6 +701,7 @@ export interface RonaSdStudioSnapshot {
   prompt?: string;
   promptPrefixId?: string;
   promptPrefixText?: string;
+  promptSuffixText?: string;
   promptPrefixPresets?: Array<{ id: string; label: string; prefix: string }>;
   width: number;
   height: number;
@@ -905,6 +907,18 @@ export interface RonaWorkshopCharacterRecord {
   visualOutfits?: Array<{ id?: string; name: string; prompt: string }>;
   lorebook?: RonaWorkshopLorebookEntry[];
   assets?: Array<{ id?: string; name: string; type?: string; ext?: string; dataUrl?: string; url?: string }>;
+  expressionImages?: Record<
+    string,
+    {
+      emotionKey: string;
+      dataUrl: string;
+      label?: string;
+      prompt?: string;
+      expressionTags?: string;
+      seed?: number;
+      updatedAt: string;
+    }
+  >;
   voiceProfile?: RonaCharacterVoiceProfile;
   responseLang?: string;
   updatedAt?: string;
@@ -1315,6 +1329,8 @@ export interface RonaVoiceInstallStatus {
   message?: string;
   error?: string;
   completedIds?: string[];
+  cancelled?: boolean;
+  finishedAt?: number | null;
 }
 
 export interface RonaVoiceStatusSnapshot {

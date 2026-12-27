@@ -401,14 +401,14 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
               value={settings.pcServerBaseUrl || ''}
               onChange={(e) => onUpdateSettings({ pcServerBaseUrl: e.target.value })}
               placeholder="PC 서버 주소 입력"
-              className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
+              className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
             />
             <input
               type="password"
               value={settings.pcServerAccessToken || ''}
               onChange={(e) => onUpdateSettings({ pcServerAccessToken: e.target.value })}
               placeholder="접속 토큰"
-              className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
+              className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
             />
           </section>
         )}
@@ -439,21 +439,21 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
               value={settings.llmBaseUrl}
               onChange={(e) => onUpdateSettings({ llmBaseUrl: e.target.value })}
               placeholder="API 기본 주소"
-              className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
+              className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
             />
             <input
               type="password"
               value={settings.llmAccessToken}
               onChange={(e) => onUpdateSettings({ llmAccessToken: e.target.value })}
               placeholder="API 키"
-              className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
+              className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
             />
             <input
               type="text"
               value={settings.llmModelName}
               onChange={(e) => onUpdateSettings({ llmModelName: e.target.value })}
               placeholder="사용할 모델 이름"
-              className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
+              className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
             />
           </section>
         )}

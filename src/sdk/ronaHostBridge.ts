@@ -816,7 +816,11 @@ export async function buildSdStudioSnapshot(
     sdModelName: selected ? resolveSdModelDisplayName(selected, assetNameMap) : settings.sdModelName || '',
     prompt: activeWork ? activeWork.prompt : settings.imgPositivePrompt || '',
     promptPrefixId: activeWork?.promptPrefixId || '',
-    promptPrefixText: activeWork ? activeWork.promptPrefixText : settings.imgPromptPrefix || '',
+    promptPrefixText:
+      activeWork && activeWork.promptPrefixText
+        ? activeWork.promptPrefixText
+        : settings.imgPromptPrefix || '',
+    promptSuffixText: settings.imgPromptSuffix || '',
     promptPrefixPresets: effectivePrefixPresets.map((p) => ({
       id: p.id,
       label: p.label,
@@ -2140,6 +2144,7 @@ export function createRonaHostBridge(
     if (typeof fields.prompt === 'string') patch.imgPositivePrompt = fields.prompt;
     if (typeof fields.negativePrompt === 'string') patch.imgNegativePrompt = fields.negativePrompt;
     if (typeof fields.promptPrefixText === 'string') patch.imgPromptPrefix = fields.promptPrefixText;
+    if (typeof fields.promptSuffixText === 'string') patch.imgPromptSuffix = fields.promptSuffixText;
     if (Array.isArray(fields.promptPrefixPresets)) {
       const normalized = fields.promptPrefixPresets
         .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
@@ -3150,6 +3155,23 @@ export function createRonaHostBridge(
             },
             promptPrefixIdOverride
           );
+          // Persist active prefix/suffix/negative & per-model work state to host settings
+          // so Asset Studio and ChatWorkspace always read the exact latest Lana preset.
+          const persistablePromptPatch: Partial<EngineSettings> = {
+            ...(syncedGenPatch.imgPromptPrefix !== undefined
+              ? { imgPromptPrefix: syncedGenPatch.imgPromptPrefix }
+              : {}),
+            ...(syncedGenPatch.imgPromptSuffix !== undefined
+              ? { imgPromptSuffix: syncedGenPatch.imgPromptSuffix }
+              : {}),
+            ...(syncedGenPatch.imgNegativePrompt !== undefined
+              ? { imgNegativePrompt: syncedGenPatch.imgNegativePrompt }
+              : {}),
+            ...(syncedGenPatch.sdStudio ? { sdStudio: syncedGenPatch.sdStudio } : {}),
+          };
+          if (Object.keys(persistablePromptPatch).length > 0) {
+            applySettingsPatch(persistablePromptPatch);
+          }
           const effSettings: EngineSettings = {
             ...rawEffSettings,
             ...(syncedGenPatch.sdStudio ? { sdStudio: syncedGenPatch.sdStudio } : {}),

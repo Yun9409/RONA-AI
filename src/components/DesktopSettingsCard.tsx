@@ -20,11 +20,13 @@ import { CollapsibleBlock } from './CollapsibleBlock';
 
 interface DesktopSettingsCardProps {
   settings?: Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken'>;
+  active?: boolean;
   open?: boolean;
   onOpenChange?: (next: boolean) => void;
 }
 
 export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
+  active = true,
   open,
   onOpenChange,
 }) => {
@@ -68,20 +70,24 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
       if (active) setSettings(next);
     });
 
-    const stopPoll = createVisibilityAwareInterval(
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [bridge]);
+
+  // Only poll live PC GPU/VRAM status while this screen is active AND the card is expanded
+  useEffect(() => {
+    if (!bridge || !active || !open) return;
+    void refreshServerInfo();
+    return createVisibilityAwareInterval(
       () => {
         void refreshServerInfo();
       },
       4000,
       { runOnResume: true }
     );
-
-    return () => {
-      active = false;
-      unsub();
-      stopPoll();
-    };
-  }, [bridge, refreshServerInfo]);
+  }, [bridge, active, open, refreshServerInfo]);
 
   if (!isDesktopApp() || !bridge) return null;
 

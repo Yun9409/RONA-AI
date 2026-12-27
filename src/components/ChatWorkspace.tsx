@@ -121,9 +121,11 @@ import {
   assembleThreeStageImagePrompt,
   buildScenePromptFromChat,
   combineImagePrompt,
+  composePromptWithLanaPreset,
   extractPromptFromMessageCodeBlock,
   generateStudioImage,
   isDirectImageGenTriggerCommand,
+  resolveActiveLanaPrefixPreset,
   type ImageGenerationProgress,
 } from '../utils/imageBackends';
 import {
@@ -3406,12 +3408,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
       if (controller.signal.aborted) return;
 
-      const finalPrompt = assembleThreeStageImagePrompt({
-        prefix: settings.imgPromptPrefix || '',
+      const activeLanaPreset = resolveActiveLanaPrefixPreset(settings);
+      const baseThreeStage = assembleThreeStageImagePrompt({
+        prefix: activeLanaPreset.prefix,
         fixedAppearance: activeChar.visualAppearance?.trim() || '',
         selectedOutfit: (activeOutfit?.prompt || activeOutfit?.name || '').trim(),
         scenePrompt,
       });
+      const finalPrompt = activeLanaPreset.suffix
+        ? composePromptWithLanaPreset(baseThreeStage, { suffix: activeLanaPreset.suffix })
+        : baseThreeStage;
       // Always remember the assembled Positive Prompt in Image Studio settings
       onUpdateSettings({ imgPositivePrompt: finalPrompt });
 
@@ -3534,10 +3540,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     };
 
     try {
-      // Preserve extracted prompt as-is (do NOT force character Base appearance); apply user Prefix only if enabled
-      const finalPrompt = settings.imgPromptPrefix?.trim()
-        ? combineImagePrompt(settings.imgPromptPrefix.trim(), cleanPrompt)
-        : cleanPrompt;
+      // Preserve extracted prompt as-is (do NOT force character Base appearance); apply active Lana prefix/suffix preset
+      const activeLanaPreset = resolveActiveLanaPrefixPreset(settings);
+      const finalPrompt =
+        activeLanaPreset.prefix || activeLanaPreset.suffix
+          ? composePromptWithLanaPreset(cleanPrompt, activeLanaPreset)
+          : cleanPrompt;
       onUpdateSettings({ imgPositivePrompt: finalPrompt });
 
       const toolLabelMap: Record<EngineSettings['imageBackend'], string> = {
@@ -5863,9 +5871,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
       {/* Multi-Chat Sessions Switcher / Brancher Modal */}
       {sessionsModalOpen && activeChar && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-md p-0 sm:p-4">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
           <div className="kora-glass-modal w-full sm:max-w-lg max-h-[85%] flex flex-col rounded-t-3xl sm:rounded-2xl overflow-hidden">
-            <div className="kora-glass-bar shrink-0 flex items-center justify-between gap-2 px-5 py-4 border-b border-slate-200/60 dark:border-white/[0.08]">
+            <div className="shrink-0 flex items-center justify-between gap-2 px-5 py-4 border-b border-slate-200/60 dark:border-white/[0.08]">
               <div className="min-w-0">
                 <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
                   {activeChar.name} · 채팅방 관리 ({charSessions.length}개)
@@ -5972,9 +5980,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
       {/* RisuP Preset & CharX Module Engine Modal */}
       {presetModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-md p-0 sm:p-4">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
           <div className="kora-glass-modal w-full sm:max-w-2xl max-h-[88%] flex flex-col rounded-t-3xl sm:rounded-2xl overflow-hidden">
-            <div className="kora-glass-bar shrink-0 flex items-center justify-between gap-2 px-5 py-4 border-b border-slate-200/60 dark:border-white/[0.08]">
+            <div className="shrink-0 flex items-center justify-between gap-2 px-5 py-4 border-b border-slate-200/60 dark:border-white/[0.08]">
               <div className="min-w-0">
                 <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
                   프리셋 & CharX 모듈 엔진
@@ -6226,9 +6234,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
       {/* Multi-Persona Picker & Editor Modal */}
       {personaModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-md p-0 sm:p-4">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
           <div className="kora-glass-modal w-full sm:max-w-xl max-h-[88%] flex flex-col rounded-t-3xl sm:rounded-2xl overflow-hidden">
-            <div className="kora-glass-bar shrink-0 flex items-center justify-between gap-2 px-5 py-4 border-b border-slate-200/60 dark:border-white/[0.08]">
+            <div className="shrink-0 flex items-center justify-between gap-2 px-5 py-4 border-b border-slate-200/60 dark:border-white/[0.08]">
               <div className="min-w-0">
                 <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
                   내 페르소나 선택 · 관리
@@ -6426,17 +6434,30 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Embedded CharX / PNG / risum Asset Preview Gallery Modal */}
-      {assetsModalOpen && activeChar && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-md p-0 sm:p-4">
+      {/* Embedded CharX / PNG / risum + Synced Expression Asset Preview Gallery Modal */}
+      {assetsModalOpen && activeChar && (() => {
+        const syncedExprAssets: CharxAsset[] = Object.entries(
+          activeChar.expressionImages || {}
+        )
+          .filter(([, entry]) => Boolean(entry?.dataUrl))
+          .map(([exprKey, entry]) => ({
+            name: `expression_${exprKey}`,
+            alias: entry.label ? `표정 · ${entry.label}` : `표정 · ${exprKey}`,
+            type: 'image/png',
+            ext: 'png',
+            dataUrl: entry.dataUrl,
+          }));
+        const combinedAssets: CharxAsset[] = [...syncedExprAssets, ...activeChar.assets];
+        return (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 p-0 sm:p-4">
           <div className="kora-glass-modal w-full sm:max-w-3xl max-h-[88%] flex flex-col rounded-t-3xl sm:rounded-2xl overflow-hidden">
-            <div className="kora-glass-bar shrink-0 flex items-center justify-between gap-2 px-5 py-4 border-b border-slate-200/60 dark:border-white/[0.08]">
+            <div className="shrink-0 flex items-center justify-between gap-2 px-5 py-4 border-b border-slate-200/60 dark:border-white/[0.08]">
               <div className="min-w-0">
                 <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
-                  {activeChar.name} · 에셋 미리보기 ({activeChar.assets.length}개)
+                  {activeChar.name} · 에셋 미리보기 ({combinedAssets.length}개)
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  이미지를 누르면 원본 비율로 크게 미리볼 수 있습니다.
+                  에셋 스튜디오 표정({syncedExprAssets.length}컷)과 카드 에셋({activeChar.assets.length}개)을 함께 미리봅니다.
                 </p>
               </div>
               <button
@@ -6452,20 +6473,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               </button>
             </div>
 
-            {activeChar.assets.length > 6 && (
+            {combinedAssets.length > 6 && (
               <div className="px-4 pt-3">
                 <input
                   type="text"
                   value={assetSearch}
                   onChange={(e) => setAssetSearch(e.target.value)}
-                  placeholder="에셋 이름 또는 별칭 검색..."
-                  className="kora-input w-full h-9 px-3 rounded-xl text-xs text-slate-900 dark:text-slate-100"
+                  placeholder="에셋 이름 또는 표정 검색..."
+                  className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
             )}
 
             <div className="flex-1 overflow-y-auto p-4 pb-[max(1.25rem,var(--safe-bottom))] grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-              {activeChar.assets
+              {combinedAssets
                 .filter((a) => {
                   const q = assetSearch.trim().toLowerCase();
                   if (!q) return true;
@@ -6518,7 +6539,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Full-Size Asset Lightbox */}
       {previewAsset && (
@@ -7276,7 +7298,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 <span>프리셋 · 모듈</span>
               </button>
 
-              {activeChar && activeChar.assets.length > 0 && (
+              {activeChar &&
+                activeChar.assets.length + Object.keys(activeChar.expressionImages || {}).length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
@@ -7286,7 +7309,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left"
                 >
                   <ImageIcon className="w-4 h-4 text-sky-400 shrink-0" />
-                  <span>에셋 ({activeChar.assets.length})</span>
+                  <span>
+                    에셋 ({activeChar.assets.length + Object.keys(activeChar.expressionImages || {}).length})
+                  </span>
                 </button>
               )}
 

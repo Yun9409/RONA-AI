@@ -52,7 +52,11 @@ import type {
 import { UnifiedGalleryPickerModal } from './UnifiedGalleryPickerModal';
 import { CommaTokenInput } from './CommaTokenInput';
 import { getAvatarImageStyle, normalizeAvatarPosition } from './CharacterAvatar';
-import { loadSingleCharAssetsFromIdb } from '../utils/assetStore';
+import {
+  deleteCharExpressionImageFromIdb,
+  ensureIndependentImageDataUrl,
+  loadSingleCharAssetsFromIdb,
+} from '../utils/assetStore';
 import { parseCharacterFile, parseRisuPresetFile } from '../utils/fileParsers';
 import {
   combineImagePrompt,
@@ -1209,29 +1213,30 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
   const handleSelectFromUnifiedGallery = async (item: GeneratedImageItem) => {
     if (!activeChar) return;
     const targetCharId = activeChar.id;
+    const independentDataUrl = (await ensureIndependentImageDataUrl(item.dataUrl)) || item.dataUrl;
     if (galleryPickerMode === 'asset') {
       let baseAssets = activeChar.assets;
       if (baseAssets.length === 0) {
         const stored = await loadSingleCharAssetsFromIdb(targetCharId);
         if (stored && stored.assets.length > 0) baseAssets = stored.assets;
       }
-      const meta = inferImageMetaFromDataUrl(item.dataUrl);
+      const meta = inferImageMetaFromDataUrl(independentDataUrl);
       const nextIndex = baseAssets.length + 1;
       const newAsset: CharxAsset = {
         name: `gallery_${nextIndex}`,
         type: meta.type,
         ext: meta.ext,
-        dataUrl: item.dataUrl,
+        dataUrl: independentDataUrl,
       };
       updateCharById(targetCharId, (cur) => ({
         ...cur,
         assets: [...(cur.assets.length > 0 ? cur.assets : baseAssets), newAsset],
       }));
-      setNotice('통합 갤러리 이미지를 캐릭터 에셋에 추가했습니다.');
+      setNotice('통합 갤러리 이미지를 독립 사본으로 캐릭터 에셋에 추가했습니다.');
       return;
     }
-    updateCharField({ avatar: item.dataUrl }, targetCharId);
-    setNotice('통합 갤러리 이미지를 캐릭터 아바타로 적용했습니다.');
+    updateCharField({ avatar: independentDataUrl }, targetCharId);
+    setNotice('통합 갤러리 이미지를 독립 사본으로 캐릭터 아바타에 적용했습니다.');
   };
 
   const handleExportPng = async () => {
@@ -4427,6 +4432,92 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
               </div>
             </section>
 
+            {/* Synced Official Expression Assets (Shared Single Canonical Store with Asset Studio & Chat) */}
+            <section
+              data-testid="workshop-synced-expressions"
+              className="kora-surface rounded-2xl p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="min-w-0">
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                    표정 에셋 · 자동 연동 ({Object.keys(activeChar.expressionImages || {}).length}컷)
+                  </span>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    에셋 스튜디오에서 생성·업로드한 표정이 별도 수동 등록 없이 즉시 반영되며, 갤러리에서 삭제해도 유지됩니다.
+                  </p>
+                </div>
+                {onOpenAssetStudio && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAssetStudio()}
+                    className="min-h-[36px] px-3 rounded-xl border border-fuchsia-500/35 bg-fuchsia-500/12 text-fuchsia-700 dark:text-fuchsia-300 hover:bg-fuchsia-500/20 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    에셋 스튜디오 열기
+                  </button>
+                )}
+              </div>
+
+              {Object.keys(activeChar.expressionImages || {}).length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  아직 등록된 표정 에셋이 없습니다. 에셋 스튜디오에서 생성하면 이 자리에 자동으로 표시됩니다.
+                </p>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {Object.entries(activeChar.expressionImages || {}).map(([exprKey, expr]) => (
+                    <div
+                      key={exprKey}
+                      className="kora-glass-tile rounded-xl overflow-hidden flex flex-col"
+                    >
+                      <div className="aspect-square bg-black/25 overflow-hidden">
+                        <img
+                          src={expr.dataUrl}
+                          alt={expr.label || exprKey}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <div className="p-2 space-y-1.5">
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                            {expr.label || exprKey}
+                          </p>
+                          <p className="text-[10px] font-mono text-slate-400 truncate">
+                            {exprKey}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateCharField({ avatar: expr.dataUrl });
+                              setNotice(`"${expr.label || exprKey}" 표정을 대표 아바타로 적용했습니다.`);
+                            }}
+                            className="kora-btn-glass flex-1 h-7 px-1.5 rounded-md text-[10px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center whitespace-nowrap"
+                          >
+                            아바타로
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextMap = { ...(activeChar.expressionImages || {}) };
+                              delete nextMap[exprKey];
+                              void deleteCharExpressionImageFromIdb(activeChar.id, exprKey);
+                              updateCharField({ expressionImages: nextMap });
+                              setNotice(`"${expr.label || exprKey}" 표정 에셋을 삭제했습니다.`);
+                            }}
+                            className="kora-btn-glass h-7 w-7 rounded-md flex items-center justify-center text-slate-400 hover:text-rose-500 shrink-0"
+                            aria-label="표정 에셋 삭제"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
             {/* Character Image Assets (Unified Gallery + Local Files) */}
             <section className="kora-surface rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -4703,7 +4794,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                         value={activeWorldview.name}
                         onChange={(e) => updateWorldviewField({ name: e.target.value })}
                         placeholder="예: 낡은 등대 마을, 심야 라운지"
-                        className="kora-input w-full min-h-[42px] px-3 rounded-2xl text-sm text-slate-900 dark:text-[#E3E3E3]"
+                        className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl text-sm text-slate-900 dark:text-[#E3E3E3]"
                       />
                     </label>
                     <label className="block space-y-1">
@@ -4715,7 +4806,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                         value={activeWorldview.scenario}
                         onChange={(e) => updateWorldviewField({ scenario: e.target.value })}
                         placeholder="인물들이 함께 모이는 상황·분위기"
-                        className="kora-input w-full min-h-[42px] px-3 rounded-2xl text-sm text-slate-900 dark:text-[#E3E3E3]"
+                        className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl text-sm text-slate-900 dark:text-[#E3E3E3]"
                       />
                     </label>
                   </div>
@@ -4796,13 +4887,13 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     value={worldAiTopic}
                     onChange={(e) => setWorldAiTopic(e.target.value)}
                     placeholder="예: 각자 사연을 지닌 인물들이 드나드는 항구 도시의 야간 쉼터"
-                    className="kora-input flex-1 min-w-0 min-h-[42px] px-3 rounded-2xl text-xs sm:text-sm text-slate-900 dark:text-[#E3E3E3]"
+                    className="kora-input w-full sm:flex-1 min-w-0 min-h-[44px] px-3.5 py-2.5 rounded-2xl text-xs sm:text-sm text-slate-900 dark:text-[#E3E3E3]"
                   />
                   <select
                     value={worldAiLoreCount}
                     onChange={(e) => setWorldAiLoreCount(Number(e.target.value))}
                     aria-label="생성할 공유 로어북 수"
-                    className="kora-input min-h-[42px] px-2.5 rounded-2xl text-xs"
+                    className="kora-input min-h-[44px] px-3.5 py-2.5 rounded-2xl text-xs"
                   >
                     {[2, 3, 4, 5, 6].map((n) => (
                       <option key={n} value={n}>

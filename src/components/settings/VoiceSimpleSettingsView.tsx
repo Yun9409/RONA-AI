@@ -454,7 +454,7 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
                     : 30,
                 });
               }}
-              className="w-20 min-h-[38px] px-2.5 rounded-xl border border-[var(--kora-border-strong)] bg-[var(--kora-bg)] text-right text-sm font-semibold tabular-nums text-[var(--kora-text)]"
+              className="kora-input w-24 min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border-strong)] bg-[var(--kora-bg)] text-right text-sm font-semibold tabular-nums text-[var(--kora-text)]"
             />
           </div>
         </section>

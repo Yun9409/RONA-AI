@@ -10,6 +10,7 @@ import {
 } from '../utils/risuSyncStorage';
 import { scheduleAutoSyncPush } from '../utils/ronaSyncClient';
 import { registerGlobalFlushHook } from '../utils/studioPersistenceIdb';
+import { createVisibilityAwareInterval } from '../utils/visibilityPolling';
 
 export interface PendingRisuCardImport {
   fileName: string;
@@ -483,19 +484,23 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
     setInstallMessage('RisuAI 설치 패키지를 준비하는 중입니다...');
     const manifestUrl = (settings.risuOtaManifestUrl || DEFAULT_OTA_MANIFEST_URL).trim();
 
-    const pollTimer = window.setInterval(() => {
-      void KoraOnDevice.getComponentUpdateProgress()
-        .then((p) => {
-          if (!p?.active) return;
-          if (typeof p.percent === 'number' && p.percent >= 0) {
-            setInstallPercent(Math.min(99, Math.round(p.percent)));
-          }
-          if (p.message) {
-            setInstallMessage(p.message);
-          }
-        })
-        .catch(() => undefined);
-    }, 350);
+    const stopPoll = createVisibilityAwareInterval(
+      () => {
+        void KoraOnDevice.getComponentUpdateProgress()
+          .then((p) => {
+            if (!p?.active) return;
+            if (typeof p.percent === 'number' && p.percent >= 0) {
+              setInstallPercent(Math.min(99, Math.round(p.percent)));
+            }
+            if (p.message) {
+              setInstallMessage(p.message);
+            }
+          })
+          .catch(() => undefined);
+      },
+      350,
+      { runOnResume: true }
+    );
 
     try {
       const res = await KoraOnDevice.installRisuOtaFromUrl({
@@ -515,7 +520,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
     } catch (err) {
       setInstallError(err instanceof Error ? err.message : 'RisuAI 설치에 실패했습니다.');
     } finally {
-      window.clearInterval(pollTimer);
+      stopPoll();
       setInstallingRisu(false);
     }
   }, [installingRisu, isNative, settings.risuOtaManifestUrl]);

@@ -988,7 +988,7 @@ export async function handleDomainV15ExtensionRpc(
           const enable = Boolean(params.enabled);
           if (enable && typeof KoraOnDevice.startMobileNode === 'function') {
             await KoraOnDevice.startMobileNode({
-              port: typeof params.port === 'number' ? params.port : 8788,
+              port: typeof params.port === 'number' ? params.port : 18790,
             });
           } else if (!enable && typeof KoraOnDevice.stopMobileNode === 'function') {
             await KoraOnDevice.stopMobileNode();

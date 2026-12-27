@@ -29,7 +29,10 @@ import type {
   VoiceRoutingConfig,
 } from '../types/studio';
 import {
+  ensureIndependentImageDataUrl,
   loadSingleCharAssetsFromIdb,
+  sanitizeExpressionMap,
+  saveCharExpressionImagesToIdb,
   updateCharAvatarInIdb,
 } from '../utils/assetStore';
 import {
@@ -312,6 +315,9 @@ function toWorkshopCharacter(card: CharacterCard): RonaWorkshopCharacterRecord {
       ext: a.ext,
       dataUrl: a.dataUrl,
     })),
+    ...(card.expressionImages && Object.keys(card.expressionImages).length > 0
+      ? { expressionImages: sanitizeExpressionMap(card.expressionImages) }
+      : {}),
     voiceProfile: card.voiceProfile,
     responseLang: card.responseLang,
     updatedAt: card.updatedAt,
@@ -755,6 +761,11 @@ export async function handleDomainExtensionRpc(
                 percent: Number(pcInstallStatus.percent) || 0,
                 message: pcInstallStatus.message,
                 error: pcInstallStatus.error ?? undefined,
+                completedIds: Array.isArray(pcInstallStatus.completed)
+                  ? pcInstallStatus.completed
+                  : undefined,
+                cancelled: Boolean(pcInstallStatus.cancelled),
+                finishedAt: pcInstallStatus.finishedAt ?? null,
               }
             : null,
           androidDownload: { ...androidVoiceDownloadState },
@@ -814,6 +825,11 @@ export async function handleDomainExtensionRpc(
                 percent: Number(pcCat.installStatus.percent) || 0,
                 message: pcCat.installStatus.message,
                 error: pcCat.installStatus.error ?? undefined,
+                completedIds: Array.isArray(pcCat.installStatus.completed)
+                  ? pcCat.installStatus.completed
+                  : undefined,
+                cancelled: Boolean(pcCat.installStatus.cancelled),
+                finishedAt: pcCat.installStatus.finishedAt ?? null,
               }
             : null,
           androidAllowed: isAndroid,
@@ -2200,12 +2216,17 @@ export async function handleDomainExtensionRpc(
         const loadedMedia = await loadSingleCharAssetsFromIdb(found.id).catch(() => null);
         const resolvedAssets =
           loadedMedia && loadedMedia.assets.length > 0 ? loadedMedia.assets : found.assets;
+        const resolvedExpressions =
+          loadedMedia?.expressionImages && Object.keys(loadedMedia.expressionImages).length > 0
+            ? loadedMedia.expressionImages
+            : found.expressionImages;
         return {
           handled: true,
           result: toWorkshopCharacter({
             ...found,
             avatar: loadedMedia?.avatar || found.avatar,
             assets: resolvedAssets,
+            ...(resolvedExpressions ? { expressionImages: resolvedExpressions } : {}),
           }),
         };
       }
@@ -2293,6 +2314,11 @@ export async function handleDomainExtensionRpc(
                 dataUrl: String(a.dataUrl || a.url || ''),
               }))
             : existing?.assets || [],
+          ...(raw.expressionImages !== undefined
+            ? { expressionImages: sanitizeExpressionMap(raw.expressionImages) }
+            : existing?.expressionImages
+              ? { expressionImages: existing.expressionImages }
+              : {}),
           voiceProfile: (raw.voiceProfile as CharacterVoiceProfile | undefined) ?? existing?.voiceProfile,
           worldviewId:
             typeof (raw as { worldviewId?: string }).worldviewId === 'string'
@@ -2304,6 +2330,12 @@ export async function handleDomainExtensionRpc(
           deps.onUpdateCharacter?.(nextCard);
         } else {
           deps.onAddCharacter?.(nextCard);
+        }
+        if (raw.expressionImages !== undefined) {
+          await saveCharExpressionImagesToIdb(
+            nextCard.id,
+            sanitizeExpressionMap(raw.expressionImages)
+          ).catch(() => undefined);
         }
         return {
           handled: true,
@@ -2344,6 +2376,9 @@ export async function handleDomainExtensionRpc(
           ...found,
           avatar: loadedMedia?.avatar || found.avatar,
           assets: loadedMedia && loadedMedia.assets.length > 0 ? loadedMedia.assets : found.assets,
+          ...(loadedMedia?.expressionImages || found.expressionImages
+            ? { expressionImages: loadedMedia?.expressionImages || found.expressionImages }
+            : {}),
         };
         if (format === 'png') {
           await exportCharacterCardPng(fullCard);
@@ -3200,8 +3235,9 @@ export async function handleDomainExtensionRpc(
           if (!char) {
             return { handled: true, result: { ok: false, targetSlot, error: '적용할 캐릭터를 찾지 못했습니다.' } };
           }
-          deps.onUpdateCharacter?.({ ...char, avatar: dataUrl, updatedAt: new Date().toISOString() });
-          await updateCharAvatarInIdb(char.id, dataUrl).catch(() => undefined);
+          const independentAvatar = (await ensureIndependentImageDataUrl(dataUrl)) || dataUrl;
+          deps.onUpdateCharacter?.({ ...char, avatar: independentAvatar, updatedAt: new Date().toISOString() });
+          await updateCharAvatarInIdb(char.id, independentAvatar).catch(() => undefined);
           return {
             handled: true,
             result: { ok: true, targetSlot, message: `${char.name} 아바타로 적용했습니다.` },

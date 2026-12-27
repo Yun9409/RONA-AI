@@ -270,21 +270,21 @@ export const ProfileEditView: React.FC<ProfileEditViewProps> = ({
               value={nameDraft}
               onChange={(e) => setNameDraft(e.target.value)}
               placeholder="이름"
-              className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
+              className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
             />
             <input
               type="text"
               value={memoDraft}
               onChange={(e) => setMemoDraft(e.target.value)}
               placeholder="한 줄 메모"
-              className="w-full min-h-[42px] px-3 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
+              className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)]"
             />
             <textarea
               rows={3}
               value={descDraft}
               onChange={(e) => setDescDraft(e.target.value)}
               placeholder="캐릭터에게 전달할 내 소개와 설정"
-              className="w-full px-3 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)] resize-y"
+              className="kora-input w-full min-h-[88px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-sm text-[var(--kora-text)] resize-y"
             />
             <div className="flex items-center justify-end gap-2">
               <button

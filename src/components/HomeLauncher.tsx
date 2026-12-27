@@ -255,9 +255,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
               <div
                 data-testid="home-pinned-apps"
                 aria-label="고정된 미니앱"
-                className={`w-full flex items-start flex-nowrap ${
-                  pinnedApps.length === 1 ? 'justify-center' : 'justify-between gap-1'
-                }`}
+                className="w-full flex items-start flex-nowrap justify-evenly gap-1"
               >
                 {pinnedApps.map((pack) => {
                   const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
@@ -365,14 +363,14 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
       {/* Recent Chat History Glass Modal */}
       {historyOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setHistoryOpen(false)}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-label="최근 대화 기록"
-            className="w-full sm:max-w-md max-h-[78dvh] rounded-t-3xl sm:rounded-3xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden"
+            className="w-full sm:max-w-md max-h-[78dvh] rounded-t-3xl sm:rounded-3xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] backdrop-blur-md shadow-2xl flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3.5 border-b border-[var(--kora-border)] flex items-center justify-between gap-2 shrink-0">

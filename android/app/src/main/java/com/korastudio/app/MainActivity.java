@@ -437,14 +437,31 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void dispatchNativePauseEvent() {
+        try {
+            Bridge currentBridge = getBridge();
+            WebView webView = currentBridge != null ? currentBridge.getWebView() : null;
+            if (webView != null) {
+                webView.evaluateJavascript(
+                    "(function(){ try { window.dispatchEvent(new Event('kora:native-pause')); } catch(e) {} })()",
+                    null
+                );
+            }
+        } catch (Throwable ignored) {
+            // Ignore
+        }
+    }
+
     @Override
     public void onPause() {
+        dispatchNativePauseEvent();
         flushWebViewAppDataNow();
         super.onPause();
     }
 
     @Override
     public void onStop() {
+        dispatchNativePauseEvent();
         flushWebViewAppDataNow();
         super.onStop();
     }

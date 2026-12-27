@@ -264,13 +264,13 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({
                     if (e.key === 'Enter') handleAdd();
                   }}
                   placeholder="https://example.com"
-                  className="flex-1 min-w-0 h-9 px-3 rounded-lg border border-[var(--kora-border)] bg-[var(--kora-bg)] text-xs text-[var(--kora-text)] focus:outline-none focus:border-[var(--kora-accent)] disabled:opacity-60"
+                  className="kora-input flex-1 min-w-0 min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-bg)] text-xs text-[var(--kora-text)] focus:outline-none focus:border-[var(--kora-accent)] disabled:opacity-60"
                 />
                 <button
                   type="button"
                   disabled={allowAllOrigins}
                   onClick={handleAdd}
-                  className="h-9 px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>추가</span>

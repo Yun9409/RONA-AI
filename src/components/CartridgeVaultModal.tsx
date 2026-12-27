@@ -12,7 +12,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
   Upload,
   X,
@@ -21,7 +20,6 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   cleanSemver,
   clearRonaModuleUserRemoved,
-  compareSemver,
   getInstalledRonaModules,
   installRonaModuleFromOta,
   loadCachedOtaModuleCatalog,
@@ -48,23 +46,15 @@ import {
   RISU_ICON_PATH,
 } from '../utils/cartridgeStore';
 import {
-  applyWebBundleOtaUpdate,
-  checkUnifiedPlatformOtaUpdates,
   clearGlobalOtaDownloadTerminalState,
-  fetchLatestTagDataRelease,
   getAllGlobalOtaDownloadSnapshots,
-  getInstalledTagDataPackage,
-  hasTagDataPackageUpdate,
-  installOrUpdateTagDataPackage,
   startGlobalModuleOtaInstall,
   subscribeGlobalOtaDownloads,
   type GlobalOtaDownloadSnapshot,
-  type RonaTagDataPackageMeta,
-  type RonaTagDataRemoteRelease,
-  type UnifiedPlatformOtaState,
 } from '../utils/componentUpdater';
 import { normalizeUrl } from '../utils/localBackends';
 import { isNativeAndroidApp, KoraOnDevice } from '../utils/nativeBridge';
+import { createVisibilityAwareInterval } from '../utils/visibilityPolling';
 import { CartridgeIcon, WorkspaceBrandIcon, WorkspaceOutlineIcon } from './CartridgeIcon';
 import { getWorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
 import { TactileSwitch } from './ui/RonaPrimitives';
@@ -266,10 +256,6 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
   const [risuBusy, setRisuBusy] = useState<boolean>(false);
   const [risuPercent, setRisuPercent] = useState<number>(0);
   const [risuStatusText, setRisuStatusText] = useState<string>('');
-  const [webBundleBusy, setWebBundleBusy] = useState<boolean>(false);
-  const [updatingAll, setUpdatingAll] = useState<boolean>(false);
-
-  const [platformOta, setPlatformOta] = useState<UnifiedPlatformOtaState | null>(null);
 
   // Web Add / Edit state
   const [editingPackId, setEditingPackId] = useState<string | null>(null);
@@ -300,11 +286,6 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
     const activeMod = Object.values(all).find((s) => s.kind === 'module_ota' && s.active);
     return activeMod ? activeMod.key.replace(/^module:/, '') : null;
   });
-
-  const [installedTagData, setInstalledTagData] = useState<RonaTagDataPackageMeta | null>(() =>
-    getInstalledTagDataPackage()
-  );
-  const [remoteTagData, setRemoteTagData] = useState<RonaTagDataRemoteRelease | null>(null);
 
   useOverlayBackHandler(activeSheet !== 'none', () => {
     setActiveSheet('none');
@@ -338,24 +319,16 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
       setNotice(null);
     }
     try {
-      const [cat, tagRel, platOta] = await Promise.all([
+      const [cat] = await Promise.all([
         refreshOtaModuleCatalog().catch(() => loadCachedOtaModuleCatalog()),
-        fetchLatestTagDataRelease().catch(() => null),
-        checkUnifiedPlatformOtaUpdates().catch(() => null),
+        refreshRisuOtaState(),
       ]);
       if (cat?.modules) setOtaCatalog(cat.modules);
-      if (tagRel) setRemoteTagData(tagRel);
-      if (platOta) {
-        setPlatformOta(platOta);
-        setRisuInstalled(platOta.risu.installed);
-        if (platOta.risu.currentShortSha) setRisuVersionShort(platOta.risu.currentShortSha);
-      }
-      setInstalledTagData(getInstalledTagDataPackage());
       setOtaCheckedAt(
         new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
       );
       if (!silent) {
-        setNotice('미니앱 목록과 최신 업데이트 상태를 확인했습니다.');
+        setNotice('미니앱 목록을 새로고침했습니다.');
       }
     } catch (err) {
       if (!silent) {
@@ -364,7 +337,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
     } finally {
       setOtaLoading(false);
     }
-  }, []);
+  }, [refreshRisuOtaState]);
 
   useEffect(() => {
     if (open) {
@@ -497,45 +470,6 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
     return 'risuai 리수 캐릭터 롤플레이 채팅 번들'.includes(q);
   }, [storeQuery]);
 
-  const showWebBundleUpdate = useMemo(() => {
-    if (!platformOta?.webBundle.available) return false;
-    const q = storeQuery.trim().toLowerCase();
-    if (!q) return true;
-    return 'rona 앱 화면 업데이트 기본 기능'.includes(q);
-  }, [platformOta, storeQuery]);
-
-  const hasModuleUpdate = useCallback(
-    (row: {
-      id: string;
-      catalog?: RonaOtaModuleCatalogEntry;
-      installed?: RonaInstalledModuleRecord;
-    }): boolean => {
-      if (!row.installed) return false;
-      const latestVer = row.catalog ? cleanSemver(row.catalog.latestVersion) : '';
-      if (latestVer && compareSemver(latestVer, row.installed.activeVersion) > 0) {
-        return true;
-      }
-      if (
-        (row.id === 'rona-mod-tag-dict' || row.installed.slot === 'tag_dict') &&
-        hasTagDataPackageUpdate(installedTagData, remoteTagData)
-      ) {
-        return true;
-      }
-      return false;
-    },
-    [installedTagData, remoteTagData]
-  );
-
-  const updatableOtaRows = useMemo(
-    () => mergedOtaRows.filter((row) => hasModuleUpdate(row)),
-    [mergedOtaRows, hasModuleUpdate]
-  );
-
-  const risuHasUpdate = Boolean(risuInstalled && platformOta?.risu.available);
-  const webBundleHasUpdate = Boolean(platformOta?.webBundle.available);
-  const totalUpdateCount =
-    updatableOtaRows.length + (risuHasUpdate ? 1 : 0) + (webBundleHasUpdate ? 1 : 0);
-
   // Built-in core mini-app install/uninstall handlers
   const handleInstallBuiltin = (pack: KoraCartridge) => {
     clearRonaModuleUserRemoved(pack.id);
@@ -582,35 +516,38 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
     }
   };
 
-  // RisuAI unified install / update / remove
-  const handleInstallOrUpdateRisuOta = async () => {
+  // RisuAI install / remove (Store is strictly for install & removal; updates live in Mini-Apps launcher)
+  const handleInstallRisuOta = async () => {
     if (!isNativeAndroidApp()) {
       setErrorMsg('안드로이드 앱에서 RisuAI 설치를 지원합니다.');
       return;
     }
-    if (risuBusy) return;
-    const isUpdate = risuInstalled;
+    if (risuBusy || risuInstalled) return;
     setRisuBusy(true);
     setRisuPercent(0);
-    setRisuStatusText(isUpdate ? 'RisuAI 최신 버전 업데이트 중...' : 'RisuAI 다운로드 및 설치 중...');
+    setRisuStatusText('RisuAI 다운로드 및 설치 중...');
     setErrorMsg(null);
     setNotice(null);
 
-    const pollTimer = window.setInterval(() => {
-      void KoraOnDevice.getComponentUpdateProgress()
-        .then((p) => {
-          if (!p?.active) return;
-          if (typeof p.percent === 'number' && p.percent >= 0) {
-            setRisuPercent(Math.min(99, Math.round(p.percent)));
-          }
-          if (p.message) setRisuStatusText(p.message);
-        })
-        .catch(() => undefined);
-    }, 350);
+    const stopPoll = createVisibilityAwareInterval(
+      () => {
+        void KoraOnDevice.getComponentUpdateProgress()
+          .then((p) => {
+            if (!p?.active) return;
+            if (typeof p.percent === 'number' && p.percent >= 0) {
+              setRisuPercent(Math.min(99, Math.round(p.percent)));
+            }
+            if (p.message) setRisuStatusText(p.message);
+          })
+          .catch(() => undefined);
+      },
+      350,
+      { runOnResume: true }
+    );
 
     try {
       const res = await KoraOnDevice.installRisuOtaFromUrl({
-        manifestUrl: platformOta?.risu.manifestUrl || RISU_OTA_MANIFEST_URL,
+        manifestUrl: RISU_OTA_MANIFEST_URL,
         force: true,
       });
       if (!res?.ok) throw new Error(res?.message || 'RisuAI 설치에 실패했습니다.');
@@ -619,26 +556,12 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
       setRisuInstalled(true);
       setRisuVersionShort(res.shortSha || '');
       setRisuPercent(100);
-      setPlatformOta((prev) =>
-        prev
-          ? {
-              ...prev,
-              risu: {
-                ...prev.risu,
-                installed: true,
-                available: false,
-                currentSha: res.sha || prev.risu.latestSha,
-                currentShortSha: res.shortSha || prev.risu.latestShortSha,
-              },
-            }
-          : prev
-      );
-      setNotice(isUpdate ? 'RisuAI를 최신 버전으로 업데이트했습니다.' : 'RisuAI 설치를 완료했습니다.');
+      setNotice('RisuAI 설치를 완료했습니다.');
       window.dispatchEvent(new CustomEvent('rona:risu-ota-changed', { detail: { installed: true } }));
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'RisuAI 설치에 실패했습니다.');
     } finally {
-      window.clearInterval(pollTimer);
+      stopPoll();
       setRisuBusy(false);
       setRisuStatusText('');
     }
@@ -655,9 +578,6 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
       markRonaModuleUserRemoved('rona-mod-risu-bridge');
       setRisuInstalled(false);
       setRisuVersionShort('');
-      setPlatformOta((prev) =>
-        prev ? { ...prev, risu: { ...prev.risu, installed: false, available: false } } : prev
-      );
       setNotice('RisuAI를 제거해 저장 공간을 회수했습니다. 대화 데이터는 보존됩니다.');
       window.dispatchEvent(new CustomEvent('rona:risu-ota-changed', { detail: { installed: false } }));
     } catch (err) {
@@ -667,75 +587,57 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
     }
   };
 
-  // Unified separated module OTA install/update (frontend UI + backend/data package in one click)
-  const handleInstallOrUpdateOtaModule = async (
-    entry: RonaOtaModuleCatalogEntry,
-    isUpdate = false
-  ) => {
+  // Store mini-app installation (install-only; installed mini-app updates live in MiniAppsLauncherView)
+  const handleInstallOtaModule = async (entry: RonaOtaModuleCatalogEntry) => {
     setBusyModuleId(entry.id);
     setModuleInstallProgress((prev) => ({
       ...prev,
-      [entry.id]: isUpdate ? '업데이트 준비 중...' : '통합 패키지 다운로드 준비 중...',
+      [entry.id]: '다운로드 및 설치 준비 중...',
     }));
     setModuleInstallPercent((prev) => ({ ...prev, [entry.id]: 6 }));
     setErrorMsg(null);
     setNotice(null);
 
-    const pollTimer = isNativeAndroidApp()
-      ? window.setInterval(() => {
-          void KoraOnDevice.getComponentUpdateProgress()
-            .then((p) => {
-              if (!p?.active) return;
-              if (typeof p.percent === 'number' && p.percent >= 0) {
-                setModuleInstallPercent((prev) => ({
-                  ...prev,
-                  [entry.id]: Math.min(98, Math.round(p.percent)),
-                }));
-              }
-            })
-            .catch(() => undefined);
-        }, 350)
+    const stopPoll = isNativeAndroidApp()
+      ? createVisibilityAwareInterval(
+          () => {
+            void KoraOnDevice.getComponentUpdateProgress()
+              .then((p) => {
+                if (!p?.active) return;
+                if (typeof p.percent === 'number' && p.percent >= 0) {
+                  setModuleInstallPercent((prev) => ({
+                    ...prev,
+                    [entry.id]: Math.min(98, Math.round(p.percent)),
+                  }));
+                }
+              })
+              .catch(() => undefined);
+          },
+          350,
+          { runOnResume: true }
+        )
       : null;
 
     try {
       const rec = await startGlobalModuleOtaInstall(
         entry.id,
         entry.name,
-        async () => {
-          const installedRec = await installRonaModuleFromOta(entry, (stepMsg) => {
+        async () =>
+          installRonaModuleFromOta(entry, (stepMsg) => {
             setModuleInstallProgress((prev) => ({ ...prev, [entry.id]: stepMsg }));
-          });
-          // Ensure companion tag dataset is also updated when updating tag-dict
-          if (
-            (entry.id === 'rona-mod-tag-dict' || entry.slot === 'tag_dict') &&
-            hasTagDataPackageUpdate(getInstalledTagDataPackage(), remoteTagData)
-          ) {
-            setModuleInstallProgress((prev) => ({
-              ...prev,
-              [entry.id]: '한국어 태그 사전 데이터 패키지 업데이트 중...',
-            }));
-            await installOrUpdateTagDataPackage(remoteTagData || undefined).catch(() => undefined);
-          }
-          return installedRec;
-        },
-        (installedRec) =>
-          `${installedRec.name} v${installedRec.activeVersion} ${
-            isUpdate ? '업데이트' : '통합 설치'
-          }가 완료되었습니다.`
+          }),
+        (installedRec) => `${installedRec.name} v${installedRec.activeVersion} 설치가 완료되었습니다.`
       );
       setModuleInstallPercent((prev) => ({ ...prev, [entry.id]: 100 }));
-      setInstalledTagData(getInstalledTagDataPackage());
       if (rec.mode === 'workspace-tile') {
         onAddCartridge(buildCartridgeFromRonaModule(rec));
       }
-      setNotice(
-        `${rec.name} v${rec.activeVersion} ${isUpdate ? '업데이트' : '설치'}가 완료되었습니다.`
-      );
+      setNotice(`${rec.name} v${rec.activeVersion} 설치가 완료되었습니다.`);
       clearGlobalOtaDownloadTerminalState(`module:${entry.id}`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '모듈 설치에 실패했습니다.');
+      setErrorMsg(err instanceof Error ? err.message : '미니앱 설치에 실패했습니다.');
     } finally {
-      if (pollTimer !== null) window.clearInterval(pollTimer);
+      stopPoll?.();
       setModuleInstallProgress((prev) => {
         const next = { ...prev };
         delete next[entry.id];
@@ -749,84 +651,6 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
       const all = getAllGlobalOtaDownloadSnapshots();
       const activeMod = Object.values(all).find((s) => s.kind === 'module_ota' && s.active);
       setBusyModuleId(activeMod ? activeMod.key.replace(/^module:/, '') : null);
-    }
-  };
-
-  // Web Core Bundle OTA update (unified mini-app update format)
-  const handleUpdateWebBundle = async (autoReload = true): Promise<boolean> => {
-    if (!platformOta?.webBundle.available || webBundleBusy) return false;
-    setWebBundleBusy(true);
-    setErrorMsg(null);
-    setNotice(null);
-    try {
-      const res = await applyWebBundleOtaUpdate({
-        manifestUrl: platformOta.webBundle.manifestUrl,
-        currentSha: platformOta.webBundle.currentSha,
-      });
-      if (!res.ok) {
-        throw new Error(res.message || '앱 업데이트에 실패했습니다.');
-      }
-      setPlatformOta((prev) =>
-        prev ? { ...prev, webBundle: { ...prev.webBundle, available: false } } : prev
-      );
-      setNotice('RONA 앱 화면을 최신 버전으로 업데이트했습니다. 잠시 후 적용됩니다.');
-      if (autoReload) {
-        window.setTimeout(() => window.location.reload(), 900);
-      }
-      return true;
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '앱 업데이트에 실패했습니다.');
-      return false;
-    } finally {
-      setWebBundleBusy(false);
-    }
-  };
-
-  // Unified Update All (all outdated mini-apps + RisuAI + Web Core Bundle)
-  const handleUpdateAll = async () => {
-    if (updatingAll || totalUpdateCount === 0) return;
-    setUpdatingAll(true);
-    setErrorMsg(null);
-    setNotice(null);
-    let updatedCount = 0;
-    let shouldReload = false;
-    try {
-      for (const row of updatableOtaRows) {
-        if (row.catalog && (row.catalog.downloadUrl || row.catalog.repo)) {
-          await handleInstallOrUpdateOtaModule(row.catalog, true);
-          updatedCount += 1;
-        } else if (
-          (row.id === 'rona-mod-tag-dict' || row.installed?.slot === 'tag_dict') &&
-          hasTagDataPackageUpdate(installedTagData, remoteTagData)
-        ) {
-          const meta = await installOrUpdateTagDataPackage(remoteTagData || undefined);
-          setInstalledTagData(meta);
-          updatedCount += 1;
-        }
-      }
-      if (risuHasUpdate) {
-        await handleInstallOrUpdateRisuOta();
-        updatedCount += 1;
-      }
-      if (webBundleHasUpdate) {
-        const ok = await handleUpdateWebBundle(false);
-        if (ok) {
-          updatedCount += 1;
-          shouldReload = true;
-        }
-      }
-      if (updatedCount > 0) {
-        setNotice(
-          shouldReload
-            ? `${updatedCount}개 항목을 모두 업데이트했습니다. 적용을 위해 앱을 다시 불러옵니다.`
-            : `${updatedCount}개 미니앱 업데이트를 모두 완료했습니다.`
-        );
-        if (shouldReload) {
-          window.setTimeout(() => window.location.reload(), 1000);
-        }
-      }
-    } finally {
-      setUpdatingAll(false);
     }
   };
 
@@ -853,7 +677,6 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
     setNotice(null);
     try {
       await uninstallRonaModule(rec.moduleId);
-      setInstalledTagData(getInstalledTagDataPackage());
       if (rec.mode === 'workspace-tile') {
         onDeleteCartridge(rec.packId);
       }
@@ -961,7 +784,6 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
   };
 
   const totalVisibleItems =
-    (showWebBundleUpdate ? 1 : 0) +
     builtinCorePacks.length +
     (showRisuInStore ? 1 : 0) +
     filteredOtaRows.length +
@@ -975,7 +797,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
         </div>
       )}
 
-      {/* Simplified Single Store Header: ← 스토어 | [전체 업데이트] [새로고침] [⋯] */}
+      {/* Simplified Single Store Header: ← 스토어 | [새로고침] [⋯] (설치·제거 전용) */}
       {!hideHeader && (
         <header
           data-testid="store-header"
@@ -999,29 +821,10 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0 relative">
-              {totalUpdateCount > 0 && (
-                <button
-                  type="button"
-                  data-testid="store-update-all-btn"
-                  disabled={updatingAll || Boolean(busyModuleId) || risuBusy || webBundleBusy}
-                  onClick={() => void handleUpdateAll()}
-                  className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-55"
-                >
-                  {updatingAll ? (
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <CloudDownload className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  <span className="tabular-nums">
-                    {updatingAll ? '업데이트 중...' : `전체 업데이트 ${totalUpdateCount}`}
-                  </span>
-                </button>
-              )}
-
               <button
                 type="button"
                 data-testid="store-refresh-btn"
-                disabled={otaLoading || updatingAll}
+                disabled={otaLoading}
                 onClick={() => void handleRefreshAll(false)}
                 title={otaCheckedAt ? `최근 확인 ${otaCheckedAt}` : '목록 새로고침'}
                 aria-label="새로고침"
@@ -1110,7 +913,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
               onChange={(e) => setStoreQuery(e.target.value)}
               placeholder="미니앱 이름 또는 기능 검색"
               aria-label="미니앱 검색"
-              className="kora-input w-full h-10 pl-9 pr-3.5 rounded-xl text-xs text-[var(--kora-text)]"
+              className="kora-input w-full min-h-[44px] py-2.5 pl-9 pr-3.5 rounded-xl text-xs text-[var(--kora-text)]"
             />
           </div>
 
@@ -1142,53 +945,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
             </div>
           ) : (
             <div data-testid="store-unified-list" className="space-y-2">
-              {/* 1. Unified Web Core Bundle Update Row (only shown when update available) */}
-              {showWebBundleUpdate && platformOta && (
-                <div
-                  data-testid="store-module-web-bundle"
-                  className="kora-glass-tile rounded-2xl p-3 border border-[var(--kora-accent-border)]"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <WorkspaceOutlineIcon accent="#38BDF8" size="vault">
-                        <Sparkles className="w-5 h-5" strokeWidth={1.85} />
-                      </WorkspaceOutlineIcon>
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-sm font-semibold text-[var(--kora-text)] truncate">
-                            RONA 앱 업데이트
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] shrink-0">
-                            업데이트
-                          </span>
-                        </div>
-                        <p className="text-xs text-[var(--kora-text-secondary)] truncate">
-                          앱 화면 및 기본 기능 최신 업데이트
-                        </p>
-                        <p className="text-[11px] font-mono text-[var(--kora-text-muted)] truncate tabular-nums">
-                          {platformOta.webBundle.currentShortSha || '현재'} →{' '}
-                          {platformOta.webBundle.latestShortSha || '최신'}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={webBundleBusy || updatingAll}
-                      onClick={() => void handleUpdateWebBundle(true)}
-                      className="kora-btn-primary kora-press h-9 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-55"
-                    >
-                      {webBundleBusy ? (
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-                      ) : (
-                        <CloudDownload className="w-3.5 h-3.5 shrink-0" />
-                      )}
-                      <span>{webBundleBusy ? '적용 중' : '업데이트'}</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* 2. Built-in Code Mini-Apps (Strictly install/uninstall gated) */}
+              {/* 1. Built-in Code Mini-Apps (Strictly install/uninstall gated) */}
               {builtinCorePacks.map((pack) => {
                 const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
                 const displayName = BUILTIN_CORE_DISPLAY_NAMES[pack.id] || pack.name;
@@ -1267,7 +1024,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                 );
               })}
 
-              {/* 3. RisuAI On-Demand Bundle Row (Unified Update Format) */}
+              {/* 2. RisuAI On-Demand Bundle Row (Install / Remove only) */}
               {showRisuInStore && (
                 <div
                   data-testid="store-module-risu"
@@ -1281,7 +1038,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                           onOpenRisu?.();
                           if (!inline) onClose();
                         } else {
-                          void handleInstallOrUpdateRisuOta();
+                          void handleInstallRisuOta();
                         }
                       }}
                       className="flex items-center gap-3 min-w-0 flex-1 text-left"
@@ -1299,11 +1056,6 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                           <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium tabular-nums bg-black/[0.05] dark:bg-white/[0.08] text-[var(--kora-text-secondary)] shrink-0">
                             54.6 MB
                           </span>
-                          {risuHasUpdate && (
-                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] shrink-0">
-                              업데이트
-                            </span>
-                          )}
                         </div>
                         <p className="text-xs text-[var(--kora-text-secondary)] truncate">
                           캐릭터 롤플레이 · 세이브 데이터 보존
@@ -1311,31 +1063,14 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                         <p className="text-[11px] text-[var(--kora-text-muted)] truncate tabular-nums">
                           {risuBusy
                             ? `${risuStatusText || '설치 중...'} · ${risuPercent}%`
-                            : risuHasUpdate && platformOta
-                              ? `${risuVersionShort || '현재'} → ${platformOta.risu.latestShortSha || '최신'}`
-                              : risuInstalled
-                                ? `설치됨${risuVersionShort ? ` · ${risuVersionShort}` : ''} · 탭하여 열기`
-                                : '미설치'}
+                            : risuInstalled
+                              ? `설치됨${risuVersionShort ? ` · ${risuVersionShort}` : ''} · 탭하여 열기`
+                              : '미설치'}
                         </p>
                       </div>
                     </button>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {risuHasUpdate && (
-                        <button
-                          type="button"
-                          disabled={risuBusy || updatingAll}
-                          onClick={() => void handleInstallOrUpdateRisuOta()}
-                          className="kora-btn-primary kora-press h-9 px-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-55"
-                        >
-                          {risuBusy ? (
-                            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-                          ) : (
-                            <CloudDownload className="w-3.5 h-3.5 shrink-0" />
-                          )}
-                          <span>업데이트</span>
-                        </button>
-                      )}
                       {risuInstalled ? (
                         <>
                           <button
@@ -1363,8 +1098,8 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                       ) : (
                         <button
                           type="button"
-                          disabled={risuBusy || updatingAll}
-                          onClick={() => void handleInstallOrUpdateRisuOta()}
+                          disabled={risuBusy}
+                          onClick={() => void handleInstallRisuOta()}
                           className="kora-btn-primary kora-press h-9 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
                         >
                           {risuBusy ? (
@@ -1391,7 +1126,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                 </div>
               )}
 
-              {/* 4. Separated OTA Modules (Unified Frontend + Backend/Data Install & Update) */}
+              {/* 3. Installable Mini-Apps (Install / Remove only — Updates handled in MiniAppsLauncherView) */}
               {filteredOtaRows.map((row) => {
                 const { id, catalog, installed } = row;
                 const title = installed?.name || catalog?.name || id;
@@ -1406,7 +1141,6 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                   | undefined;
                 const latestVer = catalog ? cleanSemver(catalog.latestVersion) : '';
                 const activeVer = installed?.activeVersion || '';
-                const hasUpdate = hasModuleUpdate(row);
                 const isBusy = busyModuleId === id;
                 const progressText = moduleInstallProgress[id];
                 const progressPct = moduleInstallPercent[id] ?? 0;
@@ -1425,13 +1159,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
 
                 const versionLineParts: string[] = [];
                 if (installed) {
-                  versionLineParts.push(
-                    hasUpdate && latestVer && latestVer !== activeVer
-                      ? `v${activeVer} → v${latestVer}`
-                      : hasUpdate
-                        ? `v${activeVer} · 데이터 업데이트 있음`
-                        : `v${activeVer}`
-                  );
+                  if (activeVer) versionLineParts.push(`v${activeVer}`);
                   versionLineParts.push(installed.enabled ? '설치됨 · 탭하여 열기' : '일시 중지');
                 } else {
                   if (latestVer) versionLineParts.push(`v${latestVer}`);
@@ -1451,7 +1179,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                           if (installed) {
                             handleOpenInstalledModule(installed);
                           } else if (catalog && (catalog.downloadUrl || catalog.repo)) {
-                            void handleInstallOrUpdateOtaModule(catalog, false);
+                            void handleInstallOtaModule(catalog);
                           }
                         }}
                         className="flex items-center gap-3 min-w-0 flex-1 text-left"
@@ -1480,11 +1208,6 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                                 {sizeText}
                               </span>
                             )}
-                            {hasUpdate && (
-                              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] shrink-0">
-                                업데이트
-                              </span>
-                            )}
                           </div>
                           <p className="text-xs text-[var(--kora-text-secondary)] truncate">
                             {oneLineDesc}
@@ -1502,8 +1225,8 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                           isBundlePack ? (
                             <button
                               type="button"
-                              disabled={isBusy || updatingAll}
-                              onClick={() => void handleInstallOrUpdateOtaModule(catalog, false)}
+                              disabled={isBusy}
+                              onClick={() => void handleInstallOtaModule(catalog)}
                               className="kora-btn-primary kora-press h-9 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
                             >
                               {isBusy ? (
@@ -1518,8 +1241,8 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                           ) : (
                             <button
                               type="button"
-                              disabled={isBusy || updatingAll}
-                              onClick={() => void handleInstallOrUpdateOtaModule(catalog, false)}
+                              disabled={isBusy}
+                              onClick={() => void handleInstallOtaModule(catalog)}
                               aria-label={`${title} 설치`}
                               className="w-9 h-9 rounded-full bg-[#29B6F6] hover:bg-[#38BDF8] text-white shadow-sm flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-60"
                             >
@@ -1530,22 +1253,6 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                               )}
                             </button>
                           )
-                        )}
-
-                        {installed && hasUpdate && catalog && (catalog.downloadUrl || catalog.repo) && (
-                          <button
-                            type="button"
-                            disabled={isBusy || updatingAll}
-                            onClick={() => void handleInstallOrUpdateOtaModule(catalog, true)}
-                            className="kora-btn-primary kora-press h-9 px-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-55"
-                          >
-                            {isBusy ? (
-                              <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-                            ) : (
-                              <CloudDownload className="w-3.5 h-3.5 shrink-0" />
-                            )}
-                            <span>업데이트</span>
-                          </button>
                         )}
 
                         {installed && (
@@ -1561,7 +1268,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                             </button>
                             <button
                               type="button"
-                              disabled={isBusy || updatingAll}
+                              disabled={isBusy}
                               onClick={() => void handleRemoveModule(installed)}
                               aria-label={`${title} 삭제`}
                               className="kora-btn-glass kora-press h-9 w-9 rounded-xl text-rose-500 flex items-center justify-center shrink-0 disabled:opacity-55"
@@ -1669,7 +1376,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
       {/* Modal Overlay: 웹 미니앱 추가 / 수정 (from ⋯ menu) */}
       {activeSheet === 'create' && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => {
             setActiveSheet('none');
             setEditingPackId(null);
@@ -1679,7 +1386,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label={editingPackId ? '웹 미니앱 수정' : '웹 미니앱 추가'}
-            className="w-full sm:max-w-md max-h-[85dvh] rounded-t-3xl sm:rounded-3xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden"
+            className="w-full sm:max-w-md max-h-[85dvh] rounded-t-3xl sm:rounded-3xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] backdrop-blur-md shadow-2xl flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3.5 border-b border-[var(--kora-border)] flex items-center justify-between gap-2 shrink-0">
@@ -1716,7 +1423,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="예: 내 PC ComfyUI"
-                  className="kora-input w-full h-10 px-3 rounded-xl text-sm text-[var(--kora-text)]"
+                  className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm text-[var(--kora-text)]"
                 />
               </div>
 
@@ -1733,7 +1440,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
-                  className="kora-input w-full h-10 px-3 rounded-xl text-sm font-mono text-[var(--kora-text)]"
+                  className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-mono text-[var(--kora-text)]"
                 />
               </div>
 
@@ -1746,7 +1453,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                   value={subtitle}
                   onChange={(e) => setSubtitle(e.target.value)}
                   placeholder="예: 집 PC 워크플로우 생성기"
-                  className="kora-input w-full h-10 px-3 rounded-xl text-sm text-[var(--kora-text)]"
+                  className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm text-[var(--kora-text)]"
                 />
               </div>
 
@@ -1834,14 +1541,14 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
       {/* Modal Overlay: 파일에서 가져오기 (from ⋯ menu) */}
       {activeSheet === 'import' && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setActiveSheet('none')}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-label="파일에서 미니앱 가져오기"
-            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] backdrop-blur-xl shadow-2xl overflow-hidden"
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] backdrop-blur-md shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3.5 border-b border-[var(--kora-border)] flex items-center justify-between gap-2">

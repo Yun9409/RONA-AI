@@ -58,13 +58,28 @@ import {
   probeImageDimensions,
   resolveSdStudioSettings,
 } from '../utils/imageBackends';
-import { saveGalleryImageToIdb } from '../utils/imageGalleryIdb';
+import {
+  deleteCharExpressionImageFromIdb,
+  ensureIndependentImageDataUrl,
+  sanitizeExpressionEntry,
+  syncAndMigrateCharacterExpressions,
+  upsertCharExpressionImageInIdb,
+} from '../utils/assetStore';
+import {
+  loadGalleryImagesFromIdb,
+  resolveFullGalleryItem,
+  saveGalleryImageToIdb,
+} from '../utils/imageGalleryIdb';
 import { downloadBlobCrossPlatform } from '../utils/nativeFileDownload';
 import {
   runWithImageBackendLifecycle,
   runWithLocalLlmLifecycle,
 } from '../utils/onDeviceLifecycle';
-import { sendLocalLlmChat } from '../utils/pcServerRouting';
+import {
+  composePromptWithLanaPreset,
+  resolveActiveLanaPrefixPreset,
+  sendLocalLlmChat,
+} from '../utils/pcServerRouting';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { CharacterAvatar } from './CharacterAvatar';
 
@@ -73,12 +88,23 @@ export interface AssetStudioViewProps {
   activeCharId: string;
   onSelectChar: (id: string) => void;
   onUpdateCharacter: (card: CharacterCard) => void;
+  expressionCountsByChar?: Record<string, number>;
   models?: LocalModel[];
   settings: EngineSettings;
   lanaInstalled: boolean;
   onOpenStore: () => void;
   onOpenLana?: () => void;
   onBack?: () => void;
+}
+
+const SAVE_TO_GALLERY_PREF_KEY = 'rona_asset_studio_save_gallery_v1';
+
+function loadSaveToGalleryPref(): boolean {
+  try {
+    return localStorage.getItem(SAVE_TO_GALLERY_PREF_KEY) === 'true';
+  } catch {
+    return false;
+  }
 }
 
 type BundlePresetMode = 'core6' | 'base13' | 'custom';
@@ -135,6 +161,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   activeCharId,
   onSelectChar,
   onUpdateCharacter,
+  expressionCountsByChar,
   models = [],
   settings,
   lanaInstalled,
@@ -166,6 +193,23 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   const [useRefImage, setUseRefImage] = useState(false);
   const [customRefImage, setCustomRefImage] = useState<string>('');
   const [denoisingStrength, setDenoisingStrength] = useState<number>(0.55);
+  const [saveToGalleryOnGenerate, setSaveToGalleryOnGenerate] = useState<boolean>(() =>
+    loadSaveToGalleryPref()
+  );
+  const [syncingAssets, setSyncingAssets] = useState(false);
+  const migratedCharIdsRef = useRef<Set<string>>(new Set());
+
+  const handleToggleSaveToGallery = useCallback(() => {
+    setSaveToGalleryOnGenerate((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SAVE_TO_GALLERY_PREF_KEY, next ? 'true' : 'false');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   // Quick presets & selected emotion keys
   const [presetMode, setPresetMode] = useState<BundlePresetMode>('core6');
@@ -434,16 +478,25 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     (key: string, entry: CharacterExpressionImage) => {
       const current = latestCharRef.current;
       if (!current) return;
+      const cleanEntry = sanitizeExpressionEntry(key, entry);
       const nextMap: Record<string, CharacterExpressionImage> = {
         ...(current.expressionImages || {}),
-        [key]: entry,
+        [key]: cleanEntry,
       };
       const updatedCard: CharacterCard = {
         ...current,
         expressionImages: nextMap,
       };
       latestCharRef.current = updatedCard;
+      void upsertCharExpressionImageInIdb(current.id, key, cleanEntry);
       onUpdateCharacter(updatedCard);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('kora:char-expressions-updated', {
+            detail: { charId: current.id, count: Object.keys(nextMap).length },
+          })
+        );
+      }
     },
     [onUpdateCharacter]
   );
@@ -458,9 +511,104 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       expressionImages: nextMap,
     };
     latestCharRef.current = updatedCard;
+    void deleteCharExpressionImageFromIdb(current.id, key);
     onUpdateCharacter(updatedCard);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('kora:char-expressions-updated', {
+          detail: { charId: current.id, count: Object.keys(nextMap).length },
+        })
+      );
+    }
     setNotice(`'${emotionByKey.get(key)?.labelKo || key}' 표정 이미지를 삭제했습니다.`);
   };
+
+  const runCharacterExpressionSync = useCallback(
+    async (char: CharacterCard, opts?: { silent?: boolean }) => {
+      if (!char?.id) return;
+      setSyncingAssets(true);
+      try {
+        const galleryItems = await loadGalleryImagesFromIdb().catch(() => []);
+        const knownKeys = [...BASE_13_EMOTION_KEYS, ...SENSITIVE_7_EMOTION_KEYS];
+        const result = await syncAndMigrateCharacterExpressions({
+          charId: char.id,
+          inMemoryExpressions: latestCharRef.current?.id === char.id
+            ? latestCharRef.current.expressionImages
+            : char.expressionImages,
+          charAssets: char.assets,
+          knownEmotionKeys: knownKeys,
+          legacyGalleryItems: galleryItems,
+          resolveGalleryFullDataUrl: async (gItem) => {
+            const full = await resolveFullGalleryItem(gItem as GeneratedImageItem).catch(() => null);
+            return full?.dataUrl || gItem.dataUrl || gItem.thumbnailDataUrl || '';
+          },
+          labelForKey: (k) => emotionByKey.get(k)?.labelKo || k,
+          persistToIdb: true,
+        });
+
+        const currentTarget = latestCharRef.current?.id === char.id ? latestCharRef.current : char;
+        const currentCount = Object.keys(currentTarget.expressionImages || {}).length;
+        const shouldPushToState =
+          result.recoveredCount > 0 ||
+          result.copiedCount > 0 ||
+          result.totalCount !== currentCount ||
+          !opts?.silent;
+
+        if (shouldPushToState && result.totalCount > 0) {
+          const updatedCard: CharacterCard = {
+            ...currentTarget,
+            expressionImages: result.expressionImages,
+          };
+          if (latestCharRef.current?.id === char.id) {
+            latestCharRef.current = updatedCard;
+          }
+          onUpdateCharacter(updatedCard);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('kora:char-expressions-updated', {
+                detail: { charId: char.id, count: result.totalCount },
+              })
+            );
+          }
+        }
+
+        if (!opts?.silent) {
+          if (result.totalCount === 0) {
+            setNotice(`'${char.name}'에 동기화할 표정 에셋이 아직 없습니다.`);
+          } else {
+            const extra =
+              result.recoveredCount > 0
+                ? ` (기존 에셋 ${result.recoveredCount}컷 자동 복구)`
+                : result.copiedCount > 0
+                  ? ` (독립 사본 ${result.copiedCount}컷 보호 완료)`
+                  : '';
+            setNotice(
+              `'${char.name}'의 표정 에셋 ${result.totalCount}컷을 공방·채팅과 즉시 동기화했습니다.${extra}`
+            );
+          }
+        } else if (result.recoveredCount > 0) {
+          setNotice(
+            `'${char.name}'의 기존 표정 에셋 ${result.recoveredCount}컷을 캐릭터 전용 저장소에 자동 동기화했습니다.`
+          );
+        }
+      } catch (err) {
+        if (!opts?.silent) {
+          setErrorMsg(err instanceof Error ? err.message : '표정 에셋 동기화에 실패했습니다.');
+        }
+      } finally {
+        setSyncingAssets(false);
+      }
+    },
+    [emotionByKey, onUpdateCharacter]
+  );
+
+  // Automatic protection & migration of existing 20-cut expression assets on character select
+  useEffect(() => {
+    if (!selectedChar?.id) return;
+    if (migratedCharIdsRef.current.has(selectedChar.id)) return;
+    migratedCharIdsRef.current.add(selectedChar.id);
+    void runCharacterExpressionSync(selectedChar, { silent: true });
+  }, [selectedChar?.id, runCharacterExpressionSync]);
 
   const runLanaSingleCut = useCallback(
     async (
@@ -483,8 +631,9 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       });
 
       const resolvedSeed = seedLocked ? seedValue : -1;
-      // Isolate expression bundle generation from Lana's Hires.fix / ESRGAN upscaler settings so stale
-      // hires_upscaler filenames (e.g. diffusion_pytorch_model.safetensors) can never fail generation.
+      // Preserve active Lana prefix/suffix/negative preset before isolating from Hires.fix upscaler.
+      const activeLanaPreset = resolveActiveLanaPrefixPreset(settings);
+      const effectivePromptForRecord = composePromptWithLanaPreset(fullPrompt, activeLanaPreset);
       const baseStudio = resolveSdStudioSettings(settings.sdStudio);
       const genSettings: EngineSettings = {
         ...settings,
@@ -492,7 +641,9 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         imgDenoisingStrength: activeReferenceDataUrl
           ? denoisingStrength
           : settings.imgDenoisingStrength,
-        imgNegativePrompt: negativePrompt.trim() || settings.imgNegativePrompt,
+        imgPromptPrefix: activeLanaPreset.prefix,
+        imgPromptSuffix: activeLanaPreset.suffix,
+        imgNegativePrompt: negativePrompt.trim() || activeLanaPreset.negative || settings.imgNegativePrompt,
         pcServerSdUpscalerModel: '',
         sdStudio: {
           ...baseStudio,
@@ -551,47 +702,51 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         throw abortErr;
       }
 
-      const dims = await probeImageDimensions(res.dataUrl);
+      const independentDataUrl = await ensureIndependentImageDataUrl(res.dataUrl);
       const nowIso = new Date().toISOString();
-      const resolvedSource =
-        res.backend === 'comfyui' || res.backend === 'forge' || res.backend === 'sd'
-          ? ('webui' as const)
-          : ('chat' as const);
-      const galleryItem: GeneratedImageItem = {
-        id: `asset-studio-${char.id}-${emotionKey}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        dataUrl: res.dataUrl,
-        mediaType: 'image',
-        prompt: fullPrompt,
-        negativePrompt: genSettings.imgNegativePrompt,
-        width: dims.width,
-        height: dims.height,
-        steps: genSettings.imgSteps,
-        cfgScale: genSettings.imgCfgScale,
-        sampler: genSettings.imgSampler,
-        seed: res.seed,
-        model: res.model,
-        backend: res.backend,
-        source: resolvedSource,
-        createdAt: nowIso,
-      };
 
-      await saveGalleryImageToIdb(galleryItem, { force: true });
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('kora:gallery-updated', { detail: { addedCount: 1 } })
-        );
+      if (saveToGalleryOnGenerate) {
+        const dims = await probeImageDimensions(independentDataUrl);
+        const resolvedSource =
+          res.backend === 'comfyui' || res.backend === 'forge' || res.backend === 'sd'
+            ? ('webui' as const)
+            : ('chat' as const);
+        const galleryItem: GeneratedImageItem = {
+          id: `asset-studio-${char.id}-${emotionKey}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          dataUrl: independentDataUrl,
+          mediaType: 'image',
+          prompt: effectivePromptForRecord,
+          negativePrompt: genSettings.imgNegativePrompt,
+          width: dims.width,
+          height: dims.height,
+          steps: genSettings.imgSteps,
+          cfgScale: genSettings.imgCfgScale,
+          sampler: genSettings.imgSampler,
+          seed: res.seed,
+          model: res.model,
+          backend: res.backend,
+          source: resolvedSource,
+          createdAt: nowIso,
+        };
+
+        await saveGalleryImageToIdb(galleryItem, { force: true });
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('kora:gallery-updated', { detail: { addedCount: 1 } })
+          );
+        }
       }
 
-      const entry: CharacterExpressionImage = {
+      // Stored strictly in dedicated character expression store with independent copy (zero gallery linkage)
+      const entry: CharacterExpressionImage = sanitizeExpressionEntry(emotionKey, {
         emotionKey,
         label: labelKo,
-        dataUrl: res.dataUrl,
-        prompt: fullPrompt,
+        dataUrl: independentDataUrl,
+        prompt: effectivePromptForRecord,
         expressionTags,
         seed: res.seed,
-        galleryItemId: galleryItem.id,
         updatedAt: nowIso,
-      };
+      });
 
       persistSingleExpressionCut(emotionKey, entry);
       return entry;
@@ -608,6 +763,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       activeReferenceDataUrl,
       denoisingStrength,
       negativePrompt,
+      saveToGalleryOnGenerate,
       persistSingleExpressionCut,
     ]
   );
@@ -670,7 +826,9 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         );
       } else {
         setNotice(
-          `${selectedChar.name}의 표정 ${completedCount}컷을 생성해 캐릭터와 갤러리에 자동 저장했습니다.`
+          saveToGalleryOnGenerate
+            ? `${selectedChar.name}의 표정 ${completedCount}컷을 캐릭터 전용 에셋과 갤러리에 자동 저장했습니다.`
+            : `${selectedChar.name}의 표정 ${completedCount}컷을 생성해 공방·채팅에 즉시 자동 연동했습니다.`
         );
       }
     } catch (err) {
@@ -718,7 +876,11 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     const label = emotionByKey.get(key)?.shortLabelKo || key;
     try {
       await runLanaSingleCut(key, controller.signal);
-      setNotice(`'${label}' 컷을 새로 생성해 캐릭터와 갤러리에 반영했습니다.`);
+      setNotice(
+        saveToGalleryOnGenerate
+          ? `'${label}' 컷을 새로 생성해 캐릭터 전용 에셋과 갤러리에 반영했습니다.`
+          : `'${label}' 컷을 새로 생성해 공방·채팅에 즉시 자동 연동했습니다.`
+      );
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
         setNotice(`'${label}' 개별 재생성을 중단했습니다.`);
@@ -1112,17 +1274,33 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
 
           {/* 1. Target Character Selector */}
           <section className="kora-surface rounded-2xl p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <User className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
                 <h2 className="text-xs font-bold text-[var(--kora-text)]">
                   대상 캐릭터 선택
                 </h2>
               </div>
-              <span className="text-[11px] text-[var(--kora-text-muted)]">
-                저장된 표정은 에셋 스튜디오를 제거해도 채팅에서 계속 유지됩니다
-              </span>
+              {selectedChar && (
+                <button
+                  type="button"
+                  data-testid="asset-studio-sync-now-btn"
+                  disabled={busy || syncingAssets}
+                  onClick={() => void runCharacterExpressionSync(selectedChar, { silent: false })}
+                  className="kora-btn-glass min-h-[36px] px-3 rounded-xl text-[11px] font-semibold text-[var(--kora-text)] inline-flex items-center gap-1.5 disabled:opacity-45 shrink-0"
+                >
+                  {syncingAssets ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--kora-accent)]" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
+                  )}
+                  <span>현재 에셋 이 캐릭터에 즉시 동기화</span>
+                </button>
+              )}
             </div>
+            <p className="text-[11px] text-[var(--kora-text-muted)] leading-relaxed">
+              생성·업로드된 표정은 캐릭터 전용 독립 저장소에 즉시 저장되어 공방·채팅에 바로 반영되며, 갤러리에서 이미지를 삭제해도 절대 손실되지 않습니다.
+            </p>
 
             {characters.length === 0 ? (
               <p className="text-xs text-[var(--kora-text-secondary)]">
@@ -1132,7 +1310,9 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
               <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
                 {characters.map((c) => {
                   const isSelected = selectedChar?.id === c.id;
-                  const count = Object.keys(c.expressionImages || {}).length;
+                  const inMemCount = Object.keys(c.expressionImages || {}).length;
+                  const count =
+                    inMemCount > 0 ? inMemCount : expressionCountsByChar?.[c.id] || 0;
                   return (
                     <button
                       key={c.id}
@@ -1225,14 +1405,14 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   value={aiRequestText}
                   onChange={(e) => setAiRequestText(e.target.value)}
                   placeholder="요청사항 입력 (예: 수채화 애니풍, 세일러 교복, 도도하고 차가운 표정 강조)"
-                  className="kora-input flex-1 h-9 px-3 rounded-xl text-xs text-[var(--kora-text)]"
+                  className="kora-input w-full sm:flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
                 />
                 <button
                   type="button"
                   data-testid="asset-studio-ai-autofill-btn"
                   disabled={queueState.running || Boolean(regeneratingKey)}
                   onClick={() => void handleAiAutoFillTemplate()}
-                  className={`h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-45 ${
+                  className={`min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-45 ${
                     aiFilling
                       ? 'bg-rose-500 text-white'
                       : 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
@@ -1294,7 +1474,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     disabled={busy}
                     onChange={(e) => setAppearancePrompt(e.target.value)}
                     placeholder="예: 1girl, silver long hair, blue eyes, gentle features, detailed anime portrait"
-                    className="kora-input w-full rounded-xl p-2.5 text-xs text-[var(--kora-text)]"
+                    className="kora-input w-full min-h-[88px] rounded-xl px-3.5 py-2.5 text-xs text-[var(--kora-text)]"
                   />
                 </div>
                 <div className="space-y-1">
@@ -1307,7 +1487,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     disabled={busy}
                     onChange={(e) => setOutfitPrompt(e.target.value)}
                     placeholder="예: white blouse, navy blazer, ribbon tie"
-                    className="kora-input w-full rounded-xl p-2.5 text-xs text-[var(--kora-text)]"
+                    className="kora-input w-full min-h-[88px] rounded-xl px-3.5 py-2.5 text-xs text-[var(--kora-text)]"
                   />
                 </div>
               </div>
@@ -1321,7 +1501,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   value={negativePrompt}
                   disabled={busy}
                   onChange={(e) => setNegativePrompt(e.target.value)}
-                  className="kora-input w-full h-9 px-3 rounded-xl text-xs text-[var(--kora-text)]"
+                  className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
                 />
               </div>
 
@@ -1363,13 +1543,13 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                         const parsed = parseInt(e.target.value, 10);
                         if (Number.isFinite(parsed) && parsed >= 0) setSeedValue(parsed);
                       }}
-                      className="kora-input flex-1 h-8 px-2.5 rounded-lg text-xs font-mono text-[var(--kora-text)] disabled:opacity-50"
+                      className="kora-input flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-mono text-[var(--kora-text)] disabled:opacity-50"
                     />
                     <button
                       type="button"
                       disabled={busy || !seedLocked}
                       onClick={() => setSeedValue(generateRandomSeed())}
-                      className="kora-btn-glass h-8 px-2.5 rounded-lg text-xs text-[var(--kora-text)] inline-flex items-center gap-1 disabled:opacity-50"
+                      className="kora-btn-glass min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)] inline-flex items-center gap-1 disabled:opacity-50"
                       title="새 랜덤 시드 뽑기"
                     >
                       <Dices className="w-3.5 h-3.5" />
@@ -1421,12 +1601,42 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                       type="button"
                       disabled={busy}
                       onClick={() => refImageInputRef.current?.click()}
-                      className="kora-btn-glass h-7 px-2 rounded-lg text-[11px] text-[var(--kora-text-secondary)] shrink-0"
+                      className="kora-btn-glass min-h-[36px] px-2.5 rounded-lg text-[11px] text-[var(--kora-text-secondary)] shrink-0"
                     >
                       참조 교체
                     </button>
                   </div>
                 </div>
+              </div>
+
+              {/* Isolated Character Storage vs Optional Gallery Copy Toggle */}
+              <div className="kora-glass-tile rounded-xl p-3 flex items-center justify-between gap-3">
+                <div className="min-w-0 space-y-0.5">
+                  <span className="block text-xs font-semibold text-[var(--kora-text)]">
+                    생성 시 갤러리에도 함께 저장
+                  </span>
+                  <p className="text-[11px] text-[var(--kora-text-muted)]">
+                    꺼두면 갤러리 목록을 채우지 않고 캐릭터 전용 에셋에만 깔끔하게 저장됩니다. (켜도 갤러리 삭제 시 캐릭터 표정은 유지됩니다)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="asset-studio-save-gallery-toggle"
+                  disabled={busy}
+                  role="switch"
+                  aria-checked={saveToGalleryOnGenerate}
+                  aria-label="생성 시 갤러리에도 함께 저장"
+                  onClick={handleToggleSaveToGallery}
+                  className={`h-6 w-11 rounded-full transition-colors p-0.5 shrink-0 disabled:opacity-45 ${
+                    saveToGalleryOnGenerate ? 'bg-[var(--kora-accent)]' : 'bg-slate-400/35'
+                  }`}
+                >
+                  <span
+                    className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                      saveToGalleryOnGenerate ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
               </div>
             </section>
           )}
@@ -1483,21 +1693,21 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                       value={newCustomKey}
                       onChange={(e) => setNewCustomKey(e.target.value)}
                       placeholder="표정 키 (예: smug_wink)"
-                      className="kora-input h-8 px-2.5 rounded-lg text-xs text-[var(--kora-text)]"
+                      className="kora-input min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
                     />
                     <input
                       type="text"
                       value={newCustomLabel}
                       onChange={(e) => setNewCustomLabel(e.target.value)}
                       placeholder="표시 이름 (예: 도도한 미소)"
-                      className="kora-input h-8 px-2.5 rounded-lg text-xs text-[var(--kora-text)]"
+                      className="kora-input min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
                     />
                     <input
                       type="text"
                       value={newCustomTags}
                       onChange={(e) => setNewCustomTags(e.target.value)}
                       placeholder="영문 표정 태그 (예: smug grin, tilted head)"
-                      className="kora-input h-8 px-2.5 rounded-lg text-xs text-[var(--kora-text)]"
+                      className="kora-input min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
                     />
                   </div>
                   <div className="flex justify-end gap-1.5">
@@ -1566,7 +1776,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                           setTagOverrides((prev) => ({ ...prev, [item.key]: e.target.value }))
                         }
                         placeholder="영문 표정 태그"
-                        className="kora-input w-full h-8 px-2.5 rounded-lg text-[11px] font-mono text-[var(--kora-text)]"
+                        className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[11px] font-mono text-[var(--kora-text)]"
                       />
                     </div>
                   );
@@ -1637,7 +1847,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     value={customMoodTags}
                     onChange={(e) => setCustomMoodTags(e.target.value)}
                     placeholder="커스텀 의상·조명 영문 태그 입력 (예: silk nightgown, moonlight window glow)"
-                    className="kora-input w-full h-9 px-3 rounded-xl text-xs text-[var(--kora-text)]"
+                    className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
                   />
                 )}
               </div>
@@ -1689,7 +1899,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                           setTagOverrides((prev) => ({ ...prev, [item.key]: e.target.value }))
                         }
                         placeholder="영문 표정 태그"
-                        className="kora-input w-full h-8 px-2.5 rounded-lg text-[11px] font-mono text-[var(--kora-text)]"
+                        className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[11px] font-mono text-[var(--kora-text)]"
                       />
                     </div>
                   );

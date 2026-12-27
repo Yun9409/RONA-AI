@@ -181,10 +181,44 @@ public class KoraKeepAliveService extends Service {
         }
     }
 
+    /** Returns true only when an active inference/download/request workload is currently running (excludes passive standby). */
+    public static boolean hasRunningWorkload() {
+        synchronized (LOCK) {
+            return sTotalActiveTasks > 0;
+        }
+    }
+
+    /** Purely offline on-device workloads do not require holding a high-power Wi-Fi low-latency lock. */
+    private static boolean taskNeedsWifiLock(String key) {
+        if (key == null) return false;
+        switch (key) {
+            case "llama_inference":
+            case "litert_inference":
+            case "sd_generation":
+            case "js_image_generation":
+            case "sd_convert":
+            case "embedding_gemma":
+            case "media_subtitle":
+                return false;
+            default:
+                return true;
+        }
+    }
+
+    private static boolean hasWifiRequiringTaskLocked() {
+        for (Map.Entry<String, Integer> entry : ACTIVE_TASK_COUNTS.entrySet()) {
+            Integer cnt = entry.getValue();
+            if (cnt != null && cnt > 0 && taskNeedsWifiLock(entry.getKey())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Tailscale 스타일 모바일 노드 상시 대기 모드 제어.
-     * - WifiLock과 상단 지속 알림은 30분 타임아웃 없이 유지됩니다.
-     * - CPU WakeLock은 실제 PC 요청이 들어온 동안에만 별도 획득·해제되어 대기 배터리를 아낍니다.
+     * - 사용자가 명시적으로 켠 경우에만 동작합니다.
+     * - 대기 중에는 CPU WakeLock 및 저지연 WifiLock을 잡지 않고, 실제 PC 요청이 들어온 동안에만 획득·해제하여 배터리를 보호합니다.
      */
     public static void setMobileNodeStandby(
         Context ctx,
@@ -205,7 +239,7 @@ public class KoraKeepAliveService extends Service {
             if (active) {
                 sPendingStopWhenIdle = false;
                 cancelScheduledStopLocked();
-                acquireWifiLockLocked(appCtx);
+                // Battery optimization: never hold permanent 24/7 WIFI_MODE_FULL_LOW_LATENCY in idle standby.
                 shouldStartOrRefresh = (appCtx != null);
                 serviceToRefresh = sInstance;
                 serviceToStop = null;
@@ -253,7 +287,9 @@ public class KoraKeepAliveService extends Service {
             sPendingStopWhenIdle = false;
             cancelScheduledStopLocked();
             acquireCpuWakeLockLocked(appCtx);
-            acquireWifiLockLocked(appCtx);
+            if (taskNeedsWifiLock(key)) {
+                acquireWifiLockLocked(appCtx);
+            }
             shouldEnsureService = (sInstance == null && appCtx != null);
             serviceToRefresh = sInstance;
         }
@@ -283,10 +319,13 @@ public class KoraKeepAliveService extends Service {
                 ACTIVE_TASK_COUNTS.put(key, prev - 1);
             }
             sTotalActiveTasks = Math.max(0, sTotalActiveTasks - 1);
+            if (!hasWifiRequiringTaskLocked()) {
+                releaseWifiLockLocked();
+            }
             if (sTotalActiveTasks == 0) {
                 releaseCpuWakeLockLocked();
+                releaseWifiLockLocked();
                 if (!sMobileNodeStandby) {
-                    releaseWifiLockLocked();
                     if (sPendingStopWhenIdle) {
                         cancelScheduledStopLocked();
                         serviceToStop = sInstance;
@@ -333,7 +372,9 @@ public class KoraKeepAliveService extends Service {
                 sPendingStopWhenIdle = false;
                 cancelScheduledStopLocked();
                 acquireCpuWakeLockLocked(appCtx);
-                acquireWifiLockLocked(appCtx);
+                if (taskNeedsWifiLock(key)) {
+                    acquireWifiLockLocked(appCtx);
+                }
                 shouldEnsureService = (sInstance == null && appCtx != null);
                 serviceToStop = null;
                 serviceToRefresh = sInstance;
@@ -343,10 +384,13 @@ public class KoraKeepAliveService extends Service {
                     ACTIVE_TASK_COUNTS.remove(key);
                     sTotalActiveTasks = Math.max(0, sTotalActiveTasks - prevCount);
                 }
+                if (!hasWifiRequiringTaskLocked()) {
+                    releaseWifiLockLocked();
+                }
                 if (sTotalActiveTasks == 0) {
                     releaseCpuWakeLockLocked();
+                    releaseWifiLockLocked();
                     if (!sMobileNodeStandby) {
-                        releaseWifiLockLocked();
                         if (sPendingStopWhenIdle) {
                             cancelScheduledStopLocked();
                             serviceToStop = sInstance;
@@ -629,11 +673,12 @@ public class KoraKeepAliveService extends Service {
             if (sTotalActiveTasks > 0) {
                 cancelScheduledStopLocked();
                 acquireCpuWakeLockLocked(getApplicationContext());
-                acquireWifiLockLocked(getApplicationContext());
+                if (hasWifiRequiringTaskLocked()) {
+                    acquireWifiLockLocked(getApplicationContext());
+                }
                 idleAtStart = false;
             } else if (sMobileNodeStandby) {
                 cancelScheduledStopLocked();
-                acquireWifiLockLocked(getApplicationContext());
                 idleAtStart = false;
             } else {
                 idleAtStart = true;

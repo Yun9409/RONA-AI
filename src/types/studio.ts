@@ -1213,6 +1213,7 @@ export interface EngineSettings {
   imgScheduler: string;
   imgSeed: number;
   imgPromptPrefix: string;
+  imgPromptSuffix?: string;
   imgPromptPrefixPresets?: ImagePrefixPreset[];
   imgPositivePrompt: string;
   imgNegativePrompt: string;

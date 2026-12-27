@@ -295,8 +295,137 @@ export function sanitizeHiresUpscalerModelStem(raw?: string | null): string {
   return stem;
 }
 
+export interface ResolvedLanaPrefixPreset {
+  prefix: string;
+  suffix: string;
+  negative: string;
+}
+
+function splitPromptTagTokens(raw?: string | null): string[] {
+  if (!raw) return [];
+  return String(raw)
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Deduplicating comma-tag combiner: [prefix, body, suffix].
+ * Preserves order while preventing duplicate tags if caller already merged prefix.
+ */
+export function composePromptWithLanaPreset(
+  rawPrompt: string,
+  preset?: { prefix?: string; suffix?: string } | null
+): string {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  const appendTokens = (chunk?: string) => {
+    for (const tok of splitPromptTagTokens(chunk)) {
+      const key = tok.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      ordered.push(tok);
+    }
+  };
+  appendTokens(preset?.prefix);
+  appendTokens(rawPrompt);
+  appendTokens(preset?.suffix);
+  return ordered.join(', ');
+}
+
+/**
+ * Resolves the currently active Lana prefix/suffix/negative preset from EngineSettings,
+ * seamlessly falling back to per-model saved state (`sdPerModelSettings`) and `imgPromptPrefixPresets`
+ * so Lana direct generation, Asset Studio, and Chat scene generation always stay in sync.
+ */
+export function resolveActiveLanaPrefixPreset(
+  settings: EngineSettings
+): ResolvedLanaPrefixPreset {
+  const studio = resolveSdStudioSettings(settings.sdStudio);
+  const perModel = studio.sdPerModelSettings || {};
+  const isServer = isPcServerImage(settings);
+  const candidateKeys: string[] = [];
+  if (isServer) {
+    if (settings.pcServerSdModelId) candidateKeys.push(`server:${settings.pcServerSdModelId}`);
+    candidateKeys.push('server:__default__');
+  } else {
+    if (studio.selectedModelId) {
+      candidateKeys.push(studio.selectedModelId);
+      candidateKeys.push(`local:${studio.selectedModelId}`);
+    }
+    candidateKeys.push('local:__default__');
+  }
+
+  let matchedWork: (typeof perModel)[string] | undefined;
+  for (const key of candidateKeys) {
+    if (perModel[key]) {
+      matchedWork = perModel[key];
+      break;
+    }
+  }
+
+  let prefix = (settings.imgPromptPrefix || '').trim();
+  if (!prefix && matchedWork?.promptPrefixText?.trim()) {
+    prefix = matchedWork.promptPrefixText.trim();
+  }
+  if (!prefix && matchedWork?.promptPrefixId && matchedWork.promptPrefixId !== 'none') {
+    const presetItem = (settings.imgPromptPrefixPresets || []).find(
+      (p) => p.id === matchedWork!.promptPrefixId
+    );
+    if (presetItem?.prefix?.trim()) {
+      prefix = presetItem.prefix.trim();
+    }
+  }
+
+  const suffix = (settings.imgPromptSuffix || '').trim();
+  const negative = (settings.imgNegativePrompt || '').trim();
+  return { prefix, suffix, negative };
+}
+
+/**
+ * Applies the active Lana prefix/suffix/negative preset once at the central image execution boundary
+ * so EVERY backend (on-device SD, PC server, Mobile Node, Forge, ComfyUI, NovelAI, OpenRouter, custom APIs)
+ * receives the identical assembled prompt without drops or double-prepending.
+ */
+export function applyLanaPrefixPresetToRequest(
+  settings: EngineSettings,
+  params: GenerateImageParams
+): { settings: EngineSettings; params: GenerateImageParams } {
+  const active = resolveActiveLanaPrefixPreset(settings);
+  const rawPrompt = (params.prompt || '').trim();
+  const hasPresetTags = Boolean(active.prefix || active.suffix);
+  const shouldApplyPrefix = !params.promptOnly && hasPresetTags;
+  const shouldAppendSuffixOnly = Boolean(params.promptOnly && active.suffix);
+
+  const finalPrompt = shouldApplyPrefix
+    ? composePromptWithLanaPreset(rawPrompt, active)
+    : shouldAppendSuffixOnly
+      ? composePromptWithLanaPreset(rawPrompt, { suffix: active.suffix })
+      : rawPrompt;
+
+  const finalNegative = (params.negativePrompt ?? '').trim() || active.negative;
+
+  return {
+    settings: {
+      ...settings,
+      // Clear prefix/suffix on the execution clone once merged so downstream sd/pc_server
+      // backends never double-prepend while still sending the exact final prompt.
+      imgPromptPrefix: '',
+      imgPromptSuffix: '',
+      imgNegativePrompt: finalNegative,
+    },
+    params: {
+      ...params,
+      prompt: finalPrompt,
+      negativePrompt: finalNegative,
+      promptOnly: true,
+    },
+  };
+}
+
 export function prepareLocalSdExecutionSettings(settings: EngineSettings): EngineSettings {
   if (settings.imageBackend !== 'sd') return settings;
+  const resolvedPreset = resolveActiveLanaPrefixPreset(settings);
   const studio = resolveSdStudioSettings(settings.sdStudio);
   const hiresEnabled = studio.hiresFix?.enabled === 'on';
   const nextHiresFix = hiresEnabled
@@ -350,6 +479,8 @@ export function prepareLocalSdExecutionSettings(settings: EngineSettings): Engin
       };
   return {
     ...settings,
+    imgPromptPrefix: settings.imgPromptPrefix || resolvedPreset.prefix,
+    imgPromptSuffix: settings.imgPromptSuffix || resolvedPreset.suffix,
     sdStudio: {
       ...studio,
       // Prevent @rona/core-image-hub resolveEffectiveSdSettingsForModel from clobbering
@@ -365,15 +496,16 @@ export function prepareLocalSdExecutionSettings(settings: EngineSettings): Engin
 }
 
 export function generateStudioImage(settings: EngineSettings, params: GenerateImageParams): Promise<GenerateImageResult> {
-  if (isDesktopMobileImage(settings)) {
+  const prepared = applyLanaPrefixPresetToRequest(settings, params);
+  if (isDesktopMobileImage(prepared.settings)) {
     lastDesktopServerSettings = {
-      pcServerBaseUrl: settings.pcServerBaseUrl,
-      pcServerAccessToken: settings.pcServerAccessToken,
+      pcServerBaseUrl: prepared.settings.pcServerBaseUrl,
+      pcServerAccessToken: prepared.settings.pcServerAccessToken,
     };
-    return generateSdViaMobileNode(settings, params);
+    return generateSdViaMobileNode(prepared.settings, prepared.params);
   }
-  if (isPcServerImage(settings)) return generatePcServerImage(settings, params);
-  return coreGenerateStudioImage(prepareLocalSdExecutionSettings(settings), params);
+  if (isPcServerImage(prepared.settings)) return generatePcServerImage(prepared.settings, prepared.params);
+  return coreGenerateStudioImage(prepareLocalSdExecutionSettings(prepared.settings), prepared.params);
 }
 
 export async function testImageBackendConnection(

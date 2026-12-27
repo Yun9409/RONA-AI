@@ -18,11 +18,13 @@ import {
 } from './PcServerAdminCards';
 
 interface ServerHubViewProps {
+  active?: boolean;
   settings: EngineSettings;
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
 }
 
 export const ServerHubView: React.FC<ServerHubViewProps> = ({
+  active = true,
   settings,
   onUpdateSettings,
 }) => {
@@ -182,6 +184,7 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
             <>
               <DesktopSettingsCard
                 settings={settings}
+                active={active}
                 open={openBlocks.desktop}
                 onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, desktop: v }))}
               />
@@ -237,6 +240,7 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
 
               <PcServerRuntimeCard
                 settings={settings}
+                active={active}
                 open={openBlocks.runtime}
                 onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, runtime: v }))}
               />

@@ -33,6 +33,7 @@ import {
   type PcEmbeddingInstallStatus,
   type PcEmbeddingStatusResponse,
 } from '../utils/mobileNodeClient';
+import { createBackoffVisibilityPoller } from '../utils/visibilityPolling';
 import { resolvePcServerBase } from '../utils/pcServerClient';
 import {
   canUsePcEmbeddingServer,
@@ -139,17 +140,22 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
 
   useEffect(() => {
     if (!showPcEmbeddingCard || !pcEmbeddingAllowed || !installState?.running) return;
-    const timer = window.setInterval(() => {
-      void fetchPcEmbeddingInstallStatus(settings)
-        .then((next) => {
+    return createBackoffVisibilityPoller(
+      async () => {
+        try {
+          const next = await fetchPcEmbeddingInstallStatus(settings);
           setInstallState(next);
           if (!next.running) {
             void refreshPcEmbeddingInfo();
           }
-        })
-        .catch(() => undefined);
-    }, 1000);
-    return () => window.clearInterval(timer);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      1000,
+      { runOnResume: true }
+    );
   }, [showPcEmbeddingCard, pcEmbeddingAllowed, installState?.running, settings, refreshPcEmbeddingInfo]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {

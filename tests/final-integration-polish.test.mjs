@@ -87,7 +87,7 @@ describe('RONA 최종 통합 작업(구조·UI·모델허브·공방 코파일�
     clearRonaModuleUserRemoved('pack-workshop');
   });
 
-  it('2) 스토어는 5개 서브 탭 없이 단일 목록 + 전체 업데이트/새로고침/더보기 메뉴로 구성된다', () => {
+  it('2) 스토어는 5개 서브 탭과 업데이트 동선 없이 단일 설치/제거 목록 + 새로고침/더보기 메뉴로 구성된다', () => {
     const storeSrc = readFileSync(
       path.join(repoRoot, 'src', 'components', 'CartridgeVaultModal.tsx'),
       'utf8'
@@ -95,7 +95,8 @@ describe('RONA 최종 통합 작업(구조·UI·모델허브·공방 코파일�
     assert.equal(storeSrc.includes("label: '홈 배치'"), false);
     assert.equal(storeSrc.includes("value: 'shelf'"), false);
     assert.ok(storeSrc.includes('data-testid="store-unified-list"'));
-    assert.ok(storeSrc.includes('data-testid="store-update-all-btn"'));
+    assert.equal(storeSrc.includes('data-testid="store-update-all-btn"'), false);
+    assert.equal(storeSrc.includes('data-testid="store-module-web-bundle"'), false);
     assert.ok(storeSrc.includes('data-testid="store-refresh-btn"'));
     assert.ok(storeSrc.includes('data-testid="store-more-menu-btn"'));
     assert.ok(storeSrc.includes('data-testid="store-menu-web-add"'));

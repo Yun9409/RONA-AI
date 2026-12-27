@@ -41,7 +41,10 @@ import {
   type PcServerStatus,
 } from '../utils/pcServerClient';
 import { CollapsibleBlock } from './CollapsibleBlock';
-import { createVisibilityAwareInterval } from '../utils/visibilityPolling';
+import {
+  createBackoffVisibilityPoller,
+  createVisibilityAwareInterval,
+} from '../utils/visibilityPolling';
 
 type DirFieldKey =
   | 'llm_dirs'
@@ -63,14 +66,15 @@ const DIR_CATEGORIES: Array<{ key: DirFieldKey; label: string; countKey: string;
 ];
 
 const inputCls =
-  'kora-input w-full h-9 px-3 rounded-xl text-xs font-mono text-slate-800 dark:text-slate-100';
+  'kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-mono text-slate-800 dark:text-slate-100';
 const btnCls =
-  'kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50';
+  'kora-btn-glass min-h-[44px] px-3.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50';
 const btnPrimaryCls =
-  'kora-btn-primary h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50';
+  'kora-btn-primary min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50';
 
 interface AdminCardProps {
   settings: EngineSettings;
+  active?: boolean;
   onUpdateSettings?: (patch: Partial<EngineSettings>) => void;
   open?: boolean;
   onOpenChange?: (next: boolean) => void;
@@ -441,6 +445,7 @@ export const PcServerModelDirsCard: React.FC<AdminCardProps> = ({
 
 export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
   settings,
+  active = true,
   open,
   onOpenChange,
 }) => {
@@ -513,12 +518,18 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
   }, [open, configured, rtData, refresh]);
 
   useEffect(() => {
-    if (open && configured && logsOpen) {
+    if (active && open && configured && logsOpen) {
       void refreshLogs();
       stopLogPoll();
-      logPollStopRef.current = createVisibilityAwareInterval(
-        () => {
-          void refreshLogs();
+      logPollStopRef.current = createBackoffVisibilityPoller(
+        async () => {
+          try {
+            const res = await fetchPcServerEngineLogs(settings, 120);
+            setLogsData(res);
+            return true;
+          } catch {
+            return false;
+          }
         },
         2000,
         { runOnResume: true }
@@ -527,7 +538,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
     }
     stopLogPoll();
     return undefined;
-  }, [open, configured, logsOpen, refreshLogs, stopLogPoll]);
+  }, [active, open, configured, logsOpen, refreshLogs, settings, stopLogPoll]);
 
   useEffect(
     () => () => {

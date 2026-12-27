@@ -461,6 +461,12 @@ const DEFAULT_SLOT_BY_PACK_ID: Record<string, string> = {
   'pack-agents': 'agent-hub',
   'pack-webui': 'webui-studio',
   'pack-tag-dict': 'tag_dict',
+  'pack-workshop': 'workshop',
+  'pack-presets': 'presets',
+  'pack-model-hub': 'model_hub',
+  'pack-image': 'gallery',
+  'pack-group': 'group_chat',
+  'pack-ltm': 'memory_docs',
 };
 
 /**

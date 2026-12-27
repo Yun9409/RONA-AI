@@ -22,6 +22,7 @@ import {
   saveAgentBindingsUpdatedAt,
 } from './agentHubStore';
 import { isDesktopApp } from './desktopEnv';
+import { loadAllCharAssetsFromIdb, mergeExpressionImageMaps } from './assetStore';
 import { registerGallerySyncHooks } from './gallerySyncBridge';
 import {
   deleteGalleryItemsCompletely,
@@ -31,7 +32,11 @@ import {
   syncUnifiedGalleryFromNative,
 } from './imageGalleryIdb';
 import { isPcServerFeatureEnabled, resolvePcServerBase } from './pcServerClient';
-import { createVisibilityAwareInterval } from './visibilityPolling';
+import {
+  createVisibilityAwareInterval,
+  isDocumentHidden,
+  OFFLINE_BACKOFF_DELAYS_MS,
+} from './visibilityPolling';
 import { idbGetValue, idbSetValue } from './studioPersistenceIdb';
 import {
   buildRisuSyncRecordId,
@@ -2928,6 +2933,14 @@ export async function applyPulledRecordsToLocal(
         charMap.set(incoming.id, {
           ...incoming,
           assets: existing?.assets || incoming.assets || [],
+          ...(incoming.expressionImages || existing?.expressionImages
+            ? {
+                expressionImages: mergeExpressionImageMaps(
+                  existing?.expressionImages,
+                  incoming.expressionImages
+                ),
+              }
+            : {}),
           ...(recUpdatedIso ? { updatedAt: recUpdatedIso } : {}),
         });
         charDirty = true;
@@ -3846,7 +3859,26 @@ export async function runRonaSyncNow(
       }
 
       // 2) Delta-only push: skipped during pullOnly (except reasserting local delete tombstones)
-      const snapForPush = opts?.overrideSnapshot ?? activeSnapshotProvider?.() ?? initialSnap;
+      const rawSnapForPush = opts?.overrideSnapshot ?? activeSnapshotProvider?.() ?? initialSnap;
+      let snapForPush = rawSnapForPush;
+      if (!opts?.pullOnly && rawSnapForPush && entityNsSet.has('characters') && rawSnapForPush.characters.length > 0) {
+        const storedCharMedia = await loadAllCharAssetsFromIdb().catch(() => null);
+        if (storedCharMedia && Object.keys(storedCharMedia).length > 0) {
+          snapForPush = {
+            ...rawSnapForPush,
+            characters: rawSnapForPush.characters.map((c) => {
+              const stored = storedCharMedia[c.id];
+              if (!stored?.expressionImages || Object.keys(stored.expressionImages).length === 0) {
+                return c;
+              }
+              return {
+                ...c,
+                expressionImages: mergeExpressionImageMaps(stored.expressionImages, c.expressionImages),
+              };
+            }),
+          };
+        }
+      }
       const changedSnapshotItems: SyncPushChange[] = [];
       if (!opts?.pullOnly) {
         const builtLocal = snapForPush
@@ -4284,6 +4316,18 @@ function stopBackgroundSyncSchedule(): void {
   }
 }
 
+let syncOfflineFailures = 0;
+let sseOfflineFailures = 0;
+let syncPausedInBackground = false;
+let pendingPushWhilePaused = false;
+let nativePauseHandlerRef: (() => void) | null = null;
+let nativeResumeHandlerRef: (() => void) | null = null;
+
+export function resetSyncOfflineBackoff(): void {
+  syncOfflineFailures = 0;
+  sseOfflineFailures = 0;
+}
+
 export function stopRonaSyncRuntime(): void {
   stopSyncEventStream();
   stopBackgroundSyncSchedule();
@@ -4307,12 +4351,19 @@ function refreshBackgroundSyncSchedule(): void {
   if (!activeSettingsProvider || !isSyncAllowedBySettings(activeSettingsProvider())) return;
   stopBackgroundSyncPoll = createVisibilityAwareInterval(
     () => {
-      if (isEchoSuppressed() || syncInFlight) return;
+      if (isEchoSuppressed() || syncInFlight || isDocumentHidden() || syncPausedInBackground) return;
+      if (syncOfflineFailures > OFFLINE_BACKOFF_DELAYS_MS.length) return;
       if (!activeSettingsProvider || !isSyncAllowedBySettings(activeSettingsProvider())) {
         stopRonaSyncRuntime();
         return;
       }
-      void runRonaSyncNow();
+      void runRonaSyncNow().then((ok) => {
+        if (ok) {
+          syncOfflineFailures = 0;
+        } else {
+          syncOfflineFailures += 1;
+        }
+      });
     },
     BACKGROUND_SYNC_INTERVAL_MS,
     { runOnResume: false }
@@ -4326,12 +4377,30 @@ export function scheduleAutoSyncPush(immediate = false): void {
   if (!prefs.enabled || prefs.syncMode === 'manual') return;
   if (!activeSettingsProvider || !isSyncAllowedBySettings(activeSettingsProvider())) return;
   if (typeof window === 'undefined') return;
+  // 백그라운드/화면 꺼짐 상태이거나 PC가 오프라인 백오프 정지 상태면 포그라운드 복귀 시 1회 처리합니다.
+  if (isDocumentHidden() || syncPausedInBackground) {
+    pendingPushWhilePaused = true;
+    return;
+  }
+  if (syncOfflineFailures > OFFLINE_BACKOFF_DELAYS_MS.length) {
+    pendingPushWhilePaused = true;
+    return;
+  }
   if (autoPushTimer !== null) window.clearTimeout(autoPushTimer);
   autoPushTimer = window.setTimeout(() => {
     autoPushTimer = null;
-    if (isEchoSuppressed()) return;
+    if (isEchoSuppressed() || isDocumentHidden() || syncPausedInBackground) {
+      pendingPushWhilePaused = true;
+      return;
+    }
     if (!activeSettingsProvider || !isSyncAllowedBySettings(activeSettingsProvider())) return;
-    void runRonaSyncNow();
+    void runRonaSyncNow().then((ok) => {
+      if (ok) {
+        syncOfflineFailures = 0;
+      } else {
+        syncOfflineFailures += 1;
+      }
+    });
   }, immediate ? 250 : AUTO_PUSH_DEBOUNCE_MS);
 }
 
@@ -4348,10 +4417,12 @@ function stopSyncEventStream(): void {
 
 function restartSyncEventStream(): void {
   stopSyncEventStream();
+  if (isDocumentHidden() || syncPausedInBackground) return;
   const prefs = loadRonaSyncPrefs();
   if (!prefs.enabled || prefs.syncMode === 'manual') return;
   const settings = activeSettingsProvider?.();
   if (!isSyncAllowedBySettings(settings) || !settings) return;
+  if (sseOfflineFailures > OFFLINE_BACKOFF_DELAYS_MS.length) return;
 
   const ctrl = new AbortController();
   sseAbortController = ctrl;
@@ -4368,6 +4439,8 @@ function restartSyncEventStream(): void {
       if (!res.ok || !res.body) {
         throw new Error(formatSyncHttpReason('실시간 동기화 연결', res.status));
       }
+      sseOfflineFailures = 0;
+      syncOfflineFailures = 0;
       emitState({ connected: true, lastError: null });
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -4403,14 +4476,29 @@ function restartSyncEventStream(): void {
           } catch {}
         }
       }
-    } catch {
-      if (!ctrl.signal.aborted) {
-        emitState({ connected: false });
-        if (typeof window !== 'undefined') {
+      // Clean EOF while still visible: schedule gentle backoff reconnect
+      if (!ctrl.signal.aborted && !isDocumentHidden() && !syncPausedInBackground) {
+        sseOfflineFailures += 1;
+        if (sseOfflineFailures <= OFFLINE_BACKOFF_DELAYS_MS.length && typeof window !== 'undefined') {
+          const delayMs = OFFLINE_BACKOFF_DELAYS_MS[sseOfflineFailures - 1];
           sseReconnectTimer = window.setTimeout(() => {
             sseReconnectTimer = null;
             restartSyncEventStream();
-          }, 8000);
+          }, delayMs);
+        }
+      }
+    } catch {
+      if (!ctrl.signal.aborted) {
+        emitState({ connected: false });
+        if (isDocumentHidden() || syncPausedInBackground) return;
+        sseOfflineFailures += 1;
+        if (sseOfflineFailures <= OFFLINE_BACKOFF_DELAYS_MS.length && typeof window !== 'undefined') {
+          // 지수 백오프: 5초 → 15초 → 60초 → 정지 (포그라운드 복귀/온라인 전환/수동 동기화 시 재개)
+          const delayMs = OFFLINE_BACKOFF_DELAYS_MS[sseOfflineFailures - 1];
+          sseReconnectTimer = window.setTimeout(() => {
+            sseReconnectTimer = null;
+            restartSyncEventStream();
+          }, delayMs);
         }
       }
     }
@@ -4436,22 +4524,45 @@ export function attachRonaSyncHost(opts: {
   if (!onlineHandlerBound && typeof window !== 'undefined') {
     onlineHandlerBound = true;
     window.addEventListener('online', () => {
+      resetSyncOfflineBackoff();
+      if (isDocumentHidden() || syncPausedInBackground) return;
       const p = loadRonaSyncPrefs();
       if (p.enabled && p.syncMode !== 'manual' && isSyncAllowedBySettings(activeSettingsProvider?.())) {
-        void runRonaSyncNow();
-        restartSyncEventStream();
+        void runRonaSyncNow().then((ok) => {
+          if (ok) restartSyncEventStream();
+        });
       }
     });
   }
 
+  const pauseSyncForBackground = () => {
+    syncPausedInBackground = true;
+    stopSyncEventStream();
+    if (autoPushTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(autoPushTimer);
+      autoPushTimer = null;
+      pendingPushWhilePaused = true;
+    }
+  };
+
   const triggerImmediateForegroundSync = () => {
+    syncPausedInBackground = false;
+    resetSyncOfflineBackoff();
     const p = loadRonaSyncPrefs();
     if (!p.enabled || p.syncMode === 'manual') return;
     if (!isSyncAllowedBySettings(activeSettingsProvider?.())) return;
     const nowMs = Date.now();
-    if (nowMs - lastForegroundSyncAt < FOREGROUND_SYNC_DEDUP_MS) return;
+    const forceDueToPending = pendingPushWhilePaused;
+    if (!forceDueToPending && nowMs - lastForegroundSyncAt < FOREGROUND_SYNC_DEDUP_MS) return;
     lastForegroundSyncAt = nowMs;
-    void runRonaSyncNow();
+    pendingPushWhilePaused = false;
+    void runRonaSyncNow().then((ok) => {
+      if (ok && !isDocumentHidden() && !syncPausedInBackground) {
+        restartSyncEventStream();
+      } else if (!ok) {
+        syncOfflineFailures = 1;
+      }
+    });
   };
 
   if (typeof document !== 'undefined') {
@@ -4459,18 +4570,34 @@ export function attachRonaSyncHost(opts: {
       document.removeEventListener('visibilitychange', visibilityHandlerRef);
     }
     visibilityHandlerRef = () => {
-      if (document.visibilityState !== 'visible') return;
-      triggerImmediateForegroundSync();
+      if (document.visibilityState === 'hidden') {
+        pauseSyncForBackground();
+      } else {
+        triggerImmediateForegroundSync();
+      }
     };
     document.addEventListener('visibilitychange', visibilityHandlerRef);
   }
 
   if (typeof window !== 'undefined') {
+    if (nativePauseHandlerRef) {
+      window.removeEventListener('kora:native-pause', nativePauseHandlerRef);
+      window.removeEventListener('pagehide', nativePauseHandlerRef);
+    }
+    if (nativeResumeHandlerRef) {
+      window.removeEventListener('kora:native-resume', nativeResumeHandlerRef);
+    }
+    nativePauseHandlerRef = pauseSyncForBackground;
+    nativeResumeHandlerRef = triggerImmediateForegroundSync;
+    window.addEventListener('kora:native-pause', nativePauseHandlerRef);
+    window.addEventListener('pagehide', nativePauseHandlerRef);
+    window.addEventListener('kora:native-resume', nativeResumeHandlerRef);
+
     if (focusHandlerRef) {
       window.removeEventListener('focus', focusHandlerRef);
     }
     focusHandlerRef = () => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (isDocumentHidden() || syncPausedInBackground) return;
       triggerImmediateForegroundSync();
     };
     window.addEventListener('focus', focusHandlerRef);
@@ -4492,10 +4619,15 @@ export function attachRonaSyncHost(opts: {
   if (!isPcServerFeatureEnabled(currentSettings)) {
     stopRonaSyncRuntime();
   } else if (prefs.enabled && isSyncAllowedBySettings(currentSettings)) {
-    if (prefs.syncMode !== 'manual') {
+    if (prefs.syncMode !== 'manual' && !isDocumentHidden()) {
       lastForegroundSyncAt = Date.now();
-      void runRonaSyncNow();
-      restartSyncEventStream();
+      void runRonaSyncNow().then((ok) => {
+        if (ok && !isDocumentHidden() && !syncPausedInBackground) {
+          restartSyncEventStream();
+        } else if (!ok) {
+          syncOfflineFailures = 1;
+        }
+      });
     }
     refreshBackgroundSyncSchedule();
   }
@@ -4506,6 +4638,15 @@ export function attachRonaSyncHost(opts: {
     if (visibilityHandlerRef && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', visibilityHandlerRef);
       visibilityHandlerRef = null;
+    }
+    if (nativePauseHandlerRef && typeof window !== 'undefined') {
+      window.removeEventListener('kora:native-pause', nativePauseHandlerRef);
+      window.removeEventListener('pagehide', nativePauseHandlerRef);
+      nativePauseHandlerRef = null;
+    }
+    if (nativeResumeHandlerRef && typeof window !== 'undefined') {
+      window.removeEventListener('kora:native-resume', nativeResumeHandlerRef);
+      nativeResumeHandlerRef = null;
     }
     if (focusHandlerRef && typeof window !== 'undefined') {
       window.removeEventListener('focus', focusHandlerRef);

@@ -702,14 +702,32 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
     ro.observe(container);
 
     let rafId = 0;
+    let paused = false;
     let lastTime = performance.now();
 
-    const renderFrame = (now: number) => {
+    const stopLoop = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      paused = true;
+    };
+
+    const resumeLoop = () => {
+      if (rafId || document.hidden || canvas.offsetParent === null) return;
+      paused = false;
+      lastTime = performance.now();
       rafId = window.requestAnimationFrame(renderFrame);
+    };
+
+    const renderFrame = (now: number) => {
+      rafId = 0;
       if (document.hidden || canvas.offsetParent === null) {
+        paused = true;
         lastTime = now;
         return;
       }
+      rafId = window.requestAnimationFrame(renderFrame);
 
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
@@ -1155,9 +1173,21 @@ export const LtmConstellation3DCanvas: React.FC<LtmConstellation3DCanvasProps> =
       }
     };
 
-    rafId = window.requestAnimationFrame(renderFrame);
+    const onVisibility = () => {
+      if (document.hidden) stopLoop();
+      else resumeLoop();
+    };
+    const resizeResume = new ResizeObserver(() => {
+      syncSize();
+      if (paused) resumeLoop();
+    });
+    resizeResume.observe(container);
+    document.addEventListener('visibilitychange', onVisibility);
+    resumeLoop();
     return () => {
-      window.cancelAnimationFrame(rafId);
+      stopLoop();
+      document.removeEventListener('visibilitychange', onVisibility);
+      resizeResume.disconnect();
       ro.disconnect();
     };
   }, [graph3D, memories.length]);

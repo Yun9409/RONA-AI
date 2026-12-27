@@ -591,18 +591,21 @@
 .rona-hero-ring::before {
   content: '';
   position: absolute;
-  inset: -6px;
+  inset: -8px;
   border-radius: 9999px;
-  background: linear-gradient(135deg, var(--rona-emblem-from), var(--rona-emblem-to));
-  filter: blur(18px);
+  background: radial-gradient(
+    circle,
+    var(--rona-emblem-glow) 0%,
+    transparent 70%
+  );
+  opacity: 0.72;
   pointer-events: none;
   z-index: -1;
-  will-change: transform, opacity;
-  animation: ronaHeroAuraPulse 4.4s ease-in-out infinite;
 }
 
 :root[data-smooth-motion="off"] .rona-hero-ring::before,
-:root[data-sd-generating="true"] .rona-hero-ring::before {
+:root[data-sd-generating="true"] .rona-hero-ring::before,
+:root[data-ambient-paused="true"] .rona-hero-ring::before {
   animation-play-state: paused !important;
 }
 
@@ -648,8 +651,6 @@
   position: absolute;
   inset: -12%;
   pointer-events: none;
-  will-change: transform;
-  backface-visibility: hidden;
 }
 
 .kora-caustic-orbit-a {
@@ -664,8 +665,6 @@
   position: absolute;
   border-radius: 9999px;
   pointer-events: none;
-  will-change: transform, opacity;
-  backface-visibility: hidden;
 }
 
 .kora-caustic-swell-a {
@@ -723,8 +722,6 @@
 .kora-water-track {
   width: 200%;
   height: 100%;
-  will-change: transform;
-  backface-visibility: hidden;
 }
 
 .kora-water-track-slow {
@@ -743,6 +740,16 @@
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/* Mobile static low-power Aurora Glass layer: preserves exact Arona/Plana gradients & waves at 0% idle GPU */
+@media (max-width: 768px) {
+  .kora-caustic-orbit,
+  .kora-caustic-swell,
+  .kora-water-track {
+    animation: none !important;
+    will-change: auto !important;
+  }
 }
 
 /* Pause ambient water motion when off home, smooth motion disabled, or inference runs */
@@ -1025,20 +1032,25 @@
   border-color: var(--kora-accent);
 }
 
-/* Mobile WebView RAM & Thermal Optimization */
+/* Mobile WebView RAM, Battery & Thermal Optimization (Zero Stacked/Repeating Blur) */
 @media (max-width: 768px) {
-  .kora-header,
   .kora-surface,
   .kora-surface-card,
-  .kora-glass-card {
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+  .kora-glass-card,
+  .rona-glass-card {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .kora-header,
+  .rona-glass-interactive {
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
   }
   .kora-glass-modal,
   .kora-sheet,
   .kora-glass-dark {
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
   }
 }
 
@@ -1051,6 +1063,22 @@
     border-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1),
     background-color 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Unified comfortable touch height & vertical padding across all app form inputs (44px baseline) */
+input.kora-input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([data-compact-input="true"]),
+select.kora-input:not([data-compact-input="true"]) {
+  min-height: 44px;
+  padding-top: 0.625rem;
+  padding-bottom: 0.625rem;
+  line-height: 1.4;
+}
+
+textarea.kora-input:not([data-compact-input="true"]) {
+  min-height: 44px;
+  padding-top: 0.625rem;
+  padding-bottom: 0.625rem;
+  line-height: 1.5;
 }
 
 .kora-input::placeholder {
@@ -1217,6 +1245,8 @@
   background-color: var(--lg-t2-bg);
   background-image: var(--lg-sheen-t2);
   border: 1px solid var(--lg-rim-t2);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow:
     inset 0 1px 0 var(--lg-spec-top),
     var(--lg-shadow-t2);
@@ -1617,7 +1647,6 @@ select optgroup {
   width: 100%;
   min-width: 0;
   min-height: 0;
-  will-change: transform, opacity;
   opacity: 1;
   transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
   transition:
@@ -1639,7 +1668,6 @@ select optgroup {
   width: 100%;
   min-width: 0;
   min-height: 0;
-  will-change: transform, opacity;
   animation: koraAppSmoothIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
@@ -1879,12 +1907,10 @@ input[type="range"].lana-range-slider::-moz-range-thumb {
   pointer-events: none;
   z-index: 0;
   transition: opacity 650ms ease, background 650ms ease;
-  will-change: opacity;
 }
 
 .rona-emo-crossfade-img {
   transition: opacity 320ms ease-out;
-  will-change: opacity;
 }
 
 @keyframes ronaEmoBounce {
@@ -1952,12 +1978,13 @@ input[type="range"].lana-range-slider::-moz-range-thumb {
   }
 }
 
+/* Finite subtle entrance pulse (2 cycles) so idle chat avatars settle at 0% GPU */
 .rona-emo-motion-bounce {
-  animation: ronaEmoBounce 2.6s ease-in-out infinite;
+  animation: ronaEmoBounce 1.8s ease-in-out 2;
 }
 
 .rona-emo-motion-blush {
-  animation: ronaEmoBlush 2.9s ease-in-out infinite;
+  animation: ronaEmoBlush 2.0s ease-in-out 2;
 }
 
 .rona-emo-motion-tremble {
@@ -1965,7 +1992,7 @@ input[type="range"].lana-range-slider::-moz-range-thumb {
 }
 
 .rona-emo-motion-drift {
-  animation: ronaEmoDrift 3.8s ease-in-out infinite;
+  animation: ronaEmoDrift 2.4s ease-in-out 2;
 }
 
 .rona-emo-motion-cool {
@@ -1973,7 +2000,7 @@ input[type="range"].lana-range-slider::-moz-range-thumb {
 }
 
 .rona-emo-motion-velvet {
-  animation: ronaEmoVelvet 4.2s ease-in-out infinite;
+  animation: ronaEmoVelvet 2.4s ease-in-out 2;
 }
 
 .rona-typing-breath-dot {

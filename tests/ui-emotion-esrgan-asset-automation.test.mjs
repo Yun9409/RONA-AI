@@ -29,11 +29,10 @@ function readFile(p) {
   return fs.readFileSync(p, 'utf8');
 }
 
-test('1. Home pinned apps row aligns flush with menu bars (justify-between for 2+, justify-center for 1)', () => {
+test('1. Home pinned apps row uses space-evenly (justify-evenly) across 1..6 pinned apps', () => {
   const homeSrc = readFile(path.join(REPO_ROOT, 'src/components/HomeLauncher.tsx'));
   assert.ok(homeSrc.includes('data-testid="home-pinned-apps"'));
-  assert.ok(homeSrc.includes("pinnedApps.length === 1 ? 'justify-center' : 'justify-between gap-1'"));
-  assert.ok(homeSrc.includes('w-full flex items-start flex-nowrap'));
+  assert.ok(homeSrc.includes('w-full flex items-start flex-nowrap justify-evenly'));
 });
 
 test('2. Settings DataBackup view includes separate 캐시 삭제 alongside 임시 파일 삭제 with size, modal, and toast', () => {

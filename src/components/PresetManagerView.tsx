@@ -538,14 +538,14 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                     onChange={(e) =>
                       onUpdatePreset({ ...activePreset, name: e.target.value })
                     }
-                    className="kora-input w-full h-10 px-3 rounded-xl text-sm text-[var(--kora-text)]"
+                    className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm text-[var(--kora-text)]"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[var(--kora-text-secondary)] mb-1">
                     요약 정보
                   </label>
-                  <div className="kora-glass-tile h-10 px-3 rounded-xl flex items-center text-[11.5px] font-mono tabular-nums text-[var(--kora-text-secondary)] truncate">
+                  <div className="kora-glass-tile min-h-[44px] px-3.5 py-2.5 rounded-xl flex items-center text-[11.5px] font-mono tabular-nums text-[var(--kora-text-secondary)] truncate">
                     {activePreset.samplingOverrides
                       ? formatSamplingSummary(activePreset.samplingOverrides)
                       : `블록 ${(activePreset.promptBlocks || []).length}개 · 토글 ${interactiveToggleCount}개 · 정규식 ${activeRegexCount}개`}
@@ -601,7 +601,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                   value={filterQuery}
                   onChange={(e) => setFilterQuery(e.target.value)}
                   placeholder="이름, 옵션, 정규식 패턴, 키로 필터링..."
-                  className="kora-input w-full h-10 px-3.5 rounded-xl text-xs text-slate-900 dark:text-slate-100"
+                  className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-slate-900 dark:text-slate-100"
                 />
               )}
 
@@ -655,7 +655,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                                 );
                                 onUpdatePreset({ ...activePreset, promptBlocks: nextBlocks });
                               }}
-                              className="kora-input flex-1 min-w-[140px] h-8 px-2.5 rounded-lg text-xs font-semibold text-slate-900 dark:text-white"
+                              className="kora-input flex-1 min-w-[140px] min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-900 dark:text-white"
                             />
                             <select
                               value={block.role || 'system'}
@@ -666,7 +666,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                                 onUpdatePreset({ ...activePreset, promptBlocks: nextBlocks });
                               }}
                               aria-label="블록 역할"
-                              className="kora-input h-8 px-2 rounded-lg text-xs font-mono text-slate-800 dark:text-slate-100"
+                              className="kora-input min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-mono text-slate-800 dark:text-slate-100"
                             >
                               <option value="system">system</option>
                               <option value="user">user</option>

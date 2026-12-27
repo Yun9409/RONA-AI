@@ -66,9 +66,12 @@ import { normalizePreset, normalizePresetList } from './utils/presetUtils';
 import type { PendingRisuCardImport } from './components/RisuFullMiniApp';
 import {
   deleteCharAssetsFromIdb,
+  ensureIndependentImageDataUrl,
   loadAllCharAssetsFromIdb,
   loadCharAvatarsOnlyFromIdb,
   loadSingleCharAssetsFromIdb,
+  mergeCharExpressionImagesInIdb,
+  mergeExpressionImageMaps,
   saveCharAssetsToIdb,
   saveCharExpressionImagesToIdb,
   updateCharAvatarInIdb,
@@ -589,6 +592,22 @@ export default function App() {
   } | null>(null);
   const flatDecodeTimerRef = useRef<number | null>(null);
   const [headerActionsEl, setHeaderActionsEl] = useState<HTMLDivElement | null>(null);
+  const [expressionCountsByChar, setExpressionCountsByChar] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    const onExprUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ charId?: string; count?: number }>).detail;
+      if (detail?.charId && typeof detail.count === 'number') {
+        setExpressionCountsByChar((prev) =>
+          prev[detail.charId!] === detail.count
+            ? prev
+            : { ...prev, [detail.charId!]: detail.count! }
+        );
+      }
+    };
+    window.addEventListener('kora:char-expressions-updated', onExprUpdated);
+    return () => window.removeEventListener('kora:char-expressions-updated', onExprUpdated);
+  }, []);
 
   const clearFlatDecodeTimer = useCallback(() => {
     if (flatDecodeTimerRef.current !== null) {
@@ -1557,6 +1576,14 @@ export default function App() {
           });
         };
 
+        const initialExprCounts: Record<string, number> = {};
+        for (const [cid, meta] of Object.entries(storedAvatarMap)) {
+          if (meta.expressionCount > 0) initialExprCounts[cid] = meta.expressionCount;
+        }
+        if (Object.keys(initialExprCounts).length > 0) {
+          setExpressionCountsByChar((prev) => ({ ...initialExprCounts, ...prev }));
+        }
+
         if (idbValues[PERSIST_KEYS.WALLPAPER]) {
           const wp = idbValues[PERSIST_KEYS.WALLPAPER] as Partial<{
             dataUrl: string;
@@ -1988,21 +2015,27 @@ export default function App() {
             const needAssetsHydrate = Boolean(
               media && media.assets.length > 0 && c.assets.length === 0
             );
-            const needExprHydrate = Boolean(
-              media?.expressionImages &&
-                Object.keys(media.expressionImages).length > 0 &&
-                (!c.expressionImages || Object.keys(c.expressionImages).length === 0)
-            );
+            const mergedExpressions =
+              media?.expressionImages && Object.keys(media.expressionImages).length > 0
+                ? mergeExpressionImageMaps(media.expressionImages, c.expressionImages)
+                : c.expressionImages;
+            const currentExprKeys = Object.keys(c.expressionImages || {}).length;
+            const mergedExprKeys = Object.keys(mergedExpressions || {}).length;
+            const needExprHydrate =
+              Boolean(media?.expressionImages && Object.keys(media.expressionImages).length > 0) &&
+              (mergedExprKeys !== currentExprKeys || currentExprKeys === 0);
+            if (mergedExprKeys > 0) {
+              setExpressionCountsByChar((counts) =>
+                counts[c.id] === mergedExprKeys ? counts : { ...counts, [c.id]: mergedExprKeys }
+              );
+            }
             if (needAssetsHydrate || needExprHydrate) {
               changed = true;
               return {
                 ...c,
                 avatar: media?.avatar || c.avatar,
                 assets: needAssetsHydrate && media ? media.assets : c.assets,
-                expressionImages:
-                  needExprHydrate && media?.expressionImages
-                    ? media.expressionImages
-                    : c.expressionImages,
+                expressionImages: needExprHydrate ? mergedExpressions : c.expressionImages,
               };
             }
             return c;
@@ -2208,12 +2241,18 @@ export default function App() {
     return registerGlobalFlushHook(flushCoreLocalMirror);
   }, [flushCoreLocalMirror]);
 
+  const lastMirroredSettingsRef = useRef<EngineSettings | null>(null);
+
   // Auto-save FULL unstripped App Data to unlimited IndexedDB + debounced fast-boot localStorage mirror
   useEffect(() => {
     if (!storageHydrated) return;
     const sanitizedSettings: EngineSettings = stripSensitiveTokensFromSettings(settings);
-    const savedAt = saveFastSettingsMirror(sanitizedSettings);
-    lastSettingsSavedAtRef.current = savedAt;
+    let savedAt = lastSettingsSavedAtRef.current;
+    if (lastMirroredSettingsRef.current !== settings) {
+      lastMirroredSettingsRef.current = settings;
+      savedAt = saveFastSettingsMirror(sanitizedSettings);
+      lastSettingsSavedAtRef.current = savedAt;
+    }
 
     // 1. Primary unlimited persistence in IndexedDB (character media assets & expression portraits live in
     //    kora_studio_assets_v1 to avoid duplicating 100MB+ base64 arrays in STUDIO_CORE & keeping boot RAM lightweight)
@@ -2235,7 +2274,9 @@ export default function App() {
       settings: sanitizedSettings,
       settingsSavedAt: savedAt,
     };
-    schedulePersistedWrite(PERSIST_KEYS.STUDIO_CORE, fullPayload);
+    // Debounce full STUDIO_CORE disk serialization (1.2s) to eliminate rapid disk churn while remaining
+    // 100% lossless via visibilitychange/pagehide/MainActivity.onPause flush hooks.
+    schedulePersistedWrite(PERSIST_KEYS.STUDIO_CORE, fullPayload, 1200);
 
     // 2. Debounced lightweight localStorage mirror for instant first-paint sync (flushed immediately on lifecycle pause/unload)
     pendingCoreMirrorRef.current = { characters, sessionsByChar, fullPayload };
@@ -2252,7 +2293,7 @@ export default function App() {
     coreMirrorTimerRef.current = window.setTimeout(() => {
       coreMirrorTimerRef.current = null;
       flushCoreLocalMirror();
-    }, 400);
+    }, 1500);
     return () => {
       if (coreMirrorTimerRef.current !== null) {
         window.clearTimeout(coreMirrorTimerRef.current);
@@ -2344,6 +2385,11 @@ export default function App() {
           for (const card of migratedPulled) {
             if (card.avatar) {
               void updateCharAvatarInIdb(card.id, card.avatar);
+            }
+            if (card.expressionImages && Object.keys(card.expressionImages).length > 0) {
+              void saveCharExpressionImagesToIdb(card.id, card.expressionImages);
+              const exprCount = Object.keys(card.expressionImages).length;
+              setExpressionCountsByChar((prev) => ({ ...prev, [card.id]: exprCount }));
             }
           }
           setActiveCharId((prevId) =>
@@ -3468,14 +3514,31 @@ export default function App() {
       hfToken: '',
       civitaiToken: '',
     };
-    const allStoredAssets = await loadAllCharAssetsFromIdb().catch(() => ({} as Record<string, { avatar: string; assets: CharacterCard['assets'] }>));
+    const allStoredAssets = await loadAllCharAssetsFromIdb().catch(
+      () =>
+        ({} as Record<
+          string,
+          {
+            avatar: string;
+            assets: CharacterCard['assets'];
+            expressionImages?: CharacterCard['expressionImages'];
+          }
+        >)
+    );
     const exportCharacters = characters.map((c) => {
       const stored = allStoredAssets[c.id];
       if (!stored) return c;
+      const mergedExpr =
+        c.expressionImages && Object.keys(c.expressionImages).length > 0
+          ? c.expressionImages
+          : stored.expressionImages;
       return {
         ...c,
         avatar: c.avatar || stored.avatar,
         assets: c.assets.length > 0 ? c.assets : stored.assets,
+        ...(mergedExpr && Object.keys(mergedExpr).length > 0
+          ? { expressionImages: mergedExpr }
+          : {}),
       };
     });
     const blob = new Blob(
@@ -3768,6 +3831,13 @@ export default function App() {
       activeTabRef.current === 'workshop' ||
       activeTabRef.current === 'asset_studio';
 
+    if (card.expressionImages !== undefined) {
+      const count = Object.keys(card.expressionImages).length;
+      setExpressionCountsByChar((prev) =>
+        prev[card.id] === count ? prev : { ...prev, [card.id]: count }
+      );
+    }
+
     if (isHydrated) {
       setCharacters((prev) =>
         prev.map((c) => (c.id === card.id ? card : c))
@@ -3810,7 +3880,10 @@ export default function App() {
           ),
           ...card.assets,
         ];
-        const mergedExpressions = card.expressionImages ?? existing?.expressionImages;
+        const mergedExpressions =
+          card.expressionImages !== undefined
+            ? mergeExpressionImageMaps(existing?.expressionImages, card.expressionImages)
+            : existing?.expressionImages;
         if (
           (activeTabRef.current === 'chat' ||
             activeTabRef.current === 'workshop' ||
@@ -3834,20 +3907,28 @@ export default function App() {
         );
       });
     } else {
-      // Never wipe existing IDB assets when metadata or expression updates arrive before hydration finishes
+      // Never wipe existing IDB assets or pre-existing expressions when updates arrive before hydration finishes
       setCharacters((prev) =>
         prev.map((c) =>
           c.id === card.id
             ? {
                 ...card,
                 assets: c.assets,
-                expressionImages: card.expressionImages ?? c.expressionImages,
+                expressionImages:
+                  card.expressionImages !== undefined
+                    ? mergeExpressionImageMaps(c.expressionImages, card.expressionImages)
+                    : c.expressionImages,
               }
             : c
         )
       );
       if (card.expressionImages !== undefined) {
-        void saveCharExpressionImagesToIdb(card.id, card.expressionImages);
+        void mergeCharExpressionImagesInIdb(card.id, card.expressionImages).then((merged) => {
+          const count = Object.keys(merged).length;
+          setExpressionCountsByChar((prev) =>
+            prev[card.id] === count ? prev : { ...prev, [card.id]: count }
+          );
+        });
       } else {
         void updateCharAvatarInIdb(card.id, card.avatar);
       }
@@ -4173,6 +4254,7 @@ export default function App() {
         {mountedTabSet.has('apps') && (
           <KeepAliveTabLayer active={activeTab === 'apps'}>
             <MiniAppsLauncherView
+              active={activeTab === 'apps'}
               cartridges={visibleCartridges}
               allCartridges={cartridges}
               initialMode="apps"
@@ -4192,6 +4274,7 @@ export default function App() {
         {mountedTabSet.has('store') && (
           <KeepAliveTabLayer active={activeTab === 'store'}>
             <MiniAppsLauncherView
+              active={activeTab === 'store'}
               cartridges={visibleCartridges}
               allCartridges={cartridges}
               initialMode="store"
@@ -4472,38 +4555,44 @@ export default function App() {
                 characters={characters}
                 activeCharId={activeCharId}
                 onSetCharacterAvatar={(charId, dataUrl) => {
-                  const nowIso = new Date().toISOString();
-                  setCharacters((prev) =>
-                    prev.map((c) => (c.id === charId ? { ...c, avatar: dataUrl, updatedAt: nowIso } : c))
-                  );
-                  void updateCharAvatarInIdb(charId, dataUrl);
+                  void ensureIndependentImageDataUrl(dataUrl).then((independentUrl) => {
+                    const finalUrl = independentUrl || dataUrl;
+                    const nowIso = new Date().toISOString();
+                    setCharacters((prev) =>
+                      prev.map((c) => (c.id === charId ? { ...c, avatar: finalUrl, updatedAt: nowIso } : c))
+                    );
+                    void updateCharAvatarInIdb(charId, finalUrl);
+                  });
                 }}
                 onAddCharacterAsset={(charId, assetName, dataUrl) => {
-                  const mimeMatch = dataUrl.match(/^data:(image\/[a-z0-9.+-]+);/i);
-                  const mimeType = mimeMatch?.[1]?.toLowerCase() || 'image/png';
-                  const ext = mimeType.split('/')[1]?.replace('jpeg', 'jpg').replace('+xml', '') || 'png';
-                  const newAsset = {
-                    name: assetName,
-                    type: mimeType,
-                    ext,
-                    dataUrl,
-                  };
-                  setCharacters((prev) =>
-                    prev.map((c) => {
-                      if (c.id !== charId) return c;
-                      if (hydratedAssetCharIdRef.current !== charId && c.assets.length === 0) {
-                        return c;
-                      }
-                      const nextAssets = [
-                        ...c.assets.filter(
-                          (a) => a.name.toLowerCase() !== assetName.toLowerCase()
-                        ),
-                        newAsset,
-                      ];
-                      return { ...c, assets: nextAssets };
-                    })
-                  );
-                  void upsertCharAssetInIdb(charId, newAsset);
+                  void ensureIndependentImageDataUrl(dataUrl).then((independentUrl) => {
+                    const finalUrl = independentUrl || dataUrl;
+                    const mimeMatch = finalUrl.match(/^data:(image\/[a-z0-9.+-]+);/i);
+                    const mimeType = mimeMatch?.[1]?.toLowerCase() || 'image/png';
+                    const ext = mimeType.split('/')[1]?.replace('jpeg', 'jpg').replace('+xml', '') || 'png';
+                    const newAsset = {
+                      name: assetName,
+                      type: mimeType,
+                      ext,
+                      dataUrl: finalUrl,
+                    };
+                    setCharacters((prev) =>
+                      prev.map((c) => {
+                        if (c.id !== charId) return c;
+                        if (hydratedAssetCharIdRef.current !== charId && c.assets.length === 0) {
+                          return c;
+                        }
+                        const nextAssets = [
+                          ...c.assets.filter(
+                            (a) => a.name.toLowerCase() !== assetName.toLowerCase()
+                          ),
+                          newAsset,
+                        ];
+                        return { ...c, assets: nextAssets };
+                      })
+                    );
+                    void upsertCharAssetInIdb(charId, newAsset);
+                  });
                 }}
                 onImportCharacterCard={(card) => {
                   handleAddCharacter(card);
@@ -4728,6 +4817,7 @@ export default function App() {
                 activeCharId={activeCharId}
                 onSelectChar={setActiveCharId}
                 onUpdateCharacter={persistCharacterUpdate}
+                expressionCountsByChar={expressionCountsByChar}
                 models={models}
                 settings={settings}
                 lanaInstalled={lanaModuleInstalled}
@@ -5179,6 +5269,7 @@ export default function App() {
         {mountedTabSet.has('server_hub') && (
           <KeepAliveTabLayer active={activeTab === 'server_hub'}>
               <ServerHubView
+                active={activeTab === 'server_hub'}
                 settings={settings}
                 onUpdateSettings={updateSettings}
               />

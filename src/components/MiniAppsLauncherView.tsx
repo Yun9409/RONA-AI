@@ -42,7 +42,7 @@ import {
   type RonaTagDataRemoteRelease,
   type UnifiedPlatformOtaState,
 } from '../utils/componentUpdater';
-import { isNativeAndroidApp, KoraOnDevice } from '../utils/nativeBridge';
+import { isDesktopApp, isNativeAndroidApp, KoraOnDevice } from '../utils/nativeBridge';
 import { getWorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import {
@@ -393,8 +393,8 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
       setUpdatingPackId(packId);
       try {
         if (desc.kind === 'risu') {
-          if (!isNativeAndroidApp()) {
-            if (!silentToast) showToast('안드로이드 앱에서 RisuAI 업데이트를 지원합니다.');
+          if (!isNativeAndroidApp() && !isDesktopApp()) {
+            if (!silentToast) showToast('RONA 모바일 또는 PC 데스크톱 앱에서 RisuAI 업데이트를 지원합니다.');
             return false;
           }
           const res = await KoraOnDevice.installRisuOtaFromUrl({

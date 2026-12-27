@@ -55,6 +55,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
 }) => {
   const isNative = isNativeAndroidApp();
   const isDesktop = isDesktopApp();
+  const supportsOnDemandRisu = isNative || isDesktop;
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const iframeLoadedRef = useRef(false);
   const prevActiveRef = useRef<boolean>(isActive);
@@ -351,7 +352,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
     let otaMsg = '';
     let otaBuilt = '';
     let hasOta = false;
-    if (isNative) {
+    if (supportsOnDemandRisu) {
       try {
         const ota = await KoraOnDevice.getRisuOtaStatus();
         hasOta = Boolean(ota?.hasOtaOverride);
@@ -400,10 +401,10 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
     }
 
     return meta;
-  }, [isNative]);
+  }, [supportsOnDemandRisu]);
 
   const checkSilentRisuOta = useCallback(async () => {
-    if (!isNative || checkingUpdateRef.current) return;
+    if (!supportsOnDemandRisu || checkingUpdateRef.current) return;
     checkingUpdateRef.current = true;
 
     try {
@@ -433,17 +434,26 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
     } finally {
       checkingUpdateRef.current = false;
     }
-  }, [isNative, loadLocalRisuMeta, settings.risuOtaManifestUrl]);
+  }, [supportsOnDemandRisu, loadLocalRisuMeta, settings.risuOtaManifestUrl]);
 
   const checkRisuBundleAvailability = useCallback(async () => {
-    if (isNative) {
+    if (supportsOnDemandRisu) {
       try {
         const status = await KoraOnDevice.getRisuOtaStatus();
-        setBundleStatus(status?.hasOtaOverride ? 'ready' : 'missing');
+        if (status?.hasOtaOverride) {
+          setBundleStatus('ready');
+          return;
+        }
+        if (isNative) {
+          setBundleStatus('missing');
+          return;
+        }
       } catch {
-        setBundleStatus('missing');
+        if (isNative) {
+          setBundleStatus('missing');
+          return;
+        }
       }
-      return;
     }
     try {
       const res = await fetch(`/risu/index.html?probe=${Date.now()}`, {
@@ -462,7 +472,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
     } catch {
       setBundleStatus('missing');
     }
-  }, [isNative]);
+  }, [isNative, supportsOnDemandRisu]);
 
   useEffect(() => {
     void checkRisuBundleAvailability();
@@ -477,7 +487,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
   }, [checkRisuBundleAvailability]);
 
   const handleInstallRisuOnDemand = useCallback(async () => {
-    if (!isNative || installingRisu) return;
+    if (!supportsOnDemandRisu || installingRisu) return;
     setInstallingRisu(true);
     setInstallError(null);
     setInstallPercent(0);
@@ -523,7 +533,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
       stopPoll();
       setInstallingRisu(false);
     }
-  }, [installingRisu, isNative, settings.risuOtaManifestUrl]);
+  }, [installingRisu, supportsOnDemandRisu, settings.risuOtaManifestUrl]);
 
   useEffect(() => {
     const onRisuSyncUpdated = (ev: Event) => {
@@ -591,17 +601,13 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               RisuAI
             </h2>
-            {isNative ? (
+            {supportsOnDemandRisu ? (
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                필요할 때 설치해 사용하는 온디맨드 롤플레이 모듈입니다. 설치하거나 삭제해도 기존 대화와 캐릭터 데이터는 그대로 유지됩니다.
-              </p>
-            ) : isDesktop ? (
-              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                데스크톱 앱에서 RisuAI 번들을 찾지 못했습니다. 다시 시도하거나 최신 버전으로 업데이트해 주세요.
+                필요할 때 설치해 사용하는 온디맨드 롤플레이 앱입니다. 설치하거나 제거해도 기존 대화와 캐릭터 데이터는 그대로 유지됩니다.
               </p>
             ) : (
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                RisuAI는 안드로이드 앱에서 온디맨드 설치로 실행할 수 있습니다. 웹 환경에서는 기본 채팅을 바로 이용하세요.
+                RisuAI는 RONA 모바일 또는 PC 데스크톱 앱에서 온디맨드 설치로 실행할 수 있습니다. 웹 환경에서는 기본 채팅을 바로 이용하세요.
               </p>
             )}
           </div>
@@ -628,7 +634,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
           )}
 
           <div className="space-y-2 pt-1">
-            {isNative && (
+            {supportsOnDemandRisu && (
               <button
                 type="button"
                 disabled={installingRisu}
@@ -647,23 +653,10 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
                 </span>
               </button>
             )}
-            {isDesktop && (
-              <button
-                type="button"
-                onClick={() => {
-                  setBundleStatus('checking');
-                  setReloadNonce((n) => n + 1);
-                }}
-                className="kora-btn-primary w-full min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                다시 시도
-              </button>
-            )}
             <button
               type="button"
               onClick={onOpenLiteChat}
-              className={`${isNative || isDesktop ? 'kora-btn-glass text-slate-700 dark:text-slate-200' : 'kora-btn-primary'} w-full min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5`}
+              className={`${supportsOnDemandRisu ? 'kora-btn-glass text-slate-700 dark:text-slate-200' : 'kora-btn-primary'} w-full min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5`}
             >
               <MessageSquare className="w-3.5 h-3.5" />
               기본 채팅 열기

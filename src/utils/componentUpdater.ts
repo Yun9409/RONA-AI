@@ -1,4 +1,5 @@
 import {
+  isDesktopApp,
   isNativeAndroidApp,
   KoraOnDevice,
   type ComponentUpdateProgress,
@@ -977,6 +978,7 @@ export async function checkUnifiedPlatformOtaUpdates(options?: {
   risuManifestUrl?: string;
 }): Promise<UnifiedPlatformOtaState> {
   const isNative = isNativeAndroidApp();
+  const supportsRisuOta = isNative || isDesktopApp();
   const rawManifestUrl = (options?.manifestUrl || DEFAULT_COMPONENT_MANIFEST_URL).trim();
   const manifestUrl = isAllowedOtaHttpsUrl(rawManifestUrl)
     ? rawManifestUrl
@@ -997,7 +999,7 @@ export async function checkUnifiedPlatformOtaUpdates(options?: {
       `${risuManifestUrl}${risuManifestUrl.includes('?') ? '&' : '?'}${bust}`,
       8000
     ),
-    isNative ? KoraOnDevice.getRisuOtaStatus().catch(() => null) : Promise.resolve(null),
+    supportsRisuOta ? KoraOnDevice.getRisuOtaStatus().catch(() => null) : Promise.resolve(null),
   ]);
 
   const currentWebSha = (
@@ -1039,7 +1041,7 @@ export async function checkUnifiedPlatformOtaUpdates(options?: {
     (latestRisuSha ? latestRisuSha.slice(0, 7) : '')
   ).trim();
   const risuAvailable =
-    isNative &&
+    supportsRisuOta &&
     risuInstalled &&
     Boolean(latestRisuSha) &&
     Boolean(currentRisuSha) &&

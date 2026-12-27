@@ -53,7 +53,7 @@ import {
   type GlobalOtaDownloadSnapshot,
 } from '../utils/componentUpdater';
 import { normalizeUrl } from '../utils/localBackends';
-import { isNativeAndroidApp, KoraOnDevice } from '../utils/nativeBridge';
+import { isDesktopApp, isNativeAndroidApp, KoraOnDevice } from '../utils/nativeBridge';
 import { createVisibilityAwareInterval } from '../utils/visibilityPolling';
 import { CartridgeIcon, WorkspaceBrandIcon, WorkspaceOutlineIcon } from './CartridgeIcon';
 import { getWorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
@@ -299,7 +299,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
   }, []);
 
   const refreshRisuOtaState = useCallback(async () => {
-    if (!isNativeAndroidApp()) {
+    if (!isNativeAndroidApp() && !isDesktopApp()) {
       setRisuInstalled(false);
       return;
     }
@@ -516,10 +516,12 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
     }
   };
 
-  // RisuAI install / remove (Store is strictly for install & removal; updates live in Mini-Apps launcher)
+  // RisuAI install / remove (Android native plugin or PC Desktop local server; updates live in Mini-Apps launcher)
   const handleInstallRisuOta = async () => {
-    if (!isNativeAndroidApp()) {
-      setErrorMsg('안드로이드 앱에서 RisuAI 설치를 지원합니다.');
+    const isAndroid = isNativeAndroidApp();
+    const isPcDesktop = isDesktopApp();
+    if (!isAndroid && !isPcDesktop) {
+      setErrorMsg('RONA 모바일 또는 PC 데스크톱 앱에서 RisuAI 설치를 지원합니다.');
       return;
     }
     if (risuBusy || risuInstalled) return;
@@ -568,7 +570,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
   };
 
   const handleRemoveRisuOta = async () => {
-    if (!isNativeAndroidApp() || risuBusy) return;
+    if ((!isNativeAndroidApp() && !isDesktopApp()) || risuBusy) return;
     setRisuBusy(true);
     setErrorMsg(null);
     setNotice(null);

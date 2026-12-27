@@ -3218,7 +3218,7 @@ export default function App() {
   useEffect(() => {
     let active = true;
     const checkRisu = async () => {
-      if (isNativeAndroidApp()) {
+      if (isNativeAndroidApp() || isDesktopApp()) {
         try {
           const st = await KoraOnDevice.getRisuOtaStatus();
           if (active) setRisuOtaInstalled(Boolean(st?.hasOtaOverride));
@@ -3407,6 +3407,13 @@ export default function App() {
       stampedCard.avatar.length > 50_000 ||
       (stampedCard.expressionImages && Object.keys(stampedCard.expressionImages).length > 0)
     ) {
+      if (stampedCard.expressionImages && Object.keys(stampedCard.expressionImages).length > 0) {
+        const exprCount = Object.keys(stampedCard.expressionImages).length;
+        setExpressionCountsByChar((prev) => ({
+          ...prev,
+          [stampedCard.id]: exprCount,
+        }));
+      }
       void saveCharAssetsToIdb(
         stampedCard.id,
         stampedCard.assets,
@@ -4220,11 +4227,14 @@ export default function App() {
         {mountedTabSet.has('personas') && (
           <KeepAliveTabLayer active={activeTab === 'personas'}>
             <PersonasView
+              active={activeTab === 'personas'}
               characters={characters}
               activeCharId={activeCharId}
               settings={settings}
               personas={personas}
               activePersonaId={activePersonaId}
+              expressionCountsByChar={expressionCountsByChar}
+              assetStudioInstalled={assetStudioInstalled}
               onSelectPersona={handleSelectPersona}
               onAddPersona={handleAddPersona}
               onUpdatePersona={handleUpdatePersona}
@@ -4247,6 +4257,21 @@ export default function App() {
                 setWorkshopInitialTab('character');
                 navigateToTab('workshop');
               }}
+              onAddCharacter={handleAddCharacter}
+              onDeleteCharacter={handleDeleteCharacter}
+              onEditCharacterInWorkshop={(charId) => {
+                setActiveCharId(charId);
+                setWorkshopInitialTab('character');
+                navigateToTab('workshop');
+              }}
+              onOpenAssetStudio={
+                assetStudioInstalled
+                  ? (charId) => {
+                      setActiveCharId(charId);
+                      navigateToTab('asset_studio');
+                    }
+                  : undefined
+              }
             />
           </KeepAliveTabLayer>
         )}

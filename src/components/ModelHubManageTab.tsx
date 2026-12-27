@@ -1052,7 +1052,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         if (isNative && isDit && isMobileHubQ4ConvertibleFilePath(picked.path)) {
           const st = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
           if (st && st.hasSdCliBinary === false) {
-            setError('내장 GGUF 변환 바이너리(libsd_cli.so)가 없어 Q4_0 변환을 실행할 수 없습니다.');
+            setError('기기 GGUF 변환 도구(libsd_cli.so)가 없어 Q4_0 변환을 실행할 수 없습니다.');
             return;
           }
           setNotice(`"${cleanName}" 모델을 Q4_0 GGUF로 변환 중입니다...`);
@@ -2321,7 +2321,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                               try {
                                 const st = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
                                 if (st && st.hasSdCliBinary === false) {
-                                  throw new Error('내장 GGUF 변환 바이너리(libsd_cli.so)가 없어 Q4_0 변환을 실행할 수 없습니다.');
+                                  throw new Error('기기 GGUF 변환 도구(libsd_cli.so)가 없어 Q4_0 변환을 실행할 수 없습니다.');
                                 }
                                 if (typeof KoraOnDevice.addListener === 'function') {
                                   subHandle = await KoraOnDevice.addListener('sdModelConvertProgress', (evt) => {

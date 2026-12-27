@@ -486,7 +486,7 @@ export const RECOMMENDED_VIDEO_BUNDLES: ReadonlyArray<RecommendedModelBundleSpec
     altRepoIds: ['unsloth/Wan2.2-TI2V-5B-GGUF'],
     searchQuery: 'Wan2.2-TI2V-5B-GGUF',
     envTier: 'mobile_local',
-    approxSizeLabel: '약 8.0GB · 본체+VAE+UMT5',
+    approxSizeLabel: '약 8.0GB · 기본 모델+VAE+UMT5',
     summary: '텍스트와 이미지 기반 영상 생성을 지원하는 5B GGUF 묶음입니다.',
     baseArch: 'SDXL',
     directBundleDownloadable: true,
@@ -510,7 +510,7 @@ export const RECOMMENDED_VIDEO_BUNDLES: ReadonlyArray<RecommendedModelBundleSpec
     assets: [
       {
         id: 'wan22-5b-main',
-        label: 'Wan 2.2 5B 본체 Q4_K_M',
+        label: 'Wan 2.2 5B 기본 모델 Q4_K_M',
         fileName: 'Wan2.2-TI2V-5B-Q4_K_M.gguf',
         repoId: 'QuantStack/Wan2.2-TI2V-5B-GGUF',
         repoPath: 'Wan2.2-TI2V-5B-Q4_K_M.gguf',
@@ -659,7 +659,7 @@ export const RECOMMENDED_VIDEO_BUNDLES: ReadonlyArray<RecommendedModelBundleSpec
     assets: [
       {
         id: 'minimax-h3-dit',
-        label: 'MiniMax-H3 본체 가중치',
+        label: 'MiniMax-H3 기본 가중치',
         fileName: 'minimax_h3_fl2va-Q4_K_M.gguf',
         repoId: 'Comfy-Org/MiniMax-H3',
         repoPath: 'diffusion_models/minimax_h3_fl2va_pruned_fp8_scaled.safetensors',
@@ -734,7 +734,7 @@ export const RECOMMENDED_IMAGE_BUNDLES: ReadonlyArray<RecommendedModelBundleSpec
     altRepoIds: ['jayn7/Z-Image-Turbo-GGUF'],
     searchQuery: 'Z-Image-Turbo-GGUF',
     envTier: 'mobile_local',
-    approxSizeLabel: '약 6.2GB · 본체+AE VAE+Qwen3-4B',
+    approxSizeLabel: '약 6.2GB · 기본 모델+AE VAE+Qwen3-4B',
     summary: '8스텝으로 빠르게 고화질 이미지를 생성하는 로컬 DiT 추천 묶음입니다.',
     baseArch: 'Flux',
     directBundleDownloadable: true,
@@ -754,7 +754,7 @@ export const RECOMMENDED_IMAGE_BUNDLES: ReadonlyArray<RecommendedModelBundleSpec
     assets: [
       {
         id: 'z-image-turbo-main',
-        label: 'Z-Image Turbo 본체 Q4_K',
+        label: 'Z-Image Turbo 기본 모델 Q4_K',
         fileName: 'z_image_turbo-Q4_K.gguf',
         repoId: 'leejet/Z-Image-Turbo-GGUF',
         repoPath: 'z_image_turbo-Q4_K.gguf',
@@ -779,7 +779,7 @@ export const RECOMMENDED_IMAGE_BUNDLES: ReadonlyArray<RecommendedModelBundleSpec
     repoId: 'city96/FLUX.1-schnell-gguf',
     searchQuery: 'FLUX.1-schnell-gguf',
     envTier: 'mobile_local',
-    approxSizeLabel: '약 9.5GB · 본체+AE VAE+CLIP-L+T5-XXL',
+    approxSizeLabel: '약 9.5GB · 기본 모델+AE VAE+CLIP-L+T5-XXL',
     summary: '4스텝으로 빠르게 동작하며 AE VAE는 Z-Image Turbo와 자동 공유됩니다.',
     baseArch: 'Flux',
     directBundleDownloadable: true,
@@ -799,7 +799,7 @@ export const RECOMMENDED_IMAGE_BUNDLES: ReadonlyArray<RecommendedModelBundleSpec
     assets: [
       {
         id: 'flux-schnell-main',
-        label: 'FLUX.1 Schnell 본체 Q4_K_S',
+        label: 'FLUX.1 Schnell 기본 모델 Q4_K_S',
         fileName: 'flux1-schnell-Q4_K_S.gguf',
         repoId: 'city96/FLUX.1-schnell-gguf',
         repoPath: 'flux1-schnell-Q4_K_S.gguf',

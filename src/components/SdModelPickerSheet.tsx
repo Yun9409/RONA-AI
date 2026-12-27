@@ -465,7 +465,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
         const status = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
         if (status && status.hasSdCliBinary === false) {
           throw new Error(
-            `내장 GGUF 변환 바이너리(libsd_cli.so)가 현재 APK에 없거나 실행할 수 없어 ${effectiveWeightType} 변환을 시작하지 못했습니다.`
+            `기기 GGUF 변환 도구(libsd_cli.so)가 현재 앱에 없거나 실행할 수 없어 ${effectiveWeightType} 변환을 시작하지 못했습니다.`
           );
         }
         setPickAddError(null);
@@ -993,7 +993,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                     className="kora-input w-full h-9 px-2.5 rounded-xl text-xs text-slate-900 dark:text-white"
                   />
                   <p className="text-[11px] text-violet-600 dark:text-violet-300">
-                    DiT 등록 시 양자화 정밀도(weightType)가 기본 <span className="font-mono font-semibold">q4_0</span>으로 지정되며, 이미 등록된 같은 계열의 인코더·VAE가 있으면 자동으로 재사용합니다. (.safetensors/.ckpt 등록 시 내장 sd-cli가 GGUF로 자동 변환합니다.)
+                    DiT 등록 시 양자화 정밀도(weightType)가 기본 <span className="font-mono font-semibold">q4_0</span>으로 지정되며, 이미 등록된 같은 계열의 인코더·VAE가 있으면 자동으로 재사용합니다. (.safetensors/.ckpt 등록 시 기기 sd-cli가 GGUF로 자동 변환합니다.)
                   </p>
                 </div>
               )}
@@ -1094,7 +1094,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                         </span>
                       ) : addKind === 'checkpoint' && !autoPairedPreview.vaePath ? (
                         <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                          내장 VAE 사용 (외부 VAE 미등록)
+                          기본 VAE 사용 (외부 VAE 미등록)
                         </span>
                       ) : (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
@@ -1193,7 +1193,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                       />
                     </div>
                     <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                      ※ q4_0·q8_0 등 GGUF 양자화 포맷 선택 시 내장 sd-cli가 등록/실행 단계에서 .gguf 파일로 자동 변환합니다. (f16·bf16·default는 런타임 로드 옵션으로 적용됩니다.)
+                      ※ q4_0·q8_0 등 GGUF 양자화 포맷 선택 시 기기 sd-cli가 등록/실행 단계에서 .gguf 파일로 자동 변환합니다. (f16·bf16·default는 런타임 로드 옵션으로 적용됩니다.)
                     </p>
                     {convertAddProgress && (
                       <div className="flex items-center gap-2 rounded-xl border border-[#3B9EFF]/35 bg-[#3B9EFF]/10 px-3 py-2 text-[11px] text-[#1A7FE8] dark:text-[#7CC4FF]">

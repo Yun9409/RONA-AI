@@ -135,7 +135,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
 
   return (
     <CollapsibleBlock
-      title="PC 데스크톱 · 내장 CUDA 서버"
+      title="PC 데스크톱 · 로컬 CUDA 서버"
       subtitle={summarySubtitle}
       defaultOpen={false}
       open={open}
@@ -155,7 +155,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
       <div className="space-y-3.5 pt-2">
         <div className="flex items-center justify-between gap-2">
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            트레이 상주, Windows 시작 실행 및 내장 CUDA 서버 제어
+            트레이 상주, Windows 시작 실행 및 로컬 CUDA 서버 제어
           </p>
           <button
             type="button"
@@ -231,7 +231,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
                 창 닫을 때 작업표시줄 트레이로 최소화
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                창을 닫아도 내장 CUDA 서버와 모바일 RONA 연동이 백그라운드에서 유지됩니다.
+                창을 닫아도 로컬 CUDA 서버와 모바일 RONA 연동이 백그라운드에서 유지됩니다.
               </div>
             </div>
             <input
@@ -267,7 +267,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
                 Windows 시작 시 자동 실행
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                PC 로그인 시 RONA Desktop과 내장 CUDA 서버를 자동으로 시작합니다.
+                PC 로그인 시 RONA Desktop과 로컬 CUDA 서버를 자동으로 시작합니다.
               </div>
             </div>
             <input

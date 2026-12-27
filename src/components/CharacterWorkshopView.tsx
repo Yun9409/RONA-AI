@@ -126,10 +126,11 @@ import {
 import { PresetSamplingEditor } from './PresetSamplingEditor';
 import { WorkshopLorebookList } from './WorkshopLorebookList';
 import { WorkshopCopilotTab } from './WorkshopCopilotTab';
-import type {
-  CopilotLoreProposal,
-  CopilotUndoSnapshot,
-  WorkshopCopilotProposal,
+import {
+  buildCopilotApplyFeedback,
+  type CopilotLoreProposal,
+  type CopilotUndoSnapshot,
+  type WorkshopCopilotProposal,
 } from '../utils/workshopCopilot';
 import {
   applyPresetSampling,
@@ -2355,14 +2356,12 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
   ): LorebookEntry[] => {
     const next = existingList.map((e) => ({ ...e }));
     for (const [idx, p] of proposals.entries()) {
-      const targetIdx =
-        p.action === 'update'
-          ? next.findIndex(
-              (e) =>
-                (p.targetEntryId && e.id === p.targetEntryId) ||
-                e.name.trim().toLowerCase() === p.name.trim().toLowerCase()
-            )
-          : -1;
+      const cleanName = (p.name || '').trim().toLowerCase();
+      const targetIdx = next.findIndex(
+        (e) =>
+          (p.targetEntryId && e.id === p.targetEntryId) ||
+          (cleanName.length > 0 && e.name.trim().toLowerCase() === cleanName)
+      );
       if (targetIdx >= 0) {
         const cur = next[targetIdx];
         next[targetIdx] = {
@@ -2372,6 +2371,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
           keys: p.keys.length > 0 ? p.keys : cur.keys,
           aliases: p.aliases.length > 0 ? p.aliases : cur.aliases,
           content: p.content || cur.content,
+          enabled: p.enabled !== false,
           alwaysActive: p.alwaysActive,
           constant: p.alwaysActive,
         };
@@ -2384,7 +2384,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
           aliases: p.aliases,
           secondaryKeys: [],
           content: p.content,
-          enabled: true,
+          enabled: p.enabled !== false,
           alwaysActive: p.alwaysActive,
           constant: p.alwaysActive,
           insertionOrder: (next.length + 1) * 10,
@@ -2443,6 +2443,10 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
     const charLoreProposals = (proposal.lorebooks || []).filter(
       (l) => l.target === 'character'
     );
+    const resolvedFixedPrompt =
+      patch.fixedPrompt?.trim() || patch.systemPrompt?.trim() || '';
+    const resolvedPostHistory = patch.postHistoryInstructions?.trim() || '';
+    const hasFixedPromptUpdate = Boolean(resolvedFixedPrompt || resolvedPostHistory);
 
     const built: CharacterCard = {
       ...base,
@@ -2458,9 +2462,8 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
           ? patch.alternateGreetings
           : base.alternateGreetings,
       mesExample: patch.mesExample?.trim() || base.mesExample,
-      systemPrompt: patch.systemPrompt?.trim() || base.systemPrompt,
-      postHistoryInstructions:
-        patch.postHistoryInstructions?.trim() || base.postHistoryInstructions,
+      systemPrompt: resolvedFixedPrompt || base.systemPrompt,
+      postHistoryInstructions: resolvedPostHistory || base.postHistoryInstructions,
       creatorNotes: patch.creatorNotes?.trim() || base.creatorNotes,
       visualAppearance: cleanedVis || base.visualAppearance,
       visualOutfits: nextOutfits,
@@ -2474,14 +2477,35 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
     if (isCreate) {
       onAddCharacter(built);
       onSelectChar(built.id);
-      if (!skipUndoSave) setNotice(`"${built.name}" 캐릭터를 새로 추가했습니다.`);
+      if (!skipUndoSave) {
+        const summaryFb = buildCopilotApplyFeedback({
+          hasFixedPrompt: hasFixedPromptUpdate,
+          loreCount: charLoreProposals.length,
+          fallbackLabel: `"${built.name}" 캐릭터를 새로 추가했습니다.`,
+        });
+        setNotice(
+          hasFixedPromptUpdate || charLoreProposals.length > 0
+            ? `"${built.name}" 추가 완료 · ${summaryFb}`
+            : summaryFb
+        );
+      }
       const nextChars = [built, ...charactersRef.current];
       syncUnifiedRagIndex(nextChars, worldviewsRef.current, ltmMemories);
       return { nextChars, createdOrUpdated: built };
     }
 
     onUpdateCharacter(built);
-    if (!skipUndoSave) setNotice(`"${built.name}" 캐릭터에 변경안을 적용했습니다.`);
+    if (!skipUndoSave) {
+      const summaryFb = buildCopilotApplyFeedback({
+        hasFixedPrompt: hasFixedPromptUpdate,
+        fallbackLabel: `"${built.name}" 캐릭터에 변경안을 적용했습니다.`,
+      });
+      setNotice(
+        hasFixedPromptUpdate
+          ? `"${built.name}" 적용 완료 · ${summaryFb}`
+          : summaryFb
+      );
+    }
     const nextChars = charactersRef.current.map((c) => (c.id === built.id ? built : c));
     syncUnifiedRagIndex(nextChars, worldviewsRef.current, ltmMemories);
     return { nextChars, createdOrUpdated: built };
@@ -2560,7 +2584,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
         worldviewsRef.current.map((w) => (w.id === updated.id ? updated : w)),
         ltmMemories
       );
-      setNotice(`공유 로어북 "${lore.name}" 항목을 반영했습니다.`);
+      setNotice(`공유 로어북 "${lore.name}" 적용 · 로어북 1개 반영됨`);
       return;
     }
 
@@ -2579,7 +2603,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
       worldviewsRef.current,
       ltmMemories
     );
-    setNotice(`캐릭터 로어북 "${lore.name}" 항목을 반영했습니다.`);
+    setNotice(`캐릭터 로어북 "${lore.name}" 적용 · 로어북 1개 반영됨`);
   };
 
   const applyCopilotFullProposal = (
@@ -2629,7 +2653,9 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
       (l) => l.target === 'worldview'
     );
 
-    if (charLores.length > 0 && targetChar && !isCreateChar) {
+    let appliedLoreCount = isCreateChar && proposal.character ? charLores.length : 0;
+
+    if (charLores.length > 0 && targetChar && !(isCreateChar && proposal.character)) {
       if (!snapshot.targetCharBefore) {
         snapshot.targetCharBefore = cloneCardForUndo(targetChar);
       }
@@ -2639,6 +2665,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
       };
       onUpdateCharacter(updatedChar);
       nextChars = nextChars.map((c) => (c.id === updatedChar.id ? updatedChar : c));
+      appliedLoreCount += charLores.length;
     }
 
     if (worldLores.length > 0 && targetWorld) {
@@ -2658,11 +2685,27 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
       nextWorlds = nextWorlds.map((w) =>
         w.id === updatedWorld.id ? updatedWorld : w
       );
+      appliedLoreCount += worldLores.length;
     }
+
+    const hasFixedPromptApplied = Boolean(
+      proposal.character?.fixedPrompt?.trim() ||
+        proposal.character?.systemPrompt?.trim() ||
+        proposal.character?.postHistoryInstructions?.trim()
+    );
 
     setCopilotUndo(snapshot);
     syncUnifiedRagIndex(nextChars, nextWorlds, ltmMemories);
-    setNotice(`"${proposal.summary}" 전체 제안을 적용하고 통합 RAG를 갱신했습니다.`);
+    const detailFeedback = buildCopilotApplyFeedback({
+      hasFixedPrompt: hasFixedPromptApplied,
+      loreCount: appliedLoreCount,
+      fallbackLabel: `"${proposal.summary}" 전체 제안을 적용했습니다.`,
+    });
+    setNotice(
+      hasFixedPromptApplied || appliedLoreCount > 0
+        ? `${detailFeedback} (통합 RAG 갱신됨)`
+        : detailFeedback
+    );
   };
 
   const handleAiGenerateLoreEntries = async (

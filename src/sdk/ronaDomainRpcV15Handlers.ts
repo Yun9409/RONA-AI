@@ -929,7 +929,7 @@ export async function handleDomainV15ExtensionRpc(
           const bridge = getDesktopBridge() as unknown as { restartServer?: () => Promise<unknown> } | null;
           if (bridge && typeof bridge.restartServer === 'function') {
             await bridge.restartServer();
-            return { handled: true, result: { ok: true, message: '내장 PC 서버를 재시작했습니다.' } };
+            return { handled: true, result: { ok: true, message: 'PC 서버를 재시작했습니다.' } };
           }
           return { handled: true, result: { ok: false, error: '원격 재시작은 PC 데스크톱 환경에서만 지원됩니다.' } };
         }

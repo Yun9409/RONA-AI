@@ -43,7 +43,7 @@ interface PresetManagerViewProps {
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
 }
 
-type PresetManagerTab = 'sampling' | 'blocks' | 'toggles' | 'regex' | 'rules';
+type PresetManagerTab = 'sampling' | 'toggles' | 'blocks' | 'regex' | 'rules';
 
 export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
   presets,
@@ -567,16 +567,16 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                       icon: <Sliders className="w-3.5 h-3.5" strokeWidth={1.75} />,
                     },
                     {
-                      value: 'blocks',
-                      label: '블록',
-                      count: (activePreset.promptBlocks || []).length,
-                      icon: <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />,
-                    },
-                    {
                       value: 'toggles',
                       label: '토글',
                       count: interactiveToggleCount,
                       icon: <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />,
+                    },
+                    {
+                      value: 'blocks',
+                      label: '블록',
+                      count: (activePreset.promptBlocks || []).length,
+                      icon: <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />,
                     },
                     {
                       value: 'regex',

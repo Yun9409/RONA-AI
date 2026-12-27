@@ -705,7 +705,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                   }`}
                 >
                   {llmRunning
-                    ? `활성 백엔드: ${activeBackendLabel}`
+                    ? `연산 방식: ${activeBackendLabel}`
                     : `대기 중 · 모드: ${engineModeLabel}`}
                 </span>
               </div>
@@ -781,7 +781,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 font-mono">
                 <div className="truncate">
-                  CUDA: {rt?.cuda?.source === 'system' ? '시스템' : rt?.cuda?.source === 'bundled' ? '내장 번들' : '미감지'}
+                  CUDA: {rt?.cuda?.source === 'system' ? '시스템' : rt?.cuda?.source === 'bundled' ? '기본 포함' : '미감지'}
                   {rt?.cuda?.version ? ` (v${rt.cuda.version})` : ''}
                 </div>
                 <div className="truncate">

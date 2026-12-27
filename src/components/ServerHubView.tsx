@@ -96,7 +96,7 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
               </h1>
               <p className="text-xs text-[var(--kora-text-muted)] truncate">
                 {isDesktop
-                  ? '내장 CUDA · 모바일 노드 · 동기화 · 서버 전체 설정'
+                  ? '로컬 CUDA · 모바일 노드 · 동기화 · 서버 전체 설정'
                   : 'PC 서버 · 노드 공유 · 동기화 · 원격 서버 관리'}
               </p>
             </div>

@@ -821,7 +821,7 @@ export async function inspectInstalledComponents(): Promise<{
     installedInfo,
     risuMeta,
     rpgBridgeVersion:
-      rpgBridgeVersion || localManifest?.rpgMakerBridge?.version || '내장',
+      rpgBridgeVersion || localManifest?.rpgMakerBridge?.version || '기본',
     tagCount: tagDict.meta.count,
     hasCustomTags: Boolean(tagDict.meta.isCustom),
     tagFileName: tagDict.meta.fileName || '',
@@ -944,5 +944,147 @@ export async function runOneClickComponentUpdate(options: {
     notice,
     needsReload: false,
     needsInstallPermission,
+  };
+}
+
+export interface UnifiedPlatformOtaState {
+  webBundle: {
+    available: boolean;
+    currentSha: string;
+    currentShortSha: string;
+    latestSha: string;
+    latestShortSha: string;
+    manifestUrl: string;
+    builtAt: string;
+  };
+  risu: {
+    installed: boolean;
+    available: boolean;
+    currentSha: string;
+    currentShortSha: string;
+    latestSha: string;
+    latestShortSha: string;
+    manifestUrl: string;
+  };
+}
+
+/**
+ * Checks both RONA Web Core Bundle OTA and RisuAI On-Demand Bundle OTA against
+ * remote manifests so all updates share the same unified mini-app update model.
+ */
+export async function checkUnifiedPlatformOtaUpdates(options?: {
+  manifestUrl?: string;
+  risuManifestUrl?: string;
+}): Promise<UnifiedPlatformOtaState> {
+  const isNative = isNativeAndroidApp();
+  const rawManifestUrl = (options?.manifestUrl || DEFAULT_COMPONENT_MANIFEST_URL).trim();
+  const manifestUrl = isAllowedOtaHttpsUrl(rawManifestUrl)
+    ? rawManifestUrl
+    : DEFAULT_COMPONENT_MANIFEST_URL;
+  const rawRisuUrl = (options?.risuManifestUrl || DEFAULT_RISU_OTA_MANIFEST_URL).trim();
+  const risuManifestUrl = isAllowedOtaHttpsUrl(rawRisuUrl)
+    ? rawRisuUrl
+    : DEFAULT_RISU_OTA_MANIFEST_URL;
+
+  const bust = `t=${Date.now()}`;
+  const [installed, remoteManifest, remoteRisuMeta, nativeRisuStatus] = await Promise.all([
+    inspectInstalledComponents().catch(() => null),
+    fetchJsonSafe<RemoteComponentManifest>(
+      `${manifestUrl}${manifestUrl.includes('?') ? '&' : '?'}${bust}`,
+      10000
+    ),
+    fetchJsonSafe<{ sha?: string; shortSha?: string; builtAt?: string }>(
+      `${risuManifestUrl}${risuManifestUrl.includes('?') ? '&' : '?'}${bust}`,
+      8000
+    ),
+    isNative ? KoraOnDevice.getRisuOtaStatus().catch(() => null) : Promise.resolve(null),
+  ]);
+
+  const currentWebSha = (
+    installed?.installedInfo?.webOtaSha ||
+    installed?.localManifest?.webBundle?.sha ||
+    ''
+  ).trim();
+  const currentWebShort = (
+    installed?.installedInfo?.webOtaShortSha ||
+    installed?.localManifest?.webBundle?.shortSha ||
+    (currentWebSha ? currentWebSha.slice(0, 7) : '')
+  ).trim();
+  const latestWebSha = (remoteManifest?.webBundle?.sha || '').trim();
+  const latestWebShort = (
+    remoteManifest?.webBundle?.shortSha ||
+    (latestWebSha ? latestWebSha.slice(0, 7) : '')
+  ).trim();
+  const hasWebBundleUrl = Boolean(
+    remoteManifest?.webBundle?.bundleUrl &&
+      isAllowedOtaHttpsUrl(remoteManifest.webBundle.bundleUrl)
+  );
+  const webAvailable =
+    isNative &&
+    hasWebBundleUrl &&
+    Boolean(latestWebSha) &&
+    Boolean(currentWebSha) &&
+    latestWebSha !== currentWebSha;
+
+  const risuInstalled = Boolean(nativeRisuStatus?.hasOtaOverride);
+  const currentRisuSha = (nativeRisuStatus?.sha || '').trim();
+  const currentRisuShort = (
+    nativeRisuStatus?.shortSha ||
+    (currentRisuSha ? currentRisuSha.slice(0, 7) : '')
+  ).trim();
+  const latestRisuSha = (remoteRisuMeta?.sha || remoteManifest?.risu?.sha || '').trim();
+  const latestRisuShort = (
+    remoteRisuMeta?.shortSha ||
+    remoteManifest?.risu?.shortSha ||
+    (latestRisuSha ? latestRisuSha.slice(0, 7) : '')
+  ).trim();
+  const risuAvailable =
+    isNative &&
+    risuInstalled &&
+    Boolean(latestRisuSha) &&
+    Boolean(currentRisuSha) &&
+    latestRisuSha !== currentRisuSha;
+
+  return {
+    webBundle: {
+      available: webAvailable,
+      currentSha: currentWebSha,
+      currentShortSha: currentWebShort,
+      latestSha: latestWebSha,
+      latestShortSha: latestWebShort,
+      manifestUrl,
+      builtAt: remoteManifest?.webBundle?.builtAt || '',
+    },
+    risu: {
+      installed: risuInstalled,
+      available: risuAvailable,
+      currentSha: currentRisuSha,
+      currentShortSha: currentRisuShort,
+      latestSha: latestRisuSha,
+      latestShortSha: latestRisuShort,
+      manifestUrl: risuManifestUrl,
+    },
+  };
+}
+
+export async function applyWebBundleOtaUpdate(options?: {
+  manifestUrl?: string;
+  currentSha?: string;
+}): Promise<{ ok: boolean; updated: boolean; shortSha?: string; message?: string }> {
+  if (!isNativeAndroidApp()) {
+    return { ok: false, updated: false, message: '안드로이드 앱에서 앱 화면 업데이트를 지원합니다.' };
+  }
+  const rawUrl = (options?.manifestUrl || DEFAULT_COMPONENT_MANIFEST_URL).trim();
+  const manifestUrl = isAllowedOtaHttpsUrl(rawUrl) ? rawUrl : DEFAULT_COMPONENT_MANIFEST_URL;
+  const res = await KoraOnDevice.installWebOtaFromUrl({
+    manifestUrl,
+    currentSha: options?.currentSha,
+    force: true,
+  });
+  return {
+    ok: Boolean(res?.ok),
+    updated: Boolean(res?.updated),
+    shortSha: res?.shortSha,
+    message: res?.message,
   };
 }

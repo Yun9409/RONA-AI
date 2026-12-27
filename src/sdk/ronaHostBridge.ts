@@ -2731,7 +2731,7 @@ export function createRonaHostBridge(
             ? [
                 {
                   id: 'server',
-                  name: s.desktopImageTarget === 'mobile_node' ? '모바일 기기' : '내장 CUDA GPU',
+                  name: s.desktopImageTarget === 'mobile_node' ? '모바일 기기' : 'PC CUDA GPU',
                   active: isPcServerImage(s),
                   kind: s.desktopImageTarget === 'mobile_node' ? 'remote' : 'local',
                 },

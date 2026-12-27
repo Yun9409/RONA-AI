@@ -36,6 +36,7 @@ import {
   type UnifiedRagResult,
 } from '../utils/unifiedRagEngine';
 import {
+  buildCopilotApplyFeedback,
   buildCopilotSystemPrompt,
   buildCopilotUserPrompt,
   detectCopilotResponseIssue,
@@ -284,7 +285,11 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
 
   const isSectionOpen = (key: string) => expandedCardKeys[key] !== false;
 
-  const markSectionApplied = (msgId: string, sectionKey: string) => {
+  const markSectionApplied = (
+    msgId: string,
+    sectionKey: string,
+    summaryFeedback?: string
+  ) => {
     userTouchedRef.current = true;
     setMessages((prev) =>
       prev.map((m) =>
@@ -292,6 +297,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
           ? {
               ...m,
               appliedSections: { ...(m.appliedSections || {}), [sectionKey]: true },
+              ...(summaryFeedback ? { applySummary: summaryFeedback } : {}),
             }
           : m
       )
@@ -306,12 +312,24 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
     for (const l of proposal.lorebooks || []) {
       nextApplied[`lore:${l.tempId}`] = true;
     }
+    const hasFixedPrompt = Boolean(
+      proposal.character?.fixedPrompt?.trim() ||
+        proposal.character?.systemPrompt?.trim() ||
+        proposal.character?.postHistoryInstructions?.trim()
+    );
+    const loreCount = (proposal.lorebooks || []).length;
+    const applySummary = buildCopilotApplyFeedback({
+      hasFixedPrompt,
+      loreCount,
+      fallbackLabel: '제안 전체 반영됨',
+    });
     setMessages((prev) =>
       prev.map((m) =>
         m.id === msgId
           ? {
               ...m,
               appliedSections: { ...(m.appliedSections || {}), ...nextApplied },
+              applySummary,
             }
           : m
       )
@@ -978,6 +996,17 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                       </div>
                     </div>
 
+                    {msg.applySummary && (
+                      <div
+                        data-testid="copilot-apply-summary"
+                        role="status"
+                        className="rounded-2xl bg-emerald-500/12 border border-emerald-500/30 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5"
+                      >
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                        <span>{msg.applySummary}</span>
+                      </div>
+                    )}
+
                     {/* RAG Conflict Warning Banner */}
                     {prop.conflicts.length > 0 && (
                       <div className="rounded-2xl bg-amber-500/10 p-3 space-y-1.5">
@@ -1005,6 +1034,8 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                       const open = isSectionOpen(secKey);
                       const isApplied = Boolean(applied.character);
                       const char = prop.character;
+                      const charFixedPrompt =
+                        char.fixedPrompt?.trim() || char.systemPrompt?.trim() || '';
                       const changedFields = [
                         char.name && '이름',
                         char.subtitle !== undefined && '한 줄 소개',
@@ -1013,6 +1044,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                         char.description && '상세 설정',
                         char.scenario && '시나리오',
                         char.firstMessage && '첫 메시지',
+                        (charFixedPrompt || char.postHistoryInstructions) && '고정 프롬프트',
                         char.mesExample && '예시 대화',
                         char.visualAppearance && '고정 외형',
                       ].filter(Boolean) as string[];
@@ -1040,7 +1072,13 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                               type="button"
                               onClick={() => {
                                 onApplyCharacterPatch(prop);
-                                markSectionApplied(msg.id, 'character');
+                                const fb = buildCopilotApplyFeedback({
+                                  hasFixedPrompt: Boolean(
+                                    charFixedPrompt || char.postHistoryInstructions?.trim()
+                                  ),
+                                  fallbackLabel: '캐릭터 변경안 반영됨',
+                                });
+                                markSectionApplied(msg.id, 'character', fb);
                               }}
                               className={`h-7 px-2.5 rounded-full text-[11px] font-semibold flex items-center gap-1 shrink-0 ${
                                 isApplied
@@ -1103,6 +1141,26 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                               {char.firstMessage && (
                                 <div className="rounded-xl bg-[var(--kora-surface-1)] p-2.5 text-[11px] whitespace-pre-wrap">
                                   {char.firstMessage}
+                                </div>
+                              )}
+                              {charFixedPrompt && (
+                                <div className="rounded-xl bg-[var(--kora-surface-1)] border border-[var(--kora-accent-border)] p-2.5 space-y-1">
+                                  <p className="text-[10.5px] font-semibold text-[var(--kora-accent-text)]">
+                                    고정 프롬프트
+                                  </p>
+                                  <p className="text-[11px] whitespace-pre-wrap line-clamp-6">
+                                    {charFixedPrompt}
+                                  </p>
+                                </div>
+                              )}
+                              {char.postHistoryInstructions && (
+                                <div className="rounded-xl bg-[var(--kora-surface-1)] p-2.5 space-y-1">
+                                  <p className="text-[10.5px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
+                                    대화 후 지시사항
+                                  </p>
+                                  <p className="text-[11px] whitespace-pre-wrap line-clamp-4">
+                                    {char.postHistoryInstructions}
+                                  </p>
                                 </div>
                               )}
                             </div>
@@ -1208,7 +1266,11 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                               type="button"
                               onClick={() => {
                                 onApplyLoreProposal(lore);
-                                markSectionApplied(msg.id, `lore:${lore.tempId}`);
+                                markSectionApplied(
+                                  msg.id,
+                                  `lore:${lore.tempId}`,
+                                  buildCopilotApplyFeedback({ loreCount: 1 })
+                                );
                               }}
                               className={`h-7 px-2.5 rounded-full text-[11px] font-semibold flex items-center gap-1 shrink-0 ${
                                 isApplied

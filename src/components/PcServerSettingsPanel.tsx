@@ -525,7 +525,7 @@ const LLM_SECTIONS: SectionDef[] = [
           ['512', 512],
         ],
       },
-      { key: 'parallel', label: '병렬 슬롯 수', kind: 'number', min: 1, max: 64, fallbackOnEmpty: 1 },
+      { key: 'parallel', label: '동시 처리 수', kind: 'number', min: 1, max: 64, fallbackOnEmpty: 1 },
       { key: 'threads', label: 'CPU 스레드 수', kind: 'number', min: 0, max: 512, hint: '0이면 자동', recKey: 'threads' },
       {
         key: 'threads_batch',
@@ -560,7 +560,7 @@ const LLM_SECTIONS: SectionDef[] = [
         kind: 'select',
         opts: [
           ['none', '사용 안 함'],
-          ['draft-mtp', 'MTP 추측 디코딩 · 내장 · 외부 MTP'],
+          ['draft-mtp', 'MTP 추측 디코딩 · 기본 · 외부 MTP'],
           ['draft-model', '일반 드래프트 모델'],
         ],
         hint: 'MTP 사용 시 추가 메모리(약 2~2.5 GB)가 필요하며, 부팅 실패 시 메인 모델 단독 실행으로 자동 폴백합니다.',
@@ -570,7 +570,7 @@ const LLM_SECTIONS: SectionDef[] = [
         label: '외부 MTP 어시스턴트 / 드래프트 모델',
         kind: 'model',
         cats: ['draft_mtp', 'llm'],
-        hint: '비우면 내장 MTP 사용(Qwen 등), Gemma 4 등 외부 MTP(.gguf) 선택 시 어시스턴트 모드로 실행합니다.',
+        hint: '비우면 기본 MTP 사용(Qwen 등), Gemma 4 등 외부 MTP(.gguf) 선택 시 어시스턴트 모드로 실행합니다.',
       },
       {
         key: 'specMtpModelPath',
@@ -647,7 +647,7 @@ function applyLlmGuards<T extends PcServerLlmPreset>(preset: T): { preset: T; no
   if (p.speculative_mode === 'draft-mtp' || p.specMtpEnabled) {
     if (p.parallel !== 1) {
       p.parallel = 1;
-      notes.push('MTP 투기적 디코딩 사용 시 병렬 슬롯을 1로 고정합니다.');
+      notes.push('MTP 투기적 디코딩 사용 시 동시 처리 수를 1로 고정합니다.');
     }
     notes.push('MTP 추측 디코딩을 켜면 추가 메모리(약 2~2.5 GB)가 필요합니다.');
   }
@@ -1642,7 +1642,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="space-y-1 min-w-0">
                   <label className={labelCls}>VAE</label>
-                  {modelSelect(settings.pcServerSdVaeId || '', byCat(['vae']), (m) => onUpdateSettings({ pcServerSdVaeId: m?.id || '' }), '모델 내장 VAE')}
+                  {modelSelect(settings.pcServerSdVaeId || '', byCat(['vae']), (m) => onUpdateSettings({ pcServerSdVaeId: m?.id || '' }), '모델 기본 VAE')}
                 </div>
                 <div className="space-y-1 min-w-0">
                   <label className={labelCls}>텍스트 인코더 CLIP-L</label>

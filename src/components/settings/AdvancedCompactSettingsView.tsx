@@ -572,7 +572,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
               <section className="space-y-1.5">
                 <div className="px-1 flex items-center justify-between gap-2">
                   <h2 className="text-xs font-semibold text-[var(--kora-text-muted)]">
-                    가속 백엔드 · KV / MoE 캐시
+                    가속 방식 · KV / MoE 캐시
                   </h2>
                   <span className="text-[11px] font-mono text-[var(--kora-accent-text)] tabular-nums">
                     예상 KV 약 {estimatedKvMB} MB
@@ -583,7 +583,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                     <HelpLabel
                       id="accel"
                       label="하드웨어 가속"
-                      helpText="로컬 모델 연산에 사용할 Qualcomm Hexagon v81 NPU, GPU, CPU 백엔드를 선택합니다."
+                      helpText="로컬 모델 연산에 사용할 Qualcomm Hexagon v81 NPU, GPU, CPU 연산 방식을 선택합니다."
                       openHelpId={openHelpId}
                       onToggleHelp={toggleHelp}
                     />
@@ -958,7 +958,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                   <CompactToggleRow
                     id="specMtp"
                     label="MTP 추측 디코딩 (llama.cpp)"
-                    help="내장 MTP 헤드 또는 외부 MTP 어시스턴트로 토큰 생성 속도를 가속합니다."
+                    help="기본 MTP 헤드 또는 외부 MTP 어시스턴트로 토큰 생성 속도를 가속합니다."
                     checked={Boolean(settings.llamaSpecMtpEnabled)}
                     openHelpId={openHelpId}
                     onToggleHelp={toggleHelp}
@@ -1106,7 +1106,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                   <CompactToggleRow
                     id="jinja"
                     label="Jinja 템플릿 사용"
-                    help="GGUF 내장 Jinja 채팅 템플릿을 활성화합니다."
+                    help="GGUF 기본 Jinja 채팅 템플릿을 활성화합니다."
                     checked={Boolean(settings.useJinja)}
                     openHelpId={openHelpId}
                     onToggleHelp={toggleHelp}
@@ -1203,7 +1203,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                             활성 로컬 SD 모델 · {selectedSdModel.name}
                           </p>
                           <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
-                            백엔드 {selectedSdModel.backend || 'default'} · TAE{' '}
+                            연산 방식 {selectedSdModel.backend || 'default'} · TAE{' '}
                             {selectedSdModel.taePath ? selectedSdModel.taeDecodeMode || 'preview_only' : '미지정'}
                           </p>
                         </div>
@@ -1219,7 +1219,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
 
                       <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-medium text-[var(--kora-text-secondary)]">
-                          SD 연산 백엔드 (Hexagon v81)
+                          이미지 연산 방식 (Hexagon v81)
                         </span>
                         <div className="flex flex-wrap gap-1">
                           {(

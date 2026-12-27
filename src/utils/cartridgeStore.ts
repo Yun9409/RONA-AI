@@ -9,6 +9,7 @@ import {
   deleteRonaExtensionData,
   detectAndParseRonaExtensionZip,
   installRonaModuleFromZipBytes,
+  isRonaModuleUserRemoved,
 } from '../sdk/ronaExtensionStore';
 import type { RonaInstalledModuleRecord } from '../sdk/ronaSdkTypes';
 import { isSafeHttpUrl, normalizeUrl } from './localBackends';
@@ -97,7 +98,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_model_hub',
     icon: 'hub',
     accent: '#EC4899',
-    mounted: true,
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -110,7 +111,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_presets',
     icon: 'sliders',
     accent: '#0D9488',
-    mounted: true,
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -136,7 +137,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_group',
     icon: 'users',
     accent: '#10B981',
-    mounted: true,
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -149,7 +150,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_workshop',
     icon: 'book',
     accent: '#F59E0B',
-    mounted: true,
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -162,7 +163,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_image',
     icon: 'image',
     accent: '#38BDF8',
-    mounted: true,
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -201,7 +202,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_ltm',
     icon: 'constellation',
     accent: '#8B5CF6',
-    mounted: true,
+    mounted: false,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -411,26 +412,11 @@ function mergeCartridgesList(savedList: KoraCartridge[]): KoraCartridge[] {
   } catch {
     // ignore storage errors
   }
-  // One-time migration: ensure restored built-in core workspaces mount automatically for upgrading profiles
-  try {
-    if (typeof localStorage !== 'undefined' && localStorage.getItem('rona_core_restored_builtin_v1') !== '1') {
-      const restoredCoreIds = new Set([
-        'pack-workshop',
-        'pack-presets',
-        'pack-model-hub',
-        'pack-ltm',
-        'pack-image',
-        'pack-group',
-      ]);
-      for (const entry of merged) {
-        if (restoredCoreIds.has(entry.id) && !entry.mounted) {
-          entry.mounted = true;
-        }
-      }
-      localStorage.setItem('rona_core_restored_builtin_v1', '1');
+  // Enforce user-removed state for built-in core mini-apps so uninstalled features stay disabled
+  for (const entry of merged) {
+    if (BUILTIN_CORE_MINIAPP_IDS.has(entry.id) && isRonaModuleUserRemoved(entry.id)) {
+      entry.mounted = false;
     }
-  } catch {
-    // ignore storage errors
   }
   return merged;
 }
@@ -643,7 +629,7 @@ function resolveSafeCustomPackId(rawId: unknown, prefix = 'pack-custom'): string
   const candidate = typeof rawId === 'string' ? rawId.trim() : '';
   if (!candidate) return `${prefix}-${Date.now()}`;
   if (BUILTIN_CARTRIDGES.some((b) => b.id === candidate)) {
-    throw new Error(`기본 내장 모듈 ID("${candidate}")는 덮어쓸 수 없습니다.`);
+    throw new Error(`기본 미니앱 ID("${candidate}")는 덮어쓸 수 없습니다.`);
   }
   return candidate;
 }
@@ -668,6 +654,38 @@ export interface ImportedPackResult {
   notice: string;
 }
 
+export const BUILTIN_CORE_MINIAPP_IDS = new Set<string>([
+  'pack-workshop',
+  'pack-presets',
+  'pack-model-hub',
+  'pack-ltm',
+  'pack-image',
+  'pack-group',
+]);
+
+export const BUILTIN_CORE_MINIAPP_MODULE_IDS = new Set<string>([
+  'rona-mod-workshop',
+  'rona-mod-presets',
+  'rona-mod-model-hub',
+  'rona-mod-memory-docs',
+  'rona-mod-gallery',
+  'rona-mod-group-chat',
+]);
+
+export function isBuiltinCoreMiniAppId(id: string): boolean {
+  return BUILTIN_CORE_MINIAPP_IDS.has(id);
+}
+
+export function isBuiltinMiniAppInstalled(
+  cartridges: KoraCartridge[],
+  packId: string
+): boolean {
+  const found = cartridges.find((c) => c.id === packId);
+  if (!found || !found.mounted) return false;
+  if (isRonaModuleUserRemoved(packId)) return false;
+  return true;
+}
+
 export const OTA_SLOT_BY_BUILTIN_PACK_ID: Record<string, import('../sdk/ronaSdkTypes').RonaModuleSlot> = {
   'pack-sd-studio': 'lana',
   'pack-rpgmaker': 'game-player',
@@ -690,6 +708,11 @@ export function filterVisibleOtaSlotCartridges(
     if (c.id === 'pack-risu' || c.kind === 'builtin_risu') {
       if (!opts?.risuInstalled) continue;
       out.push({ ...c, mounted: true });
+      continue;
+    }
+    if (BUILTIN_CORE_MINIAPP_IDS.has(c.id)) {
+      if (!c.mounted || isRonaModuleUserRemoved(c.id)) continue;
+      out.push(c);
       continue;
     }
     const slot = OTA_SLOT_BY_BUILTIN_PACK_ID[c.id];
@@ -864,8 +887,8 @@ export async function importCartridgeFile(file: File): Promise<ImportedPackResul
     const MAX_CART_ENTRIES = 15000;
     const MAX_CART_BYTES = 1024 * 1024 * 1024;
     const entries = boundedUnzipBytes(bytes, MAX_CART_ENTRIES, MAX_CART_BYTES, {
-      entries: '카트리지 ZIP 항목 수가 허용 한도(15,000개)를 초과했습니다.',
-      bytes: '카트리지 ZIP 압축 해제 크기가 허용 한도(1GB)를 초과했습니다.',
+      entries: '미니앱 ZIP 항목 수가 허용 한도(15,000개)를 초과했습니다.',
+      bytes: '미니앱 ZIP 압축 해제 크기가 허용 한도(1GB)를 초과했습니다.',
     });
     const fileKeys = Object.keys(entries).filter((k) => !k.endsWith('/') && !k.startsWith('__MACOSX/'));
     if (fileKeys.length === 0) {
@@ -916,7 +939,7 @@ export async function importCartridgeFile(file: File): Promise<ImportedPackResul
         if (record.mode === 'slot-override') {
           return {
             moduleRecord: record,
-            notice: `"${record.name}" (v${record.activeVersion}) 슬롯 오버라이드 모듈을 설치·활성화했습니다.`,
+            notice: `"${record.name}" (v${record.activeVersion}) 미니앱을 설치했습니다.`,
           };
         }
         if (record.mode === 'background') {

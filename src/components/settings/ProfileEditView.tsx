@@ -120,11 +120,11 @@ export const ProfileEditView: React.FC<ProfileEditViewProps> = ({
             type="button"
             onClick={onBack}
             className="min-h-[44px] min-w-[44px] -ml-2 rounded-xl flex items-center justify-center text-[var(--kora-text)] hover:bg-[var(--kora-surface-2)]"
-            aria-label="설정으로 돌아가기"
+            aria-label="페르소나로 돌아가기"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <h1 className="text-[18px] font-bold text-[var(--kora-text)]">프로필 편집</h1>
+          <h1 className="text-[18px] font-bold text-[var(--kora-text)]">내 페르소나 · 프로필 편집</h1>
         </header>
 
         {/* User Avatar & Display Name */}

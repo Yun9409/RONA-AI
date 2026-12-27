@@ -313,7 +313,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
               추출된 설정으로 이미지 생성
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-              현재 백엔드: {BACKEND_LABELS[settings.imageBackend] || settings.imageBackend}
+              생성 방식: {BACKEND_LABELS[settings.imageBackend] || settings.imageBackend}
             </p>
           </div>
           <button

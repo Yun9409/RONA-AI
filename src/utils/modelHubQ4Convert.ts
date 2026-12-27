@@ -191,7 +191,7 @@ export async function runMobileHubQ4ConversionJob(
       inputPath: job.inputPath,
       outputPath: '',
       weightType: 'q4_0',
-      progressLine: '내장 GGUF 변환 엔진(sd-cli) 확인 중...',
+      progressLine: 'GGUF 변환 도구(sd-cli) 확인 중...',
       percent: null,
       error: null,
       pendingCount,
@@ -207,7 +207,7 @@ export async function runMobileHubQ4ConversionJob(
     const engineStatus = await deps.getEngineStatus({ light: true }).catch(() => null);
     if (engineStatus && engineStatus.hasSdCliBinary === false) {
       throw new Error(
-        '내장 GGUF 변환 바이너리(libsd_cli.so)가 현재 APK에 없거나 실행할 수 없어 Q4_0 변환을 시작하지 못했습니다.'
+        'GGUF 변환 도구(libsd_cli.so)가 현재 앱에 없거나 실행할 수 없어 Q4_0 변환을 시작하지 못했습니다.'
       );
     }
 

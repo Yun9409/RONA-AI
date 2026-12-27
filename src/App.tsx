@@ -130,14 +130,17 @@ import {
   buildCartridgeFromRonaModule,
   deleteWebAppBundleFromIdb,
   filterVisibleOtaSlotCartridges,
+  isBuiltinMiniAppInstalled,
   loadCartridges,
   loadCartridgesAsync,
   resolveRonaModuleTileSubtitle,
   saveCartridges,
 } from './utils/cartridgeStore';
 import {
+  clearRonaModuleUserRemoved,
   getActiveSlotOverrideModule,
   getInstalledRonaModules,
+  markRonaModuleUserRemoved,
   setRonaModuleEnabled,
   subscribeRonaModules,
   syncRonaModulesFromNativeVault,
@@ -556,12 +559,7 @@ const KeepAliveTabLayer: React.FC<{ active: boolean; children: React.ReactNode }
 
 export default function App() {
   const { t } = useI18n();
-  const [activeTab, setActiveTab] = useState<AppTab>(() => {
-    const mirror = loadFastSettingsMirror();
-    const saved = loadSavedState<Partial<EngineSettings>>('settings', {});
-    const st = mirror?.settings?.startTab || saved?.startTab;
-    return st === 'chat' || st === 'store' || st === 'home' ? st : 'home';
-  });
+  const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [activePackId, setActivePackId] = useState<string | null>(null);
   const [workshopInitialTab, setWorkshopInitialTab] = useState<WorkshopTab>('character');
   const [settingsInitialSection, setSettingsInitialSection] =
@@ -661,6 +659,41 @@ export default function App() {
   const [installedRonaModules, setInstalledRonaModules] = useState<RonaInstalledModuleRecord[]>(
     () => getInstalledRonaModules()
   );
+  const workshopInstalled = useMemo(
+    () => isBuiltinMiniAppInstalled(cartridges, 'pack-workshop'),
+    [cartridges]
+  );
+  const presetsInstalled = useMemo(
+    () => isBuiltinMiniAppInstalled(cartridges, 'pack-presets'),
+    [cartridges]
+  );
+  const modelHubInstalled = useMemo(
+    () => isBuiltinMiniAppInstalled(cartridges, 'pack-model-hub'),
+    [cartridges]
+  );
+  const ltmInstalled = useMemo(
+    () => isBuiltinMiniAppInstalled(cartridges, 'pack-ltm'),
+    [cartridges]
+  );
+  const galleryInstalled = useMemo(
+    () => isBuiltinMiniAppInstalled(cartridges, 'pack-image'),
+    [cartridges]
+  );
+  const groupInstalled = useMemo(
+    () => isBuiltinMiniAppInstalled(cartridges, 'pack-group'),
+    [cartridges]
+  );
+  const lanaModuleInstalled = useMemo(
+    () =>
+      installedRonaModules.some(
+        (m) => m.mode === 'slot-override' && m.slot === 'lana' && m.enabled
+      ),
+    [installedRonaModules]
+  );
+  const galleryInstalledRef = useRef(galleryInstalled);
+  galleryInstalledRef.current = galleryInstalled;
+  const ltmInstalledRef = useRef(ltmInstalled);
+  ltmInstalledRef.current = ltmInstalled;
   const [slotLoadBypass, setSlotLoadBypass] = useState<Partial<Record<RonaModuleSlot, string>>>({});
   const [storageHydrated, setStorageHydrated] = useState(false);
   const [risuVisited, setRisuVisited] = useState(false);
@@ -834,16 +867,18 @@ export default function App() {
     }
   }, []);
 
-  // Auto-sync newly generated WebUI images & refresh system font whenever returning from native Activity
+  // Auto-sync newly generated WebUI images (only when Gallery mini-app is installed) & refresh system font on native resume
   useEffect(() => {
     if (!isNativeAndroidApp()) return;
     void refreshNativeSystemFontFaces();
     const onNativeResume = () => {
-      void import('./utils/imageGalleryIdb')
-        .then(({ syncUnifiedGalleryFromNative }) =>
-          syncUnifiedGalleryFromNative(undefined, { drainAll: true })
-        )
-        .catch(() => undefined);
+      if (galleryInstalledRef.current) {
+        void import('./utils/imageGalleryIdb')
+          .then(({ syncUnifiedGalleryFromNative }) =>
+            syncUnifiedGalleryFromNative(undefined, { drainAll: true })
+          )
+          .catch(() => undefined);
+      }
       void refreshNativeSystemFontFaces(Date.now());
     };
     window.addEventListener('kora:native-resume', onNativeResume);
@@ -1376,15 +1411,18 @@ export default function App() {
     }
     void import('./utils/unifiedRagEngine')
       .then(({ syncUnifiedRagIndex }) =>
-        syncUnifiedRagIndex(characters, groupWorldviews, ltmMemories)
+        syncUnifiedRagIndex(characters, groupWorldviews, ltmInstalled ? ltmMemories : [])
       )
       .catch(() => undefined);
-    void import('./utils/koreanDocumentStore')
-      .then(({ hydrateKnowledgeDocumentsToRag }) => hydrateKnowledgeDocumentsToRag())
-      .catch(() => undefined);
-  }, [characters, groupWorldviews, ltmMemories, storageHydrated]);
+    if (ltmInstalled) {
+      void import('./utils/koreanDocumentStore')
+        .then(({ hydrateKnowledgeDocumentsToRag }) => hydrateKnowledgeDocumentsToRag())
+        .catch(() => undefined);
+    }
+  }, [characters, groupWorldviews, ltmMemories, ltmInstalled, storageHydrated]);
 
   const handleAddAutoLtmMemory = useCallback((node: LtmMemoryNode) => {
+    if (!ltmInstalledRef.current) return;
     const stamped: LtmMemoryNode = { ...node, updatedAt: new Date().toISOString() };
     setLtmMemories((prev) => mergeOrInsertLtmNode(prev, stamped).memories);
   }, []);
@@ -2506,8 +2544,12 @@ export default function App() {
     navigateToTab('settings');
   }, [navigateToTab]);
 
-  // Global Model Hub background completion & auto-registration binding (never misses unmount/background completions)
+  // Global Model Hub background completion & auto-registration binding (disabled when Model Hub mini-app is uninstalled)
   useEffect(() => {
+    if (!modelHubInstalled) {
+      setHubRegisteredToast(null);
+      return;
+    }
     let cancelled = false;
     let unbind: (() => void) | null = null;
     void import('./utils/modelHubDownloader')
@@ -2546,10 +2588,29 @@ export default function App() {
       cancelled = true;
       unbind?.();
     };
-  }, [updateSettings]);
+  }, [modelHubInstalled, updateSettings]);
 
-  // Global Lana (SD Studio) background completion toast binding
+  // Global PC Server Warning Toast binding (always active for server settings)
   useEffect(() => {
+    const onPcServerWarning = (event: Event) => {
+      const detail = (event as CustomEvent<PcServerWarningEventDetail>).detail;
+      if (detail && detail.message) {
+        setPcWarningToast(detail);
+        schedulePcWarningDismiss();
+      }
+    };
+    window.addEventListener(PC_SERVER_WARNING_EVENT, onPcServerWarning);
+    return () => {
+      window.removeEventListener(PC_SERVER_WARNING_EVENT, onPcServerWarning);
+    };
+  }, [schedulePcWarningDismiss]);
+
+  // Global Lana (SD Studio) background completion toast binding (disabled when Lana mini-app is uninstalled)
+  useEffect(() => {
+    if (!lanaModuleInstalled) {
+      setSdCompletedToast(null);
+      return;
+    }
     let cancelled = false;
     let unbind: (() => void) | null = null;
     const showFlatDecodeWarning = (detail?: {
@@ -2599,22 +2660,13 @@ export default function App() {
       }
     };
     window.addEventListener('kora:sd-completed-toast', onBridgeSdCompleted);
-    const onPcServerWarning = (event: Event) => {
-      const detail = (event as CustomEvent<PcServerWarningEventDetail>).detail;
-      if (detail && detail.message) {
-        setPcWarningToast(detail);
-        schedulePcWarningDismiss();
-      }
-    };
-    window.addEventListener(PC_SERVER_WARNING_EVENT, onPcServerWarning);
     return () => {
       cancelled = true;
       unbind?.();
       window.removeEventListener('kora:sd-completed-toast', onBridgeSdCompleted);
       window.removeEventListener('kora:sd-flat-decode-warning', onFlatDecodeEvent);
-      window.removeEventListener(PC_SERVER_WARNING_EVENT, onPcServerWarning);
     };
-  }, [updateSettings, scheduleSdToastDismiss, schedulePcWarningDismiss, scheduleFlatDecodeDismiss]);
+  }, [lanaModuleInstalled, updateSettings, scheduleSdToastDismiss, scheduleFlatDecodeDismiss]);
 
   // Pause continuous ambient water CSS animations whenever off Home or inference is running
   const [localInferenceBusy, setLocalInferenceBusy] = useState<boolean>(() => {
@@ -2820,9 +2872,44 @@ export default function App() {
     [navigateToTab, settings.comfyBaseUrl, settings.forgeBaseUrl, updateSettings]
   );
 
+  const handleSetCartridgeMounted = useCallback(
+    (id: string, mounted: boolean) => {
+      if (mounted) {
+        clearRonaModuleUserRemoved(id);
+      } else {
+        markRonaModuleUserRemoved(id);
+      }
+      setCartridges((prev) => prev.map((c) => (c.id === id ? { ...c, mounted } : c)));
+      if (!mounted) {
+        const packToTab: Record<string, AppTab> = {
+          'pack-workshop': 'workshop',
+          'pack-presets': 'presets',
+          'pack-model-hub': 'model_hub',
+          'pack-ltm': 'ltm',
+          'pack-image': 'image',
+          'pack-group': 'group',
+        };
+        const closedTab = packToTab[id];
+        if (closedTab && activeTabRef.current === closedTab) {
+          navigateToTab('home');
+        }
+      }
+    },
+    [navigateToTab]
+  );
+
   const handleToggleMountCartridge = useCallback((id: string) => {
     setCartridges((prev) =>
-      prev.map((c) => (c.id === id ? { ...c, mounted: !c.mounted } : c))
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        const nextMounted = !c.mounted;
+        if (nextMounted) {
+          clearRonaModuleUserRemoved(id);
+        } else {
+          markRonaModuleUserRemoved(id);
+        }
+        return { ...c, mounted: nextMounted };
+      })
     );
   }, []);
 
@@ -3939,6 +4026,14 @@ export default function App() {
             <PersonasView
               characters={characters}
               activeCharId={activeCharId}
+              settings={settings}
+              personas={personas}
+              activePersonaId={activePersonaId}
+              onSelectPersona={handleSelectPersona}
+              onAddPersona={handleAddPersona}
+              onUpdatePersona={handleUpdatePersona}
+              onDeletePersona={handleDeletePersona}
+              onUpdateSettings={updateSettings}
               onBack={() => stepBackNavigation('ui')}
               onSelectCharacter={(charId) => {
                 setActiveCharId(charId);
@@ -3964,10 +4059,12 @@ export default function App() {
           <KeepAliveTabLayer active={activeTab === 'apps'}>
             <MiniAppsLauncherView
               cartridges={visibleCartridges}
+              allCartridges={cartridges}
               initialMode="apps"
               onBack={() => stepBackNavigation('ui')}
               onLaunchCartridge={(pack) => void handleLaunchCartridge(pack)}
               onToggleMount={handleToggleMountCartridge}
+              onSetCartridgeMounted={handleSetCartridgeMounted}
               onAddCartridge={handleAddCartridge}
               onDeleteCartridge={handleDeleteCartridge}
               onOpenSlot={(slot) => handleOpenOtaSlot(slot)}
@@ -3981,10 +4078,12 @@ export default function App() {
           <KeepAliveTabLayer active={activeTab === 'store'}>
             <MiniAppsLauncherView
               cartridges={visibleCartridges}
+              allCartridges={cartridges}
               initialMode="store"
               onBack={() => stepBackNavigation('ui')}
               onLaunchCartridge={(pack) => void handleLaunchCartridge(pack)}
               onToggleMount={handleToggleMountCartridge}
+              onSetCartridgeMounted={handleSetCartridgeMounted}
               onAddCartridge={handleAddCartridge}
               onDeleteCartridge={handleDeleteCartridge}
               onOpenSlot={(slot) => handleOpenOtaSlot(slot)}
@@ -4024,8 +4123,8 @@ export default function App() {
                 onAddCharacter={handleAddCharacter}
                 onUpdateCharacter={persistCharacterUpdate}
                 onDeleteCharacter={handleDeleteCharacter}
-                presets={presets}
-                activePresetId={activePresetId}
+                presets={presetsInstalled ? presets : []}
+                activePresetId={presetsInstalled ? activePresetId : ''}
                 onSelectPreset={setActivePresetId}
                 onAddPreset={handleAddPreset}
                 onUpdatePreset={handleUpdatePreset}
@@ -4081,9 +4180,13 @@ export default function App() {
                 onOpenSdStudio={() => navigateToTab('sd_studio')}
                 onOpenFullRisu={() => navigateToTab('risu')}
                 onOpenModelHub={openModelHubWithContext}
-                ltmMemories={ltmMemories}
-                ltmSettings={ltmSettings}
-                onAddLtmMemory={handleAddAutoLtmMemory}
+                ltmMemories={ltmInstalled ? ltmMemories : []}
+                ltmSettings={
+                  ltmInstalled
+                    ? ltmSettings
+                    : { ...ltmSettings, enabled: false, autoSummarize: false }
+                }
+                onAddLtmMemory={ltmInstalled ? handleAddAutoLtmMemory : undefined}
                 onOpenGroupChat={() => navigateToTab('group')}
                 onOpenWorkshop={() => {
                   setWorkshopInitialTab('character');
@@ -4100,6 +4203,7 @@ export default function App() {
 
         {mountedTabSet.has('group') && (
           <KeepAliveTabLayer active={activeTab === 'group'}>
+            {groupInstalled ? (
               <GroupChatView
                 onBack={() => stepBackNavigation('ui')}
                 onUpdateSettings={updateSettings}
@@ -4137,11 +4241,15 @@ export default function App() {
                   });
                   scheduleImmediateDeleteFlush();
                 }}
-                ltmMemories={ltmMemories}
-                ltmSettings={ltmSettings}
+                ltmMemories={ltmInstalled ? ltmMemories : []}
+                ltmSettings={
+                  ltmInstalled
+                    ? ltmSettings
+                    : { ...ltmSettings, enabled: false, autoSummarize: false }
+                }
                 onAddLtmMemory={handleAddAutoLtmMemory}
-                presets={presets}
-                activePresetId={activePresetId}
+                presets={presetsInstalled ? presets : []}
+                activePresetId={presetsInstalled ? activePresetId : ''}
                 onSelectPreset={setActivePresetId}
                 personas={personas}
                 activePersonaId={activePersonaId}
@@ -4165,11 +4273,23 @@ export default function App() {
                 onOpenAiCore={() => navigateToTab('aicore')}
                 onOpenModelHub={openModelHubWithContext}
               />
+            ) : (
+              <OtaSlotInstallCard
+                slot="group_chat"
+                title="그룹 대화"
+                description="그룹 대화 미니앱을 설치하면 다중 캐릭터 그룹 대화와 공유 세계관을 사용할 수 있습니다."
+                isBuiltinFeature
+                onInstallBuiltin={() => handleSetCartridgeMounted('pack-group', true)}
+                onGoHome={() => navigateToTab('home')}
+                onOpenStore={() => setVaultOpen(true)}
+              />
+            )}
           </KeepAliveTabLayer>
         )}
 
         {mountedTabSet.has('ltm') && (
           <KeepAliveTabLayer active={activeTab === 'ltm'}>
+            {ltmInstalled ? (
               <LtmConstellationView
                 memories={ltmMemories}
                 ltmSettings={ltmSettings}
@@ -4212,11 +4332,23 @@ export default function App() {
                 onOpenSoloChat={() => navigateToTab('chat')}
                 smoothMotionEnabled={settings.smoothMotionEnabled !== false}
               />
+            ) : (
+              <OtaSlotInstallCard
+                slot="memory_docs"
+                title="장기 기억 · 문서"
+                description="장기 기억 · 문서 미니앱을 설치하면 대화 기억 별자리와 한국어 참조 문서 검색을 사용할 수 있습니다."
+                isBuiltinFeature
+                onInstallBuiltin={() => handleSetCartridgeMounted('pack-ltm', true)}
+                onGoHome={() => navigateToTab('home')}
+                onOpenStore={() => setVaultOpen(true)}
+              />
+            )}
           </KeepAliveTabLayer>
         )}
 
         {mountedTabSet.has('image') && (
           <KeepAliveTabLayer active={activeTab === 'image'}>
+            {galleryInstalled ? (
               <UnifiedGalleryView
                 settings={settings}
                 characters={characters}
@@ -4263,6 +4395,17 @@ export default function App() {
                 onOpenSdStudio={() => navigateToTab('sd_studio')}
                 onSetWallpaper={(dataUrl) => handleChangeWallpaper(dataUrl)}
               />
+            ) : (
+              <OtaSlotInstallCard
+                slot="gallery"
+                title="갤러리"
+                description="갤러리 미니앱을 설치하면 생성된 이미지와 영상을 통합 관리하고 리믹스할 수 있습니다."
+                isBuiltinFeature
+                onInstallBuiltin={() => handleSetCartridgeMounted('pack-image', true)}
+                onGoHome={() => navigateToTab('home')}
+                onOpenStore={() => setVaultOpen(true)}
+              />
+            )}
           </KeepAliveTabLayer>
         )}
 
@@ -4370,6 +4513,7 @@ export default function App() {
 
         {mountedTabSet.has('workshop') && (
           <KeepAliveTabLayer active={activeTab === 'workshop'}>
+            {workshopInstalled ? (
               <CharacterWorkshopView
                 characters={characters}
                 activeCharId={activeCharId}
@@ -4441,6 +4585,17 @@ export default function App() {
                 onOpenModels={() => navigateToTab('models')}
                 onOpenQuickModelRouting={() => setQuickModelRoutingOpen(true)}
               />
+            ) : (
+              <OtaSlotInstallCard
+                slot="workshop"
+                title="공방"
+                description="공방 미니앱을 설치하면 AI 상담으로 캐릭터·세계관·로어북을 제작하고 편집할 수 있습니다."
+                isBuiltinFeature
+                onInstallBuiltin={() => handleSetCartridgeMounted('pack-workshop', true)}
+                onGoHome={() => navigateToTab('home')}
+                onOpenStore={() => setVaultOpen(true)}
+              />
+            )}
           </KeepAliveTabLayer>
         )}
 
@@ -4743,7 +4898,7 @@ export default function App() {
                 <OtaSlotInstallCard
                   slot="aicore-lab"
                   title="AI Core 실험실"
-                  description="AI Core 실험실 모듈을 설치하면 Gemini Nano 기능 진단, 모델 다운로드, 슬롯 할당, 테스트 도구를 사용할 수 있습니다."
+                  description="AI Core 실험실 미니앱을 설치하면 Gemini Nano 기능 진단, 모델 다운로드, 기능별 모델 연결, 테스트 도구를 사용할 수 있습니다."
                   onGoHome={() => navigateToTab('home')}
                   onOpenStore={() => setVaultOpen(true)}
                 />
@@ -4753,6 +4908,7 @@ export default function App() {
 
         {mountedTabSet.has('model_hub') && (
           <KeepAliveTabLayer active={activeTab === 'model_hub'}>
+            {modelHubInstalled ? (
               <ModelHubView
                 settings={settings}
                 models={models}
@@ -4770,11 +4926,23 @@ export default function App() {
                 onOpenChat={() => navigateToTab('chat')}
                 onOpenSdStudio={() => navigateToTab('sd_studio')}
               />
+            ) : (
+              <OtaSlotInstallCard
+                slot="model_hub"
+                title="모델 허브"
+                description="모델 허브 미니앱을 설치하면 HuggingFace·Civitai 모델 탐색과 온디바이스 모델 관리를 사용할 수 있습니다."
+                isBuiltinFeature
+                onInstallBuiltin={() => handleSetCartridgeMounted('pack-model-hub', true)}
+                onGoHome={() => navigateToTab('home')}
+                onOpenStore={() => setVaultOpen(true)}
+              />
+            )}
           </KeepAliveTabLayer>
         )}
 
         {mountedTabSet.has('presets') && (
           <KeepAliveTabLayer active={activeTab === 'presets'}>
+            {presetsInstalled ? (
               <PresetManagerView
                 presets={presets}
                 activePresetId={activePresetId}
@@ -4793,6 +4961,17 @@ export default function App() {
                 settings={settings}
                 onUpdateSettings={updateSettings}
               />
+            ) : (
+              <OtaSlotInstallCard
+                slot="presets"
+                title="프리셋"
+                description="프리셋 미니앱을 설치하면 샘플링·토글·프롬프트 블록·정규식·출력 규칙을 관리할 수 있습니다."
+                isBuiltinFeature
+                onInstallBuiltin={() => handleSetCartridgeMounted('pack-presets', true)}
+                onGoHome={() => navigateToTab('home')}
+                onOpenStore={() => setVaultOpen(true)}
+              />
+            )}
           </KeepAliveTabLayer>
         )}
 
@@ -4968,6 +5147,9 @@ export default function App() {
                 onOpenModelHub={openModelHubWithContext}
                 onOpenVoiceStudio={() => navigateToTab('voice_studio')}
                 onOpenPresets={() => navigateToTab('presets')}
+                onOpenPersonas={() => navigateToTab('personas')}
+                cartridges={cartridges}
+                onSetCartridgeMounted={handleSetCartridgeMounted}
                 presets={presets}
                 activePresetId={activePresetId}
                 onSelectPreset={setActivePresetId}
@@ -5035,11 +5217,16 @@ export default function App() {
         <Suspense fallback={null}>
           <CartridgeVaultModal
             open={vaultOpen}
-            cartridges={visibleCartridges}
+            cartridges={cartridges}
             onClose={() => setVaultOpen(false)}
             onToggleMount={handleToggleMountCartridge}
+            onSetCartridgeMounted={handleSetCartridgeMounted}
             onAddCartridge={handleAddCartridge}
             onDeleteCartridge={handleDeleteCartridge}
+            onLaunchCartridge={(pack) => {
+              setVaultOpen(false);
+              void handleLaunchCartridge(pack);
+            }}
             onOpenSlot={(slot) => {
               setVaultOpen(false);
               handleOpenOtaSlot(slot);

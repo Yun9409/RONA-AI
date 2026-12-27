@@ -400,7 +400,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
     try {
       const status = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
       if (status && status.hasSdCliBinary === false) {
-        throw new Error('내장 GGUF 변환 바이너리(libsd_cli.so)가 현재 APK에 없거나 실행할 수 없습니다.');
+        throw new Error('기기 GGUF 변환 도구(libsd_cli.so)가 현재 앱에 없거나 실행할 수 없습니다.');
       }
       if (typeof KoraOnDevice.addListener === 'function') {
         subHandle = await KoraOnDevice.addListener('sdModelConvertProgress', (evt) => {
@@ -462,7 +462,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
         const status = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
         if (status && status.hasSdCliBinary === false) {
           throw new Error(
-            `내장 GGUF 변환 바이너리(libsd_cli.so)가 현재 APK에 없거나 실행할 수 없어 ${wt} 변환을 시작하지 못했습니다.`
+            `기기 GGUF 변환 도구(libsd_cli.so)가 현재 앱에 없거나 실행할 수 없어 ${wt} 변환을 시작하지 못했습니다.`
           );
         }
         setPickErrorMsg(null);
@@ -1217,7 +1217,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                   </div>
                   {renderHubComponentSlot('vaePath', 'VAE', {
                     required: draftMissing.missingVae,
-                    placeholderEmpty: '내장 VAE 사용',
+                    placeholderEmpty: '기본 VAE 사용',
                   })}
                   {renderHubComponentSlot('taePath', 'TAE · Tiny AutoEncoder', {
                     placeholderEmpty: '사용 안 함',
@@ -2086,7 +2086,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                     })}
                   </div>
                   <p className="mt-1.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-                    ※ .safetensors/.ckpt 모델에 q4_0·q8_0 등 양자화 포맷을 선택하면 저장·실행 시 내장 sd-cli가 실제 .gguf 파일로 변환해 로드합니다.
+                    ※ .safetensors/.ckpt 모델에 q4_0·q8_0 등 양자화 포맷을 선택하면 저장·실행 시 기기 sd-cli가 실제 .gguf 파일로 변환해 로드합니다.
                   </p>
                   {isNativeAndroidApp() &&
                     draft.kind !== 'api' &&

@@ -49,7 +49,7 @@ const ROLE_LABELS: Record<ComfyModelFieldRole, string> = {
 };
 
 const LORA_KIND_LABELS: Record<DetectedComfyLoraNode['kind'], string> = {
-  power_lora: '동적 슬롯',
+  power_lora: '동적 항목',
   single_lora: '단일 LoRA',
   stack_lora: '스택 LoRA',
 };
@@ -809,7 +809,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
 
                           {slots.length === 0 ? (
                             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              등록된 LoRA 슬롯이 없습니다. [+ LoRA 추가]로 슬롯을 만들 수 있습니다.
+                              등록된 LoRA 항목이 없습니다. [+ LoRA 추가]로 항목을 만들 수 있습니다.
                             </p>
                           ) : (
                             <div className="space-y-2">
@@ -846,8 +846,8 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                                         const nextSlots = slots.filter((_, sIdx) => sIdx !== idx);
                                         setPowerLoraSlots(node.nodeId, nextSlots);
                                       }}
-                                      title="슬롯 삭제"
-                                      aria-label="슬롯 삭제"
+                                      title="항목 삭제"
+                                      aria-label="항목 삭제"
                                       className="h-6 px-1.5 rounded-lg text-rose-500 hover:bg-rose-500/15 flex items-center justify-center"
                                     >
                                       <Trash2 className="w-3 h-3" />
@@ -1020,7 +1020,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
-                                    슬롯 #{slot.index} ({slot.loraKey})
+                                    항목 #{slot.index} ({slot.loraKey})
                                   </span>
                                   <button
                                     type="button"

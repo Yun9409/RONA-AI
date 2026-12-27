@@ -617,7 +617,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
 
                 {currentMainEngine === 'aicore' && (
                   <div className="min-h-[40px] px-3 rounded-xl bg-[var(--kora-surface-2)] text-xs text-slate-600 dark:text-[#C4C7C5] flex items-center truncate">
-                    Gemini Nano · 시스템 내장 모델
+                    Gemini Nano · 기기 기본 모델
                   </div>
                 )}
 
@@ -661,7 +661,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                   onClick={() => setAuxDetailOpen((v) => !v)}
                   className="min-h-[32px] px-2 rounded-lg text-[11px] font-medium text-slate-500 dark:text-[#9AA0A6] hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                 >
-                  <span>개별 슬롯 세부 설정</span>
+                  <span>기능별 세부 설정</span>
                   {auxDetailOpen ? (
                     <ChevronUp className="w-3.5 h-3.5" />
                   ) : (
@@ -825,7 +825,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
 
                 {currentImageEngine === 'external_image_api' && (
                   <select
-                    aria-label="외부 이미지 백엔드 선택"
+                    aria-label="외부 이미지 서비스 선택"
                     value={settings.imageBackend}
                     onChange={(e) =>
                       onUpdateSettings({

@@ -174,7 +174,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
     if (runtimeMode === 'pc') return 'PC';
     if (runtimeMode === 'cloud') return '클라우드';
     if (settings.activeLlmRuntime === 'litert_native') return 'LiteRT';
-    if (settings.activeLlmRuntime === 'aicore') return '내장 AI';
+    if (settings.activeLlmRuntime === 'aicore') return '기기 기본 AI';
     return 'GGUF';
   }, [runtimeMode, settings.activeLlmRuntime]);
 
@@ -461,7 +461,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
         {/* 6 Equip Slot Cards */}
         <section className="space-y-2.5">
           <div className="flex items-center justify-between px-1">
-            <h2 className="text-xs font-semibold text-[var(--kora-text-muted)]">장착 슬롯</h2>
+            <h2 className="text-xs font-semibold text-[var(--kora-text-muted)]">사용 중인 구성</h2>
             {onOpenModelHub && (
               <button
                 type="button"
@@ -789,7 +789,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
                   )}
                   <div className="space-y-2 pt-2">
                     <p className="px-1 text-xs font-semibold text-[var(--kora-text-muted)]">
-                      이미지 생성 백엔드
+                      이미지 생성 방식
                     </p>
                     {IMAGE_BACKEND_OPTIONS.map((opt) => {
                       const active = !settings.pcServerImageActive && settings.imageBackend === opt.id;

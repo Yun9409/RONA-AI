@@ -74,24 +74,40 @@ function saveMiniAppAllowedOrigins(list: string[]): void {
   }
 }
 
+import type { KoraCartridge } from '../../types/cartridge';
+import { BUILTIN_CORE_MINIAPP_IDS } from '../../utils/cartridgeStore';
+
 interface MiniAppPermissionsViewProps {
   onBack: () => void;
+  cartridges?: KoraCartridge[];
+  onSetCartridgeMounted?: (id: string, mounted: boolean) => void;
 }
 
-export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({ onBack }) => {
+export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({
+  onBack,
+  cartridges = [],
+  onSetCartridgeMounted,
+}) => {
   const [allowAllOrigins, setAllowAllOrigins] = useState<boolean>(loadMiniAppAllowAllOrigins);
   const [origins, setOrigins] = useState<string[]>(loadMiniAppAllowedOrigins);
   const [draft, setDraft] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [installedModules, setInstalledModules] = useState<RonaInstalledModuleRecord[]>(() =>
-    getInstalledRonaModules()
+    getInstalledRonaModules().filter(
+      (m) => m.moduleId !== 'rona-mod-device-sync' && m.slot !== 'device_sync'
+    )
   );
 
   useEffect(() => {
     return subscribeRonaModules((mods) => {
-      setInstalledModules([...mods]);
+      setInstalledModules(
+        mods.filter((m) => m.moduleId !== 'rona-mod-device-sync' && m.slot !== 'device_sync')
+      );
     });
   }, []);
+
+  const builtinCoreMiniApps = cartridges.filter((c) => BUILTIN_CORE_MINIAPP_IDS.has(c.id));
+  const totalMiniAppSwitchCount = installedModules.length + builtinCoreMiniApps.length;
 
   const handleToggleAllowAll = () => {
     const next = !allowAllOrigins;
@@ -141,7 +157,11 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({ 
   const handleToggleModule = (mod: RonaInstalledModuleRecord) => {
     const nextEnabled = !mod.enabled;
     setRonaModuleEnabled(mod.moduleId, nextEnabled);
-    setInstalledModules(getInstalledRonaModules());
+    setInstalledModules(
+      getInstalledRonaModules().filter(
+        (m) => m.moduleId !== 'rona-mod-device-sync' && m.slot !== 'device_sync'
+      )
+    );
   };
 
   return (
@@ -291,45 +311,78 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({ 
         {/* Installed Mini-apps with Real Enable/Disable Switches */}
         <section className="space-y-2">
           <h2 className="px-1 text-xs font-semibold text-[var(--kora-text-muted)]">
-            설치된 미니앱 · {installedModules.length}개
+            미니앱별 스위치 · {totalMiniAppSwitchCount}개
           </h2>
           <div className="rona-glass-card rounded-xl divide-y divide-[var(--kora-border)] overflow-hidden">
-            {installedModules.length === 0 ? (
+            {totalMiniAppSwitchCount === 0 ? (
               <div className="p-5 text-center text-xs text-[var(--kora-text-muted)]">
                 설치된 미니앱이 없습니다.
               </div>
             ) : (
-              installedModules.map((m) => (
-                <button
-                  key={m.moduleId}
-                  type="button"
-                  role="switch"
-                  aria-checked={Boolean(m.enabled)}
-                  data-testid={`miniapp-switch-${m.moduleId}`}
-                  onClick={() => handleToggleModule(m)}
-                  className="w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.025]"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[13.5px] font-medium text-[var(--kora-text)] truncate">
-                      {m.name}
-                    </p>
-                    <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5 tabular-nums">
-                      v{m.activeVersion} · {m.enabled ? '사용 중' : '꺼짐'}
-                    </p>
-                  </div>
-                  <span
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                      m.enabled ? 'bg-[var(--kora-accent)]' : 'bg-slate-300 dark:bg-zinc-700'
-                    }`}
+              <>
+                {builtinCoreMiniApps.map((pack) => (
+                  <button
+                    key={pack.id}
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(pack.mounted)}
+                    data-testid={`miniapp-switch-${pack.id}`}
+                    onClick={() => onSetCartridgeMounted?.(pack.id, !pack.mounted)}
+                    className="w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.025]"
                   >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[13.5px] font-medium text-[var(--kora-text)] truncate">
+                        {pack.name}
+                      </p>
+                      <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                        기본 · {pack.mounted ? '사용 중' : '꺼짐'}
+                      </p>
+                    </div>
                     <span
-                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
-                        m.enabled ? 'translate-x-[22px]' : 'translate-x-[2px]'
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                        pack.mounted ? 'bg-[var(--kora-accent)]' : 'bg-slate-300 dark:bg-zinc-700'
                       }`}
-                    />
-                  </span>
-                </button>
-              ))
+                    >
+                      <span
+                        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                          pack.mounted ? 'translate-x-[22px]' : 'translate-x-[2px]'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                ))}
+                {installedModules.map((m) => (
+                  <button
+                    key={m.moduleId}
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(m.enabled)}
+                    data-testid={`miniapp-switch-${m.moduleId}`}
+                    onClick={() => handleToggleModule(m)}
+                    className="w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.025]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[13.5px] font-medium text-[var(--kora-text)] truncate">
+                        {m.name}
+                      </p>
+                      <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5 tabular-nums">
+                        v{m.activeVersion} · {m.enabled ? '사용 중' : '꺼짐'}
+                      </p>
+                    </div>
+                    <span
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                        m.enabled ? 'bg-[var(--kora-accent)]' : 'bg-slate-300 dark:bg-zinc-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                          m.enabled ? 'translate-x-[22px]' : 'translate-x-[2px]'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                ))}
+              </>
             )}
           </div>
         </section>

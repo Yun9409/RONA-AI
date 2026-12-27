@@ -1186,7 +1186,7 @@ export async function installRonaModuleFromOta(
     );
   }
 
-  report(`${entry.name} (v${cleanSemver(entry.latestVersion)}) OTA 다운로드 및 압축 해제 중...`);
+  report(`${entry.name} (v${cleanSemver(entry.latestVersion)}) 다운로드 및 설치 중...`);
 
   if (isNativeAndroidApp()) {
     const res = await KoraOnDevice.installRonaModuleZip({
@@ -1256,16 +1256,33 @@ export async function installRonaModuleFromOta(
           }
         }
         if (csvText.trim().length > 0) {
-          await importKoreanTagDictionaryCsv(csvText, {
+          const saved = await importKoreanTagDictionaryCsv(csvText, {
             sourceVersion: version,
             fileName: 'korean-tags.csv',
           });
+          try {
+            localStorage.setItem(
+              'rona_data_tags_kr_installed_v1',
+              JSON.stringify({
+                id: 'rona-data-tags-kr',
+                name: '한국어 태그 사전',
+                installed: true,
+                version,
+                count: saved?.count || 0,
+                fileName: 'korean-tags.csv',
+                updatedAt: new Date().toISOString(),
+              })
+            );
+          } catch {
+            // ignore storage quota
+          }
         }
       } catch {
-        // Non-fatal: mini-app can retry on first launch
+        // Non-fatal: fallback companion download below
       }
     }
 
+    await installCompanionOtaPackages(entry, manifest, Boolean(tagRelPath), report);
     return record;
   }
 
@@ -1319,12 +1336,73 @@ export async function installRonaModuleFromOta(
     }
   }
   if (!zipBytes) {
-    throw new Error(`OTA ZIP 다운로드 실패 (${entry.name})`);
+    throw new Error(`미니앱 다운로드 실패 (${entry.name})`);
   }
   const installed = await installRonaModuleFromZipBytes(zipBytes, entry.name, { repo: entry.repo });
   clearRonaModuleUserRemoved(entry.id);
   clearRonaModuleUserRemoved(installed.moduleId);
+  const activeManifest =
+    installed.versions.find((v) => v.version === installed.activeVersion)?.manifest || undefined;
+  const tagAlreadyBundled = Boolean(
+    activeManifest?.slot === 'tag_dict' && localStorage.getItem('rona_data_tags_kr_installed_v1')
+  );
+  await installCompanionOtaPackages(entry, activeManifest, tagAlreadyBundled, report);
   return installed;
+}
+
+/**
+ * Installs any companion backend/engine/data OTA packages alongside a separated module's frontend UI
+ * in a single unified `[설치]`/`[업데이트]` transaction.
+ */
+async function installCompanionOtaPackages(
+  entry: RonaOtaModuleCatalogEntry,
+  manifest: RonaExtensionManifest | undefined,
+  tagCsvAlreadyHydrated: boolean,
+  report: (msg: string) => void
+): Promise<void> {
+  const slot = manifest?.slot || entry.slot;
+  const cleanId = slugifyModuleId(entry.id);
+  const companions = [
+    ...(Array.isArray(entry.companionPackages) ? entry.companionPackages : []),
+    ...(Array.isArray(manifest?.companionPackages) ? manifest.companionPackages : []),
+  ];
+
+  // Unified frontend + data OTA for Korean Tag Dictionary (`rona-mod-tag-dict` + `rona-data-tags-kr`)
+  const needsTagDataCompanion =
+    (cleanId === 'rona-mod-tag-dict' ||
+      slot === 'tag_dict' ||
+      companions.some((c) => c.kind === 'tag_data')) &&
+    !tagCsvAlreadyHydrated;
+
+  if (needsTagDataCompanion) {
+    try {
+      report('한국어 태그 사전 데이터 패키지 통합 설치 중...');
+      const { installOrUpdateTagDataPackage } = await import('../utils/componentUpdater');
+      await installOrUpdateTagDataPackage();
+    } catch {
+      // Keep UI installed even if external CSV mirror is temporarily unreachable
+    }
+  }
+
+  // Generic companion ZIP packages declared in catalog/manifest (e.g. backend/engine/data bundle)
+  for (const comp of companions) {
+    if (!comp || comp.kind === 'tag_data') continue;
+    const url = (comp.downloadUrl || '').trim();
+    if (!url || !isTrustedModuleOtaUrl(url)) continue;
+    try {
+      report(`${comp.label || comp.id || '동반 패키지'} 통합 설치 중...`);
+      if (isNativeAndroidApp() && comp.id) {
+        await KoraOnDevice.installRonaModuleZip({
+          zipUrl: url,
+          moduleId: slugifyModuleId(comp.id),
+          expectedVersion: cleanSemver(comp.version || entry.latestVersion),
+          keepVersions: MAX_RETAINED_MODULE_VERSIONS,
+        });
+      }
+    } catch {
+      // Non-fatal: primary module stays usable
+    }
+  }
 }
 
 /**
@@ -1431,9 +1509,14 @@ export async function uninstallRonaModule(moduleId: string): Promise<void> {
   await deleteRonaExtensionData(packId).catch(() => undefined);
   await deleteAllModuleVersionBundlesFromIdb(cleanId).catch(() => undefined);
 
-  // Reclaim ~27.5MB base Korean tag dictionary cache from IndexedDB when tag-dict mini-app is removed
+  // Reclaim ~27.5MB base Korean tag dictionary cache & metadata when tag-dict mini-app is removed
   if (cleanId === 'rona-mod-tag-dict' || existing?.slot === 'tag_dict') {
     await clearKoreanTagBaseDictionary().catch(() => undefined);
+    try {
+      localStorage.removeItem('rona_data_tags_kr_installed_v1');
+    } catch {
+      // ignore
+    }
   }
 
   const next = current.filter((m) => m.moduleId !== cleanId);
@@ -1683,7 +1766,7 @@ export async function refreshOtaModuleCatalog(
   } else {
     const cached = loadCachedOtaModuleCatalog();
     if (cached) return cached;
-    throw new Error('OTA 모듈 카탈로그(ota-modules.json)를 불러오지 못했습니다.');
+    throw new Error('미니앱 스토어 목록을 불러오지 못했습니다.');
   }
 
   const enriched = await Promise.all(

@@ -73,6 +73,15 @@ export interface RonaServiceDescriptor {
   version?: string;
 }
 
+export interface RonaCompanionPackageSpec {
+  id?: string;
+  kind: 'tag_data' | 'data' | 'engine' | 'bundle';
+  label?: string;
+  downloadUrl?: string;
+  version?: string;
+  sizeBytes?: number;
+}
+
 export interface RonaExtensionManifest {
   schemaVersion?: '1.0';
   id?: string;
@@ -95,6 +104,7 @@ export interface RonaExtensionManifest {
   minBridgeVersion?: string;
   permissions?: RonaPermission[];
   providers?: Array<Omit<RonaServiceDescriptor, 'extensionId'>>;
+  companionPackages?: RonaCompanionPackageSpec[];
 }
 
 export interface RonaOtaModuleCatalogEntry {
@@ -115,6 +125,7 @@ export interface RonaOtaModuleCatalogEntry {
   sha256?: string;
   minBridgeVersion?: string;
   updatedAt: string;
+  companionPackages?: RonaCompanionPackageSpec[];
 }
 
 export interface RonaOtaModuleCatalog {

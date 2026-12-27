@@ -89,7 +89,7 @@ export const MlKitSlotModelPickerModal: React.FC<MlKitSlotModelPickerModalProps>
       }).catch(() => undefined);
     }
     onRegister(featureId, model);
-    onNotice?.(`[${featureLabel}] 슬롯에 로컬 모델(${model.name})을 등록했습니다.`);
+    onNotice?.(`[${featureLabel}] 기능에 로컬 모델(${model.name})을 등록했습니다.`);
     onClose();
   };
 
@@ -101,7 +101,7 @@ export const MlKitSlotModelPickerModal: React.FC<MlKitSlotModelPickerModalProps>
       }).catch(() => undefined);
     }
     onClear(featureId);
-    onNotice?.(`[${featureLabel}] 슬롯의 로컬 모델 연결을 해제했습니다.`);
+    onNotice?.(`[${featureLabel}] 기능의 로컬 모델 연결을 해제했습니다.`);
     onClose();
   };
 
@@ -211,7 +211,7 @@ export const MlKitSlotModelPickerModal: React.FC<MlKitSlotModelPickerModalProps>
               로컬 모델 등록 · {featureLabel}
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] leading-snug">
-              직접 준비한 <span className="font-mono">.task · .tflite · .litertlm · .gguf · .onnx</span> 파일을 이 기능 슬롯에 영구 연결합니다.
+              직접 준비한 <span className="font-mono">.task · .tflite · .litertlm · .gguf · .onnx</span> 파일을 이 기능에 영구 연결합니다.
             </p>
           </div>
           <button

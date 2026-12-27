@@ -1272,8 +1272,6 @@ export interface EngineSettings {
   stopStrings: string;
 
   // Granular Chat Display & Input Preferences (General Settings)
-  /** Preferred start screen when app opens ('home' = 내 앱, 'chat' = 대화, 'store' = 스토어) */
-  startTab?: 'home' | 'chat' | 'store';
   compactAppIcons?: boolean;
   hapticsEnabled?: boolean;
   showSensitiveContent?: boolean;

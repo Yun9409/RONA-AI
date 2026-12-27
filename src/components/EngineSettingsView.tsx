@@ -13,8 +13,14 @@ import { getEffectiveVoiceRouting } from '../utils/unifiedVoiceRouter';
 import { isMmprojModelFile } from '../utils/onDeviceLifecycle';
 import { isSdVaultModelPath } from '../utils/sdStudioHelpers';
 import { useOverlayBackHandler } from '../utils/backNavigation';
+import type { KoraCartridge } from '../types/cartridge';
+import { BUILTIN_CORE_MINIAPP_IDS } from '../utils/cartridgeStore';
 import { SettingsHomeView, type SettingsSubview } from './settings/SettingsHomeView';
-import { ProfileEditView } from './settings/ProfileEditView';
+import {
+  ChatStyleSettingsView,
+  DataBackupUpdateSettingsView,
+  ThemeGeneralSettingsView,
+} from './settings/SettingsSubViews';
 import { InferenceEquipView, resolveCurrentRuntimeMode } from './settings/InferenceEquipView';
 import { VoiceSimpleSettingsView } from './settings/VoiceSimpleSettingsView';
 import { MiniAppPermissionsView } from './settings/MiniAppPermissionsView';
@@ -53,6 +59,9 @@ interface EngineSettingsViewProps {
   onOpenQuickModelRouting?: () => void;
   onOpenVoiceStudio?: () => void;
   onOpenPresets?: () => void;
+  onOpenPersonas?: () => void;
+  cartridges?: KoraCartridge[];
+  onSetCartridgeMounted?: (id: string, mounted: boolean) => void;
   presets?: RisuPreset[];
   activePresetId?: string;
   onSelectPreset?: (id: string) => void;
@@ -76,6 +85,7 @@ interface EngineSettingsViewProps {
 
 function mapInitialSection(section?: SettingsSectionTab): SettingsSubview {
   if (section === 'ai_engine' || section === 'image') return 'inference';
+  if (section === 'data_backup') return 'data_backup';
   return 'home';
 }
 
@@ -98,6 +108,9 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   onOpenModelHub,
   onOpenVoiceStudio,
   onOpenPresets,
+  onOpenPersonas,
+  cartridges = [],
+  onSetCartridgeMounted,
   presets = [],
   activePresetId = '',
   onSelectPreset,
@@ -114,8 +127,11 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   onBack,
 }) => {
   const [subview, setSubview] = useState<SettingsSubview>(() => mapInitialSection(initialSection));
-  const [installedMiniAppCount, setInstalledMiniAppCount] = useState<number>(
-    () => getInstalledRonaModules().length
+  const [installedOtaCount, setInstalledOtaCount] = useState<number>(
+    () =>
+      getInstalledRonaModules().filter(
+        (m) => m.moduleId !== 'rona-mod-device-sync' && m.slot !== 'device_sync'
+      ).length
   );
 
   useEffect(() => {
@@ -124,9 +140,18 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
 
   useEffect(() => {
     return subscribeRonaModules((mods) => {
-      setInstalledMiniAppCount(mods.length);
+      setInstalledOtaCount(
+        mods.filter((m) => m.moduleId !== 'rona-mod-device-sync' && m.slot !== 'device_sync')
+          .length
+      );
     });
   }, []);
+
+  const installedBuiltinCount = useMemo(
+    () => cartridges.filter((c) => BUILTIN_CORE_MINIAPP_IDS.has(c.id) && c.mounted).length,
+    [cartridges]
+  );
+  const installedMiniAppCount = installedOtaCount + installedBuiltinCount;
 
   useOverlayBackHandler(subview !== 'home', () => setSubview('home'));
 
@@ -179,22 +204,6 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     return `기본 한국어 목소리 ${spk + 1}`;
   }, [settings]);
 
-  if (subview === 'profile') {
-    return (
-      <ProfileEditView
-        settings={settings}
-        personas={personas}
-        activePersonaId={activePersonaId}
-        onSelectPersona={onSelectPersona}
-        onAddPersona={onAddPersona}
-        onUpdatePersona={onUpdatePersona}
-        onDeletePersona={onDeletePersona}
-        onUpdateSettings={onUpdateSettings}
-        onBack={() => setSubview('home')}
-      />
-    );
-  }
-
   if (subview === 'inference') {
     return (
       <InferenceEquipView
@@ -210,7 +219,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         onOpenModelHub={onOpenModelHub}
         onOpenServerHub={onOpenServerHub}
         onOpenPresets={onOpenPresets}
-        onOpenProfile={() => setSubview('profile')}
+        onOpenProfile={onOpenPersonas}
         onBack={() => setSubview('home')}
       />
     );
@@ -230,7 +239,46 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   }
 
   if (subview === 'permissions') {
-    return <MiniAppPermissionsView onBack={() => setSubview('home')} />;
+    return (
+      <MiniAppPermissionsView
+        cartridges={cartridges}
+        onSetCartridgeMounted={onSetCartridgeMounted}
+        onBack={() => setSubview('home')}
+      />
+    );
+  }
+
+  if (subview === 'theme_general') {
+    return (
+      <ThemeGeneralSettingsView
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+        onBack={() => setSubview('home')}
+      />
+    );
+  }
+
+  if (subview === 'chat_style') {
+    return (
+      <ChatStyleSettingsView
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+        onBack={() => setSubview('home')}
+      />
+    );
+  }
+
+  if (subview === 'data_backup') {
+    return (
+      <DataBackupUpdateSettingsView
+        settings={settings}
+        messageCount={messageCount}
+        onExportBackup={onExportBackup}
+        onImportBackup={onImportBackup}
+        onClearHistory={onClearHistory}
+        onBack={() => setSubview('home')}
+      />
+    );
   }
 
   if (subview === 'advanced') {
@@ -256,18 +304,11 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   return (
     <SettingsHomeView
       settings={settings}
-      profileSummary={profileSummary}
       modelSummary={modelSummary}
       voiceSummary={voiceSummary}
       installedMiniAppCount={installedMiniAppCount}
-      messageCount={messageCount}
       onBack={onBack}
       onNavigateSubview={setSubview}
-      onUpdateSettings={onUpdateSettings}
-      onExportBackup={onExportBackup}
-      onImportBackup={onImportBackup}
-      onClearHistory={onClearHistory}
-      onClearSavedTokens={onClearSavedTokens}
       onOpenServerHub={onOpenServerHub}
       onOpenHwAccel={onOpenHwAccel}
     />

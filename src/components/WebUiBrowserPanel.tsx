@@ -334,7 +334,7 @@ export const WebUiBrowserPanel: React.FC<WebUiBrowserPanelProps> = ({
       setActiveUrl(normalized);
       setIframeKey((k) => k + 1);
       setFullscreen(true);
-      setNotice('웹 미리보기에서는 내장 프레임 전체화면으로 열었습니다.');
+      setNotice('웹 미리보기에서는 앱 화면 전체보기로 열었습니다.');
       return;
     }
 

@@ -32,10 +32,12 @@ import { CartridgeVaultModal } from './CartridgeVaultModal';
 
 interface MiniAppsLauncherViewProps {
   cartridges: KoraCartridge[];
+  allCartridges?: KoraCartridge[];
   initialMode?: 'apps' | 'store';
   onBack: () => void;
   onLaunchCartridge: (pack: KoraCartridge) => void;
   onToggleMount: (id: string) => void;
+  onSetCartridgeMounted?: (id: string, mounted: boolean) => void;
   onAddCartridge: (pack: KoraCartridge) => void;
   onDeleteCartridge: (id: string) => void;
   onOpenSlot?: (slot: RonaModuleSlot) => void;
@@ -104,10 +106,12 @@ function renderSquircleIcon(
 
 export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
   cartridges,
+  allCartridges,
   initialMode = 'apps',
   onBack,
   onLaunchCartridge,
   onToggleMount,
+  onSetCartridgeMounted,
   onAddCartridge,
   onDeleteCartridge,
   onOpenSlot,
@@ -286,69 +290,84 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
 
   return (
     <div data-testid="miniapps-screen" className="h-full flex flex-col overflow-hidden relative">
-      {/* Sticky Translucent Glass Header */}
+      {viewMode === 'store' ? (
+        <div className="flex-1 min-h-0 overflow-hidden">
+          <CartridgeVaultModal
+            open
+            inline
+            cartridges={allCartridges || cartridges}
+            onClose={() => {
+              if (initialMode === 'apps') {
+                setViewMode('apps');
+              } else {
+                onBack();
+              }
+            }}
+            onToggleMount={onToggleMount}
+            onSetCartridgeMounted={onSetCartridgeMounted}
+            onAddCartridge={onAddCartridge}
+            onDeleteCartridge={onDeleteCartridge}
+            onLaunchCartridge={onLaunchCartridge}
+            onOpenSlot={onOpenSlot}
+            onOpenRisu={onOpenRisu}
+            onOpenMiniApp={onOpenMiniApp}
+          />
+        </div>
+      ) : (
+      <>
+      {/* Sticky Translucent Glass Header (Apps Grid) */}
       <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
         <div className="max-w-2xl mx-auto h-13 px-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
-              onClick={() => {
-                if (viewMode === 'store' && initialMode === 'apps') {
-                  setViewMode('apps');
-                  return;
-                }
-                onBack();
-              }}
+              onClick={onBack}
               aria-label="뒤로 가기"
               className="w-8 h-8 -ml-1 rounded-lg hover:bg-black/[0.06] dark:hover:bg-white/10 flex items-center justify-center text-[var(--kora-text)] shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
             <h1 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">
-              {viewMode === 'store' ? '스토어' : '미니앱'}
+              미니앱
             </h1>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {viewMode === 'apps' && (
-              <>
-                <button
-                  type="button"
-                  data-testid="miniapps-pin-edit-btn"
-                  aria-label={pinEditMode ? '홈 고정 편집 완료' : '홈 고정 편집'}
-                  title="홈 화면 고정앱 편집 (최대 5개)"
-                  onClick={() => {
-                    setMergeSourceAppId(null);
-                    setHoverDropTargetId(null);
-                    setPinEditMode((v) => !v);
-                  }}
-                  className={`h-8 px-2 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 transition-colors ${
-                    pinEditMode
-                      ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
-                      : 'text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10'
-                  }`}
-                >
-                  <Pin className="w-3.5 h-3.5 shrink-0" />
-                  <span className="tabular-nums">
-                    {pinEditMode ? `완료 (${pinnedIdSet.size}/5)` : `고정 ${pinnedIdSet.size}/5`}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="miniapps-grid-settings-btn"
-                  aria-label="배열 설정"
-                  title="배열 설정"
-                  onClick={() => setGridSettingsOpen((v) => !v)}
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
-                    gridSettingsOpen
-                      ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
-                      : 'text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10'
-                  }`}
-                >
-                  <LayoutGrid className="w-4 h-4" />
-                </button>
-              </>
-            )}
+            <button
+              type="button"
+              data-testid="miniapps-pin-edit-btn"
+              aria-label={pinEditMode ? '홈 고정 편집 완료' : '홈 고정 편집'}
+              title="홈 화면 고정앱 편집 (최대 5개)"
+              onClick={() => {
+                setMergeSourceAppId(null);
+                setHoverDropTargetId(null);
+                setPinEditMode((v) => !v);
+              }}
+              className={`h-8 px-2 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                pinEditMode
+                  ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                  : 'text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10'
+              }`}
+            >
+              <Pin className="w-3.5 h-3.5 shrink-0" />
+              <span className="tabular-nums">
+                {pinEditMode ? `완료 (${pinnedIdSet.size}/5)` : `고정 ${pinnedIdSet.size}/5`}
+              </span>
+            </button>
+            <button
+              type="button"
+              data-testid="miniapps-grid-settings-btn"
+              aria-label="배열 설정"
+              title="배열 설정"
+              onClick={() => setGridSettingsOpen((v) => !v)}
+              className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                gridSettingsOpen
+                  ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                  : 'text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10'
+              }`}
+            >
+              <LayoutGrid className="w-4 h-4" />
+            </button>
             <button
               type="button"
               data-testid="miniapps-store-toggle-btn"
@@ -357,39 +376,18 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                 setHoverDropTargetId(null);
                 setGridSettingsOpen(false);
                 setPinEditMode(false);
-                setViewMode((m) => (m === 'store' ? 'apps' : 'store'));
+                setViewMode('store');
               }}
-              className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
-                viewMode === 'store'
-                  ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
-                  : 'bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)]'
-              }`}
+              className="h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)]"
             >
               <Store className="w-3.5 h-3.5" />
-              <span>{viewMode === 'store' ? '내 앱 보기' : '스토어'}</span>
+              <span>스토어</span>
             </button>
           </div>
         </div>
       </header>
 
-      {viewMode === 'store' ? (
-        <div className="flex-1 min-h-0 overflow-hidden">
-          <CartridgeVaultModal
-            open
-            inline
-            hideHeader
-            cartridges={cartridges}
-            onClose={() => setViewMode('apps')}
-            onToggleMount={onToggleMount}
-            onAddCartridge={onAddCartridge}
-            onDeleteCartridge={onDeleteCartridge}
-            onOpenSlot={onOpenSlot}
-            onOpenRisu={onOpenRisu}
-            onOpenMiniApp={onOpenMiniApp}
-          />
-        </div>
-      ) : (
-        <div className="flex-1 overflow-y-auto overscroll-contain">
+      <div className="flex-1 overflow-y-auto overscroll-contain">
           <div className="max-w-2xl mx-auto px-4 pt-3.5 pb-[max(2.5rem,var(--safe-bottom))] space-y-4">
             {/* Grid Column Layout Bar (4열 / 5열 Persistent Setting) */}
             {gridSettingsOpen && (
@@ -692,6 +690,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
             )}
           </div>
         </div>
+      </>
       )}
 
       {/* Translucent Glass Folder Popup */}

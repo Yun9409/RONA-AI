@@ -20,6 +20,8 @@ export interface OtaSlotInstallCardProps {
   slot: RonaModuleSlot;
   title: string;
   description: string;
+  isBuiltinFeature?: boolean;
+  onInstallBuiltin?: () => void;
   onGoHome: () => void;
   onOpenStore: () => void;
 }
@@ -28,6 +30,8 @@ export const OtaSlotInstallCard: React.FC<OtaSlotInstallCardProps> = ({
   slot,
   title,
   description,
+  isBuiltinFeature = false,
+  onInstallBuiltin,
   onGoHome,
   onOpenStore,
 }) => {
@@ -45,6 +49,10 @@ export const OtaSlotInstallCard: React.FC<OtaSlotInstallCardProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleOneTapInstall = async () => {
+    if (isBuiltinFeature && onInstallBuiltin) {
+      onInstallBuiltin();
+      return;
+    }
     if (installing) return;
     setInstalling(true);
     setErrorMsg(null);
@@ -84,12 +92,12 @@ export const OtaSlotInstallCard: React.FC<OtaSlotInstallCardProps> = ({
         </div>
         <div className="space-y-1.5">
           <h2 className="text-base font-bold text-[var(--kora-text)]">
-            {title} 모듈이 설치되어 있지 않습니다
+            {title} 미니앱이 설치되어 있지 않습니다
           </h2>
           <p className="text-xs text-[var(--kora-text-secondary)] leading-relaxed">
             {description}
           </p>
-          {(sizeLabel || entry?.latestVersion) && (
+          {!isBuiltinFeature && (sizeLabel || entry?.latestVersion) && (
             <p className="text-[11px] font-mono text-[var(--kora-text-muted)] tabular-nums">
               {entry?.latestVersion ? `최신 v${entry.latestVersion}` : ''}
               {entry?.latestVersion && sizeLabel ? ' · ' : ''}
@@ -135,7 +143,7 @@ export const OtaSlotInstallCard: React.FC<OtaSlotInstallCardProps> = ({
               className="kora-btn-glass h-9 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1"
             >
               <Store className="w-3.5 h-3.5" />
-              <span>모듈 스토어</span>
+              <span>스토어</span>
             </button>
           </div>
         </div>

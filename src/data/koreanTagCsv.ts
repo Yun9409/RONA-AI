@@ -13,16 +13,24 @@ const LS_KEY_CUSTOM_TAGS_MIRROR = 'rona_korean_tags_custom_mirror_v1';
 const LS_KEY_BASE_META_MIRROR = 'rona_korean_tags_base_meta_mirror_v1';
 const LS_KEY_ACTIVE_PRESET = 'kora_korean_tag_preset_v1';
 
-let storageAdapter: KoreanTagStorageAdapter = {
-  async getValue() {
-    return null;
-  },
-  async setValue() {},
-  async deleteValue() {},
-};
+function createDefaultStorageAdapter(): KoreanTagStorageAdapter {
+  return {
+    async getValue() {
+      return null;
+    },
+    async setValue() {},
+    async deleteValue() {},
+  };
+}
+
+// Hoisted `var` prevents TDZ when circular bootstrapKoreanTags configures storage before this module body runs.
+var storageAdapter!: KoreanTagStorageAdapter;
+if (!storageAdapter) {
+  storageAdapter = createDefaultStorageAdapter();
+}
 
 export function configureKoreanTagStorage(adapter: Partial<KoreanTagStorageAdapter>): void {
-  storageAdapter = { ...storageAdapter, ...adapter };
+  storageAdapter = { ...(storageAdapter || createDefaultStorageAdapter()), ...adapter };
 }
 
 export function configureKoreanTagBaseUrl(_baseUrl: string): void {

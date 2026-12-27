@@ -102,18 +102,6 @@ import {
 import { ModelHubManageTab, type ModelManageCategory } from './ModelHubManageTab';
 import { ModelHubTokenCard } from './ModelHubTokenCard';
 
-function isInt8CivitaiFile(file: {
-  name?: string;
-  fp?: string;
-  format?: string;
-}): boolean {
-  return (
-    (file.name || '').toLowerCase().includes('int8') ||
-    (file.fp || '').toLowerCase().includes('int8') ||
-    (file.format || '').toLowerCase().includes('int8')
-  );
-}
-
 export interface ModelHubPanelProps {
   settings: EngineSettings;
   models: LocalModel[];
@@ -373,36 +361,12 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
   const [loadingCivitaiDetailId, setLoadingCivitaiDetailId] = useState<Record<number, boolean>>({});
   const [civitaiDetailErrorById, setCivitaiDetailErrorById] = useState<Record<number, string>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [pendingInt8Download, setPendingInt8Download] = useState<{
-    fileName: string;
-    fpLabel: string;
-    item: HubDownloadItem;
-  } | null>(null);
-  const int8DialogRef = useRef<HTMLDialogElement | null>(null);
-  const int8BackdropPressedRef = useRef(false);
-
-  const closeInt8Dialog = useCallback(() => {
-    setPendingInt8Download(null);
-  }, []);
 
   const closePreviewImage = useCallback(() => {
     setPreviewImage(null);
   }, []);
 
-  useOverlayBackHandler(Boolean(pendingInt8Download), closeInt8Dialog);
   useOverlayBackHandler(Boolean(previewImage), closePreviewImage);
-
-  useEffect(() => {
-    const dlg = int8DialogRef.current;
-    if (!dlg) return;
-    if (pendingInt8Download) {
-      if (!dlg.open) {
-        dlg.showModal();
-      }
-    } else if (dlg.open) {
-      dlg.close();
-    }
-  }, [pendingInt8Download]);
 
   useEffect(() => {
     const dlg = previewDialogRef.current;
@@ -1291,7 +1255,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 다운로드 후 Q4_0 GGUF 자동 변환
               </p>
               <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
-                모바일 이미지·DiT 모델 다운로드 완료 시 내장 sd-cli로 Q4_0 GGUF 변환·등록
+                모바일 이미지·DiT 모델 다운로드 완료 시 기기 sd-cli로 Q4_0 GGUF 변환·등록
               </p>
             </div>
             <button
@@ -1701,7 +1665,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                     {initialContext?.draftForMainModel
                       ? ` (${initialContext.draftForMainModel})`
                       : ''}
-                    을 유지한 채 드래프트 슬롯에 자동 연결합니다.
+                    을 유지한 채 드래프트 모델에 자동 연결합니다.
                   </p>
                 </div>
                 <button
@@ -2857,19 +2821,6 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             )}
           </div>
 
-          <div
-            role="note"
-            className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200 leading-relaxed flex items-start gap-2.5"
-          >
-            <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-            <p className="min-w-0">
-              <span className="font-bold">⚠️ INT8 모델 주의:</span> INT8 정밀도 모델은 온디바이스
-              변환(GGUF) 시 정상 생성되지 않고 노이즈만 출력될 수 있습니다. 변환용으로는{' '}
-              <span className="font-semibold">FP16 · BF16 · FP8</span> 모델이나 이미 변환된{' '}
-              <span className="font-semibold">GGUF</span> 모델을 사용해 주세요.
-            </p>
-          </div>
-
           {baseComboOpen &&
             baseComboRect &&
             typeof document !== 'undefined' &&
@@ -2952,7 +2903,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               <SkeletonTile lines={3} />
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
               {civitaiItems.map((item) => {
                 const selectedVerId =
                   selectedVersionByModel[item.id] ?? item.versions[0]?.id;
@@ -2983,41 +2934,31 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                     className="kora-surface rounded-2xl overflow-hidden flex flex-col justify-between border border-slate-200/70 dark:border-white/[0.08]"
                   >
                     <div>
-                      {/* Uncropped Thumbnail Header (object-contain + subtle ambient backdrop; tap for full original preview) */}
-                      <div className="relative h-56 sm:h-60 bg-slate-950/90 overflow-hidden group">
+                      {/* Natural Aspect Ratio Preview Image (full width, no fixed-height letterbox; tap for full preview) */}
+                      <div className="relative w-full overflow-hidden group">
                         {poster ? (
-                          <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewImage({
+                                url: poster,
+                                title: item.name,
+                                subtitle: activeVer?.name || item.baseModel || undefined,
+                              })
+                            }
+                            className="relative z-10 w-full block cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B9EFF]"
+                            aria-label={`${item.name} 원본 이미지 미리보기`}
+                            title="탭하여 원본 전체 보기"
+                          >
                             <img
                               src={poster}
-                              alt=""
-                              aria-hidden="true"
+                              alt={item.name}
                               loading="lazy"
-                              className="absolute inset-0 w-full h-full object-cover scale-110 blur-xl opacity-30 pointer-events-none select-none"
+                              className="w-full h-auto block transition-opacity duration-150 group-hover:opacity-95"
                             />
-                            <div className="absolute inset-0 bg-slate-950/35 pointer-events-none" />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPreviewImage({
-                                  url: poster,
-                                  title: item.name,
-                                  subtitle: activeVer?.name || item.baseModel || undefined,
-                                })
-                              }
-                              className="relative z-10 w-full h-full flex items-center justify-center cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B9EFF]"
-                              aria-label={`${item.name} 원본 이미지 미리보기`}
-                              title="탭하여 원본 전체 보기"
-                            >
-                              <img
-                                src={poster}
-                                alt={item.name}
-                                loading="lazy"
-                                className="w-full h-full object-contain transition-opacity duration-150 group-hover:opacity-95"
-                              />
-                            </button>
-                          </>
+                          </button>
                         ) : (
-                          <div className="w-full h-full flex items-center justify-center text-white/40">
+                          <div className="w-full h-44 bg-black/[0.04] dark:bg-white/[0.04] flex items-center justify-center text-[var(--kora-text-muted)]">
                             <ImageIcon className="w-9 h-9" />
                           </div>
                         )}
@@ -3224,7 +3165,6 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                               'sd_vault',
                               file.downloadItem.targetRole
                             );
-                            const isInt8 = isInt8CivitaiFile(file);
                             const enrichedDownloadItem: HubDownloadItem = {
                               ...file.downloadItem,
                               trainedWords:
@@ -3250,11 +3190,6 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                     <p className="text-xs font-mono font-semibold text-slate-800 dark:text-slate-100 truncate">
                                       {file.name}
                                     </p>
-                                    {isInt8 && (
-                                      <span className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-md border border-amber-500/45 bg-amber-500/15 text-[10px] font-bold text-amber-700 dark:text-amber-300 whitespace-nowrap">
-                                        ⚠️ INT8 비권장
-                                      </span>
-                                    )}
                                   </div>
                                   <p className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 truncate">
                                     {file.sizeLabel}
@@ -3269,15 +3204,6 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    if (isInt8) {
-                                      setPendingInt8Download({
-                                        fileName: file.name,
-                                        fpLabel:
-                                          [file.fp, file.format].filter(Boolean).join(' · ') || 'INT8',
-                                        item: enrichedDownloadItem,
-                                      });
-                                      return;
-                                    }
                                     void enqueueOrStartHubDownload(enrichedDownloadItem);
                                   }}
                                   className={`min-h-[34px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 flex items-center gap-1 ${
@@ -3431,74 +3357,6 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 alt={previewImage.title}
                 className="max-w-[90vw] max-h-[78dvh] w-auto h-auto object-contain rounded-lg"
               />
-            </div>
-          </div>
-        )}
-      </dialog>
-
-      <dialog
-        ref={int8DialogRef}
-        aria-labelledby="civitai-int8-confirm-title"
-        onClose={closeInt8Dialog}
-        onPointerDown={(e) => {
-          int8BackdropPressedRef.current = e.target === e.currentTarget;
-        }}
-        onPointerUp={(e) => {
-          if (int8BackdropPressedRef.current && e.target === e.currentTarget) {
-            closeInt8Dialog();
-          }
-          int8BackdropPressedRef.current = false;
-        }}
-        className="m-auto max-w-md w-[calc(100%-2rem)] rounded-2xl border border-amber-500/40 bg-white dark:bg-[#161A24] p-0 text-slate-900 dark:text-slate-100 shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-sm"
-      >
-        {pendingInt8Download && (
-          <div className="p-4 sm:p-5 space-y-3.5">
-            <div className="flex items-start gap-2.5">
-              <span className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
-                <AlertCircle className="w-4 h-4" />
-              </span>
-              <div className="min-w-0 space-y-1">
-                <h3
-                  id="civitai-int8-confirm-title"
-                  className="text-sm font-bold text-slate-900 dark:text-white"
-                >
-                  INT8 정밀도 모델 다운로드 확인
-                </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  INT8 정밀도 파일은 온디바이스 변환(GGUF) 시 정상 생성되지 않고 노이즈만 출력될 수
-                  있습니다. 변환용으로는 FP16 · BF16 · FP8 또는 이미 변환된 GGUF 모델을 사용해
-                  주세요.
-                </p>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-black/30 px-3 py-2 text-[11px] font-mono space-y-0.5">
-              <p className="font-semibold text-slate-800 dark:text-slate-100 break-all">
-                {pendingInt8Download.fileName}
-              </p>
-              <p className="text-amber-700 dark:text-amber-300">{pendingInt8Download.fpLabel}</p>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                autoFocus
-                onClick={closeInt8Dialog}
-                className="kora-btn-glass h-9 px-3.5 rounded-xl text-xs font-semibold"
-              >
-                취소
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const targetItem = pendingInt8Download.item;
-                  closeInt8Dialog();
-                  void enqueueOrStartHubDownload(targetItem);
-                }}
-                className="h-9 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold transition-colors"
-              >
-                그래도 받기
-              </button>
             </div>
           </div>
         )}

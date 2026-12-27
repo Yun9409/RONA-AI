@@ -160,7 +160,7 @@ async function serverFetch(
   init: RequestInit & { timeoutMs?: number } = {}
 ): Promise<Response> {
   const base = resolvePcServerBase(settings);
-  if (!base) throw new Error('내장 PC 서버 주소가 설정되어 있지 않습니다.');
+  if (!base) throw new Error('PC 서버 주소가 설정되어 있지 않습니다.');
   const doFetch: typeof fetch = getNativeWebViewFetch() || fetch;
   const headers = new Headers(init.headers || {});
   const token = sanitizeBearerToken(settings.pcServerAccessToken);

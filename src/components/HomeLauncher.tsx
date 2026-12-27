@@ -294,7 +294,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                           className="transition-transform duration-150 group-active:scale-95"
                         />
                       )}
-                      <span className="text-[10.5px] font-medium text-[var(--kora-text-secondary)] group-hover:text-[var(--kora-text)] truncate w-full text-center leading-tight">
+                      <span className="text-[12px] font-medium text-[var(--kora-text-secondary)] group-hover:text-[var(--kora-text)] truncate w-full text-center leading-tight">
                         {shortLabel}
                       </span>
                     </button>
@@ -379,7 +379,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                 <h2 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">
                   최근 대화 기록
                 </h2>
-                <span className="text-[11px] text-[var(--kora-text-muted)] tabular-nums shrink-0">
+                <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums shrink-0">
                   {recentConversations.length}건
                 </span>
               </div>
@@ -453,12 +453,12 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                             {row.charName}
                           </span>
                           {timeLabel && (
-                            <span className="text-[11px] text-[var(--kora-text-muted)] shrink-0 tabular-nums">
+                            <span className="text-[12px] text-[var(--kora-text-muted)] shrink-0 tabular-nums">
                               {timeLabel}
                             </span>
                           )}
                         </div>
-                        <p className="text-[11.5px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                        <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
                           {row.snippet}
                         </p>
                       </div>

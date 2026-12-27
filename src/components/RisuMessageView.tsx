@@ -206,7 +206,7 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
     border-bottom: 1px solid rgba(255,255,255,0.08);
   }
   .kora-md-pre-lang {
-    font-size: 10.5px;
+    font-size: 12px;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     text-transform: uppercase;
     color: #94A3B8;
@@ -222,7 +222,7 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
     border: 0;
     border-radius: 6px;
     padding: 2px 8px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     cursor: pointer;
     background: rgba(59, 158, 255, 0.22);
@@ -235,7 +235,7 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
     border: 0;
     border-radius: 6px;
     padding: 2px 8px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     cursor: pointer;
     background: rgba(255,255,255,0.1);
@@ -318,7 +318,7 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
     border-radius: 0;
   }
   .kora-asset-card figcaption {
-    font-size: 11px;
+    font-size: 12px;
     color: ${mutedColor};
     padding: 6px 10px;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -352,7 +352,7 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
   }
   .kora-cue {
     display: inline-block;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: ${mutedColor};
     background: ${surfaceBg};

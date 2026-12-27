@@ -248,10 +248,10 @@ export const TagDictionarySelector: React.FC<TagDictionarySelectorProps> = ({
         onChange={(val) => onChange(val as TagDictionaryPresetId)}
         minMenuWidth={190}
         className={`${
-          compact ? 'h-7 px-2 text-[11px]' : 'h-8 px-2.5 text-xs'
+          compact ? 'h-7 px-2 text-[12px]' : 'h-8 px-2.5 text-xs'
         } kora-input rounded-lg font-medium text-slate-800 dark:text-slate-100 min-w-0 max-w-full flex-1`}
       />
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900/[0.05] dark:bg-white/[0.06] text-[10.5px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900/[0.05] dark:bg-white/[0.06] text-[12px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
         {loading ? (
           <>
             <Loader2 className="w-3 h-3 animate-spin text-[#3B9EFF]" />
@@ -305,7 +305,7 @@ export const TagSuggestionItem: React.FC<TagSuggestionItemProps> = ({
           </span>
           {keywordText && (
             <>
-              <span className="text-slate-400 dark:text-slate-500 text-[11px] shrink-0">
+              <span className="text-slate-400 dark:text-slate-500 text-[12px] shrink-0">
                 ·
               </span>
               <span className="text-xs font-medium text-slate-800 dark:text-slate-100 truncate">
@@ -315,13 +315,13 @@ export const TagSuggestionItem: React.FC<TagSuggestionItemProps> = ({
           )}
         </div>
         {entry.category && (
-          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-[#3B9EFF]/10 text-[#1A7FE8] dark:text-[#7CC4FF] border border-[#3B9EFF]/20 whitespace-nowrap shrink-0">
+          <span className="px-1.5 py-0.5 rounded-md text-[12px] font-medium bg-[#3B9EFF]/10 text-[#1A7FE8] dark:text-[#7CC4FF] border border-[#3B9EFF]/20 whitespace-nowrap shrink-0">
             [{entry.category}]
           </span>
         )}
       </div>
       {entry.description && (
-        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug line-clamp-2 mt-1">
+        <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-snug line-clamp-2 mt-1">
           {entry.description}
         </p>
       )}

@@ -406,7 +406,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
                 <button
                   type="button"
                   onClick={onOpenServerHub}
-                  className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-xs font-semibold"
+                  className="min-h-[38px] px-3 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-xs font-semibold whitespace-nowrap"
                 >
                   PC 연결 설정
                 </button>
@@ -431,8 +431,8 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
 
         {runtimeMode === 'cloud' && (
           <section className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-4 space-y-3">
-            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-              {CLOUD_API_PRESETS.map((preset) => {
+            <div className="grid grid-cols-6 gap-2" data-testid="cloud-provider-grid">
+              {CLOUD_API_PRESETS.map((preset, idx) => {
                 const selected = settings.llmBaseUrl.trim() === preset.url;
                 const hasSavedKey = Boolean(settings.providerApiKeys?.[preset.id]?.trim());
                 return (
@@ -452,7 +452,9 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
                         providerApiKeys: nextMap,
                       });
                     }}
-                    className={`min-h-[40px] px-2.5 rounded-xl text-[12.5px] font-semibold transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1.5 ${
+                    className={`${
+                      idx < 3 ? 'col-span-2' : 'col-span-3'
+                    } min-h-[40px] px-2.5 rounded-xl text-[12.5px] font-semibold transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1.5 ${
                       selected
                         ? 'bg-[var(--kora-accent)] text-white'
                         : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
@@ -561,11 +563,11 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <p className="text-[11.5px] font-medium text-[var(--kora-text-muted)]">
+                        <p className="text-[12px] font-medium text-[var(--kora-text-muted)]">
                           {slot.title}
                         </p>
                         {slot.badge && (
-                          <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10px] font-semibold">
+                          <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold">
                             {slot.badge}
                           </span>
                         )}
@@ -579,7 +581,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
                     type="button"
                     onClick={() => setPickerSlot(slot.id)}
                     aria-label={`${slot.title} 교체`}
-                    className="h-8 px-2.5 rounded-lg border border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text)] hover:border-[var(--kora-accent)] inline-flex items-center justify-center gap-1 text-xs font-medium shrink-0"
+                    className="min-h-[38px] px-3 rounded-lg border border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text)] hover:border-[var(--kora-accent)] inline-flex items-center justify-center gap-1 text-xs font-medium whitespace-nowrap shrink-0"
                   >
                     <ArrowLeftRight className="w-3.5 h-3.5" />
                     <span>변경</span>
@@ -665,7 +667,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
                             <p className="text-sm font-semibold text-[var(--kora-text)] truncate">
                               {m.name || m.fileName}
                             </p>
-                            <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
+                            <p className="text-[12px] text-[var(--kora-text-muted)] truncate">
                               {badge} · 직접 참조
                             </p>
                           </div>

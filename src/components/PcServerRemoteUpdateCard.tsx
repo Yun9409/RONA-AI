@@ -389,7 +389,7 @@ export const PcServerRemoteUpdateCard: React.FC<PcServerRemoteUpdateCardProps> =
       onOpenChange={handleOpenChange}
       headerRight={
         <span
-          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap ${
+          className={`px-2.5 py-0.5 rounded-full text-[12px] font-semibold shrink-0 whitespace-nowrap ${
             phase === 'error'
               ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
               : updateAvailable || flowActive
@@ -410,13 +410,13 @@ export const PcServerRemoteUpdateCard: React.FC<PcServerRemoteUpdateCardProps> =
                 현재 v{currentVersion || '확인 중'}
                 {latestVersion ? ` · 최신 v${latestVersion}` : ''}
               </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words">
+              <p className="text-[12px] text-slate-500 dark:text-slate-400 break-words">
                 설정, 프리셋, CUDA 런타임, 출력 이미지와 로그는 그대로 유지됩니다.
               </p>
             </div>
           </div>
           <span
-            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap ${
+            className={`px-2.5 py-1 rounded-full text-[12px] font-semibold shrink-0 whitespace-nowrap ${
               phase === 'error'
                 ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
                 : updateAvailable || flowActive
@@ -468,7 +468,7 @@ export const PcServerRemoteUpdateCard: React.FC<PcServerRemoteUpdateCardProps> =
 
         {flowActive && progressPct !== null && (
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            <div className="flex items-center justify-between gap-2 text-[12px] text-slate-500 dark:text-slate-400 tabular-nums">
               <span className="min-w-0 truncate">{statusMessage || badgeText}</span>
               <span className="font-mono font-semibold text-[#29B6F6] dark:text-[#F472B6] shrink-0">
                 {phase === 'applying' || phase === 'reconnecting' ? '재시작 중' : `${progressPct}%`}

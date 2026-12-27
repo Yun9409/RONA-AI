@@ -588,7 +588,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                 data-testid="miniapps-update-all-btn"
                 disabled={updatingAll}
                 onClick={() => setUpdateSheetOpen((v) => !v)}
-                className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-55"
+                className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-55"
               >
                 {updatingAll ? (
                   <RefreshCw className="w-3 h-3 animate-spin shrink-0" />
@@ -611,7 +611,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                 setPinLimitHint(null);
                 setPinEditorOpen(true);
               }}
-              className="h-8 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10 whitespace-nowrap"
+              className="h-8 px-2 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 transition-colors text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10 whitespace-nowrap"
             >
               <Pin className="w-3 h-3 shrink-0" />
               <span className="tabular-nums">
@@ -653,7 +653,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                 setPinEditorOpen(false);
                 setViewMode('store');
               }}
-              className="h-8 px-2 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 transition-colors bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] whitespace-nowrap"
+              className="h-8 px-2 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 transition-colors bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] whitespace-nowrap"
             >
               <Store className="w-3.5 h-3.5 shrink-0" />
               <span>스토어</span>
@@ -675,7 +675,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                     <p className="text-xs font-bold text-[var(--kora-text)]">
                       설치된 미니앱 업데이트 ({updateCount})
                     </p>
-                    <p className="text-[11px] text-[var(--kora-text-muted)]">
+                    <p className="text-[12px] text-[var(--kora-text-muted)]">
                       스토어 이동 없이 원하는 앱만 개별 업데이트하거나 한 번에 모두 업데이트할 수 있습니다.
                     </p>
                   </div>
@@ -685,7 +685,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                       data-testid="miniapps-update-all-confirm-btn"
                       disabled={updatingAll || Boolean(updatingPackId)}
                       onClick={() => void handleUpdateAllMiniApps()}
-                      className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-55"
+                      className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-55"
                     >
                       {updatingAll ? (
                         <RefreshCw className="w-3 h-3 animate-spin shrink-0" />
@@ -720,7 +720,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                             <p className="text-xs font-semibold text-[var(--kora-text)] truncate">
                               {getShortLauncherAppName(pack)}
                             </p>
-                            <p className="text-[10.5px] font-mono text-[var(--kora-text-muted)] truncate tabular-nums">
+                            <p className="text-[12px] font-mono text-[var(--kora-text-muted)] truncate tabular-nums">
                               {desc.currentVersion} → {desc.latestVersion}
                             </p>
                           </div>
@@ -730,7 +730,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                           data-testid={`miniapps-sheet-update-${packId}`}
                           disabled={busyThis}
                           onClick={() => void applySingleMiniAppUpdate(packId)}
-                          className="h-8 px-2.5 rounded-lg bg-emerald-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-55"
+                          className="h-8 px-2.5 rounded-lg bg-emerald-500 text-white text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-55"
                         >
                           {updatingPackId === packId ? (
                             <RefreshCw className="w-3 h-3 animate-spin" />
@@ -787,7 +787,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
             {/* Helper / Selection Context Bar */}
             {reconciledItems.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 px-1 min-h-[28px]">
-                <span className="text-[11px] text-[var(--kora-text-muted)] truncate flex-1 min-w-[140px]">
+                <span className="text-[12px] text-[var(--kora-text-muted)] truncate flex-1 min-w-[140px]">
                   {mergeSourceAppId
                     ? `"${selectedSourcePack ? getShortLauncherAppName(selectedSourcePack) : '앱'}" 선택됨${
                         selectedSourceUpdate
@@ -811,7 +811,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                             if (ok) setMergeSourceAppId(null);
                           });
                         }}
-                        className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-55"
+                        className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-55"
                       >
                         {updatingPackId === mergeSourceAppId ? (
                           <RefreshCw className="w-3 h-3 animate-spin shrink-0" />
@@ -827,7 +827,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                       type="button"
                       data-testid="miniapps-pin-toggle-btn"
                       onClick={() => handleTogglePin(mergeSourceAppId)}
-                      className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                      className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                     >
                       {selectedSourcePinned ? (
                         <>
@@ -847,7 +847,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                         setMergeSourceAppId(null);
                         setHoverDropTargetId(null);
                       }}
-                      className="h-8 px-2.5 rounded-lg bg-rose-500/15 text-rose-500 dark:text-rose-400 text-[11px] font-semibold"
+                      className="h-8 px-2.5 rounded-lg bg-rose-500/15 text-rose-500 dark:text-rose-400 text-[12px] font-semibold"
                     >
                       취소
                     </button>
@@ -938,7 +938,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                             </span>
                           )}
                         </div>
-                        <span className="text-[11.5px] font-medium text-[var(--kora-text)] truncate w-full text-center leading-tight">
+                        <span className="text-[12px] font-medium text-[var(--kora-text)] truncate w-full text-center leading-tight">
                           {item.name}
                         </span>
                       </button>
@@ -1070,7 +1070,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                           </span>
                         )}
                       </div>
-                      <span className="text-[11.5px] font-medium text-[var(--kora-text)] truncate w-full text-center leading-tight">
+                      <span className="text-[12px] font-medium text-[var(--kora-text)] truncate w-full text-center leading-tight">
                         {label}
                       </span>
                     </button>
@@ -1141,7 +1141,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                           'transition-transform duration-150 group-active:scale-95'
                         )}
                       </div>
-                      <span className="text-[11px] font-medium text-[var(--kora-text)] truncate w-full text-center">
+                      <span className="text-[12px] font-medium text-[var(--kora-text)] truncate w-full text-center">
                         {subLabel}
                       </span>
                     </button>
@@ -1150,7 +1150,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                         type="button"
                         disabled={updatingAll || subUpdating}
                         onClick={() => void applySingleMiniAppUpdate(sub.id)}
-                        className="h-5 px-2 rounded-full bg-emerald-500 text-white text-[10px] font-semibold inline-flex items-center gap-0.5 disabled:opacity-55"
+                        className="h-5 px-2 rounded-full bg-emerald-500 text-white text-[12px] font-semibold inline-flex items-center gap-0.5 disabled:opacity-55"
                       >
                         {subUpdating ? (
                           <RefreshCw className="w-2.5 h-2.5 animate-spin" />
@@ -1249,7 +1249,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
             <div className="flex-1 overflow-y-auto p-4 pb-[max(1.25rem,var(--safe-bottom))] space-y-4">
               {pinnedApps.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="text-[11px] font-semibold text-[var(--kora-text-secondary)] px-0.5">
+                  <p className="text-[12px] font-semibold text-[var(--kora-text-secondary)] px-0.5">
                     홈 화면 표시 순서 (최대 {MAX_HOME_PINNED_APPS}개)
                   </p>
                   {pinnedApps.map((pack, idx) => (
@@ -1259,7 +1259,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                       className="w-full px-3 py-2 rounded-2xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)]/50 flex items-center justify-between gap-2"
                     >
                       <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                        <span className="w-4 text-[11px] font-bold text-[var(--kora-accent-text)] tabular-nums text-center shrink-0">
+                        <span className="w-4 text-[12px] font-bold text-[var(--kora-accent-text)] tabular-nums text-center shrink-0">
                           {idx + 1}
                         </span>
                         {renderUnifiedAppIcon(pack, 'vault')}
@@ -1290,7 +1290,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                           type="button"
                           aria-label={`${pack.name} 고정 해제`}
                           onClick={() => handleTogglePin(pack.id, true)}
-                          className="h-7 px-2 rounded-lg bg-rose-500/12 text-rose-500 text-[11px] font-semibold"
+                          className="h-7 px-2 rounded-lg bg-rose-500/12 text-rose-500 text-[12px] font-semibold"
                         >
                           해제
                         </button>
@@ -1301,7 +1301,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
               )}
 
               <div className="space-y-1.5">
-                <p className="text-[11px] text-[var(--kora-text-muted)] px-0.5">
+                <p className="text-[12px] text-[var(--kora-text-muted)] px-0.5">
                   설치된 미니앱을 탭해 홈 화면 고정앱(최대 {MAX_HOME_PINNED_APPS}개)을 추가하거나 교체하세요.
                 </p>
                 {installedPacks.map((pack) => {
@@ -1326,14 +1326,14 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                             {pack.name}
                           </p>
                           {pack.subtitle && (
-                            <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
+                            <p className="text-[12px] text-[var(--kora-text-muted)] truncate">
                               {pack.subtitle}
                             </p>
                           )}
                         </div>
                       </div>
                       <span
-                        className={`h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 ${
+                        className={`h-7 px-2.5 rounded-full text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 ${
                           isPinned
                             ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                             : 'bg-black/[0.06] dark:bg-white/[0.08] text-[var(--kora-text-secondary)]'

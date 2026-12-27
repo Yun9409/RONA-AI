@@ -203,7 +203,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
       onOpenChange={onOpenChange}
       headerRight={
         <span
-          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+          className={`px-2.5 py-0.5 rounded-full text-[12px] font-semibold whitespace-nowrap ${
             ping?.reachable
               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
               : enabled
@@ -217,13 +217,13 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
     >
       <div className="space-y-4 pt-2">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="text-[12px] text-slate-500 dark:text-slate-400">
             연결된 Android 기기의 Hexagon SD · 온디바이스 LLM · AI Core와 PC CUDA 자원을 선택해 실행합니다.
           </p>
           <button
             type="button"
             onClick={() => void loadAll()}
-            className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 shrink-0"
+            className="kora-btn-glass h-8 px-2.5 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             상태 갱신
@@ -234,7 +234,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
       <div className="kora-glass-tile rounded-xl p-3 space-y-2.5">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div className="space-y-1">
-            <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            <label className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
               모바일 노드 주소
             </label>
             <input
@@ -247,7 +247,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
             />
           </div>
           <div className="space-y-1">
-            <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            <label className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
               Bearer 인증 토큰 {nodeStatus?.config.hasToken && !token ? '· 저장됨' : ''}
             </label>
             <div className="flex items-center gap-1.5">
@@ -303,7 +303,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
         </div>
 
         {ping?.reachable && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/70 dark:border-white/[0.06] text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/70 dark:border-white/[0.06] text-[12px]">
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-semibold">
               <Check className="w-3 h-3" />
               {ping.deviceName || label} · {ping.latencyMs}ms
@@ -332,7 +332,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
         )}
 
         {models.length > 0 && (
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="text-[12px] text-slate-500 dark:text-slate-400">
             인식된 모바일 보관함 모델 {models.length}개:{' '}
             {models
               .slice(0, 5)
@@ -374,7 +374,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
                 key={id}
                 type="button"
                 onClick={() => handleLlmTarget(id)}
-                className={`h-9 px-2 rounded-lg text-[11.5px] font-semibold transition-colors ${
+                className={`h-9 px-2 rounded-lg text-[12px] font-semibold transition-colors ${
                   llmTarget === id ? 'kora-btn-primary' : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                 }`}
               >
@@ -401,7 +401,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
                 key={id}
                 type="button"
                 onClick={() => handleImageTarget(id)}
-                className={`min-h-[36px] px-2 py-1 rounded-lg text-[11px] font-semibold leading-tight transition-colors ${
+                className={`min-h-[36px] px-2 py-1 rounded-lg text-[12px] font-semibold leading-tight transition-colors ${
                   imgTarget === id ? 'kora-btn-primary' : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                 }`}
               >
@@ -428,7 +428,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
                 key={id}
                 type="button"
                 onClick={() => void handleAuxTarget(id)}
-                className={`h-9 px-2 rounded-lg text-[11px] font-semibold transition-colors ${
+                className={`h-9 px-2 rounded-lg text-[12px] font-semibold transition-colors ${
                   auxTarget === id ? 'kora-btn-primary' : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                 }`}
               >
@@ -450,13 +450,13 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
             type="button"
             disabled={busy === 'tts'}
             onClick={() => void handleTestTts()}
-            className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 text-slate-700 dark:text-slate-200"
+            className="kora-btn-glass h-7 px-2.5 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 text-slate-700 dark:text-slate-200"
           >
             <Volume2 className="w-3 h-3" />
             음성 테스트
           </button>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[12px] text-slate-600 dark:text-slate-300">
           <div className="rounded-lg bg-slate-900/[0.04] dark:bg-white/[0.04] px-2.5 py-2">
             <div className="font-semibold text-slate-800 dark:text-slate-100">
               음성 인식 ·{' '}
@@ -470,7 +470,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
                       : 'Whisper 한국어 준비됨'
                 : '브라우저 음성 인식 대기'}
             </div>
-            <div className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+            <div className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
               {audioStatus?.stt.message || '상태 조회 대기 중'}
             </div>
           </div>
@@ -489,7 +489,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
                         ? 'Windows 기본 음성 준비됨'
                         : '브라우저 음성 합성 대기'}
             </div>
-            <div className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+            <div className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
               등록된 보이스 {audioStatus?.voiceBankCount ?? 0}개 ·{' '}
               {audioStatus?.tts.message || '상태 조회 대기 중'}
             </div>

@@ -396,7 +396,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
               <Sliders className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
               <span className="truncate">모델 · 기능 빠른 전환</span>
             </h2>
-            <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] mt-0.5 truncate">
+            <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6] mt-0.5 truncate">
               대화 · 보조 작업 · 이미지 · 자율 검색을 한 화면에서 즉시 전환
             </p>
           </div>
@@ -446,7 +446,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                     onClose();
                     onOpenServerHub();
                   }}
-                  className="text-[11px] font-semibold text-[var(--kora-accent-text)] hover:underline whitespace-nowrap"
+                  className="text-[12px] font-semibold text-[var(--kora-accent-text)] hover:underline whitespace-nowrap"
                 >
                   PC 서버 연결하기
                 </button>
@@ -467,7 +467,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                   <Server className="w-3.5 h-3.5 text-sky-500 shrink-0" />
                   <span className="truncate">PC 메인 올인원</span>
                 </span>
-                <span className="text-[10.5px] text-slate-500 dark:text-[#9AA0A6] truncate">
+                <span className="text-[12px] text-slate-500 dark:text-[#9AA0A6] truncate">
                   보조 OFF · 메인 일괄 · 자율 검색
                 </span>
               </button>
@@ -486,7 +486,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                   <Sparkles className="w-3.5 h-3.5 text-violet-500 shrink-0" />
                   <span className="truncate">PC 메인 + 모바일 보조</span>
                 </span>
-                <span className="text-[10.5px] text-slate-500 dark:text-[#9AA0A6] truncate">
+                <span className="text-[12px] text-slate-500 dark:text-[#9AA0A6] truncate">
                   PC 대화 · Gemini Nano 분담
                 </span>
               </button>
@@ -505,7 +505,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                   <Smartphone className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                   <span className="truncate">모바일 단독</span>
                 </span>
-                <span className="text-[10.5px] text-slate-500 dark:text-[#9AA0A6] truncate">
+                <span className="text-[12px] text-slate-500 dark:text-[#9AA0A6] truncate">
                   온디바이스 LLM · 온디바이스 SD
                 </span>
               </button>
@@ -659,7 +659,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                 <button
                   type="button"
                   onClick={() => setAuxDetailOpen((v) => !v)}
-                  className="min-h-[32px] px-2 rounded-lg text-[11px] font-medium text-slate-500 dark:text-[#9AA0A6] hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                  className="min-h-[32px] px-2 rounded-lg text-[12px] font-medium text-slate-500 dark:text-[#9AA0A6] hover:text-slate-900 dark:hover:text-white inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                 >
                   <span>기능별 세부 설정</span>
                   {auxDetailOpen ? (
@@ -705,7 +705,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                     )}
                   </select>
                 ) : (
-                  <div className="min-h-[40px] px-3 rounded-xl bg-[var(--kora-surface-2)] text-[11px] text-slate-600 dark:text-[#C4C7C5] flex items-center truncate">
+                  <div className="min-h-[40px] px-3 rounded-xl bg-[var(--kora-surface-2)] text-[12px] text-slate-600 dark:text-[#C4C7C5] flex items-center truncate">
                     {unifiedAuxEngine === 'main'
                       ? '장기기억 · 장면 · 번역을 메인 모델이 통합 처리'
                       : unifiedAuxEngine === 'aicore'
@@ -725,7 +725,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                     ] as const
                   ).map((slot) => (
                     <label key={slot.key} className="space-y-1 block min-w-0">
-                      <span className="text-[10.5px] font-medium text-slate-500 dark:text-[#9AA0A6] block truncate">
+                      <span className="text-[12px] font-medium text-slate-500 dark:text-[#9AA0A6] block truncate">
                         {slot.label}
                       </span>
                       <select
@@ -852,7 +852,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                   <Database className="w-3.5 h-3.5 text-violet-500 shrink-0" />
                   <span>한국어 시맨틱 임베딩</span>
                 </div>
-                <span className="text-[11px] text-slate-500 dark:text-[#9AA0A6]">
+                <span className="text-[12px] text-slate-500 dark:text-[#9AA0A6]">
                   보조 모델 독립 동작
                 </span>
               </div>
@@ -890,7 +890,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                   type="button"
                   data-testid="quick-korean-voice-optimal"
                   onClick={handleApplyKoreanOptimalVoice}
-                  className="kora-press min-h-[30px] px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-[11px] font-semibold whitespace-nowrap"
+                  className="kora-press min-h-[30px] px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-[12px] font-semibold whitespace-nowrap"
                 >
                   한국어 음성 최적 세팅
                 </button>
@@ -999,7 +999,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                   <p className="text-xs font-semibold text-slate-900 dark:text-[#E3E3E3]">
                     모델 자율 웹 검색
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] mt-0.5 leading-snug">
+                  <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6] mt-0.5 leading-snug">
                     모델이 스스로 판단해 최신 정보가 필요할 때만 웹을 검색하고 문서를 읽습니다
                   </p>
                 </div>
@@ -1028,7 +1028,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                   <p className="text-xs font-semibold text-slate-900 dark:text-[#E3E3E3]">
                     모델 자율 기억 · 로어북 재검색
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] mt-0.5 leading-snug">
+                  <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6] mt-0.5 leading-snug">
                     대화 중 부족한 세계관 설정과 과거 장기기억을 메인 모델이 스스로 조회합니다
                   </p>
                 </div>
@@ -1057,7 +1057,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                   <p className="text-xs font-semibold text-slate-900 dark:text-[#E3E3E3]">
                     장기기억 자동 요약 · 주입
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] mt-0.5 leading-snug">
+                  <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6] mt-0.5 leading-snug">
                     대화 흐름을 주기적으로 기억 노드로 요약하고 다음 턴 맥락에 자동 반영합니다
                   </p>
                 </div>

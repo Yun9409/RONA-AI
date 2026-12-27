@@ -437,6 +437,8 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     return '모델 선택';
   }, [settings.activeLlmRuntime, settings.pcServerLlmActive, settings.pcServerLlmModelLabel, settings.pcServerLlmModelId, settings.activeLocalModelId, settings.llmBaseUrl, settings.llmModelName, localLlms]);
 
+  const [pendingDeleteMsgId, setPendingDeleteMsgId] = useState<string | null>(null);
+  useOverlayBackHandler(Boolean(pendingDeleteMsgId), () => setPendingDeleteMsgId(null));
   useOverlayBackHandler(createPanelOpen, () => setCreatePanelOpen(false));
   useOverlayBackHandler(rosterOpen, () => setRosterOpen(false));
   useOverlayBackHandler(roomConfigOpen, () => setRoomConfigOpen(false));
@@ -2013,11 +2015,8 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
     setStatusMsg(null);
   };
 
-  const handleDeleteMsg = (msgId: string) => {
+  const performDeleteMsg = (msgId: string) => {
     if (!activeGroup || isSending || sendingLockRef.current) return;
-    if (settings.confirmBeforeDelete && !window.confirm('이 메시지를 삭제할까요?')) {
-      return;
-    }
     const nowMs = Date.now();
     const remaining = activeGroup.messages.filter((m) => m.id !== msgId);
     const remDialogCount = remaining.filter((m) => m.role !== 'system' && !m.disabled).length;
@@ -2029,6 +2028,15 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       ltmLastSummarizedCount: Math.min(activeGroup.ltmLastSummarizedCount || 0, remDialogCount),
       updatedAt: nowStamp(),
     });
+  };
+
+  const handleDeleteMsg = (msgId: string) => {
+    if (!activeGroup || isSending || sendingLockRef.current) return;
+    if (settings.confirmBeforeDelete) {
+      setPendingDeleteMsgId(msgId);
+      return;
+    }
+    performDeleteMsg(msgId);
   };
 
   const handleSaveEditMsg = (msgId: string) => {
@@ -2079,7 +2087,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                   {activeGroup ? activeGroup.name : '그룹'}
                 </h1>
                 {activeGroup && (
-                  <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] truncate">
+                  <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6] truncate">
                     참여자 {activeMembers.length}명{activeWorldview ? ` · ${activeWorldview.name}` : ''}
                   </p>
                 )}
@@ -2172,7 +2180,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                       className="w-5 h-5 rounded-full shrink-0"
                     />
                   ) : (
-                    <span className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-bold flex items-center justify-center shrink-0">
+                    <span className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 text-[12px] font-bold flex items-center justify-center shrink-0">
                       {char.name.slice(0, 1)}
                     </span>
                   )}
@@ -2184,7 +2192,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                   type="button"
                   disabled={isSending}
                   onClick={() => void runCharacterTurns(activeGroup, undefined, 1)}
-                  className="kora-press h-8 px-3 rounded-full bg-[var(--kora-tonal-bg)] text-[var(--kora-tonal-text)] text-[11px] font-semibold leading-none inline-flex items-center justify-center whitespace-nowrap shrink-0 disabled:opacity-45"
+                  className="kora-press h-8 px-3 rounded-full bg-[var(--kora-tonal-bg)] text-[var(--kora-tonal-text)] text-[12px] font-semibold leading-none inline-flex items-center justify-center whitespace-nowrap shrink-0 disabled:opacity-45"
                 >
                   + 이어 말하기
                 </button>
@@ -2245,7 +2253,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
             <div className="kora-surface rounded-3xl p-4 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="space-y-1">
-                  <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-between">
+                  <label className="text-[12px] font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-between">
                     <span>공유 세계관</span>
                     <button
                       type="button"
@@ -2277,7 +2285,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                 </div>
 
                 <div className="space-y-1">
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300">
                     발언 순서 방식
                   </label>
                   <select
@@ -2298,7 +2306,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                 </div>
 
                 <div className="space-y-1">
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300">
                     한 턴에 이어 말할 캐릭터 수
                   </label>
                   <select
@@ -2320,7 +2328,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
               </div>
 
               <div className="space-y-1">
-                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300">
                   전역 프리셋 (모든 RONA 채팅 공통)
                 </label>
                 <select
@@ -2612,13 +2620,13 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                             }`
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-3 text-[11px]">
+                      <div className="flex items-center justify-between gap-3 text-[12px]">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="font-bold text-slate-900 dark:text-white truncate">
                             {msg.speakerName}
                           </span>
                           {!isUser && settings.showModelBadge !== false && msg.modelUsed && (
-                            <span className="text-[10px] font-mono text-slate-400 truncate max-w-[120px]">
+                            <span className="text-[12px] font-mono text-slate-400 truncate max-w-[120px]">
                               · {msg.modelUsed}
                             </span>
                           )}
@@ -2666,7 +2674,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                                   [msg.id]: !prev[msg.id],
                                 }))
                               }
-                              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/[0.06] dark:bg-white/[0.06] hover:bg-slate-900/[0.10] dark:hover:bg-white/[0.11] border border-slate-300/40 dark:border-white/[0.1] text-[11px] font-semibold text-slate-600 dark:text-slate-300 transition-colors"
+                              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/[0.06] dark:bg-white/[0.06] hover:bg-slate-900/[0.10] dark:hover:bg-white/[0.11] border border-slate-300/40 dark:border-white/[0.1] text-[12px] font-semibold text-slate-600 dark:text-slate-300 transition-colors"
                             >
                               <Sparkles className="w-3 h-3 text-[#3B9EFF]" />
                               <span>{isOpen ? '추론 과정 숨기기' : '추론 과정 보기'}</span>
@@ -2700,14 +2708,14 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                             <button
                               type="button"
                               onClick={() => setEditingMsgId(null)}
-                              className="kora-btn-glass min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium leading-none inline-flex items-center justify-center whitespace-nowrap shrink-0"
+                              className="kora-btn-glass min-h-[30px] px-2.5 rounded-lg text-[12px] font-medium leading-none inline-flex items-center justify-center whitespace-nowrap shrink-0"
                             >
                               취소
                             </button>
                             <button
                               type="button"
                               onClick={() => handleSaveEditMsg(msg.id)}
-                              className="kora-btn-primary min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold leading-none inline-flex items-center justify-center whitespace-nowrap shrink-0"
+                              className="kora-btn-primary min-h-[30px] px-2.5 rounded-lg text-[12px] font-semibold leading-none inline-flex items-center justify-center whitespace-nowrap shrink-0"
                             >
                               저장
                             </button>
@@ -2860,7 +2868,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
         {activeGroup && (
           <section className="pb-[max(0.5rem,var(--safe-bottom))] shrink-0 space-y-2">
             {!hasLlmReady && (
-              <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-amber-600 dark:text-amber-300">
+              <div className="flex items-center justify-between gap-2 px-1 text-[12px] text-amber-600 dark:text-amber-300">
                 <span>연결된 LLM 모델이 없습니다. API 또는 로컬 모델을 연결해 주세요.</span>
                 <div className="flex items-center gap-2 shrink-0">
                   <button
@@ -2898,7 +2906,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                       <X className="w-3 h-3" />
                     </button>
                   </div>
-                  <span className="text-[11px] text-[var(--kora-accent-text)] font-semibold truncate">
+                  <span className="text-[12px] text-[var(--kora-accent-text)] font-semibold truncate">
                     이미지 첨부됨 · 비전 모델 전송
                   </span>
                 </div>
@@ -2916,7 +2924,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
             {mlKitToast && (
               <div
                 data-testid="kora-mlkit-notice-banner"
-                className="rounded-xl border border-sky-500/30 bg-sky-500/12 backdrop-blur-md px-3 py-1.5 text-[11px] text-sky-800 dark:text-sky-200 flex items-center justify-between gap-2"
+                className="rounded-xl border border-sky-500/30 bg-sky-500/12 backdrop-blur-md px-3 py-1.5 text-[12px] text-sky-800 dark:text-sky-200 flex items-center justify-between gap-2"
               >
                 <span className="leading-snug min-w-0 flex-1">{mlKitToast}</span>
                 <div className="flex items-center gap-2 shrink-0">
@@ -2927,7 +2935,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                         setMlKitToast(null);
                         onOpenAiCore();
                       }}
-                      className="text-[10.5px] font-semibold text-sky-700 dark:text-sky-300 hover:underline whitespace-nowrap"
+                      className="text-[12px] font-semibold text-sky-700 dark:text-sky-300 hover:underline whitespace-nowrap"
                     >
                       AI Core 열기
                     </button>
@@ -2935,7 +2943,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setMlKitToast(null)}
-                    className="text-[10.5px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    className="text-[12px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
                   >
                     닫기
                   </button>
@@ -2943,7 +2951,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
               </div>
             )}
             {quickGroupImageDesc && (
-              <div className="rounded-2xl border border-sky-500/25 bg-sky-500/10 backdrop-blur-md px-3 py-2 text-[11.5px] text-slate-800 dark:text-slate-100 space-y-1.5">
+              <div className="rounded-2xl border border-sky-500/25 bg-sky-500/10 backdrop-blur-md px-3 py-2 text-[12px] text-slate-800 dark:text-slate-100 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-sky-700 dark:text-sky-300">
                     ML Kit 이미지 설명
@@ -2960,14 +2968,14 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                         setInputText(nextVal);
                         showMlKitToast('입력창에 이미지 설명을 삽입했습니다.');
                       }}
-                      className="text-[10.5px] text-sky-600 dark:text-sky-300 hover:underline"
+                      className="text-[12px] text-sky-600 dark:text-sky-300 hover:underline"
                     >
                       입력창에 삽입
                     </button>
                     <button
                       type="button"
                       onClick={() => setQuickGroupImageDesc(null)}
-                      className="text-[10.5px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                      className="text-[12px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
                     >
                       닫기
                     </button>
@@ -2977,7 +2985,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
               </div>
             )}
             {quickGroupSummary && (
-              <div className="rounded-2xl border border-sky-500/25 bg-sky-500/10 backdrop-blur-md px-3 py-2 text-[11.5px] text-slate-800 dark:text-slate-100 space-y-1">
+              <div className="rounded-2xl border border-sky-500/25 bg-sky-500/10 backdrop-blur-md px-3 py-2 text-[12px] text-slate-800 dark:text-slate-100 space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-sky-700 dark:text-sky-300">
                     ML Kit 다자 대화 핵심 요약
@@ -2985,7 +2993,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setQuickGroupSummary(null)}
-                    className="text-[10.5px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    className="text-[12px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
                   >
                     닫기
                   </button>
@@ -3150,7 +3158,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
             <div className="flex-1 overflow-y-auto px-4 pb-3 space-y-4">
               {hasPcServerConfigured(settings) && (
                 <div className="space-y-1.5">
-                  <p className="px-2 text-[11px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
+                  <p className="px-2 text-[12px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
                     PC 서버
                   </p>
                   <button
@@ -3166,7 +3174,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide">
+                      <span className="inline-flex items-center gap-1 text-[12px] font-bold uppercase tracking-wide">
                         <Server className="w-3 h-3 text-sky-500 shrink-0" />
                         Server
                       </span>
@@ -3182,7 +3190,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
               )}
               {localLlms.length > 0 && Boolean(settings.llmBaseUrl.trim()) && (
                 <div className="space-y-1.5">
-                  <p className="px-2 text-[11px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
+                  <p className="px-2 text-[12px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
                     1탭 빠른 전환 (원격 API ↔ 로컬 모델)
                   </p>
                   <div className="grid grid-cols-2 gap-2">
@@ -3207,7 +3215,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1">
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide">
+                            <span className="inline-flex items-center gap-1 text-[12px] font-bold uppercase tracking-wide">
                               <Globe className="w-3 h-3 text-emerald-500 shrink-0" />
                               원격 API
                             </span>
@@ -3244,7 +3252,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1">
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide">
+                            <span className="inline-flex items-center gap-1 text-[12px] font-bold uppercase tracking-wide">
                               <Cpu className="w-3 h-3 text-[#3B9EFF] shrink-0" />
                               {isLiteRt ? 'LiteRT-LM' : 'llama.cpp'}
                             </span>
@@ -3261,7 +3269,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
               )}
               {isNativeAndroidApp() && (
                 <div className="space-y-1.5">
-                  <p className="px-2 text-[11px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
+                  <p className="px-2 text-[12px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
                     Android 시스템 온디바이스
                   </p>
                   <button
@@ -3286,7 +3294,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
               )}
               {localLlms.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="px-2 text-[11px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
+                  <p className="px-2 text-[12px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
                     로컬 모델
                   </p>
                   {localLlms.map((lm) => {
@@ -3315,7 +3323,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                       >
                         <div className="min-w-0 flex items-center gap-2">
                           <span className="text-xs sm:text-sm truncate">{lm.name || lm.fileName}</span>
-                          <span className="px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/[0.07] text-[10px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                          <span className="px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/[0.07] text-[12px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
                             {isLiteRt ? 'LiteRT' : 'GGUF'}
                           </span>
                         </div>
@@ -3330,7 +3338,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                 (settings.llmFetchedModels.length > 0 ||
                   Boolean(settings.llmModelName.trim() && !/\.(gguf|litertlm|task)$/i.test(settings.llmModelName))) && (
                   <div className="space-y-1.5">
-                    <p className="px-2 text-[11px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
+                    <p className="px-2 text-[12px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
                       API 모델
                     </p>
                     {Array.from(
@@ -3456,7 +3464,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
             <div className="overflow-y-auto px-4 pb-3 space-y-3">
               {groupSessions.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="px-2 text-[11px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
+                  <p className="px-2 text-[12px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
                     대화방 전환
                   </p>
                   {groupSessions.map((g) => (
@@ -3684,6 +3692,52 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
         currentImageUrl={pendingImage || undefined}
         settings={settings}
       />
+
+      {pendingDeleteMsgId && (
+        <div
+          data-testid="group-delete-confirm-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="메시지 삭제 확인"
+          onClick={() => setPendingDeleteMsgId(null)}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="kora-glass-modal w-full max-w-xs rounded-2xl p-5 space-y-4 border border-[var(--kora-border-strong)] shadow-2xl"
+          >
+            <div className="space-y-1">
+              <h3 className="text-[15px] font-semibold text-[var(--kora-text)]">
+                메시지 삭제
+              </h3>
+              <p className="text-[13px] text-[var(--kora-text-secondary)] leading-relaxed">
+                이 메시지를 삭제할까요?
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteMsgId(null)}
+                className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-[13px] font-semibold text-[var(--kora-text)] whitespace-nowrap"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                data-testid="group-delete-confirm-accept"
+                onClick={() => {
+                  const target = pendingDeleteMsgId;
+                  setPendingDeleteMsgId(null);
+                  performDeleteMsg(target);
+                }}
+                className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-danger)] text-white text-[13px] font-semibold whitespace-nowrap hover:brightness-110 transition-all"
+              >
+                삭제
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

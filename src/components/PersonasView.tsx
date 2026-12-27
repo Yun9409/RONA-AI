@@ -769,8 +769,8 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
 
       {/* Sticky Aurora Glass Header */}
       <header className="sticky top-0 z-30 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
-        <div className="max-w-5xl mx-auto h-13 px-3 sm:px-5 flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1 min-w-0 shrink-0">
+        <div className="max-w-5xl mx-auto h-13 px-2.5 sm:px-5 flex items-center justify-between gap-1 sm:gap-2">
+          <div className="flex items-center gap-0.5 sm:gap-1 min-w-0 shrink-0">
             <button
               type="button"
               onClick={onBack}
@@ -779,7 +779,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
-            <h1 className="text-[15px] font-semibold text-[var(--kora-text)] whitespace-nowrap">
+            <h1 className="text-[14px] sm:text-[15px] font-semibold text-[var(--kora-text)] whitespace-nowrap">
               페르소나
             </h1>
             {characters.length > 0 && (
@@ -789,7 +789,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {/* View Mode 2-Step Segmented Toggle: 카드 보기 ↔ 모아보기 */}
             <div
               role="tablist"
@@ -803,7 +803,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                 aria-selected={viewMode === 'deck'}
                 data-testid="personas-view-deck-btn"
                 onClick={() => setViewMode('deck')}
-                className={`min-h-[38px] px-2.5 rounded-[9px] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                className={`min-h-[38px] px-1.5 sm:px-2.5 rounded-[9px] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
                   viewMode === 'deck'
                     ? 'bg-[var(--kora-surface-modal)] dark:bg-white/[0.15] text-[var(--kora-accent-text)] shadow-xs'
                     : 'text-[var(--kora-text-muted)] hover:text-[var(--kora-text)]'
@@ -818,7 +818,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                 aria-selected={viewMode === 'grid'}
                 data-testid="personas-view-grid-btn"
                 onClick={() => setViewMode('grid')}
-                className={`min-h-[38px] px-2.5 rounded-[9px] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                className={`min-h-[38px] px-1.5 sm:px-2.5 rounded-[9px] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
                   viewMode === 'grid'
                     ? 'bg-[var(--kora-surface-modal)] dark:bg-white/[0.15] text-[var(--kora-accent-text)] shadow-xs'
                     : 'text-[var(--kora-text-muted)] hover:text-[var(--kora-text)]'
@@ -834,9 +834,9 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
               type="button"
               data-testid="personas-ai-consult-btn"
               onClick={onOpenWorkshopAiConsult}
-              className="min-h-[38px] px-2.5 rounded-lg text-[12.5px] font-semibold bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] hover:brightness-105 inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-all"
+              className="min-h-[38px] px-2 sm:px-2.5 rounded-lg text-[12px] sm:text-[12.5px] font-semibold bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] hover:brightness-105 inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-all"
             >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <Sparkles className="hidden min-[390px]:block w-3.5 h-3.5 shrink-0" />
               <span className="hidden min-[440px]:inline">AI 상담 제작</span>
               <span className="min-[440px]:hidden">AI 제작</span>
             </button>

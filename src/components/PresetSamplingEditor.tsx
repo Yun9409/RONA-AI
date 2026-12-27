@@ -183,12 +183,12 @@ export const PresetSamplingEditor: React.FC<PresetSamplingEditorProps> = ({
   };
 
   const inputClass = compact
-    ? 'kora-input w-full h-8 px-2.5 rounded-lg text-[11px] font-mono tabular-nums text-slate-900 dark:text-slate-100'
+    ? 'kora-input w-full h-8 px-2.5 rounded-lg text-[12px] font-mono tabular-nums text-slate-900 dark:text-slate-100'
     : 'kora-input w-full h-9 px-2.5 rounded-xl text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100';
 
   const labelClass = compact
-    ? 'flex items-center justify-between gap-1 text-[10px] font-medium text-slate-600 dark:text-slate-400'
-    : 'flex items-center justify-between gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-400';
+    ? 'flex items-center justify-between gap-1 text-[12px] font-medium text-slate-600 dark:text-slate-400'
+    : 'flex items-center justify-between gap-1 text-[12px] font-medium text-slate-600 dark:text-slate-400';
 
   return (
     <div
@@ -210,7 +210,7 @@ export const PresetSamplingEditor: React.FC<PresetSamplingEditorProps> = ({
           <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 shrink-0">
             프리셋 세부 설정 (샘플링)
           </span>
-          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+          <span className="text-[12px] font-mono text-slate-500 dark:text-slate-400 truncate">
             {summaryText}
           </span>
         </div>
@@ -228,14 +228,14 @@ export const PresetSamplingEditor: React.FC<PresetSamplingEditorProps> = ({
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+            <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-snug">
               비워두면 전역 설정을 따르며, <code className="font-mono">0</code>(Rep/Top-K/Min-P)은 원격 API 요청에서 안전 생략됩니다.
             </p>
             <button
               type="button"
               onClick={handleRestoreOriginal}
               disabled={!canRestore}
-              className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-45"
+              className="kora-btn-glass h-7 px-2.5 rounded-lg text-[12px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-45"
             >
               <RotateCcw className="w-3 h-3 text-[#3B9EFF]" />
               {orig ? '기본값/원본 복원' : '기본값 복원'}
@@ -246,7 +246,7 @@ export const PresetSamplingEditor: React.FC<PresetSamplingEditorProps> = ({
             <div className="space-y-1">
               <label className={labelClass}>
                 <span>Temperature</span>
-                <span className="text-[10px] opacity-70">0~2</span>
+                <span className="text-[12px] opacity-70">0~2</span>
               </label>
               <OptionalNumericInput
                 value={ov?.temperature}
@@ -265,9 +265,9 @@ export const PresetSamplingEditor: React.FC<PresetSamplingEditorProps> = ({
               <label className={labelClass}>
                 <span>Repetition Penalty</span>
                 {ov?.repeatPenalty === 0 ? (
-                  <span className="text-[10px] text-amber-600 dark:text-amber-300">생략</span>
+                  <span className="text-[12px] text-amber-600 dark:text-amber-300">생략</span>
                 ) : (
-                  <span className="text-[10px] opacity-70">0/0.01~2</span>
+                  <span className="text-[12px] opacity-70">0/0.01~2</span>
                 )}
               </label>
               <OptionalNumericInput
@@ -288,7 +288,7 @@ export const PresetSamplingEditor: React.FC<PresetSamplingEditorProps> = ({
             <div className="space-y-1">
               <label className={labelClass}>
                 <span>Top-P</span>
-                <span className="text-[10px] opacity-70">0.01~1</span>
+                <span className="text-[12px] opacity-70">0.01~1</span>
               </label>
               <OptionalNumericInput
                 value={ov?.topP}
@@ -307,9 +307,9 @@ export const PresetSamplingEditor: React.FC<PresetSamplingEditorProps> = ({
               <label className={labelClass}>
                 <span>Top-K</span>
                 {ov?.topK === 0 ? (
-                  <span className="text-[10px] text-amber-600 dark:text-amber-300">생략</span>
+                  <span className="text-[12px] text-amber-600 dark:text-amber-300">생략</span>
                 ) : (
-                  <span className="text-[10px] opacity-70">0/정수</span>
+                  <span className="text-[12px] opacity-70">0/정수</span>
                 )}
               </label>
               <OptionalNumericInput
@@ -330,9 +330,9 @@ export const PresetSamplingEditor: React.FC<PresetSamplingEditorProps> = ({
               <label className={labelClass}>
                 <span>Min-P</span>
                 {ov?.minP === 0 ? (
-                  <span className="text-[10px] text-amber-600 dark:text-amber-300">생략</span>
+                  <span className="text-[12px] text-amber-600 dark:text-amber-300">생략</span>
                 ) : (
-                  <span className="text-[10px] opacity-70">0/0.01~1</span>
+                  <span className="text-[12px] opacity-70">0/0.01~1</span>
                 )}
               </label>
               <OptionalNumericInput
@@ -353,7 +353,7 @@ export const PresetSamplingEditor: React.FC<PresetSamplingEditorProps> = ({
             <div className="space-y-1">
               <label className={labelClass}>
                 <span>Frequency Penalty</span>
-                <span className="text-[10px] opacity-70">-2~2</span>
+                <span className="text-[12px] opacity-70">-2~2</span>
               </label>
               <OptionalNumericInput
                 value={ov?.frequencyPenalty}
@@ -371,7 +371,7 @@ export const PresetSamplingEditor: React.FC<PresetSamplingEditorProps> = ({
             <div className="space-y-1">
               <label className={labelClass}>
                 <span>Presence Penalty</span>
-                <span className="text-[10px] opacity-70">-2~2</span>
+                <span className="text-[12px] opacity-70">-2~2</span>
               </label>
               <OptionalNumericInput
                 value={ov?.presencePenalty}
@@ -389,7 +389,7 @@ export const PresetSamplingEditor: React.FC<PresetSamplingEditorProps> = ({
             <div className="space-y-1">
               <label className={labelClass}>
                 <span>Max Tokens</span>
-                <span className="text-[10px] opacity-70">1~200k</span>
+                <span className="text-[12px] opacity-70">1~200k</span>
               </label>
               <OptionalNumericInput
                 value={ov?.maxTokens}

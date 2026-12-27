@@ -214,7 +214,7 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({
                 <p className="text-[13.5px] font-semibold text-[var(--kora-text)]">
                   전체 허용 (모든 네트워크 주소 허용)
                 </p>
-                <p className="text-[11.5px] text-[var(--kora-text-muted)] mt-0.5 leading-snug">
+                <p className="text-[12px] text-[var(--kora-text-muted)] mt-0.5 leading-snug">
                   {allowAllOrigins
                     ? '켜짐: 도메인 제한 없이 모든 네트워크 주소를 허용합니다.'
                     : '꺼짐: 아래 허용 목록에 등록된 주소만 접근할 수 있습니다.'}
@@ -246,7 +246,7 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({
               허용된 도메인 · {origins.length}개
             </h2>
             {allowAllOrigins && (
-              <span className="text-[11px] font-medium text-[var(--kora-accent-text)]">
+              <span className="text-[12px] font-medium text-[var(--kora-accent-text)]">
                 전체 허용 적용 중
               </span>
             )}
@@ -334,7 +334,7 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({
                       <p className="text-[13.5px] font-medium text-[var(--kora-text)] truncate">
                         {pack.name}
                       </p>
-                      <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                      <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
                         기본 · {pack.mounted ? '사용 중' : '꺼짐'}
                       </p>
                     </div>
@@ -365,7 +365,7 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({
                       <p className="text-[13.5px] font-medium text-[var(--kora-text)] truncate">
                         {m.name}
                       </p>
-                      <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5 tabular-nums">
+                      <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5 tabular-nums">
                         v{m.activeVersion} · {m.enabled ? '사용 중' : '꺼짐'}
                       </p>
                     </div>

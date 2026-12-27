@@ -182,7 +182,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => patchSdModel({ taeDecodeMode: opt.id })}
-                      className={`h-8 px-2.5 rounded-lg text-xs font-semibold ${
+                      className={`min-h-[38px] px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap ${
                         (selectedSdModel.taeDecodeMode || 'preview_only') === opt.id
                           ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                           : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
@@ -226,7 +226,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
                           },
                         })
                       }
-                      className={`h-8 px-2.5 rounded-lg text-xs font-semibold ${
+                      className={`min-h-[38px] px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap ${
                         active
                           ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                           : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
@@ -276,7 +276,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
                           },
                         })
                       }
-                      className={`h-8 px-2.5 rounded-lg text-xs font-semibold ${
+                      className={`min-h-[38px] px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap ${
                         active
                           ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                           : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
@@ -302,13 +302,15 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
               <span className="text-[13px] font-medium text-[var(--kora-text)]">
                 KV 캐시 양자화 (K/V)
               </span>
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 w-full">
-                {KV_OPTIONS.map((q) => (
+              <div className="grid grid-cols-6 sm:grid-cols-5 gap-1.5 w-full" data-testid="hw-accel-kv-grid">
+                {KV_OPTIONS.map((q, idx) => (
                   <button
                     key={q}
                     type="button"
                     onClick={() => onUpdateSettings({ kvCacheTypeK: q, kvCacheTypeV: q })}
-                    className={`min-h-[38px] px-2.5 rounded-lg text-[12px] font-semibold font-mono whitespace-nowrap ${
+                    className={`${
+                      idx < 3 ? 'col-span-2' : 'col-span-3'
+                    } sm:col-span-1 min-h-[38px] px-2 rounded-lg text-[12px] font-semibold font-mono whitespace-nowrap ${
                       settings.kvCacheTypeK === q && settings.kvCacheTypeV === q
                         ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'

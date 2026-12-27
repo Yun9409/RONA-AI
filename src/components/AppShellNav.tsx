@@ -177,7 +177,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                       <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
                         {t('nav.settings')}
                       </p>
-                      <p className="text-[11px] text-[var(--kora-text-muted)] line-clamp-2 leading-snug">
+                      <p className="text-[12px] text-[var(--kora-text-muted)] line-clamp-2 leading-snug">
                         기본 설정 및 연결
                       </p>
                     </div>
@@ -198,7 +198,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                       <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
                         AI 모델
                       </p>
-                      <p className="text-[11px] text-[var(--kora-text-muted)] line-clamp-2 leading-snug">
+                      <p className="text-[12px] text-[var(--kora-text-muted)] line-clamp-2 leading-snug">
                         기기 모델 및 외부 연결
                       </p>
                     </div>
@@ -219,7 +219,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                       <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
                         {t('nav.apps')}
                       </p>
-                      <p className="text-[11px] text-[var(--kora-text-muted)] line-clamp-2 leading-snug">
+                      <p className="text-[12px] text-[var(--kora-text-muted)] line-clamp-2 leading-snug">
                         미니앱 추가·관리
                       </p>
                     </div>
@@ -243,7 +243,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                       <p className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
                         테마
                       </p>
-                      <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
+                      <p className="text-[12px] text-[var(--kora-text-muted)] truncate">
                         {themeLabel}
                       </p>
                     </div>
@@ -274,7 +274,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                     </WorkspaceOutlineIcon>
                     <div className="min-w-0 flex-1">
                       <p className="text-[13px] font-semibold truncate">{t('nav.home')}</p>
-                      <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
+                      <p className="text-[12px] text-[var(--kora-text-muted)] truncate">
                         최근 대화 · 캐릭터 · 내 앱
                       </p>
                     </div>
@@ -322,7 +322,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                         )}
                         <div className="min-w-0 flex-1">
                           <p className="text-[13px] font-semibold truncate">{pack.name}</p>
-                          <p className="text-[11px] text-[var(--kora-text-muted)] truncate tabular-nums">
+                          <p className="text-[12px] text-[var(--kora-text-muted)] truncate tabular-nums">
                             {pack.kind === 'builtin_presets' && presetSummary
                               ? presetSummary
                               : pack.subtitle}
@@ -399,7 +399,7 @@ export const BottomTabDock: React.FC<BottomTabDockProps> = memo(({ activeTab, on
               >
                 <Icon className="w-[19px] h-[19px]" strokeWidth={active ? 2.1 : 1.75} />
               </span>
-              <span className={`text-[11px] leading-none ${active ? 'font-bold' : 'font-medium'}`}>
+              <span className={`text-[12px] leading-none ${active ? 'font-bold' : 'font-medium'}`}>
                 {item.label}
               </span>
             </button>

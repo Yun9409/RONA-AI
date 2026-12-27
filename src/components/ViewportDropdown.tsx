@@ -281,7 +281,7 @@ export const ViewportSelect: React.FC<ViewportSelectProps> = ({
                     onChange(opt.value);
                     setOpen(false);
                   }}
-                  className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] transition-colors ${
+                  className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors ${
                     active
                       ? 'bg-violet-600/25 text-violet-100 font-medium'
                       : 'text-zinc-200 hover:bg-zinc-800/90'
@@ -290,7 +290,7 @@ export const ViewportSelect: React.FC<ViewportSelectProps> = ({
                   <div className="min-w-0 flex-1">
                     <div className="truncate">{opt.label}</div>
                     {opt.subLabel && (
-                      <div className="truncate text-[10px] text-zinc-400">{opt.subLabel}</div>
+                      <div className="truncate text-[12px] text-zinc-400">{opt.subLabel}</div>
                     )}
                   </div>
                   {active && <Check className="w-3.5 h-3.5 shrink-0 text-violet-300" />}
@@ -419,7 +419,7 @@ export const ViewportComboInput: React.FC<ViewportComboInputProps> = ({
                   onChange(item);
                   setOpen(false);
                 }}
-                className={`w-full truncate rounded-lg px-2.5 py-1.5 text-left text-[11px] transition-colors ${
+                className={`w-full truncate rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors ${
                   item === value
                     ? 'bg-violet-600/25 text-violet-100 font-medium'
                     : 'text-zinc-200 hover:bg-zinc-800/90'

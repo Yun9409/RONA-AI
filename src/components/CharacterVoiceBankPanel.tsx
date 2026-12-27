@@ -897,7 +897,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
             <Volume2 className="w-4 h-4 text-sky-500 shrink-0" />
             <span>캐릭터 한국어 음성 · ElevenLabs 보이스 복제</span>
           </h3>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
             보이스 파일을 등록하면 ZONOS3-Mini로 복제 합성하고, 미지정 시 Supertonic-3 한국어 화자로 발화합니다.
           </p>
         </div>
@@ -931,7 +931,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
       </div>
 
       {inlineMsg && (
-        <div className="rounded-xl bg-sky-500/10 border border-sky-500/25 px-3 py-2 text-[11.5px] text-sky-700 dark:text-sky-300">
+        <div className="rounded-xl bg-sky-500/10 border border-sky-500/25 px-3 py-2 text-[12px] text-sky-700 dark:text-sky-300">
           {inlineMsg}
         </div>
       )}
@@ -939,7 +939,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
       {/* 0. 발음 테스트 문구 자동 저장 및 프리셋 바 */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+          <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
             발음 테스트 문장 · 수정 시 자동 저장
           </span>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -953,7 +953,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                     setSampleText(preset.text);
                     persistPreviewSample(preset.text);
                   }}
-                  className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold transition ${
+                  className={`h-7 px-2.5 rounded-lg text-[12px] font-semibold transition ${
                     activePreset
                       ? 'bg-sky-500/18 text-sky-700 dark:text-sky-200 border border-sky-500/45'
                       : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -983,7 +983,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
             <span>ElevenLabs 보유 보이스 전체 목록</span>
           </span>
           {voiceRouting.elevenLabsVoiceName && (
-            <span className="text-[10.5px] px-2 py-0.5 rounded-lg bg-violet-500/12 text-violet-700 dark:text-violet-200 font-semibold">
+            <span className="text-[12px] px-2 py-0.5 rounded-lg bg-violet-500/12 text-violet-700 dark:text-violet-200 font-semibold">
               전역 기본 · {voiceRouting.elevenLabsVoiceName}
             </span>
           )}
@@ -1051,7 +1051,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
           )}
 
         {elVoicesError && (
-          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-700 dark:text-rose-200">
+          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-[12px] text-rose-700 dark:text-rose-200">
             {elVoicesError}
           </div>
         )}
@@ -1063,7 +1063,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                 <button
                   type="button"
                   onClick={() => setElFilterTab('custom')}
-                  className={`h-7 px-2.5 rounded-md text-[11px] font-semibold transition ${
+                  className={`h-7 px-2.5 rounded-md text-[12px] font-semibold transition ${
                     elFilterTab === 'custom'
                       ? 'kora-btn-primary'
                       : 'text-slate-600 dark:text-slate-300'
@@ -1074,7 +1074,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                 <button
                   type="button"
                   onClick={() => setElFilterTab('all')}
-                  className={`h-7 px-2.5 rounded-md text-[11px] font-semibold transition ${
+                  className={`h-7 px-2.5 rounded-md text-[12px] font-semibold transition ${
                     elFilterTab === 'all'
                       ? 'kora-btn-primary'
                       : 'text-slate-600 dark:text-slate-300'
@@ -1096,7 +1096,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
             </div>
 
             {filteredElVoices.length === 0 ? (
-              <div className="rounded-lg border border-slate-200/60 dark:border-white/[0.06] p-3 text-center text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="rounded-lg border border-slate-200/60 dark:border-white/[0.06] p-3 text-center text-[12px] text-slate-500 dark:text-slate-400">
                 일치하는 보이스가 없습니다.
               </div>
             ) : (
@@ -1121,7 +1121,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                             {v.name}
                           </span>
                           <span
-                            className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                            className={`text-[12px] px-1.5 py-0.5 rounded font-semibold ${
                               v.isCustom
                                 ? 'bg-violet-500/15 text-violet-700 dark:text-violet-200'
                                 : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
@@ -1130,7 +1130,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                             {formatVoiceCategoryLabel(v.category, v.isCustom)}
                           </span>
                           {isEquipped && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-700 dark:text-sky-200 font-semibold">
+                            <span className="text-[12px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-700 dark:text-sky-200 font-semibold">
                               장착됨
                             </span>
                           )}
@@ -1140,7 +1140,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                         <button
                           type="button"
                           onClick={() => void handlePreviewElevenLabsVoice(v)}
-                          className="kora-btn-glass h-7 px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1"
+                          className="kora-btn-glass h-7 px-2 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1"
                         >
                           {isPlayingThis ? <Square className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3" />}
                           <span>{isPlayingThis ? '정지' : '미리듣기'}</span>
@@ -1148,7 +1148,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                         <button
                           type="button"
                           onClick={() => handleEquipElevenLabsVoice(v)}
-                          className={`h-7 px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 ${
+                          className={`h-7 px-2 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 ${
                             isEquipped ? 'kora-btn-glass text-sky-600 dark:text-sky-300' : 'kora-btn-primary'
                           }`}
                         >
@@ -1159,7 +1159,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                           type="button"
                           disabled={isCloningThis}
                           onClick={() => void handleCloneElevenLabsVoice(v)}
-                          className="kora-btn-glass h-7 px-2 rounded-lg text-[10.5px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                          className="kora-btn-glass h-7 px-2 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
                         >
                           {isCloningThis ? <Loader2 className="w-3 h-3 animate-spin" /> : <CloudDownload className="w-3 h-3" />}
                           <span>로컬 복제 저장</span>
@@ -1206,7 +1206,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
 
         {staged && (
           <div className="rounded-xl border border-sky-500/30 bg-sky-500/[0.05] p-3 space-y-2.5">
-            <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-600 dark:text-slate-300">
+            <div className="flex items-center justify-between gap-2 flex-wrap text-[12px] text-slate-600 dark:text-slate-300">
               <span className="font-semibold truncate">{stagedFileName}</span>
               <span>
                 정제 길이 {staged.durationSec.toFixed(1)}초 · 원본 {staged.originalDurationSec.toFixed(1)}초 · 게인{' '}
@@ -1226,7 +1226,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
             </div>
 
             {/* 3~15초 최적 구간 슬라이더 */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[12px]">
               <label className="space-y-1 block">
                 <span className="text-slate-600 dark:text-slate-300 font-medium">
                   시작 지점: {trimStartSec.toFixed(1)}초
@@ -1324,7 +1324,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
 
         {pullOpen && (
           <div className="pt-2 space-y-2 border-t border-slate-200/60 dark:border-white/[0.06]">
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-[12px] text-slate-500 dark:text-slate-400">
               원본 오디오와 대본을 내 목소리 보관함에 저장해 기기 로컬 엔진으로 바로 합성합니다.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1369,7 +1369,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
               type="button"
               disabled={loadingBank}
               onClick={() => void refreshVoiceBanks()}
-              className="text-[11px] font-medium text-sky-600 dark:text-sky-400 inline-flex items-center gap-1"
+              className="text-[12px] font-medium text-sky-600 dark:text-sky-400 inline-flex items-center gap-1"
             >
               <RefreshCw className={`w-3 h-3 ${loadingBank ? 'animate-spin' : ''}`} />
               <span>새로고침</span>
@@ -1404,7 +1404,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                       {v.name} · {v.durationSec.toFixed(1)}초{v.hasEmbedding ? ' · 임베딩 캐시됨' : ''}
                     </div>
                     {v.promptText && (
-                      <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                      <div className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
                         {v.promptText}
                       </div>
                     )}
@@ -1471,7 +1471,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                           type="button"
                           disabled={syncingId === lv.id}
                           onClick={() => void handleSyncLocalToPc(lv.id)}
-                          className="kora-btn-glass h-7 px-2 rounded-lg text-[10.5px] font-semibold text-sky-600 dark:text-sky-300"
+                          className="kora-btn-glass h-7 px-2 rounded-lg text-[12px] font-semibold text-sky-600 dark:text-sky-300"
                         >
                           {syncingId === lv.id ? '동기화 중' : 'PC 동기화'}
                         </button>
@@ -1495,7 +1495,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
       {/* 4. 기본 한국어 프리셋 · 발화 세부 설정 */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
         <label className="space-y-1 block">
-          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+          <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
             음성 방식
           </span>
           <select
@@ -1514,7 +1514,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
         </label>
 
         <label className="space-y-1 block">
-          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+          <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
             대사 읽기 범위
           </span>
           <select
@@ -1541,7 +1541,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
         </label>
 
         <label className="space-y-1 block">
-          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+          <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
             Supertonic-3 한국어 화자
           </span>
           <select
@@ -1564,7 +1564,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
         </label>
 
         <label className="space-y-1 block">
-          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+          <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
             말하기 속도: {(profile.speed ?? 1.0).toFixed(2)}x
           </span>
           <input
@@ -1588,7 +1588,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
             }}
             className="w-full h-9 accent-sky-500"
           />
-          <div className="flex justify-between text-[10px] text-slate-400 dark:text-slate-500 tabular-nums">
+          <div className="flex justify-between text-[12px] text-slate-400 dark:text-slate-500 tabular-nums">
             <span>0.5x 느리게</span>
             <span>1.0x 보통</span>
             <span>2.0x 빠르게</span>
@@ -1746,7 +1746,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                 <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                   감정별 추가 목소리 샘플{registeredCount > 0 ? ` · ${registeredCount}개 등록` : ''}
                 </span>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-[12px] text-slate-500 dark:text-slate-400">
                   등록하지 않아도 기본 목소리 1개로 모든 감정이 자연스럽게 동작합니다.
                 </p>
               </div>
@@ -1776,7 +1776,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                         <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 block truncate">
                           {emo.labelKo}
                         </span>
-                        <span className="text-[10px] font-mono text-slate-400">
+                        <span className="text-[12px] font-mono text-slate-400">
                           {emo.key}
                         </span>
                       </div>
@@ -1784,7 +1784,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                         aria-label={`${emo.labelKo} 감정 음성 선택`}
                         value={selectedValue}
                         onChange={(e) => handleAssignExistingVoice(emo.key, e.target.value)}
-                        className="kora-input h-8 px-2 rounded-lg text-[11px] text-slate-800 dark:text-slate-100 max-w-[165px]"
+                        className="kora-input h-8 px-2 rounded-lg text-[12px] text-slate-800 dark:text-slate-100 max-w-[165px]"
                       >
                         <option value="">기본 목소리 사용</option>
                         {localVoices.map((lv) => (
@@ -1807,7 +1807,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                           pendingEmotionUploadKeyRef.current = emo.key;
                           emotionSampleFileRef.current?.click();
                         }}
-                        className="kora-btn-glass h-8 px-2 rounded-lg text-[11px] font-medium text-sky-600 dark:text-sky-300 inline-flex items-center gap-1 shrink-0"
+                        className="kora-btn-glass h-8 px-2 rounded-lg text-[12px] font-medium text-sky-600 dark:text-sky-300 inline-flex items-center gap-1 shrink-0"
                       >
                         {isBusy ? (
                           <Loader2 className="w-3 h-3 animate-spin" />

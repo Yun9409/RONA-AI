@@ -575,7 +575,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
             <h2 className="text-sm font-bold text-slate-900 dark:text-white truncate">
               모델 선택
             </h2>
-            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+            <span className="text-[12px] font-mono text-slate-500 dark:text-slate-400">
               ({filteredModels.length})
             </span>
           </div>
@@ -593,7 +593,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                     hfFilter: 'sd_dit',
                   });
                 }}
-                className="kora-btn-tonal h-8 px-2.5 rounded-xl text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+                className="kora-btn-tonal h-8 px-2.5 rounded-xl text-[12px] font-semibold flex items-center gap-1 whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
                 모델 허브
@@ -602,7 +602,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
             <button
               type="button"
               onClick={handleOpenAddForm}
-              className="kora-btn-primary h-8 px-2.5 rounded-xl text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+              className="kora-btn-primary h-8 px-2.5 rounded-xl text-[12px] font-semibold flex items-center gap-1 whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               모델 추가
@@ -688,7 +688,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedTag('')}
-                  className="h-8 w-full px-2 rounded-full text-[10.5px] font-semibold bg-slate-900/10 dark:bg-white/10 text-slate-600 dark:text-slate-300 flex items-center justify-center whitespace-nowrap min-w-0"
+                  className="h-8 w-full px-2 rounded-full text-[12px] font-semibold bg-slate-900/10 dark:bg-white/10 text-slate-600 dark:text-slate-300 flex items-center justify-center whitespace-nowrap min-w-0"
                 >
                   <span className="truncate">태그 초기화</span>
                 </button>
@@ -704,7 +704,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                         prev.toLowerCase() === tag.toLowerCase() ? '' : tag
                       )
                     }
-                    className={`h-8 w-full px-2 rounded-full text-[10.5px] font-mono flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
+                    className={`h-8 w-full px-2 rounded-full text-[12px] font-mono flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                       active
                         ? 'kora-btn-primary'
                         : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -727,7 +727,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                 <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                   표시할 SD 모델이 없습니다
                 </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-[12px] text-slate-500 dark:text-slate-400">
                   [+ 모델 추가]로 DiT(기본 weightType: q4_0) 또는 Checkpoint 모델을 등록하거나 서버 목록을 새로고침하세요.
                 </p>
               </div>
@@ -857,13 +857,13 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                         {cardName}
                       </p>
                       {origFile && normalizeModelMatchKey(origFile) !== normalizeModelMatchKey(cardName) && (
-                        <p className="text-[9.5px] font-mono text-white/60 truncate">{origFile}</p>
+                        <p className="text-[12px] font-mono text-white/60 truncate">{origFile}</p>
                       )}
                       <div className="flex flex-wrap items-center gap-1">
                         {visibleTags.map((t) => (
                           <span
                             key={t}
-                            className={`px-1.5 py-0.5 rounded-md backdrop-blur-sm border text-[9.5px] font-mono ${
+                            className={`px-1.5 py-0.5 rounded-md backdrop-blur-sm border text-[12px] font-mono ${
                               t === 'sft'
                                 ? 'bg-amber-500/35 border-amber-300/60 text-amber-100 font-bold uppercase'
                                 : t === 'base'
@@ -875,7 +875,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                           </span>
                         ))}
                         {extraCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-md bg-white/15 text-[9.5px] font-mono text-white/85">
+                          <span className="px-1.5 py-0.5 rounded-md bg-white/15 text-[12px] font-mono text-white/85">
                             +{extraCount}
                           </span>
                         )}
@@ -975,7 +975,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
               {/* Architecture selector per tab */}
               {addKind === 'dit' && (
                 <div className="rounded-2xl bg-violet-500/[0.07] border border-violet-500/20 p-3 space-y-2">
-                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                  <label className="block text-[12px] font-semibold text-slate-700 dark:text-slate-200">
                     DiT 아키텍처 대분류
                   </label>
                   <ViewportSelect
@@ -992,7 +992,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                     }}
                     className="kora-input w-full h-9 px-2.5 rounded-xl text-xs text-slate-900 dark:text-white"
                   />
-                  <p className="text-[11px] text-violet-600 dark:text-violet-300">
+                  <p className="text-[12px] text-violet-600 dark:text-violet-300">
                     DiT 등록 시 양자화 정밀도(weightType)가 기본 <span className="font-mono font-semibold">q4_0</span>으로 지정되며, 이미 등록된 같은 계열의 인코더·VAE가 있으면 자동으로 재사용합니다. (.safetensors/.ckpt 등록 시 기기 sd-cli가 GGUF로 자동 변환합니다.)
                   </p>
                 </div>
@@ -1000,7 +1000,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
 
               {addKind === 'checkpoint' && (
                 <div className="space-y-1.5">
-                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300">
                     체크포인트 아키텍처
                   </label>
                   <div className="grid grid-cols-2 gap-1.5">
@@ -1019,7 +1019,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                         }`}
                       >
                         <p className="text-xs font-bold">{opt.label}</p>
-                        <p className="text-[10px] opacity-80">{opt.desc}</p>
+                        <p className="text-[12px] opacity-80">{opt.desc}</p>
                       </button>
                     ))}
                   </div>
@@ -1027,7 +1027,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
               )}
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   모델 표시 이름
                 </label>
                 <input
@@ -1048,7 +1048,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
               {addKind !== 'api' ? (
                 <>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                       {addKind === 'dit' ? 'Diffusion 모델 파일' : 'Checkpoint 파일'}
                     </label>
                     <div className="flex items-center gap-1.5">
@@ -1067,7 +1067,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                         type="button"
                         disabled={pickingAddFile}
                         onClick={() => void handlePickAddModelFile()}
-                        className="kora-btn-glass h-9 px-2.5 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-50"
+                        className="kora-btn-glass h-9 px-2.5 rounded-xl text-[12px] font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-50"
                       >
                         {pickingAddFile ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3B9EFF]" />
@@ -1078,26 +1078,26 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                       </button>
                     </div>
                     {pickAddError && (
-                      <p className="mt-1 text-[11px] text-rose-500">{pickAddError}</p>
+                      <p className="mt-1 text-[12px] text-rose-500">{pickAddError}</p>
                     )}
                   </div>
 
                   {/* Truthful per-slot encoder, tokenizer & VAE status + picker */}
                   <div className="rounded-2xl bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/[0.08] p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                      <span className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
                         계열 인코더 · 토크나이저 · VAE
                       </span>
                       {missingPreview.missingLabels.length > 0 ? (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                        <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-300">
                           미등록 — 파일 선택 필요
                         </span>
                       ) : addKind === 'checkpoint' && !autoPairedPreview.vaePath ? (
-                        <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                        <span className="text-[12px] text-slate-500 dark:text-slate-400">
                           기본 VAE 사용 (외부 VAE 미등록)
                         </span>
                       ) : (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
+                        <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
                           계열 파일 연결됨
                         </span>
                       )}
@@ -1120,22 +1120,22 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5">
-                                <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate">
+                                <span className="text-[12px] font-semibold text-slate-700 dark:text-slate-200 truncate">
                                   {slot.label}
                                 </span>
                                 {resolvedVal && !isManual && (
-                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-medium bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF] shrink-0">
+                                  <span className="px-1.5 py-0.2 rounded text-[12px] font-medium bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF] shrink-0">
                                     보관함/계열 재사용
                                   </span>
                                 )}
                               </div>
                               {resolvedVal ? (
-                                <p className="text-[10.5px] font-mono text-emerald-600 dark:text-emerald-300 truncate">
+                                <p className="text-[12px] font-mono text-emerald-600 dark:text-emerald-300 truncate">
                                   {stripModelFileExtension(resolvedVal)}
                                 </p>
                               ) : (
                                 <p
-                                  className={`text-[10.5px] truncate ${
+                                  className={`text-[12px] truncate ${
                                     showRequiredMissing
                                       ? 'font-semibold text-amber-600 dark:text-amber-300'
                                       : 'text-slate-400'
@@ -1151,7 +1151,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                               type="button"
                               disabled={Boolean(pickingAddFile || pickingSlotKey)}
                               onClick={() => void handlePickAddSlotFile(slot)}
-                              className="kora-btn-glass h-7 px-2 rounded-lg text-[10.5px] font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-50"
+                              className="kora-btn-glass h-7 px-2 rounded-lg text-[12px] font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-50"
                             >
                               {busy ? (
                                 <Loader2 className="w-3 h-3 animate-spin text-[#3B9EFF]" />
@@ -1172,13 +1172,13 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                         setAddSlotPaths((prev) => ({ ...prev, vaePath: e.target.value }))
                       }
                       placeholder="수동 VAE 경로 직접 입력"
-                      className="kora-input w-full h-8 px-2.5 rounded-lg text-[11px] font-mono text-slate-900 dark:text-white"
+                      className="kora-input w-full h-8 px-2.5 rounded-lg text-[12px] font-mono text-slate-900 dark:text-white"
                     />
                   </div>
 
                   <div className="space-y-1.5">
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                         로드 정밀도
                       </label>
                       <ViewportSelect
@@ -1192,11 +1192,11 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                         className="kora-input w-full h-9 px-2.5 rounded-xl text-xs font-mono text-slate-900 dark:text-white"
                       />
                     </div>
-                    <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                    <p className="text-[12px] text-slate-500 dark:text-slate-400">
                       ※ q4_0·q8_0 등 GGUF 양자화 포맷 선택 시 기기 sd-cli가 등록/실행 단계에서 .gguf 파일로 자동 변환합니다. (f16·bf16·default는 런타임 로드 옵션으로 적용됩니다.)
                     </p>
                     {convertAddProgress && (
-                      <div className="flex items-center gap-2 rounded-xl border border-[#3B9EFF]/35 bg-[#3B9EFF]/10 px-3 py-2 text-[11px] text-[#1A7FE8] dark:text-[#7CC4FF]">
+                      <div className="flex items-center gap-2 rounded-xl border border-[#3B9EFF]/35 bg-[#3B9EFF]/10 px-3 py-2 text-[12px] text-[#1A7FE8] dark:text-[#7CC4FF]">
                         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                         <span>{convertAddProgress}</span>
                       </div>
@@ -1207,7 +1207,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                 /* API Tab Fields + Body Template Preset Override */
                 <div className="space-y-3">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                       엔드포인트 URL
                     </label>
                     <input
@@ -1221,7 +1221,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                         API 키
                       </label>
                       <div className="flex items-center gap-1">
@@ -1243,7 +1243,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                       </div>
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                         API 모델명
                       </label>
                       <input
@@ -1258,10 +1258,10 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
 
                   <div className="rounded-2xl bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/[0.08] p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                      <span className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
                         본문 템플릿 (JSON override)
                       </span>
-                      <span className="text-[10px] font-mono text-slate-400">
+                      <span className="text-[12px] font-mono text-slate-400">
                         {'{{prompt}} {{negative_prompt}} {{width}} {{height}}'}
                       </span>
                     </div>
@@ -1279,7 +1279,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                                 setAddApiBodyTemplate(preset.templateJson);
                                 setApiTemplateError(null);
                               }}
-                              className={`h-8 flex-1 min-w-0 px-2.5 rounded-full text-[11px] font-semibold border flex items-center justify-center whitespace-nowrap transition-colors ${
+                              className={`h-8 flex-1 min-w-0 px-2.5 rounded-full text-[12px] font-semibold border flex items-center justify-center whitespace-nowrap transition-colors ${
                                 active
                                   ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
                                   : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -1307,10 +1307,10 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                       value={addApiBodyTemplate}
                       onChange={(e) => setAddApiBodyTemplate(e.target.value)}
                       spellCheck={false}
-                      className="kora-input w-full p-2.5 rounded-xl text-[11px] font-mono text-slate-900 dark:text-slate-100 leading-relaxed"
+                      className="kora-input w-full p-2.5 rounded-xl text-[12px] font-mono text-slate-900 dark:text-slate-100 leading-relaxed"
                     />
                     {apiTemplateError && (
-                      <p className="text-[11px] text-rose-500">{apiTemplateError}</p>
+                      <p className="text-[12px] text-rose-500">{apiTemplateError}</p>
                     )}
 
                     <div className="flex items-center gap-1.5">
@@ -1319,13 +1319,13 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                         value={newApiPresetName}
                         onChange={(e) => setNewApiPresetName(e.target.value)}
                         placeholder="새 템플릿 프리셋 이름"
-                        className="kora-input flex-1 min-w-0 h-8 px-2.5 rounded-lg text-[11px] text-slate-900 dark:text-white"
+                        className="kora-input flex-1 min-w-0 h-8 px-2.5 rounded-lg text-[12px] text-slate-900 dark:text-white"
                       />
                       <button
                         type="button"
                         disabled={!newApiPresetName.trim() || !addApiBodyTemplate.trim()}
                         onClick={handleSaveNewApiPreset}
-                        className="kora-btn-glass h-8 px-3 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-45"
+                        className="kora-btn-glass h-8 px-3 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-45"
                       >
                         프리셋 저장
                       </button>
@@ -1336,10 +1336,10 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
 
               <div className="rounded-2xl bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/[0.08] p-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
                     자동 분류 태그
                   </span>
-                  <span className="text-[10px] text-slate-400">
+                  <span className="text-[12px] text-slate-400">
                     저장·아키텍처·장치 자동 반영
                   </span>
                 </div>
@@ -1347,7 +1347,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                   {autoTagPreviewBadges.map((tag) => (
                     <span
                       key={tag}
-                      className="px-2 py-1 rounded-md bg-white/80 dark:bg-white/[0.08] border border-slate-200/70 dark:border-white/[0.1] text-[10.5px] font-mono text-slate-700 dark:text-slate-200 text-center truncate"
+                      className="px-2 py-1 rounded-md bg-white/80 dark:bg-white/[0.08] border border-slate-200/70 dark:border-white/[0.1] text-[12px] font-mono text-slate-700 dark:text-slate-200 text-center truncate"
                     >
                       {tag}
                     </span>

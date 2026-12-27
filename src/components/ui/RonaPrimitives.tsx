@@ -35,10 +35,10 @@ export function SegmentedControl<T extends string>({
   const denseFullWidth = fullWidth && options.length >= 4;
   const heightCls = fullWidth
     ? size === 'sm'
-      ? `h-8 ${denseFullWidth ? 'text-[10.5px] sm:text-[11px] px-1 sm:px-2' : 'text-[11px] px-1.5 sm:px-2.5'}`
-      : `h-9 ${denseFullWidth ? 'text-[10.5px] sm:text-xs px-1 sm:px-2' : 'text-xs px-1.5 sm:px-2.5'}`
+      ? `h-8 ${denseFullWidth ? 'text-[12px] px-1 sm:px-2' : 'text-[12px] px-1.5 sm:px-2.5'}`
+      : `h-9 ${denseFullWidth ? 'text-xs px-1 sm:px-2' : 'text-xs px-1.5 sm:px-2.5'}`
     : size === 'sm'
-      ? 'h-8 text-[11px] px-2.5'
+      ? 'h-8 text-[12px] px-2.5'
       : 'h-9 text-xs px-3';
 
   return (
@@ -98,7 +98,7 @@ export function SegmentedControl<T extends string>({
             {typeof opt.count === 'number' && (
               <span
                 className={`${
-                  denseFullWidth ? 'px-1 py-0.5 text-[9.5px] sm:text-[10px]' : 'px-1.5 py-0.5 text-[10px]'
+                  denseFullWidth ? 'px-1 py-0.5 text-[12px] sm:text-[12px]' : 'px-1.5 py-0.5 text-[12px]'
                 } rounded-md font-mono tabular-nums leading-none shrink-0 ${
                   active
                     ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
@@ -252,14 +252,14 @@ export function BottomSheetSelect<T extends string>({
                     <div className="min-w-0">
                       <p className="text-xs font-semibold truncate">{opt.label}</p>
                       {opt.description && (
-                        <p className="text-[11px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                        <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
                           {opt.description}
                         </p>
                       )}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       {opt.meta && (
-                        <span className="text-[11px] font-mono tabular-nums text-[var(--kora-text-muted)]">
+                        <span className="text-[12px] font-mono tabular-nums text-[var(--kora-text-muted)]">
                           {opt.meta}
                         </span>
                       )}
@@ -300,7 +300,7 @@ export const MetricBadge: React.FC<MetricBadgeProps> = ({
 
   return (
     <span
-      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-medium font-mono tabular-nums leading-tight whitespace-nowrap ${toneCls} ${className}`}
+      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[12px] font-medium font-mono tabular-nums leading-tight whitespace-nowrap ${toneCls} ${className}`}
     >
       {children}
     </span>

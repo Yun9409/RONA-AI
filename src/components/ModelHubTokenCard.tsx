@@ -197,7 +197,7 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
 
   return (
     <div className={compact ? 'space-y-3' : 'space-y-3.5'}>
-      <p className="text-[11.5px] text-slate-500 dark:text-slate-400 leading-relaxed">
+      <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-relaxed">
         HuggingFace 요청에는 HF 토큰만, Civitai 요청에는 Civitai 키만 엄격히 분리 전송되며 기기 암호화 저장소에 영구 보관됩니다 (백업 JSON 내보내기 시 자동 제외).
       </p>
 
@@ -209,12 +209,12 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
             <span className="text-xs font-bold text-slate-900 dark:text-white">
               HuggingFace Access Token
             </span>
-            <span className="text-[10.5px] text-slate-400 font-mono hidden sm:inline">
+            <span className="text-[12px] text-slate-400 font-mono hidden sm:inline">
               (hf_...)
             </span>
           </div>
           <span
-            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+            className={`px-2 py-0.5 rounded-full text-[12px] font-semibold ${
               cleanSavedHf
                 ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                 : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
@@ -255,7 +255,7 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
           <button
             type="button"
             onClick={handleSaveHf}
-            className="kora-btn-primary h-8 w-full px-2 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+            className="kora-btn-primary h-8 w-full px-2 rounded-xl text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
           >
             <Check className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">저장</span>
@@ -264,7 +264,7 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
             type="button"
             disabled={verifyingHf}
             onClick={() => void handleVerifyHf()}
-            className="kora-btn-glass h-8 w-full px-2 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-50"
+            className="kora-btn-glass h-8 w-full px-2 rounded-xl text-[12px] font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-50"
           >
             {verifyingHf ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3B9EFF] shrink-0" />
@@ -277,7 +277,7 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
             <button
               type="button"
               onClick={handleDeleteHf}
-              className="h-8 w-full px-2 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-300 text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+              className="h-8 w-full px-2 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-300 text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
               <Trash2 className="w-3 h-3 shrink-0" />
               <span className="truncate">삭제</span>
@@ -287,7 +287,7 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
 
         {hfFeedback && (
           <div
-            className={`px-3 py-2 rounded-xl border text-[11.5px] flex items-center gap-2 ${
+            className={`px-3 py-2 rounded-xl border text-[12px] flex items-center gap-2 ${
               hfFeedback.ok
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
                 : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
@@ -307,11 +307,11 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <Globe className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
-              <span className="text-[11.5px] font-bold text-slate-900 dark:text-white">
+              <span className="text-[12px] font-bold text-slate-900 dark:text-white">
                 HuggingFace 미러 도메인
               </span>
             </div>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-500/12 text-slate-600 dark:text-slate-300">
+            <span className="px-2 py-0.5 rounded-full text-[12px] font-medium bg-slate-500/12 text-slate-600 dark:text-slate-300">
               {cleanSavedHfMirror ? '미러 활성' : '기본 (huggingface.co)'}
             </span>
           </div>
@@ -324,7 +324,7 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
                   key={preset.label}
                   type="button"
                   onClick={() => handleApplyHfMirror(preset.value)}
-                  className={`h-8 px-2.5 rounded-xl text-[11px] font-semibold border transition-colors truncate ${
+                  className={`h-8 px-2.5 rounded-xl text-[12px] font-semibold border transition-colors truncate ${
                     selected
                       ? 'border-[#3B9EFF]/60 bg-[#3B9EFF]/14 text-slate-900 dark:text-white'
                       : 'border-slate-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-white/[0.02] text-slate-600 dark:text-slate-300'
@@ -350,19 +350,19 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
             <button
               type="button"
               onClick={() => handleApplyHfMirror(hfMirrorDraft)}
-              className="kora-btn-primary h-10 px-3 rounded-xl text-[11px] font-semibold shrink-0"
+              className="kora-btn-primary h-10 px-3 rounded-xl text-[12px] font-semibold shrink-0"
             >
               적용
             </button>
           </div>
 
-          <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug">
+          <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-snug">
             다운로드 연결이 느리거나 시간 초과가 발생하면 미러로 전환할 수 있습니다. 인증 토큰은 huggingface.co 및 직접 지정한 HTTPS 미러 호스트에만 전송됩니다.
           </p>
 
           {hfMirrorFeedback && (
             <div
-              className={`px-3 py-2 rounded-xl border text-[11px] flex items-center gap-2 ${
+              className={`px-3 py-2 rounded-xl border text-[12px] flex items-center gap-2 ${
                 hfMirrorFeedback.ok
                   ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
                   : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
@@ -387,12 +387,12 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
             <span className="text-xs font-bold text-slate-900 dark:text-white">
               Civitai API Key
             </span>
-            <span className="text-[10.5px] text-slate-400 hidden sm:inline">
+            <span className="text-[12px] text-slate-400 hidden sm:inline">
               (civitai.com 계정 API 키)
             </span>
           </div>
           <span
-            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+            className={`px-2 py-0.5 rounded-full text-[12px] font-semibold ${
               cleanSavedCivitai
                 ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                 : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
@@ -433,7 +433,7 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
           <button
             type="button"
             onClick={handleSaveCivitai}
-            className="kora-btn-primary h-8 w-full px-2 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+            className="kora-btn-primary h-8 w-full px-2 rounded-xl text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
           >
             <Check className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">저장</span>
@@ -442,7 +442,7 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
             type="button"
             disabled={verifyingCivitai}
             onClick={() => void handleVerifyCivitai()}
-            className="kora-btn-glass h-8 w-full px-2 rounded-xl text-[11px] font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-50"
+            className="kora-btn-glass h-8 w-full px-2 rounded-xl text-[12px] font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-50"
           >
             {verifyingCivitai ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3B9EFF] shrink-0" />
@@ -455,7 +455,7 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
             <button
               type="button"
               onClick={handleDeleteCivitai}
-              className="h-8 w-full px-2 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-300 text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+              className="h-8 w-full px-2 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-300 text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
               <Trash2 className="w-3 h-3 shrink-0" />
               <span className="truncate">삭제</span>
@@ -465,7 +465,7 @@ export const ModelHubTokenCard: React.FC<ModelHubTokenCardProps> = ({
 
         {civitaiFeedback && (
           <div
-            className={`px-3 py-2 rounded-xl border text-[11.5px] flex items-center gap-2 ${
+            className={`px-3 py-2 rounded-xl border text-[12px] flex items-center gap-2 ${
               civitaiFeedback.ok
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
                 : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'

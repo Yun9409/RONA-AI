@@ -375,7 +375,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                   <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                     첫 인사말 프롬프트 전송 제외
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[12px] text-slate-500 dark:text-slate-400">
                     채팅창 화면에는 첫 인사말을 유지하되 LLM 컨텍스트 전송 시 제외합니다
                   </p>
                 </div>
@@ -432,7 +432,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setGalleryPickerOpen(true)}
-                      className="h-8 w-full px-2 rounded-lg border border-[#3B9EFF]/45 bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] hover:bg-[#3B9EFF]/20 text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 transition-colors"
+                      className="h-8 w-full px-2 rounded-lg border border-[#3B9EFF]/45 bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] hover:bg-[#3B9EFF]/20 text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 transition-colors"
                     >
                       <Images className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">갤러리</span>
@@ -440,7 +440,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                     <button
                       type="button"
                       onClick={() => avatarFileInputRef.current?.click()}
-                      className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[11px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                      className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[12px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                     >
                       <Upload className="w-3 h-3 shrink-0" />
                       <span className="truncate">기기 파일</span>
@@ -449,7 +449,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                       <button
                         type="button"
                         onClick={() => onUpdateCharacter({ ...card, avatar: '' })}
-                        className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[11px] text-slate-500 hover:text-rose-500 flex items-center justify-center whitespace-nowrap min-w-0"
+                        className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[12px] text-slate-500 hover:text-rose-500 flex items-center justify-center whitespace-nowrap min-w-0"
                       >
                         <span className="truncate">제거</span>
                       </button>
@@ -563,7 +563,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                   <button
                     type="button"
                     onClick={onSyncFirstGreetingToChat}
-                    className="kora-btn-glass min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium text-[#1A7FE8] dark:text-[#7CC4FF] whitespace-nowrap shrink-0"
+                    className="kora-btn-glass min-h-[30px] px-2.5 rounded-lg text-[12px] font-medium text-[#1A7FE8] dark:text-[#7CC4FF] whitespace-nowrap shrink-0"
                   >
                     현재 채팅 첫 메시지에 반영
                   </button>
@@ -699,7 +699,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                     심층 프롬프트
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-[11px] text-slate-500">깊이:</span>
+                    <span className="text-[12px] text-slate-500">깊이:</span>
                     <div className="w-20">
                       <NumericInput
                         value={card.depthPrompt?.depth ?? 4}
@@ -784,7 +784,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                 <p className="text-xs font-medium text-slate-700 dark:text-slate-200">
                   최근 전송 대화 수 (전역 단일 설정)
                 </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-[12px] text-slate-500 dark:text-slate-400">
                   전역 단일 설정 적용 중:{' '}
                   <span className="font-semibold text-[#3B9EFF]">
                     {(settings.contextMaxHistoryMessages ?? 20) <= 0
@@ -839,7 +839,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                     <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                       리수 커스텀 UI · 에셋 렌더링
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <p className="text-[12px] text-slate-500 dark:text-slate-400">
                       카드 HTML/CSS 및 에셋 이미지 표시
                     </p>
                   </div>
@@ -858,7 +858,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                     <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                       큰 초상화 표시
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <p className="text-[12px] text-slate-500 dark:text-slate-400">
                       캐릭터 일러스트 에셋 크기 확대
                     </p>
                   </div>
@@ -877,7 +877,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                     <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                       큰따옴표 자동 제거
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <p className="text-[12px] text-slate-500 dark:text-slate-400">
                       출력 화면에서 &quot; &quot; 따옴표 제거
                     </p>
                   </div>
@@ -896,7 +896,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                     <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                       메시지 내 이미지 모두 숨김
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <p className="text-[12px] text-slate-500 dark:text-slate-400">
                       텍스트 전용 클린 모드
                     </p>
                   </div>
@@ -935,7 +935,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
               <div className="kora-glass-tile p-3 rounded-xl space-y-2.5">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   <div>
-                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                    <label className="block text-[12px] text-slate-500 dark:text-slate-400 mb-1">
                       스캔 깊이 (턴 수)
                     </label>
                     <NumericInput
@@ -948,7 +948,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                    <label className="block text-[12px] text-slate-500 dark:text-slate-400 mb-1">
                       토큰 예산
                     </label>
                     <NumericInput
@@ -1035,7 +1035,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                               <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                                 {entry.name || '(제목 없음)'}
                               </p>
-                              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                              <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
                                 {entry.alwaysActive || entry.constant
                                   ? '상시 활성'
                                   : `키: ${entry.keys.join(', ') || '(없음)'}`}{' '}
@@ -1072,7 +1072,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                           <div className="px-3 pb-3 pt-2.5 border-t border-slate-200/60 dark:border-white/[0.08] space-y-2.5 bg-white/35 dark:bg-black/20">
                             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
                               <div className="sm:col-span-2">
-                                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                                <label className="block text-[12px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                                   항목 이름
                                 </label>
                                 <input
@@ -1087,7 +1087,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                                 />
                               </div>
                               <div>
-                                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                                <label className="block text-[12px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                                   삽입 순서
                                 </label>
                                 <NumericInput
@@ -1104,7 +1104,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                                 />
                               </div>
                               <div>
-                                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                                <label className="block text-[12px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                                   발동 확률 (%)
                                 </label>
                                 <NumericInput
@@ -1123,7 +1123,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                             </div>
 
                             <div className="flex flex-wrap items-center gap-3 py-1">
-                              <label className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                              <label className="flex items-center gap-1.5 text-[12px] text-slate-600 dark:text-slate-300 cursor-pointer">
                                 <input
                                   type="checkbox"
                                   checked={Boolean(entry.alwaysActive || entry.constant)}
@@ -1138,7 +1138,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                                 상시 활성
                               </label>
 
-                              <label className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                              <label className="flex items-center gap-1.5 text-[12px] text-slate-600 dark:text-slate-300 cursor-pointer">
                                 <input
                                   type="checkbox"
                                   checked={Boolean(entry.selective)}
@@ -1152,7 +1152,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                                 2차 키워드 AND 조건
                               </label>
 
-                              <label className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                              <label className="flex items-center gap-1.5 text-[12px] text-slate-600 dark:text-slate-300 cursor-pointer">
                                 <input
                                   type="checkbox"
                                   checked={Boolean(entry.caseSensitive)}
@@ -1166,7 +1166,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                                 대소문자 구분
                               </label>
 
-                              <label className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                              <label className="flex items-center gap-1.5 text-[12px] text-slate-600 dark:text-slate-300 cursor-pointer">
                                 <input
                                   type="checkbox"
                                   checked={Boolean(entry.useRegex)}
@@ -1182,7 +1182,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                             </div>
 
                             <div>
-                              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                              <label className="block text-[12px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                                 1차 트리거 키워드 · 쉼표 구분
                               </label>
                               <CommaTokenInput
@@ -1197,7 +1197,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
 
                             {entry.selective && (
                               <div>
-                                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                                <label className="block text-[12px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                                   2차 필수 키워드 (1차 키워드와 함께 등장해야 발동 · 쉼표 구분)
                                 </label>
                                 <CommaTokenInput
@@ -1212,7 +1212,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                             )}
 
                             <div>
-                              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                              <label className="block text-[12px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                                 로어북 본문 내용
                               </label>
                               <textarea
@@ -1296,7 +1296,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                             <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                               {rx.name || '(이름 없음)'}
                             </p>
-                            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
                               [{rx.phase}] /{rx.pattern}/{rx.flags}
                             </p>
                           </div>
@@ -1327,7 +1327,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                         <div className="px-3 pb-3 pt-2.5 border-t border-slate-200/60 dark:border-white/[0.08] space-y-2.5 bg-white/35 dark:bg-black/20">
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                             <div>
-                              <label className="block text-[11px] text-slate-500 mb-1">
+                              <label className="block text-[12px] text-slate-500 mb-1">
                                 스크립트 이름
                               </label>
                               <input
@@ -1340,7 +1340,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                               />
                             </div>
                             <div>
-                              <label className="block text-[11px] text-slate-500 mb-1">
+                              <label className="block text-[12px] text-slate-500 mb-1">
                                 실행 단계
                               </label>
                               <select
@@ -1360,7 +1360,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                               </select>
                             </div>
                             <div>
-                              <label className="block text-[11px] text-slate-500 mb-1">
+                              <label className="block text-[12px] text-slate-500 mb-1">
                                 정규식 플래그
                               </label>
                               <input
@@ -1376,7 +1376,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                           </div>
 
                           <div>
-                            <label className="block text-[11px] text-slate-500 mb-1">
+                            <label className="block text-[12px] text-slate-500 mb-1">
                               검색 패턴
                             </label>
                             <textarea
@@ -1390,7 +1390,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                           </div>
 
                           <div>
-                            <label className="block text-[11px] text-slate-500 mb-1">
+                            <label className="block text-[12px] text-slate-500 mb-1">
                               치환 문자열 · CBS·HTML 지원
                             </label>
                             <textarea
@@ -1442,7 +1442,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                   <button
                     type="button"
                     onClick={handleResetScriptVarsToDefault}
-                    className="kora-btn-glass min-h-[30px] px-2.5 rounded-lg text-[11px] text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
+                    className="kora-btn-glass min-h-[30px] px-2.5 rounded-lg text-[12px] text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
                   >
                     <RotateCcw className="w-3 h-3" />
                     카드 기본값으로 복원

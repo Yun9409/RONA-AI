@@ -186,7 +186,7 @@ const ComfyFileCombobox: React.FC<ComfyFileComboboxProps> = ({
             type="button"
             onClick={() => onChange(defaultValue)}
             title="이 필드만 원본 값으로 되돌리기"
-            className="shrink-0 h-9 px-2 rounded-xl text-[10px] font-semibold kora-btn-glass text-slate-600 dark:text-slate-300"
+            className="shrink-0 h-9 px-2 rounded-xl text-[12px] font-semibold kora-btn-glass text-slate-600 dark:text-slate-300"
           >
             원복
           </button>
@@ -194,7 +194,7 @@ const ComfyFileCombobox: React.FC<ComfyFileComboboxProps> = ({
       </div>
 
       {isNotInOnlineList && (
-        <div className="flex items-center gap-1 text-[10px] text-amber-600 dark:text-amber-300 font-medium">
+        <div className="flex items-center gap-1 text-[12px] text-amber-600 dark:text-amber-300 font-medium">
           <span>PC 목록 외 직접 입력</span>
         </div>
       )}
@@ -217,11 +217,11 @@ const ComfyFileCombobox: React.FC<ComfyFileComboboxProps> = ({
 
           <div className="max-h-52 overflow-y-auto py-1">
             {choices.length === 0 ? (
-              <div className="px-3 py-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="px-3 py-2 text-[12px] text-slate-500 dark:text-slate-400">
                 동기화된 목록이 없습니다. 입력창에 파일명을 직접 입력해 주세요.
               </div>
             ) : filteredChoices.length === 0 ? (
-              <div className="px-3 py-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="px-3 py-2 text-[12px] text-slate-500 dark:text-slate-400">
                 일치하는 항목이 없습니다. 입력한 텍스트가 그대로 적용됩니다.
               </div>
             ) : (
@@ -238,7 +238,7 @@ const ComfyFileCombobox: React.FC<ComfyFileComboboxProps> = ({
                       setHasTypedSinceOpen(false);
                       setDropdownQuery('');
                     }}
-                    className={`w-full text-left px-3 py-1.5 text-[11px] font-mono break-all transition-colors ${
+                    className={`w-full text-left px-3 py-1.5 text-[12px] font-mono break-all transition-colors ${
                       selected
                         ? 'bg-[#3B9EFF]/18 text-[#1A7FE8] dark:text-[#7CC4FF] font-semibold'
                         : 'text-slate-700 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10'
@@ -300,11 +300,11 @@ const UnlimitedStrengthControl: React.FC<UnlimitedStrengthControlProps> = ({
     <div className={`space-y-1 ${disabled ? 'opacity-60' : ''}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
-          <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+          <span className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
             {label}
           </span>
           {disabled && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-500/15 text-slate-500 dark:text-slate-400 font-medium">
+            <span className="text-[12px] px-1.5 py-0.5 rounded bg-slate-500/15 text-slate-500 dark:text-slate-400 font-medium">
               전송 시 0 적용
             </span>
           )}
@@ -360,7 +360,7 @@ const UnlimitedStrengthControl: React.FC<UnlimitedStrengthControlProps> = ({
       </div>
 
       <div className="flex items-center gap-2">
-        <span className="text-[10px] font-mono text-slate-400 w-7 text-right shrink-0">
+        <span className="text-[12px] font-mono text-slate-400 w-7 text-right shrink-0">
           {activeBounds.min}
         </span>
         <input
@@ -382,7 +382,7 @@ const UnlimitedStrengthControl: React.FC<UnlimitedStrengthControlProps> = ({
           }}
           className="flex-1 accent-[#3B9EFF] cursor-pointer h-1.5"
         />
-        <span className="text-[10px] font-mono text-slate-400 w-7 shrink-0">
+        <span className="text-[12px] font-mono text-slate-400 w-7 shrink-0">
           {activeBounds.max}
         </span>
       </div>
@@ -602,11 +602,11 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
           <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
             모델 · LoRA 설정
           </span>
-          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-slate-500/12 text-slate-600 dark:text-slate-300">
+          <span className="text-[12px] font-medium px-1.5 py-0.5 rounded-full bg-slate-500/12 text-slate-600 dark:text-slate-300">
             모델 {detected.modelNodes.length} · LoRA {detected.loraNodes.length}
           </span>
           {overrideCount > 0 && (
-            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF]">
+            <span className="text-[12px] font-semibold px-1.5 py-0.5 rounded-full bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF]">
               오버라이드 {overrideCount}
             </span>
           )}
@@ -624,7 +624,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             <div className="flex items-center gap-1.5 min-w-0">
               <span
-                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                className={`text-[12px] font-semibold px-2 py-0.5 rounded-full border ${
                   syncState === 'online'
                     ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
                     : syncState === 'cache'
@@ -645,7 +645,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                 type="button"
                 disabled={syncing}
                 onClick={() => void runSync(false)}
-                className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 disabled:opacity-60"
+                className="kora-btn-glass h-8 px-2.5 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 disabled:opacity-60"
               >
                 {syncing ? (
                   <Loader2 className="w-3 h-3 animate-spin text-[#3B9EFF]" />
@@ -662,7 +662,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                     onChangeOverrides(undefined);
                     onNotice?.('워크플로우 모델·LoRA 설정을 원본 기본값으로 복원했습니다.');
                   }}
-                  className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-rose-600 dark:text-rose-300 flex items-center gap-1"
+                  className="kora-btn-glass h-8 px-2.5 rounded-xl text-[12px] font-semibold text-rose-600 dark:text-rose-300 flex items-center gap-1"
                 >
                   <RotateCcw className="w-3 h-3" />
                   워크플로우 기본값 복원
@@ -672,13 +672,13 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
           </div>
 
           {syncError && (
-            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[12px] text-amber-700 dark:text-amber-300">
               {syncError}
             </div>
           )}
 
           {!hasDetectedControls ? (
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+            <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-relaxed">
               자동 감지된 모델·CLIP·VAE 로더 또는 LoRA 노드가 없습니다. PC ComfyUI 연결 후
               [서버 목록 동기화]를 누르면 커스텀 노드 스키마까지 포함해 다시 판별합니다.
             </p>
@@ -687,7 +687,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
               {/* Model / CLIP / VAE Loaders */}
               {detected.modelNodes.length > 0 && (
                 <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  <div className="flex items-center gap-1.5 text-[12px] font-bold text-slate-600 dark:text-slate-300">
                     <Cpu className="w-3.5 h-3.5 text-[#3B9EFF]" />
                     <span>모델 · CLIP · VAE 로더</span>
                   </div>
@@ -702,15 +702,15 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                           <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
                             {node.nodeTitle}
                           </span>
-                          <span className="text-[10px] font-mono text-slate-400">
+                          <span className="text-[12px] font-mono text-slate-400">
                             #{node.nodeId}
                           </span>
                         </div>
                         <div className="flex items-center gap-1">
-                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-sky-500/12 text-sky-700 dark:text-sky-300">
+                          <span className="text-[12px] font-medium px-1.5 py-0.5 rounded bg-sky-500/12 text-sky-700 dark:text-sky-300">
                             {ROLE_LABELS[node.primaryRole]}
                           </span>
-                          <span className="text-[10px] font-mono text-slate-400 truncate max-w-[140px]">
+                          <span className="text-[12px] font-mono text-slate-400 truncate max-w-[140px]">
                             {node.classType}
                           </span>
                         </div>
@@ -728,10 +728,10 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                           return (
                             <div key={field.inputKey} className="space-y-1">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                                <span className="text-[12px] font-mono text-slate-500 dark:text-slate-400">
                                   {field.inputKey}
                                 </span>
-                                <span className="text-[10px] text-slate-400">
+                                <span className="text-[12px] text-slate-400">
                                   {ROLE_LABELS[field.role]}
                                 </span>
                               </div>
@@ -761,7 +761,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
               {/* LoRA Nodes (Patterns A, B, C) */}
               {detected.loraNodes.length > 0 && (
                 <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  <div className="flex items-center gap-1.5 text-[12px] font-bold text-slate-600 dark:text-slate-300">
                     <Layers className="w-3.5 h-3.5 text-[#3B9EFF]" />
                     <span>LoRA 노드 ({detected.loraNodes.length})</span>
                   </div>
@@ -780,12 +780,12 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                               <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
                                 {node.nodeTitle}
                               </span>
-                              <span className="text-[10px] font-mono text-slate-400">
+                              <span className="text-[12px] font-mono text-slate-400">
                                 #{node.nodeId}
                               </span>
                             </div>
                             <div className="flex items-center gap-1">
-                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-violet-500/12 text-violet-700 dark:text-violet-300">
+                              <span className="text-[12px] font-medium px-1.5 py-0.5 rounded bg-violet-500/12 text-violet-700 dark:text-violet-300">
                                 {LORA_KIND_LABELS[node.kind]}
                               </span>
                               <button
@@ -799,7 +799,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                                   };
                                   setPowerLoraSlots(node.nodeId, [...slots, nextSlot]);
                                 }}
-                                className="kora-btn-glass h-7 px-2 rounded-lg text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center gap-1"
+                                className="kora-btn-glass h-7 px-2 rounded-lg text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center gap-1"
                               >
                                 <Plus className="w-3 h-3" />
                                 LoRA 추가
@@ -808,7 +808,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                           </div>
 
                           {slots.length === 0 ? (
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            <p className="text-[12px] text-slate-500 dark:text-slate-400">
                               등록된 LoRA 항목이 없습니다. [+ LoRA 추가]로 항목을 만들 수 있습니다.
                             </p>
                           ) : (
@@ -820,7 +820,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                                 >
                                   <div className="flex items-center justify-between gap-2">
                                     <div className="flex items-center gap-1.5">
-                                      <span className="text-[10px] font-mono text-slate-400">
+                                      <span className="text-[12px] font-mono text-slate-400">
                                         lora_{idx + 1}
                                       </span>
                                       <button
@@ -831,7 +831,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                                           );
                                           setPowerLoraSlots(node.nodeId, nextSlots);
                                         }}
-                                        className={`h-6 px-2 rounded-lg text-[10px] font-bold transition-colors ${
+                                        className={`h-6 px-2 rounded-lg text-[12px] font-bold transition-colors ${
                                           slot.on
                                             ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35'
                                             : 'bg-slate-500/15 text-slate-500 dark:text-slate-400 border border-slate-300/40 dark:border-white/10'
@@ -913,12 +913,12 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                               <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
                                 {node.nodeTitle}
                               </span>
-                              <span className="text-[10px] font-mono text-slate-400">
+                              <span className="text-[12px] font-mono text-slate-400">
                                 #{node.nodeId}
                               </span>
                             </div>
                             <div className="flex items-center gap-1.5">
-                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-violet-500/12 text-violet-700 dark:text-violet-300">
+                              <span className="text-[12px] font-medium px-1.5 py-0.5 rounded bg-violet-500/12 text-violet-700 dark:text-violet-300">
                                 {LORA_KIND_LABELS[node.kind]}
                               </span>
                               <button
@@ -929,7 +929,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                                     enabled: !state.enabled,
                                   })
                                 }
-                                className={`h-6 px-2 rounded-lg text-[10px] font-bold transition-colors ${
+                                className={`h-6 px-2 rounded-lg text-[12px] font-bold transition-colors ${
                                   state.enabled
                                     ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35'
                                     : 'bg-slate-500/15 text-slate-500 dark:text-slate-400 border border-slate-300/40 dark:border-white/10'
@@ -996,11 +996,11 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                             <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
                               {node.nodeTitle}
                             </span>
-                            <span className="text-[10px] font-mono text-slate-400">
+                            <span className="text-[12px] font-mono text-slate-400">
                               #{node.nodeId}
                             </span>
                           </div>
-                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-violet-500/12 text-violet-700 dark:text-violet-300">
+                          <span className="text-[12px] font-medium px-1.5 py-0.5 rounded bg-violet-500/12 text-violet-700 dark:text-violet-300">
                             {LORA_KIND_LABELS[node.kind]} ({node.slots.length})
                           </span>
                         </div>
@@ -1019,7 +1019,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                                 className="rounded-lg border border-slate-200/60 dark:border-white/[0.06] bg-black/[0.025] dark:bg-black/20 p-2 space-y-2"
                               >
                                 <div className="flex items-center justify-between gap-2">
-                                  <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                                  <span className="text-[12px] font-mono text-slate-500 dark:text-slate-400">
                                     항목 #{slot.index} ({slot.loraKey})
                                   </span>
                                   <button
@@ -1030,7 +1030,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                                         enabled: !state.enabled,
                                       })
                                     }
-                                    className={`h-6 px-2 rounded-lg text-[10px] font-bold transition-colors ${
+                                    className={`h-6 px-2 rounded-lg text-[12px] font-bold transition-colors ${
                                       state.enabled
                                         ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35'
                                         : 'bg-slate-500/15 text-slate-500 dark:text-slate-400 border border-slate-300/40 dark:border-white/10'

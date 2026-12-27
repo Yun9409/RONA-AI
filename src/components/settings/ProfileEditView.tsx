@@ -224,7 +224,7 @@ export const ProfileEditView: React.FC<ProfileEditViewProps> = ({
                         {p.name}
                       </span>
                       {isSelected && (
-                        <span className="px-2 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[11px] font-semibold shrink-0">
+                        <span className="px-2 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold shrink-0">
                           사용 중
                         </span>
                       )}

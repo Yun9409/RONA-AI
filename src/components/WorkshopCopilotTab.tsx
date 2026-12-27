@@ -724,14 +724,14 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                       }
                       onNotify('새 AI 공방 상담을 시작합니다.');
                     }}
-                    className="h-8 px-2.5 rounded-full bg-rose-500 text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+                    className="h-8 px-2.5 rounded-full bg-rose-500 text-white text-[12px] font-semibold flex items-center gap-1 whitespace-nowrap"
                   >
                     초기화 확인
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmResetOpen(false)}
-                    className="kora-btn-glass h-8 px-2.5 rounded-full text-[11px] font-medium text-slate-600 dark:text-[#C4C7C5] whitespace-nowrap"
+                    className="kora-btn-glass h-8 px-2.5 rounded-full text-[12px] font-medium text-slate-600 dark:text-[#C4C7C5] whitespace-nowrap"
                   >
                     취소
                   </button>
@@ -741,7 +741,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={() => setConfirmResetOpen(true)}
-                  className="kora-btn-glass h-8 px-2.5 rounded-full text-[11px] font-medium text-slate-600 dark:text-[#C4C7C5] flex items-center gap-1 whitespace-nowrap"
+                  className="kora-btn-glass h-8 px-2.5 rounded-full text-[12px] font-medium text-slate-600 dark:text-[#C4C7C5] flex items-center gap-1 whitespace-nowrap"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>새 상담</span>
@@ -751,7 +751,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-[#9AA0A6] px-1">
+        <div className="flex flex-wrap items-center gap-2 text-[12px] text-slate-500 dark:text-[#9AA0A6] px-1">
           <span>
             대상:{' '}
             <strong className="text-slate-800 dark:text-[#E3E3E3]">
@@ -841,7 +841,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                         type="button"
                         disabled={busy}
                         onClick={() => void handleResendUserMessage(msg.id)}
-                        className="kora-btn-tonal h-6 px-2.5 rounded-full text-[11px] font-semibold flex items-center gap-1 disabled:opacity-45"
+                        className="kora-btn-tonal h-6 px-2.5 rounded-full text-[12px] font-semibold flex items-center gap-1 disabled:opacity-45"
                       >
                         <RefreshCw className="w-3 h-3" />
                         <span>재전송</span>
@@ -851,7 +851,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                       type="button"
                       disabled={busy}
                       onClick={() => handleDeleteMessage(msg.id)}
-                      className="h-6 px-2 rounded-full text-[11px] text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center gap-1 transition-colors disabled:opacity-45"
+                      className="h-6 px-2 rounded-full text-[12px] text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center gap-1 transition-colors disabled:opacity-45"
                       title="메시지 삭제"
                     >
                       <Trash2 className="w-3 h-3" />
@@ -898,12 +898,12 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                       {msg.ragResult && (
                         <RagContextBadge result={msg.ragResult} label="참조" compact />
                       )}
-                      <span className="text-[10px] text-slate-400">{msg.createdAt}</span>
+                      <span className="text-[12px] text-slate-400">{msg.createdAt}</span>
                     </div>
                   </div>
                   {hasIssue && (
                     <div
-                      className={`rounded-2xl px-3 py-2 text-[11px] flex items-start gap-1.5 leading-relaxed ${
+                      className={`rounded-2xl px-3 py-2 text-[12px] flex items-start gap-1.5 leading-relaxed ${
                         isSevereIssue
                           ? 'bg-rose-500/10 text-rose-500 dark:text-rose-300'
                           : 'bg-amber-500/10 text-amber-600 dark:text-amber-300'
@@ -930,7 +930,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                         hasIssue || !prop
                           ? 'kora-btn-tonal font-semibold'
                           : 'kora-btn-glass text-slate-600 dark:text-[#C4C7C5]'
-                      } h-7 px-2.5 rounded-full text-[11px] flex items-center gap-1 disabled:opacity-45`}
+                      } h-7 px-2.5 rounded-full text-[12px] flex items-center gap-1 disabled:opacity-45`}
                     >
                       <RefreshCw className="w-3 h-3" />
                       <span>다시 받기</span>
@@ -939,7 +939,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                       type="button"
                       disabled={busy}
                       onClick={() => handleDeleteMessage(msg.id)}
-                      className={`h-7 px-2.5 rounded-full text-[11px] flex items-center gap-1 transition-colors disabled:opacity-45 ${
+                      className={`h-7 px-2.5 rounded-full text-[12px] flex items-center gap-1 transition-colors disabled:opacity-45 ${
                         hasIssue
                           ? 'bg-rose-500/15 text-rose-500 dark:text-rose-300 font-semibold hover:bg-rose-500/20'
                           : 'kora-btn-glass text-slate-500 dark:text-[#9AA0A6] hover:text-rose-400'
@@ -956,7 +956,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                   <div className="kora-surface rounded-3xl p-4 space-y-3 ring-1 ring-[var(--kora-accent)]/30">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <div className="min-w-0">
-                        <p className="text-[11px] font-semibold text-[var(--kora-accent-text)]">
+                        <p className="text-[12px] font-semibold text-[var(--kora-accent-text)]">
                           검토 카드
                         </p>
                         <h3 className="text-sm font-semibold text-slate-900 dark:text-[#E3E3E3] truncate">
@@ -976,7 +976,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                               onApplyFullProposal(prop, 'create');
                               markAllApplied(msg.id, prop);
                             }}
-                            className="kora-btn-glass h-8 w-full px-3 rounded-full text-[11px] font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                            className="kora-btn-glass h-8 w-full px-3 rounded-full text-[12px] font-semibold text-slate-700 dark:text-[#E3E3E3] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                           >
                             <UserPlus className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
                             <span className="truncate">새 캐릭터로 추가</span>
@@ -988,7 +988,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                             onApplyFullProposal(prop);
                             markAllApplied(msg.id, prop);
                           }}
-                          className="kora-btn-primary h-8 w-full px-3.5 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                          className="kora-btn-primary h-8 w-full px-3.5 rounded-full text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                         >
                           <Check className="w-3.5 h-3.5 shrink-0" />
                           <span className="truncate">전체 적용</span>
@@ -1018,7 +1018,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                           {prop.conflicts.map((c) => (
                             <div
                               key={c.id}
-                              className="text-[11px] text-amber-700 dark:text-amber-200/90 leading-relaxed"
+                              className="text-[12px] text-amber-700 dark:text-amber-200/90 leading-relaxed"
                             >
                               • <strong>{c.title}</strong>
                               {c.detail ? `: ${c.detail}` : ''}
@@ -1080,7 +1080,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                                 });
                                 markSectionApplied(msg.id, 'character', fb);
                               }}
-                              className={`h-7 px-2.5 rounded-full text-[11px] font-semibold flex items-center gap-1 shrink-0 ${
+                              className={`h-7 px-2.5 rounded-full text-[12px] font-semibold flex items-center gap-1 shrink-0 ${
                                 isApplied
                                   ? 'bg-emerald-500/15 text-emerald-500'
                                   : 'kora-btn-tonal'
@@ -1096,7 +1096,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                               {changedFields.map((f) => (
                                 <span
                                   key={f}
-                                  className="px-2 py-0.5 rounded-full bg-[var(--kora-surface-1)] text-[10px] font-medium text-slate-600 dark:text-[#C4C7C5]"
+                                  className="px-2 py-0.5 rounded-full bg-[var(--kora-surface-1)] text-[12px] font-medium text-slate-600 dark:text-[#C4C7C5]"
                                 >
                                   {f}
                                 </span>
@@ -1139,26 +1139,26 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                                 </p>
                               )}
                               {char.firstMessage && (
-                                <div className="rounded-xl bg-[var(--kora-surface-1)] p-2.5 text-[11px] whitespace-pre-wrap">
+                                <div className="rounded-xl bg-[var(--kora-surface-1)] p-2.5 text-[12px] whitespace-pre-wrap">
                                   {char.firstMessage}
                                 </div>
                               )}
                               {charFixedPrompt && (
                                 <div className="rounded-xl bg-[var(--kora-surface-1)] border border-[var(--kora-accent-border)] p-2.5 space-y-1">
-                                  <p className="text-[10.5px] font-semibold text-[var(--kora-accent-text)]">
+                                  <p className="text-[12px] font-semibold text-[var(--kora-accent-text)]">
                                     고정 프롬프트
                                   </p>
-                                  <p className="text-[11px] whitespace-pre-wrap line-clamp-6">
+                                  <p className="text-[12px] whitespace-pre-wrap line-clamp-6">
                                     {charFixedPrompt}
                                   </p>
                                 </div>
                               )}
                               {char.postHistoryInstructions && (
                                 <div className="rounded-xl bg-[var(--kora-surface-1)] p-2.5 space-y-1">
-                                  <p className="text-[10.5px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
+                                  <p className="text-[12px] font-semibold text-slate-500 dark:text-[#9AA0A6]">
                                     대화 후 지시사항
                                   </p>
-                                  <p className="text-[11px] whitespace-pre-wrap line-clamp-4">
+                                  <p className="text-[12px] whitespace-pre-wrap line-clamp-4">
                                     {char.postHistoryInstructions}
                                   </p>
                                 </div>
@@ -1201,7 +1201,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                                 onApplyWorldviewPatch(prop);
                                 markSectionApplied(msg.id, 'worldview');
                               }}
-                              className={`h-7 px-2.5 rounded-full text-[11px] font-semibold flex items-center gap-1 shrink-0 ${
+                              className={`h-7 px-2.5 rounded-full text-[12px] font-semibold flex items-center gap-1 shrink-0 ${
                                 isApplied
                                   ? 'bg-emerald-500/15 text-emerald-500'
                                   : 'kora-btn-tonal'
@@ -1218,7 +1218,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                                 <p className="whitespace-pre-wrap">{wv.description}</p>
                               )}
                               {wv.scenario && (
-                                <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6]">
+                                <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6]">
                                   기본 상황: {wv.scenario}
                                 </p>
                               )}
@@ -1256,7 +1256,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                                 [로어북 제안 #{idx + 1}] {lore.name}
                               </span>
                               <span
-                                className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${catMeta.badgeCls}`}
+                                className={`px-1.5 py-0.5 rounded-full text-[12px] font-semibold shrink-0 ${catMeta.badgeCls}`}
                               >
                                 {catMeta.label}
                               </span>
@@ -1272,7 +1272,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                                   buildCopilotApplyFeedback({ loreCount: 1 })
                                 );
                               }}
-                              className={`h-7 px-2.5 rounded-full text-[11px] font-semibold flex items-center gap-1 shrink-0 ${
+                              className={`h-7 px-2.5 rounded-full text-[12px] font-semibold flex items-center gap-1 shrink-0 ${
                                 isApplied
                                   ? 'bg-emerald-500/15 text-emerald-500'
                                   : 'kora-btn-tonal'
@@ -1283,7 +1283,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                             </button>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                          <div className="flex flex-wrap items-center gap-1 text-[12px]">
                             <span className="kora-badge">
                               {lore.target === 'worldview' ? '공유 세계관' : '캐릭터 전용'}
                             </span>
@@ -1317,7 +1317,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                         onClick={() =>
                           setInput('방금 제안에서 캐릭터 말투와 첫 메시지만 더 자연스럽게 다듬어 줘')
                         }
-                        className="kora-btn-glass h-7 px-2.5 rounded-full text-[11px] text-slate-700 dark:text-[#E3E3E3] whitespace-nowrap shrink-0"
+                        className="kora-btn-glass h-7 px-2.5 rounded-full text-[12px] text-slate-700 dark:text-[#E3E3E3] whitespace-nowrap shrink-0"
                       >
                         캐릭터 부분 수정
                       </button>
@@ -1327,7 +1327,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                         onClick={() =>
                           setInput('방금 제안에서 로어북 항목만 구체적인 키워드와 함께 보강해 줘')
                         }
-                        className="kora-btn-glass h-7 px-2.5 rounded-full text-[11px] text-slate-700 dark:text-[#E3E3E3] whitespace-nowrap shrink-0"
+                        className="kora-btn-glass h-7 px-2.5 rounded-full text-[12px] text-slate-700 dark:text-[#E3E3E3] whitespace-nowrap shrink-0"
                       >
                         로어북 보강
                       </button>
@@ -1340,7 +1340,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                               '감지된 RAG 설정 충돌·중복 경고를 해소하도록 해당 항목만 수정해 줘'
                             )
                           }
-                          className="kora-btn-tonal h-7 px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0"
+                          className="kora-btn-tonal h-7 px-2.5 rounded-full text-[12px] font-semibold whitespace-nowrap shrink-0"
                         >
                           충돌 자동 해소
                         </button>
@@ -1366,7 +1366,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
             <button
               type="button"
               onClick={handleStop}
-              className="h-7 px-2.5 rounded-full bg-rose-500/15 text-rose-400 text-[11px] font-semibold flex items-center gap-1 shrink-0"
+              className="h-7 px-2.5 rounded-full bg-rose-500/15 text-rose-400 text-[12px] font-semibold flex items-center gap-1 shrink-0"
             >
               <Square className="w-3 h-3" />
               중단

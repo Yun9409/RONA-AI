@@ -312,7 +312,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
             <h2 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
               추출된 설정으로 이미지 생성
             </h2>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+            <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
               생성 방식: {BACKEND_LABELS[settings.imageBackend] || settings.imageBackend}
             </p>
           </div>
@@ -389,7 +389,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
                 className="kora-input w-full rounded-xl p-2.5 text-xs font-mono text-slate-800 dark:text-slate-200 leading-relaxed"
               />
               {Number(cfgScale) <= 1.0 && (
-                <p className="text-[10.5px] text-amber-600 dark:text-amber-300 mt-1 leading-snug">
+                <p className="text-[12px] text-amber-600 dark:text-amber-300 mt-1 leading-snug">
                   CFG 1.0 이하에서는 부정 프롬프트가 반영되지 않습니다
                 </p>
               )}
@@ -409,7 +409,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
           {/* Generation Params Grid */}
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
             <div>
-              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+              <label className="block text-[12px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                 가로
               </label>
               <input
@@ -423,7 +423,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+              <label className="block text-[12px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                 세로
               </label>
               <input
@@ -437,7 +437,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+              <label className="block text-[12px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                 Steps
               </label>
               <input
@@ -450,7 +450,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+              <label className="block text-[12px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                 CFG Scale
               </label>
               <input
@@ -464,7 +464,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+              <label className="block text-[12px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                 Sampler
               </label>
               <select
@@ -483,7 +483,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+              <label className="block text-[12px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                 Scheduler
               </label>
               <select
@@ -505,7 +505,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
 
           {/* Seed */}
           <div>
-            <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+            <label className="block text-[12px] font-medium text-slate-500 dark:text-slate-400 mb-1">
               시드
             </label>
             <div className="flex items-center gap-2">
@@ -548,7 +548,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
                     <Cpu className="w-3.5 h-3.5 text-[#3B9EFF]" />
                     ComfyUI 모델 · LoRA 오버라이드
                   </p>
-                  <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[12px] text-slate-500 dark:text-slate-400">
                     {schemaCache
                       ? `PC 캐시 기준 (${schemaCache.fetchedAt.slice(0, 10)})`
                       : 'PC /object_info 캐시가 없으면 목록 갱신을 눌러 대조할 수 있습니다.'}
@@ -558,7 +558,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
                   type="button"
                   disabled={refreshingPc}
                   onClick={() => void handleRefreshPcCache()}
-                  className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center gap-1 shrink-0 disabled:opacity-50"
+                  className="kora-btn-glass h-8 px-2.5 rounded-lg text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center gap-1 shrink-0 disabled:opacity-50"
                 >
                   <RefreshCw className={`w-3 h-3 ${refreshingPc ? 'animate-spin' : ''}`} />
                   PC 목록 갱신
@@ -566,7 +566,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
               </div>
 
               {pcError && (
-                <p className="text-[11px] text-rose-600 dark:text-rose-400 break-words">
+                <p className="text-[12px] text-rose-600 dark:text-rose-400 break-words">
                   {pcError}
                 </p>
               )}
@@ -578,18 +578,18 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
                       key={`${row.role}-${idx}`}
                       className="rounded-lg border border-slate-200/70 dark:border-white/[0.08] bg-white/70 dark:bg-black/25 p-2.5 space-y-1.5"
                     >
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center justify-between gap-2 text-[12px]">
                         <span className="font-mono font-semibold text-slate-700 dark:text-slate-200 truncate">
                           [{row.role.toUpperCase()}] {row.extractedName}
                         </span>
                         {schemaCache && row.candidates.length > 0 && (
                           row.matchedInCache ? (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold shrink-0">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[12px] font-bold shrink-0">
                               <Check className="w-3 h-3" />
                               PC 설치됨
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold shrink-0">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[12px] font-bold shrink-0">
                               <AlertTriangle className="w-3 h-3" />
                               PC에 없음 (폴백)
                             </span>
@@ -606,7 +606,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
                               prev.map((it, i) => (i === idx ? { ...it, selectedName: val } : it))
                             );
                           }}
-                          className="kora-input w-full h-8 px-2 rounded-lg text-[11px] font-mono text-slate-900 dark:text-slate-100"
+                          className="kora-input w-full h-8 px-2 rounded-lg text-[12px] font-mono text-slate-900 dark:text-slate-100"
                         >
                           <option value="">현재 워크플로우 기본값 유지</option>
                           {!row.matchedInCache && (
@@ -628,7 +628,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
 
               {loraRows.length > 0 && (
                 <div className="space-y-2">
-                  <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1">
+                  <p className="text-[12px] font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1">
                     <Layers className="w-3 h-3 text-pink-500" />
                     LoRA ({loraRows.filter((l) => l.enabled).length}/{loraRows.length} 활성)
                   </p>
@@ -652,7 +652,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
                             }}
                             className="rounded border-slate-400"
                           />
-                          <span className="text-[11px] font-mono text-slate-800 dark:text-slate-100 truncate">
+                          <span className="text-[12px] font-mono text-slate-800 dark:text-slate-100 truncate">
                             {row.extractedName}
                           </span>
                         </label>
@@ -660,12 +660,12 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
                         <div className="flex items-center gap-1.5 shrink-0">
                           {schemaCache && loraCandidates.length > 0 && (
                             row.matchedInCache ? (
-                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[12px] font-bold">
                                 <Check className="w-2.5 h-2.5" />
                                 PC
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[12px] font-bold">
                                 <AlertTriangle className="w-2.5 h-2.5" />
                                 없음
                               </span>
@@ -685,7 +685,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
                                 )
                               );
                             }}
-                            className="kora-input w-16 h-7 px-1.5 rounded-lg text-[11px] font-mono text-center text-slate-900 dark:text-slate-100"
+                            className="kora-input w-16 h-7 px-1.5 rounded-lg text-[12px] font-mono text-center text-slate-900 dark:text-slate-100"
                           />
                         </div>
                       </div>
@@ -707,7 +707,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
                               )
                             );
                           }}
-                          className="kora-input w-full h-8 px-2 rounded-lg text-[11px] font-mono text-slate-900 dark:text-slate-100"
+                          className="kora-input w-full h-8 px-2 rounded-lg text-[12px] font-mono text-slate-900 dark:text-slate-100"
                         >
                           <option value={row.extractedName}>
                             미설치 원본 ({row.extractedName}) — 비활성 권장
@@ -736,7 +736,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
               {loraRows.map((row, idx) => (
                 <div
                   key={`${row.extractedName}-${idx}`}
-                  className="flex items-center justify-between gap-2 text-[11px]"
+                  className="flex items-center justify-between gap-2 text-[12px]"
                 >
                   <label className="flex items-center gap-2 min-w-0 cursor-pointer">
                     <input
@@ -763,7 +763,7 @@ export const ImageMetaGenerateModal: React.FC<ImageMetaGenerateModalProps> = ({
                         )
                       );
                     }}
-                    className="kora-input w-16 h-7 px-1.5 rounded-lg text-[11px] font-mono text-center"
+                    className="kora-input w-16 h-7 px-1.5 rounded-lg text-[12px] font-mono text-center"
                   />
                 </div>
               ))}

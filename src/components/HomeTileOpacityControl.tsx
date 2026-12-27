@@ -119,7 +119,7 @@ export const HomeTileOpacityControl: React.FC<HomeTileOpacityControlProps> = ({
             </span>
             <span
               data-testid="home-tile-opacity-value"
-              className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold tabular-nums bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]"
+              className="px-2 py-0.5 rounded-md text-[12px] font-mono font-semibold tabular-nums bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]"
             >
               {draft}%
             </span>
@@ -128,7 +128,7 @@ export const HomeTileOpacityControl: React.FC<HomeTileOpacityControlProps> = ({
             type="button"
             disabled={isDefault}
             onClick={handleReset}
-            className="kora-btn-glass kora-press h-7 px-2.5 rounded-lg text-[11px] font-medium text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-40"
+            className="kora-btn-glass kora-press h-7 px-2.5 rounded-lg text-[12px] font-medium text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-40"
           >
             <RotateCcw className="w-3 h-3 shrink-0" strokeWidth={1.75} />
             기본값 ({DEFAULT_HOME_TILE_OPACITY}%)
@@ -159,7 +159,7 @@ export const HomeTileOpacityControl: React.FC<HomeTileOpacityControlProps> = ({
           className="lana-range-slider w-full"
         />
 
-        <div className="flex items-center justify-between text-[10.5px] text-[var(--kora-text-muted)] tabular-nums">
+        <div className="flex items-center justify-between text-[12px] text-[var(--kora-text-muted)] tabular-nums">
           <span>투명 0%</span>
           <span>기본 {DEFAULT_HOME_TILE_OPACITY}%</span>
           <span>불투명 100%</span>
@@ -184,12 +184,12 @@ export const HomeTileOpacityControl: React.FC<HomeTileOpacityControlProps> = ({
             </label>
             <span
               data-testid="settings-tile-opacity-value"
-              className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold tabular-nums bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]"
+              className="px-2 py-0.5 rounded-md text-[12px] font-mono font-semibold tabular-nums bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]"
             >
               {draft}%
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
             홈 주요 카드와 워크스페이스 타일 배경의 투명도를 0~100%로 조절합니다.
           </p>
         </div>
@@ -198,7 +198,7 @@ export const HomeTileOpacityControl: React.FC<HomeTileOpacityControlProps> = ({
           type="button"
           disabled={isDefault}
           onClick={handleReset}
-          className="kora-btn-glass kora-press h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-40"
+          className="kora-btn-glass kora-press h-8 px-2.5 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-40"
         >
           <RotateCcw className="w-3 h-3 shrink-0" strokeWidth={1.75} />
           기본값 복원
@@ -230,7 +230,7 @@ export const HomeTileOpacityControl: React.FC<HomeTileOpacityControlProps> = ({
         className="lana-range-slider w-full"
       />
 
-      <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+      <div className="flex items-center justify-between text-[12px] text-slate-500 dark:text-slate-400 tabular-nums">
         <span>0% 투명 (배경 물결 투과)</span>
         <span>100% 불투명</span>
       </div>

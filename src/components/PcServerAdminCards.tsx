@@ -227,7 +227,7 @@ export const PcServerModelDirsCard: React.FC<AdminCardProps> = ({
       open={open}
       onOpenChange={onOpenChange}
       headerRight={
-        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-500/12 text-slate-600 dark:text-slate-300 whitespace-nowrap tabular-nums">
+        <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-slate-500/12 text-slate-600 dark:text-slate-300 whitespace-nowrap tabular-nums">
           {totalModels > 0 ? `${totalModels}개` : '경로 설정'}
         </span>
       }
@@ -247,7 +247,7 @@ export const PcServerModelDirsCard: React.FC<AdminCardProps> = ({
                   return (
                     <span
                       key={c.key}
-                      className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold tabular-nums ${
+                      className={`px-2 py-0.5 rounded-lg text-[12px] font-semibold tabular-nums ${
                         n > 0
                           ? 'bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF]'
                           : 'bg-slate-500/10 text-slate-500 dark:text-slate-400'
@@ -270,7 +270,7 @@ export const PcServerModelDirsCard: React.FC<AdminCardProps> = ({
                   type="button"
                   disabled={Boolean(busy)}
                   onClick={() => void loadConfig()}
-                  className="text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1"
+                  className="text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1"
                 >
                   <RefreshCw className={`w-3 h-3 ${busy === 'load' ? 'animate-spin' : ''}`} />
                   불러오기
@@ -297,7 +297,7 @@ export const PcServerModelDirsCard: React.FC<AdminCardProps> = ({
                   </button>
                 )}
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-[12px] text-slate-500 dark:text-slate-400">
                 `llm`, `checkpoints`, `diffusion_models`, `loras`, `vae`, `text_encoders`, `upscale_models` 하위 폴더를 자동으로 탐색합니다.
               </p>
             </div>
@@ -312,7 +312,7 @@ export const PcServerModelDirsCard: React.FC<AdminCardProps> = ({
                       <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                         {cat.label}
                       </span>
-                      <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                      <span className="text-[12px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                         {list.length}개 경로
                       </span>
                     </div>
@@ -672,7 +672,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
       onOpenChange={onOpenChange}
       headerRight={
         <span
-          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+          className={`px-2.5 py-0.5 rounded-full text-[12px] font-semibold whitespace-nowrap ${
             install?.running
               ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
               : llmRunning
@@ -707,7 +707,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold text-slate-800 dark:text-slate-100">PC LLM 엔진</span>
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap ${
+                  className={`px-2 py-0.5 rounded-full text-[12px] font-semibold whitespace-nowrap ${
                     llmRunning
                       ? isBmoeActive
                         ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
@@ -741,7 +741,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                       aria-checked={selected}
                       disabled={Boolean(busy)}
                       onClick={() => void handleEngineModeChange(val)}
-                      className={`h-9 px-2 rounded-xl text-[11px] font-semibold flex items-center justify-center text-center leading-tight transition-colors disabled:opacity-50 ${
+                      className={`h-9 px-2 rounded-xl text-[12px] font-semibold flex items-center justify-center text-center leading-tight transition-colors disabled:opacity-50 ${
                         selected
                           ? 'kora-btn-primary'
                           : 'kora-btn-glass text-slate-700 dark:text-slate-200'
@@ -752,7 +752,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                   );
                 })}
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-[12px] text-slate-500 dark:text-slate-400">
                 {engineMode === 'auto'
                   ? 'MoE 모델(GGUF expert_count > 0)은 BigMoeOnEdge CUDA, 일반 모델은 llama.cpp로 자동 전환합니다.'
                   : engineMode === 'bmoe'
@@ -760,7 +760,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                     : '모든 PC LLM 요청을 llama.cpp(llama-server)로 실행합니다.'}
               </p>
               {llmRunning && (statusData?.engine?.llm?.modelName || routingReason) && (
-                <p className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 break-words">
+                <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 break-words">
                   {statusData?.engine?.llm?.modelName ? `모델: ${statusData.engine.llm.modelName}` : ''}
                   {statusData?.engine?.llm?.modelName && routingReason ? ' · ' : ''}
                   {routingReason}
@@ -784,13 +784,13 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                     setBusy('load');
                     void refresh().finally(() => setBusy(null));
                   }}
-                  className="text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1"
+                  className="text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1"
                 >
                   <RefreshCw className={`w-3 h-3 ${busy === 'load' ? 'animate-spin' : ''}`} />
                   새로고침
                 </button>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 font-mono">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[12px] text-slate-600 dark:text-slate-300 font-mono">
                 <div className="truncate">
                   CUDA: {rt?.cuda?.source === 'system' ? '시스템' : rt?.cuda?.source === 'bundled' ? '기본 포함' : '미감지'}
                   {rt?.cuda?.version ? ` (v${rt.cuda.version})` : ''}
@@ -802,7 +802,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                     : '조회 전'}
                 </div>
               </div>
-              <div className="space-y-1 pt-1.5 border-t border-slate-200/70 dark:border-white/[0.06] text-[11px]">
+              <div className="space-y-1 pt-1.5 border-t border-slate-200/70 dark:border-white/[0.06] text-[12px]">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-slate-700 dark:text-slate-200">llama-server</span>
                   <span className={llamaReady ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 dark:text-amber-300 font-semibold'}>
@@ -810,7 +810,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                   </span>
                 </div>
                 {rt?.llamaServerPath && (
-                  <p className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                  <p className="font-mono text-[12px] text-slate-500 dark:text-slate-400 truncate">
                     {rt.llamaServerPath}
                   </p>
                 )}
@@ -835,7 +835,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                   </span>
                 </div>
                 {rt?.bmoeServerPath && (
-                  <p className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                  <p className="font-mono text-[12px] text-slate-500 dark:text-slate-400 truncate">
                     {rt.bmoeServerPath}
                   </p>
                 )}
@@ -846,7 +846,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                   </span>
                 </div>
                 {rt?.sdServerPath && (
-                  <p className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                  <p className="font-mono text-[12px] text-slate-500 dark:text-slate-400 truncate">
                     {rt.sdServerPath}
                   </p>
                 )}
@@ -855,7 +855,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
 
             {install?.running && (
               <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+                <div className="flex items-center justify-between text-[12px] text-slate-600 dark:text-slate-300 tabular-nums">
                   <span className="truncate">{install.message || install.step || '런타임 준비 중...'}</span>
                   <span className="font-mono font-semibold text-[#3B9EFF]">{install.percent}%</span>
                 </div>
@@ -958,7 +958,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                   <Terminal className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
                   <span>실시간 엔진 로그</span>
                   {logsData && (
-                    <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                    <span className="text-[12px] font-mono text-slate-500 dark:text-slate-400">
                       ({logsData.lines.length}줄)
                     </span>
                   )}
@@ -976,7 +976,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                       setBusy('logs');
                       void refreshLogs().finally(() => setBusy(null));
                     }}
-                    className="text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1 shrink-0"
+                    className="text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1 shrink-0"
                   >
                     <RefreshCw className={`w-3 h-3 ${busy === 'logs' ? 'animate-spin' : ''}`} />
                     갱신
@@ -986,7 +986,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
               {logsOpen && (
                 <div
                   data-testid="pc-server-engine-logs"
-                  className="rounded-lg bg-slate-950/90 text-slate-100 font-mono text-[10.5px] leading-relaxed p-2.5 max-h-52 overflow-y-auto whitespace-pre-wrap break-all"
+                  className="rounded-lg bg-slate-950/90 text-slate-100 font-mono text-[12px] leading-relaxed p-2.5 max-h-52 overflow-y-auto whitespace-pre-wrap break-all"
                 >
                   {logsData && logsData.lines.length > 0 ? (
                     logsData.lines.join('\n')
@@ -1123,7 +1123,7 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
       onOpenChange={onOpenChange}
       headerRight={
         <span
-          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+          className={`px-2.5 py-0.5 rounded-full text-[12px] font-semibold whitespace-nowrap ${
             authEnabled
               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
               : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
@@ -1142,7 +1142,7 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div className="space-y-1 min-w-0">
-                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300">
                   바인드 주소 (host)
                 </label>
                 <input
@@ -1155,7 +1155,7 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
                 />
               </div>
               <div className="space-y-1 min-w-0">
-                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300">
                   포트 (port)
                 </label>
                 <input
@@ -1171,13 +1171,13 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
 
             <div className="space-y-1">
               <div className="flex items-center justify-between gap-2">
-                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                <label className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
                   API 보안 토큰
                 </label>
                 <button
                   type="button"
                   onClick={handleGenerateToken}
-                  className="text-[11px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1"
+                  className="text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1"
                 >
                   <KeyRound className="w-3 h-3" />
                   새 토큰 생성
@@ -1217,7 +1217,7 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
                   <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                     외부 접속 API 토큰 인증 사용
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="text-[12px] text-slate-500 dark:text-slate-400">
                     LAN/Tailscale 원격 기기 접속 시 Bearer 토큰을 검증합니다.
                   </div>
                 </div>
@@ -1234,7 +1234,7 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
                   <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                     로컬호스트(127.0.0.1) 무인증 허용
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="text-[12px] text-slate-500 dark:text-slate-400">
                     같은 PC에서 접속하는 요청은 토큰 없이 허용합니다.
                   </div>
                 </div>

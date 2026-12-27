@@ -98,7 +98,7 @@ export const OtaSlotInstallCard: React.FC<OtaSlotInstallCardProps> = ({
             {description}
           </p>
           {!isBuiltinFeature && (sizeLabel || entry?.latestVersion) && (
-            <p className="text-[11px] font-mono text-[var(--kora-text-muted)] tabular-nums">
+            <p className="text-[12px] font-mono text-[var(--kora-text-muted)] tabular-nums">
               {entry?.latestVersion ? `최신 v${entry.latestVersion}` : ''}
               {entry?.latestVersion && sizeLabel ? ' · ' : ''}
               {sizeLabel}
@@ -234,7 +234,7 @@ export const VoiceStudioLauncherCard: React.FC<VoiceStudioLauncherCardProps> = (
                 : '모바일 온디바이스 한국어 음성 모델 관리'}
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="text-[12px] text-slate-500 dark:text-slate-400">
             {installed
               ? '보이스 스튜디오 모듈에서 모델 설치, 보이스 뱅크, 한국어 음성 라우팅을 관리할 수 있습니다.'
               : '보이스 스튜디오 모듈을 원탭으로 설치하면 음성 모델 설치와 보이스 클로닝을 사용할 수 있습니다.'}
@@ -264,7 +264,7 @@ export const VoiceStudioLauncherCard: React.FC<VoiceStudioLauncherCardProps> = (
         </button>
       </div>
       {errorMsg && (
-        <p className="text-[11px] text-rose-600 dark:text-rose-300">{errorMsg}</p>
+        <p className="text-[12px] text-rose-600 dark:text-rose-300">{errorMsg}</p>
       )}
     </div>
   );

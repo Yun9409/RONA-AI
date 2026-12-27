@@ -270,7 +270,7 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
                 <p className="text-xs font-semibold text-slate-900 dark:text-[#E3E3E3]">
                   통합 한국어 시맨틱 임베딩
                 </p>
-                <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6]">
+                <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6]">
                   보조 모델 꺼짐 상태에서도 PC BGE-M3 제로 VRAM 또는 모바일 EmbeddingGemma로 동작합니다.
                 </p>
               </div>
@@ -280,7 +280,7 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
                 type="button"
                 onClick={() => void refreshPcEmbeddingInfo()}
                 disabled={loadingPc}
-                className="kora-press h-8 px-2.5 rounded-xl bg-[var(--kora-surface-2)] text-[11px] font-medium text-slate-700 dark:text-[#E3E3E3] inline-flex items-center gap-1"
+                className="kora-press h-8 px-2.5 rounded-xl bg-[var(--kora-surface-2)] text-[12px] font-medium text-slate-700 dark:text-[#E3E3E3] inline-flex items-center gap-1"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingPc ? 'animate-spin' : ''}`} />
                 <span>상태 갱신</span>
@@ -318,7 +318,7 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
                   <p className="text-xs font-semibold text-slate-800 dark:text-[#E3E3E3]">
                     PC BGE-M3 제로 VRAM 임베딩 모델
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6]">
+                  <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6]">
                     {pcStatus
                       ? `${pcStatus.message} · GPU VRAM 점유 0 MB`
                       : 'PC 서버 임베딩 상태를 확인하고 있습니다.'}
@@ -328,7 +328,7 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleUnloadServer()}
-                    className="kora-press h-8 px-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 text-[11px] font-semibold inline-flex items-center gap-1"
+                    className="kora-press h-8 px-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 text-[12px] font-semibold inline-flex items-center gap-1"
                   >
                     <Power className="w-3.5 h-3.5" />
                     <span>언로드</span>
@@ -338,7 +338,7 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
 
               {installState?.running && (
                 <div className="rounded-xl bg-violet-500/10 p-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center justify-between gap-2 text-[12px]">
                     <span className="font-medium text-violet-700 dark:text-violet-300 truncate">
                       {installState.message || '모델 내려받는 중'}
                     </span>
@@ -376,12 +376,12 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
                         <p className="text-xs font-semibold text-slate-800 dark:text-[#E3E3E3] truncate">
                           {art.name}
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6]">
+                        <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6]">
                           {art.sizeHint} · {art.dimensions}차원 · 컨텍스트 {art.contextLength}
                         </p>
                       </div>
                       {art.installed ? (
-                        <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold shrink-0 inline-flex items-center gap-1">
+                        <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[12px] font-semibold shrink-0 inline-flex items-center gap-1">
                           <Check className="w-3 h-3" />
                           <span>설치됨</span>
                         </span>
@@ -390,7 +390,7 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
                           type="button"
                           disabled={Boolean(installState?.running)}
                           onClick={() => void handleInstallArtifact(art.id)}
-                          className="kora-press h-8 px-3 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-[11px] font-semibold shrink-0 inline-flex items-center gap-1"
+                          className="kora-press h-8 px-3 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-[12px] font-semibold shrink-0 inline-flex items-center gap-1"
                         >
                           <Download className="w-3.5 h-3.5" />
                           <span>원클릭 설치</span>
@@ -404,22 +404,22 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
               {hypaMemoryUrl && (
                 <div className="rounded-xl bg-sky-500/10 px-3 py-2.5 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-[11px] font-semibold text-sky-800 dark:text-sky-200">
+                    <p className="text-[12px] font-semibold text-sky-800 dark:text-sky-200">
                       RisuAI HypaMemory 임베딩 연동 주소
                     </p>
                     <button
                       type="button"
                       onClick={() => void handleCopyHypaUrl()}
-                      className="kora-press h-7 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+                      className="kora-press h-7 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[12px] font-semibold inline-flex items-center gap-1 shrink-0"
                     >
                       {copiedUrl ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                       <span>{copiedUrl ? '복사됨' : '주소 복사'}</span>
                     </button>
                   </div>
-                  <p className="font-mono text-[11px] text-slate-700 dark:text-slate-200 break-all select-all">
+                  <p className="font-mono text-[12px] text-slate-700 dark:text-slate-200 break-all select-all">
                     {hypaMemoryUrl}
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6]">
+                  <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6]">
                     RisuAI HypaMemory 커스텀 임베딩 URL에 붙여넣으면 PC BGE-M3를 함께 사용할 수 있습니다.
                   </p>
                 </div>
@@ -438,11 +438,11 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
               <p className="text-xs font-semibold text-slate-900 dark:text-[#E3E3E3] truncate">
                 {headingTitle}
               </p>
-              <span className="px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-700 dark:text-violet-300 text-[10px] font-semibold shrink-0">
+              <span className="px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-700 dark:text-violet-300 text-[12px] font-semibold shrink-0">
                 {docs.length}건
               </span>
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] mt-0.5">
+            <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6] mt-0.5">
               {SCOPE_DESC_MAP[scope]}
             </p>
           </div>
@@ -472,12 +472,12 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
         </div>
 
         {statusMsg && (
-          <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 rounded-xl px-3 py-2">
+          <p className="text-[12px] font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 rounded-xl px-3 py-2">
             {statusMsg}
           </p>
         )}
         {errorMsg && (
-          <p className="text-[11px] font-medium text-rose-700 dark:text-rose-300 bg-rose-500/10 rounded-xl px-3 py-2">
+          <p className="text-[12px] font-medium text-rose-700 dark:text-rose-300 bg-rose-500/10 rounded-xl px-3 py-2">
             {errorMsg}
           </p>
         )}
@@ -487,7 +487,7 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
             지식 문서를 불러오는 중...
           </div>
         ) : docs.length === 0 ? (
-          <div className="rounded-xl bg-black/[0.025] dark:bg-white/[0.03] px-3 py-4 text-center text-[11px] text-slate-500 dark:text-[#9AA0A6]">
+          <div className="rounded-xl bg-black/[0.025] dark:bg-white/[0.03] px-3 py-4 text-center text-[12px] text-slate-500 dark:text-[#9AA0A6]">
             등록된 지식 문서가 없습니다. PDF, TXT, MD 파일을 추가하면 한글 자모 정규화 및 문장 경계 분할 후 자동 색인됩니다.
           </div>
         ) : (
@@ -505,14 +505,14 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
                       onClick={() => setExpandedDocId(isOpen ? null : doc.docId)}
                       className="flex-1 min-w-0 text-left flex items-center gap-2"
                     >
-                      <span className="px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-700 dark:text-violet-300 text-[10px] font-bold uppercase shrink-0">
+                      <span className="px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-700 dark:text-violet-300 text-[12px] font-bold uppercase shrink-0">
                         {doc.format}
                       </span>
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-slate-900 dark:text-[#E3E3E3] truncate">
                           {doc.docTitle}
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6]">
+                        <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6]">
                           청크 {doc.chunks.length}개 · {doc.pageCount}쪽 · {doc.totalChars.toLocaleString()}자
                         </p>
                       </div>
@@ -539,16 +539,16 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
                           key={`${doc.docId}-c-${chunk.index}`}
                           className="rounded-lg bg-[var(--kora-surface-2)] p-2 space-y-0.5"
                         >
-                          <p className="text-[10px] font-semibold text-violet-600 dark:text-violet-300">
+                          <p className="text-[12px] font-semibold text-violet-600 dark:text-violet-300">
                             청크 #{chunk.index + 1} · {chunk.title || doc.docTitle} · {chunk.pageStart}쪽
                           </p>
-                          <p className="text-[11px] text-slate-600 dark:text-[#C4C7C5] line-clamp-3 leading-relaxed">
+                          <p className="text-[12px] text-slate-600 dark:text-[#C4C7C5] line-clamp-3 leading-relaxed">
                             {chunk.content}
                           </p>
                         </div>
                       ))}
                       {doc.chunks.length > 8 && (
-                        <p className="text-[10px] text-center text-slate-500 dark:text-[#9AA0A6]">
+                        <p className="text-[12px] text-center text-slate-500 dark:text-[#9AA0A6]">
                           외 {doc.chunks.length - 8}개 청크가 색인되어 있습니다.
                         </p>
                       )}

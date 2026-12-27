@@ -770,6 +770,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const lastStreamEllipsisCountRef = useRef<number>(0);
   const lastStreamEmotionRef = useRef<ChatEmotionState | null>(null);
   const lastHapticEmotionRef = useRef<ChatEmotionState | null>(null);
+  const [pendingDeleteMsgId, setPendingDeleteMsgId] = useState<string | null>(null);
+  useOverlayBackHandler(Boolean(pendingDeleteMsgId), () => setPendingDeleteMsgId(null));
   useOverlayBackHandler(emotionInspectorOpen, () => setEmotionInspectorOpen(false));
 
   const clearTypingBreathTimer = useCallback(() => {
@@ -3457,17 +3459,23 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     return clamped < prevSummarized ? { ltmLastSummarizedCount: clamped } : undefined;
   };
 
-  const handleDeleteMessage = (msgId: string) => {
+  const performDeleteMessage = (msgId: string) => {
     if (!activeChar) return;
-    if (settings.confirmBeforeDelete && !window.confirm('이 메시지를 삭제할까요?')) {
-      return;
-    }
     const remaining = messages.filter((m) => m.id !== msgId);
     const deletedMessages = appendDeletedMessageIds(activeSession?.deletedMessages, [msgId]);
     updateMessagesInActiveSession(remaining, undefined, {
       ...(clampLtmPatchForMessages(remaining) || {}),
       deletedMessages,
     });
+  };
+
+  const handleDeleteMessage = (msgId: string) => {
+    if (!activeChar) return;
+    if (settings.confirmBeforeDelete) {
+      setPendingDeleteMsgId(msgId);
+      return;
+    }
+    performDeleteMessage(msgId);
   };
 
   const handleToggleDisableMessage = (msgId: string) => {
@@ -7442,6 +7450,52 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       })()}
 
       </AnimatePresence>
+
+      {pendingDeleteMsgId && (
+        <div
+          data-testid="chat-delete-confirm-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="메시지 삭제 확인"
+          onClick={() => setPendingDeleteMsgId(null)}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="kora-glass-modal w-full max-w-xs rounded-2xl p-5 space-y-4 border border-[var(--kora-border-strong)] shadow-2xl"
+          >
+            <div className="space-y-1">
+              <h3 className="text-[15px] font-semibold text-[var(--kora-text)]">
+                메시지 삭제
+              </h3>
+              <p className="text-[13px] text-[var(--kora-text-secondary)] leading-relaxed">
+                이 메시지를 삭제할까요?
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteMsgId(null)}
+                className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-[13px] font-semibold text-[var(--kora-text)] whitespace-nowrap"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                data-testid="chat-delete-confirm-accept"
+                onClick={() => {
+                  const target = pendingDeleteMsgId;
+                  setPendingDeleteMsgId(null);
+                  performDeleteMessage(target);
+                }}
+                className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-danger)] text-white text-[13px] font-semibold whitespace-nowrap hover:brightness-110 transition-all"
+              >
+                삭제
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

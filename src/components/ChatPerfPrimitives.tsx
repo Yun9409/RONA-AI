@@ -55,7 +55,7 @@ export const StreamingTpsBadge = memo(function StreamingTpsBadge({
   return (
     <span
       data-no-i18n="true"
-      className="text-[11px] font-mono tabular-nums text-[var(--kora-accent-text)] bg-[var(--kora-accent-soft)] px-1.5 py-0.5 rounded-md shrink-0 whitespace-nowrap"
+      className="text-[12px] font-mono tabular-nums text-[var(--kora-accent-text)] bg-[var(--kora-accent-soft)] px-1.5 py-0.5 rounded-md shrink-0 whitespace-nowrap"
     >
       {tps.toFixed(1)} t/s
     </span>

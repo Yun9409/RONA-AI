@@ -190,7 +190,7 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
               <h3 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white truncate">
                 {title}
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+              <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                 {subtitle}
               </p>
             </div>
@@ -303,7 +303,7 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
                       {isBroken ? (
                         <div className="aspect-[4/3] w-full flex flex-col items-center justify-center gap-1 text-slate-400 p-2 text-center">
                           <Images className="w-5 h-5 opacity-60" />
-                          <span className="text-[10px]">불러올 수 없음</span>
+                          <span className="text-[12px]">불러올 수 없음</span>
                         </div>
                       ) : waitingThumb ? (
                         <div
@@ -339,10 +339,10 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
                     )}
 
                     <div className="p-2 bg-slate-950/75 backdrop-blur-sm space-y-0.5">
-                      <p className="text-[11px] font-medium text-white truncate">
+                      <p className="text-[12px] font-medium text-white truncate">
                         {item.prompt?.trim() || item.model || '생성 이미지'}
                       </p>
-                      <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400 font-mono">
+                      <div className="flex items-center justify-between gap-1 text-[12px] text-slate-400 font-mono">
                         <span className="truncate">{backendLabel}</span>
                         {item.width > 0 && item.height > 0 && (
                           <span className="shrink-0">

@@ -490,7 +490,7 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
                 ].map((badge) => (
                   <span
                     key={badge.name}
-                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                    className={`px-2 py-0.5 rounded-md text-[12px] font-semibold ${
                       badge.ready
                         ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                         : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-muted)]'
@@ -582,11 +582,11 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
                           <p className="text-sm font-semibold text-[var(--kora-text)] truncate">
                             {v.name}
                           </p>
-                          <p className="text-[11px] text-[var(--kora-text-muted)] tabular-nums">
+                          <p className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
                             {v.durationSec ? `${v.durationSec.toFixed(1)}초` : '내 목소리'}
                           </p>
                         </div>
-                        <span className="text-[11px] font-semibold text-[var(--kora-accent-text)] shrink-0">
+                        <span className="text-[12px] font-semibold text-[var(--kora-accent-text)] shrink-0">
                           장착
                         </span>
                       </button>
@@ -609,7 +609,7 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
                           <span className="text-sm font-semibold text-[var(--kora-text)] truncate">
                             {pv.name}
                           </span>
-                          <span className="text-[11px] font-semibold text-[var(--kora-accent-text)] shrink-0">
+                          <span className="text-[12px] font-semibold text-[var(--kora-accent-text)] shrink-0">
                             PC 장착
                           </span>
                         </button>

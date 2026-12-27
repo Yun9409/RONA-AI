@@ -156,7 +156,7 @@ export const ImagePromptRefineControl: React.FC<ImagePromptRefineControlProps> =
             type="button"
             onClick={handleUndo}
             className={`${
-              compact ? 'h-7 px-2 text-[10.5px]' : 'h-8 px-2.5 text-[11px]'
+              compact ? 'h-7 px-2 text-[12px]' : 'h-8 px-2.5 text-[12px]'
             } kora-btn-glass rounded-lg font-semibold text-amber-600 dark:text-amber-300 flex items-center gap-1 whitespace-nowrap`}
             title="변환 전 원본 문장으로 되돌리기"
           >
@@ -174,7 +174,7 @@ export const ImagePromptRefineControl: React.FC<ImagePromptRefineControlProps> =
           minMenuWidth={150}
           onChange={(val) => handleEngineChange(val as PromptRefineEngineMode)}
           className={`${
-            compact ? 'h-7 px-2 text-[10.5px]' : 'h-8 px-2.5 text-[11px]'
+            compact ? 'h-7 px-2 text-[12px]' : 'h-8 px-2.5 text-[12px]'
           } kora-input rounded-lg font-semibold text-slate-700 dark:text-slate-200 max-w-[138px] disabled:opacity-45`}
           title="프롬프트 AI 다듬기 & 영문 번역에 사용할 엔진 선택"
         />
@@ -183,7 +183,7 @@ export const ImagePromptRefineControl: React.FC<ImagePromptRefineControlProps> =
           disabled={disabled || refining || !value.trim()}
           onClick={() => void handleRefine()}
           className={`${
-            compact ? 'h-7 px-2.5 text-[10.5px]' : 'h-8 px-2.5 text-[11px]'
+            compact ? 'h-7 px-2.5 text-[12px]' : 'h-8 px-2.5 text-[12px]'
           } rounded-lg border border-[var(--kora-accent)]/45 bg-[var(--kora-accent-soft)] hover:brightness-105 text-[var(--kora-accent-text)] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors disabled:opacity-45`}
           title="한글 초안을 디테일한 영문 이미지 생성 프롬프트로 다듬어 번역합니다"
         >
@@ -202,7 +202,7 @@ export const ImagePromptRefineControl: React.FC<ImagePromptRefineControlProps> =
       </div>
 
       {errorMsg && (
-        <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-rose-500/12 border border-rose-500/30 text-[10.5px] text-rose-600 dark:text-rose-300 max-w-xs">
+        <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-rose-500/12 border border-rose-500/30 text-[12px] text-rose-600 dark:text-rose-300 max-w-xs">
           <span className="truncate">{errorMsg}</span>
           <button
             type="button"

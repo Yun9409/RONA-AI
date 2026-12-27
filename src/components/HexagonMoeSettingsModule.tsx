@@ -181,7 +181,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
             <button
               type="button"
               onClick={onRefreshEngineStatus}
-              className="kora-btn-glass px-2 py-1 rounded-lg text-[12px] font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1"
+              className="kora-btn-glass min-h-[38px] px-3 rounded-lg text-[12px] font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1 whitespace-nowrap shrink-0"
               title="상태 새로고침"
             >
               <RefreshCw className="w-3 h-3" />
@@ -192,7 +192,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
             <button
               type="button"
               onClick={onUninstallModule}
-              className="kora-btn-glass px-2 py-1 rounded-lg text-[12px] font-semibold text-slate-500 dark:text-slate-400 hover:text-rose-500 flex items-center gap-1"
+              className="kora-btn-glass min-h-[38px] px-3 rounded-lg text-[12px] font-semibold text-slate-500 dark:text-slate-400 hover:text-rose-500 flex items-center gap-1 whitespace-nowrap shrink-0"
               title="타일 숨기기"
             >
               <Trash2 className="w-3 h-3" />
@@ -257,7 +257,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
                     selectedSdModel.backend === 'hexagon' ? 'default' : 'hexagon'
                   )
                 }
-                className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
+                className={`min-h-[38px] px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
                   selectedSdModel.backend === 'hexagon'
                     ? 'bg-[#3B9EFF] text-white'
                     : 'kora-btn-glass text-slate-700 dark:text-slate-200'

@@ -941,7 +941,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
               <p className="text-xs font-semibold text-[var(--kora-text)]">
                 검색 결과가 없습니다.
               </p>
-              <p className="text-[11px] text-[var(--kora-text-muted)]">
+              <p className="text-[12px] text-[var(--kora-text-muted)]">
                 다른 검색어를 입력하거나 우측 상단 새로고침을 눌러 보세요.
               </p>
             </div>
@@ -977,14 +977,14 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                             <span className="text-sm font-semibold text-[var(--kora-text)] truncate">
                               {displayName}
                             </span>
-                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-black/[0.05] dark:bg-white/[0.08] text-[var(--kora-text-secondary)] shrink-0">
+                            <span className="px-1.5 py-0.5 rounded-md text-[12px] font-medium bg-black/[0.05] dark:bg-white/[0.08] text-[var(--kora-text-secondary)] shrink-0">
                               기본
                             </span>
                           </div>
                           <p className="text-xs text-[var(--kora-text-secondary)] truncate">
                             {pack.subtitle || 'RONA 핵심 미니앱'}
                           </p>
-                          <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
+                          <p className="text-[12px] text-[var(--kora-text-muted)] truncate">
                             {installed ? '설치됨 · 탭하여 열기' : '미설치'}
                           </p>
                         </div>
@@ -1055,14 +1055,14 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                           <span className="text-sm font-semibold text-[var(--kora-text)] truncate">
                             RisuAI
                           </span>
-                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium tabular-nums bg-black/[0.05] dark:bg-white/[0.08] text-[var(--kora-text-secondary)] shrink-0">
+                          <span className="px-1.5 py-0.5 rounded-md text-[12px] font-medium tabular-nums bg-black/[0.05] dark:bg-white/[0.08] text-[var(--kora-text-secondary)] shrink-0">
                             54.6 MB
                           </span>
                         </div>
                         <p className="text-xs text-[var(--kora-text-secondary)] truncate">
                           캐릭터 롤플레이 · 세이브 데이터 보존
                         </p>
-                        <p className="text-[11px] text-[var(--kora-text-muted)] truncate tabular-nums">
+                        <p className="text-[12px] text-[var(--kora-text-muted)] truncate tabular-nums">
                           {risuBusy
                             ? `${risuStatusText || '설치 중...'} · ${risuPercent}%`
                             : risuInstalled
@@ -1206,7 +1206,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                               {title}
                             </span>
                             {sizeText && (
-                              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium tabular-nums bg-black/[0.05] dark:bg-white/[0.08] text-[var(--kora-text-secondary)] shrink-0">
+                              <span className="px-1.5 py-0.5 rounded-md text-[12px] font-medium tabular-nums bg-black/[0.05] dark:bg-white/[0.08] text-[var(--kora-text-secondary)] shrink-0">
                                 {sizeText}
                               </span>
                             )}
@@ -1214,7 +1214,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                           <p className="text-xs text-[var(--kora-text-secondary)] truncate">
                             {oneLineDesc}
                           </p>
-                          <p className="text-[11px] text-[var(--kora-text-muted)] truncate tabular-nums">
+                          <p className="text-[12px] text-[var(--kora-text-muted)] truncate tabular-nums">
                             {isBusy && progressText
                               ? `${progressText}${progressPct > 0 ? ` · ${progressPct}%` : ''}`
                               : versionLineParts.join(' · ')}
@@ -1323,7 +1323,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                             <span className="text-sm font-semibold text-[var(--kora-text)] truncate">
                               {pack.name}
                             </span>
-                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-black/[0.05] dark:bg-white/[0.08] text-[var(--kora-text-secondary)] shrink-0">
+                            <span className="px-1.5 py-0.5 rounded-md text-[12px] font-medium bg-black/[0.05] dark:bg-white/[0.08] text-[var(--kora-text-secondary)] shrink-0">
                               사용자
                             </span>
                           </div>

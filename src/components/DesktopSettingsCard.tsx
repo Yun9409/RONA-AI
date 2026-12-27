@@ -148,7 +148,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
       onOpenChange={onOpenChange}
       headerRight={
         <span
-          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+          className={`px-2.5 py-0.5 rounded-full text-[12px] font-semibold whitespace-nowrap ${
             serverInfo
               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
               : 'bg-slate-500/12 text-slate-500 dark:text-[#9AA0A6]'
@@ -160,13 +160,13 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
     >
       <div className="space-y-3.5 pt-2">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="text-[12px] text-slate-500 dark:text-slate-400">
             트레이 상주, Windows 시작 실행 및 로컬 CUDA 서버 제어
           </p>
           <button
             type="button"
             onClick={() => void refreshServerInfo()}
-            className="kora-btn-glass h-8 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 shrink-0"
+            className="kora-btn-glass h-8 px-2.5 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             상태 갱신
@@ -181,12 +181,12 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
                 {gpuLabel}
               </span>
-              <span className="px-2 py-0.5 rounded-md text-[10.5px] font-mono font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+              <span className="px-2 py-0.5 rounded-md text-[12px] font-mono font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                 {backendBadge}
               </span>
             </div>
             {serverInfo && (
-              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <span className="text-[12px] font-medium text-slate-500 dark:text-slate-400">
                 {serverInfo.stateLabel} · 포트 {serverInfo.port}
               </span>
             )}
@@ -194,7 +194,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
 
           {vramTotalGb && (
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300 font-mono tabular-nums">
+              <div className="flex items-center justify-between text-[12px] text-slate-600 dark:text-slate-300 font-mono tabular-nums">
                 <span>VRAM 사용량</span>
                 <span>
                   {vramUsedGb} / {vramTotalGb} GB ({vramPct}%)
@@ -210,7 +210,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
           )}
 
           {serverInfo && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-white/[0.06] text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-white/[0.06] text-[12px]">
               <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-mono truncate">
                 <Server className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
                 <span className="truncate">{serverInfo.lanUrl}</span>
@@ -219,7 +219,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleCopyAddress()}
-                  className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 text-slate-700 dark:text-slate-200"
+                  className="kora-btn-glass h-7 px-2.5 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 text-slate-700 dark:text-slate-200"
                 >
                   {copiedUrl ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
                   {copiedUrl ? '복사됨' : '폰 연동 주소 복사'}
@@ -236,7 +236,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                 창 닫을 때 작업표시줄 트레이로 최소화
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              <div className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
                 창을 닫아도 로컬 CUDA 서버와 모바일 RONA 연동이 백그라운드에서 유지됩니다.
               </div>
             </div>
@@ -254,7 +254,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                 트레이 최소화 시 창 메모리 해제
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              <div className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
                 트레이로 내릴 때 화면 렌더러 메모리를 즉시 반환하고, 다시 열 때 창을 새로 복원합니다.
               </div>
             </div>
@@ -272,7 +272,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                 Windows 시작 시 자동 실행
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              <div className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
                 PC 로그인 시 RONA Desktop과 로컬 CUDA 서버를 자동으로 시작합니다.
               </div>
             </div>
@@ -290,7 +290,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                 트레이로 최소화 상태로 시작
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              <div className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
                 실행 시 메인 창을 띄우지 않고 시스템 트레이에서 조용히 대기합니다.
               </div>
             </div>

@@ -5893,7 +5893,7 @@ export default function App() {
                   <p className="text-xs font-bold truncate">
                     모델 등록 완료 · {hubRegisteredToast.displayName}
                   </p>
-                  <p className="text-[10.5px] text-slate-300 truncate">
+                  <p className="text-[12px] text-slate-300 truncate">
                     {hubRegisteredToast.autoSlot === 'draft'
                       ? '보관함에 저장 · 드래프트 모델로 자동 연결됨'
                       : `${hubRegisteredToast.badge} 자동 분류 완료`}
@@ -5904,7 +5904,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleUseRegisteredHubModel(hubRegisteredToast)}
-                  className="h-8 px-3 rounded-xl bg-[#3B9EFF] hover:bg-[#2589F5] text-white text-[11px] font-bold whitespace-nowrap"
+                  className="h-8 px-3 rounded-xl bg-[#3B9EFF] hover:bg-[#2589F5] text-white text-[12px] font-bold whitespace-nowrap"
                 >
                   {hubRegisteredToast.autoSlot === 'draft' ? '드래프트 설정 보기' : '바로 사용하기'}
                 </button>
@@ -5956,7 +5956,7 @@ export default function App() {
                   <p className="text-xs font-bold truncate">
                     이미지 생성 완료 · {sdCompletedToast.modelName || 'Lana SD'}
                   </p>
-                  <p className="text-[10.5px] text-slate-300 truncate">
+                  <p className="text-[12px] text-slate-300 truncate">
                     통합 갤러리 자동 저장됨 · Seed {sdCompletedToast.seed}
                   </p>
                 </div>
@@ -5969,7 +5969,7 @@ export default function App() {
                     setSdCompletedToast(null);
                     navigateToTab('sd_studio');
                   }}
-                  className="h-8 px-3 rounded-xl bg-[#3B9EFF] hover:bg-[#2589F5] text-white text-[11px] font-bold whitespace-nowrap"
+                  className="h-8 px-3 rounded-xl bg-[#3B9EFF] hover:bg-[#2589F5] text-white text-[12px] font-bold whitespace-nowrap"
                 >
                   라나에서 보기
                 </button>
@@ -6018,7 +6018,7 @@ export default function App() {
                   <p className="text-xs font-bold text-amber-200">
                     단색 출력 감지{flatDecodeToast.model ? ` · ${flatDecodeToast.model}` : ''}
                   </p>
-                  <p className="text-[11px] text-slate-200 break-words leading-snug">
+                  <p className="text-[12px] text-slate-200 break-words leading-snug">
                     {flatDecodeToast.message}
                   </p>
                 </div>
@@ -6071,7 +6071,7 @@ export default function App() {
                 </span>
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-amber-200">PC 서버 이미지 생성 경고</p>
-                  <p className="text-[11px] text-slate-200 break-words leading-snug">
+                  <p className="text-[12px] text-slate-200 break-words leading-snug">
                     {pcWarningToast.message}
                   </p>
                 </div>

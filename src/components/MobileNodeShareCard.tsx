@@ -128,7 +128,7 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
       onOpenChange={onOpenChange}
       headerRight={
         <span
-          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+          className={`px-2.5 py-0.5 rounded-full text-[12px] font-semibold whitespace-nowrap ${
             running
               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
               : 'bg-slate-500/12 text-slate-500 dark:text-[#9AA0A6]'
@@ -140,7 +140,7 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
     >
       <div className="space-y-3.5 pt-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 flex-1 min-w-0">
+          <p className="text-[12px] text-slate-500 dark:text-slate-400 flex-1 min-w-0">
             켜두면 화면을 끄거나 최근 앱을 닫아도 상단 알림창에서 상시 대기하며, 알림에서 바로 중지할 수 있습니다.
           </p>
           <button
@@ -167,7 +167,7 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
       {/* 지원 기능 배지 */}
       <div className="flex flex-wrap items-center gap-1.5">
         <span
-          className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+          className={`px-2 py-0.5 rounded-md text-[12px] font-semibold ${
             caps?.sd
               ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
               : 'bg-slate-500/10 text-slate-500 dark:text-slate-400'
@@ -176,7 +176,7 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
           Hexagon SD {caps?.sd ? '지원' : '미감지'}
         </span>
         <span
-          className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+          className={`px-2 py-0.5 rounded-md text-[12px] font-semibold ${
             caps?.llm
               ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
               : 'bg-slate-500/10 text-slate-500 dark:text-slate-400'
@@ -185,7 +185,7 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
           온디바이스 LLM {caps?.llm ? '지원' : '미감지'}
         </span>
         <span
-          className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+          className={`px-2 py-0.5 rounded-md text-[12px] font-semibold ${
             caps?.aiCore
               ? 'bg-violet-500/15 text-violet-600 dark:text-violet-300'
               : 'bg-slate-500/10 text-slate-500 dark:text-slate-400'
@@ -194,13 +194,13 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
           AI Core {caps?.aiCore ? '사용 가능' : '미지원'}
         </span>
         {typeof status?.batteryPercent === 'number' && status.batteryPercent >= 0 && (
-          <span className="px-2 py-0.5 rounded-md text-[11px] font-mono bg-slate-500/10 text-slate-600 dark:text-slate-300">
+          <span className="px-2 py-0.5 rounded-md text-[12px] font-mono bg-slate-500/10 text-slate-600 dark:text-slate-300">
             배터리 {status.batteryPercent}%
           </span>
         )}
         {batteryIgnoring !== null && (
           <span
-            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+            className={`px-2 py-0.5 rounded-md text-[12px] font-semibold ${
               batteryIgnoring
                 ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
                 : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
@@ -215,14 +215,14 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
       <div className="kora-glass-tile rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <BatteryCharging className="w-4 h-4 text-amber-500 shrink-0" />
-          <div className="text-[11px] text-slate-600 dark:text-slate-300">
+          <div className="text-[12px] text-slate-600 dark:text-slate-300">
             화면 OFF·백그라운드 대기 끊김 방지를 위해 배터리 사용량을 &lsquo;제한 없음&rsquo;으로 설정할 수 있습니다.
           </div>
         </div>
         <button
           type="button"
           onClick={() => void openBatteryOptimizationSettings().then(() => void refresh())}
-          className="kora-btn-glass h-8 px-3 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 shrink-0"
+          className="kora-btn-glass h-8 px-3 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200 shrink-0"
         >
           배터리 제한 없음 설정 열기
         </button>
@@ -238,7 +238,7 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
           <button
             type="button"
             onClick={() => void refresh()}
-            className="kora-btn-glass h-7 px-2 rounded-lg text-[11px] font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1"
+            className="kora-btn-glass h-7 px-2 rounded-lg text-[12px] font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1"
           >
             <RefreshCw className="w-3 h-3" />
             새로고침
@@ -253,7 +253,7 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
             type="button"
             disabled={!primaryUrl}
             onClick={() => void handleCopy('url', primaryUrl)}
-            className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-40"
+            className="kora-btn-glass h-7 px-2.5 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-40"
           >
             {copiedField === 'url' ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
             {copiedField === 'url' ? '복사됨' : '복사'}
@@ -261,7 +261,7 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
         </div>
 
         {urls.length > 1 && (
-          <div className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 break-all">
+          <div className="text-[12px] font-mono text-slate-500 dark:text-slate-400 break-all">
             추가 주소: {urls.slice(1).join(' · ')}
           </div>
         )}
@@ -278,7 +278,7 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
             type="button"
             disabled={busy}
             onClick={() => void handleRotateToken()}
-            className="kora-btn-glass h-7 px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 disabled:opacity-50"
+            className="kora-btn-glass h-7 px-2.5 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 disabled:opacity-50"
           >
             <RefreshCw className="w-3 h-3" />
             토큰 재발급
@@ -303,7 +303,7 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
             type="button"
             disabled={!token}
             onClick={() => void handleCopy('token', token)}
-            className="kora-btn-glass h-9 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-40"
+            className="kora-btn-glass h-9 px-2.5 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-40"
           >
             {copiedField === 'token' ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
             {copiedField === 'token' ? '복사됨' : '복사'}

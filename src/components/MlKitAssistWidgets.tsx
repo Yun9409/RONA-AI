@@ -402,8 +402,8 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
   };
 
   const btnBase = compact
-    ? 'inline-flex items-center justify-center gap-1 min-h-[30px] px-2.5 py-1 rounded-full text-[11px] font-medium leading-none whitespace-nowrap shrink-0 kora-press disabled:opacity-40'
-    : 'inline-flex items-center justify-center gap-1 min-h-[32px] px-3 py-1 rounded-full text-[11.5px] font-medium leading-none whitespace-nowrap shrink-0 kora-press disabled:opacity-40';
+    ? 'inline-flex items-center justify-center gap-1 min-h-[32px] h-8 px-2.5 rounded-full text-[12px] font-medium leading-none whitespace-nowrap shrink-0 kora-press disabled:opacity-40'
+    : 'inline-flex items-center justify-center gap-1 min-h-[36px] px-3 rounded-full text-[12px] font-medium leading-none whitespace-nowrap shrink-0 kora-press disabled:opacity-40';
 
   const neutralBtn =
     `${btnBase} bg-black/[0.045] dark:bg-white/[0.06] text-zinc-700 dark:text-zinc-200 border border-black/[0.06] dark:border-white/[0.09]`;
@@ -709,7 +709,7 @@ export const MlKitImageDescribeButton: React.FC<MlKitImageDescribeButtonProps> =
       onClick={() => void handleClick()}
       disabled={disabled || running}
       className={`inline-flex items-center justify-center gap-1.5 leading-none whitespace-nowrap shrink-0 ${
-        compact ? 'min-h-[32px] px-2.5 text-[11px] rounded-lg' : 'min-h-[36px] px-3 text-[11.5px] rounded-xl'
+        compact ? 'min-h-[32px] px-2.5 text-[12px] rounded-lg' : 'min-h-[36px] px-3 text-[12px] rounded-xl'
       } font-semibold bg-sky-500/12 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/25 transition disabled:opacity-50 ${className}`}
       title="온디바이스 이미지 묘사 추출"
     >

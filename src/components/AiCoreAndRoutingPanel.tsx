@@ -210,7 +210,7 @@ export const MlKitSlotModelPickerModal: React.FC<MlKitSlotModelPickerModalProps>
             <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
               로컬 모델 등록 · {featureLabel}
             </h3>
-            <p className="text-[11px] text-slate-500 dark:text-[#9AA0A6] leading-snug">
+            <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6] leading-snug">
               직접 준비한 <span className="font-mono">.task · .tflite · .litertlm · .gguf · .onnx</span> 파일을 이 기능에 영구 연결합니다.
             </p>
           </div>
@@ -228,13 +228,13 @@ export const MlKitSlotModelPickerModal: React.FC<MlKitSlotModelPickerModalProps>
           <div className="rounded-2xl border border-teal-500/30 bg-teal-500/10 p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-[11px] font-semibold text-teal-700 dark:text-teal-300">
+                <div className="text-[12px] font-semibold text-teal-700 dark:text-teal-300">
                   현재 등록된 로컬 모델
                 </div>
                 <div className="text-xs font-mono font-semibold text-slate-900 dark:text-white truncate mt-0.5">
                   {currentModel.name}
                 </div>
-                <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                <div className="text-[12px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                   {currentModel.path}
                   {currentModel.sizeBytes ? ` · ${formatSlotFileSize(currentModel.sizeBytes)}` : ''}
                 </div>
@@ -242,7 +242,7 @@ export const MlKitSlotModelPickerModal: React.FC<MlKitSlotModelPickerModalProps>
               <button
                 type="button"
                 onClick={() => void handleClearSlot()}
-                className="min-h-[34px] px-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-300 text-[11px] font-semibold leading-none whitespace-nowrap inline-flex items-center justify-center gap-1 shrink-0"
+                className="min-h-[34px] px-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-300 text-[12px] font-semibold leading-none whitespace-nowrap inline-flex items-center justify-center gap-1 shrink-0"
               >
                 <Trash2 className="w-3.5 h-3.5 shrink-0" />
                 <span>연결 해제</span>
@@ -282,14 +282,14 @@ export const MlKitSlotModelPickerModal: React.FC<MlKitSlotModelPickerModalProps>
         </div>
 
         {modalError && (
-          <div className="rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-600 dark:text-rose-300 leading-snug">
+          <div className="rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-600 dark:text-rose-300 leading-snug">
             {modalError}
           </div>
         )}
 
         {scannedFiles && scannedFiles.length > 0 && (
           <div className="space-y-1.5">
-            <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            <div className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
               발견된 로컬 모델 ({scannedFiles.length}개) · 탭하여 연결
             </div>
             <div className="max-h-52 overflow-y-auto space-y-1.5 pr-0.5">
@@ -319,11 +319,11 @@ export const MlKitSlotModelPickerModal: React.FC<MlKitSlotModelPickerModalProps>
                       <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                         {file.name}
                       </div>
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      <div className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
                         {file.folder || file.path}
                       </div>
                     </div>
-                    <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-sky-500/12 text-sky-700 dark:text-sky-300 whitespace-nowrap shrink-0">
+                    <span className="text-[12px] font-mono font-semibold px-2 py-0.5 rounded-full bg-sky-500/12 text-sky-700 dark:text-sky-300 whitespace-nowrap shrink-0">
                       {formatSlotFileSize(file.sizeBytes) || ext}
                     </span>
                   </button>
@@ -406,7 +406,7 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
             <div className="text-[12.5px] font-semibold text-zinc-900 dark:text-zinc-100">
               {title}
             </div>
-            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">{hint}</div>
+            <div className="text-[12px] text-zinc-500 dark:text-zinc-400">{hint}</div>
           </div>
           <select
             value={slot.engine}
@@ -430,14 +430,14 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
 
         {slot.engine === 'local_model' && (
           <div className="flex items-center justify-between gap-2 pt-1">
-            <span className="text-[11px] text-zinc-500 dark:text-zinc-400 shrink-0">
+            <span className="text-[12px] text-zinc-500 dark:text-zinc-400 shrink-0">
               사용할 로컬 모델:
             </span>
             {localLlms.length > 0 ? (
               <select
                 value={slot.localModelId || localLlms[0]?.id || ''}
                 onChange={(e) => updateSlot(key, { localModelId: e.target.value })}
-                className="min-w-0 flex-1 max-w-[260px] text-[11.5px] rounded-lg px-2 py-1 bg-white/80 dark:bg-zinc-800/90 border border-black/[0.08] dark:border-white/[0.1] text-zinc-800 dark:text-zinc-100 outline-none"
+                className="min-w-0 flex-1 max-w-[260px] text-[12px] rounded-lg px-2 py-1 bg-white/80 dark:bg-zinc-800/90 border border-black/[0.08] dark:border-white/[0.1] text-zinc-800 dark:text-zinc-100 outline-none"
               >
                 {localLlms.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -446,7 +446,7 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
                 ))}
               </select>
             ) : (
-              <span className="text-[11px] text-amber-600 dark:text-amber-300">
+              <span className="text-[12px] text-amber-600 dark:text-amber-300">
                 스캔된 로컬 LLM 없음 (자동 폴백됨)
               </span>
             )}
@@ -466,7 +466,7 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
           <h4 className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
             용도별 보조 모델 &amp; RAM 자동 전환
           </h4>
-          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
+          <p className="text-[12px] text-zinc-500 dark:text-zinc-400 mt-0.5 leading-relaxed">
             {isDesktop
               ? 'LTM 요약·이미지 장면 프롬프트·번역 등 보조 작업에 경량 모델을 배정합니다. 메모리 부족 시 메인 모델을 안전하게 내린 뒤 보조 작업을 실행하고 자동 복귀합니다.'
               : 'LTM 요약·이미지 장면 프롬프트·번역 등 보조 작업에 가벼운 모델(Gemini Nano 등)을 배정합니다. 모바일 RAM 부족 시 메인 모델을 안전하게 내린 뒤 보조 작업을 실행하고 자동 복귀합니다.'}
@@ -487,7 +487,7 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
               자동 로드/언로드 (RAM 보호)
             </div>
-            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            <div className="text-[12px] text-zinc-500 dark:text-zinc-400">
               여유 RAM이 임계치 미만이거나 로컬 모델 교체 시 메인 모델을 먼저 안전 해제해 OOM을 방지합니다.
             </div>
           </div>
@@ -510,7 +510,7 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
             <div className="text-[12px] font-medium text-zinc-800 dark:text-zinc-200">
               여유 RAM 충분 시 AICore 동시 유지
             </div>
-            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            <div className="text-[12px] text-zinc-500 dark:text-zinc-400">
               여유 RAM이 안전 임계치 이상일 때만 메인 모델을 내리지 않고 시스템 AICore를 즉시 호출합니다.
             </div>
           </div>
@@ -530,7 +530,7 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
           <div className="flex items-center justify-between gap-2 rounded-xl bg-black/[0.025] dark:bg-white/[0.03] px-3 py-2">
-            <span className="text-[11.5px] font-medium text-zinc-700 dark:text-zinc-300">
+            <span className="text-[12px] font-medium text-zinc-700 dark:text-zinc-300">
               여유 RAM 임계치
             </span>
             <select
@@ -541,7 +541,7 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
                   ramThresholdGB: Number(e.target.value) || 3.5,
                 })
               }
-              className="text-[11.5px] font-semibold rounded-lg px-2 py-1 bg-white/80 dark:bg-zinc-800/90 border border-black/[0.08] dark:border-white/[0.1] text-zinc-800 dark:text-zinc-100 outline-none"
+              className="text-[12px] font-semibold rounded-lg px-2 py-1 bg-white/80 dark:bg-zinc-800/90 border border-black/[0.08] dark:border-white/[0.1] text-zinc-800 dark:text-zinc-100 outline-none"
             >
               <option value="2.5">2.5 GB</option>
               <option value="3">3.0 GB</option>
@@ -552,7 +552,7 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
           </div>
 
           <div className="flex items-center justify-between gap-2 rounded-xl bg-black/[0.025] dark:bg-white/[0.03] px-3 py-2">
-            <span className="text-[11.5px] font-medium text-zinc-700 dark:text-zinc-300">
+            <span className="text-[12px] font-medium text-zinc-700 dark:text-zinc-300">
               보조 모델 유휴 해제
             </span>
             <select
@@ -563,7 +563,7 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
                   auxIdleUnloadSec: Number(e.target.value),
                 })
               }
-              className="text-[11.5px] font-semibold rounded-lg px-2 py-1 bg-white/80 dark:bg-zinc-800/90 border border-black/[0.08] dark:border-white/[0.1] text-zinc-800 dark:text-zinc-100 outline-none"
+              className="text-[12px] font-semibold rounded-lg px-2 py-1 bg-white/80 dark:bg-zinc-800/90 border border-black/[0.08] dark:border-white/[0.1] text-zinc-800 dark:text-zinc-100 outline-none"
             >
               <option value="0">완료 즉시</option>
               <option value="10">10초 후</option>

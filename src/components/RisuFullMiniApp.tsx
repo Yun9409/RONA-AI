@@ -614,7 +614,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
 
           {installingRisu && (
             <div className="space-y-1.5 text-left">
-              <div className="flex items-center justify-between text-[11px] font-medium text-sky-600 dark:text-sky-300">
+              <div className="flex items-center justify-between text-[12px] font-medium text-sky-600 dark:text-sky-300">
                 <span className="truncate">{installMessage || '다운로드 중...'}</span>
                 <span className="tabular-nums shrink-0">{installPercent}%</span>
               </div>
@@ -678,7 +678,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
                 setSyncPendingReload(false);
                 scheduleDelayedReload();
               }}
-              className="kora-btn-primary h-8 px-3 rounded-full text-[11px] font-semibold shadow-lg flex items-center justify-center gap-1.5 whitespace-nowrap"
+              className="kora-btn-primary h-8 px-3 rounded-full text-[12px] font-semibold shadow-lg flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               <RefreshCw className="w-3 h-3" />
               동기화 데이터 반영
@@ -691,7 +691,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
                 setUpdatePendingReload(false);
                 scheduleDelayedReload();
               }}
-              className="kora-btn-primary h-8 px-3 rounded-full text-[11px] font-semibold shadow-lg flex items-center justify-center gap-1.5 whitespace-nowrap"
+              className="kora-btn-primary h-8 px-3 rounded-full text-[12px] font-semibold shadow-lg flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               <RefreshCw className="w-3 h-3" />
               새 버전 적용

@@ -287,13 +287,13 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <span
-              className={`px-2 py-0.5 rounded-md border text-[10px] font-bold tracking-tight shrink-0 ${fmt.className}`}
+              className={`px-2 py-0.5 rounded-md border text-[12px] font-bold tracking-tight shrink-0 ${fmt.className}`}
             >
               {fmt.label}
             </span>
             {meta.model && (
               <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono max-w-[220px] truncate ${
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[12px] font-mono max-w-[220px] truncate ${
                   primaryModelMissingOnPc
                     ? 'bg-amber-500/12 border-amber-500/40 text-amber-700 dark:text-amber-300'
                     : 'bg-slate-900/[0.04] dark:bg-white/[0.06] border-slate-300/60 dark:border-white/[0.1] text-slate-700 dark:text-slate-200'
@@ -314,10 +314,10 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
             {extraModels.slice(0, 3).map((em) => (
               <span
                 key={`${em.role}:${em.name}`}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-900/[0.04] dark:bg-white/[0.05] border border-slate-200/70 dark:border-white/[0.08] text-[10px] font-mono text-slate-500 dark:text-slate-400 max-w-[150px] truncate"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-900/[0.04] dark:bg-white/[0.05] border border-slate-200/70 dark:border-white/[0.08] text-[12px] font-mono text-slate-500 dark:text-slate-400 max-w-[150px] truncate"
                 title={`${em.role.toUpperCase()}: ${em.name}`}
               >
-                <span className="text-[9px] font-bold opacity-75">
+                <span className="text-[12px] font-bold opacity-75">
                   {ROLE_SHORT_LABEL[em.role] || em.role.toUpperCase()}
                 </span>
                 <span className="truncate">{em.name}</span>
@@ -328,7 +328,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
           <button
             type="button"
             onClick={() => setPromptsExpanded((v) => !v)}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-[#3B9EFF] shrink-0"
+            className="inline-flex items-center gap-1 text-[12px] font-semibold text-slate-500 dark:text-slate-400 hover:text-[#3B9EFF] shrink-0"
           >
             <span>{promptsExpanded ? '접기' : '펼치기'}</span>
             {promptsExpanded ? (
@@ -342,7 +342,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
         {/* LoRA Badges */}
         {meta.loras.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+            <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-slate-500 dark:text-slate-400">
               <Layers className="w-3 h-3 text-pink-500" />
               LoRA
             </span>
@@ -354,7 +354,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
               return (
                 <span
                   key={`${lora.name}-${idx}`}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono max-w-[230px] ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[12px] font-mono max-w-[230px] ${
                     missingOnPc
                       ? 'bg-amber-500/12 border-amber-500/40 text-amber-700 dark:text-amber-300'
                       : 'bg-pink-500/10 border-pink-500/30 text-pink-700 dark:text-pink-200'
@@ -366,7 +366,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
                   }
                 >
                   <span className="truncate">{lora.name}</span>
-                  <span className="px-1 py-0.2 rounded bg-black/10 dark:bg-white/10 text-[9px] font-bold shrink-0">
+                  <span className="px-1 py-0.2 rounded bg-black/10 dark:bg-white/10 text-[12px] font-bold shrink-0">
                     {formatLoraStrength(lora.strength, lora.strengthClip)}
                   </span>
                   {missingOnPc && <AlertTriangle className="w-3 h-3 shrink-0 text-amber-500" />}
@@ -378,7 +378,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
 
         {/* Parameter Summary */}
         {paramSummaryParts.length > 0 && (
-          <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 leading-relaxed break-words">
+          <div className="text-[12px] font-mono text-slate-500 dark:text-slate-400 leading-relaxed break-words">
             {paramSummaryParts.join(' · ')}
           </div>
         )}
@@ -388,12 +388,12 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
           <div className="space-y-1.5 rounded-lg bg-slate-900/[0.035] dark:bg-black/30 border border-slate-200/60 dark:border-white/[0.07] p-2">
             {meta.positivePrompt && (
               <div>
-                <p className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mb-0.5">
+                <p className="text-[12px] font-bold text-emerald-600 dark:text-emerald-400 mb-0.5">
                   Positive
                 </p>
                 <p
                   data-no-i18n="true"
-                  className={`text-[11px] text-slate-700 dark:text-slate-200 leading-relaxed break-words ${
+                  className={`text-[12px] text-slate-700 dark:text-slate-200 leading-relaxed break-words ${
                     promptsExpanded ? 'whitespace-pre-wrap max-h-48 overflow-y-auto' : 'line-clamp-2'
                   }`}
                 >
@@ -403,12 +403,12 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
             )}
             {promptsExpanded && meta.negativePrompt && (
               <div className="pt-1 border-t border-slate-200/60 dark:border-white/[0.06]">
-                <p className="text-[10px] font-bold text-rose-500 dark:text-rose-400 mb-0.5">
+                <p className="text-[12px] font-bold text-rose-500 dark:text-rose-400 mb-0.5">
                   Negative
                 </p>
                 <p
                   data-no-i18n="true"
-                  className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap break-words max-h-32 overflow-y-auto"
+                  className="text-[12px] text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap break-words max-h-32 overflow-y-auto"
                 >
                   {meta.negativePrompt}
                 </p>
@@ -427,7 +427,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
             type="button"
             disabled={!meta.positivePrompt}
             onClick={() => void handleCopy('positive', meta.positivePrompt)}
-            className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-40"
+            className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-40"
           >
             {copiedMode === 'positive' ? (
               <Check className="w-3 h-3 text-emerald-500 shrink-0" />
@@ -441,7 +441,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
             <button
               type="button"
               onClick={() => void handleCopy('all', buildFullCopyText(meta))}
-              className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+              className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
               {copiedMode === 'all' ? (
                 <Check className="w-3 h-3 text-emerald-500 shrink-0" />
@@ -456,7 +456,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
             type="button"
             disabled={isGeneratingImage}
             onClick={() => onOpenMetaGenerate(meta)}
-            className="kora-btn-primary h-8 w-full px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-45"
+            className="kora-btn-primary h-8 w-full px-2 rounded-lg text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-45"
           >
             <Wand2 className="w-3 h-3 shrink-0" />
             <span className="truncate">이 설정으로 생성</span>
@@ -471,7 +471,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
                 meta,
               })
             }
-            className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-40"
+            className="kora-btn-glass h-8 w-full px-2 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-40"
           >
             <UserCheck className="w-3 h-3 text-pink-500" />
             캐릭터 설정에 반영
@@ -491,7 +491,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-500/12 border border-slate-400/30 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-500/12 border border-slate-400/30 text-[12px] font-semibold text-slate-600 dark:text-slate-300">
           <Eye className="w-3 h-3 text-[#3B9EFF]" />
           메타데이터가 없는 이미지입니다
         </span>
@@ -501,7 +501,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
             type="button"
             disabled={isGeneratingImage}
             onClick={() => void handleRunVisionAnalyze()}
-            className="kora-btn-primary h-8 px-2.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 disabled:opacity-45"
+            className="kora-btn-primary h-8 px-2.5 rounded-lg text-[12px] font-semibold flex items-center gap-1.5 disabled:opacity-45"
           >
             <Sparkles className="w-3.5 h-3.5" />
             AI로 분석해 비슷하게 생성
@@ -527,7 +527,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
           <button
             type="button"
             onClick={() => analyzeAbortRef.current?.abort()}
-            className="h-8 px-2.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-600 dark:text-rose-300 text-[11px] font-semibold flex items-center gap-1"
+            className="h-8 px-2.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-600 dark:text-rose-300 text-[12px] font-semibold flex items-center gap-1"
           >
             <Square className="w-3 h-3 fill-current" />
             분석 중단
@@ -546,25 +546,25 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
             setHintDraft(e.target.value);
           }}
           placeholder="변형 요청 · 예: 이 그림과 비슷하게 하되 배경만 밤바다로 변경"
-          className="kora-input w-full h-8 px-2.5 rounded-lg text-[11px] text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+          className="kora-input w-full h-8 px-2.5 rounded-lg text-[12px] text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
         />
       </div>
 
       {analyzing && (
-        <div className="flex items-center gap-2 text-[11px] text-[#1A7FE8] dark:text-[#7CC4FF] font-medium px-1">
+        <div className="flex items-center gap-2 text-[12px] text-[#1A7FE8] dark:text-[#7CC4FF] font-medium px-1">
           <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
           <span className="truncate">{analyzeStatus || '비전 LLM으로 이미지 분석 중...'}</span>
         </div>
       )}
 
       {analyzeError && (
-        <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 p-2 text-[11px] text-rose-700 dark:text-rose-300 space-y-1.5">
+        <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 p-2 text-[12px] text-rose-700 dark:text-rose-300 space-y-1.5">
           <p className="leading-relaxed break-words">{analyzeError}</p>
           {onOpenModelSheet && (
             <button
               type="button"
               onClick={onOpenModelSheet}
-              className="px-2.5 py-1 rounded-md bg-[#3B9EFF] text-white text-[10px] font-semibold"
+              className="px-2.5 py-1 rounded-md bg-[#3B9EFF] text-white text-[12px] font-semibold"
             >
               비전 지원 모델로 전환
             </button>
@@ -575,25 +575,25 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
       {mlKitDesc && (
         <div className="rounded-xl border border-sky-500/25 bg-sky-500/10 p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10.5px] font-bold text-sky-700 dark:text-sky-300">
+            <span className="text-[12px] font-bold text-sky-700 dark:text-sky-300">
               ML Kit 온디바이스 이미지 묘사 (mmproj 불필요)
             </span>
             <button
               type="button"
               onClick={() => setMlKitDesc('')}
-              className="text-[10px] text-slate-500 hover:text-slate-700 dark:hover:text-slate-200"
+              className="text-[12px] text-slate-500 hover:text-slate-700 dark:hover:text-slate-200"
             >
               닫기
             </button>
           </div>
-          <p className="text-[11px] text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
+          <p className="text-[12px] text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
             {mlKitDesc}
           </p>
           <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
               onClick={() => void handleCopy('positive', mlKitDesc)}
-              className="kora-btn-glass h-8 w-full px-1.5 rounded-md text-[10.5px] font-medium flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+              className="kora-btn-glass h-8 w-full px-1.5 rounded-md text-[12px] font-medium flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
               <Copy className="w-3 h-3 text-[#3B9EFF] shrink-0" />
               <span className="truncate">묘사 복사</span>
@@ -620,7 +620,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
                 setDraftAnalysis(nextAnalysis);
                 onVisionAnalyzed(nextAnalysis);
               }}
-              className="kora-btn-glass h-8 w-full px-1.5 rounded-md text-[10.5px] font-medium flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+              className="kora-btn-glass h-8 w-full px-1.5 rounded-md text-[12px] font-medium flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
               <Wand2 className="w-3 h-3 text-sky-500 shrink-0" />
               <span className="truncate">프롬프트 채우기</span>
@@ -628,7 +628,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
             <button
               type="button"
               onClick={() => onApplyToCharacter({ positivePrompt: mlKitDesc })}
-              className="kora-btn-glass h-8 w-full px-1.5 rounded-md text-[10.5px] font-medium flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+              className="kora-btn-glass h-8 w-full px-1.5 rounded-md text-[12px] font-medium flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
               <UserCheck className="w-3 h-3 text-pink-500 shrink-0" />
               <span className="truncate">외형 반영</span>
@@ -641,11 +641,11 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
         <div className="space-y-2 pt-1 border-t border-slate-200/60 dark:border-white/[0.08]">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="px-2 py-0.5 rounded-md bg-[#3B9EFF]/14 border border-[#3B9EFF]/35 text-[10px] font-bold text-[#1A7FE8] dark:text-[#7CC4FF]">
+              <span className="px-2 py-0.5 rounded-md bg-[#3B9EFF]/14 border border-[#3B9EFF]/35 text-[12px] font-bold text-[#1A7FE8] dark:text-[#7CC4FF]">
                 {draftAnalysis.styleLabel}
               </span>
               {draftAnalysis.appliedUserHint && (
-                <span className="px-2 py-0.5 rounded-md bg-violet-500/12 border border-violet-500/30 text-[10px] text-violet-700 dark:text-violet-300 max-w-[200px] truncate">
+                <span className="px-2 py-0.5 rounded-md bg-violet-500/12 border border-violet-500/30 text-[12px] text-violet-700 dark:text-violet-300 max-w-[200px] truncate">
                   변형 반영: {draftAnalysis.appliedUserHint}
                 </span>
               )}
@@ -676,7 +676,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
                       setDraftAnalysis(updated);
                       onVisionAnalyzed(updated);
                     }}
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors ${
+                    className={`px-2 py-0.5 rounded-md text-[12px] font-semibold border transition-colors ${
                       active
                         ? 'border-[#3B9EFF]/60 bg-[#3B9EFF]/18 text-[#1A7FE8] dark:text-[#7CC4FF]'
                         : 'border-slate-300/60 dark:border-white/10 text-slate-500 dark:text-slate-400'
@@ -691,7 +691,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
 
           <div className="space-y-1.5">
             <div>
-              <label className="block text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mb-0.5">
+              <label className="block text-[12px] font-bold text-emerald-600 dark:text-emerald-400 mb-0.5">
                 추출된 영문 Positive 프롬프트 (수정 가능)
               </label>
               <textarea
@@ -710,7 +710,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
                   handleTagBlur('positive');
                   onVisionAnalyzed(draftAnalysis);
                 }}
-                className="kora-input w-full rounded-lg p-2 text-[11px] font-mono text-slate-800 dark:text-slate-100 leading-relaxed"
+                className="kora-input w-full rounded-lg p-2 text-[12px] font-mono text-slate-800 dark:text-slate-100 leading-relaxed"
               />
               <PromptTagAutocompleteDropdown
                 value={draftAnalysis.positivePrompt}
@@ -728,7 +728,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold text-rose-500 dark:text-rose-400 mb-0.5">
+              <label className="block text-[12px] font-bold text-rose-500 dark:text-rose-400 mb-0.5">
                 추천 Negative 프롬프트
               </label>
               <textarea
@@ -747,7 +747,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
                   handleTagBlur('negative');
                   onVisionAnalyzed(draftAnalysis);
                 }}
-                className="kora-input w-full rounded-lg p-2 text-[11px] font-mono text-slate-700 dark:text-slate-200 leading-relaxed"
+                className="kora-input w-full rounded-lg p-2 text-[12px] font-mono text-slate-700 dark:text-slate-200 leading-relaxed"
               />
               <PromptTagAutocompleteDropdown
                 value={draftAnalysis.negativePrompt}
@@ -773,7 +773,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
                 onVisionAnalyzed(draftAnalysis);
                 onGenerateFromVision(draftAnalysis);
               }}
-              className="kora-btn-primary h-8 w-full px-2.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-45"
+              className="kora-btn-primary h-8 w-full px-2.5 rounded-lg text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-45"
             >
               <Wand2 className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">
@@ -785,7 +785,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
               type="button"
               disabled={analyzing || isGeneratingImage}
               onClick={() => void handleRunVisionAnalyze()}
-              className="kora-btn-glass h-8 w-full px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-45"
+              className="kora-btn-glass h-8 w-full px-2.5 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0 disabled:opacity-45"
             >
               <RefreshCw className="w-3 h-3 shrink-0" />
               <span className="truncate">다시 분석</span>
@@ -794,7 +794,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
             <button
               type="button"
               onClick={() => void handleCopy('positive', draftAnalysis.positivePrompt)}
-              className="kora-btn-glass h-8 w-full px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+              className="kora-btn-glass h-8 w-full px-2.5 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
               {copiedMode === 'positive' ? (
                 <Check className="w-3 h-3 text-emerald-500 shrink-0" />
@@ -811,7 +811,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
                   positivePrompt: draftAnalysis.positivePrompt,
                 })
               }
-              className="kora-btn-glass h-8 w-full px-2.5 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+              className="kora-btn-glass h-8 w-full px-2.5 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
               <UserCheck className="w-3 h-3 text-pink-500 shrink-0" />
               <span className="truncate">캐릭터 외형 반영</span>

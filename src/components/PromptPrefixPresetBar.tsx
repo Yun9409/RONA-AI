@@ -46,7 +46,7 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
       <div className="flex items-center justify-between gap-2">
         <label
           className={`block font-semibold text-slate-700 dark:text-slate-300 truncate ${
-            compact ? 'text-[11px]' : 'text-xs'
+            compact ? 'text-[12px]' : 'text-xs'
           }`}
         >
           프롬프트 접두사
@@ -61,7 +61,7 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
                 prefix: prefix || '',
               })
             }
-            className="h-7 inline-flex items-center justify-center gap-1 px-2.5 rounded-lg text-[11px] font-medium bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] hover:brightness-105 transition-colors whitespace-nowrap"
+            className="h-7 inline-flex items-center justify-center gap-1 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] hover:brightness-105 transition-colors whitespace-nowrap"
           >
             <Plus className="w-3 h-3 shrink-0" />
             프리셋 추가
@@ -71,7 +71,7 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
               type="button"
               onClick={() => onChangePresets(DEFAULT_IMAGE_PREFIX_PRESETS)}
               title="기본 프리셋으로 복원"
-              className="h-7 inline-flex items-center justify-center gap-1 px-2 rounded-lg text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-500/10 transition-colors whitespace-nowrap"
+              className="h-7 inline-flex items-center justify-center gap-1 px-2 rounded-lg text-[12px] text-slate-600 dark:text-slate-300 hover:bg-slate-500/10 transition-colors whitespace-nowrap"
             >
               <RotateCcw className="w-3 h-3 shrink-0" />
               기본값
@@ -87,7 +87,7 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
           return (
             <div
               key={preset.id}
-              className={`inline-flex w-full min-w-0 items-center justify-between rounded-lg border text-[11px] transition-colors ${
+              className={`inline-flex w-full min-w-0 items-center justify-between rounded-lg border text-[12px] transition-colors ${
                 isSelected
                   ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
                   : 'border-slate-300/60 dark:border-white/[0.1] bg-white/50 dark:bg-white/[0.04] text-slate-700 dark:text-slate-300'
@@ -141,7 +141,7 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
       {/* Inline preset add/edit form */}
       {editor && (
         <div className="p-2.5 rounded-xl border border-[var(--kora-accent)]/35 bg-[var(--kora-accent-soft)] space-y-2">
-          <div className="flex items-center justify-between text-[11px] font-medium text-[var(--kora-accent-text)]">
+          <div className="flex items-center justify-between text-[12px] font-medium text-[var(--kora-accent-text)]">
             <span>
               {editor.mode === 'add' ? '새 접두사 프리셋 추가' : '접두사 프리셋 수정'}
             </span>
@@ -192,7 +192,7 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
             <button
               type="button"
               onClick={() => setEditor(null)}
-              className="px-2.5 py-1 rounded-lg text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-500/10"
+              className="px-2.5 py-1 rounded-lg text-[12px] text-slate-600 dark:text-slate-300 hover:bg-slate-500/10"
             >
               취소
             </button>
@@ -225,7 +225,7 @@ export const PromptPrefixPresetBar: React.FC<PromptPrefixPresetBarProps> = ({
                 }
                 setEditor(null);
               }}
-              className="kora-btn-primary px-2.5 py-1 rounded-lg text-[11px] font-medium"
+              className="kora-btn-primary px-2.5 py-1 rounded-lg text-[12px] font-medium"
             >
               저장
             </button>

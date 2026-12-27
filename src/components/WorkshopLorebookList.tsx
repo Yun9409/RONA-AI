@@ -343,12 +343,12 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                         {entry.name || '제목 없는 항목'}
                       </span>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${catMeta.badgeCls}`}
+                        className={`px-2 py-0.5 rounded-full text-[12px] font-semibold shrink-0 ${catMeta.badgeCls}`}
                       >
                         {catMeta.label}
                       </span>
                       {isAlways && (
-                        <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[10px] font-semibold shrink-0">
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold shrink-0">
                           항상
                         </span>
                       )}
@@ -356,7 +356,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
 
                     <div className="flex items-center gap-1 pl-5 overflow-hidden">
                       {previewKeys.length === 0 ? (
-                        <span className="text-[11px] text-slate-400 dark:text-[#9AA0A6] truncate">
+                        <span className="text-[12px] text-slate-400 dark:text-[#9AA0A6] truncate">
                           {entry.content
                             ? entry.content.slice(0, 48)
                             : '키워드·내용 미입력'}
@@ -366,18 +366,18 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                           {previewKeys.map((k, idx) => (
                             <span
                               key={`${k}-${idx}`}
-                              className="px-1.5 py-0.5 rounded-md bg-[var(--kora-surface-2)] text-[10px] font-mono text-slate-600 dark:text-[#C4C7C5] truncate max-w-[96px]"
+                              className="px-1.5 py-0.5 rounded-md bg-[var(--kora-surface-2)] text-[12px] font-mono text-slate-600 dark:text-[#C4C7C5] truncate max-w-[96px]"
                             >
                               {k}
                             </span>
                           ))}
                           {extraKeyCount > 0 && (
-                            <span className="text-[10px] text-slate-400 shrink-0">
+                            <span className="text-[12px] text-slate-400 shrink-0">
                               +{extraKeyCount}
                             </span>
                           )}
                           {aliasCount > 0 && (
-                            <span className="text-[10px] text-slate-400 shrink-0">
+                            <span className="text-[12px] text-slate-400 shrink-0">
                               · 별칭 {aliasCount}
                             </span>
                           )}
@@ -412,7 +412,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                   <div className="px-3.5 pb-3.5 pt-1 border-t border-black/5 dark:border-white/[0.06] space-y-2.5">
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
                       <div className="sm:col-span-2 space-y-1">
-                        <label className="block text-[11px] text-slate-500 dark:text-[#9AA0A6]">
+                        <label className="block text-[12px] text-slate-500 dark:text-[#9AA0A6]">
                           항목 제목
                         </label>
                         <input
@@ -426,7 +426,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                         />
                       </div>
                       <div className="space-y-1">
-                        <label className="block text-[11px] text-slate-500 dark:text-[#9AA0A6]">
+                        <label className="block text-[12px] text-slate-500 dark:text-[#9AA0A6]">
                           카테고리
                         </label>
                         <select
@@ -450,7 +450,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div className="space-y-1">
-                        <label className="block text-[11px] text-slate-500 dark:text-[#9AA0A6]">
+                        <label className="block text-[12px] text-slate-500 dark:text-[#9AA0A6]">
                           발동 키워드 · 쉼표 구분
                         </label>
                         <CommaTokenInput
@@ -461,7 +461,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                         />
                       </div>
                       <div className="space-y-1">
-                        <label className="block text-[11px] text-slate-500 dark:text-[#9AA0A6]">
+                        <label className="block text-[12px] text-slate-500 dark:text-[#9AA0A6]">
                           별칭 · 동의어 · 쉼표 구분
                         </label>
                         <CommaTokenInput
@@ -490,7 +490,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                       </label>
 
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] text-slate-500 dark:text-[#9AA0A6]">
+                        <span className="text-[12px] text-slate-500 dark:text-[#9AA0A6]">
                           순서
                         </span>
                         <input
@@ -536,7 +536,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                               type="button"
                               disabled={Boolean(aiBusyKey)}
                               onClick={() => void onAiEntryAction(entry, 'edit')}
-                              className="kora-btn-tonal h-8 px-3 rounded-full text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap disabled:opacity-45"
+                              className="kora-btn-tonal h-8 px-3 rounded-full text-[12px] font-semibold flex items-center gap-1 whitespace-nowrap disabled:opacity-45"
                             >
                               <Wand2
                                 className={`w-3 h-3 shrink-0 ${
@@ -549,7 +549,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                               type="button"
                               disabled={Boolean(aiBusyKey)}
                               onClick={() => void onAiEntryAction(entry, 'regenerate')}
-                              className="kora-btn-glass h-8 px-3 rounded-full text-[11px] font-medium text-slate-700 dark:text-[#E3E3E3] flex items-center gap-1 whitespace-nowrap disabled:opacity-45"
+                              className="kora-btn-glass h-8 px-3 rounded-full text-[12px] font-medium text-slate-700 dark:text-[#E3E3E3] flex items-center gap-1 whitespace-nowrap disabled:opacity-45"
                             >
                               <RefreshCw
                                 className={`w-3 h-3 shrink-0 ${

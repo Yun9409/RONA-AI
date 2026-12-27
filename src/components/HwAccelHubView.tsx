@@ -27,6 +27,15 @@ import {
 } from '../utils/sdStudioHelpers';
 import { HexagonMoeSettingsModule } from './HexagonMoeSettingsModule';
 import { WorkspaceOutlineIcon } from './CartridgeIcon';
+import {
+  buildSageAttentionTogglePatch,
+  fetchPcServerEngineSettings,
+  hasPcServerConfigured,
+  isPcServerSageAttentionEnabled,
+  PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT,
+  updatePcServerEngineSettings,
+  type PcServerEngineSettingsResponse,
+} from '../utils/pcServerClient';
 
 interface HwAccelHubViewProps {
   settings: EngineSettings;
@@ -57,6 +66,117 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
     getHwAccelModuleState()
   );
   const [engineStatus, setEngineStatus] = useState<OnDeviceEngineStatus | null>(null);
+  const [pcEngineData, setPcEngineData] = useState<PcServerEngineSettingsResponse | null>(null);
+  const [sageAttnOn, setSageAttnOn] = useState<boolean>(true);
+  const [sageBusy, setSageBusy] = useState<boolean>(false);
+  const [sageStatusMsg, setSageStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+
+  const pcBaseUrl = settings.pcServerBaseUrl || '';
+  const pcToken = settings.pcServerAccessToken || '';
+  const pcEnabled = settings.pcServerEnabled !== false;
+  const pcSdModelId = settings.pcServerSdModelId || '';
+  const pcConfigured = hasPcServerConfigured({
+    pcServerBaseUrl: pcBaseUrl,
+    pcServerEnabled: pcEnabled,
+  });
+
+  const resolveEffectiveSd = useCallback(
+    (data: PcServerEngineSettingsResponse) =>
+      pcSdModelId && data.sd_models?.[pcSdModelId]
+        ? data.sd_models[pcSdModelId]
+        : data.sd_default,
+    [pcSdModelId]
+  );
+
+  useEffect(() => {
+    if (!pcConfigured) {
+      setPcEngineData(null);
+      setSageAttnOn(true);
+      setSageStatusMsg(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchPcServerEngineSettings(
+      {
+        pcServerBaseUrl: pcBaseUrl,
+        pcServerAccessToken: pcToken,
+        pcServerEnabled: pcEnabled,
+      },
+      { sdModelId: pcSdModelId || undefined }
+    )
+      .then((data) => {
+        if (cancelled) return;
+        setPcEngineData(data);
+        setSageAttnOn(isPcServerSageAttentionEnabled(resolveEffectiveSd(data)));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [pcConfigured, pcBaseUrl, pcToken, pcEnabled, pcSdModelId, resolveEffectiveSd]);
+
+  useEffect(() => {
+    const onUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<PcServerEngineSettingsResponse>).detail;
+      if (!detail || !detail.sd_default) return;
+      setPcEngineData(detail);
+      setSageAttnOn(isPcServerSageAttentionEnabled(resolveEffectiveSd(detail)));
+    };
+    window.addEventListener(PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT, onUpdated);
+    return () => {
+      window.removeEventListener(PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT, onUpdated);
+    };
+  }, [resolveEffectiveSd]);
+
+  const effectivePcSd = useMemo(() => {
+    if (!pcEngineData) return null;
+    return resolveEffectiveSd(pcEngineData);
+  }, [pcEngineData, resolveEffectiveSd]);
+
+  const activeAttnLabel = useMemo(() => {
+    const rawAttn = String(effectivePcSd?.attn_type ?? '').trim().toLowerCase();
+    if (sageAttnOn) {
+      return `ON · ${rawAttn || 'sage'}`;
+    }
+    if (rawAttn && rawAttn !== 'off') {
+      return rawAttn;
+    }
+    return 'OFF';
+  }, [effectivePcSd, sageAttnOn]);
+
+  const handleToggleSageAttention = async () => {
+    if (!pcConfigured || sageBusy) return;
+    const nextOn = !sageAttnOn;
+    setSageAttnOn(nextOn);
+    setSageBusy(true);
+    setSageStatusMsg(null);
+    try {
+      const hasModelOverride = Boolean(pcSdModelId && pcEngineData?.sd_models?.[pcSdModelId]);
+      const out = await updatePcServerEngineSettings(
+        {
+          pcServerBaseUrl: pcBaseUrl,
+          pcServerAccessToken: pcToken,
+          pcServerEnabled: pcEnabled,
+        },
+        {
+          sdModelId: hasModelOverride ? pcSdModelId : undefined,
+          sd: buildSageAttentionTogglePatch(nextOn),
+        }
+      );
+      setPcEngineData(out);
+      setSageAttnOn(isPcServerSageAttentionEnabled(resolveEffectiveSd(out)));
+    } catch (err) {
+      setSageAttnOn(!nextOn);
+      setSageStatusMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setSageBusy(false);
+    }
+  };
 
   useEffect(() => subscribeHwAccelModule(setHwAccelMod), []);
 
@@ -153,6 +273,71 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
               </button>
             </div>
           ))}
+
+        {/* PC GPU Image Generation Acceleration (SageAttention Default ON) */}
+        <section className="space-y-1.5">
+          <h2 className="px-1 text-xs font-semibold text-[var(--kora-text-muted)] flex items-center gap-1.5">
+            <Zap className="w-3.5 h-3.5 text-[var(--kora-accent-text)]" />
+            <span>이미지 생성 · PC GPU 가속</span>
+          </h2>
+          <div className="rona-glass-card rounded-xl divide-y divide-[var(--kora-border)] overflow-hidden">
+            <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-[13px] font-medium text-[var(--kora-text)]">
+                    SageAttention 가속
+                  </p>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[12px] font-semibold font-mono whitespace-nowrap ${
+                      sageAttnOn
+                        ? 'bg-[var(--kora-accent)]/15 text-[var(--kora-accent-text)]'
+                        : 'bg-black/[0.06] dark:bg-white/[0.08] text-[var(--kora-text-muted)]'
+                    }`}
+                  >
+                    {activeAttnLabel}
+                  </span>
+                </div>
+                <p className="text-[12px] text-[var(--kora-text-muted)] leading-snug">
+                  기본 활성화됨 · GPU에 맞는 최적 SageAttention 커널을 자동 선택하며, 미지원 레이어는 Flash Attention으로 자동 전환됩니다.
+                </p>
+                {!pcConfigured && (
+                  <p className="text-[12px] text-[var(--kora-text-muted)] leading-snug">
+                    PC 서버를 연결하면 설정이 서버에 저장됩니다.
+                  </p>
+                )}
+                {sageStatusMsg?.kind === 'err' && (
+                  <p className="text-[12px] text-rose-600 dark:text-rose-400 leading-snug break-words">
+                    {sageStatusMsg.text}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={sageAttnOn}
+                aria-label="SageAttention 가속"
+                data-testid="hw-accel-sage-attn-toggle"
+                disabled={!pcConfigured || sageBusy}
+                onClick={() => void handleToggleSageAttention()}
+                className="min-h-[44px] min-w-[52px] inline-flex items-center justify-center rounded-xl px-1.5 disabled:opacity-50 shrink-0"
+              >
+                <span
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                    sageAttnOn
+                      ? 'bg-[var(--kora-accent)]'
+                      : 'bg-slate-300 dark:bg-slate-600'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                      sageAttnOn ? 'translate-x-5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </span>
+              </button>
+            </div>
+          </div>
+        </section>
 
         {/* TAE · Upscaler · Hires.fix Hardware Controls */}
         <section className="space-y-1.5">

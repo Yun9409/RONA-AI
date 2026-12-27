@@ -29,6 +29,7 @@ import {
   hasPcServerConfigured,
   isPcServerImage,
   isPcServerLlm,
+  PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT,
   resolvePcServerBase,
   setPcServerCtxHint,
   testPcServerConnection,
@@ -96,11 +97,13 @@ const SD_FLASH_ATTN_PRESETS: Array<[string, string]> = [
 ];
 
 const SD_ATTN_TYPE_OPTS: Array<[string, string]> = [
-  ['', '기본값 · Flash Attention 따름'],
-  ['flash', 'Flash Attention · flash'],
-  ['sage', 'SageAttention · sage'],
+  ['sage', 'SageAttention · sage (기본 권장)'],
   ['sage2', 'SageAttention 2 · sage2'],
   ['sage2++', 'SageAttention 2++ · sage2++'],
+  ['int8', 'INT8 Attention · int8'],
+  ['flash', 'Flash Attention · flash'],
+  ['', '기본값 · Flash Attention 따름'],
+  ['off', '사용 안 함 · off'],
 ];
 
 const SD_LORA_APPLY_OPTS: Array<[string, string]> = [
@@ -216,7 +219,7 @@ const SD_PRIMARY_SECTIONS: SectionDef[] = [
         label: '어텐션 방식',
         kind: 'select',
         opts: SD_ATTN_TYPE_OPTS,
-        hint: '최신 sd-server에서 SageAttention(sage/sage2/sage2++) 또는 Flash를 선택합니다.',
+        hint: '최신 sd-server에서 SageAttention(sage/sage2/sage2++), INT8(int8) 또는 Flash를 선택합니다.',
       },
       {
         key: 'conditioning_cache_size',
@@ -676,9 +679,9 @@ function sdFlashAttnToSelectValue(sd: PcServerSdPreset): string {
 function normalizeSdDraft(src: PcServerSdPreset, graceSec: number): PcServerSdEngineSettings {
   return {
     ...src,
-    flash_attn: src.flash_attn ?? false,
+    flash_attn: src.flash_attn ?? true,
     flash_attn_mode: src.flash_attn_mode ?? '',
-    attn_type: src.attn_type ?? '',
+    attn_type: src.attn_type ?? (src.flash_attn === false ? 'off' : 'sage'),
     vae_tile_overlap:
       typeof src.vae_tile_overlap === 'number' && Number.isFinite(src.vae_tile_overlap) ? src.vae_tile_overlap : 0.125,
     lora_apply_mode: normalizeSdLoraModeForUi(src.lora_apply_mode),
@@ -1213,6 +1216,19 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
     setSdDraft(normalizeSdDraft(src, engineData.server.sd_unload_grace_sec));
   }, [engineData, sdModelId, sdScope]);
 
+  // HwAccelHubView 등 외부 화면에서 저장한 PC 서버 엔진 설정 양방향 동기화
+  useEffect(() => {
+    const onUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<PcServerEngineSettingsResponse>).detail;
+      if (!detail || !detail.sd_default) return;
+      setEngineData(detail);
+    };
+    window.addEventListener(PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT, onUpdated);
+    return () => {
+      window.removeEventListener(PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT, onUpdated);
+    };
+  }, []);
+
   // LLM 편집 초안 동기화
   useEffect(() => {
     if (!engineData) return;
@@ -1331,9 +1347,19 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
       if (key === 'flash_attn_select') {
         const modeVal = String(value || 'off');
         if (modeVal === 'off') {
-          return { ...prev, flash_attn: false, flash_attn_mode: '' };
+          return { ...prev, flash_attn: false, flash_attn_mode: '', attn_type: 'off' };
         }
-        return { ...prev, flash_attn: true, flash_attn_mode: modeVal };
+        return { ...prev, flash_attn: true, flash_attn_mode: modeVal, attn_type: '' };
+      }
+      if (key === 'attn_type') {
+        const nextAttn = String(value ?? '').trim();
+        if (nextAttn === 'off') {
+          return { ...prev, attn_type: 'off', flash_attn: false, flash_attn_mode: '' };
+        }
+        if (nextAttn) {
+          return { ...prev, attn_type: nextAttn, flash_attn: true, flash_attn_mode: '' };
+        }
+        return { ...prev, attn_type: '' };
       }
       if (key === 'vae_tiling') {
         const on = Boolean(value);

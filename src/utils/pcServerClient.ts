@@ -322,7 +322,35 @@ export const PC_SERVER_STAGE_LABELS = ['LLM 종료 중', '이미지 모델 로�
 
 export const PC_SERVER_WARNING_EVENT = 'kora:pc-server-warning';
 export const PC_SERVER_CTX_UPDATED_EVENT = 'kora:pc-server-ctx-updated';
+export const PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT = 'kora:pc-server-engine-settings-updated';
 const PC_SERVER_CTX_HINTS_STORAGE_KEY = 'kora_pc_server_ctx_hints_v1';
+
+const SAGE_ATTN_TOKEN_RE = /(?:^|[=,])sage(?:\d+(?:\+\+)?)?(?=$|,)/i;
+
+export function isPcServerSageAttentionEnabled(
+  sd?: Pick<PcServerSdPreset, 'attn_type' | 'flash_attn'> | null
+): boolean {
+  if (!sd) return true;
+  const attn = String(sd.attn_type ?? '').trim().toLowerCase();
+  if (attn) return SAGE_ATTN_TOKEN_RE.test(attn);
+  if (
+    sd.flash_attn === false ||
+    sd.flash_attn === 'off' ||
+    sd.flash_attn === 'false' ||
+    sd.flash_attn === '0'
+  ) {
+    return false;
+  }
+  return sd.attn_type === undefined;
+}
+
+export function buildSageAttentionTogglePatch(
+  enabled: boolean
+): Pick<PcServerSdPreset, 'attn_type' | 'flash_attn' | 'flash_attn_mode'> {
+  return enabled
+    ? { attn_type: 'sage', flash_attn: true, flash_attn_mode: '' }
+    : { attn_type: 'off', flash_attn: false, flash_attn_mode: '' };
+}
 
 export interface PcServerWarningEventDetail {
   id: string;
@@ -789,6 +817,17 @@ export async function updatePcServerEngineSettings(
     body: JSON.stringify(patch),
   });
   rememberEngineCtxHints(data, resolvePcServerBase(settings));
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function' &&
+    typeof CustomEvent === 'function'
+  ) {
+    window.dispatchEvent(
+      new CustomEvent<PcServerEngineSettingsResponse>(PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT, {
+        detail: data,
+      })
+    );
+  }
   return data;
 }
 

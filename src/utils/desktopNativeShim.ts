@@ -46,6 +46,7 @@ async function desktopGetEngineStatus() {
     localApiToken: info.authToken,
     sdHasHexagon: false,
     hasSdBinary: info.runtime.sdReady,
+    hasSdCliBinary: Boolean(info.runtime.sdCliReady),
     sdBinaryPath: info.runtime.sdServer || '',
     sdRunning: info.engine.sdRunning,
     sdLoadedModel: info.engine.sdModelName || '',

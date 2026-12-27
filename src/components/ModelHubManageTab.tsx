@@ -39,8 +39,15 @@ import {
 import {
   fetchPcServerModels,
   hasPcServerConfigured,
+  PC_SD_CONVERT_GRADE_OPTIONS,
   resolvePcServerBase,
+  type PcSdConvertWeightType,
 } from '../utils/pcServerClient';
+import {
+  cancelPcServerSdConversion,
+  startPcServerManualSdConversion,
+  useHubDownloadManager,
+} from '../utils/modelHubDownloader';
 import {
   fetchMobileNodeModels,
   fetchMobileNodeStatus,
@@ -239,7 +246,20 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
   const [cleanupModalOpen, setCleanupModalOpen] = useState(false);
   const [cleaningJunk, setCleaningJunk] = useState(false);
 
+  const hubDlSnap = useHubDownloadManager();
+  const [pcConvertTarget, setPcConvertTarget] = useState<UnifiedManageItem | null>(null);
+  const [pcConvertGrade, setPcConvertGrade] = useState<PcSdConvertWeightType>(
+    () => hubDlSnap.pcConvertWeightType || 'q8_0'
+  );
+  const [pcConvertDeleteSource, setPcConvertDeleteSource] = useState<boolean>(
+    () => Boolean(hubDlSnap.pcDeleteSourceAfterConvert)
+  );
+  const [pcConvertStarting, setPcConvertStarting] = useState(false);
+
   useOverlayBackHandler(registerModalOpen, () => setRegisterModalOpen(false));
+  useOverlayBackHandler(Boolean(pcConvertTarget), () => {
+    if (!pcConvertStarting) setPcConvertTarget(null);
+  });
   useOverlayBackHandler(Boolean(renameTarget), () => setRenameTarget(null));
   useOverlayBackHandler(Boolean(deleteTarget), () => {
     if (!deleting) setDeleteTarget(null);
@@ -2049,6 +2069,78 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         </div>
       )}
 
+      {hubDlSnap.pcConvert &&
+        (hubDlSnap.pcConvert.status === 'queued' || hubDlSnap.pcConvert.status === 'running') && (
+          <div
+            data-testid="pc-vault-convert-progress"
+            className="rounded-2xl border border-violet-500/40 bg-violet-500/10 p-3.5 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-500 shrink-0" />
+                  <span className="truncate">
+                    {hubDlSnap.pcConvert.weightType} GGUF 변환 중:{' '}
+                    {hubDlSnap.pcConvert.sourceDisplayName || hubDlSnap.pcConvert.sourceFileName}
+                  </span>
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10.5px]">
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md font-semibold ${
+                      hubDlSnap.pcConvert.stage === 'dequantizing'
+                        ? 'bg-violet-500 text-white'
+                        : hubDlSnap.pcConvert.usedInt8Preprocess
+                          ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    역양자화 전처리 중
+                  </span>
+                  <span className="text-slate-400">→</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md font-semibold ${
+                      hubDlSnap.pcConvert.stage === 'quantizing' ||
+                      hubDlSnap.pcConvert.stage === 'verifying' ||
+                      hubDlSnap.pcConvert.stage === 'rescanning'
+                        ? 'bg-violet-500 text-white'
+                        : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    GGUF 양자화 변환 중
+                  </span>
+                  <span className="text-slate-400">→</span>
+                  <span className="px-1.5 py-0.5 rounded-md font-semibold bg-slate-500/15 text-slate-500 dark:text-slate-400">
+                    완료
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="px-2 py-0.5 rounded-md bg-violet-500/20 text-violet-700 dark:text-violet-200 text-[10.5px] font-mono font-semibold tabular-nums">
+                  {hubDlSnap.pcConvert.percent}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void cancelPcServerSdConversion()}
+                  className="h-7 px-2.5 rounded-lg bg-rose-500 text-white text-[11px] font-semibold"
+                >
+                  취소
+                </button>
+              </div>
+            </div>
+            <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-[#1E2430] overflow-hidden">
+              <div
+                className="h-full bg-violet-500 transition-[width] duration-200"
+                style={{ width: `${Math.max(4, hubDlSnap.pcConvert.percent)}%` }}
+              />
+            </div>
+            {hubDlSnap.pcConvert.message && (
+              <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 break-words">
+                {hubDlSnap.pcConvert.message}
+              </p>
+            )}
+          </div>
+        )}
+
       {/* Model Cards List */}
       {filteredItems.length === 0 ? (
         <div className="kora-surface rounded-2xl border-dashed p-8 text-center space-y-2.5">
@@ -2251,6 +2343,25 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                           >
                             <Sparkles className="w-3 h-3 shrink-0" />
                             <span>라나에서 사용</span>
+                          </button>
+                        )}
+                        {item.category === 'image' && isMobileHubQ4ConvertibleFilePath(item.fileName) && (
+                          <button
+                            type="button"
+                            disabled={Boolean(
+                              hubDlSnap.pcConvert &&
+                                (hubDlSnap.pcConvert.status === 'queued' ||
+                                  hubDlSnap.pcConvert.status === 'running')
+                            )}
+                            onClick={() => {
+                              setPcConvertGrade(hubDlSnap.pcConvertWeightType || 'q8_0');
+                              setPcConvertDeleteSource(Boolean(hubDlSnap.pcDeleteSourceAfterConvert));
+                              setPcConvertTarget(item);
+                            }}
+                            className="kora-btn-glass h-8 px-2.5 rounded-xl text-[11px] font-semibold text-violet-700 dark:text-violet-300 inline-flex items-center justify-center gap-1 disabled:opacity-50"
+                          >
+                            <RefreshCw className="w-3 h-3 shrink-0" />
+                            <span>GGUF 변환</span>
                           </button>
                         )}
                         <button
@@ -2490,6 +2601,147 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* PC Local Safetensors One-Click GGUF Quantization Modal */}
+      {pcConvertTarget && pcConvertTarget.serverModel && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="PC GGUF 양자화 변환"
+          onClick={() => {
+            if (!pcConvertStarting) setPcConvertTarget(null);
+          }}
+        >
+          <div
+            className="kora-glass-modal w-full sm:max-w-md rounded-t-[24px] sm:rounded-[24px] p-4 sm:p-5 space-y-3.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <RefreshCw className="w-4 h-4 text-violet-500 shrink-0" />
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                  GGUF 양자화 변환
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={pcConvertStarting}
+                onClick={() => setPcConvertTarget(null)}
+                className="kora-btn-glass h-8 w-8 rounded-xl flex items-center justify-center text-slate-500"
+                aria-label="닫기"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-slate-900/[0.04] dark:bg-white/[0.05] px-3 py-2 space-y-0.5">
+              <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                {pcConvertTarget.displayName}
+              </p>
+              <p className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                {pcConvertTarget.fileName}
+                {pcConvertTarget.sizeBytes > 0 ? ` · ${formatHubBytesLabel(pcConvertTarget.sizeBytes)}` : ''}
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11.5px] font-semibold text-slate-700 dark:text-slate-200">
+                양자화 등급 선택
+              </p>
+              <div className="grid grid-cols-1 gap-1.5">
+                {PC_SD_CONVERT_GRADE_OPTIONS.map((opt) => {
+                  const active = pcConvertGrade === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPcConvertGrade(opt.id)}
+                      className={`px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition-colors ${
+                        active
+                          ? 'bg-[var(--kora-accent)]/14 border-[var(--kora-accent)] text-[var(--kora-accent-text)]'
+                          : 'kora-btn-glass border-transparent text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <span className="text-xs font-mono font-bold">{opt.label}</span>
+                        <span className="ml-2 text-[11px] text-slate-500 dark:text-slate-400">
+                          {opt.shortDesc}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                        {opt.sizeHint}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2 rounded-xl bg-slate-900/[0.03] dark:bg-white/[0.04] px-3 py-2 text-[11.5px] text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={pcConvertDeleteSource}
+                onChange={(e) => setPcConvertDeleteSource(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 dark:border-slate-600 accent-[var(--kora-accent)]"
+              />
+              <span>변환 검증 완료 후 원본 파일 삭제 (체크 해제 시 원본 보관)</span>
+            </label>
+
+            <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              INT8 정밀도 모델은 자동으로 스트리밍 역양자화 전처리 후 GGUF로 변환되며, 완료 즉시 PC Lana 목록에 반영됩니다. Q4_0 포맷은 안드로이드 Lana에서도 그대로 사용할 수 있습니다.
+            </p>
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                disabled={pcConvertStarting}
+                onClick={() => setPcConvertTarget(null)}
+                className="kora-btn-glass h-10 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={pcConvertStarting}
+                onClick={() => {
+                  const target = pcConvertTarget;
+                  const sm = target.serverModel!;
+                  void (async () => {
+                    setPcConvertStarting(true);
+                    setError(null);
+                    try {
+                      const res = await startPcServerManualSdConversion({
+                        modelId: sm.id,
+                        weightType: pcConvertGrade,
+                        deleteSource: pcConvertDeleteSource,
+                      });
+                      if (!res.ok) {
+                        setError(res.error || 'GGUF 양자화 변환을 시작하지 못했습니다.');
+                      } else {
+                        setNotice(
+                          `"${target.displayName}" ${pcConvertGrade} GGUF 변환을 시작했습니다.`
+                        );
+                        setPcConvertTarget(null);
+                      }
+                    } finally {
+                      setPcConvertStarting(false);
+                    }
+                  })();
+                }}
+                className="kora-btn-primary h-10 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                {pcConvertStarting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                <span>변환 시작</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

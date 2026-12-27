@@ -71,6 +71,7 @@ import {
 } from '../utils/modelHubAndComfy';
 import {
   cancelActiveHubDownload,
+  cancelPcServerSdConversion,
   clearHubDownloadFeedback,
   clearMobileHubQ4Feedback,
   clearQueuedHubDownloads,
@@ -79,8 +80,17 @@ import {
   removeQueuedHubDownload,
   retryLastMobileHubQ4Conversion,
   setMobileHubAutoQ4Enabled,
+  setPcHubAutoConvertEnabled,
+  setPcHubConvertWeightType,
+  setPcHubDeleteSourceAfterConvert,
   useHubDownloadManager,
 } from '../utils/modelHubDownloader';
+import {
+  fetchPcServerModels,
+  hasPcServerConfigured,
+  PC_SD_CONVERT_GRADE_OPTIONS,
+} from '../utils/pcServerClient';
+import type { RonaServerModelItem } from '../sdk/ronaSdkTypes';
 import { isImageDiffusionGgufFile } from '../utils/onDeviceLifecycle';
 import {
   isNativeAndroidApp,
@@ -487,16 +497,27 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
   );
 
   const [sdVaultFiles, setSdVaultFiles] = useState<SdVaultFileEntry[]>([]);
+  const [pcServerModels, setPcServerModels] = useState<RonaServerModelItem[]>([]);
 
   const refreshSdVaultFiles = useCallback(async () => {
-    if (!isNativeAndroidApp()) return;
-    try {
-      const res = await KoraOnDevice.listSdVaultFiles();
-      setSdVaultFiles(Array.isArray(res?.files) ? res.files : []);
-    } catch {
-      // Ignore vault scan errors
+    if (isNativeAndroidApp()) {
+      try {
+        const res = await KoraOnDevice.listSdVaultFiles();
+        setSdVaultFiles(Array.isArray(res?.files) ? res.files : []);
+      } catch {
+        // Ignore vault scan errors
+      }
+      return;
     }
-  }, []);
+    if (hasPcServerConfigured(settings)) {
+      try {
+        const cat = await fetchPcServerModels(settings, false);
+        setPcServerModels(Array.isArray(cat?.models) ? cat.models : []);
+      } catch {
+        // Ignore server scan errors
+      }
+    }
+  }, [settings]);
 
   // Reconcile any background-completed native download whenever Model Hub mounts
   useEffect(() => {
@@ -1073,15 +1094,31 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
     (fileName: string, targetVault?: 'sd_vault' | 'llm_vault' | 'kora_models', role?: string): boolean => {
       const lower = fileName.toLowerCase();
       const stemLower = stripModelFileExtension(fileName).toLowerCase();
-      const q4ConvertedLower = stemLower ? `${stemLower}-q4_0.gguf` : '';
+      const convertedVariants = stemLower
+        ? [
+            `${stemLower}-q4_0.gguf`,
+            `${stemLower}-q4_k_m.gguf`,
+            `${stemLower}-q4_k.gguf`,
+            `${stemLower}-q6_k.gguf`,
+            `${stemLower}-q8_0.gguf`,
+          ]
+        : [];
       const matchesFileOrConverted = (candidate: string): boolean => {
         const c = candidate.toLowerCase();
-        return (
-          c === lower ||
-          c.endsWith(`/${lower}`) ||
-          (Boolean(q4ConvertedLower) && (c === q4ConvertedLower || c.endsWith(`/${q4ConvertedLower}`)))
-        );
+        if (c === lower || c.endsWith(`/${lower}`)) return true;
+        return convertedVariants.some((v) => c === v || c.endsWith(`/${v}`));
       };
+      if (!isNativeAndroidApp() && pcServerModels.length > 0) {
+        if (
+          pcServerModels.some(
+            (pm) =>
+              matchesFileOrConverted(pm.filename || '') ||
+              matchesFileOrConverted(pm.relativePath || '')
+          )
+        ) {
+          return true;
+        }
+      }
       if (targetVault === 'sd_vault') {
         if (role === 'sd_lora') {
           return (
@@ -1122,7 +1159,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
       }
       return models.some((m) => m.fileName.toLowerCase() === lower);
     },
-    [models, sdStudio.models, sdVaultFiles, settings.activeLoras]
+    [models, pcServerModels, sdStudio.models, sdVaultFiles, settings.activeLoras]
   );
 
   const handleInstallRecommendedBundle = useCallback(
@@ -1175,13 +1212,20 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           : '미등록';
 
   const isNative = isNativeAndroidApp();
-  const activeDownloading = Boolean(dlSnap.nativeStatus?.active || dlSnap.activeItem);
+  const pcServerReady = !isNative && hasPcServerConfigured(settings);
+  const pcDl = dlSnap.pcDownload;
+  const pcDlActive = Boolean(pcDl && (pcDl.status === 'queued' || pcDl.status === 'downloading'));
+  const pcConv = dlSnap.pcConvert;
+  const pcConvActive = Boolean(pcConv && (pcConv.status === 'queued' || pcConv.status === 'running'));
+  const activeDownloading = Boolean(dlSnap.nativeStatus?.active || dlSnap.activeItem || pcDlActive);
   const q4Convert = dlSnap.q4Convert;
   const totalQueueCount = (activeDownloading ? 1 : 0) + dlSnap.queue.length;
   const speedMBps =
-    dlSnap.nativeStatus?.speedBytesPerSec && dlSnap.nativeStatus.speedBytesPerSec > 0
-      ? (dlSnap.nativeStatus.speedBytesPerSec / (1024 * 1024)).toFixed(1)
-      : null;
+    pcDlActive && pcDl && pcDl.speedBytesPerSec > 0
+      ? (pcDl.speedBytesPerSec / (1024 * 1024)).toFixed(1)
+      : dlSnap.nativeStatus?.speedBytesPerSec && dlSnap.nativeStatus.speedBytesPerSec > 0
+        ? (dlSnap.nativeStatus.speedBytesPerSec / (1024 * 1024)).toFixed(1)
+        : null;
 
   const combinedError = dlSnap.error || localError;
   const combinedNotice = dlSnap.notice || localNotice;
@@ -1273,6 +1317,78 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             </button>
           </div>
         )}
+
+        {pcServerReady && (
+          <div
+            data-testid="pc-hub-auto-gguf-panel"
+            className="kora-glass-tile rounded-xl px-3 py-2.5 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <p className="text-[11.5px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                  다운로드 후 GGUF 자동 변환 (PC)
+                </p>
+                <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                  .safetensors(BF16·FP16·FP8·INT8) 다운로드 시 자동 역양자화 및 GGUF 양자화 변환
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={dlSnap.pcAutoConvertGguf}
+                onClick={() => setPcHubAutoConvertEnabled(!dlSnap.pcAutoConvertGguf)}
+                className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  dlSnap.pcAutoConvertGguf
+                    ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                    : 'kora-btn-glass text-[var(--kora-text-secondary)]'
+                }`}
+              >
+                {dlSnap.pcAutoConvertGguf ? '자동 변환 ON' : '자동 변환 OFF'}
+              </button>
+            </div>
+
+            {dlSnap.pcAutoConvertGguf && (
+              <div className="space-y-2 pt-1 border-t border-slate-200/60 dark:border-white/[0.06]">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {PC_SD_CONVERT_GRADE_OPTIONS.map((opt) => {
+                    const active = dlSnap.pcConvertWeightType === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setPcHubConvertWeightType(opt.id)}
+                        className={`px-2.5 py-1.5 rounded-lg text-left transition-colors border ${
+                          active
+                            ? 'bg-[var(--kora-accent)]/15 border-[var(--kora-accent)] text-[var(--kora-accent-text)]'
+                            : 'kora-btn-glass border-transparent text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[11px] font-mono font-bold">{opt.label}</span>
+                          <span className="text-[9.5px] text-slate-500 dark:text-slate-400">
+                            {opt.sizeHint}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          {opt.shortDesc}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+                <label className="inline-flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={dlSnap.pcDeleteSourceAfterConvert}
+                    onChange={(e) => setPcHubDeleteSourceAfterConvert(e.target.checked)}
+                    className="rounded border-slate-300 dark:border-slate-600 accent-[var(--kora-accent)]"
+                  />
+                  <span>변환 완료 후 원본 .safetensors 파일 자동 삭제 (해제 시 원본 보관)</span>
+                </label>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Expandable Download Queue Panel */}
@@ -1358,16 +1474,18 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         </div>
       )}
 
-      {/* Live Active Native Download Progress Banner */}
-      {activeDownloading && (dlSnap.nativeStatus || dlSnap.activeItem) && (
+      {/* Live Active Native / PC Download Progress Banner */}
+      {activeDownloading && (dlSnap.nativeStatus || dlSnap.activeItem || pcDlActive) && (
         <div className="rounded-2xl border border-[#3B9EFF]/40 bg-[#3B9EFF]/10 p-4 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                다운로드 중: {dlSnap.nativeStatus?.fileName || dlSnap.activeItem?.fileName}
+                다운로드 중: {pcDlActive ? pcDl?.fileName : dlSnap.nativeStatus?.fileName || dlSnap.activeItem?.fileName}
               </p>
               <p className="text-[10.5px] text-slate-500 dark:text-slate-300 truncate">
-                완료 시 모델 목록에 자동 등록
+                {pcDlActive && pcDl?.autoConvertGguf
+                  ? `완료 후 자동으로 ${pcDl.convertWeightType} GGUF 변환 및 Lana 등록`
+                  : '완료 시 모델 목록에 자동 등록'}
                 {dlSnap.queue.length > 0 ? ` · 대기 ${dlSnap.queue.length}개` : ''}
               </p>
             </div>
@@ -1383,17 +1501,90 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-[#1E2430] overflow-hidden">
             <div
               className="h-full bg-[var(--kora-accent)] transition-[width] duration-200"
-              style={{ width: `${Math.max(3, dlSnap.nativeStatus?.percent ?? 3)}%` }}
+              style={{
+                width: `${Math.max(3, pcDlActive ? pcDl?.percent ?? 3 : dlSnap.nativeStatus?.percent ?? 3)}%`,
+              }}
             />
           </div>
           <p className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
-            {dlSnap.nativeStatus?.percent ?? 0}% ·{' '}
-            {((dlSnap.nativeStatus?.downloadedBytes ?? 0) / (1024 * 1024)).toFixed(1)} MB
-            {dlSnap.nativeStatus && dlSnap.nativeStatus.totalBytes > 0
-              ? ` / ${(dlSnap.nativeStatus.totalBytes / (1024 * 1024)).toFixed(1)} MB`
-              : ''}
+            {pcDlActive ? pcDl?.percent ?? 0 : dlSnap.nativeStatus?.percent ?? 0}% ·{' '}
+            {(((pcDlActive ? pcDl?.downloadedBytes : dlSnap.nativeStatus?.downloadedBytes) ?? 0) / (1024 * 1024)).toFixed(1)} MB
+            {(() => {
+              const tot = pcDlActive ? pcDl?.totalBytes ?? 0 : dlSnap.nativeStatus?.totalBytes ?? 0;
+              return tot > 0 ? ` / ${(tot / (1024 * 1024)).toFixed(1)} MB` : '';
+            })()}
             {speedMBps ? ` · ${speedMBps} MB/s` : ''}
           </p>
+        </div>
+      )}
+
+      {/* Live PC GGUF Quantization & INT8 Dequantization Progress Banner */}
+      {pcConvActive && pcConv && (
+        <div
+          data-testid="pc-gguf-convert-progress"
+          className="rounded-2xl border border-violet-500/40 bg-violet-500/10 p-4 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-violet-500 shrink-0" />
+                <span className="truncate">
+                  {pcConv.weightType} GGUF 변환 중: {pcConv.sourceDisplayName || pcConv.sourceFileName}
+                </span>
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10.5px]">
+                <span
+                  className={`px-1.5 py-0.5 rounded-md font-semibold ${
+                    pcConv.stage === 'dequantizing'
+                      ? 'bg-violet-500 text-white'
+                      : pcConv.usedInt8Preprocess
+                        ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  역양자화 전처리 중
+                </span>
+                <span className="text-slate-400">→</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-md font-semibold ${
+                    pcConv.stage === 'quantizing' || pcConv.stage === 'verifying' || pcConv.stage === 'rescanning'
+                      ? 'bg-violet-500 text-white'
+                      : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  GGUF 양자화 변환 중
+                </span>
+                <span className="text-slate-400">→</span>
+                <span className="px-1.5 py-0.5 rounded-md font-semibold bg-slate-500/15 text-slate-500 dark:text-slate-400">
+                  완료
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="px-2 py-0.5 rounded-md bg-violet-500/20 text-violet-700 dark:text-violet-200 text-[10.5px] font-mono font-semibold tabular-nums">
+                {pcConv.percent}%
+              </span>
+              <button
+                type="button"
+                onClick={() => void cancelPcServerSdConversion()}
+                className="min-h-[30px] px-2.5 rounded-lg bg-rose-500 text-white text-[11px] font-semibold flex items-center gap-1"
+              >
+                <Square className="w-3 h-3" />
+                취소
+              </button>
+            </div>
+          </div>
+          <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-[#1E2430] overflow-hidden">
+            <div
+              className="h-full bg-violet-500 transition-[width] duration-200"
+              style={{ width: `${Math.max(4, pcConv.percent)}%` }}
+            />
+          </div>
+          {pcConv.message && (
+            <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 break-words">
+              {pcConv.message}
+            </p>
+          )}
         </div>
       )}
 

@@ -133,7 +133,9 @@ import {
 } from '../utils/sdStudioHelpers';
 import {
   cancelActivePcServerVideoJob,
+  cancelPcServerSdConvert,
   fetchPcServerModels,
+  fetchPcServerSdConvertStatus,
   fetchPcServerVideoModels,
   generatePcServerVideo,
   getEffectiveImageBackend,
@@ -145,6 +147,7 @@ import {
   normalizePcServerSettingsPatch,
   resolvePcServerBase,
   savePcServerPresets,
+  startPcServerSdConvert,
   unloadPcServerEngine,
   updatePcServerEngineSettings,
 } from '../utils/pcServerClient';
@@ -4396,14 +4399,97 @@ export function createRonaHostBridge(
         }
 
         case 'models.convertSdModel': {
-          if (!isNativeAndroidApp()) {
-            throw new Error('모델 양자화 변환은 Android 앱 환경에서 지원됩니다.');
+          const s = options.getSettings();
+          const modelId = typeof params.modelId === 'string' ? params.modelId.trim() : '';
+          const modelPath = typeof params.modelPath === 'string' ? params.modelPath.trim() : '';
+          const weightType = typeof params.weightType === 'string' && params.weightType.trim() ? params.weightType.trim() : 'q8_0';
+          const deleteSource = Boolean(params.deleteSource);
+          const overwrite = Boolean(params.overwrite);
+          const runAsync = Boolean(params.async);
+          const usePcServer = !isNativeAndroidApp() || Boolean(modelId && hasPcServerConfigured(s) && (isPcServerImage(s) || params.target === 'server'));
+
+          if (usePcServer) {
+            if (!hasPcServerConfigured(s)) {
+              throw new Error('PC 서버에 연결되어 있지 않아 GGUF 변환을 시작할 수 없습니다.');
+            }
+            const started = await startPcServerSdConvert(s, {
+              ...(modelId ? { modelId } : {}),
+              ...(modelPath ? { modelRef: modelPath } : {}),
+              weightType,
+              deleteSource,
+              overwrite,
+            });
+            if (runAsync) {
+              sendOk({
+                ok: true,
+                jobId: started.id,
+                job: started.job,
+                weightType: started.job.weightType,
+              });
+              return;
+            }
+            // Poll until terminal state
+            let latest = started.job;
+            for (;;) {
+              await new Promise((r) => setTimeout(r, 500));
+              const st = await fetchPcServerSdConvertStatus(s, started.id);
+              if (st.job) latest = st.job;
+              if (latest.status === 'done') {
+                invalidateSdStudioSnapshotCache();
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
+                }
+                sendOk({
+                  ok: true,
+                  jobId: latest.id,
+                  job: latest,
+                  outputPath: latest.outputRelativePath || latest.outputFileName,
+                  outputModelId: latest.outputModelId,
+                  outputDisplayName: latest.outputDisplayName,
+                  outputFileName: latest.outputFileName,
+                  weightType: latest.weightType,
+                });
+                return;
+              }
+              if (latest.status === 'cancelled') {
+                throw new Error('GGUF 양자화 변환이 취소되었습니다.');
+              }
+              if (latest.status === 'error') {
+                throw new Error(latest.error || 'GGUF 양자화 변환 중 오류가 발생했습니다.');
+              }
+            }
           }
-          const modelPath = typeof params.modelPath === 'string' ? params.modelPath : '';
-          const weightType = typeof params.weightType === 'string' ? params.weightType : 'q8_0';
+
           const res = await KoraOnDevice.convertSdModel({ modelPath, weightType });
           invalidateSdStudioSnapshotCache();
           sendOk({ ok: res.ok, outputPath: res.outputPath, weightType: res.weightType });
+          return;
+        }
+
+        case 'models.getSdConvertStatus': {
+          const s = options.getSettings();
+          if (!hasPcServerConfigured(s)) {
+            sendOk({ ok: false, sdCliReady: false, busy: false, active: null, latest: null, job: null });
+            return;
+          }
+          const jobId = typeof params.jobId === 'string' && params.jobId.trim() ? params.jobId.trim() : undefined;
+          const st = await fetchPcServerSdConvertStatus(s, jobId);
+          if (st.job && st.job.status === 'done') {
+            invalidateSdStudioSnapshotCache();
+          }
+          sendOk(st);
+          return;
+        }
+
+        case 'models.cancelSdConvert': {
+          const s = options.getSettings();
+          if (!hasPcServerConfigured(s)) {
+            sendOk({ ok: false, cancelled: false, job: null });
+            return;
+          }
+          const jobId = typeof params.jobId === 'string' && params.jobId.trim() ? params.jobId.trim() : undefined;
+          const res = await cancelPcServerSdConvert(s, jobId);
+          sendOk(res);
           return;
         }
 

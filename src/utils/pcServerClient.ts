@@ -206,6 +206,7 @@ export interface PcServerStatus {
     bmoeCudaPackReady?: boolean;
     bmoeVersion?: string;
     sdReady: boolean;
+    sdCliReady?: boolean;
   };
   engine: {
     llm: {
@@ -596,6 +597,7 @@ export interface PcServerRuntimeResponse {
     bmoeCudaPackReady?: boolean;
     bmoeVersion?: string;
     sdServerPath: string;
+    sdCliPath?: string;
     notes: string[];
   };
   install: {
@@ -1815,4 +1817,230 @@ export async function generatePcServerVideo(
     if (activePcVideoAbort === ctrl) activePcVideoAbort = null;
     activePcVideoJobCtx = null;
   }
+}
+
+// ───────────── 체크포인트 GGUF 양자화 및 PC 모델 허브 다운로드 (/api/sd/convert*, /api/models/download*) ─────────────
+
+export type PcSdConvertWeightType = 'q8_0' | 'q6_K' | 'q4_K_M' | 'q4_0';
+
+export type PcSdConvertStage =
+  | 'queued'
+  | 'inspecting'
+  | 'unloading'
+  | 'dequantizing'
+  | 'quantizing'
+  | 'verifying'
+  | 'rescanning'
+  | 'done'
+  | 'error'
+  | 'cancelled';
+
+export interface PcSdConvertGradeOption {
+  id: PcSdConvertWeightType;
+  label: string;
+  shortDesc: string;
+  sizeHint: string;
+  recommended?: boolean;
+  mobileShared?: boolean;
+}
+
+export const PC_SD_CONVERT_GRADE_OPTIONS: readonly PcSdConvertGradeOption[] = [
+  {
+    id: 'q8_0',
+    label: 'Q8_0',
+    shortDesc: '고화질 권장',
+    sizeHint: '약 5~6GB',
+    recommended: true,
+  },
+  {
+    id: 'q6_K',
+    label: 'Q6_K',
+    shortDesc: '화질·용량 균형',
+    sizeHint: '약 4.5GB',
+  },
+  {
+    id: 'q4_K_M',
+    label: 'Q4_K_M',
+    shortDesc: '저VRAM 멀티태스킹',
+    sizeHint: '약 3~3.5GB',
+  },
+  {
+    id: 'q4_0',
+    label: 'Q4_0',
+    shortDesc: '저VRAM · 모바일 공용',
+    sizeHint: '약 3~3.5GB',
+    mobileShared: true,
+  },
+];
+
+export interface PcSdConvertJob {
+  id: string;
+  status: 'queued' | 'running' | 'done' | 'error' | 'cancelled';
+  stage: PcSdConvertStage;
+  stageLabel: string;
+  percent: number;
+  message: string;
+  sourceModelId: string;
+  sourceDisplayName: string;
+  sourceFileName: string;
+  sourceCategory: string;
+  weightType: string;
+  cliType: string;
+  deleteSource: boolean;
+  usedInt8Preprocess: boolean;
+  detectedInt8Formats: string[];
+  outputModelId: string;
+  outputDisplayName: string;
+  outputFileName: string;
+  outputRelativePath: string;
+  outputSizeBytes: number;
+  reusedExisting: boolean;
+  sourceDeleted: boolean;
+  freedSourceBytes: number;
+  createdAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+  elapsedMs: number;
+  error: string | null;
+  logTail: string;
+}
+
+export interface PcSdConvertStatusResponse {
+  ok: boolean;
+  sdCliReady: boolean;
+  busy: boolean;
+  active: PcSdConvertJob | null;
+  latest: PcSdConvertJob | null;
+  job: PcSdConvertJob | null;
+}
+
+export interface PcSdConvertStartRequest {
+  modelId?: string;
+  modelRef?: string;
+  weightType?: PcSdConvertWeightType | string;
+  deleteSource?: boolean;
+  overwrite?: boolean;
+  tensorTypeRules?: string;
+  threads?: number;
+}
+
+export function startPcServerSdConvert(
+  settings: PcSettings,
+  req: PcSdConvertStartRequest
+): Promise<{ ok: boolean; id: string; job: PcSdConvertJob }> {
+  return pcJson<{ ok: boolean; id: string; job: PcSdConvertJob }>(settings, '/api/sd/convert', {
+    method: 'POST',
+    body: JSON.stringify(req),
+    timeoutMs: 30000,
+  });
+}
+
+export function fetchPcServerSdConvertStatus(
+  settings: PcSettings,
+  jobId?: string,
+  signal?: AbortSignal
+): Promise<PcSdConvertStatusResponse> {
+  const qs = jobId ? `?id=${encodeURIComponent(jobId)}` : '';
+  return pcJson<PcSdConvertStatusResponse>(settings, `/api/sd/convert/status${qs}`, {
+    signal,
+    timeoutMs: 12000,
+  });
+}
+
+export function cancelPcServerSdConvert(
+  settings: PcSettings,
+  jobId?: string
+): Promise<{ ok: boolean; cancelled: boolean; job: PcSdConvertJob | null }> {
+  return pcJson<{ ok: boolean; cancelled: boolean; job: PcSdConvertJob | null }>(
+    settings,
+    '/api/sd/convert/cancel',
+    {
+      method: 'POST',
+      body: JSON.stringify(jobId ? { id: jobId } : {}),
+      timeoutMs: 15000,
+    }
+  );
+}
+
+export interface PcModelDownloadJob {
+  id: string;
+  status: 'queued' | 'downloading' | 'converting' | 'done' | 'error' | 'cancelled';
+  fileName: string;
+  displayName: string;
+  category: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  speedBytesPerSec: number;
+  savedModelId: string;
+  savedRelativePath: string;
+  savedSizeBytes: number;
+  autoConvertGguf: boolean;
+  convertWeightType: string;
+  deleteSourceAfterConvert: boolean;
+  convertJobId: string;
+  convertError: string | null;
+  message: string;
+  error: string | null;
+  httpStatus?: number;
+  createdAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+}
+
+export interface PcModelDownloadStatusResponse {
+  ok: boolean;
+  busy: boolean;
+  active: PcModelDownloadJob | null;
+  latest: PcModelDownloadJob | null;
+  convert: PcSdConvertJob | null;
+  sdCliReady: boolean;
+}
+
+export interface PcModelDownloadStartRequest {
+  url: string;
+  fileName: string;
+  displayName?: string;
+  category?: string;
+  authToken?: string;
+  authProvider?: 'huggingface' | 'civitai' | '';
+  hfMirrorBaseUrl?: string;
+  autoConvertGguf?: boolean;
+  convertWeightType?: PcSdConvertWeightType | string;
+  deleteSourceAfterConvert?: boolean;
+}
+
+export function startPcServerModelDownload(
+  settings: PcSettings,
+  req: PcModelDownloadStartRequest
+): Promise<{ ok: boolean; job: PcModelDownloadJob }> {
+  return pcJson<{ ok: boolean; job: PcModelDownloadJob }>(settings, '/api/models/download', {
+    method: 'POST',
+    body: JSON.stringify(req),
+    timeoutMs: 30000,
+  });
+}
+
+export function fetchPcServerModelDownloadStatus(
+  settings: PcSettings,
+  signal?: AbortSignal
+): Promise<PcModelDownloadStatusResponse> {
+  return pcJson<PcModelDownloadStatusResponse>(settings, '/api/models/download/status', {
+    signal,
+    timeoutMs: 12000,
+  });
+}
+
+export function cancelPcServerModelDownload(
+  settings: PcSettings
+): Promise<{ ok: boolean; cancelled: boolean; job: PcModelDownloadJob | null }> {
+  return pcJson<{ ok: boolean; cancelled: boolean; job: PcModelDownloadJob | null }>(
+    settings,
+    '/api/models/download/cancel',
+    {
+      method: 'POST',
+      body: '{}',
+      timeoutMs: 15000,
+    }
+  );
 }

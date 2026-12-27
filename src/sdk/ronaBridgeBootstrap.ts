@@ -724,6 +724,8 @@ export function buildRonaBootstrapScript(options: {
       openSdModelConfig: function (opts) { return sendRpc('models.openSdModelConfig', opts || {}); },
       saveLoraMeta: function (key, meta) { return sendRpc('models.saveLoraMeta', { key: key, meta: meta || {} }); },
       convertSdModel: function (opts) { return sendRpc('models.convertSdModel', opts || {}); },
+      getSdConvertStatus: function (opts) { return sendRpc('models.getSdConvertStatus', opts || {}); },
+      cancelSdConvert: function (opts) { return sendRpc('models.cancelSdConvert', opts || {}); },
       stopSdEngine: function () { return sendRpc('models.stopSdEngine'); },
       getSdLogs: function (opts) { return sendRpc('models.getSdLogs', opts || {}); },
       readLastSdLog: function () { return sendRpc('models.readLastSdLog'); },

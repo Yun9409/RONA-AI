@@ -1,5 +1,6 @@
 import type { HubTargetRole } from '@rona/core-image-hub';
 import type { SdModelConfig, SdStudioSettings } from '../types/studio';
+import type { PcSdConvertWeightType } from './pcServerClient';
 import type {
   ConvertSdModelParams,
   ConvertSdModelResult,
@@ -8,6 +9,81 @@ import type {
 } from './nativeBridge';
 
 export const MOBILE_HUB_AUTO_Q4_STORAGE_KEY = 'kora_hub_mobile_auto_q4_0_v1';
+export const PC_HUB_AUTO_GGUF_STORAGE_KEY = 'kora_hub_pc_auto_gguf_v1';
+export const PC_HUB_GGUF_GRADE_STORAGE_KEY = 'kora_hub_pc_gguf_grade_v1';
+export const PC_HUB_DELETE_SOURCE_STORAGE_KEY = 'kora_hub_pc_delete_source_v1';
+
+const VALID_PC_GGUF_GRADES = new Set<PcSdConvertWeightType>(['q8_0', 'q6_K', 'q4_K_M', 'q4_0']);
+
+export function loadPcHubAutoGgufPreference(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return true;
+    const raw = localStorage.getItem(PC_HUB_AUTO_GGUF_STORAGE_KEY);
+    if (raw === 'false' || raw === '0') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function savePcHubAutoGgufPreference(enabled: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(PC_HUB_AUTO_GGUF_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadPcHubGgufGradePreference(): PcSdConvertWeightType {
+  try {
+    if (typeof localStorage === 'undefined') return 'q8_0';
+    const raw = (localStorage.getItem(PC_HUB_GGUF_GRADE_STORAGE_KEY) || '').trim() as PcSdConvertWeightType;
+    return VALID_PC_GGUF_GRADES.has(raw) ? raw : 'q8_0';
+  } catch {
+    return 'q8_0';
+  }
+}
+
+export function savePcHubGgufGradePreference(grade: PcSdConvertWeightType): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const safe: PcSdConvertWeightType = VALID_PC_GGUF_GRADES.has(grade) ? grade : 'q8_0';
+    localStorage.setItem(PC_HUB_GGUF_GRADE_STORAGE_KEY, safe);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadPcHubDeleteSourcePreference(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    const raw = localStorage.getItem(PC_HUB_DELETE_SOURCE_STORAGE_KEY);
+    return raw === 'true' || raw === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function savePcHubDeleteSourcePreference(enabled: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(PC_HUB_DELETE_SOURCE_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function shouldTriggerPcHubGgufConversion(params: {
+  pcServerReady: boolean;
+  role: HubTargetRole;
+  fileName: string;
+  autoConvertEnabled: boolean;
+}): boolean {
+  if (!params.pcServerReady || !params.autoConvertEnabled) return false;
+  if (params.role !== 'sd_dit' && params.role !== 'sd_checkpoint') return false;
+  return isMobileHubQ4ConvertibleFilePath(params.fileName);
+}
 
 export interface HubQ4ConvertState {
   active: boolean;

@@ -77,8 +77,10 @@ export interface DesktopServerInfo {
   runtime: {
     llamaReady: boolean;
     sdReady: boolean;
+    sdCliReady?: boolean;
     llamaServer: string;
     sdServer: string;
+    sdCli?: string;
     cudaSource: string;
     cudaVersion: string;
   };

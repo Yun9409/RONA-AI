@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { sanitizeRisuHtml } from '../utils/risuRenderer';
 import type { AppThemeMode, ChatTextColorSettings } from '../types/studio';
 import { resolveEffectiveTheme } from '../utils/i18n';
+import { getLoadedFontMeta, KORA_FONT_META_CHANGED_EVENT } from '../utils/fontUtils';
 import {
   DEFAULT_CHAT_TEXT_COLORS,
   resolveChatColorsForTheme,
@@ -51,6 +52,14 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
   onGenerateCodePromptRef.current = onGenerateCodePrompt;
   const [height, setHeight] = useState<number>(48);
   const [sysDarkTick, setSysDarkTick] = useState(0);
+  const [fontMetaTick, setFontMetaTick] = useState(0);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const bumpFont = () => setFontMetaTick((n) => n + 1);
+    window.addEventListener(KORA_FONT_META_CHANGED_EVENT, bumpFont);
+    return () => window.removeEventListener(KORA_FONT_META_CHANGED_EVENT, bumpFont);
+  }, []);
 
   useEffect(() => {
     if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
@@ -91,6 +100,8 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
 
   const srcDoc = useMemo(() => {
     void sysDarkTick;
+    void fontMetaTick;
+    const fontMeta = getLoadedFontMeta();
     const isDark = resolveEffectiveTheme(theme) === 'dark';
     const cfg = chatTextColors || DEFAULT_CHAT_TEXT_COLORS;
     const colorActive = cfg.enabled && (!isUser || cfg.applyToUserMessages);
@@ -121,6 +132,45 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
         ? window.location.origin
         : '';
 
+    const fontFaceRules: string[] = [];
+    if (fontMeta.customFontDataUrl) {
+      fontFaceRules.push(`@font-face {
+    font-family: "KoraCustomFont";
+    src: url("${fontMeta.customFontDataUrl}");
+    font-weight: ${fontMeta.customFontIsVariableWght ? '100 900' : '400'};
+    font-style: normal;
+    font-display: swap;
+  }`);
+    }
+    if (originPrefix && fontMeta.systemLoaded) {
+      if (fontMeta.systemIsVariableWght) {
+        fontFaceRules.push(`@font-face {
+    font-family: "KoraSystemFont";
+    src: url("${originPrefix}/_kora_system_font");
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: swap;
+  }`);
+      } else {
+        fontFaceRules.push(`@font-face {
+    font-family: "KoraSystemFont";
+    src: url("${originPrefix}/_kora_system_font");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+  }`);
+        if (fontMeta.systemHasBoldCompanion) {
+          fontFaceRules.push(`@font-face {
+    font-family: "KoraSystemFont";
+    src: url("${originPrefix}/_kora_system_font_bold");
+    font-weight: 700;
+    font-style: normal;
+    font-display: swap;
+  }`);
+        }
+      }
+    }
+
     return `<!doctype html>
 <html lang="ko">
 <head>
@@ -128,24 +178,7 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data: blob: https: http:; media-src data: blob: https: http:; font-src data: https: http:;" />
 <style>
-  ${
-    originPrefix
-      ? `@font-face {
-    font-family: "KoraSystemFont";
-    src: url("${originPrefix}/_kora_system_font");
-    font-weight: 400;
-    font-style: normal;
-    font-display: swap;
-  }
-  @font-face {
-    font-family: "KoraSystemFont";
-    src: url("${originPrefix}/_kora_system_font_bold");
-    font-weight: 700;
-    font-style: normal;
-    font-display: swap;
-  }`
-      : ''
-  }
+  ${fontFaceRules.join('\n  ')}
   *, *::before, *::after { box-sizing: border-box; }
   :root {
     color-scheme: ${isDark ? 'dark' : 'light'};
@@ -178,6 +211,11 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
     font-weight: 500;${doubleQuoteColor ? `\n    color: ${doubleQuoteColor};` : ''}
   }
   .kora-sq {${singleQuoteColor ? `\n    color: ${singleQuoteColor};` : ''}
+  }
+  strong .kora-dq, .kora-dq strong, b .kora-dq, .kora-dq b,
+  strong .kora-sq, .kora-sq strong, b .kora-sq, .kora-sq b {
+    font-weight: 700;
+    font-synthesis: weight style;
   }
   img, video {
     max-width: 100%;
@@ -432,7 +470,7 @@ ${cardStyles}
   <div id="kora-risu-root" class="chattext risu-chat">${normalizedHtml}</div>
 </body>
 </html>`;
-  }, [normalizedHtml, cardStyles, hasCardStyles, theme, sysDarkTick, chatTextColors, isUser, largePortrait, chatFontSize, chatLineHeight, Boolean(onGenerateCodePrompt)]);
+  }, [normalizedHtml, cardStyles, hasCardStyles, theme, sysDarkTick, fontMetaTick, chatTextColors, isUser, largePortrait, chatFontSize, chatLineHeight, Boolean(onGenerateCodePrompt)]);
 
   useEffect(() => {
     const iframe = iframeRef.current;

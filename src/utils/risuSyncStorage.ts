@@ -296,6 +296,18 @@ export function buildRisuSyncRecordId(store: RisuStorageStoreKind, storageKey: s
   return `${prefix}#${shortFnvHash(cleanKey)}`;
 }
 
+export function parseRisuSyncRecordId(
+  recordId: string
+): { store: RisuStorageStoreKind; storageKey: string } | null {
+  const match = String(recordId || '').match(/^risu:(main|inlay):(.+)$/);
+  if (!match) return null;
+  const storageKey = match[2].trim();
+  if (!storageKey || /#[0-9a-f]{16}$/i.test(storageKey)) {
+    return null;
+  }
+  return { store: match[1] as RisuStorageStoreKind, storageKey };
+}
+
 export function inferRisuMimeType(storageKey: string, bytes?: Uint8Array): string {
   if (bytes && bytes.byteLength >= 4) {
     if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';

@@ -9,6 +9,7 @@ import type {
   GroupChatSession,
   GroupWorldview,
   HypaMemoryPreset,
+  ImagePrefixPreset,
   KoraCustomAgent,
   KoraCustomSkill,
   LtmMemoryNode,
@@ -43,8 +44,10 @@ import { idbGetValue, idbSetValue } from './studioPersistenceIdb';
 import {
   buildRisuSyncRecordId,
   createDefaultRisuStorageAdapter,
+  detectAndRecordRisuLocalChanges,
   isSyncableRisuKey,
   loadRisuLocalMtimeMap,
+  parseRisuSyncRecordId,
   saveRisuLocalMtimeMap,
   setRisuRemoteDbPendingReload,
   type RisuStorageAdapter,
@@ -173,6 +176,9 @@ export interface RonaLocalSyncSnapshot {
   risuModules?: RisuModule[];
   hypaPresets?: HypaMemoryPreset[];
   activeHypaPresetId?: string;
+  imgPromptPrefixPresets?: ImagePrefixPreset[];
+  imgPromptPrefix?: string;
+  imgPromptPrefixUpdatedAt?: number;
   customAgents: KoraCustomAgent[];
   customSkills: KoraCustomSkill[];
   activeChatAgentId: string;
@@ -194,6 +200,8 @@ export interface RonaPulledMergePatch {
   risuModules?: RisuModule[];
   hypaPresets?: HypaMemoryPreset[];
   activeHypaPresetId?: string;
+  imgPromptPrefixPresets?: ImagePrefixPreset[];
+  imgPromptPrefix?: string;
   customAgents?: KoraCustomAgent[];
   customSkills?: KoraCustomSkill[];
   activeChatAgentId?: string;
@@ -214,6 +222,7 @@ const LAST_SYNCED_KEY = 'rona_sync_last_synced_v1';
 const SYNCED_HASHES_KEY = 'rona_sync_pushed_hashes_v1';
 const TOMBSTONES_KEY = 'rona_sync_tombstones_v1';
 const USER_PROFILE_UPDATED_AT_KEY = 'rona_sync_user_profile_updated_at_v1';
+const IMG_PREFIX_PRESETS_UPDATED_AT_KEY = 'rona_sync_img_prefix_presets_updated_at_v1';
 const PRE_SYNC_SNAPSHOT_META_KEY = 'rona_sync_pre_pull_snapshot_meta_v1';
 const PRE_SYNC_SNAPSHOTS_IDB_KEY = 'rona_sync_pre_pull_snapshots_v1';
 const PENDING_QUEUE_IDB_KEY = 'rona_sync_pending_queue_v1';
@@ -317,6 +326,31 @@ export function saveUserProfileUpdatedAt(ts: number): void {
 export function touchUserProfileUpdatedAt(ts = Date.now()): number {
   const clean = Math.max(1, Math.round(ts));
   saveUserProfileUpdatedAt(clean);
+  return clean;
+}
+
+export function loadImgPrefixPresetsUpdatedAt(): number {
+  try {
+    const n = Number(localStorage.getItem(IMG_PREFIX_PRESETS_UPDATED_AT_KEY) || '0');
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveImgPrefixPresetsUpdatedAt(ts: number): void {
+  try {
+    if (Number.isFinite(ts) && ts > 0) {
+      localStorage.setItem(IMG_PREFIX_PRESETS_UPDATED_AT_KEY, String(Math.round(ts)));
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+export function touchImgPrefixPresetsUpdatedAt(ts = Date.now()): number {
+  const clean = Math.max(1, Math.round(ts));
+  saveImgPrefixPresetsUpdatedAt(clean);
   return clean;
 }
 
@@ -1655,10 +1689,14 @@ export async function syncRisuDataWithHub(
   const adapter = opts?.adapter ?? createDefaultRisuStorageAdapter();
   const now = opts?.now ?? Date.now();
   const ledger = loadRisuLedger();
-  const localMtimeMap = loadRisuLocalMtimeMap();
   let ledgerDirty = false;
   let localMtimeDirty = false;
   let tombstonesMutated = false;
+
+  await adapter.flushLiveIframe?.().catch(() => undefined);
+  await detectAndRecordRisuLocalChanges({ adapter, now }).catch(() => undefined);
+  const localMtimeMap = loadRisuLocalMtimeMap();
+  const reassertRisuTombstones: SyncPushChange[] = [];
 
   const resolveLocalRisuMtime = (
     recordId: string,
@@ -1692,8 +1730,6 @@ export async function syncRisuDataWithHub(
       failureReasons.push(r);
     }
   };
-
-  await adapter.flushLiveIframe?.().catch(() => undefined);
 
   const listAllLocalKeys = async (): Promise<Array<{ store: RisuStorageStoreKind; storageKey: string; recordId: string }>> => {
     const out: Array<{ store: RisuStorageStoreKind; storageKey: string; recordId: string }> = [];
@@ -1768,15 +1804,22 @@ export async function syncRisuDataWithHub(
             ? Math.round(rec.deletedAt)
             : remoteTs || now;
         const led = ledger[rec.id];
+        const matchedLocal = initialLocalList.find((e) => e.recordId === rec.id);
+        const parsedId = parseRisuSyncRecordId(rec.id);
+        const target = led?.storageKey
+          ? { store: led.store, storageKey: led.storageKey }
+          : matchedLocal
+            ? { store: matchedLocal.store, storageKey: matchedLocal.storageKey }
+            : parsedId;
         let localSurvivesDelete = false;
-        if (led && led.storageKey && led.storageKey !== 'database/database.bin') {
-          const localEntry = await adapter.readEntry(led.store, led.storageKey).catch(() => null);
+        if (target && target.storageKey && target.storageKey !== 'database/database.bin') {
+          const localEntry = await adapter.readEntry(target.store, target.storageKey).catch(() => null);
           if (localEntry && localEntry.bytes.byteLength > 0) {
             const curSha = await sha256Hex(localEntry.bytes);
             const localTs =
-              led.sha256 === curSha
+              led && led.sha256 === curSha
                 ? led.updatedAt
-                : resolveLocalRisuMtime(rec.id, curSha, localEntry.lastModified) || led.updatedAt;
+                : resolveLocalRisuMtime(rec.id, curSha, localEntry.lastModified) || led?.updatedAt || 0;
             if (localTs > delTs) {
               localSurvivesDelete = true;
             }
@@ -1795,10 +1838,18 @@ export async function syncRisuDataWithHub(
           tombstones[recKey] = { deleted: true, deletedAt: delTs };
           tombstonesMutated = true;
         }
-        if (led && !led.deletedAt && delTs >= led.updatedAt) {
-          if (led.storageKey !== 'database/database.bin') {
-            await adapter.deleteEntry(led.store, led.storageKey).catch(() => undefined);
-          }
+        if (target && target.storageKey !== 'database/database.bin' && (!led || !led.deletedAt) && (!led || delTs >= led.updatedAt)) {
+          await adapter.deleteEntry(target.store, target.storageKey).catch(() => undefined);
+          ledger[rec.id] = {
+            store: target.store,
+            storageKey: target.storageKey,
+            sha256: led?.sha256 || '',
+            sizeBytes: led?.sizeBytes || 0,
+            deletedAt: delTs,
+            updatedAt: delTs,
+          };
+          ledgerDirty = true;
+        } else if (led && !led.deletedAt && delTs >= led.updatedAt) {
           ledger[rec.id] = { ...led, deletedAt: delTs, updatedAt: delTs };
           ledgerDirty = true;
         }
@@ -1816,6 +1867,15 @@ export async function syncRisuDataWithHub(
 
       const localTomb = tombstones[recKey];
       if (localTomb?.deleted && remoteTs <= localTomb.deletedAt) {
+        if (!opts?.pullOnly) {
+          reassertRisuTombstones.push({
+            id: rec.id,
+            namespace: 'risuData',
+            updatedAt: localTomb.deletedAt,
+            deleted: true,
+            deletedAt: localTomb.deletedAt,
+          });
+        }
         continue;
       }
 
@@ -1942,7 +2002,7 @@ export async function syncRisuDataWithHub(
   );
 
   if (!opts?.pullOnly) {
-    const pendingRisuChanges: SyncPushChange[] = [];
+    const pendingRisuChanges: SyncPushChange[] = [...reassertRisuTombstones];
     const flushRisuChanges = async (batch: SyncPushChange[]) => {
       if (batch.length === 0) return;
       const chunks = splitPushChangesIntoChunks(batch);
@@ -1958,7 +2018,13 @@ export async function syncRisuDataWithHub(
           for (const ch of chunks[cIdx]) {
             const key = `risuData:${ch.id}`;
             if (ch.deleted || ch.deletedAt) {
+              const delTs = ch.deletedAt || ch.updatedAt || now;
               delete syncedHashes[key];
+              const prevLed = ledger[ch.id];
+              if (prevLed) {
+                ledger[ch.id] = { ...prevLed, deletedAt: delTs, updatedAt: delTs };
+                ledgerDirty = true;
+              }
             } else if (isValidRisuEntryPayload(ch.payload)) {
               const sha = ch.payload.blobSha256.toLowerCase();
               syncedHashes[key] = { hash: sha, updatedAt: ch.updatedAt };
@@ -1992,11 +2058,13 @@ export async function syncRisuDataWithHub(
           ledgerDirty = true;
           continue;
         }
-        const delTs = now;
-        tombstones[`risuData:${recordId}`] = { deleted: true, deletedAt: delTs };
-        tombstonesMutated = true;
-        ledger[recordId] = { ...led, deletedAt: delTs, updatedAt: delTs };
-        ledgerDirty = true;
+        const existingTomb = tombstones[`risuData:${recordId}`];
+        const delTs = existingTomb?.deleted && existingTomb.deletedAt > 0 ? existingTomb.deletedAt : now;
+        if (!existingTomb?.deleted || existingTomb.deletedAt !== delTs) {
+          tombstones[`risuData:${recordId}`] = { deleted: true, deletedAt: delTs };
+          tombstonesMutated = true;
+        }
+        // Only mark ledger[recordId].deletedAt after flushRisuChanges succeeds (pushRes.ok)
         pendingRisuChanges.push({
           id: recordId,
           namespace: 'risuData',
@@ -2719,6 +2787,23 @@ export function buildLocalChangesFromSnapshot(
         now
       );
     }
+    if (Array.isArray(snap.imgPromptPrefixPresets) || typeof snap.imgPromptPrefix === 'string') {
+      const prefixTs =
+        typeof snap.imgPromptPrefixUpdatedAt === 'number' && snap.imgPromptPrefixUpdatedAt > 0
+          ? snap.imgPromptPrefixUpdatedAt
+          : loadImgPrefixPresetsUpdatedAt() || LEGACY_ENTITY_BASELINE_TS;
+      pushEntity(
+        'presets',
+        'img-prefix-presets:active',
+        null,
+        {
+          kind: 'imgPrefixPresets',
+          presets: Array.isArray(snap.imgPromptPrefixPresets) ? snap.imgPromptPrefixPresets : [],
+          imgPromptPrefix: typeof snap.imgPromptPrefix === 'string' ? snap.imgPromptPrefix : '',
+        },
+        prefixTs
+      );
+    }
   }
 
   if (nsSet.has('secrets') && prefs.syncApiTokens !== false && snap.apiSecrets) {
@@ -2822,6 +2907,12 @@ export async function applyPulledRecordsToLocal(
   let risuModuleDirty = false;
   let hypaPresetDirty = false;
   let pulledActiveHypaPresetId: string | undefined;
+  let pulledImgPrefixPresets: ImagePrefixPreset[] | undefined;
+  let pulledImgPromptPrefix: string | undefined;
+  let pulledImgPrefixTs =
+    typeof snap.imgPromptPrefixUpdatedAt === 'number' && snap.imgPromptPrefixUpdatedAt > 0
+      ? snap.imgPromptPrefixUpdatedAt
+      : loadImgPrefixPresetsUpdatedAt();
   let agentDirty = false;
   let skillDirty = false;
   let secretsDirty = false;
@@ -3462,6 +3553,29 @@ export async function applyPulledRecordsToLocal(
           if (typeof inActive === 'string' && inActive.trim()) {
             pulledActiveHypaPresetId = inActive.trim();
           }
+        } else if (obj.kind === 'imgPrefixPresets') {
+          const rawObj = rec.payload as {
+            presets?: ImagePrefixPreset[];
+            imgPromptPrefix?: string;
+          };
+          const localTs = pulledImgPrefixTs || 0;
+          if (localTs > recUpdatedAt && localTs > LEGACY_ENTITY_BASELINE_TS) {
+            localWonKeySet.add(recKey);
+            delete syncedHashes[recKey];
+            continue;
+          }
+          if (Array.isArray(rawObj.presets)) {
+            pulledImgPrefixPresets = rawObj.presets.filter(
+              (item): item is ImagePrefixPreset =>
+                Boolean(item && typeof item.id === 'string' && typeof item.prefix === 'string')
+            );
+          }
+          if (typeof rawObj.imgPromptPrefix === 'string') {
+            pulledImgPromptPrefix = rawObj.imgPromptPrefix;
+          }
+          if (recUpdatedAt > pulledImgPrefixTs) {
+            pulledImgPrefixTs = recUpdatedAt;
+          }
         } else if (obj.kind === 'agentBindings') {
           const inChat = typeof obj.activeChatAgentId === 'string' ? obj.activeChatAgentId.trim() : '';
           const inWorkshop =
@@ -3598,6 +3712,14 @@ export async function applyPulledRecordsToLocal(
   if (risuModuleDirty) patch.risuModules = Array.from(risuModuleMap.values());
   if (hypaPresetDirty) patch.hypaPresets = Array.from(hypaPresetMap.values());
   if (pulledActiveHypaPresetId) patch.activeHypaPresetId = pulledActiveHypaPresetId;
+  if (pulledImgPrefixPresets !== undefined) patch.imgPromptPrefixPresets = pulledImgPrefixPresets;
+  if (pulledImgPromptPrefix !== undefined) patch.imgPromptPrefix = pulledImgPromptPrefix;
+  if (
+    pulledImgPrefixTs > 0 &&
+    (pulledImgPrefixPresets !== undefined || pulledImgPromptPrefix !== undefined)
+  ) {
+    saveImgPrefixPresetsUpdatedAt(pulledImgPrefixTs);
+  }
   if (secretsDirty) patch.apiSecrets = mergedSecrets;
   if (agentDirty) patch.customAgents = Array.from(agentMap.values());
   if (skillDirty) patch.customSkills = Array.from(skillMap.values());

@@ -36,6 +36,9 @@ describe('SageAttention default ON toggle & bidirectional sync', () => {
   it('interprets sage/off/flash/int8/default states accurately and builds explicit toggle patches', () => {
     assert.equal(isPcServerSageAttentionEnabled(null), true);
     assert.equal(isPcServerSageAttentionEnabled(undefined), true);
+    assert.equal(isPcServerSageAttentionEnabled({ attn_type: '' }), true);
+    assert.equal(isPcServerSageAttentionEnabled({ attn_type: '', flash_attn: true }), true);
+    assert.equal(isPcServerSageAttentionEnabled({ attn_type: '', flash_attn: false }), false);
     assert.equal(isPcServerSageAttentionEnabled({ attn_type: 'sage', flash_attn: true }), true);
     assert.equal(isPcServerSageAttentionEnabled({ attn_type: 'sage2', flash_attn: true }), true);
     assert.equal(isPcServerSageAttentionEnabled({ attn_type: 'sage2++', flash_attn: true }), true);

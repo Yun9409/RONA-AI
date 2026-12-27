@@ -1,10 +1,18 @@
 import type { EngineSettings } from '../types/studio';
-import { getDesktopBridge, isDesktopApp } from './desktopEnv';
+import {
+  getDesktopBridge,
+  getDesktopLoopbackServerBinding,
+  isDesktopApp,
+  setDesktopLoopbackServerBinding,
+  type DesktopServerInfo,
+} from './desktopEnv';
 import { getDesktopKoraOnDeviceMethod } from './desktopNativeShim';
 
 export {
   getDesktopBridge,
+  getDesktopLoopbackServerBinding,
   isDesktopApp,
+  setDesktopLoopbackServerBinding,
   type DesktopHttpFetchRequest,
   type DesktopHttpFetchResponse,
   type DesktopPickDirectoryOptions,
@@ -36,6 +44,33 @@ interface BundledDesktopModuleCatalog {
 }
 
 let desktopBootstrapStarted = false;
+let desktopRestartUnsub: (() => void) | null = null;
+
+export async function restartDesktopLocalServer(
+  updateSettings?: (patch: Partial<EngineSettings>) => void
+): Promise<{ ok: boolean; info?: DesktopServerInfo; error?: string }> {
+  const bridge = getDesktopBridge();
+  if (!bridge) {
+    return { ok: false, error: '데스크톱 환경에서만 로컬 엔진을 재시작할 수 있습니다.' };
+  }
+  try {
+    const info = bridge.restartServer
+      ? await bridge.restartServer()
+      : await bridge.getServerInfo();
+    if (!info?.ok || !info.baseUrl) {
+      return { ok: false, error: '로컬 엔진 상태를 확인하지 못했습니다.' };
+    }
+    setDesktopLoopbackServerBinding(info.baseUrl, info.authToken || '');
+    updateSettings?.({
+      pcServerEnabled: true,
+      pcServerBaseUrl: info.baseUrl,
+      ...(info.authToken ? { pcServerAccessToken: info.authToken } : {}),
+    });
+    return { ok: true, info };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
 
 export async function syncDesktopBundledMiniApps(): Promise<void> {
   try {
@@ -91,9 +126,22 @@ export async function bootstrapDesktopApp(
 
   void syncDesktopBundledMiniApps();
 
+  if (!desktopRestartUnsub && bridge.onServerRestarted) {
+    desktopRestartUnsub = bridge.onServerRestarted((nextInfo) => {
+      if (!nextInfo?.ok || !nextInfo.baseUrl) return;
+      setDesktopLoopbackServerBinding(nextInfo.baseUrl, nextInfo.authToken || '');
+      updateSettings({
+        pcServerEnabled: true,
+        pcServerBaseUrl: nextInfo.baseUrl,
+        ...(nextInfo.authToken ? { pcServerAccessToken: nextInfo.authToken } : {}),
+      });
+    });
+  }
+
   try {
     const info = await bridge.getServerInfo();
     if (!info?.ok || !info.baseUrl) return;
+    setDesktopLoopbackServerBinding(info.baseUrl, info.authToken || '');
     const current = getCurrentSettings();
 
     const llmModels = info.models.items.filter((m) => m.category === 'llm');
@@ -107,13 +155,12 @@ export async function bootstrapDesktopApp(
         typeof current.pcServerLlmActive === 'boolean' ||
         (typeof window !== 'undefined' && Boolean(window.localStorage.getItem('kora_studio_settings_fast_v1')))
     );
-    const isLoopbackOrEmpty =
-      !current.pcServerBaseUrl ||
-      /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(current.pcServerBaseUrl.trim());
 
+    // PC 데스크톱은 기존 LAN IP 등이 저장되어 있어도 항상 루프백(127.0.0.1:<port>)과 현재 토큰으로 강제 바인딩합니다.
     const patch: Partial<EngineSettings> = {
-      ...(isLoopbackOrEmpty ? { pcServerBaseUrl: info.baseUrl } : {}),
-      ...(info.authToken && isLoopbackOrEmpty ? { pcServerAccessToken: info.authToken } : {}),
+      pcServerEnabled: true,
+      pcServerBaseUrl: info.baseUrl,
+      ...(info.authToken ? { pcServerAccessToken: info.authToken } : {}),
       ...(!hasExistingBackendChoice
         ? {
             pcServerLlmActive: true,
@@ -121,7 +168,12 @@ export async function bootstrapDesktopApp(
             activeLlmRuntime: 'api' as const,
             imageBackend: 'custom_api' as const,
           }
-        : {}),
+        : current.desktopImageTarget !== 'mobile_node' && current.imageBackend === 'sd'
+          ? {
+              pcServerImageActive: true,
+              imageBackend: 'custom_api' as const,
+            }
+          : {}),
     };
 
     if (!current.pcServerLlmModelId && llmModels.length > 0) {

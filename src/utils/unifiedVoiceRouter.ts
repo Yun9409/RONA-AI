@@ -558,6 +558,81 @@ const ttsListeners = new Set<(st: UnifiedTtsState) => void>();
 let activeAudioEl: HTMLAudioElement | null = null;
 let activeAudioObjectUrl: string | null = null;
 let activePlaybackGeneration = 0;
+const activeTtsAbortControllers = new Set<AbortController>();
+
+function trackTtsAbortController(): AbortController {
+  const ctrl = new AbortController();
+  activeTtsAbortControllers.add(ctrl);
+  return ctrl;
+}
+
+function releaseTtsAbortController(ctrl: AbortController): void {
+  activeTtsAbortControllers.delete(ctrl);
+}
+
+/**
+ * 1-segment lookahead prefetch pipeline:
+ * Begins synthesizing item[0], and while item[i] is playing, prefetches item[i + 1]
+ * in the background so synthesis latency does not appear as silence between clauses.
+ * Aborts any in-flight lookahead controller immediately on cancellation or error.
+ */
+export async function runWithLookaheadPrefetch<TItem, TResult>(opts: {
+  items: ReadonlyArray<TItem>;
+  isCancelled: () => boolean;
+  prefetch: (item: TItem, index: number, signal: AbortSignal) => Promise<TResult>;
+  play: (result: TResult, item: TItem, index: number) => Promise<boolean>;
+  onPause?: (item: TItem, index: number) => Promise<void>;
+}): Promise<boolean> {
+  const { items, isCancelled, prefetch, play, onPause } = opts;
+  if (items.length === 0) return true;
+
+  let nextEntry: { ctrl: AbortController; promise: Promise<TResult> } | null = null;
+  const startPrefetch = (idx: number): { ctrl: AbortController; promise: Promise<TResult> } => {
+    const ctrl = trackTtsAbortController();
+    const promise = prefetch(items[idx], idx, ctrl.signal).finally(() => {
+      releaseTtsAbortController(ctrl);
+    });
+    // Prevent unhandled rejection if caller cancels before awaiting this lookahead promise
+    promise.catch(() => undefined);
+    return { ctrl, promise };
+  };
+
+  try {
+    nextEntry = startPrefetch(0);
+    for (let i = 0; i < items.length; i += 1) {
+      if (isCancelled()) {
+        nextEntry?.ctrl.abort();
+        nextEntry = null;
+        return true;
+      }
+      const currentEntry = nextEntry;
+      nextEntry = null;
+      const result = await currentEntry.promise;
+      if (isCancelled()) return true;
+
+      if (i + 1 < items.length) {
+        nextEntry = startPrefetch(i + 1);
+      }
+
+      const keepGoing = await play(result, items[i], i);
+      if (!keepGoing || isCancelled()) {
+        nextEntry?.ctrl.abort();
+        nextEntry = null;
+        return keepGoing;
+      }
+      if (i + 1 < items.length && onPause) {
+        await onPause(items[i], i);
+      }
+    }
+    return true;
+  } finally {
+    if (nextEntry) {
+      nextEntry.ctrl.abort();
+      releaseTtsAbortController(nextEntry.ctrl);
+      nextEntry = null;
+    }
+  }
+}
 
 interface QueuedTtsJob {
   generation: number;
@@ -632,6 +707,12 @@ function cleanupActiveAudioElement(): void {
 export async function stopUnifiedTts(): Promise<void> {
   activePlaybackGeneration += 1;
   streamingQueue.length = 0;
+  for (const ctrl of Array.from(activeTtsAbortControllers)) {
+    try {
+      ctrl.abort();
+    } catch {}
+  }
+  activeTtsAbortControllers.clear();
   cleanupActiveAudioElement();
 
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -805,7 +886,7 @@ async function synthesizeAndPlayElevenLabsDirect(
     ...(caps.supportsSpeakerBoost ? { useSpeakerBoost: true } : {}),
   };
   const endpoint = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(resolved.elevenLabsVoiceId)}`;
-  const sendReq = async (bodyObj: Record<string, unknown>) =>
+  const sendReq = async (bodyObj: Record<string, unknown>, signal?: AbortSignal) =>
     fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -814,11 +895,13 @@ async function synthesizeAndPlayElevenLabsDirect(
         Accept: 'audio/mpeg',
       },
       body: JSON.stringify(bodyObj),
+      ...(signal ? { signal } : {}),
     });
 
   // Only split into multiple ElevenLabs requests on explicit ellipsis/dash breaks when clauses are substantial
   const rawSegments = splitTextWithProsodyPauses(speakable, {
     pauseScale: modulation?.pauseScale ?? 1.0,
+    splitOnPunctShift: false,
   });
   const segments =
     rawSegments.length > 1 &&
@@ -826,57 +909,69 @@ async function synthesizeAndPlayElevenLabsDirect(
       ? rawSegments
       : [{ text: speakable, pauseAfterMs: 0, boundaryKind: 'none' as const }];
 
-  for (let segIdx = 0; segIdx < segments.length; segIdx += 1) {
-    const seg = segments[segIdx];
-    if (generation !== activePlaybackGeneration) return true;
-    // Inject emotion audio tag on first spoken segment for v3/v4 models, strip for legacy v2/flash
-    const taggedText =
-      segIdx === 0
-        ? applyElevenLabsEmotionAudioTags(seg.text, activeEmotion, {
-            enabled: settings?.elevenLabsAudioTagsEnabled !== false,
-            modelId: resolved.elevenLabsModelId,
-          })
-        : applyElevenLabsEmotionAudioTags(seg.text, null, {
-            enabled: false,
-            modelId: resolved.elevenLabsModelId,
-          });
-    const payload = buildElevenLabsTtsPayloadV4({
-      text: taggedText,
-      modelId: resolved.elevenLabsModelId,
-      languageCode: cfg.koreanLanguageLock ? 'ko' : undefined,
-      voiceSettings: effectiveVoiceSettings,
-    });
-    const bodyObj: Record<string, unknown> = { ...(payload as unknown as Record<string, unknown>) };
+  const result = await runWithLookaheadPrefetch({
+    items: segments,
+    isCancelled: () => generation !== activePlaybackGeneration,
+    prefetch: async (seg, segIdx, signal): Promise<{ ok: boolean; blob?: Blob }> => {
+      const taggedText =
+        segIdx === 0
+          ? applyElevenLabsEmotionAudioTags(seg.text, activeEmotion, {
+              enabled: settings?.elevenLabsAudioTagsEnabled !== false,
+              modelId: resolved.elevenLabsModelId,
+            })
+          : applyElevenLabsEmotionAudioTags(seg.text, null, {
+              enabled: false,
+              modelId: resolved.elevenLabsModelId,
+            });
+      const payload = buildElevenLabsTtsPayloadV4({
+        text: taggedText,
+        modelId: resolved.elevenLabsModelId,
+        languageCode: cfg.koreanLanguageLock ? 'ko' : undefined,
+        voiceSettings: effectiveVoiceSettings,
+      });
+      const bodyObj: Record<string, unknown> = { ...(payload as unknown as Record<string, unknown>) };
 
-    let res: Response;
-    try {
-      res = await sendReq(bodyObj);
-      if (!res.ok && (res.status === 400 || res.status === 422)) {
-        const stripped: Record<string, unknown> = { ...bodyObj };
-        delete stripped.voice_settings;
-        res = await sendReq(stripped);
+      let res: Response;
+      try {
+        res = await sendReq(bodyObj, signal);
+        if (!res.ok && (res.status === 400 || res.status === 422)) {
+          const stripped: Record<string, unknown> = { ...bodyObj };
+          delete stripped.voice_settings;
+          res = await sendReq(stripped, signal);
+        }
+      } catch (err) {
+        if (signal.aborted || generation !== activePlaybackGeneration) {
+          return { ok: true };
+        }
+        if (throwOnFailure) {
+          const reason = err instanceof Error ? err.message : '네트워크 오류';
+          throw new Error(`일레븐랩스 서버에 연결하지 못했습니다: ${reason}`);
+        }
+        return { ok: false };
       }
-    } catch (err) {
-      if (throwOnFailure) {
-        const reason = err instanceof Error ? err.message : '네트워크 오류';
-        throw new Error(`일레븐랩스 서버에 연결하지 못했습니다: ${reason}`);
+      if (!res.ok) {
+        const rawBody = await res.text().catch(() => '');
+        if (throwOnFailure) {
+          throw new Error(formatElevenLabsTtsError(res.status, rawBody));
+        }
+        return { ok: false };
       }
-      return false;
-    }
-    if (!res.ok) {
-      const rawBody = await res.text().catch(() => '');
-      if (throwOnFailure) {
-        throw new Error(formatElevenLabsTtsError(res.status, rawBody));
+      const blob = await res.blob();
+      return { ok: true, blob };
+    },
+    play: async (fetched) => {
+      if (!fetched.ok) return false;
+      if (!fetched.blob) return true;
+      await playAudioBlobOrBase64({ blob: fetched.blob }, generation);
+      return true;
+    },
+    onPause: async (seg) => {
+      if (seg.pauseAfterMs > 0) {
+        await sleepInterruptible(seg.pauseAfterMs, generation);
       }
-      return false;
-    }
-    const blob = await res.blob();
-    await playAudioBlobOrBase64({ blob }, generation);
-    if (seg.pauseAfterMs > 0) {
-      await sleepInterruptible(seg.pauseAfterMs, generation);
-    }
-  }
-  return true;
+    },
+  });
+  return result;
 }
 
 async function synthesizeAndPlaySingleText(
@@ -986,6 +1081,8 @@ async function synthesizeAndPlaySingleText(
 
   const prosodySegments = splitTextWithProsodyPauses(speakable, {
     pauseScale: modulation.pauseScale,
+    splitOnPunctShift: false,
+    minPunctShiftChars: 25,
   });
   const effectiveSegments =
     prosodySegments.length > 0
@@ -1115,37 +1212,56 @@ async function synthesizeAndPlaySingleText(
         }
         if (!promptText) promptText = localBlob.promptText;
       }
-      const pcText =
-        resolved.route === 'pc_supertonic3_ko'
-          ? normalizeKoreanTextForLocalTts(speakable)
-          : speakable;
       try {
-        const pcRes = await synthesizeSpeechViaPcServer(settings, {
-          text: pcText,
-          provider: resolved.pcProvider,
-          voiceId,
-          referenceAudioBase64,
-          promptText,
-          rate: resolved.speed,
-          speakerId: resolved.supertonicSpeakerId,
-          steps: resolved.supertonicSteps,
-          readNarration: resolved.readNarration,
-          language: 'ko',
-          ...(emotionEnabled && activeEmotion
-            ? {
-                emotion: activeEmotion.key,
-                emotionIntensity: activeEmotion.intensity,
-                prosodyPause: true,
-              }
-            : { prosodyPause: true }),
+        const pcPlayed = await runWithLookaheadPrefetch({
+          items: effectiveSegments.length > 1 ? effectiveSegments : [{ text: speakable, pauseAfterMs: 0, boundaryKind: 'none' as const }],
+          isCancelled: () => generation !== activePlaybackGeneration,
+          prefetch: async (seg, _idx, signal) => {
+            const pcText =
+              resolved.route === 'pc_supertonic3_ko'
+                ? normalizeKoreanTextForLocalTts(seg.text)
+                : seg.text;
+            return synthesizeSpeechViaPcServer(
+              settings,
+              {
+                text: pcText,
+                provider: resolved.pcProvider,
+                voiceId,
+                referenceAudioBase64,
+                promptText,
+                rate: resolved.speed,
+                speakerId: resolved.supertonicSpeakerId,
+                steps: resolved.supertonicSteps,
+                readNarration: resolved.readNarration,
+                language: 'ko',
+                ...(emotionEnabled && activeEmotion
+                  ? {
+                      emotion: activeEmotion.key,
+                      emotionIntensity: activeEmotion.intensity,
+                      prosodyPause: true,
+                    }
+                  : { prosodyPause: true }),
+              },
+              signal
+            );
+          },
+          play: async (pcRes) => {
+            if (pcRes.ok && pcRes.audioBase64 && pcRes.fallback !== 'browser') {
+              await playAudioBlobOrBase64(
+                { base64: pcRes.audioBase64, mimeType: pcRes.mimeType || 'audio/wav' },
+                generation
+              );
+              return true;
+            }
+            return false;
+          },
+          onPause: async (seg) => {
+            if (seg.pauseAfterMs > 0) {
+              await sleepInterruptible(seg.pauseAfterMs, generation);
+            }
+          },
         });
-        if (pcRes.ok && pcRes.audioBase64 && pcRes.fallback !== 'browser') {
-          await playAudioBlobOrBase64(
-            { base64: pcRes.audioBase64, mimeType: pcRes.mimeType || 'audio/wav' },
-            generation
-          );
-          return;
-        }
+        if (pcPlayed) return;
       } catch (err) {
         if (explicitCloned && !(cfg.elevenLabsApiKey && resolved.elevenLabsVoiceId)) {
           const detail = err instanceof Error ? err.message : 'PC 음성 서버 응답 실패';

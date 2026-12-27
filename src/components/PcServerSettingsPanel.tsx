@@ -21,6 +21,7 @@ import type { RonaServerModelItem, RonaServerModelsCatalog } from '../sdk/ronaSd
 import type { ActiveLoraItem, EngineSettings } from '../types/studio';
 import { NumericInput } from './NumericInput';
 import { CollapsibleBlock } from './CollapsibleBlock';
+import { isDesktopApp, restartDesktopLocalServer } from '../utils/desktopBridgeAdapter';
 import {
   describePcServerStatus,
   fetchPcServerEngineSettings,
@@ -97,7 +98,7 @@ const SD_FLASH_ATTN_PRESETS: Array<[string, string]> = [
 ];
 
 const SD_ATTN_TYPE_OPTS: Array<[string, string]> = [
-  ['sage', 'SageAttention · sage (기본 권장)'],
+  ['sage', 'SageAttention · sage'],
   ['sage2', 'SageAttention 2 · sage2'],
   ['sage2++', 'SageAttention 2++ · sage2++'],
   ['int8', 'INT8 Attention · int8'],
@@ -219,7 +220,7 @@ const SD_PRIMARY_SECTIONS: SectionDef[] = [
         label: '어텐션 방식',
         kind: 'select',
         opts: SD_ATTN_TYPE_OPTS,
-        hint: '최신 sd-server에서 SageAttention(sage/sage2/sage2++), INT8(int8) 또는 Flash를 선택합니다.',
+        hint: '이미지 생성 시 사용할 어텐션 가속 방식을 선택합니다.',
       },
       {
         key: 'conditioning_cache_size',
@@ -566,14 +567,14 @@ const LLM_SECTIONS: SectionDef[] = [
           ['draft-mtp', 'MTP 추측 디코딩 · 기본 · 외부 MTP'],
           ['draft-model', '일반 드래프트 모델'],
         ],
-        hint: 'MTP 사용 시 추가 메모리(약 2~2.5 GB)가 필요하며, 부팅 실패 시 메인 모델 단독 실행으로 자동 폴백합니다.',
+        hint: 'MTP 사용 시 약 2~2.5 GB의 추가 메모리가 필요하며, 부팅 실패 시 메인 모델 단독 실행으로 자동 전환됩니다.',
       },
       {
         key: 'draft_model_id',
         label: '외부 MTP 어시스턴트 / 드래프트 모델',
         kind: 'model',
         cats: ['draft_mtp', 'llm'],
-        hint: '비우면 기본 MTP 사용(Qwen 등), Gemma 4 등 외부 MTP(.gguf) 선택 시 어시스턴트 모드로 실행합니다.',
+        hint: '비우면 Qwen 등의 기본 MTP를 사용하며, Gemma 4 같은 외부 GGUF MTP 모델을 선택하면 어시스턴트 모드로 실행합니다.',
       },
       {
         key: 'specMtpModelPath',
@@ -652,7 +653,7 @@ function applyLlmGuards<T extends PcServerLlmPreset>(preset: T): { preset: T; no
       p.parallel = 1;
       notes.push('MTP 투기적 디코딩 사용 시 동시 처리 수를 1로 고정합니다.');
     }
-    notes.push('MTP 추측 디코딩을 켜면 추가 메모리(약 2~2.5 GB)가 필요합니다.');
+    notes.push('MTP 추측 디코딩을 켜면 약 2~2.5 GB의 추가 메모리가 필요합니다.');
   }
   return { preset: p, notes };
 }
@@ -677,11 +678,20 @@ function sdFlashAttnToSelectValue(sd: PcServerSdPreset): string {
 }
 
 function normalizeSdDraft(src: PcServerSdPreset, graceSec: number): PcServerSdEngineSettings {
+  const rawAttn = typeof src.attn_type === 'string' ? src.attn_type.trim() : '';
+  const hasFlashMode = Boolean(typeof src.flash_attn_mode === 'string' && src.flash_attn_mode.trim());
+  const resolvedAttn =
+    rawAttn ||
+    (src.flash_attn === false || src.flash_attn === 'off' || src.flash_attn === 'false' || src.flash_attn === '0'
+      ? 'off'
+      : hasFlashMode
+        ? ''
+        : 'sage');
   return {
     ...src,
     flash_attn: src.flash_attn ?? true,
     flash_attn_mode: src.flash_attn_mode ?? '',
-    attn_type: src.attn_type ?? (src.flash_attn === false ? 'off' : 'sage'),
+    attn_type: resolvedAttn,
     vae_tile_overlap:
       typeof src.vae_tile_overlap === 'number' && Number.isFinite(src.vae_tile_overlap) ? src.vae_tile_overlap : 0.125,
     lora_apply_mode: normalizeSdLoraModeForUi(src.lora_apply_mode),
@@ -926,6 +936,7 @@ export const PcServerConnectionCard: React.FC<PcServerConnectionCardProps> = ({
   const [probe, setProbe] = useState<{ ok: boolean; text: string } | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
+  const isDesktop = isDesktopApp();
   const configured = hasPcServerConfigured(settings);
   const hostText = resolvePcServerBase(settings).replace(/^https?:\/\//, '');
 
@@ -1144,6 +1155,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
   const [guardNotes, setGuardNotes] = useState<string[]>([]);
   const [loraPick, setLoraPick] = useState('');
 
+  const isDesktop = isDesktopApp();
   const configured = hasPcServerConfigured(settings);
   const llmModelId = settings.pcServerLlmModelId || '';
   const sdModelId = settings.pcServerSdModelId || '';
@@ -1443,7 +1455,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
 
   return (
     <div className="space-y-2.5 min-w-0">
-      {mode === 'image' && (
+      {mode === 'image' && !isDesktop && (
         <div
           data-testid="pc-server-image-route-banner"
           className={`rounded-xl px-3 py-2.5 border flex flex-wrap items-center justify-between gap-2 ${
@@ -1813,9 +1825,38 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
           )}
 
           {loadError && !engineData && (
-            <div className="rounded-xl px-3 py-2.5 text-[12px] bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-300 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span className="min-w-0 break-words">{loadError}</span>
+            <div className="rounded-xl px-3 py-2.5 text-[12px] bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-300 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span className="min-w-0 break-words">
+                  {isDesktop ? `로컬 엔진 연결 확인 중 · ${loadError}` : loadError}
+                </span>
+              </div>
+              {isDesktop && (
+                <button
+                  type="button"
+                  data-testid="pc-panel-restart-local-engine-btn"
+                  disabled={Boolean(busy)}
+                  onClick={() =>
+                    void run('restart-local', async () => {
+                      const res = await restartDesktopLocalServer(onUpdateSettings);
+                      if (!res.ok) {
+                        throw new Error(res.error || '로컬 엔진 재시작에 실패했습니다.');
+                      }
+                      await loadAll();
+                      setNotice({ kind: 'ok', text: '로컬 엔진을 다시 시작했습니다.' });
+                    })
+                  }
+                  className={`${btnCls} min-h-[38px] px-3 text-[12px] shrink-0`}
+                >
+                  {busy === 'restart-local' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  로컬 엔진 재시작
+                </button>
+              )}
             </div>
           )}
 
@@ -2126,7 +2167,9 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <Server className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
           <span className="text-[12px] text-slate-600 dark:text-slate-300 leading-snug break-words">
-            데이터 동기화 · 모바일 노드 · 원격 업데이트는 홈 &gt; 서버 · 기기 연동에서 관리합니다.
+            {isDesktop
+              ? '데이터 동기화 · 모바일 노드 · 업데이트는 설정 > 로컬 엔진 · 기기 연동에서 관리합니다.'
+              : '데이터 동기화 · 모바일 노드 · 원격 업데이트는 홈 > 서버 · 기기 연동에서 관리합니다.'}
           </span>
         </div>
         {onOpenServerSection && (
@@ -2135,7 +2178,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
             onClick={onOpenServerSection}
             className="kora-btn-glass min-h-[38px] px-3 rounded-lg text-[12px] font-semibold text-[var(--kora-accent-text)] shrink-0 whitespace-nowrap"
           >
-            홈 &gt; 서버 · 기기 연동 열기
+            {isDesktop ? '로컬 엔진 · 기기 연동 열기' : '홈 > 서버 · 기기 연동 열기'}
           </button>
         )}
       </div>

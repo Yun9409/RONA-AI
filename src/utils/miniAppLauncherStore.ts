@@ -320,6 +320,27 @@ export function mergeIntoFolder(
   return { items: next, createdOrUpdatedFolderId: folderId };
 }
 
+export function reorderLauncherItem(
+  items: LauncherGridItem[],
+  sourceId: string,
+  targetId: string,
+  position: 'before' | 'after'
+): LauncherGridItem[] {
+  if (!sourceId || !targetId || sourceId === targetId) return items;
+  const srcIdx = items.findIndex((x) => x.id === sourceId);
+  const tgtIdx = items.findIndex((x) => x.id === targetId);
+  if (srcIdx < 0 || tgtIdx < 0 || srcIdx === tgtIdx) return items;
+
+  const next = items.map((x) =>
+    x.type === 'folder' ? { ...x, appIds: [...x.appIds] } : { ...x }
+  );
+  const [moved] = next.splice(srcIdx, 1);
+  const newTgtIdx = next.findIndex((x) => x.id === targetId);
+  const insertAt = position === 'after' ? newTgtIdx + 1 : newTgtIdx;
+  next.splice(insertAt, 0, moved);
+  return next;
+}
+
 export function renameFolderItem(
   items: LauncherGridItem[],
   folderId: string,

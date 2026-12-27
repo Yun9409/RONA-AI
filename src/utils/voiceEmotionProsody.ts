@@ -146,15 +146,19 @@ function hasRealSpeechChars(text: string): boolean {
 }
 
 /**
- * Splits speakable text at natural prosody breathing boundaries (`...`, `…`, `—`, `--`,
- * and `!`/`?` transitions) and attaches 200~450ms silence padding between segments.
- * Never splits tiny fragments (< 2 speakable chars) so synthesis stays clean and natural.
+ * Splits speakable text at natural prosody breathing boundaries (`...`, `…`, `—`, `--`).
+ * Neural single-pass TTS engines handle `!`/`?` intonation natively, so `splitOnPunctShift`
+ * defaults to `false` to prevent multi-second re-synthesis gaps after `!`/`?`.
+ * Even when `splitOnPunctShift` is enabled, short clauses under `minPunctShiftChars`
+ * (default 25 speakable chars) are merged with the following clause.
  */
 export function splitTextWithProsodyPauses(
   rawText: string,
   options: {
     pauseScale?: number;
     maxSegmentChars?: number;
+    splitOnPunctShift?: boolean;
+    minPunctShiftChars?: number;
   } = {}
 ): ProsodySegment[] {
   const cleaned = stripEmotionTags(rawText).replace(/\s+/g, ' ').trim();
@@ -164,12 +168,19 @@ export function splitTextWithProsodyPauses(
     typeof options.pauseScale === 'number' && Number.isFinite(options.pauseScale)
       ? clamp(options.pauseScale, 0.8, 1.3)
       : 1.0;
+  const splitOnPunctShift = options.splitOnPunctShift === true;
+  const minPunctShiftChars =
+    typeof options.minPunctShiftChars === 'number' && Number.isFinite(options.minPunctShiftChars)
+      ? Math.max(0, Math.round(options.minPunctShiftChars))
+      : 25;
 
   // Match prosody break points:
   // 1) Ellipsis (... or …) followed by more text
   // 2) Em-dash / double hyphen (— or --)
-  // 3) Exclamation/question shift (! or ? followed by space and another clause)
-  const boundaryRe = /(\.{3,}|…+|—|--|[!?]+)(?=\s*[^\s])/g;
+  // 3) Optional exclamation/question shift (! or ? followed by whitespace) when explicitly enabled
+  const boundaryRe = splitOnPunctShift
+    ? /(\.{3,}|…+|—|--|[!?]+)(?=\s*[^\s])/g
+    : /(\.{3,}|…+|—|--)(?=\s*[^\s])/g;
 
   const rawParts: Array<{ text: string; kind: ProsodySegment['boundaryKind']; basePause: number }> = [];
   let cursor = 0;
@@ -202,6 +213,10 @@ export function splitTextWithProsodyPauses(
     // Avoid over-fragmenting very short 1-char interjections unless followed by ellipsis
     const speakableLen = piece.replace(/[^가-힣a-zA-Z0-9]/g, '').length;
     if (speakableLen < 2 && !isEllipsis) {
+      continue;
+    }
+    // Keep short exclamation/question clauses (< minPunctShiftChars) merged with the next clause
+    if (isPunctShift && speakableLen < minPunctShiftChars) {
       continue;
     }
 

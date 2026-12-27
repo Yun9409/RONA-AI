@@ -600,6 +600,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                   layoutId="preset-studio-subtab"
                   ariaLabel="프리셋 편집 탭"
                   fullWidth
+                  responsiveGridClass="grid-cols-3 sm:grid-cols-6"
                   onChange={setActiveTab}
                   options={[
                     {

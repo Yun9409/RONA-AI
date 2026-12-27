@@ -167,6 +167,8 @@ export interface RonaDesktopBridge {
   pickFile: (options?: DesktopPickFileOptions) => Promise<DesktopPickFileResult>;
   pickDirectory: (options?: DesktopPickDirectoryOptions) => Promise<DesktopPickDirectoryResult>;
   getServerInfo: () => Promise<DesktopServerInfo>;
+  restartServer?: () => Promise<DesktopServerInfo>;
+  onServerRestarted?: (listener: (info: DesktopServerInfo) => void) => () => void;
   rescanModels: () => Promise<DesktopServerInfo['models']>;
   copyServerAddress: () => Promise<{ ok: boolean; url: string }>;
   openExternal: (url: string) => Promise<{ ok: boolean }>;
@@ -185,6 +187,25 @@ declare global {
   interface Window {
     ronaDesktop?: RonaDesktopBridge;
   }
+}
+
+let desktopLoopbackBinding: { baseUrl: string; authToken: string } | null = null;
+
+export function setDesktopLoopbackServerBinding(baseUrl: string, authToken?: string): void {
+  const cleanBase = (baseUrl || '').trim().replace(/\/+$/, '');
+  if (!cleanBase) return;
+  desktopLoopbackBinding = {
+    baseUrl: cleanBase,
+    authToken: typeof authToken === 'string' ? authToken.trim() : desktopLoopbackBinding?.authToken || '',
+  };
+}
+
+export function getDesktopLoopbackServerBinding(): { baseUrl: string; authToken: string } | null {
+  return desktopLoopbackBinding;
+}
+
+export function clearDesktopLoopbackServerBindingForTest(): void {
+  desktopLoopbackBinding = null;
 }
 
 export function isDesktopApp(): boolean {

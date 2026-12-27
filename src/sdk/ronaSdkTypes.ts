@@ -751,6 +751,8 @@ export interface RonaSdStudioSnapshot {
   serverModels?: RonaServerModelsCatalog;
   serverStatus?: RonaServerStatusSnapshot;
   ontologyAdviceEnabled?: boolean;
+  sageAttentionEnabled?: boolean;
+  sageAttentionMode?: string;
   vramBudgetMb?: number;
   vaeTiling?: string;
   hasTae?: boolean;
@@ -1945,6 +1947,7 @@ export interface RonaSdk {
     listServerModels?: (opts?: { rescan?: boolean }) => Promise<RonaServerModelsCatalog>;
     getServerStatus?: () => Promise<RonaServerStatusSnapshot>;
     unloadServerEngine?: () => Promise<{ ok: boolean }>;
+    restartLocalServer?: () => Promise<{ ok: boolean; baseUrl?: string; error?: string }>;
   };
   fs: {
     pickAndPreviewMojibake: (opts: { sourceCharset: string }) => Promise<RonaMojibakeRepairResult>;

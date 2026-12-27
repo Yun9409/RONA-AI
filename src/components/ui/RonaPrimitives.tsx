@@ -20,6 +20,7 @@ interface SegmentedControlProps<T extends string> {
   size?: 'sm' | 'md';
   className?: string;
   fullWidth?: boolean;
+  responsiveGridClass?: string;
 }
 
 export function SegmentedControl<T extends string>({
@@ -31,31 +32,36 @@ export function SegmentedControl<T extends string>({
   size = 'md',
   className = '',
   fullWidth = false,
+  responsiveGridClass,
 }: SegmentedControlProps<T>) {
-  const denseFullWidth = fullWidth && options.length >= 4;
-  const heightCls = fullWidth
-    ? size === 'sm'
-      ? `h-8 ${denseFullWidth ? 'text-[12px] px-1 sm:px-2' : 'text-[12px] px-1.5 sm:px-2.5'}`
-      : `h-9 ${denseFullWidth ? 'text-xs px-1 sm:px-2' : 'text-xs px-1.5 sm:px-2.5'}`
-    : size === 'sm'
-      ? 'h-8 text-[12px] px-2.5'
-      : 'h-9 text-xs px-3';
+  const denseFullWidth = fullWidth && options.length >= 4 && !responsiveGridClass;
+  const heightCls = responsiveGridClass
+    ? 'min-h-[42px] text-xs px-2'
+    : fullWidth
+      ? size === 'sm'
+        ? `h-8 ${denseFullWidth ? 'text-[12px] px-1 sm:px-2' : 'text-[12px] px-1.5 sm:px-2.5'}`
+        : `h-9 ${denseFullWidth ? 'text-xs px-1 sm:px-2' : 'text-xs px-1.5 sm:px-2.5'}`
+      : size === 'sm'
+        ? 'h-8 text-[12px] px-2.5'
+        : 'h-9 text-xs px-3';
 
   return (
     <div
       role="tablist"
       aria-label={ariaLabel}
       style={
-        fullWidth
+        fullWidth && !responsiveGridClass
           ? {
               gridTemplateColumns: `repeat(${Math.max(1, options.length)}, minmax(0, 1fr))`,
             }
           : undefined
       }
       className={`kora-segmented-track ${
-        fullWidth
-          ? 'grid w-full overflow-hidden'
-          : 'inline-flex overflow-x-auto no-scrollbar'
+        responsiveGridClass
+          ? `grid w-full ${responsiveGridClass}`
+          : fullWidth
+            ? 'grid w-full overflow-hidden'
+            : 'inline-flex overflow-x-auto no-scrollbar'
       } items-center gap-1 p-1 rounded-xl max-w-full ${className}`}
     >
       {options.map((opt) => {

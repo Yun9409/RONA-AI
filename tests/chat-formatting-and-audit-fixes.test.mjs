@@ -13,6 +13,7 @@ import {
   tokenizeChatText,
 } from '../src/utils/chatFormatting.ts';
 import { hasOpenTypeFvarTable } from '../src/utils/fontUtils.ts';
+import { ensureMarkdownBoldInHtml } from '../src/utils/risuRenderer.ts';
 import { resolveOfflineFallbackLlmSettings } from '../src/utils/pcServerClient.ts';
 import {
   inferLegacyMessageIdTimestampMs,
@@ -40,6 +41,57 @@ function makeSyntheticSfnt(tableTags) {
       buf[off + k] = tag.charCodeAt(k);
     }
   });
+  return buf;
+}
+
+function makeSyntheticVariableSfnt(axes) {
+  const tableTags = ['cmap', 'fvar', 'glyf', 'head'];
+  const headerSize = 12 + tableTags.length * 16;
+  const fvarLength = 16 + axes.length * 20;
+  const buf = new Uint8Array(headerSize + fvarLength);
+  const view = new DataView(buf.buffer);
+  view.setUint32(0, 0x00010000, false);
+  view.setUint16(4, tableTags.length, false);
+  tableTags.forEach((tag, idx) => {
+    const off = 12 + idx * 16;
+    for (let k = 0; k < 4; k += 1) {
+      buf[off + k] = tag.charCodeAt(k);
+    }
+    if (tag === 'fvar') {
+      view.setUint32(off + 8, headerSize, false);
+      view.setUint32(off + 12, fvarLength, false);
+    }
+  });
+  // fvar header
+  view.setUint16(headerSize, 1, false);
+  view.setUint16(headerSize + 2, 0, false);
+  view.setUint16(headerSize + 4, 16, false);
+  view.setUint16(headerSize + 6, 2, false);
+  view.setUint16(headerSize + 8, axes.length, false);
+  view.setUint16(headerSize + 10, 20, false);
+  view.setUint16(headerSize + 12, 0, false);
+  view.setUint16(headerSize + 14, 0, false);
+  axes.forEach((ax, i) => {
+    const rec = headerSize + 16 + i * 20;
+    for (let k = 0; k < 4; k += 1) buf[rec + k] = ax.tag.charCodeAt(k);
+    view.setInt32(rec + 4, Math.round(ax.min * 65536), false);
+    view.setInt32(rec + 8, Math.round(ax.def * 65536), false);
+    view.setInt32(rec + 12, Math.round(ax.max * 65536), false);
+  });
+  return buf;
+}
+
+function makeSyntheticWoff2(includeFvar) {
+  const entries = includeFvar ? [0, 44] : [0, 10]; // tagIdx 44 = 'fvar'
+  const buf = new Uint8Array(64);
+  const view = new DataView(buf.buffer);
+  view.setUint32(0, 0x774f4632, false); // 'wOF2'
+  view.setUint16(12, entries.length, false);
+  let pos = 48;
+  for (const tagIdx of entries) {
+    buf[pos++] = tagIdx; // transformVer = 0
+    buf[pos++] = tagIdx === 44 ? 36 : 16; // origLen < 128 in UIntBase128
+  }
   return buf;
 }
 
@@ -104,11 +156,43 @@ describe('채팅 색상 듀얼 테마 프리셋 및 WCAG AA 자동 보정', () =
 });
 
 describe('OpenType fvar 판별 및 채팅 마크다운 토큰화', () => {
-  it('정적 폰트와 가변(fvar) 폰트를 정확히 구별한다', () => {
+  it('정적 폰트와 가변(fvar wght 축) 및 WOFF2 폰트를 정확히 구별한다', () => {
     const staticFont = makeSyntheticSfnt(['cmap', 'glyf', 'head', 'name']);
-    const varFont = makeSyntheticSfnt(['cmap', 'fvar', 'glyf', 'head']);
+    const varWghtFont = makeSyntheticVariableSfnt([{ tag: 'wght', min: 100, def: 400, max: 900 }]);
+    const wdthOnlyFont = makeSyntheticVariableSfnt([{ tag: 'wdth', min: 75, def: 100, max: 125 }]);
+    const fixedWghtFont = makeSyntheticVariableSfnt([{ tag: 'wght', min: 400, def: 400, max: 400 }]);
     assert.equal(hasOpenTypeFvarTable(staticFont), false);
-    assert.equal(hasOpenTypeFvarTable(varFont), true);
+    assert.equal(hasOpenTypeFvarTable(varWghtFont), true);
+    assert.equal(hasOpenTypeFvarTable(wdthOnlyFont), false);
+    assert.equal(hasOpenTypeFvarTable(fixedWghtFont), false);
+    assert.equal(hasOpenTypeFvarTable(makeSyntheticWoff2(true)), true);
+    assert.equal(hasOpenTypeFvarTable(makeSyntheticWoff2(false)), false);
+  });
+
+  it('ensureMarkdownBoldInHtml 및 ChatFormattedText가 볼드·따옴표 중첩을 보존하고 code/pre를 보호한다', () => {
+    assert.equal(
+      ensureMarkdownBoldInHtml('**중요한 약속**과 **"대사"**'),
+      '<strong>중요한 약속</strong>과 <strong>"대사"</strong>'
+    );
+    assert.equal(
+      ensureMarkdownBoldInHtml('**<span class="x">"대사"</span>**'),
+      '<strong><span class="x">"대사"</span></strong>'
+    );
+    assert.equal(
+      ensureMarkdownBoldInHtml('**강조 *기울임***'),
+      '<strong>강조 *기울임*</strong>'
+    );
+    assert.equal(
+      ensureMarkdownBoldInHtml('<code>**literal**</code> <pre>**literal**</pre>'),
+      '<code>**literal**</code> <pre>**literal**</pre>'
+    );
+
+    const chatFmtSrc = readFileSync(
+      path.join(repoRoot, 'src', 'components', 'ChatFormattedText.tsx'),
+      'utf8'
+    );
+    assert.match(chatFmtSrc, /case 'doubleQuote':[\s\S]*insideBold[\s\S]*font-bold[\s\S]*fontWeight:\s*700/);
+    assert.match(chatFmtSrc, /case 'singleQuote':[\s\S]*insideBold[\s\S]*font-bold/);
   });
 
   it('굵은 글씨, 기울임 중첩, 조사 인접, 따옴표 인접, 줄바꿈, 수식을 정확히 토큰화한다', () => {

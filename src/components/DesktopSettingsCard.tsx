@@ -11,6 +11,7 @@ import {
 import {
   getDesktopBridge,
   isDesktopApp,
+  restartDesktopLocalServer,
   type DesktopServerInfo,
   type DesktopSettings,
 } from '../utils/desktopBridgeAdapter';
@@ -42,6 +43,8 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [quitting, setQuitting] = useState(false);
+  const [restartingEngine, setRestartingEngine] = useState(false);
+  const [engineRestartNotice, setEngineRestartNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const refreshServerInfo = useCallback(async () => {
     if (!bridge) return;
@@ -119,6 +122,23 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
       await bridge.quitApp();
     } finally {
       setQuitting(false);
+    }
+  };
+
+  const handleRestartLocalEngine = async () => {
+    if (restartingEngine) return;
+    setRestartingEngine(true);
+    setEngineRestartNotice(null);
+    try {
+      const res = await restartDesktopLocalServer();
+      if (!res.ok) {
+        setEngineRestartNotice({ kind: 'err', text: res.error || '로컬 엔진 재시작에 실패했습니다.' });
+        return;
+      }
+      if (res.info) setServerInfo(res.info);
+      setEngineRestartNotice({ kind: 'ok', text: '로컬 엔진을 다시 시작했습니다.' });
+    } finally {
+      setRestartingEngine(false);
     }
   };
 
@@ -304,22 +324,59 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
           </label>
         </div>
 
-        {/* 트레이 최소화 / 종료 버튼 */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <button
-            type="button"
-            onClick={() => void bridge.hideToTray()}
-            className="kora-btn-glass h-9 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
+        {/* 트레이 최소화 / 재시작 / 종료 버튼 */}
+        {!serverInfo && !loading && (
+          <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+            <span>로컬 엔진 연결 확인 중</span>
+            <button
+              type="button"
+              disabled={restartingEngine}
+              onClick={() => void handleRestartLocalEngine()}
+              className="kora-btn-glass min-h-[38px] px-3 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${restartingEngine ? 'animate-spin' : ''}`} />
+              <span>로컬 엔진 재시작</span>
+            </button>
+          </div>
+        )}
+        {engineRestartNotice && (
+          <p
+            className={`text-[12px] px-1 ${
+              engineRestartNotice.kind === 'err'
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-emerald-600 dark:text-emerald-400'
+            }`}
           >
-            <HardDrive className="w-3.5 h-3.5" />
-            트레이로 숨기기
-          </button>
+            {engineRestartNotice.text}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="desktop-restart-local-engine-btn"
+              disabled={restartingEngine}
+              onClick={() => void handleRestartLocalEngine()}
+              className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${restartingEngine ? 'animate-spin' : ''}`} />
+              {restartingEngine ? '재시작 중...' : '로컬 엔진 재시작'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void bridge.hideToTray()}
+              className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <HardDrive className="w-3.5 h-3.5" />
+              트레이로 숨기기
+            </button>
+          </div>
 
           <button
             type="button"
             disabled={quitting}
             onClick={() => void handleQuitApp()}
-            className="h-9 px-3.5 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-600 dark:text-rose-300 inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            className="min-h-[42px] px-3.5 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-600 dark:text-rose-300 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-50"
           >
             <Power className="w-3.5 h-3.5" />
             {quitting ? '종료 중...' : '앱 종료'}

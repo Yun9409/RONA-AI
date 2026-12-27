@@ -5,7 +5,9 @@ import { normalizeKoreanTextForLocalTts } from '../src/utils/koreanSpeechNormali
 import {
   getEffectiveVoiceRouting,
   resolveEffectiveTtsRoute,
+  runWithLookaheadPrefetch,
 } from '../src/utils/unifiedVoiceRouter.ts';
+import { splitTextWithProsodyPauses } from '../src/utils/voiceEmotionProsody.ts';
 
 describe('음성 라우팅 전 경로 및 휴대폰 단독 ZONOS3-Mini 복제 검증', () => {
   it('getEffectiveVoiceRouting이 ondevice_zonos3_clone과 minStreamCharsBeforeTts를 보존한다', () => {
@@ -158,5 +160,72 @@ describe('음성 라우팅 전 경로 및 휴대폰 단독 ZONOS3-Mini 복제 �
     assert.ok(out.includes('두 시'));
     assert.ok(out.includes('밀리그램을'));
     assert.ok(out.includes('두 번'));
+  });
+
+  it('splitTextWithProsodyPauses는 기본값에서 !/? 강제 분할을 끄고, opt-in 시 짧은 절을 병합한다', () => {
+    const defaultSegs = splitTextWithProsodyPauses('와! 정말 대단해! 계속 가자?', { pauseScale: 1.0 });
+    assert.equal(defaultSegs.length, 1);
+    assert.equal(defaultSegs[0].pauseAfterMs, 0);
+
+    const shortMerged = splitTextWithProsodyPauses('와! 정말 대단해! 계속 가자?', {
+      pauseScale: 1.0,
+      splitOnPunctShift: true,
+      minPunctShiftChars: 25,
+    });
+    assert.equal(shortMerged.length, 1);
+
+    const longSentence = '오늘 우리가 아침부터 밤늦게까지 열심히 준비한 모든 발표가 정말 완벽하게 끝났어! 이제 다 같이 저녁 먹으러 갈까?';
+    const longSplit = splitTextWithProsodyPauses(longSentence, {
+      pauseScale: 1.0,
+      splitOnPunctShift: true,
+      minPunctShiftChars: 25,
+    });
+    assert.equal(longSplit.length, 2);
+    assert.equal(longSplit[0].boundaryKind, 'punct_shift');
+    assert.ok(longSplit[0].pauseAfterMs >= 200);
+  });
+
+  it('runWithLookaheadPrefetch가 재생 중 다음 세그먼트를 선행 합성하고 취소 시 즉시 Abort한다', async () => {
+    const events = [];
+    let releaseFirstPlay;
+    const firstPlayGate = new Promise((res) => {
+      releaseFirstPlay = res;
+    });
+    let secondSignal = null;
+    let secondAborted = false;
+    let cancelled = false;
+
+    const task = runWithLookaheadPrefetch({
+      items: ['seg-0', 'seg-1', 'seg-2'],
+      isCancelled: () => cancelled,
+      prefetch: async (item, idx, signal) => {
+        events.push(`prefetch-start:${idx}`);
+        if (idx === 1) {
+          secondSignal = signal;
+          signal.addEventListener('abort', () => {
+            secondAborted = true;
+            events.push('abort:1');
+          });
+          await new Promise((res) => setTimeout(res, 200));
+        }
+        return item;
+      },
+      play: async (_result, _item, idx) => {
+        events.push(`play-start:${idx}`);
+        if (idx === 0) {
+          await new Promise((res) => setTimeout(res, 15));
+          assert.ok(events.includes('prefetch-start:1'), '재생 중 다음 세그먼트 선행 합성이 시작되어야 함');
+          cancelled = true;
+          releaseFirstPlay();
+          await firstPlayGate;
+          return false;
+        }
+        return true;
+      },
+    });
+
+    const keepGoing = await task;
+    assert.equal(keepGoing, false);
+    assert.ok(secondSignal && secondSignal.aborted && secondAborted, '취소 시 다음 세그먼트 AbortSignal이 즉시 중단되어야 함');
   });
 });

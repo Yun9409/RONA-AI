@@ -408,7 +408,8 @@ export const ChatFormattedText: React.FC<ChatFormattedTextProps> = React.memo(({
   const renderTokens = (
     list: FormattedToken[],
     keyPrefix: string,
-    insideItalic = false
+    insideItalic = false,
+    insideBold = false
   ): React.ReactNode =>
     list.map((tok, idx) => {
       const key = `${keyPrefix}-${idx}`;
@@ -418,9 +419,10 @@ export const ChatFormattedText: React.FC<ChatFormattedTextProps> = React.memo(({
             ? Boolean(cfg.asteriskItalic)
             : true
           : insideItalic;
+      const nextInsideBold = tok.kind === 'bold' ? true : insideBold;
       const renderedChildren =
         tok.children && tok.children.length > 0
-          ? renderTokens(tok.children, key, nextInsideItalic)
+          ? renderTokens(tok.children, key, nextInsideItalic, nextInsideBold)
           : tok.text;
 
       switch (tok.kind) {
@@ -481,24 +483,54 @@ export const ChatFormattedText: React.FC<ChatFormattedTextProps> = React.memo(({
               {renderedChildren}
             </strong>
           );
-        case 'doubleQuote':
+        case 'doubleQuote': {
+          const dqWeightCls = insideBold ? 'font-bold' : 'font-medium';
           return (
             <span
               key={key}
-              className={insideItalic ? 'font-medium' : 'font-medium not-italic'}
-              style={resolvedDoubleQuote ? { color: resolvedDoubleQuote } : undefined}
+              className={insideItalic ? dqWeightCls : `${dqWeightCls} not-italic`}
+              style={
+                insideBold
+                  ? {
+                      ...(resolvedDoubleQuote ? { color: resolvedDoubleQuote } : {}),
+                      fontWeight: 700,
+                      fontSynthesis: 'weight style',
+                    }
+                  : resolvedDoubleQuote
+                    ? { color: resolvedDoubleQuote }
+                    : undefined
+              }
             >
               {tok.openMark}
               {renderedChildren}
               {tok.closeMark}
             </span>
           );
+        }
         case 'singleQuote':
           return (
             <span
               key={key}
-              className={insideItalic ? undefined : 'not-italic'}
-              style={resolvedSingleQuote ? { color: resolvedSingleQuote } : undefined}
+              className={
+                insideBold
+                  ? insideItalic
+                    ? 'font-bold'
+                    : 'font-bold not-italic'
+                  : insideItalic
+                    ? undefined
+                    : 'not-italic'
+              }
+              style={
+                insideBold
+                  ? {
+                      ...(resolvedSingleQuote ? { color: resolvedSingleQuote } : {}),
+                      fontWeight: 700,
+                      fontSynthesis: 'weight style',
+                    }
+                  : resolvedSingleQuote
+                    ? { color: resolvedSingleQuote }
+                    : undefined
+              }
             >
               {tok.openMark}
               {renderedChildren}
@@ -511,7 +543,7 @@ export const ChatFormattedText: React.FC<ChatFormattedTextProps> = React.memo(({
     });
 
   const renderInline = (lineText: string, keyPrefix: string) =>
-    renderTokens(tokenizeChatText(lineText, new Set(), 0, colorActive), keyPrefix, false);
+    renderTokens(tokenizeChatText(lineText, new Set(), 0, colorActive), keyPrefix, false, false);
 
   return (
     <div

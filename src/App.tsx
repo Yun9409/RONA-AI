@@ -51,7 +51,7 @@ import {
   loadPersistedHomeTileOpacity,
   savePersistedHomeTileOpacity,
 } from './utils/tileOpacity';
-import { dataUrlToUint8Array, hasOpenTypeFvarTable } from './utils/fontUtils';
+import { dataUrlToUint8Array, hasOpenTypeFvarTable, updateLoadedFontMeta } from './utils/fontUtils';
 import {
   DEFAULT_LTM_SETTINGS,
   INITIAL_GROUP_WORLDVIEWS,
@@ -191,6 +191,7 @@ import {
   isEchoSuppressed,
   isSyncTombstoned,
   isSyncTombstonedAt,
+  loadImgPrefixPresetsUpdatedAt,
   loadLocalSecretTimestamps,
   loadUserProfileUpdatedAt,
   mergeSecretsEntriesNonEmptyLww,
@@ -200,6 +201,7 @@ import {
   saveLocalSecretTimestamps,
   scheduleAutoSyncPush,
   stopRonaSyncRuntime,
+  touchImgPrefixPresetsUpdatedAt,
   touchUserProfileUpdatedAt,
   type SecretSyncEntry,
 } from './utils/ronaSyncClient';
@@ -992,6 +994,7 @@ export default function App() {
         loadedSystemBoldFontFaceRef.current = null;
       }
 
+      let loadedBoldOk = false;
       if (!isVariable) {
         try {
           const boldRes = await fetch(`/_kora_system_font_bold${qs}`);
@@ -1006,12 +1009,18 @@ export default function App() {
               const loadedBold = await freshBold.load();
               document.fonts.add(loadedBold);
               loadedSystemBoldFontFaceRef.current = loadedBold;
+              loadedBoldOk = true;
             }
           }
         } catch {
           // Companion bold font is optional; Chromium synthesizes bold from weight 400
         }
       }
+      updateLoadedFontMeta({
+        systemLoaded: true,
+        systemIsVariableWght: isVariable,
+        systemHasBoldCompanion: loadedBoldOk,
+      });
     } catch {
       // Ignore transient system font fetch errors
     }
@@ -1048,6 +1057,10 @@ export default function App() {
         }
         loadedCustomFontFaceRef.current = null;
       }
+      updateLoadedFontMeta({
+        customFontDataUrl: '',
+        customFontIsVariableWght: false,
+      });
       return;
     }
     let cancelled = false;
@@ -1071,6 +1084,10 @@ export default function App() {
         }
         document.fonts.add(loaded);
         loadedCustomFontFaceRef.current = loaded;
+        updateLoadedFontMeta({
+          customFontDataUrl: customFont.dataUrl,
+          customFontIsVariableWght: isVariable,
+        });
       })
       .catch(() => undefined);
     return () => {
@@ -2554,6 +2571,8 @@ export default function App() {
     risuModules,
     hypaPresets: ltmSettings.hypaPresets,
     activeHypaPresetId: ltmSettings.activeHypaPresetId,
+    imgPromptPrefixPresets: settings.imgPromptPrefixPresets,
+    imgPromptPrefix: settings.imgPromptPrefix,
   });
   syncSnapshotRef.current = {
     characters,
@@ -2568,6 +2587,8 @@ export default function App() {
     risuModules,
     hypaPresets: ltmSettings.hypaPresets,
     activeHypaPresetId: ltmSettings.activeHypaPresetId,
+    imgPromptPrefixPresets: settings.imgPromptPrefixPresets,
+    imgPromptPrefix: settings.imgPromptPrefix,
   };
 
   const syncAutoPushPrimedRef = useRef(false);
@@ -2603,6 +2624,7 @@ export default function App() {
       getSnapshot: () => ({
         ...syncSnapshotRef.current,
         userProfileUpdatedAt: loadUserProfileUpdatedAt(),
+        imgPromptPrefixUpdatedAt: loadImgPrefixPresetsUpdatedAt(),
         customAgents: loadCustomAgents(),
         customSkills: loadCustomSkills(),
         activeChatAgentId: loadActiveChatAgentId(),
@@ -2709,6 +2731,17 @@ export default function App() {
             ...prev,
             ...(patch.hypaPresets ? { hypaPresets: patch.hypaPresets } : {}),
             ...(patch.activeHypaPresetId ? { activeHypaPresetId: patch.activeHypaPresetId } : {}),
+          }));
+        }
+        if (patch.imgPromptPrefixPresets !== undefined || patch.imgPromptPrefix !== undefined) {
+          setSettings((prev) => ({
+            ...prev,
+            ...(patch.imgPromptPrefixPresets !== undefined
+              ? { imgPromptPrefixPresets: patch.imgPromptPrefixPresets }
+              : {}),
+            ...(patch.imgPromptPrefix !== undefined
+              ? { imgPromptPrefix: patch.imgPromptPrefix }
+              : {}),
           }));
         }
         if (patch.apiSecrets) {
@@ -2884,6 +2917,13 @@ export default function App() {
       !isEchoSuppressed()
     ) {
       touchUserProfileUpdatedAt();
+    }
+    const prefixPresetsChanged =
+      ('imgPromptPrefixPresets' in patch && patch.imgPromptPrefixPresets !== prev.imgPromptPrefixPresets) ||
+      ('imgPromptPrefix' in patch && patch.imgPromptPrefix !== prev.imgPromptPrefix);
+    if (prefixPresetsChanged && !isEchoSuppressed()) {
+      touchImgPrefixPresetsUpdatedAt();
+      scheduleAutoSyncPush();
     }
     const next = { ...prev, ...patch };
     latestSettingsRef.current = next;

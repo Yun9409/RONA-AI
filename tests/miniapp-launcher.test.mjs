@@ -11,6 +11,7 @@ import {
   reconcileLauncherItems,
   removeAppFromFolderItem,
   renameFolderItem,
+  reorderLauncherItem,
   resolveHomePinnedPacks,
   resolveInstalledMiniAppUpdates,
   saveMiniAppLauncherState,
@@ -241,4 +242,28 @@ test('resolveInstalledMiniAppUpdates maps semver, tag data, and RisuAI updates b
   assert.equal(updates['pack-sd-studio'], undefined);
   assert.equal(updates['pack-tag-dict']?.kind, 'tag_data');
   assert.equal(updates['pack-risu']?.kind, 'risu');
+});
+
+test('reorderLauncherItem moves apps and folders cleanly before or after targets', () => {
+  const initial = [
+    { type: 'app', id: 'a' },
+    { type: 'folder', id: 'f1', name: '폴더', appIds: ['x', 'y'] },
+    { type: 'app', id: 'b' },
+    { type: 'app', id: 'c' },
+  ];
+  const moveAfter = reorderLauncherItem(initial, 'a', 'b', 'after');
+  assert.deepEqual(
+    moveAfter.map((item) => item.id),
+    ['f1', 'b', 'a', 'c']
+  );
+  const moveBefore = reorderLauncherItem(moveAfter, 'c', 'f1', 'before');
+  assert.deepEqual(
+    moveBefore.map((item) => item.id),
+    ['c', 'f1', 'b', 'a']
+  );
+  const moveFolder = reorderLauncherItem(moveBefore, 'f1', 'a', 'after');
+  assert.deepEqual(
+    moveFolder.map((item) => item.id),
+    ['c', 'b', 'a', 'f1']
+  );
 });

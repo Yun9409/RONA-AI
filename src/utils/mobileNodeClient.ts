@@ -642,7 +642,8 @@ export function synthesizeSpeechViaPcServer(
     emotion?: string;
     emotionIntensity?: number;
     prosodyPause?: boolean;
-  }
+  },
+  signal?: AbortSignal
 ): Promise<{
   ok: boolean;
   provider: string;
@@ -657,6 +658,7 @@ export function synthesizeSpeechViaPcServer(
     method: 'POST',
     body: JSON.stringify(req),
     timeoutMs: 120_000,
+    ...(signal ? { signal } : {}),
   });
 }
 

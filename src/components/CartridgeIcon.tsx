@@ -26,7 +26,7 @@ const BRAND_ICON_SIZE: Record<WorkspaceBrandIconSize, string> = {
   tile: 'w-10 h-10 sm:w-11 sm:h-11',
   vault: 'w-10 h-10',
   nav: 'w-9 h-9',
-  mini: 'w-full h-full',
+  mini: 'w-full h-full aspect-square max-w-full max-h-full',
 };
 
 const RISU_ACCENT = '#4285F4';
@@ -68,7 +68,7 @@ export const WorkspaceBrandIcon: React.FC<WorkspaceBrandIconProps> = ({
         aria-label={alt || undefined}
         className={`${layout.frame} inline-flex items-center justify-center shrink-0 box-border bg-transparent ${className}`.trim()}
         style={{
-          backgroundColor: 'transparent',
+          background: `linear-gradient(145deg, color-mix(in srgb, ${RISU_ACCENT} 14%, transparent), color-mix(in srgb, ${RISU_ACCENT} 4%, transparent))`,
           border: `${layout.borderWidth} solid ${RISU_ACCENT}`,
           color: RISU_ACCENT,
           boxSizing: 'border-box',
@@ -146,7 +146,7 @@ const OUTLINE_ICON_LAYOUT: Record<
     glyph: 'w-4 h-4',
   },
   mini: {
-    frame: 'w-full h-full rounded-[5px]',
+    frame: 'w-full h-full aspect-square max-w-full max-h-full rounded-[5px]',
     borderWidth: '1.25px',
     glyph: 'w-3 h-3',
   },
@@ -192,7 +192,7 @@ export const WorkspaceOutlineIcon: React.FC<WorkspaceOutlineIconProps> = ({
       data-workspace-outline={size}
       className={`${layout.frame} inline-flex items-center justify-center shrink-0 box-border bg-transparent ${className}`.trim()}
       style={{
-        backgroundColor: 'transparent',
+        background: `linear-gradient(145deg, color-mix(in srgb, ${accent} 14%, transparent), color-mix(in srgb, ${accent} 4%, transparent))`,
         border: `${layout.borderWidth} solid ${accent}`,
         color: accent,
         boxSizing: 'border-box',
@@ -230,7 +230,7 @@ export const CartridgeIcon: React.FC<CartridgeIconProps> = ({
     case 'layers':
       return (
         <svg {...shared}>
-          <rect x="4" y="8" width="13" height="12" rx="3" />
+          <rect x="4" y="8" width="13" height="12" rx="3" fill="currentColor" fillOpacity="0.14" />
           <path d="M8 8V6a2.5 2.5 0 0 1 2.5-2.5H17A2.5 2.5 0 0 1 19.5 6v8.5A2.5 2.5 0 0 1 17 17h-2" />
           <path d="M8 12.5h5M8 15.5h3.5" />
           <path
@@ -244,7 +244,7 @@ export const CartridgeIcon: React.FC<CartridgeIconProps> = ({
     case 'cpu':
       return (
         <svg {...shared}>
-          <rect x="6" y="6" width="12" height="12" rx="3" />
+          <rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor" fillOpacity="0.14" />
           <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3" />
           <path
             d="M12 8.4l.9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9Z"
@@ -277,7 +277,7 @@ export const CartridgeIcon: React.FC<CartridgeIconProps> = ({
         <svg {...shared}>
           <path d="M12 3.2v2.6" />
           <circle cx="12" cy="2.8" r="1.1" fill="currentColor" stroke="none" />
-          <rect x="4.5" y="6.5" width="15" height="12" rx="4" />
+          <rect x="4.5" y="6.5" width="15" height="12" rx="4" fill="currentColor" fillOpacity="0.14" />
           <circle cx="9.2" cy="12" r="1.25" fill="currentColor" stroke="none" />
           <circle cx="14.8" cy="12" r="1.25" fill="currentColor" stroke="none" />
           <path d="M9.5 15.6h5" />
@@ -312,7 +312,7 @@ export const CartridgeIcon: React.FC<CartridgeIconProps> = ({
     case 'image':
       return (
         <svg {...shared}>
-          <rect x="3.5" y="5" width="15" height="13.5" rx="3" />
+          <rect x="3.5" y="5" width="15" height="13.5" rx="3" fill="currentColor" fillOpacity="0.14" />
           <path d="M7.5 18.5h10a3 3 0 0 0 3-3V8.5" />
           <path d="M4 15.5l4.2-4.2a1.2 1.2 0 0 1 1.7 0l2.6 2.6 2-2a1.2 1.2 0 0 1 1.7 0l2.3 2.4" />
           <circle cx="13.8" cy="9.2" r="1.45" fill="currentColor" stroke="none" />
@@ -359,7 +359,7 @@ export const CartridgeIcon: React.FC<CartridgeIconProps> = ({
     case 'gamepad':
       return (
         <svg {...shared}>
-          <path d="M6.8 8.2h10.4a4.2 4.2 0 0 1 4.1 5.1l-.9 3.6a2.3 2.3 0 0 1-3.9 1.1l-2.1-2.1H9.6L7.5 18a2.3 2.3 0 0 1-3.9-1.1l-.9-3.6A4.2 4.2 0 0 1 6.8 8.2Z" />
+          <path d="M6.8 8.2h10.4a4.2 4.2 0 0 1 4.1 5.1l-.9 3.6a2.3 2.3 0 0 1-3.9 1.1l-2.1-2.1H9.6L7.5 18a2.3 2.3 0 0 1-3.9-1.1l-.9-3.6A4.2 4.2 0 0 1 6.8 8.2Z" fill="currentColor" fillOpacity="0.14" />
           <path d="M7.5 12h3M9 10.5v3" />
           <circle cx="15.8" cy="11.2" r="1.1" fill="currentColor" stroke="none" />
           <circle cx="17.6" cy="13" r="1.1" fill="currentColor" stroke="none" />
@@ -380,7 +380,7 @@ export const CartridgeIcon: React.FC<CartridgeIconProps> = ({
     case 'film':
       return (
         <svg {...shared}>
-          <rect x="3.2" y="4.8" width="17.6" height="14.4" rx="3" />
+          <rect x="3.2" y="4.8" width="17.6" height="14.4" rx="3" fill="currentColor" fillOpacity="0.14" />
           <path d="M10.2 9.4l5.2 2.6-5.2 2.6V9.4Z" fill="currentColor" stroke="none" />
           <path d="M7 5.2v13.6M17 5.2v13.6" />
         </svg>
@@ -389,7 +389,7 @@ export const CartridgeIcon: React.FC<CartridgeIconProps> = ({
     case 'mic':
       return (
         <svg {...shared}>
-          <rect x="9" y="3.5" width="6" height="10" rx="3" />
+          <rect x="9" y="3.5" width="6" height="10" rx="3" fill="currentColor" fillOpacity="0.16" />
           <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0" />
           <path d="M12 18v2.8M9 20.8h6" />
         </svg>
@@ -425,7 +425,7 @@ export const CartridgeIcon: React.FC<CartridgeIconProps> = ({
     case 'palette':
       return (
         <svg {...shared}>
-          <path d="M12 3.5a8.5 8.5 0 1 0 0 17h1.4a2.2 2.2 0 0 0 2.2-2.2c0-.56-.22-1.08-.6-1.46a2.1 2.1 0 0 1 1.48-3.58h1.52A2.5 2.5 0 0 0 20.5 10.76 7.5 7.5 0 0 0 12 3.5Z" />
+          <path d="M12 3.5a8.5 8.5 0 1 0 0 17h1.4a2.2 2.2 0 0 0 2.2-2.2c0-.56-.22-1.08-.6-1.46a2.1 2.1 0 0 1 1.48-3.58h1.52A2.5 2.5 0 0 0 20.5 10.76 7.5 7.5 0 0 0 12 3.5Z" fill="currentColor" fillOpacity="0.14" />
           <circle cx="8.2" cy="10.2" r="1.1" fill="currentColor" stroke="none" />
           <circle cx="11.4" cy="7.6" r="1.1" fill="currentColor" stroke="none" />
           <circle cx="15.2" cy="8.8" r="1.1" fill="currentColor" stroke="none" />

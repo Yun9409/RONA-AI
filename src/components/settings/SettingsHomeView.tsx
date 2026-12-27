@@ -163,16 +163,18 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
               >
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <Server className="w-4 h-4 text-indigo-400 shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
-                      PC 연결 · 서버
-                    </p>
-                    <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
-                      {settings.pcServerBaseUrl && settings.pcServerEnabled !== false
+                <div className="min-w-0 flex-1">
+                  <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
+                    {isDesktop ? '로컬 엔진 · 기기 연동' : 'PC 연결 · 서버'}
+                  </p>
+                  <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
+                    {isDesktop
+                      ? '이 PC 로컬 엔진 · 모바일 기기 동기화'
+                      : settings.pcServerBaseUrl && settings.pcServerEnabled !== false
                         ? 'PC 서버 연결됨 · 동기화 관리'
                         : 'PC 서버 연결 · 기기 동기화'}
-                    </p>
-                  </div>
+                  </p>
+                </div>
                 </div>
                 <ChevronRight className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
               </button>

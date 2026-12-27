@@ -62,6 +62,56 @@ export function evaluateRisuCbs(input: string, opts: ExtendedCbsEvalContext): st
 }
 
 /**
+ * Converts any remaining markdown `**bold**` / `__bold__` spans that were left unconverted
+ * (for example, around regex-wrapped inline HTML tags like `**<span class="x">"대사"</span>**`)
+ * into `<strong>...</strong>`, strictly skipping `<style>`, `<pre>`, `<code>`, `<script>`,
+ * `<textarea>`, HTML tag attributes, and cross-block boundaries.
+ */
+export function ensureMarkdownBoldInHtml(html: string): string {
+  if (!html || (!html.includes('**') && !html.includes('__'))) return html;
+  const BLOCK_SPLIT_RE =
+    /(<\/?(?:div|p|section|article|header|footer|main|nav|aside|table|thead|tbody|tr|td|th|ul|ol|li|blockquote|pre|code|h[1-6]|hr|br|style|script|textarea)\b[^>]*>)/gi;
+  const chunks = html.split(BLOCK_SPLIT_RE);
+  let skipDepth = 0;
+
+  const convertInlineSegment = (seg: string): string => {
+    if (!seg || (!seg.includes('**') && !seg.includes('__'))) return seg;
+    // Mask remaining inline tags while scanning `**...**` / `__...__` so attributes are untouched
+    const tags: string[] = [];
+    const masked = seg.replace(/<[^>]+>/g, (tag) => {
+      const idx = tags.length;
+      tags.push(tag);
+      return `\u0001KTAG_${idx}\u0001`;
+    });
+    const replaced = masked
+      .replace(/\*\*((?:[^*\n]|\*(?!\*)|\*(?=\*\*(?!\*)))+?)\*\*(?!\*)/g, (m, inner: string) => {
+        if (!inner.trim() || inner.startsWith(' ') || inner.endsWith(' ')) return m;
+        return `<strong>${inner}</strong>`;
+      })
+      .replace(/__((?:[^_\n]|_(?!_)|_(?=__(?!_)))+?)__(?!_)/g, (m, inner: string) => {
+        if (!inner.trim() || inner.startsWith(' ') || inner.endsWith(' ')) return m;
+        return `<strong>${inner}</strong>`;
+      });
+    return replaced.replace(/\u0001KTAG_(\d+)\u0001/g, (_m, i: string) => tags[Number(i)] || '');
+  };
+
+  return chunks
+    .map((chunk) => {
+      if (!chunk) return chunk;
+      if (chunk.startsWith('<')) {
+        const openSkip = /^<\s*(style|pre|code|script|textarea)\b/i.test(chunk);
+        const closeSkip = /^<\s*\/\s*(style|pre|code|script|textarea)\b/i.test(chunk);
+        if (closeSkip && skipDepth > 0) skipDepth -= 1;
+        else if (openSkip && !chunk.endsWith('/>')) skipDepth += 1;
+        return chunk;
+      }
+      if (skipDepth > 0) return chunk;
+      return convertInlineSegment(chunk);
+    })
+    .join('');
+}
+
+/**
  * Wraps plain-text dialogue (`"..."`, `“...”`, `「...」`) and inner thoughts (`'...'`, `‘...’`, `『...』`)
  * in `.kora-dq` / `.kora-sq` spans ONLY inside HTML text nodes outside `<style>`, `<pre>`, `<code>`, `<script>`.
  * Ensures RisuMessageView applies user `doubleQuoteColor` & `singleQuoteColor` 100%!
@@ -192,8 +242,9 @@ export function processRisuDisplayContent(
   // If the only `<...>` tags were inside fenced code blocks (e.g. ```html ... ``` or ```image-prompt), keep plainText mode!
   const hasModuleBg = Boolean(extraCtx?.extraBackgroundHtml?.trim());
   const finalHasRichUi = hasRealHtmlOutsideFences || hasModuleBg ? res.hasRichUiOrAssets : false;
+  const boldEnsuredHtml = ensureMarkdownBoldInHtml(res.html);
   const finalHtml =
-    extraCtx?.enableQuoteMarkup !== false ? wrapQuoteMarkupInHtml(res.html) : res.html;
+    extraCtx?.enableQuoteMarkup !== false ? wrapQuoteMarkupInHtml(boldEnsuredHtml) : boldEnsuredHtml;
 
   return {
     ...res,

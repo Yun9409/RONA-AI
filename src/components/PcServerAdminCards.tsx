@@ -607,7 +607,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
         kind: 'ok',
         text:
           target === 'bmoe'
-            ? 'BigMoeOnEdge (bmoe-server + Windows CUDA 팩) 내려받기 및 SHA256 검증을 시작했습니다.'
+            ? 'BigMoeOnEdge 엔진과 Windows CUDA 팩 내려받기 및 SHA256 검증을 시작했습니다.'
             : 'CUDA 런타임 및 엔진 바이너리 자동 준비를 시작했습니다.',
       });
       stopPoll();
@@ -661,11 +661,11 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
     ? 'PC 서버 주소를 먼저 연결해 주세요'
     : rt
       ? `${(rt.backend || 'cuda').toUpperCase()}${rt.cuda?.version ? ` ${rt.cuda.version}` : ''} · 엔진 ${engineModeLabel} · BigMoeOnEdge ${bmoeReady ? (bmoeCudaPackReady ? 'CUDA 준비됨' : '바이너리만 설치') : '미설치'}`
-      : 'PC LLM 엔진 (자동 / llama.cpp / BigMoeOnEdge CUDA) · 설치·플랜 재측정·실시간 로그';
+      : 'PC LLM 엔진 · 설치 · 플랜 재측정 · 실시간 로그';
 
   return (
     <CollapsibleBlock
-      title="CUDA 런타임 · PC LLM 엔진 (BigMoeOnEdge)"
+      title="CUDA 런타임 · PC LLM 엔진"
       subtitle={subtitle}
       defaultOpen={false}
       open={open}
@@ -754,10 +754,10 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
               </div>
               <p className="text-[12px] text-slate-500 dark:text-slate-400">
                 {engineMode === 'auto'
-                  ? 'MoE 모델(GGUF expert_count > 0)은 BigMoeOnEdge CUDA, 일반 모델은 llama.cpp로 자동 전환합니다.'
+                  ? 'MoE 모델은 BigMoeOnEdge CUDA로, 일반 모델은 llama.cpp로 자동 전환합니다.'
                   : engineMode === 'bmoe'
-                    ? '모든 PC LLM 요청을 BigMoeOnEdge CUDA(bmoe-server)로 실행합니다.'
-                    : '모든 PC LLM 요청을 llama.cpp(llama-server)로 실행합니다.'}
+                    ? '모든 PC LLM 요청을 BigMoeOnEdge CUDA로 실행합니다.'
+                    : '모든 PC LLM 요청을 llama.cpp로 실행합니다.'}
               </p>
               {llmRunning && (statusData?.engine?.llm?.modelName || routingReason) && (
                 <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 break-words">
@@ -816,7 +816,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                 )}
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <span className="font-semibold text-slate-700 dark:text-slate-200">
-                    BigMoeOnEdge 설치·상태 {bmoeVersion ? `(${bmoeVersion})` : ''}
+                    BigMoeOnEdge 설치·상태 {bmoeVersion ? `· ${bmoeVersion}` : ''}
                   </span>
                   <span
                     className={
@@ -840,7 +840,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                   </p>
                 )}
                 <div className="flex items-center justify-between gap-2 pt-1">
-                  <span className="font-semibold text-slate-700 dark:text-slate-200">sd-server</span>
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">이미지 생성 엔진</span>
                   <span className={sdReady ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 dark:text-amber-300 font-semibold'}>
                     {sdReady ? '준비됨' : '미설치'}
                   </span>

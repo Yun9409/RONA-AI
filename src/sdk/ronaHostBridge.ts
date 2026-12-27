@@ -131,9 +131,12 @@ import {
   stripModelFileExtension,
   syncSdModelsRegistry,
 } from '../utils/sdStudioHelpers';
+import { restartDesktopLocalServer } from '../utils/desktopBridgeAdapter';
 import {
+  buildSageAttentionTogglePatch,
   cancelActivePcServerVideoJob,
   cancelPcServerSdConvert,
+  fetchPcServerEngineSettings,
   fetchPcServerModels,
   fetchPcServerSdConvertStatus,
   fetchPcServerVideoModels,
@@ -144,6 +147,7 @@ import {
   hasPcServerConfigured,
   isPcServerFeatureEnabled,
   isPcServerImage,
+  isPcServerSageAttentionEnabled,
   normalizePcServerSettingsPatch,
   resolvePcServerBase,
   savePcServerPresets,
@@ -715,6 +719,8 @@ export async function buildSdStudioSnapshot(
   const serverIntegrationEnabled = isPcServerFeatureEnabled(settings);
   let serverModels: RonaServerModelsCatalog | undefined;
   let serverStatus: RonaServerStatusSnapshot | undefined;
+  let sageAttentionEnabled: boolean | undefined;
+  let sageAttentionMode: string | undefined;
   if (
     serverIntegrationEnabled &&
     (isPcServerImage(settings) || isDesktopMobileNodeImageTarget(settings)) &&
@@ -740,6 +746,17 @@ export async function buildSdStudioSnapshot(
         serverModels,
         serverStatus,
       };
+    }
+    const engineData = await fetchPcServerEngineSettings(settings, {
+      sdModelId: settings.pcServerSdModelId || undefined,
+    }).catch(() => null);
+    if (engineData) {
+      const effSd =
+        settings.pcServerSdModelId && engineData.sd_models?.[settings.pcServerSdModelId]
+          ? engineData.sd_models[settings.pcServerSdModelId]
+          : engineData.sd_default;
+      sageAttentionEnabled = isPcServerSageAttentionEnabled(effSd);
+      sageAttentionMode = String(effSd?.attn_type ?? '').trim() || (sageAttentionEnabled ? 'sage' : 'off');
     }
   }
   const effectiveBackend = getEffectiveImageBackend(settings);
@@ -905,6 +922,8 @@ export async function buildSdStudioSnapshot(
       typeof serverStatus?.ontologyAdviceEnabled === 'boolean'
         ? serverStatus.ontologyAdviceEnabled
         : true,
+    ...(sageAttentionEnabled !== undefined ? { sageAttentionEnabled } : {}),
+    ...(sageAttentionMode !== undefined ? { sageAttentionMode } : {}),
   };
 }
 
@@ -1286,6 +1305,9 @@ function startHostBridgeImageGeneration(input: {
             let stage1VaeMs = 0;
             let stage1UpscaleMs = 0;
             let iterHighWaterPercent = 0;
+            let nativePass1PeakStep = 0;
+            let nativePass1TotalSteps = 0;
+            let nativeInHiresPass = false;
 
             const stage1Result = await generateStudioImage(stage1Settings, {
               prompt: input.prompt,
@@ -1347,6 +1369,8 @@ function startHostBridgeImageGeneration(input: {
                     : undefined;
                 const rawPct = typeof p.percent === 'number' ? p.percent : undefined;
                 let mappedPct = rawPct;
+                let emittedStage = p.stage;
+                let emittedPhase = p.phase || 'Generating...';
                 if (clientTwoStageHiresActive) {
                   const stg = (p.stage || '').toLowerCase();
                   if (stg === 'conditioning' || stg === 'loading' || stg === 'preparing') {
@@ -1359,21 +1383,49 @@ function startHostBridgeImageGeneration(input: {
                   }
                 } else if (useNativeHiresFix) {
                   const stg = (p.stage || '').toLowerCase();
+                  const isDoneOrVae =
+                    stg === 'done' || stg === 'vae_decode' || stg === 'tiling' || stg === 'encoding';
+                  const explicitHires =
+                    stg === 'hires_fix' || stg === 'hires' || /hires/i.test(p.phase || '');
+                  if (!isDoneOrVae) {
+                    if (explicitHires) {
+                      nativeInHiresPass = true;
+                    } else if (stg === 'sampling' && safeStep !== undefined && safeTotal) {
+                      if (
+                        !nativeInHiresPass &&
+                        nativePass1PeakStep >= 1 &&
+                        (safeStep < nativePass1PeakStep ||
+                          (nativePass1TotalSteps > 0 && safeTotal !== nativePass1TotalSteps))
+                      ) {
+                        nativeInHiresPass = true;
+                      } else if (!nativeInHiresPass) {
+                        nativePass1PeakStep = Math.max(nativePass1PeakStep, safeStep);
+                        if (nativePass1TotalSteps === 0) nativePass1TotalSteps = safeTotal;
+                      }
+                    }
+                  }
                   if (stg === 'conditioning' || stg === 'loading' || stg === 'preparing') {
                     mappedPct =
                       rawPct !== undefined ? Math.min(10, Math.max(0, Math.round(rawPct * 0.4))) : 5;
+                  } else if (nativeInHiresPass && !isDoneOrVae) {
+                    emittedStage = 'hires_fix';
+                    emittedPhase =
+                      safeStep !== undefined && safeTotal
+                        ? `Hires.fix (${safeStep}/${safeTotal})`
+                        : 'Hires.fix 적용 중...';
+                    mappedPct =
+                      safeStep !== undefined && safeTotal
+                        ? 45 + Math.round((safeStep / safeTotal) * 45)
+                        : Math.min(90, Math.max(46, rawPct ?? 55));
                   } else if (stg === 'sampling') {
                     mappedPct =
                       safeStep !== undefined && safeTotal
                         ? 10 + Math.round((safeStep / safeTotal) * 35)
                         : Math.min(45, Math.max(10, rawPct ?? 15));
-                  } else if (stg === 'hires_fix' || stg === 'hires') {
-                    mappedPct =
-                      safeStep !== undefined && safeTotal
-                        ? 45 + Math.round((safeStep / safeTotal) * 45)
-                        : Math.min(90, Math.max(45, rawPct ?? 55));
                   } else if (stg === 'vae_decode' || stg === 'tiling' || stg === 'encoding') {
                     mappedPct = Math.min(99, Math.max(90, rawPct ?? 92));
+                  } else if (stg === 'done') {
+                    mappedPct = 100;
                   }
                 }
                 if (typeof mappedPct === 'number' && Number.isFinite(mappedPct)) {
@@ -1381,7 +1433,7 @@ function startHostBridgeImageGeneration(input: {
                   mappedPct = iterHighWaterPercent;
                 }
                 const chunk: Record<string, unknown> = {
-                  phase: p.phase || 'Generating...',
+                  phase: emittedPhase,
                   ...(safeStep !== undefined ? { step: safeStep } : {}),
                   ...(safeTotal !== undefined ? { totalSteps: safeTotal } : {}),
                   percent: mappedPct,
@@ -1389,7 +1441,7 @@ function startHostBridgeImageGeneration(input: {
                   elapsedMs: Date.now() - iterStartedAt,
                   alive: p.alive,
                   exitCode: p.exitCode,
-                  stage: p.stage,
+                  stage: emittedStage,
                   stageElapsedMs: p.stageElapsedMs,
                   ...(stage1TeMs > 0 ? { stageTeMs: stage1TeMs } : {}),
                   ...(stage1DitMs > 0 ? { stageDitMs: stage1DitMs } : {}),
@@ -1413,6 +1465,25 @@ function startHostBridgeImageGeneration(input: {
             });
 
             if (controller.signal.aborted) break;
+
+            if (!clientTwoStageHiresActive && stage1Result.dataUrl) {
+              iterHighWaterPercent = 100;
+              emitProgressChunk({
+                phase: '이미지 생성 완료',
+                percent: 100,
+                elapsedMs: Date.now() - iterStartedAt,
+                alive: false,
+                stage: 'done',
+                ...(stage1TeMs > 0 ? { stageTeMs: stage1TeMs } : {}),
+                ...(stage1DitMs > 0 ? { stageDitMs: stage1DitMs } : {}),
+                ...(stage1HiresMs > 0
+                  ? { stageHiresMs: stage1HiresMs, hiresMs: stage1HiresMs }
+                  : {}),
+                ...(stage1VaeMs > 0 ? { stageVaeMs: stage1VaeMs } : {}),
+                batchIndex: currentBatchNumber,
+                batchTotal: totalBatch,
+              });
+            }
 
             let result = stage1Result;
             if (clientTwoStageHiresActive && stage1Result.dataUrl) {
@@ -2881,6 +2952,18 @@ export function createRonaHostBridge(
               await updatePcServerEngineSettings(base, {
                 server: { ontologyAdviceEnabled: params.ontologyAdviceEnabled },
               }).catch(() => undefined);
+            }
+            if (typeof params.sageAttentionEnabled === 'boolean' && hasPcServerConfigured(base)) {
+              const curModelId = (base.pcServerSdModelId || '').trim();
+              const curEng = await fetchPcServerEngineSettings(base, {
+                sdModelId: curModelId || undefined,
+              }).catch(() => null);
+              const hasModelOverride = Boolean(curModelId && curEng?.sd_models?.[curModelId]);
+              await updatePcServerEngineSettings(base, {
+                sdModelId: hasModelOverride ? curModelId : undefined,
+                sd: buildSageAttentionTogglePatch(params.sageAttentionEnabled),
+              });
+              invalidateSdStudioSnapshotCache();
             }
           }
 
@@ -4526,6 +4609,17 @@ export function createRonaHostBridge(
           invalidateSdStudioSnapshotCache();
           await unloadPcServerEngine(options.getSettings());
           sendOk({ ok: true });
+          return;
+        }
+
+        case 'models.restartLocalServer': {
+          invalidateSdStudioSnapshotCache();
+          const res = await restartDesktopLocalServer(applySettingsPatch);
+          sendOk({
+            ok: res.ok,
+            ...(res.info?.baseUrl ? { baseUrl: res.info.baseUrl } : {}),
+            ...(res.error ? { error: res.error } : {}),
+          });
           return;
         }
 

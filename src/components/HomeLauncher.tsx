@@ -181,9 +181,9 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
     <div
       data-testid="home-screen"
       data-launching={isLaunching ? 'true' : undefined}
-      className="h-full w-full overflow-hidden flex flex-col"
+      className="h-full w-full overflow-y-auto overflow-x-hidden flex flex-col"
     >
-      <div className="flex-1 min-h-0 w-full max-w-md mx-auto flex flex-col px-5 pt-[max(1rem,var(--safe-top))] pb-[max(1.5rem,var(--safe-bottom))]">
+      <div className="min-h-full w-full max-w-md mx-auto flex flex-col px-5 pt-[max(1rem,var(--safe-top))] pb-[max(1.5rem,var(--safe-bottom))]">
         {/* 1. Top Right: Single Translucent Circular Recent Chat History Button */}
         <div className="flex items-center justify-end shrink-0">
           <button
@@ -198,10 +198,10 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
           </button>
         </div>
 
-        {/* Balanced Center-to-Bottom Group: Hero Profile + Pinned Apps + 3 Menu Bars */}
-        <div className="flex-1 min-h-0 flex flex-col justify-center gap-7 py-2">
-          {/* 2. Center Hero: Large Circular Character Profile (168px) — Tap to Start Chat */}
-          <div className="flex flex-col items-center justify-center text-center shrink-0">
+        {/* Balanced Hero-to-Thumb-Zone Group: Enlarged Hero Profile + Pinned Apps + 3 Menu Bars */}
+        <div className="flex-1 min-h-0 flex flex-col justify-between sm:justify-center gap-6 sm:gap-8 py-2">
+          {/* 2. Hero: Enlarged Circular Character Profile (176~216px) — Tap to Start Chat */}
+          <div className="flex-1 sm:flex-none flex flex-col items-center justify-center text-center py-2 shrink-0">
             <button
               type="button"
               data-testid="home-hero-profile"
@@ -214,7 +214,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                   onOpenApp('chat', origin, '#38BDF8');
                 }
               }}
-              className="rona-hero-ring relative w-[168px] h-[168px] rounded-full p-[3px] focus:outline-none group shrink-0"
+              className="rona-hero-ring relative w-[clamp(176px,46vw,216px)] h-[clamp(176px,46vw,216px)] rounded-full p-[3px] focus:outline-none group shrink-0"
             >
               <div className="w-full h-full rounded-full overflow-hidden bg-[#0e1322] relative flex items-center justify-center transition-transform duration-200 group-active:scale-95">
                 {activeChar?.avatar ? (
@@ -250,7 +250,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
           </div>
 
           {/* 3 & 4. Pinned Apps Row (Max 6, Unified Transparent Squircle Icons) + 3 Balanced 56px Glass Menu Bars */}
-          <div className="space-y-5 shrink-0">
+          <div className="space-y-4 sm:space-y-5 shrink-0">
             {pinnedApps.length > 0 && (
               <div
                 data-testid="home-pinned-apps"

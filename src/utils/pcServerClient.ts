@@ -15,7 +15,7 @@ import type {
   RonaVideoProgress,
 } from '../sdk/ronaSdkTypes';
 import type { ActiveLlmRuntime, EngineSettings, ImageBackendMode, LocalModel } from '../types/studio';
-import { isDesktopApp } from './desktopEnv';
+import { getDesktopLoopbackServerBinding, isDesktopApp } from './desktopEnv';
 
 // ───────────── 서버 프리셋 타입 (rona-pc-server 의 /api/presets 와 1:1) ─────────────
 
@@ -328,7 +328,7 @@ const PC_SERVER_CTX_HINTS_STORAGE_KEY = 'kora_pc_server_ctx_hints_v1';
 const SAGE_ATTN_TOKEN_RE = /(?:^|[=,])sage(?:\d+(?:\+\+)?)?(?=$|,)/i;
 
 export function isPcServerSageAttentionEnabled(
-  sd?: Pick<PcServerSdPreset, 'attn_type' | 'flash_attn'> | null
+  sd?: Pick<PcServerSdPreset, 'attn_type' | 'flash_attn' | 'flash_attn_mode'> | null
 ): boolean {
   if (!sd) return true;
   const attn = String(sd.attn_type ?? '').trim().toLowerCase();
@@ -341,7 +341,9 @@ export function isPcServerSageAttentionEnabled(
   ) {
     return false;
   }
-  return sd.attn_type === undefined;
+  const flashMode = String(sd.flash_attn_mode ?? '').trim();
+  if (flashMode) return SAGE_ATTN_TOKEN_RE.test(flashMode);
+  return true;
 }
 
 export function buildSageAttentionTogglePatch(
@@ -498,6 +500,14 @@ export function resolveOfflineFallbackLlmSettings(
 // ───────────── 연결 ─────────────
 
 export function resolvePcServerBase(settings: Pick<EngineSettings, 'pcServerBaseUrl'>): string {
+  if (isDesktopApp()) {
+    const binding = getDesktopLoopbackServerBinding();
+    if (binding?.baseUrl) {
+      return normalizeUrl(binding.baseUrl)
+        .replace(/\/+$/, '')
+        .replace(/\/(v1|api)$/i, '');
+    }
+  }
   const raw = (settings.pcServerBaseUrl || '').trim();
   if (!raw) return '';
   return normalizeUrl(raw)
@@ -528,7 +538,8 @@ async function pcFetch(
   const nativeFetch = getNativeWebViewFetch();
   const doFetch: typeof fetch = nativeFetch || fetch;
   const headers = new Headers(init.headers || {});
-  const token = sanitizeBearerToken(settings.pcServerAccessToken);
+  const desktopBinding = isDesktopApp() ? getDesktopLoopbackServerBinding() : null;
+  const token = sanitizeBearerToken(desktopBinding?.authToken || settings.pcServerAccessToken);
   if (token) headers.set('Authorization', `Bearer ${token}`);
   if (init.body && typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -545,6 +556,12 @@ async function pcFetch(
     return await doFetch(`${base}${path}`, { ...init, headers, signal: ctrl.signal });
   } catch (err) {
     if (outer?.aborted) throw createAbortError();
+    if (isDesktopApp()) {
+      if (ctrl.signal.aborted) {
+        throw new Error('로컬 엔진 연결 확인 중입니다. 잠시 후 다시 시도하거나 로컬 엔진 재시작을 눌러 주세요.');
+      }
+      throw new Error('로컬 엔진 연결 확인 중입니다. 로컬 엔진 재시작 버튼으로 복구할 수 있습니다.');
+    }
     if (ctrl.signal.aborted) throw new Error('PC 서버 응답 시간이 초과되었습니다. 주소와 방화벽을 확인해 주세요.');
     throw new Error('PC 서버에 연결하지 못했습니다. 서버 실행 여부와 네트워크 주소를 확인해 주세요.');
   } finally {

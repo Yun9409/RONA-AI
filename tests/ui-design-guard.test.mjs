@@ -24,6 +24,9 @@ const KOREAN_FORBIDDEN_TERMS = [
 ];
 
 const OTA_REGEX = /(?<![A-Za-z0-9_/-])OTA(?![A-Za-z0-9_/-])/g;
+const SD_SERVER_REGEX = /\bsd-server\b/gi;
+const KNOWN_PAREN_LABEL_REGEX =
+  /\((?:[^()\n{}]*(?:기본\s*권장|BigMoeOnEdge|약\s*\d|Qwen\s*등|sage\/|bmoe-server|llama-server|sd-server|\(int8\))[^()\n{}]*|(?:^|[^A-Za-z0-9_])\.gguf|\bint8\b)\)/gi;
 
 const TINY_FONT_PATTERNS = [
   /\btext-\[(?:8|9|10|11)(?:\.\d+)?px\]/g,
@@ -432,7 +435,39 @@ function findForbiddenCopyMatches(line) {
     OTA_REGEX.lastIndex = 0;
     if (OTA_REGEX.test(segment)) {
       found.add('OTA');
-      break;
+    }
+    SD_SERVER_REGEX.lastIndex = 0;
+    if (SD_SERVER_REGEX.test(segment)) {
+      found.add('sd-server');
+    }
+  }
+
+  return [...found];
+}
+
+function findParenLabelMatches(line) {
+  const scrubbed = line.replace(TECH_ATTR_REGEX, ' ').replace(URL_LITERAL_REGEX, ' ');
+  const found = new Set();
+  const candidateSegments = [];
+
+  // Only inspect user-visible string literals and JSX tag text (never code expressions / function calls)
+  STRING_LITERAL_REGEX.lastIndex = 0;
+  let strMatch;
+  while ((strMatch = STRING_LITERAL_REGEX.exec(scrubbed)) !== null) {
+    candidateSegments.push(strMatch[0]);
+  }
+  JSX_BETWEEN_TAGS_REGEX.lastIndex = 0;
+  let jsxMatch;
+  while ((jsxMatch = JSX_BETWEEN_TAGS_REGEX.exec(scrubbed)) !== null) {
+    candidateSegments.push(jsxMatch[1]);
+  }
+
+  for (const segment of candidateSegments) {
+    KNOWN_PAREN_LABEL_REGEX.lastIndex = 0;
+    let m;
+    while ((m = KNOWN_PAREN_LABEL_REGEX.exec(segment)) !== null) {
+      if (/['"`=><]/.test(m[0])) continue;
+      found.add(m[0]);
     }
   }
 
@@ -464,6 +499,7 @@ function printCategoryReport(title, items, strictFailure) {
 const files = collectFiles(srcRoot).sort((a, b) => a.localeCompare(b));
 const results = {
   forbiddenCopy: [],
+  parenLabel: [],
   tinyFont: [],
   standaloneLightHex: [],
   multiColumn: [],
@@ -488,6 +524,10 @@ for (const filePath of files) {
       const words = findForbiddenCopyMatches(line);
       if (words.length > 0) {
         results.forbiddenCopy.push({ file: relPath, line: idx + 1, tokens: words, snippet });
+      }
+      const parens = findParenLabelMatches(line);
+      if (parens.length > 0) {
+        results.parenLabel.push({ file: relPath, line: idx + 1, tokens: parens, snippet });
       }
     }
 
@@ -523,20 +563,23 @@ for (const filePath of files) {
 console.log(`=== RONA UI Design Guard (${isStrict ? 'strict' : 'report'}) ===`);
 console.log(`스캔 경로: ${path.relative(process.cwd(), srcRoot) || 'src'} (대상 파일 ${files.length}개)`);
 console.log(
-  `요약: UI 금지어=${results.forbiddenCopy.length} | 초소형 폰트=${results.tinyFont.length} | #F8FAFC 단독=${results.standaloneLightHex.length} | columns-[2-9]=${results.multiColumn.length}`
+  `요약: UI 금지어=${results.forbiddenCopy.length} | 괄호 라벨=${results.parenLabel.length} | 초소형 폰트=${results.tinyFont.length} | #F8FAFC 단독=${results.standaloneLightHex.length} | columns-[2-9]=${results.multiColumn.length}`
 );
 
 printCategoryReport('1. UI 금지어 (.tsx/.jsx)', results.forbiddenCopy, isStrict && results.forbiddenCopy.length > 0);
-printCategoryReport('2. 초소형 폰트 (리포트)', results.tinyFont, false);
+printCategoryReport('2. 괄호 라벨 (.tsx/.jsx)', results.parenLabel, isStrict && results.parenLabel.length > 0);
+printCategoryReport('3. 초소형 폰트', results.tinyFont, isStrict && results.tinyFont.length > 0);
 printCategoryReport(
-  '3. #F8FAFC 단독 하드코딩',
+  '4. #F8FAFC 단독 하드코딩',
   results.standaloneLightHex,
   isStrict && results.standaloneLightHex.length > 0
 );
-printCategoryReport('4. 세로 채우기 columns-[2-9]', results.multiColumn, isStrict && results.multiColumn.length > 0);
+printCategoryReport('5. 세로 채우기 columns-[2-9]', results.multiColumn, isStrict && results.multiColumn.length > 0);
 
 const strictFailures = [];
 if (results.forbiddenCopy.length > 0) strictFailures.push(`UI 금지어(${results.forbiddenCopy.length})`);
+if (results.parenLabel.length > 0) strictFailures.push(`괄호 라벨(${results.parenLabel.length})`);
+if (results.tinyFont.length > 0) strictFailures.push(`초소형 폰트(${results.tinyFont.length})`);
 if (results.standaloneLightHex.length > 0) strictFailures.push(`#F8FAFC 단독(${results.standaloneLightHex.length})`);
 if (results.multiColumn.length > 0) strictFailures.push(`columns-[2-9](${results.multiColumn.length})`);
 
@@ -545,6 +588,6 @@ if (isStrict) {
     console.error(`\n[STRICT FAIL] 해결 필요한 위반 항목: ${strictFailures.join(', ')}`);
     process.exitCode = 1;
   } else {
-    console.log('\n[STRICT PASS] 금지어 · columns-[2-9] · #F8FAFC 단독 하드코딩 0건');
+    console.log('\n[STRICT PASS] 금지어 · 괄호 라벨 · 초소형 폰트 · columns-[2-9] · #F8FAFC 단독 하드코딩 0건');
   }
 }

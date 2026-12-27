@@ -739,4 +739,265 @@ describe('채팅 삭제 비부활 · 전 도메인 엄격 LWW · KST 타임스�
     await flushMountedRisuIframe();
     assert.equal(flushCalled, 1, 'iframe 리로드 완료 후에는 정상 플러시되어야 함');
   });
+
+  it('7) RisuAI 툼스톤 재전송·삭제 Push 실패 재시도·빈 ledger 원격 삭제·flush 직후 mtime 감지 및 img-prefix-presets:active LWW 동기화', async () => {
+    const assetKey = 'assets/char-bg.png';
+    const assetRecordId = buildRisuSyncRecordId('main', assetKey);
+    const assetBytes = new TextEncoder().encode('PNG-MOCK-ASSET-DATA');
+    const mainDbBytes = new TextEncoder().encode('MAIN-DB-V1');
+    const pushedBodies = [];
+    let failPushStatus = 0;
+
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      const method = (init.method || 'GET').toUpperCase();
+      if (u.match(/\/api\/sync\/blobs\/[a-f0-9]{64}$/i)) {
+        if (method === 'HEAD') return new Response('', { status: 200 });
+        if (method === 'PUT') {
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(assetBytes, { status: 200 });
+      }
+      if (u.endsWith('/api/sync/push') && method === 'POST') {
+        if (failPushStatus > 0) {
+          return new Response('server error', { status: failPushStatus });
+        }
+        const parsed = JSON.parse(String(init.body || '{}'));
+        pushedBodies.push(...(parsed.changes || []));
+        return new Response(
+          JSON.stringify({ ok: true, cursor: 99, applied: (parsed.changes || []).length, merged: 0, skipped: 0, records: [] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u.endsWith('/api/sync/pull') && method === 'POST') {
+        return new Response(JSON.stringify({ ok: true, cursor: 99, records: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('', { status: 404 });
+    };
+
+    const makeAdapter = (entries, onFlush) => {
+      const map = new Map(Object.entries(entries));
+      const deleted = [];
+      const callOrder = [];
+      return {
+        map,
+        deleted,
+        callOrder,
+        async flushLiveIframe() {
+          callOrder.push('flush');
+          if (onFlush) onFlush(map);
+        },
+        async listKeys(store) {
+          callOrder.push(`listKeys:${store}`);
+          const p = `${store}::`;
+          return Array.from(map.keys()).filter((k) => k.startsWith(p)).map((k) => k.slice(p.length));
+        },
+        async readEntry(store, key) {
+          return map.get(`${store}::${key}`) ?? null;
+        },
+        async writeEntry(store, key, bytes, valueType) {
+          map.set(`${store}::${key}`, { bytes: new Uint8Array(bytes), valueType, mimeType: 'application/octet-stream' });
+        },
+        async deleteEntry(store, key) {
+          deleted.push(`${store}::${key}`);
+          map.delete(`${store}::${key}`);
+        },
+      };
+    };
+
+    // (1) 로컬 툼스톤이 구버전 원격 좀비 레코드를 이기면 reassertRisuTombstones로 삭제를 재전송
+    globalThis.localStorage = createMemoryStorage();
+    const zombieSha = 'a'.repeat(64);
+    const tombMap = { [`risuData:${assetRecordId}`]: { deleted: true, deletedAt: 300_000 } };
+    const staleHubRec = {
+      id: assetRecordId,
+      namespace: 'risuData',
+      updatedAt: 200_000,
+      cursor: 10,
+      deviceId: 'other',
+      payload: {
+        kind: 'risuEntry',
+        store: 'main',
+        storageKey: assetKey,
+        blobSha256: zombieSha,
+        sizeBytes: 12,
+        valueType: 'binary',
+        mimeType: 'image/png',
+      },
+    };
+    const adapter1 = makeAdapter({
+      'main::database/database.bin': { bytes: mainDbBytes, valueType: 'binary', mimeType: 'application/octet-stream', lastModified: 100_000 },
+    });
+    pushedBodies.length = 0;
+    const res1 = await syncRisuDataWithHub(dummySettings, 'dev-1', [staleHubRec], tombMap, {}, {
+      now: 310_000,
+      adapter: adapter1,
+    });
+    assert.ok(
+      pushedBodies.some((ch) => ch.id === assetRecordId && ch.deleted === true && ch.deletedAt === 300_000),
+      '로컬 툼스톤이 구버전 원격 레코드를 이길 때 허브로 삭제를 재전송해야 함'
+    );
+    assert.ok(res1.pushed >= 1);
+
+    // (2) 삭제 Push가 HTTP 500으로 실패하면 ledger.deletedAt이 확정되지 않고 재시도 시 삭제가 전송됨
+    globalThis.localStorage = createMemoryStorage();
+    localStorage.setItem(
+      'rona_sync_risu_ledger_v1',
+      JSON.stringify({
+        [assetRecordId]: {
+          store: 'main',
+          storageKey: assetKey,
+          sha256: 'b'.repeat(64),
+          sizeBytes: assetBytes.byteLength,
+          updatedAt: 100_000,
+        },
+      })
+    );
+    const adapter2 = makeAdapter({
+      'main::database/database.bin': { bytes: mainDbBytes, valueType: 'binary', mimeType: 'application/octet-stream', lastModified: 100_000 },
+    });
+    const tombs2 = {};
+    failPushStatus = 500;
+    const resFail = await syncRisuDataWithHub(dummySettings, 'dev-1', [], tombs2, {}, {
+      now: 400_000,
+      adapter: adapter2,
+    });
+    assert.ok(resFail.failedPush >= 1);
+    const ledgerAfterFail = JSON.parse(localStorage.getItem('rona_sync_risu_ledger_v1') || '{}');
+    assert.equal(ledgerAfterFail[assetRecordId]?.deletedAt, undefined, '실패한 삭제는 ledger.deletedAt에 기록되면 안 됨');
+
+    failPushStatus = 0;
+    pushedBodies.length = 0;
+    await syncRisuDataWithHub(dummySettings, 'dev-1', [], tombs2, {}, {
+      now: 410_000,
+      adapter: adapter2,
+    });
+    assert.ok(
+      pushedBodies.some((ch) => ch.id === assetRecordId && ch.deleted === true && ch.deletedAt === 400_000),
+      '다음 동기화에서 이전 삭제 시각(400_000)으로 재전송되어야 함'
+    );
+    const ledgerAfterOk = JSON.parse(localStorage.getItem('rona_sync_risu_ledger_v1') || '{}');
+    assert.equal(ledgerAfterOk[assetRecordId]?.deletedAt, 400_000);
+
+    // (3) ledger가 비어 있는 새 기기에서 원격 삭제 수신 시 initialLocalList / parseRisuSyncRecordId 폴백으로 deleteEntry 호출
+    globalThis.localStorage = createMemoryStorage();
+    const adapter3 = makeAdapter({
+      'main::database/database.bin': { bytes: mainDbBytes, valueType: 'binary', mimeType: 'application/octet-stream', lastModified: 100_000 },
+      [`main::${assetKey}`]: { bytes: assetBytes, valueType: 'binary', mimeType: 'image/png', lastModified: 150_000 },
+    });
+    const remoteDelRec = {
+      id: assetRecordId,
+      namespace: 'risuData',
+      updatedAt: 500_000,
+      deleted: true,
+      deletedAt: 500_000,
+      cursor: 20,
+      deviceId: 'other',
+    };
+    await syncRisuDataWithHub(dummySettings, 'dev-fresh', [remoteDelRec], {}, {}, {
+      now: 510_000,
+      adapter: adapter3,
+    });
+    assert.ok(adapter3.deleted.includes(`main::${assetKey}`), '빈 ledger에서도 원격 삭제 시 로컬 파일이 제거되어야 함');
+
+    // (4) syncRisuDataWithHub 시작 시 flushLiveIframe 직후 detectAndRecordRisuLocalChanges 실행 -> 최신 변경 mtime 확보
+    globalThis.localStorage = createMemoryStorage();
+    const flushedDbBytes = new TextEncoder().encode('FLUSHED-DB-V2');
+    const adapter4 = makeAdapter(
+      { 'main::database/database.bin': { bytes: mainDbBytes, valueType: 'binary', mimeType: 'application/octet-stream' } },
+      (m) => {
+        m.set('main::database/database.bin', { bytes: flushedDbBytes, valueType: 'binary', mimeType: 'application/octet-stream' });
+      }
+    );
+    await syncRisuDataWithHub(dummySettings, 'dev-1', [], {}, {}, {
+      now: 600_000,
+      adapter: adapter4,
+    });
+    assert.equal(adapter4.callOrder[0], 'flush');
+    const dbRecId = buildRisuSyncRecordId('main', 'database/database.bin');
+    assert.equal(loadRisuLocalMtimeMap()[dbRecId]?.modifiedAt, 600_000);
+
+    // (5) imgPromptPrefixPresets / imgPromptPrefix -> presets:img-prefix-presets:active 양방향 LWW 동기화
+    globalThis.localStorage = createMemoryStorage();
+    const prefixPresets = [{ id: 'p1', label: '고화질', prefix: 'masterpiece, best quality' }];
+    const builtPrefix = buildLocalChangesFromSnapshot(
+      makeBaseSnapshot({
+        imgPromptPrefixPresets: prefixPresets,
+        imgPromptPrefix: 'masterpiece, best quality',
+        imgPromptPrefixUpdatedAt: 700_000,
+      }),
+      fullPrefs,
+      700_000,
+      {},
+      {}
+    );
+    const prefixChange = builtPrefix.find((x) => x.change.id === 'img-prefix-presets:active');
+    assert.ok(prefixChange, 'img-prefix-presets:active 레코드가 생성되어야 함');
+    assert.equal(prefixChange.change.namespace, 'presets');
+    assert.equal(prefixChange.change.updatedAt, 700_000);
+    assert.equal(prefixChange.change.payload.imgPromptPrefix, 'masterpiece, best quality');
+
+    const pulledPrefixNewer = await applyPulledRecordsToLocal(
+      dummySettings,
+      [
+        {
+          id: 'img-prefix-presets:active',
+          namespace: 'presets',
+          updatedAt: 800_000,
+          deviceId: 'other',
+          cursor: 30,
+          payload: {
+            kind: 'imgPrefixPresets',
+            presets: [{ id: 'p2', label: '애니', prefix: 'anime style, vibrant' }],
+            imgPromptPrefix: 'anime style, vibrant',
+          },
+        },
+      ],
+      makeBaseSnapshot({
+        imgPromptPrefixPresets: prefixPresets,
+        imgPromptPrefix: 'masterpiece, best quality',
+        imgPromptPrefixUpdatedAt: 700_000,
+      }),
+      fullPrefs,
+      {},
+      {}
+    );
+    assert.equal(pulledPrefixNewer.patch.imgPromptPrefix, 'anime style, vibrant');
+    assert.deepEqual(pulledPrefixNewer.patch.imgPromptPrefixPresets, [
+      { id: 'p2', label: '애니', prefix: 'anime style, vibrant' },
+    ]);
+
+    const pulledPrefixStale = await applyPulledRecordsToLocal(
+      dummySettings,
+      [
+        {
+          id: 'img-prefix-presets:active',
+          namespace: 'presets',
+          updatedAt: 650_000,
+          deviceId: 'other',
+          cursor: 31,
+          payload: {
+            kind: 'imgPrefixPresets',
+            presets: [{ id: 'old', label: '구형', prefix: 'old' }],
+            imgPromptPrefix: 'old',
+          },
+        },
+      ],
+      makeBaseSnapshot({
+        imgPromptPrefixPresets: [{ id: 'p2', label: '애니', prefix: 'anime style, vibrant' }],
+        imgPromptPrefix: 'anime style, vibrant',
+        imgPromptPrefixUpdatedAt: 800_000,
+      }),
+      fullPrefs,
+      {},
+      {}
+    );
+    assert.equal(pulledPrefixStale.patch.imgPromptPrefix, undefined, '오래된 원격 접두사 프리셋은 무시되어야 함');
+  });
 });

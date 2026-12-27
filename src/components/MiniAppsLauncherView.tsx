@@ -55,6 +55,7 @@ import {
   reconcileLauncherItems,
   removeAppFromFolderItem,
   renameFolderItem,
+  reorderLauncherItem,
   resolveHomePinnedPacks,
   resolveInstalledMiniAppUpdates,
   saveMiniAppLauncherState,
@@ -148,7 +149,16 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
   );
   const [openFolderId, setOpenFolderId] = useState<string | null>(null);
   const [mergeSourceAppId, setMergeSourceAppId] = useState<string | null>(null);
-  const [hoverDropTargetId, setHoverDropTargetId] = useState<string | null>(null);
+  const [hoverDropZone, setHoverDropZone] = useState<{
+    targetId: string;
+    mode: 'before' | 'merge' | 'after';
+  } | null>(null);
+  const setHoverDropTargetId = useCallback((next: string | null | ((cur: string | null) => string | null)) => {
+    setHoverDropZone((prev) => {
+      const resolved = typeof next === 'function' ? next(prev?.targetId ?? null) : next;
+      return resolved ? { targetId: resolved, mode: 'merge' } : null;
+    });
+  }, []);
   const [pinEditorOpen, setPinEditorOpen] = useState(false);
   const [pinLimitHint, setPinLimitHint] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -310,6 +320,38 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
     persistState((prev) => ({ ...prev, gridCols: cols }));
     showToast(`${cols}열 배열로 변경했습니다.`);
   };
+
+  const handleReorder = useCallback(
+    (sourceId: string, targetId: string, position: 'before' | 'after') => {
+      if (!sourceId || !targetId || sourceId === targetId) return;
+      const nextItems = reorderLauncherItem(reconciledItems, sourceId, targetId, position);
+      if (nextItems === reconciledItems) return;
+      persistState((prev) => ({ ...prev, items: nextItems }));
+      setMergeSourceAppId(null);
+      setHoverDropZone(null);
+      showToast('미니앱 순서를 변경했습니다.');
+    },
+    [reconciledItems, persistState, showToast]
+  );
+
+  const computeDropMode = useCallback(
+    (
+      clientX: number,
+      rect: DOMRect,
+      sourceId: string,
+      targetType: 'app' | 'folder'
+    ): 'before' | 'merge' | 'after' => {
+      const ratio = rect.width > 0 ? (clientX - rect.left) / rect.width : 0.5;
+      const sourceIsFolder = reconciledItems.some((x) => x.type === 'folder' && x.id === sourceId);
+      if (sourceIsFolder) {
+        return ratio < 0.5 ? 'before' : 'after';
+      }
+      if (ratio < 0.28) return 'before';
+      if (ratio > 0.72) return 'after';
+      return targetType === 'app' || targetType === 'folder' ? 'merge' : 'after';
+    },
+    [reconciledItems]
+  );
 
   const handleMerge = useCallback(
     (sourceAppId: string, targetId: string) => {
@@ -714,9 +756,11 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                         key={packId}
                         className="kora-glass-tile rounded-xl px-2.5 py-2 flex items-center justify-between gap-2.5"
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          {renderUnifiedAppIcon(pack, 'mini')}
-                          <div className="min-w-0">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <div className="w-9 h-9 shrink-0 flex items-center justify-center">
+                            {renderUnifiedAppIcon(pack, 'mini')}
+                          </div>
+                          <div className="flex-1 min-w-0">
                             <p className="text-xs font-semibold text-[var(--kora-text)] truncate">
                               {getShortLauncherAppName(pack)}
                             </p>
@@ -885,25 +929,57 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                     const folderUpdateCount = item.appIds.filter((id) =>
                       Boolean(updatesByPackId[id])
                     ).length;
-                    const isHoverTarget = hoverDropTargetId === item.id;
+                    const isHoverMerge =
+                      hoverDropZone?.targetId === item.id && hoverDropZone.mode === 'merge';
+                    const isHoverBefore =
+                      hoverDropZone?.targetId === item.id && hoverDropZone.mode === 'before';
+                    const isHoverAfter =
+                      hoverDropZone?.targetId === item.id && hoverDropZone.mode === 'after';
                     return (
                       <button
                         key={item.id}
                         type="button"
+                        draggable
                         data-testid={`launcher-folder-${item.id}`}
                         data-launcher-drop-id={item.id}
+                        onDragStart={(e) => {
+                          clearLongPressTimer();
+                          setMergeSourceAppId(item.id);
+                          e.dataTransfer.setData('text/plain', item.id);
+                        }}
                         onDragOver={(e) => {
                           e.preventDefault();
-                          setHoverDropTargetId(item.id);
+                          const fromId = mergeSourceAppId || e.dataTransfer.getData('text/plain') || '';
+                          if (!fromId || fromId === item.id) return;
+                          const mode = computeDropMode(
+                            e.clientX,
+                            e.currentTarget.getBoundingClientRect(),
+                            fromId,
+                            'folder'
+                          );
+                          setHoverDropZone({ targetId: item.id, mode });
                         }}
                         onDragLeave={() => {
-                          setHoverDropTargetId((cur) => (cur === item.id ? null : cur));
+                          setHoverDropZone((cur) => (cur?.targetId === item.id ? null : cur));
                         }}
                         onDrop={(e) => {
                           e.preventDefault();
                           const fromId =
                             e.dataTransfer.getData('text/plain') || mergeSourceAppId || '';
-                          handleMerge(fromId, item.id);
+                          const mode = computeDropMode(
+                            e.clientX,
+                            e.currentTarget.getBoundingClientRect(),
+                            fromId,
+                            'folder'
+                          );
+                          if (mode === 'before' || mode === 'after') {
+                            handleReorder(fromId, item.id, mode);
+                          } else {
+                            handleMerge(fromId, item.id);
+                          }
+                        }}
+                        onDragEnd={() => {
+                          setHoverDropZone(null);
                         }}
                         onClick={() => {
                           if (mergeSourceAppId) {
@@ -912,23 +988,38 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                             setOpenFolderId(item.id);
                           }
                         }}
-                        className="flex flex-col items-center gap-1.5 group focus:outline-none select-none"
+                        className="relative flex flex-col items-center gap-1.5 group focus:outline-none select-none"
                       >
+                        {isHoverBefore && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-0 top-1 bottom-6 w-1 rounded-full bg-[var(--kora-accent)] pointer-events-none"
+                          />
+                        )}
+                        {isHoverAfter && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute right-0 top-1 bottom-6 w-1 rounded-full bg-[var(--kora-accent)] pointer-events-none"
+                          />
+                        )}
                         <div
-                          className={`relative ${folderBoxSize} bg-black/[0.04] dark:bg-white/[0.06] border border-[var(--kora-border-strong)] p-1.5 grid grid-cols-2 gap-1 transition-all group-active:scale-95 ${
-                            isHoverTarget || mergeSourceAppId
+                          className={`relative ${folderBoxSize} bg-black/[0.04] dark:bg-white/[0.06] border border-[var(--kora-border-strong)] p-1.5 grid grid-cols-2 grid-rows-2 gap-1 transition-all group-active:scale-95 ${
+                            isHoverMerge
                               ? 'ring-2 ring-[var(--kora-accent)] scale-105'
                               : ''
                           }`}
                         >
-                          {folderPacks.slice(0, 4).map((sub) => (
-                            <div
-                              key={sub.id}
-                              className="w-full h-full flex items-center justify-center bg-transparent"
-                            >
-                              {renderUnifiedAppIcon(sub, 'mini')}
-                            </div>
-                          ))}
+                          {Array.from({ length: 4 }).map((_, slotIdx) => {
+                            const sub = folderPacks[slotIdx];
+                            return (
+                              <div
+                                key={sub ? sub.id : `empty-${slotIdx}`}
+                                className="w-full h-full aspect-square min-w-0 min-h-0 flex items-center justify-center bg-transparent overflow-hidden"
+                              >
+                                {sub ? renderUnifiedAppIcon(sub, 'mini') : null}
+                              </div>
+                            );
+                          })}
                           {folderUpdateCount > 0 && (
                             <span
                               title={`업데이트 가능 ${folderUpdateCount}개`}
@@ -950,7 +1041,17 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                   const label = getShortLauncherAppName(pack);
                   const isSource = mergeSourceAppId === item.id;
                   const isHoverTarget =
-                    hoverDropTargetId === item.id && mergeSourceAppId !== item.id;
+                    hoverDropZone?.targetId === item.id &&
+                    hoverDropZone.mode === 'merge' &&
+                    mergeSourceAppId !== item.id;
+                  const isHoverBefore =
+                    hoverDropZone?.targetId === item.id &&
+                    hoverDropZone.mode === 'before' &&
+                    mergeSourceAppId !== item.id;
+                  const isHoverAfter =
+                    hoverDropZone?.targetId === item.id &&
+                    hoverDropZone.mode === 'after' &&
+                    mergeSourceAppId !== item.id;
                   const isPinned = pinnedIdSet.has(item.id);
                   const updateInfo = updatesByPackId[item.id] || null;
                   const isUpdatingThis = updatingPackId === item.id;
@@ -976,23 +1077,59 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                       onPointerMove={(e) => {
                         if (pointerDragAppIdRef.current !== item.id) return;
                         const dropId = resolveDropIdAtPoint(e.clientX, e.clientY);
-                        setHoverDropTargetId(dropId && dropId !== item.id ? dropId : null);
+                        if (!dropId || dropId === item.id) {
+                          setHoverDropZone(null);
+                          return;
+                        }
+                        const el = document.querySelector<HTMLElement>(
+                          `[data-launcher-drop-id="${dropId}"]`
+                        );
+                        const targetItem = reconciledItems.find((x) => x.id === dropId);
+                        const mode = el
+                          ? computeDropMode(
+                              e.clientX,
+                              el.getBoundingClientRect(),
+                              item.id,
+                              targetItem?.type === 'folder' ? 'folder' : 'app'
+                            )
+                          : 'merge';
+                        setHoverDropZone({ targetId: dropId, mode });
                       }}
                       onPointerUp={(e) => {
                         clearLongPressTimer();
                         if (pointerDragAppIdRef.current === item.id) {
                           const dropId = resolveDropIdAtPoint(e.clientX, e.clientY);
+                          const currentZone = hoverDropZone;
                           pointerDragAppIdRef.current = null;
-                          setHoverDropTargetId(null);
+                          setHoverDropZone(null);
                           if (dropId && dropId !== item.id) {
-                            handleMerge(item.id, dropId);
+                            const el = document.querySelector<HTMLElement>(
+                              `[data-launcher-drop-id="${dropId}"]`
+                            );
+                            const targetItem = reconciledItems.find((x) => x.id === dropId);
+                            const mode =
+                              currentZone?.targetId === dropId
+                                ? currentZone.mode
+                                : el
+                                  ? computeDropMode(
+                                      e.clientX,
+                                      el.getBoundingClientRect(),
+                                      item.id,
+                                      targetItem?.type === 'folder' ? 'folder' : 'app'
+                                    )
+                                  : 'merge';
+                            if (mode === 'before' || mode === 'after') {
+                              handleReorder(item.id, dropId, mode);
+                            } else {
+                              handleMerge(item.id, dropId);
+                            }
                           }
                         }
                       }}
                       onPointerCancel={() => {
                         clearLongPressTimer();
                         pointerDragAppIdRef.current = null;
-                        setHoverDropTargetId(null);
+                        setHoverDropZone(null);
                       }}
                       onDragStart={(e) => {
                         clearLongPressTimer();
@@ -1002,20 +1139,36 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                       onDragOver={(e) => {
                         e.preventDefault();
                         if (mergeSourceAppId && mergeSourceAppId !== item.id) {
-                          setHoverDropTargetId(item.id);
+                          const mode = computeDropMode(
+                            e.clientX,
+                            e.currentTarget.getBoundingClientRect(),
+                            mergeSourceAppId,
+                            'app'
+                          );
+                          setHoverDropZone({ targetId: item.id, mode });
                         }
                       }}
                       onDragLeave={() => {
-                        setHoverDropTargetId((cur) => (cur === item.id ? null : cur));
+                        setHoverDropZone((cur) => (cur?.targetId === item.id ? null : cur));
                       }}
                       onDrop={(e) => {
                         e.preventDefault();
                         const fromId =
                           e.dataTransfer.getData('text/plain') || mergeSourceAppId || '';
-                        handleMerge(fromId, item.id);
+                        const mode = computeDropMode(
+                          e.clientX,
+                          e.currentTarget.getBoundingClientRect(),
+                          fromId,
+                          'app'
+                        );
+                        if (mode === 'before' || mode === 'after') {
+                          handleReorder(fromId, item.id, mode);
+                        } else {
+                          handleMerge(fromId, item.id);
+                        }
                       }}
                       onDragEnd={() => {
-                        setHoverDropTargetId(null);
+                        setHoverDropZone(null);
                       }}
                       onClick={() => {
                         if (longPressTriggeredRef.current) {
@@ -1025,7 +1178,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                         if (mergeSourceAppId) {
                           if (mergeSourceAppId === item.id) {
                             setMergeSourceAppId(null);
-                            setHoverDropTargetId(null);
+                            setHoverDropZone(null);
                           } else {
                             handleMerge(mergeSourceAppId, item.id);
                           }
@@ -1033,8 +1186,20 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                         }
                         onLaunchCartridge(pack);
                       }}
-                      className="flex flex-col items-center gap-1.5 group focus:outline-none select-none"
+                      className="relative flex flex-col items-center gap-1.5 group focus:outline-none select-none"
                     >
+                      {isHoverBefore && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-0 top-1 bottom-6 w-1 rounded-full bg-[var(--kora-accent)] pointer-events-none"
+                        />
+                      )}
+                      {isHoverAfter && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute right-0 top-1 bottom-6 w-1 rounded-full bg-[var(--kora-accent)] pointer-events-none"
+                        />
+                      )}
                       <div className="relative inline-flex items-center justify-center bg-transparent">
                         {renderUnifiedAppIcon(
                           pack,

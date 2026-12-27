@@ -24,6 +24,7 @@ import type {
   SavedEngineCombo,
   UserPersona,
 } from '../../types/studio';
+import { isDesktopApp } from '../../utils/desktopEnv';
 import { isMmprojModelFile } from '../../utils/onDeviceLifecycle';
 import { hasPcServerConfigured } from '../../utils/pcServerClient';
 import { isSdVaultModelPath, resolveSdStudioSettings } from '../../utils/sdStudioHelpers';
@@ -113,6 +114,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [showCloudApiKey, setShowCloudApiKey] = useState(false);
 
+  const isDesktop = isDesktopApp();
   const runtimeMode = resolveCurrentRuntimeMode(settings);
 
   const localLlmModels = useMemo(
@@ -187,16 +189,16 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
   };
 
   const llmBadge = useMemo(() => {
-    if (runtimeMode === 'pc') return 'PC';
+    if (runtimeMode === 'pc' || (isDesktop && runtimeMode !== 'cloud')) return isDesktop ? '이 PC' : 'PC';
     if (runtimeMode === 'cloud') return '클라우드';
     if (settings.activeLlmRuntime === 'litert_native') return 'LiteRT';
     if (settings.activeLlmRuntime === 'aicore') return '기기 기본 AI';
     return 'GGUF';
-  }, [runtimeMode, settings.activeLlmRuntime]);
+  }, [runtimeMode, isDesktop, settings.activeLlmRuntime]);
 
   const llmDisplayName = useMemo(() => {
-    if (runtimeMode === 'pc') {
-      return settings.pcServerLlmModelLabel || settings.pcServerLlmModelId || 'PC 서버 모델';
+    if (runtimeMode === 'pc' || (isDesktop && runtimeMode !== 'cloud')) {
+      return settings.pcServerLlmModelLabel || settings.pcServerLlmModelId || (isDesktop ? '이 PC 로컬 모델' : 'PC 서버 모델');
     }
     if (runtimeMode === 'cloud') {
       return settings.llmModelName.trim() || '클라우드 모델 미지정';
@@ -205,7 +207,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
       return activeLocalLlm.name || activeLocalLlm.fileName;
     }
     return '장착된 모델 없음';
-  }, [runtimeMode, settings.pcServerLlmModelLabel, settings.pcServerLlmModelId, settings.llmModelName, activeLocalLlm]);
+  }, [runtimeMode, isDesktop, settings.pcServerLlmModelLabel, settings.pcServerLlmModelId, settings.llmModelName, activeLocalLlm]);
 
   const visionDisplayName = useMemo(() => {
     if (settings.llamaMmprojModelId === 'off') return '사용 안 함';
@@ -363,25 +365,38 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
           <h1 className="text-[17px] font-bold text-[var(--kora-text)]">AI 모델</h1>
         </header>
 
-        {/* Top 3-Way Runtime Mode Switch */}
+        {/* Top Runtime Mode Switch: Desktop 2-tab (이 PC에서 사용 | 외부 API), Mobile 3-tab */}
         <section className="space-y-2">
           <h2 className="px-1 text-xs font-semibold text-[var(--kora-text-muted)]">사용 방식</h2>
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)]">
-            {(
-              [
-                { id: 'device', label: '기기에서 사용', icon: Cpu },
-                { id: 'pc', label: 'PC 연결', icon: Server },
-                { id: 'cloud', label: '외부 API', icon: Cloud },
-              ] as const
+          <div
+            data-testid="inference-runtime-tabs"
+            className={`grid ${isDesktop ? 'grid-cols-2' : 'grid-cols-3'} gap-1 p-1 rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)]`}
+          >
+            {(isDesktop
+              ? ([
+                  { id: 'pc', label: '이 PC에서 사용', icon: Cpu },
+                  { id: 'cloud', label: '외부 API', icon: Cloud },
+                ] as const)
+              : ([
+                  { id: 'device', label: '기기에서 사용', icon: Cpu },
+                  { id: 'pc', label: 'PC 연결', icon: Server },
+                  { id: 'cloud', label: '외부 API', icon: Cloud },
+                ] as const)
             ).map((opt) => {
               const Icon = opt.icon;
-              const active = runtimeMode === opt.id;
+              const active = isDesktop
+                ? opt.id === 'cloud'
+                  ? runtimeMode === 'cloud'
+                  : runtimeMode !== 'cloud'
+                : runtimeMode === opt.id;
               return (
                 <button
                   key={opt.id}
                   type="button"
+                  data-testid={`inference-tab-${opt.id}`}
+                  aria-pressed={active}
                   onClick={() => handleSelectRuntimeMode(opt.id)}
-                  className={`min-h-[40px] px-2 rounded-lg text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+                  className={`min-h-[42px] px-2 rounded-lg text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
                     active
                       ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                       : 'text-[var(--kora-text-secondary)] hover:bg-[var(--kora-surface-2)]'
@@ -395,8 +410,8 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
           </div>
         </section>
 
-        {/* Mode-Specific Compact Connection Bar */}
-        {runtimeMode === 'pc' && (
+        {/* Mode-Specific Compact Connection Bar (mobile only; desktop always binds to local loopback) */}
+        {!isDesktop && runtimeMode === 'pc' && (
           <section className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[var(--kora-text-secondary)]">

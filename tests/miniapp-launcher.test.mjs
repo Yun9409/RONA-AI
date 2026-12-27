@@ -5,11 +5,14 @@ import {
   filterUserMiniAppPacks,
   isSystemExcludedLauncherPack,
   loadMiniAppLauncherState,
+  MAX_HOME_PINNED_APPS,
   mergeIntoFolder,
+  moveHomePinnedApp,
   reconcileLauncherItems,
   removeAppFromFolderItem,
   renameFolderItem,
   resolveHomePinnedPacks,
+  resolveInstalledMiniAppUpdates,
   saveMiniAppLauncherState,
   toggleHomePinnedApp,
   ungroupFolderItem,
@@ -64,12 +67,13 @@ test('excludes server/device-sync, Hexagon NPU, and builtin chat from launcher &
     ['pack-voice-studio', 'pack-presets', 'pack-workshop', 'pack-image', 'pack-risu', 'pack-media']
   );
 
-  // Default auto-pin picks max 5 user packs and never includes system packs
+  // Default auto-pin picks max 6 user packs and never includes system packs
+  assert.equal(MAX_HOME_PINNED_APPS, 6);
   const defaultPinned = resolveHomePinnedPacks(
     { pinnedAppIds: [], unpinnedAppIds: [] },
     visible
   );
-  assert.equal(defaultPinned.length, 5);
+  assert.equal(defaultPinned.length, 6);
   assert.equal(
     defaultPinned.some((p) => p.id === 'pack-server-hub' || p.id === 'pack-hw-accel'),
     false
@@ -164,18 +168,19 @@ test('folder lifecycle: create by overlap, add 3rd app, rename, remove single ap
   );
 });
 
-test('toggleHomePinnedApp respects max 5 limit and unpinning', () => {
+test('toggleHomePinnedApp respects max 6 limit, unpinning, and moveHomePinnedApp reordering', () => {
   const packs = [
     makePack('pack-voice-studio'),
     makePack('pack-presets'),
     makePack('pack-workshop'),
     makePack('pack-image'),
     makePack('pack-risu'),
+    makePack('pack-sd-studio'),
     makePack('pack-media'),
   ];
   let state = createDefaultLauncherState();
 
-  // First 5 are auto-pinned; trying to pin 6th hits limit
+  // First 6 are auto-pinned; trying to pin 7th hits limit
   const overLimit = toggleHomePinnedApp(state, 'pack-media', packs);
   assert.equal(overLimit.limitReached, true);
 
@@ -191,8 +196,49 @@ test('toggleHomePinnedApp respects max 5 limit and unpinning', () => {
   const pinnedMedia = toggleHomePinnedApp(state, 'pack-media', packs);
   assert.equal(pinnedMedia.pinned, true);
   state = pinnedMedia.state;
+  assert.equal(resolveHomePinnedPacks(state, packs).length, 6);
   assert.equal(
     resolveHomePinnedPacks(state, packs).some((p) => p.id === 'pack-media'),
     true
   );
+
+  // Reorder pack-media up one position
+  const reordered = moveHomePinnedApp(state, 'pack-media', -1, packs);
+  const orderedIds = resolveHomePinnedPacks(reordered, packs).map((p) => p.id);
+  assert.equal(orderedIds[4], 'pack-media');
+  assert.equal(orderedIds[5], 'pack-sd-studio');
+});
+
+test('resolveInstalledMiniAppUpdates maps semver, tag data, and RisuAI updates by packId', () => {
+  const installedPacks = [
+    makePack('pack-voice-studio', { kind: 'builtin_voice_studio' }),
+    makePack('pack-sd-studio', { kind: 'builtin_sd_studio' }),
+    makePack('pack-tag-dict', { kind: 'builtin_tag_dict' }),
+    makePack('pack-risu', { kind: 'builtin_risu' }),
+  ];
+  const updates = resolveInstalledMiniAppUpdates({
+    installedPacks,
+    installedModules: [
+      { moduleId: 'rona-mod-voice-studio', slot: 'voice-studio', activeVersion: '1.5.0' },
+      { moduleId: 'rona-mod-lana', slot: 'lana', activeVersion: '1.1.35' },
+      { moduleId: 'rona-mod-tag-dict', slot: 'tag_dict', activeVersion: '1.0.0' },
+    ],
+    catalogEntries: [
+      { id: 'rona-mod-voice-studio', slot: 'voice-studio', latestVersion: '1.6.0', downloadUrl: 'https://github.com/a/b.zip' },
+      { id: 'rona-mod-lana', slot: 'lana', latestVersion: '1.1.35', downloadUrl: 'https://github.com/a/c.zip' },
+      { id: 'rona-mod-tag-dict', slot: 'tag_dict', latestVersion: '1.0.0', downloadUrl: 'https://github.com/a/d.zip' },
+    ],
+    tagDataHasUpdate: true,
+    tagDataLatestVersion: '1.1.0',
+    risuHasUpdate: true,
+    risuCurrentShortSha: 'abc1234',
+    risuLatestShortSha: 'def5678',
+  });
+
+  assert.equal(Object.keys(updates).length, 3);
+  assert.equal(updates['pack-voice-studio']?.kind, 'module');
+  assert.equal(updates['pack-voice-studio']?.latestVersion, '1.6.0');
+  assert.equal(updates['pack-sd-studio'], undefined);
+  assert.equal(updates['pack-tag-dict']?.kind, 'tag_data');
+  assert.equal(updates['pack-risu']?.kind, 'risu');
 });

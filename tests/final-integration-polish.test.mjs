@@ -102,15 +102,21 @@ describe('RONA 최종 통합 작업(구조·UI·모델허브·공방 코파일�
     assert.ok(storeSrc.includes('data-testid="store-menu-import"'));
   });
 
-  it('3) 홈 화면 3개 메뉴 바(h-14, text-[15px])와 고정앱 편집 버튼·모달이 존재한다', () => {
+  it('3) 홈 화면은 편집 칸 없이 3개 메뉴 바(h-14, text-[15px])와 6칸 고정앱을 표시하며, 편집 모달은 미니앱 화면으로 일원화된다', () => {
     const homeSrc = readFileSync(
       path.join(repoRoot, 'src', 'components', 'HomeLauncher.tsx'),
       'utf8'
     );
+    const launcherSrc = readFileSync(
+      path.join(repoRoot, 'src', 'components', 'MiniAppsLauncherView.tsx'),
+      'utf8'
+    );
     assert.ok(homeSrc.includes('h-14'));
     assert.ok(homeSrc.includes('text-[15px]'));
-    assert.ok(homeSrc.includes('data-testid="home-pin-edit-btn"'));
-    assert.ok(homeSrc.includes('data-testid="home-pin-editor-modal"'));
+    assert.equal(homeSrc.includes('data-testid="home-pin-edit-btn"'), false);
+    assert.equal(homeSrc.includes('data-testid="home-pin-editor-modal"'), false);
+    assert.ok(launcherSrc.includes('data-testid="miniapps-pin-edit-btn"'));
+    assert.ok(launcherSrc.includes('data-testid="home-pin-editor-modal"'));
   });
 
   it('4) 설정 첫 화면은 9개 하위 메뉴 행으로 통일되고, 시작 화면 설정은 삭제되었으며, 프로필 편집은 페르소나 화면에 위치한다', () => {

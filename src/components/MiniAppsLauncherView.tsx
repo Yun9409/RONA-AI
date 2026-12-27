@@ -1,34 +1,78 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
+  Check,
+  CloudDownload,
   LayoutGrid,
   Pin,
   PinOff,
+  RefreshCw,
   Store,
   X,
 } from 'lucide-react';
 import type { KoraCartridge } from '../types/cartridge';
-import type { RonaModuleSlot } from '../sdk/ronaSdkTypes';
-import { getBuiltinCartridgeIconPath } from '../utils/cartridgeStore';
+import type {
+  RonaInstalledModuleRecord,
+  RonaModuleSlot,
+  RonaOtaModuleCatalogEntry,
+} from '../sdk/ronaSdkTypes';
+import {
+  clearRonaModuleUserRemoved,
+  getInstalledRonaModules,
+  installRonaModuleFromOta,
+  loadCachedOtaModuleCatalog,
+  refreshOtaModuleCatalog,
+  subscribeRonaModules,
+} from '../sdk/ronaExtensionStore';
+import {
+  buildCartridgeFromRonaModule,
+  getBuiltinCartridgeIconPath,
+} from '../utils/cartridgeStore';
+import {
+  checkUnifiedPlatformOtaUpdates,
+  clearGlobalOtaDownloadTerminalState,
+  fetchLatestTagDataRelease,
+  getInstalledTagDataPackage,
+  hasTagDataPackageUpdate,
+  installOrUpdateTagDataPackage,
+  startGlobalModuleOtaInstall,
+  type RonaTagDataPackageMeta,
+  type RonaTagDataRemoteRelease,
+  type UnifiedPlatformOtaState,
+} from '../utils/componentUpdater';
+import { isNativeAndroidApp, KoraOnDevice } from '../utils/nativeBridge';
 import { getWorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import {
   filterUserMiniAppPacks,
   getShortLauncherAppName,
   loadMiniAppLauncherState,
+  MAX_HOME_PINNED_APPS,
   mergeIntoFolder,
+  moveHomePinnedApp,
   reconcileLauncherItems,
   removeAppFromFolderItem,
   renameFolderItem,
   resolveHomePinnedPacks,
+  resolveInstalledMiniAppUpdates,
   saveMiniAppLauncherState,
   toggleHomePinnedApp,
   ungroupFolderItem,
   type LauncherGridCols,
   type MiniAppLauncherState,
+  type MiniAppUpdateDescriptor,
 } from '../utils/miniAppLauncherStore';
-import { CartridgeIcon, WorkspaceBrandIcon } from './CartridgeIcon';
+import {
+  WorkspaceBrandIcon,
+  WorkspaceOutlineIcon,
+  type WorkspaceBrandIconSize,
+} from './CartridgeIcon';
 import { CartridgeVaultModal } from './CartridgeVaultModal';
+
+const RISU_MANIFEST_URL =
+  'https://github.com/Yun9409/rona-mod-risu-bridge/releases/download/risu-latest/risu-version.json';
 
 interface MiniAppsLauncherViewProps {
   cartridges: KoraCartridge[];
@@ -45,9 +89,10 @@ interface MiniAppsLauncherViewProps {
   onOpenMiniApp?: (extensionId: string) => void;
 }
 
-function renderSquircleIcon(
+function renderUnifiedAppIcon(
   pack: KoraCartridge,
-  size: 'normal' | 'compact' | 'mini'
+  size: WorkspaceBrandIconSize,
+  className = ''
 ): React.ReactNode {
   const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
   const dedicatedIconSrc = getBuiltinCartridgeIconPath(pack);
@@ -56,51 +101,27 @@ function renderSquircleIcon(
     (!pack.iconDataUrl || pack.iconDataUrl === dedicatedIconSrc);
 
   if (useDedicatedIcon && dedicatedIconSrc) {
-    if (size === 'mini') {
-      return (
-        <img
-          src={dedicatedIconSrc}
-          alt={pack.name}
-          draggable={false}
-          className="w-3.5 h-3.5 object-contain select-none"
-        />
-      );
-    }
     return (
       <WorkspaceBrandIcon
         src={dedicatedIconSrc}
         variant={
           pack.kind === 'builtin_sd_studio' || pack.id === 'pack-sd-studio' ? 'lana' : 'risu'
         }
-        size={size === 'compact' ? 'nav' : 'tile'}
-      />
-    );
-  }
-
-  if (pack.iconDataUrl) {
-    return (
-      <img
-        src={pack.iconDataUrl}
+        size={size}
         alt={pack.name}
-        draggable={false}
-        className={
-          size === 'mini'
-            ? 'w-3.5 h-3.5 object-contain select-none'
-            : size === 'compact'
-              ? 'w-6 h-6 object-contain select-none'
-              : 'w-7 h-7 object-contain select-none'
-        }
+        className={className}
       />
     );
   }
-
-  const glyphClass =
-    size === 'mini' ? 'w-3 h-3' : size === 'compact' ? 'w-5 h-5' : 'w-6 h-6';
 
   return (
-    <span style={{ color: badge.bg }}>
-      <CartridgeIcon icon={pack.icon} className={glyphClass} />
-    </span>
+    <WorkspaceOutlineIcon
+      accent={badge.bg}
+      size={size}
+      icon={pack.icon}
+      customImageSrc={pack.iconDataUrl}
+      className={className}
+    />
   );
 }
 
@@ -126,8 +147,27 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
   const [openFolderId, setOpenFolderId] = useState<string | null>(null);
   const [mergeSourceAppId, setMergeSourceAppId] = useState<string | null>(null);
   const [hoverDropTargetId, setHoverDropTargetId] = useState<string | null>(null);
-  const [pinEditMode, setPinEditMode] = useState(false);
+  const [pinEditorOpen, setPinEditorOpen] = useState(false);
+  const [pinLimitHint, setPinLimitHint] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  // Direct mini-app update state (no need to enter Store for updates)
+  const [installedModules, setInstalledModules] = useState<RonaInstalledModuleRecord[]>(() =>
+    getInstalledRonaModules()
+  );
+  const [moduleCatalog, setModuleCatalog] = useState<RonaOtaModuleCatalogEntry[]>(
+    () => loadCachedOtaModuleCatalog()?.modules || []
+  );
+  const [installedTagData, setInstalledTagData] = useState<RonaTagDataPackageMeta | null>(() =>
+    getInstalledTagDataPackage()
+  );
+  const [remoteTagData, setRemoteTagData] = useState<RonaTagDataRemoteRelease | null>(null);
+  const [platformUpdateState, setPlatformUpdateState] = useState<UnifiedPlatformOtaState | null>(
+    null
+  );
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updatingPackId, setUpdatingPackId] = useState<string | null>(null);
+  const [updatingAll, setUpdatingAll] = useState(false);
 
   const longPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef(false);
@@ -138,13 +178,18 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
     setViewMode(initialMode);
   }, [initialMode]);
 
-  useOverlayBackHandler(Boolean(openFolderId), () => setOpenFolderId(null));
-  useOverlayBackHandler(Boolean(mergeSourceAppId) && !openFolderId, () => {
+  useEffect(() => {
+    return subscribeRonaModules(setInstalledModules);
+  }, []);
+
+  useOverlayBackHandler(pinEditorOpen, () => {
+    setPinEditorOpen(false);
+    setPinLimitHint(null);
+  });
+  useOverlayBackHandler(Boolean(openFolderId) && !pinEditorOpen, () => setOpenFolderId(null));
+  useOverlayBackHandler(Boolean(mergeSourceAppId) && !openFolderId && !pinEditorOpen, () => {
     setMergeSourceAppId(null);
     setHoverDropTargetId(null);
-  });
-  useOverlayBackHandler(pinEditMode && !openFolderId && !mergeSourceAppId, () => {
-    setPinEditMode(false);
   });
 
   useEffect(() => {
@@ -160,8 +205,42 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
     toastTimerRef.current = window.setTimeout(() => {
       toastTimerRef.current = null;
       setToastMsg(null);
-    }, 2200);
+    }, 2400);
   }, []);
+
+  const handleCheckUpdates = useCallback(
+    async (silent = false) => {
+      setCheckingUpdates(true);
+      try {
+        const [cat, tagRel, platState] = await Promise.all([
+          refreshOtaModuleCatalog().catch(() => loadCachedOtaModuleCatalog()),
+          fetchLatestTagDataRelease().catch(() => null),
+          checkUnifiedPlatformOtaUpdates().catch(() => null),
+        ]);
+        if (cat?.modules) setModuleCatalog(cat.modules);
+        if (tagRel) setRemoteTagData(tagRel);
+        if (platState) setPlatformUpdateState(platState);
+        setInstalledTagData(getInstalledTagDataPackage());
+        setInstalledModules(getInstalledRonaModules());
+        if (!silent) {
+          showToast('설치된 미니앱 업데이트를 확인했습니다.');
+        }
+      } catch {
+        if (!silent) {
+          showToast('업데이트 확인에 실패했습니다. 네트워크를 확인해 주세요.');
+        }
+      } finally {
+        setCheckingUpdates(false);
+      }
+    },
+    [showToast]
+  );
+
+  useEffect(() => {
+    if (viewMode === 'apps') {
+      void handleCheckUpdates(true);
+    }
+  }, [viewMode, handleCheckUpdates]);
 
   const installedPacks = useMemo(() => filterUserMiniAppPacks(cartridges), [cartridges]);
   const packMap = useMemo(() => new Map(installedPacks.map((p) => [p.id, p])), [installedPacks]);
@@ -171,10 +250,32 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
     [launcherState.items, installedPacks]
   );
 
-  const pinnedIdSet = useMemo(
-    () => new Set(resolveHomePinnedPacks(launcherState, installedPacks).map((p) => p.id)),
+  const pinnedApps = useMemo(
+    () => resolveHomePinnedPacks(launcherState, installedPacks, MAX_HOME_PINNED_APPS),
     [launcherState, installedPacks]
   );
+
+  const pinnedIdSet = useMemo(() => new Set(pinnedApps.map((p) => p.id)), [pinnedApps]);
+
+  const updatesByPackId = useMemo<Record<string, MiniAppUpdateDescriptor>>(
+    () =>
+      resolveInstalledMiniAppUpdates({
+        installedPacks,
+        installedModules,
+        catalogEntries: moduleCatalog,
+        tagDataHasUpdate: hasTagDataPackageUpdate(installedTagData, remoteTagData),
+        tagDataLatestVersion: remoteTagData?.version,
+        risuHasUpdate: Boolean(
+          platformUpdateState?.risu.installed && platformUpdateState?.risu.available
+        ),
+        risuCurrentShortSha: platformUpdateState?.risu.currentShortSha,
+        risuLatestShortSha: platformUpdateState?.risu.latestShortSha,
+      }),
+    [installedPacks, installedModules, moduleCatalog, installedTagData, remoteTagData, platformUpdateState]
+  );
+
+  const updatablePackIds = useMemo(() => Object.keys(updatesByPackId), [updatesByPackId]);
+  const updateCount = updatablePackIds.length;
 
   const persistState = useCallback((updater: (prev: MiniAppLauncherState) => MiniAppLauncherState) => {
     setLauncherState((prev) => {
@@ -238,16 +339,141 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
     showToast('앱을 폴더 밖으로 꺼냈습니다.');
   };
 
-  const handleTogglePin = (appId: string) => {
+  const handleTogglePin = (appId: string, showHintInModal = false) => {
     const res = toggleHomePinnedApp(launcherState, appId, installedPacks);
     if (res.limitReached) {
-      showToast('홈 고정앱은 최대 5개까지 등록할 수 있습니다.');
+      const msg = `최대 ${MAX_HOME_PINNED_APPS}개까지 고정할 수 있습니다. 기존 고정앱을 먼저 해제해 주세요.`;
+      if (showHintInModal) {
+        setPinLimitHint(msg);
+      } else {
+        showToast(msg);
+      }
       return;
     }
+    setPinLimitHint(null);
     persistState(() => res.state);
     const pack = packMap.get(appId);
     const label = pack ? getShortLauncherAppName(pack) : '앱';
-    showToast(res.pinned ? `${label}을(를) 홈에 고정했습니다.` : `${label} 홈 고정을 해제했습니다.`);
+    if (!showHintInModal) {
+      showToast(res.pinned ? `${label}을(를) 홈에 고정했습니다.` : `${label} 홈 고정을 해제했습니다.`);
+    }
+  };
+
+  const handleMovePinnedOrder = (appId: string, direction: -1 | 1) => {
+    setPinLimitHint(null);
+    persistState((prev) => moveHomePinnedApp(prev, appId, direction, installedPacks));
+  };
+
+  const applySingleMiniAppUpdate = useCallback(
+    async (packId: string, silentToast = false): Promise<boolean> => {
+      const desc = updatesByPackId[packId];
+      if (!desc) return false;
+      const pack = packMap.get(packId);
+      const label = pack ? getShortLauncherAppName(pack) : '미니앱';
+      setUpdatingPackId(packId);
+      try {
+        if (desc.kind === 'risu') {
+          if (!isNativeAndroidApp()) {
+            if (!silentToast) showToast('안드로이드 앱에서 RisuAI 업데이트를 지원합니다.');
+            return false;
+          }
+          const res = await KoraOnDevice.installRisuOtaFromUrl({
+            manifestUrl: platformUpdateState?.risu.manifestUrl || RISU_MANIFEST_URL,
+            force: true,
+          });
+          if (!res?.ok) throw new Error(res?.message || 'RisuAI 업데이트에 실패했습니다.');
+          clearRonaModuleUserRemoved('pack-risu');
+          clearRonaModuleUserRemoved('rona-mod-risu-bridge');
+          setPlatformUpdateState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  risu: {
+                    ...prev.risu,
+                    installed: true,
+                    available: false,
+                    currentSha: res.sha || prev.risu.latestSha,
+                    currentShortSha: res.shortSha || prev.risu.latestShortSha,
+                  },
+                }
+              : prev
+          );
+          window.dispatchEvent(
+            new CustomEvent('rona:risu-ota-changed', { detail: { installed: true } })
+          );
+          if (!silentToast) showToast('RisuAI를 최신 버전으로 업데이트했습니다.');
+          return true;
+        }
+
+        if (desc.kind === 'tag_data') {
+          const meta = await installOrUpdateTagDataPackage(remoteTagData || undefined);
+          setInstalledTagData(meta);
+          if (!silentToast) showToast(`${label} 데이터를 최신 버전으로 업데이트했습니다.`);
+          return true;
+        }
+
+        const entry =
+          typeof desc.catalogIndex === 'number'
+            ? moduleCatalog[desc.catalogIndex]
+            : moduleCatalog.find((c) => c.id === desc.moduleId);
+        if (!entry) throw new Error('업데이트 정보를 찾을 수 없습니다.');
+
+        const rec = await startGlobalModuleOtaInstall(
+          entry.id,
+          entry.name,
+          async () => {
+            const installedRec = await installRonaModuleFromOta(entry);
+            if (
+              (entry.id === 'rona-mod-tag-dict' || entry.slot === 'tag_dict') &&
+              hasTagDataPackageUpdate(getInstalledTagDataPackage(), remoteTagData)
+            ) {
+              await installOrUpdateTagDataPackage(remoteTagData || undefined).catch(() => undefined);
+            }
+            return installedRec;
+          },
+          (installedRec) => `${installedRec.name} v${installedRec.activeVersion} 업데이트 완료`
+        );
+        clearGlobalOtaDownloadTerminalState(`module:${entry.id}`);
+        setInstalledModules(getInstalledRonaModules());
+        setInstalledTagData(getInstalledTagDataPackage());
+        if (rec.mode === 'workspace-tile') {
+          onAddCartridge(buildCartridgeFromRonaModule(rec));
+        }
+        if (!silentToast) {
+          showToast(`${label} v${rec.activeVersion} 업데이트를 완료했습니다.`);
+        }
+        return true;
+      } catch (err) {
+        if (!silentToast) {
+          showToast(
+            err instanceof Error ? err.message : `${label} 업데이트에 실패했습니다.`
+          );
+        }
+        return false;
+      } finally {
+        setUpdatingPackId((cur) => (cur === packId ? null : cur));
+      }
+    },
+    [updatesByPackId, packMap, platformUpdateState, remoteTagData, moduleCatalog, onAddCartridge, showToast]
+  );
+
+  const handleUpdateAllMiniApps = async () => {
+    if (updatingAll || Boolean(updatingPackId) || updatablePackIds.length === 0) return;
+    setUpdatingAll(true);
+    let doneCount = 0;
+    try {
+      for (const packId of updatablePackIds) {
+        const ok = await applySingleMiniAppUpdate(packId, true);
+        if (ok) doneCount += 1;
+      }
+      if (doneCount > 0) {
+        showToast(`${doneCount}개 미니앱 업데이트를 완료했습니다.`);
+      } else {
+        showToast('업데이트를 완료하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+      }
+    } finally {
+      setUpdatingAll(false);
+    }
   };
 
   const clearLongPressTimer = () => {
@@ -283,10 +509,13 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
   const gridCols = launcherState.gridCols;
   const gridClass =
     gridCols === 5 ? 'grid-cols-5 gap-y-4 gap-x-2' : 'grid-cols-4 gap-y-5 gap-x-3';
-  const iconBoxSize =
-    gridCols === 5 ? 'w-12 h-12 rounded-[15px]' : 'w-14 h-14 rounded-[18px]';
+  const folderBoxSize =
+    gridCols === 5 ? 'w-12 h-12 rounded-[12px]' : 'w-14 h-14 rounded-[14px]';
+  const iconRenderSize: WorkspaceBrandIconSize = gridCols === 5 ? 'launcher5' : 'launcher4';
+  const iconRingRadius = gridCols === 5 ? 'rounded-[12px]' : 'rounded-[14px]';
   const selectedSourcePack = mergeSourceAppId ? packMap.get(mergeSourceAppId) || null : null;
   const selectedSourcePinned = mergeSourceAppId ? pinnedIdSet.has(mergeSourceAppId) : false;
+  const selectedSourceUpdate = mergeSourceAppId ? updatesByPackId[mergeSourceAppId] || null : null;
 
   return (
     <div data-testid="miniapps-screen" className="h-full flex flex-col overflow-hidden relative">
@@ -317,8 +546,8 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
       <>
       {/* Sticky Translucent Glass Header (Apps Grid) */}
       <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
-        <div className="max-w-2xl mx-auto h-13 px-4 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="max-w-2xl mx-auto h-13 px-3 sm:px-4 flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
               onClick={onBack}
@@ -332,27 +561,53 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
             </h1>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
+            {updateCount > 0 && (
+              <button
+                type="button"
+                data-testid="miniapps-update-all-btn"
+                disabled={updatingAll || Boolean(updatingPackId)}
+                onClick={() => void handleUpdateAllMiniApps()}
+                className="h-8 px-2 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-55"
+              >
+                {updatingAll ? (
+                  <RefreshCw className="w-3 h-3 animate-spin shrink-0" />
+                ) : (
+                  <CloudDownload className="w-3 h-3 shrink-0" />
+                )}
+                <span className="tabular-nums">
+                  {updatingAll ? '업데이트 중' : `업데이트 (${updateCount})`}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               data-testid="miniapps-pin-edit-btn"
-              aria-label={pinEditMode ? '홈 고정 편집 완료' : '홈 고정 편집'}
-              title="홈 화면 고정앱 편집 (최대 5개)"
+              aria-label="홈 고정앱 편집"
+              title={`홈 화면 고정앱 편집 (최대 ${MAX_HOME_PINNED_APPS}개)`}
               onClick={() => {
                 setMergeSourceAppId(null);
                 setHoverDropTargetId(null);
-                setPinEditMode((v) => !v);
+                setPinLimitHint(null);
+                setPinEditorOpen(true);
               }}
-              className={`h-8 px-2 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 transition-colors ${
-                pinEditMode
-                  ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
-                  : 'text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10'
-              }`}
+              className="h-8 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10 whitespace-nowrap"
             >
-              <Pin className="w-3.5 h-3.5 shrink-0" />
+              <Pin className="w-3 h-3 shrink-0" />
               <span className="tabular-nums">
-                {pinEditMode ? `완료 (${pinnedIdSet.size}/5)` : `고정 ${pinnedIdSet.size}/5`}
+                고정 {pinnedApps.length}/{MAX_HOME_PINNED_APPS}
               </span>
+            </button>
+            <button
+              type="button"
+              data-testid="miniapps-refresh-updates-btn"
+              disabled={checkingUpdates || updatingAll}
+              onClick={() => void handleCheckUpdates(false)}
+              aria-label="업데이트 확인"
+              title="업데이트 확인"
+              className="w-7.5 h-7.5 rounded-lg flex items-center justify-center text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdates ? 'animate-spin' : ''}`} />
             </button>
             <button
               type="button"
@@ -360,13 +615,13 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
               aria-label="배열 설정"
               title="배열 설정"
               onClick={() => setGridSettingsOpen((v) => !v)}
-              className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+              className={`w-7.5 h-7.5 rounded-lg flex items-center justify-center transition-colors ${
                 gridSettingsOpen
                   ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                   : 'text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10'
               }`}
             >
-              <LayoutGrid className="w-4 h-4" />
+              <LayoutGrid className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -375,12 +630,12 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                 setMergeSourceAppId(null);
                 setHoverDropTargetId(null);
                 setGridSettingsOpen(false);
-                setPinEditMode(false);
+                setPinEditorOpen(false);
                 setViewMode('store');
               }}
-              className="h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)]"
+              className="h-8 px-2 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 transition-colors bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] whitespace-nowrap"
             >
-              <Store className="w-3.5 h-3.5" />
+              <Store className="w-3.5 h-3.5 shrink-0" />
               <span>스토어</span>
             </button>
           </div>
@@ -429,16 +684,43 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
 
             {/* Helper / Selection Context Bar */}
             {reconciledItems.length > 0 && (
-              <div className="flex items-center justify-between gap-2 px-1 min-h-[28px]">
-                <span className="text-[11px] text-[var(--kora-text-muted)] truncate">
-                  {pinEditMode
-                    ? `홈 고정 편집 중 (${pinnedIdSet.size}/5) · 아이콘을 탭해 고정/해제`
-                    : mergeSourceAppId
-                      ? `"${selectedSourcePack ? getShortLauncherAppName(selectedSourcePack) : '앱'}" 선택됨 · 겹칠 앱을 탭하거나 홈에 고정`
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 min-h-[28px]">
+                <span className="text-[11px] text-[var(--kora-text-muted)] truncate flex-1 min-w-[140px]">
+                  {mergeSourceAppId
+                    ? `"${selectedSourcePack ? getShortLauncherAppName(selectedSourcePack) : '앱'}" 선택됨${
+                        selectedSourceUpdate
+                          ? ` · v${selectedSourceUpdate.currentVersion} → v${selectedSourceUpdate.latestVersion}`
+                          : ' · 겹칠 앱을 탭하거나 홈에 고정'
+                      }`
+                    : updateCount > 0
+                      ? `업데이트 가능한 미니앱 ${updateCount}개 · 상단 버튼이나 길게 누르기로 바로 업데이트`
                       : '아이콘을 길게 눌러 홈에 고정하거나 드래그해 폴더 생성'}
                 </span>
                 {mergeSourceAppId && (
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {selectedSourceUpdate && (
+                      <button
+                        type="button"
+                        data-testid="miniapps-single-update-btn"
+                        disabled={updatingAll || updatingPackId === mergeSourceAppId}
+                        onClick={() => {
+                          const targetId = mergeSourceAppId;
+                          void applySingleMiniAppUpdate(targetId).then((ok) => {
+                            if (ok) setMergeSourceAppId(null);
+                          });
+                        }}
+                        className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-55"
+                      >
+                        {updatingPackId === mergeSourceAppId ? (
+                          <RefreshCw className="w-3 h-3 animate-spin shrink-0" />
+                        ) : (
+                          <CloudDownload className="w-3 h-3 shrink-0" />
+                        )}
+                        <span>
+                          {updatingPackId === mergeSourceAppId ? '업데이트 중' : '업데이트'}
+                        </span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       data-testid="miniapps-pin-toggle-btn"
@@ -498,6 +780,9 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                     const folderPacks = item.appIds
                       .map((id) => packMap.get(id))
                       .filter((p): p is KoraCartridge => Boolean(p));
+                    const folderUpdateCount = item.appIds.filter((id) =>
+                      Boolean(updatesByPackId[id])
+                    ).length;
                     const isHoverTarget = hoverDropTargetId === item.id;
                     return (
                       <button
@@ -528,7 +813,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                         className="flex flex-col items-center gap-1.5 group focus:outline-none select-none"
                       >
                         <div
-                          className={`${iconBoxSize} bg-black/[0.06] dark:bg-white/[0.08] border border-[var(--kora-border-strong)] backdrop-blur-md p-1.5 grid grid-cols-2 gap-1 transition-all group-active:scale-95 ${
+                          className={`relative ${folderBoxSize} bg-black/[0.04] dark:bg-white/[0.06] border border-[var(--kora-border-strong)] p-1.5 grid grid-cols-2 gap-1 transition-all group-active:scale-95 ${
                             isHoverTarget || mergeSourceAppId
                               ? 'ring-2 ring-[var(--kora-accent)] scale-105'
                               : ''
@@ -537,14 +822,19 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                           {folderPacks.slice(0, 4).map((sub) => (
                             <div
                               key={sub.id}
-                              className="rounded-md flex items-center justify-center overflow-hidden"
-                              style={{
-                                background: `linear-gradient(135deg, ${sub.accent}33, ${sub.accent}18)`,
-                              }}
+                              className="w-full h-full flex items-center justify-center bg-transparent"
                             >
-                              {renderSquircleIcon(sub, 'mini')}
+                              {renderUnifiedAppIcon(sub, 'mini')}
                             </div>
                           ))}
+                          {folderUpdateCount > 0 && (
+                            <span
+                              title={`업데이트 가능 ${folderUpdateCount}개`}
+                              className="absolute -top-1.5 -left-1.5 w-4 h-4 rounded-full bg-emerald-500 text-white ring-2 ring-[var(--kora-bg)] flex items-center justify-center shadow-sm"
+                            >
+                              <ArrowUp className="w-2.5 h-2.5" strokeWidth={2.6} />
+                            </span>
+                          )}
                         </div>
                         <span className="text-[11.5px] font-medium text-[var(--kora-text)] truncate w-full text-center leading-tight">
                           {item.name}
@@ -560,6 +850,8 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                   const isHoverTarget =
                     hoverDropTargetId === item.id && mergeSourceAppId !== item.id;
                   const isPinned = pinnedIdSet.has(item.id);
+                  const updateInfo = updatesByPackId[item.id] || null;
+                  const isUpdatingThis = updatingPackId === item.id;
 
                   return (
                     <button
@@ -628,10 +920,6 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                           longPressTriggeredRef.current = false;
                           return;
                         }
-                        if (pinEditMode) {
-                          handleTogglePin(item.id);
-                          return;
-                        }
                         if (mergeSourceAppId) {
                           if (mergeSourceAppId === item.id) {
                             setMergeSourceAppId(null);
@@ -645,25 +933,32 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                       }}
                       className="flex flex-col items-center gap-1.5 group focus:outline-none select-none"
                     >
-                      <div
-                        className={`relative ${iconBoxSize} border backdrop-blur-md flex items-center justify-center shadow-md transition-all group-active:scale-95 ${
-                          isSource
-                            ? 'ring-2 ring-white scale-105'
-                            : isHoverTarget
-                              ? 'ring-2 ring-[var(--kora-accent)] scale-105'
-                              : pinEditMode && isPinned
-                                ? 'ring-2 ring-[var(--kora-accent)]'
-                                : mergeSourceAppId
-                                  ? 'ring-1 ring-white/25'
-                                  : ''
-                        }`}
-                        style={{
-                          background: `linear-gradient(145deg, ${pack.accent}2e, ${pack.accent}14)`,
-                          borderColor: `${pack.accent}44`,
-                        }}
-                      >
-                        {renderSquircleIcon(pack, gridCols === 5 ? 'compact' : 'normal')}
-                        {isPinned ? (
+                      <div className="relative inline-flex items-center justify-center bg-transparent">
+                        {renderUnifiedAppIcon(
+                          pack,
+                          iconRenderSize,
+                          `transition-transform duration-150 group-active:scale-95 ${
+                            isSource
+                              ? `ring-2 ring-white scale-105 ${iconRingRadius}`
+                              : isHoverTarget
+                                ? `ring-2 ring-[var(--kora-accent)] scale-105 ${iconRingRadius}`
+                                : ''
+                          }`.trim()
+                        )}
+                        {updateInfo && (
+                          <span
+                            data-testid={`launcher-update-badge-${item.id}`}
+                            title={`업데이트 가능 (${updateInfo.currentVersion} → ${updateInfo.latestVersion})`}
+                            className="absolute -top-1.5 -left-1.5 w-4 h-4 rounded-full bg-emerald-500 text-white ring-2 ring-[var(--kora-bg)] flex items-center justify-center shadow-sm"
+                          >
+                            {isUpdatingThis ? (
+                              <RefreshCw className="w-2.5 h-2.5 animate-spin" strokeWidth={2.4} />
+                            ) : (
+                              <ArrowUp className="w-2.5 h-2.5" strokeWidth={2.6} />
+                            )}
+                          </span>
+                        )}
+                        {isPinned && (
                           <span
                             data-testid={`launcher-pin-badge-${item.id}`}
                             title="홈에 고정됨"
@@ -671,14 +966,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                           >
                             <Pin className="w-2.5 h-2.5" strokeWidth={2.4} />
                           </span>
-                        ) : pinEditMode ? (
-                          <span
-                            title="탭하여 홈에 고정"
-                            className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-black/35 dark:bg-white/20 text-white ring-2 ring-[var(--kora-bg)] flex items-center justify-center"
-                          >
-                            <Pin className="w-2.5 h-2.5 opacity-80" strokeWidth={2.2} />
-                          </span>
-                        ) : null}
+                        )}
                       </div>
                       <span className="text-[11.5px] font-medium text-[var(--kora-text)] truncate w-full text-center leading-tight">
                         {label}
@@ -732,6 +1020,8 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                 if (!sub) return null;
                 const subLabel = getShortLauncherAppName(sub);
                 const subPinned = pinnedIdSet.has(sub.id);
+                const subUpdate = updatesByPackId[sub.id] || null;
+                const subUpdating = updatingPackId === sub.id;
                 return (
                   <div key={sub.id} className="relative flex flex-col items-center gap-1.5">
                     <button
@@ -742,19 +1032,32 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                       }}
                       className="flex flex-col items-center gap-1.5 w-full focus:outline-none group"
                     >
-                      <div
-                        className="w-12 h-12 rounded-2xl border flex items-center justify-center transition-transform group-active:scale-95"
-                        style={{
-                          background: `linear-gradient(145deg, ${sub.accent}2e, ${sub.accent}14)`,
-                          borderColor: `${sub.accent}44`,
-                        }}
-                      >
-                        {renderSquircleIcon(sub, 'compact')}
+                      <div className="relative inline-flex items-center justify-center bg-transparent">
+                        {renderUnifiedAppIcon(
+                          sub,
+                          'launcher5',
+                          'transition-transform duration-150 group-active:scale-95'
+                        )}
                       </div>
                       <span className="text-[11px] font-medium text-[var(--kora-text)] truncate w-full text-center">
                         {subLabel}
                       </span>
                     </button>
+                    {subUpdate && (
+                      <button
+                        type="button"
+                        disabled={updatingAll || subUpdating}
+                        onClick={() => void applySingleMiniAppUpdate(sub.id)}
+                        className="h-5 px-2 rounded-full bg-emerald-500 text-white text-[10px] font-semibold inline-flex items-center gap-0.5 disabled:opacity-55"
+                      >
+                        {subUpdating ? (
+                          <RefreshCw className="w-2.5 h-2.5 animate-spin" />
+                        ) : (
+                          <ArrowUp className="w-2.5 h-2.5" strokeWidth={2.6} />
+                        )}
+                        <span>{subUpdating ? '중' : '업데이트'}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       aria-label={subPinned ? `${subLabel} 홈 고정 해제` : `${subLabel} 홈에 고정`}
@@ -790,6 +1093,167 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
             >
               폴더 풀기
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Unified Home Pinned Apps Editor Modal (Add / Replace / Reorder up to 6) */}
+      {pinEditorOpen && (
+        <div
+          data-testid="home-pin-editor-modal"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => {
+            setPinEditorOpen(false);
+            setPinLimitHint(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="홈 고정앱 편집"
+            className="w-full sm:max-w-md max-h-[82dvh] rounded-t-3xl sm:rounded-3xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3.5 border-b border-[var(--kora-border)] flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Pin className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
+                <h2 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">
+                  홈 고정앱 편집
+                </h2>
+                <span className="text-xs font-semibold text-[var(--kora-accent-text)] tabular-nums shrink-0">
+                  {pinnedApps.length}/{MAX_HOME_PINNED_APPS}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPinEditorOpen(false);
+                  setPinLimitHint(null);
+                }}
+                className="h-8 px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold shrink-0"
+              >
+                완료
+              </button>
+            </div>
+
+            {pinLimitHint && (
+              <div className="px-4 pt-3">
+                <p className="rounded-xl px-3 py-2 text-xs text-amber-700 dark:text-amber-300 bg-amber-500/12 border border-amber-500/30 font-medium">
+                  {pinLimitHint}
+                </p>
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto p-4 pb-[max(1.25rem,var(--safe-bottom))] space-y-4">
+              {pinnedApps.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold text-[var(--kora-text-secondary)] px-0.5">
+                    홈 화면 표시 순서 (최대 {MAX_HOME_PINNED_APPS}개)
+                  </p>
+                  {pinnedApps.map((pack, idx) => (
+                    <div
+                      key={pack.id}
+                      data-testid={`home-pin-order-${pack.id}`}
+                      className="w-full px-3 py-2 rounded-2xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)]/50 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <span className="w-4 text-[11px] font-bold text-[var(--kora-accent-text)] tabular-nums text-center shrink-0">
+                          {idx + 1}
+                        </span>
+                        {renderUnifiedAppIcon(pack, 'vault')}
+                        <span className="text-[13px] font-semibold text-[var(--kora-text)] truncate">
+                          {getShortLauncherAppName(pack)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          aria-label={`${pack.name} 위로 이동`}
+                          onClick={() => handleMovePinnedOrder(pack.id, -1)}
+                          className="w-7 h-7 rounded-lg bg-black/[0.06] dark:bg-white/[0.08] text-[var(--kora-text-secondary)] flex items-center justify-center disabled:opacity-35"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === pinnedApps.length - 1}
+                          aria-label={`${pack.name} 아래로 이동`}
+                          onClick={() => handleMovePinnedOrder(pack.id, 1)}
+                          className="w-7 h-7 rounded-lg bg-black/[0.06] dark:bg-white/[0.08] text-[var(--kora-text-secondary)] flex items-center justify-center disabled:opacity-35"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`${pack.name} 고정 해제`}
+                          onClick={() => handleTogglePin(pack.id, true)}
+                          className="h-7 px-2 rounded-lg bg-rose-500/12 text-rose-500 text-[11px] font-semibold"
+                        >
+                          해제
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <p className="text-[11px] text-[var(--kora-text-muted)] px-0.5">
+                  설치된 미니앱을 탭해 홈 화면 고정앱(최대 {MAX_HOME_PINNED_APPS}개)을 추가하거나 교체하세요.
+                </p>
+                {installedPacks.map((pack) => {
+                  const isPinned = pinnedIdSet.has(pack.id);
+                  return (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      data-testid={`home-pin-option-${pack.id}`}
+                      aria-pressed={isPinned}
+                      onClick={() => handleTogglePin(pack.id, true)}
+                      className={`w-full px-3 py-2.5 rounded-2xl border flex items-center justify-between gap-3 text-left transition-colors ${
+                        isPinned
+                          ? 'bg-[var(--kora-accent-soft)]/60 border-[var(--kora-accent-border)]'
+                          : 'bg-black/[0.02] dark:bg-white/[0.03] border-[var(--kora-border)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        {renderUnifiedAppIcon(pack, 'vault')}
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13.5px] font-semibold text-[var(--kora-text)] truncate">
+                            {pack.name}
+                          </p>
+                          {pack.subtitle && (
+                            <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
+                              {pack.subtitle}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <span
+                        className={`h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 ${
+                          isPinned
+                            ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                            : 'bg-black/[0.06] dark:bg-white/[0.08] text-[var(--kora-text-secondary)]'
+                        }`}
+                      >
+                        {isPinned ? (
+                          <>
+                            <Check className="w-3 h-3" strokeWidth={2.5} />
+                            <span>고정됨</span>
+                          </>
+                        ) : (
+                          <>
+                            <Pin className="w-3 h-3" />
+                            <span>고정</span>
+                          </>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       )}

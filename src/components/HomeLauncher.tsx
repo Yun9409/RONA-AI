@@ -1,13 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Check,
   ChevronRight,
   Clock,
   Grid2x2,
   MessageSquarePlus,
-  Pin,
   Settings,
-  SlidersHorizontal,
   Users,
   X,
 } from 'lucide-react';
@@ -28,12 +25,10 @@ import {
   loadMiniAppLauncherState,
   MAX_HOME_PINNED_APPS,
   resolveHomePinnedPacks,
-  saveMiniAppLauncherState,
-  toggleHomePinnedApp,
 } from '../utils/miniAppLauncherStore';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { getAvatarImageStyle } from './CharacterAvatar';
-import { CartridgeIcon, WorkspaceBrandIcon } from './CartridgeIcon';
+import { WorkspaceBrandIcon, WorkspaceOutlineIcon } from './CartridgeIcon';
 
 export interface LaunchOrigin {
   x: number;
@@ -108,15 +103,9 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
   onLaunchCartridge,
 }) => {
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [pinEditorOpen, setPinEditorOpen] = useState(false);
-  const [pinLimitHint, setPinLimitHint] = useState<string | null>(null);
   const [launcherState, setLauncherState] = useState(() => loadMiniAppLauncherState());
 
-  useOverlayBackHandler(pinEditorOpen, () => {
-    setPinEditorOpen(false);
-    setPinLimitHint(null);
-  });
-  useOverlayBackHandler(historyOpen && !pinEditorOpen, () => setHistoryOpen(false));
+  useOverlayBackHandler(historyOpen, () => setHistoryOpen(false));
 
   useEffect(() => {
     const syncLauncher = () => setLauncherState(loadMiniAppLauncherState());
@@ -139,20 +128,6 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
     () => resolveHomePinnedPacks(launcherState, installedUserApps, MAX_HOME_PINNED_APPS),
     [launcherState, installedUserApps]
   );
-
-  const pinnedIdSet = useMemo(() => new Set(pinnedApps.map((p) => p.id)), [pinnedApps]);
-
-  const handleToggleHomePin = (appId: string) => {
-    const res = toggleHomePinnedApp(launcherState, appId, installedUserApps);
-    if (res.limitReached) {
-      setPinLimitHint('최대 5개까지 고정할 수 있습니다. 기존 고정앱을 먼저 해제해 주세요.');
-      return;
-    }
-    setPinLimitHint(null);
-    setLauncherState(res.state);
-    saveMiniAppLauncherState(res.state);
-    window.dispatchEvent(new Event('rona:launcher-layout-changed'));
-  };
 
   const recentConversations = useMemo(() => {
     const charMap = new Map(characters.map((c) => [c.id, c]));
@@ -274,9 +249,9 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
             </p>
           </div>
 
-          {/* 3 & 4. Pinned Apps Row (+ Inline Edit Button) + 3 Balanced 56px Glass Menu Bars */}
+          {/* 3 & 4. Pinned Apps Row (Max 6, Unified Transparent Squircle Icons) + 3 Balanced 56px Glass Menu Bars */}
           <div className="space-y-5 shrink-0">
-            {installedUserApps.length > 0 && (
+            {pinnedApps.length > 0 && (
               <div
                 data-testid="home-pinned-apps"
                 aria-label="고정된 미니앱"
@@ -296,57 +271,35 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                       type="button"
                       data-testid={`home-pinned-${pack.id}`}
                       onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
-                      className="flex flex-col items-center gap-1.5 group w-[50px] sm:w-[56px] shrink-0 focus:outline-none"
+                      className="flex flex-col items-center gap-1.5 group w-[48px] min-[390px]:w-[52px] sm:w-[56px] shrink-0 focus:outline-none"
                     >
-                      <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl rona-glass-interactive flex items-center justify-center overflow-hidden">
-                        {useDedicatedIcon && dedicatedIconSrc ? (
-                          <WorkspaceBrandIcon
-                            src={dedicatedIconSrc}
-                            variant={
-                              pack.kind === 'builtin_sd_studio' || pack.id === 'pack-sd-studio'
-                                ? 'lana'
-                                : 'risu'
-                            }
-                            size="nav"
-                          />
-                        ) : pack.iconDataUrl ? (
-                          <img
-                            src={pack.iconDataUrl}
-                            alt={shortLabel}
-                            className="w-6 h-6 sm:w-7 sm:h-7 object-contain select-none"
-                          />
-                        ) : (
-                          <span style={{ color: badge.bg }}>
-                            <CartridgeIcon icon={pack.icon} className="w-5 h-5" />
-                          </span>
-                        )}
-                      </div>
+                      {useDedicatedIcon && dedicatedIconSrc ? (
+                        <WorkspaceBrandIcon
+                          src={dedicatedIconSrc}
+                          variant={
+                            pack.kind === 'builtin_sd_studio' || pack.id === 'pack-sd-studio'
+                              ? 'lana'
+                              : 'risu'
+                          }
+                          size="featured"
+                          alt={shortLabel}
+                          className="transition-transform duration-150 group-active:scale-95"
+                        />
+                      ) : (
+                        <WorkspaceOutlineIcon
+                          accent={badge.bg}
+                          size="featured"
+                          icon={pack.icon}
+                          customImageSrc={pack.iconDataUrl}
+                          className="transition-transform duration-150 group-active:scale-95"
+                        />
+                      )}
                       <span className="text-[10.5px] font-medium text-[var(--kora-text-secondary)] group-hover:text-[var(--kora-text)] truncate w-full text-center leading-tight">
                         {shortLabel}
                       </span>
                     </button>
                   );
                 })}
-
-                {/* Quick Home Pinned Apps Edit (Swap) Button */}
-                <button
-                  type="button"
-                  data-testid="home-pin-edit-btn"
-                  aria-label="고정앱 편집"
-                  title="홈 고정앱 편집 (최대 5개)"
-                  onClick={() => {
-                    setPinLimitHint(null);
-                    setPinEditorOpen(true);
-                  }}
-                  className="flex flex-col items-center gap-1.5 group w-[50px] sm:w-[56px] shrink-0 focus:outline-none"
-                >
-                  <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl rona-glass-interactive border border-dashed border-[var(--kora-border-strong)] flex items-center justify-center text-[var(--kora-text-secondary)] group-hover:text-[var(--kora-accent-text)]">
-                    <SlidersHorizontal className="w-4 h-4" strokeWidth={1.9} />
-                  </div>
-                  <span className="text-[10.5px] font-medium text-[var(--kora-text-muted)] group-hover:text-[var(--kora-text)] truncate w-full text-center leading-tight">
-                    {pinnedApps.length === 0 ? '고정 추가' : '편집'}
-                  </span>
-                </button>
               </div>
             )}
 
@@ -406,140 +359,6 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Home Pinned Apps Quick Editor Modal */}
-      {pinEditorOpen && (
-        <div
-          data-testid="home-pin-editor-modal"
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => {
-            setPinEditorOpen(false);
-            setPinLimitHint(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="홈 고정앱 편집"
-            className="w-full sm:max-w-md max-h-[78dvh] rounded-t-3xl sm:rounded-3xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-4 py-3.5 border-b border-[var(--kora-border)] flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <Pin className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
-                <h2 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">
-                  홈 고정앱 편집
-                </h2>
-                <span className="text-xs font-semibold text-[var(--kora-accent-text)] tabular-nums shrink-0">
-                  {pinnedApps.length}/{MAX_HOME_PINNED_APPS}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setPinEditorOpen(false);
-                  setPinLimitHint(null);
-                }}
-                className="h-8 px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold shrink-0"
-              >
-                완료
-              </button>
-            </div>
-
-            {pinLimitHint && (
-              <div className="px-4 pt-3">
-                <p className="rounded-xl px-3 py-2 text-xs text-amber-700 dark:text-amber-300 bg-amber-500/12 border border-amber-500/30 font-medium">
-                  {pinLimitHint}
-                </p>
-              </div>
-            )}
-
-            <div className="flex-1 overflow-y-auto p-4 pb-[max(1.25rem,var(--safe-bottom))] space-y-1.5">
-              <p className="text-[11px] text-[var(--kora-text-muted)] px-0.5 pb-1">
-                설치된 미니앱을 탭해 홈 화면 고정앱(최대 5개)을 즉시 교체하세요.
-              </p>
-              {installedUserApps.map((pack) => {
-                const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
-                const dedicatedIconSrc = getBuiltinCartridgeIconPath(pack);
-                const useDedicatedIcon =
-                  Boolean(dedicatedIconSrc) &&
-                  (!pack.iconDataUrl || pack.iconDataUrl === dedicatedIconSrc);
-                const shortLabel = getShortLauncherAppName(pack);
-                const isPinned = pinnedIdSet.has(pack.id);
-                return (
-                  <button
-                    key={pack.id}
-                    type="button"
-                    data-testid={`home-pin-option-${pack.id}`}
-                    aria-pressed={isPinned}
-                    onClick={() => handleToggleHomePin(pack.id)}
-                    className={`w-full px-3 py-2.5 rounded-2xl border flex items-center justify-between gap-3 text-left transition-colors ${
-                      isPinned
-                        ? 'bg-[var(--kora-accent-soft)]/60 border-[var(--kora-accent-border)]'
-                        : 'bg-black/[0.02] dark:bg-white/[0.03] border-[var(--kora-border)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <div className="w-10 h-10 rounded-xl rona-glass-interactive flex items-center justify-center shrink-0 overflow-hidden">
-                        {useDedicatedIcon && dedicatedIconSrc ? (
-                          <WorkspaceBrandIcon
-                            src={dedicatedIconSrc}
-                            variant={
-                              pack.kind === 'builtin_sd_studio' || pack.id === 'pack-sd-studio'
-                                ? 'lana'
-                                : 'risu'
-                            }
-                            size="nav"
-                          />
-                        ) : pack.iconDataUrl ? (
-                          <img
-                            src={pack.iconDataUrl}
-                            alt={shortLabel}
-                            className="w-6 h-6 object-contain select-none"
-                          />
-                        ) : (
-                          <span style={{ color: badge.bg }}>
-                            <CartridgeIcon icon={pack.icon} className="w-4.5 h-4.5" />
-                          </span>
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[13.5px] font-semibold text-[var(--kora-text)] truncate">
-                          {pack.name}
-                        </p>
-                        {pack.subtitle && (
-                          <p className="text-[11px] text-[var(--kora-text-muted)] truncate">
-                            {pack.subtitle}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                    <span
-                      className={`h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 ${
-                        isPinned
-                          ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
-                          : 'bg-black/[0.06] dark:bg-white/[0.08] text-[var(--kora-text-secondary)]'
-                      }`}
-                    >
-                      {isPinned ? (
-                        <>
-                          <Check className="w-3 h-3" strokeWidth={2.5} />
-                          <span>고정됨</span>
-                        </>
-                      ) : (
-                        <>
-                          <Pin className="w-3 h-3" />
-                          <span>고정</span>
-                        </>
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Recent Chat History Glass Modal */}
       {historyOpen && (

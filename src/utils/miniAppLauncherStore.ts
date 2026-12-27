@@ -14,7 +14,7 @@ export interface MiniAppLauncherState {
 }
 
 export const MINIAPP_LAUNCHER_STORAGE_KEY = 'rona_miniapp_launcher_v1';
-export const MAX_HOME_PINNED_APPS = 5;
+export const MAX_HOME_PINNED_APPS = 6;
 
 const DEFAULT_PIN_PRIORITY: ReadonlyArray<string> = [
   'pack-voice-studio',
@@ -231,7 +231,7 @@ export function reconcileLauncherItems(
 }
 
 /**
- * Resolves the Home 1-row pinned apps (max 5), preserving user pin/unpin choices
+ * Resolves the Home 1-row pinned apps (max 6), preserving user pin/unpin choices
  * and never forcibly pinning server/hardware acceleration items.
  */
 export function resolveHomePinnedPacks(
@@ -401,4 +401,162 @@ export function toggleHomePinnedApp(
       unpinnedAppIds: state.unpinnedAppIds.filter((id) => id !== appId),
     },
   };
+}
+
+export function moveHomePinnedApp(
+  state: MiniAppLauncherState,
+  appId: string,
+  direction: -1 | 1,
+  installedPacks: KoraCartridge[]
+): MiniAppLauncherState {
+  const currentPinned = resolveHomePinnedPacks(state, installedPacks).map((p) => p.id);
+  const idx = currentPinned.indexOf(appId);
+  if (idx < 0) return state;
+  const targetIdx = idx + direction;
+  if (targetIdx < 0 || targetIdx >= currentPinned.length) return state;
+  const nextPinned = [...currentPinned];
+  const [moved] = nextPinned.splice(idx, 1);
+  nextPinned.splice(targetIdx, 0, moved);
+  return {
+    ...state,
+    pinnedAppIds: nextPinned,
+    unpinnedAppIds: state.unpinnedAppIds.filter((id) => id !== appId),
+  };
+}
+
+export interface MiniAppUpdateDescriptor {
+  packId: string;
+  kind: 'module' | 'tag_data' | 'risu';
+  moduleId?: string;
+  currentVersion: string;
+  latestVersion: string;
+  catalogIndex?: number;
+}
+
+function cleanSemverLite(v?: string): string {
+  return String(v || '').trim().replace(/^v/i, '');
+}
+
+function compareSemverLite(a: string, b: string): number {
+  const pa = cleanSemverLite(a).split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = cleanSemverLite(b).split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i += 1) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da !== db) return da > db ? 1 : -1;
+  }
+  return 0;
+}
+
+const DEFAULT_SLOT_BY_PACK_ID: Record<string, string> = {
+  'pack-sd-studio': 'lana',
+  'pack-rpgmaker': 'game-player',
+  'pack-locale': 'encoding-fix',
+  'pack-media': 'media-player',
+  'pack-voice-studio': 'voice-studio',
+  'pack-aicore': 'aicore-lab',
+  'pack-agents': 'agent-hub',
+  'pack-webui': 'webui-studio',
+  'pack-tag-dict': 'tag_dict',
+};
+
+/**
+ * Resolves available updates for each installed user mini-app directly by pack ID
+ * so MiniAppsLauncherView can show badges, a header update-all button, and single-app updates
+ * without forcing the user into the Store.
+ */
+export function resolveInstalledMiniAppUpdates(input: {
+  installedPacks: KoraCartridge[];
+  installedModules: ReadonlyArray<{
+    moduleId: string;
+    packId?: string;
+    slot?: string | null;
+    activeVersion: string;
+  }>;
+  catalogEntries: ReadonlyArray<{
+    id: string;
+    slot?: string | null;
+    latestVersion: string;
+    downloadUrl?: string;
+    repo?: string;
+  }>;
+  tagDataHasUpdate?: boolean;
+  tagDataLatestVersion?: string;
+  risuHasUpdate?: boolean;
+  risuCurrentShortSha?: string;
+  risuLatestShortSha?: string;
+}): Record<string, MiniAppUpdateDescriptor> {
+  const out: Record<string, MiniAppUpdateDescriptor> = {};
+  const moduleById = new Map(input.installedModules.map((m) => [m.moduleId, m]));
+  const moduleByPackId = new Map(
+    input.installedModules.filter((m) => m.packId).map((m) => [m.packId!, m])
+  );
+  const moduleBySlot = new Map(
+    input.installedModules.filter((m) => m.slot).map((m) => [String(m.slot), m])
+  );
+
+  for (const pack of input.installedPacks) {
+    if (pack.id === 'pack-risu' || pack.kind === 'builtin_risu') {
+      if (input.risuHasUpdate) {
+        out[pack.id] = {
+          packId: pack.id,
+          kind: 'risu',
+          currentVersion: input.risuCurrentShortSha || '현재',
+          latestVersion: input.risuLatestShortSha || '최신',
+        };
+      }
+      continue;
+    }
+
+    const slot = DEFAULT_SLOT_BY_PACK_ID[pack.id];
+    const installedMod =
+      (pack.ronaModuleId ? moduleById.get(pack.ronaModuleId) : undefined) ||
+      moduleByPackId.get(pack.id) ||
+      (slot ? moduleBySlot.get(slot) : undefined);
+
+    if (!installedMod) continue;
+
+    const catalogIndex = input.catalogEntries.findIndex(
+      (c) =>
+        c.id === installedMod.moduleId ||
+        (Boolean(installedMod.slot) && c.slot === installedMod.slot)
+    );
+    const catalogEntry = catalogIndex >= 0 ? input.catalogEntries[catalogIndex] : undefined;
+    const latestVer = catalogEntry ? cleanSemverLite(catalogEntry.latestVersion) : '';
+    const activeVer = cleanSemverLite(installedMod.activeVersion);
+
+    if (
+      catalogEntry &&
+      (catalogEntry.downloadUrl || catalogEntry.repo) &&
+      latestVer &&
+      compareSemverLite(latestVer, activeVer) > 0
+    ) {
+      out[pack.id] = {
+        packId: pack.id,
+        kind: 'module',
+        moduleId: installedMod.moduleId,
+        currentVersion: activeVer || installedMod.activeVersion,
+        latestVersion: latestVer,
+        catalogIndex,
+      };
+      continue;
+    }
+
+    if (
+      (installedMod.moduleId === 'rona-mod-tag-dict' || installedMod.slot === 'tag_dict') &&
+      input.tagDataHasUpdate
+    ) {
+      out[pack.id] = {
+        packId: pack.id,
+        kind: 'tag_data',
+        moduleId: installedMod.moduleId,
+        currentVersion: activeVer || installedMod.activeVersion,
+        latestVersion: input.tagDataLatestVersion || '최신 데이터',
+        catalogIndex: catalogIndex >= 0 ? catalogIndex : undefined,
+      };
+    }
+  }
+
+  return out;
 }

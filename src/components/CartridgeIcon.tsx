@@ -2,38 +2,88 @@ import React from 'react';
 import type { CartridgeIconKey } from '../types/cartridge';
 
 export type WorkspaceBrandVariant = 'risu' | 'lana';
-export type WorkspaceBrandIconSize = 'featured' | 'tile' | 'vault' | 'nav';
+export type WorkspaceBrandIconSize =
+  | 'featured'
+  | 'tile'
+  | 'vault'
+  | 'nav'
+  | 'launcher4'
+  | 'launcher5'
+  | 'mini';
 
 interface WorkspaceBrandIconProps {
   src: string;
   variant: WorkspaceBrandVariant;
   size?: WorkspaceBrandIconSize;
   alt?: string;
+  className?: string;
 }
 
 const BRAND_ICON_SIZE: Record<WorkspaceBrandIconSize, string> = {
+  launcher4: 'w-14 h-14',
+  launcher5: 'w-12 h-12',
   featured: 'w-11 h-11 sm:w-12 sm:h-12',
   tile: 'w-10 h-10 sm:w-11 sm:h-11',
   vault: 'w-10 h-10',
   nav: 'w-9 h-9',
+  mini: 'w-full h-full',
 };
 
+const RISU_ACCENT = '#4285F4';
+
+const RisuConeSymbol: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.85}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden={true}
+  >
+    <path d="M12 3.8 4.4 16.5c0 2 3.4 3.5 7.6 3.5s7.6-1.5 7.6-3.5L12 3.8Z" />
+    <path d="M12 3.8 15 19.6" />
+  </svg>
+);
+
 /**
- * Transparent brand icon container for raster icons (RisuAI and Lana).
- * Renders without opaque backdrop, outer border, shadow, or padding so
- * the image's alpha transparency shows directly over tiles and waves.
+ * Transparent brand icon container aligned with the Arona/Plana ribbon icon spec:
+ * - Lana: renders the transparent pink-squircle ribbon PNG 1:1 with zero outer box/padding.
+ * - RisuAI: renders a matching colored squircle outline + transparent interior + centered cone symbol.
  */
 export const WorkspaceBrandIcon: React.FC<WorkspaceBrandIconProps> = ({
   src,
   variant,
   size = 'featured',
   alt = '',
+  className = '',
 }) => {
+  if (variant === 'risu') {
+    const layout = OUTLINE_ICON_LAYOUT[size];
+    return (
+      <span
+        data-workspace-brand="risu"
+        data-brand-size={size}
+        aria-label={alt || undefined}
+        className={`${layout.frame} inline-flex items-center justify-center shrink-0 box-border bg-transparent ${className}`.trim()}
+        style={{
+          backgroundColor: 'transparent',
+          border: `${layout.borderWidth} solid ${RISU_ACCENT}`,
+          color: RISU_ACCENT,
+          boxSizing: 'border-box',
+        }}
+      >
+        <RisuConeSymbol className={layout.glyph} />
+      </span>
+    );
+  }
+
   return (
     <span
       data-workspace-brand={variant}
       data-brand-size={size}
-      className={`${BRAND_ICON_SIZE[size]} inline-flex items-center justify-center shrink-0 box-border bg-transparent`}
+      className={`${BRAND_ICON_SIZE[size]} inline-flex items-center justify-center shrink-0 box-border bg-transparent ${className}`.trim()}
       style={{ backgroundColor: 'transparent' }}
     >
       <img
@@ -65,6 +115,16 @@ const OUTLINE_ICON_LAYOUT: Record<
     glyph: string;
   }
 > = {
+  launcher4: {
+    frame: 'w-14 h-14 rounded-[14px]',
+    borderWidth: '2.25px',
+    glyph: 'w-6 h-6',
+  },
+  launcher5: {
+    frame: 'w-12 h-12 rounded-[12px]',
+    borderWidth: '2px',
+    glyph: 'w-5 h-5',
+  },
   featured: {
     frame: 'w-11 h-11 sm:w-12 sm:h-12 rounded-[11px] sm:rounded-[12px]',
     borderWidth: '2px',
@@ -84,6 +144,11 @@ const OUTLINE_ICON_LAYOUT: Record<
     frame: 'w-9 h-9 rounded-[9px]',
     borderWidth: '1.75px',
     glyph: 'w-4 h-4',
+  },
+  mini: {
+    frame: 'w-full h-full rounded-[5px]',
+    borderWidth: '1.25px',
+    glyph: 'w-3 h-3',
   },
 };
 

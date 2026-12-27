@@ -97,7 +97,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_model_hub',
     icon: 'hub',
     accent: '#EC4899',
-    mounted: false,
+    mounted: true,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -110,7 +110,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_presets',
     icon: 'sliders',
     accent: '#0D9488',
-    mounted: false,
+    mounted: true,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -136,7 +136,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_group',
     icon: 'users',
     accent: '#10B981',
-    mounted: false,
+    mounted: true,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -149,7 +149,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_workshop',
     icon: 'book',
     accent: '#F59E0B',
-    mounted: false,
+    mounted: true,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -162,7 +162,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_image',
     icon: 'image',
     accent: '#38BDF8',
-    mounted: false,
+    mounted: true,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -201,7 +201,7 @@ export const BUILTIN_CARTRIDGES: KoraCartridge[] = [
     kind: 'builtin_ltm',
     icon: 'constellation',
     accent: '#8B5CF6',
-    mounted: false,
+    mounted: true,
     builtin: true,
     createdAt: 'builtin',
   },
@@ -407,6 +407,27 @@ function mergeCartridgesList(savedList: KoraCartridge[]): KoraCartridge[] {
         chatEntry.mounted = true;
       }
       localStorage.setItem('rona_home_chat_demoted_v1', '1');
+    }
+  } catch {
+    // ignore storage errors
+  }
+  // One-time migration: ensure restored built-in core workspaces mount automatically for upgrading profiles
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('rona_core_restored_builtin_v1') !== '1') {
+      const restoredCoreIds = new Set([
+        'pack-workshop',
+        'pack-presets',
+        'pack-model-hub',
+        'pack-ltm',
+        'pack-image',
+        'pack-group',
+      ]);
+      for (const entry of merged) {
+        if (restoredCoreIds.has(entry.id) && !entry.mounted) {
+          entry.mounted = true;
+        }
+      }
+      localStorage.setItem('rona_core_restored_builtin_v1', '1');
     }
   } catch {
     // ignore storage errors
@@ -657,13 +678,6 @@ export const OTA_SLOT_BY_BUILTIN_PACK_ID: Record<string, import('../sdk/ronaSdkT
   'pack-agents': 'agent-hub',
   'pack-webui': 'webui-studio',
   'pack-tag-dict': 'tag_dict',
-  'pack-workshop': 'workshop',
-  'pack-model-hub': 'model_hub',
-  'pack-image': 'gallery',
-  'pack-group': 'group_chat',
-  'pack-ltm': 'memory_docs',
-  'pack-presets': 'presets',
-  'pack-server-hub': 'device_sync',
 };
 
 export function filterVisibleOtaSlotCartridges(
@@ -726,7 +740,7 @@ const CONCISE_MODULE_ID_SUBTITLES: Record<string, string> = {
   'rona-mod-media': '오프라인 재생 · 실시간 자막',
   'rona-mod-game': '게임 실행 · 실시간 번역',
   'rona-mod-encoding': '깨진 글자 · 파일명 복구',
-  'rona-mod-voice-studio': '무료 음성 복제 · 일레븐랩스 · 오프라인 화자',
+  'rona-mod-voice-studio': '내 목소리 · 일레븐랩스 · 오프라인 화자',
   'rona-mod-aicore-lab': 'Gemini Nano · 온디바이스 보조 도구',
   'rona-mod-agent-hub': '맞춤 에이전트 · 스킬 스튜디오',
   'rona-mod-webui-studio': 'ComfyUI · Forge 원격 연결',

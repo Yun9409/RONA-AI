@@ -1053,8 +1053,8 @@ export async function handleDomainExtensionRpc(
                   savedFilePath: savedPath,
                   name: res.voice.name,
                   message: savedPath
-                    ? `무료 샘플을 PC 보이스 보관함에 저장했습니다. (${savedPath})`
-                    : '무료 샘플을 PC 보이스 보관함에 저장했습니다.',
+                    ? `샘플을 PC 보이스 보관함에 저장했습니다. (${savedPath})`
+                    : '샘플을 PC 보이스 보관함에 저장했습니다.',
                 },
               };
             }
@@ -1166,8 +1166,8 @@ export async function handleDomainExtensionRpc(
             savedFilePath,
             name: reg.localRecord.name,
             message: savedFilePath
-              ? `무료 샘플을 기기 보이스 보관함에 저장했습니다. (${savedFilePath})`
-              : '무료 샘플을 기기 보이스 보관함에 저장했습니다.',
+              ? `샘플을 기기 보이스 보관함에 저장했습니다. (${savedFilePath})`
+              : '샘플을 기기 보이스 보관함에 저장했습니다.',
           },
         };
       }

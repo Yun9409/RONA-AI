@@ -487,6 +487,27 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
   };
 
   const mergedOtaRows = useMemo(() => {
+    const excludedIds = new Set([
+      'rona-mod-device-sync',
+      'rona-mod-hw-accel',
+      'rona-mod-workshop',
+      'rona-mod-presets',
+      'rona-mod-model-hub',
+      'rona-mod-gallery',
+      'rona-mod-group-chat',
+      'rona-mod-memory-docs',
+    ]);
+    const excludedSlots = new Set([
+      'device_sync',
+      'workshop',
+      'presets',
+      'model_hub',
+      'model-hub',
+      'gallery',
+      'group_chat',
+      'memory_docs',
+      'memory-docs',
+    ]);
     const map = new Map<
       string,
       {
@@ -496,21 +517,13 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
       }
     >();
     for (const c of otaCatalog) {
-      if (
-        c.id === 'rona-mod-device-sync' ||
-        c.id === 'rona-mod-hw-accel' ||
-        c.slot === 'device_sync'
-      ) {
+      if (excludedIds.has(c.id) || (c.slot && excludedSlots.has(c.slot))) {
         continue;
       }
       map.set(c.id, { id: c.id, catalog: c });
     }
     for (const inst of installedModules) {
-      if (
-        inst.moduleId === 'rona-mod-device-sync' ||
-        inst.moduleId === 'rona-mod-hw-accel' ||
-        inst.slot === 'device_sync'
-      ) {
+      if (excludedIds.has(inst.moduleId) || (inst.slot && excludedSlots.has(inst.slot))) {
         continue;
       }
       const cur = map.get(inst.moduleId);

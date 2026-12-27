@@ -860,7 +860,7 @@ async function synthesizeAndPlaySingleText(
     }
     if (!zonosStatus?.ready && !zonosStatus?.installed) {
       throw new Error(
-        '무료 목소리 모델(ZONOS3-Mini)이 아직 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 내려받아 주세요.'
+        '온디바이스 목소리 모델(ZONOS3-Mini)이 아직 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 내려받아 주세요.'
       );
     }
     const voiceKey = resolved.localVoiceBlobId || resolved.voiceBankId || character?.id || 'default_voice';
@@ -904,12 +904,12 @@ async function synthesizeAndPlaySingleText(
     return;
   }
 
-  // 1.5) Android 기기 내 ZONOS3-Mini 무료 목소리 합성
+  // 1.5) Android 기기 내 ZONOS3-Mini 온디바이스 목소리 합성
   if (resolved.route === 'ondevice_zonos3_clone') {
     const ok = await runOndeviceZonosClone();
     if (ok) return;
     throw new Error(
-      '무료 목소리 기기 합성은 Android 앱에서 지원됩니다. PC 연결 또는 일레븐랩스 목소리를 사용해 주세요.'
+      '온디바이스 목소리 합성은 Android 앱에서 지원됩니다. PC 연결 또는 일레븐랩스 목소리를 사용해 주세요.'
     );
   }
 
@@ -927,7 +927,7 @@ async function synthesizeAndPlaySingleText(
           return;
         }
         throw new Error(
-          '내 목소리를 재생하려면 무료 목소리 모델을 내려받거나 PC 연결을 확인해 주세요.'
+          '내 목소리를 재생하려면 온디바이스 목소리 모델을 내려받거나 PC 연결을 확인해 주세요.'
         );
       }
     } else {
@@ -992,7 +992,7 @@ async function synthesizeAndPlaySingleText(
     }
     if (explicitCloned) {
       throw new Error(
-        '선택한 목소리를 재생할 수 없습니다. 무료 목소리 모델을 설치하거나 PC 연결·일레븐랩스 설정을 확인해 주세요.'
+        '선택한 목소리를 재생할 수 없습니다. 온디바이스 목소리 모델을 설치하거나 PC 연결·일레븐랩스 설정을 확인해 주세요.'
       );
     }
   }

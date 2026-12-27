@@ -428,6 +428,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   chatFontSize: 15,
   chatLineHeight: 1.65,
   chatBubbleWidth: 'normal',
+  chatViewMode: 'bubble',
   showMessageTimestamps: true,
   showModelBadge: true,
   enterToSend: true,

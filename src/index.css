@@ -771,14 +771,16 @@
   -webkit-backdrop-filter: blur(12px);
 }
 
-/* Surface-First Card with 1px hairline border & subtle top inset highlight */
+/* Surface-First Card with Arona/Plana Aurora Glass & 1px hairline border */
 .kora-surface,
 .kora-surface-card,
 .kora-glass-card {
   position: relative;
-  background-color: var(--kora-surface);
-  border: 1px solid var(--kora-border);
+  background-color: var(--rona-glass-bg);
+  border: 1px solid var(--rona-glass-border);
   box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   transition:
     background-color 160ms var(--ease-out),
     border-color 160ms var(--ease-out);
@@ -920,13 +922,6 @@
   }
 }
 
-:root:not(.dark) .kora-btn-primary {
-  background-color: #0369A1;
-}
-:root:not(.dark) .kora-btn-primary:hover:not(:disabled) {
-  background-color: #0284C7;
-}
-
 .kora-btn-primary:active:not(:disabled) {
   transform: scale(0.97);
 }
@@ -1032,7 +1027,10 @@
 
 /* Mobile WebView RAM & Thermal Optimization */
 @media (max-width: 768px) {
-  .kora-header {
+  .kora-header,
+  .kora-surface,
+  .kora-surface-card,
+  .kora-glass-card {
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
   }
@@ -1570,6 +1568,9 @@
   :root[data-sd-generating="true"] .kora-header,
   :root[data-sd-generating="true"] .kora-glass-bar,
   :root[data-sd-generating="true"] .kora-composer-bar,
+  :root[data-sd-generating="true"] .kora-surface,
+  :root[data-sd-generating="true"] .kora-surface-card,
+  :root[data-sd-generating="true"] .kora-glass-card,
   :root[data-sd-generating="true"] .rona-glass-card,
   :root[data-sd-generating="true"] .rona-glass-interactive {
     backdrop-filter: none !important;

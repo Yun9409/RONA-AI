@@ -37,6 +37,7 @@ import {
 const NavigationDrawer = lazy(() =>
   import('./components/AppShellNav').then((m) => ({ default: m.NavigationDrawer }))
 );
+import type { WorkshopTab } from './components/CharacterWorkshopView';
 import type { SettingsSectionTab } from './components/EngineSettingsView';
 import {
   DROPLET_RIPPLE_CLEANUP_MS,
@@ -79,6 +80,18 @@ const RisuFullMiniApp = lazy(() =>
 const ChatWorkspace = lazy(() =>
   import('./components/ChatWorkspace').then((m) => ({ default: m.ChatWorkspace }))
 );
+const GroupChatView = lazy(() =>
+  import('./components/GroupChatView').then((m) => ({ default: m.GroupChatView }))
+);
+const LtmConstellationView = lazy(() =>
+  import('./components/LtmConstellationView').then((m) => ({ default: m.LtmConstellationView }))
+);
+const UnifiedGalleryView = lazy(() =>
+  import('./components/UnifiedGalleryView').then((m) => ({ default: m.UnifiedGalleryView }))
+);
+const CharacterWorkshopView = lazy(() =>
+  import('./components/CharacterWorkshopView').then((m) => ({ default: m.CharacterWorkshopView }))
+);
 const QuickModelRoutingSheet = lazy(() =>
   import('./components/QuickModelRoutingSheet').then((m) => ({ default: m.QuickModelRoutingSheet }))
 );
@@ -95,6 +108,15 @@ const RonaBackgroundModulesHost = lazy(() =>
   import('./components/CustomPackRunner').then((m) => ({
     default: m.RonaBackgroundModulesHost,
   }))
+);
+const PresetManagerView = lazy(() =>
+  import('./components/PresetManagerView').then((m) => ({ default: m.PresetManagerView }))
+);
+const ModelHubView = lazy(() =>
+  import('./components/ModelHubPanel').then((m) => ({ default: m.ModelHubView }))
+);
+const ServerHubView = lazy(() =>
+  import('./components/ServerHubView').then((m) => ({ default: m.ServerHubView }))
 );
 const HwAccelHubView = lazy(() =>
   import('./components/HwAccelHubView').then((m) => ({ default: m.HwAccelHubView }))
@@ -541,7 +563,7 @@ export default function App() {
     return st === 'chat' || st === 'store' || st === 'home' ? st : 'home';
   });
   const [activePackId, setActivePackId] = useState<string | null>(null);
-  const [, setWorkshopInitialTab] = useState<'copilot' | 'character' | 'lorebook' | 'worldview'>('character');
+  const [workshopInitialTab, setWorkshopInitialTab] = useState<WorkshopTab>('character');
   const [settingsInitialSection, setSettingsInitialSection] =
     useState<SettingsSectionTab>('general');
   const [settingsFocusHubTokens, setSettingsFocusHubTokens] = useState(false);
@@ -2904,69 +2926,10 @@ export default function App() {
     return mod;
   }, [installedRonaModules, slotLoadBypass]);
 
-  const activeGallerySlotMod = useMemo(() => {
-    const mod = getActiveSlotOverrideModule('gallery');
-    if (!mod) return null;
-    if (slotLoadBypass['gallery'] === `${mod.moduleId}@${mod.activeVersion}`) return null;
-    return mod;
-  }, [installedRonaModules, slotLoadBypass]);
-
-  const activeWorkshopSlotMod = useMemo(() => {
-    const mod = getActiveSlotOverrideModule('workshop');
-    if (!mod) return null;
-    if (slotLoadBypass['workshop'] === `${mod.moduleId}@${mod.activeVersion}`) return null;
-    return mod;
-  }, [installedRonaModules, slotLoadBypass]);
-
-  const activeModelHubSlotMod = useMemo(() => {
-    const mod = getActiveSlotOverrideModule('model_hub') || getActiveSlotOverrideModule('model-hub');
-    if (!mod) return null;
-    if (
-      slotLoadBypass['model_hub'] === `${mod.moduleId}@${mod.activeVersion}` ||
-      slotLoadBypass['model-hub'] === `${mod.moduleId}@${mod.activeVersion}`
-    ) {
-      return null;
-    }
-    return mod;
-  }, [installedRonaModules, slotLoadBypass]);
-
   const activeTagDictSlotMod = useMemo(() => {
     const mod = getActiveSlotOverrideModule('tag_dict');
     if (!mod) return null;
     if (slotLoadBypass['tag_dict'] === `${mod.moduleId}@${mod.activeVersion}`) return null;
-    return mod;
-  }, [installedRonaModules, slotLoadBypass]);
-
-  const activeGroupChatSlotMod = useMemo(() => {
-    const mod = getActiveSlotOverrideModule('group_chat');
-    if (!mod) return null;
-    if (slotLoadBypass['group_chat'] === `${mod.moduleId}@${mod.activeVersion}`) return null;
-    return mod;
-  }, [installedRonaModules, slotLoadBypass]);
-
-  const activeMemoryDocsSlotMod = useMemo(() => {
-    const mod = getActiveSlotOverrideModule('memory_docs') || getActiveSlotOverrideModule('memory-docs');
-    if (!mod) return null;
-    if (
-      slotLoadBypass['memory_docs'] === `${mod.moduleId}@${mod.activeVersion}` ||
-      slotLoadBypass['memory-docs'] === `${mod.moduleId}@${mod.activeVersion}`
-    ) {
-      return null;
-    }
-    return mod;
-  }, [installedRonaModules, slotLoadBypass]);
-
-  const activePresetsSlotMod = useMemo(() => {
-    const mod = getActiveSlotOverrideModule('presets');
-    if (!mod) return null;
-    if (slotLoadBypass['presets'] === `${mod.moduleId}@${mod.activeVersion}`) return null;
-    return mod;
-  }, [installedRonaModules, slotLoadBypass]);
-
-  const activeDeviceSyncSlotMod = useMemo(() => {
-    const mod = getActiveSlotOverrideModule('device_sync');
-    if (!mod) return null;
-    if (slotLoadBypass['device_sync'] === `${mod.moduleId}@${mod.activeVersion}`) return null;
     return mod;
   }, [installedRonaModules, slotLoadBypass]);
 
@@ -3003,37 +2966,9 @@ export default function App() {
     () => (activeWebUiSlotMod ? buildCartridgeFromRonaModule(activeWebUiSlotMod) : null),
     [activeWebUiSlotMod]
   );
-  const activeGalleryPack = useMemo(
-    () => (activeGallerySlotMod ? buildCartridgeFromRonaModule(activeGallerySlotMod) : null),
-    [activeGallerySlotMod]
-  );
-  const activeWorkshopPack = useMemo(
-    () => (activeWorkshopSlotMod ? buildCartridgeFromRonaModule(activeWorkshopSlotMod) : null),
-    [activeWorkshopSlotMod]
-  );
-  const activeModelHubPack = useMemo(
-    () => (activeModelHubSlotMod ? buildCartridgeFromRonaModule(activeModelHubSlotMod) : null),
-    [activeModelHubSlotMod]
-  );
   const activeTagDictPack = useMemo(
     () => (activeTagDictSlotMod ? buildCartridgeFromRonaModule(activeTagDictSlotMod) : null),
     [activeTagDictSlotMod]
-  );
-  const activeGroupChatPack = useMemo(
-    () => (activeGroupChatSlotMod ? buildCartridgeFromRonaModule(activeGroupChatSlotMod) : null),
-    [activeGroupChatSlotMod]
-  );
-  const activeMemoryDocsPack = useMemo(
-    () => (activeMemoryDocsSlotMod ? buildCartridgeFromRonaModule(activeMemoryDocsSlotMod) : null),
-    [activeMemoryDocsSlotMod]
-  );
-  const activePresetsPack = useMemo(
-    () => (activePresetsSlotMod ? buildCartridgeFromRonaModule(activePresetsSlotMod) : null),
-    [activePresetsSlotMod]
-  );
-  const activeDeviceSyncPack = useMemo(
-    () => (activeDeviceSyncSlotMod ? buildCartridgeFromRonaModule(activeDeviceSyncSlotMod) : null),
-    [activeDeviceSyncSlotMod]
   );
 
   const prevInstalledSlotPacksRef = useRef<Set<string> | null>(null);
@@ -3048,16 +2983,7 @@ export default function App() {
       'aicore-lab': 'pack-aicore',
       'agent-hub': 'pack-agents',
       'webui-studio': 'pack-webui',
-      gallery: 'pack-image',
-      workshop: 'pack-workshop',
-      model_hub: 'pack-model-hub',
-      'model-hub': 'pack-model-hub',
       tag_dict: 'pack-tag-dict',
-      group_chat: 'pack-group',
-      memory_docs: 'pack-ltm',
-      'memory-docs': 'pack-ltm',
-      presets: 'pack-presets',
-      device_sync: 'pack-server-hub',
     };
     const currentInstalledPackIds = new Set<string>();
     for (const mod of installedRonaModules) {
@@ -3148,16 +3074,7 @@ export default function App() {
           'aicore-lab': activeAiCoreSlotMod,
           'agent-hub': activeAgentHubSlotMod,
           'webui-studio': activeWebUiSlotMod,
-          gallery: activeGallerySlotMod,
-          workshop: activeWorkshopSlotMod,
-          model_hub: activeModelHubSlotMod,
-          'model-hub': activeModelHubSlotMod,
           tag_dict: activeTagDictSlotMod,
-          group_chat: activeGroupChatSlotMod,
-          memory_docs: activeMemoryDocsSlotMod,
-          'memory-docs': activeMemoryDocsSlotMod,
-          presets: activePresetsSlotMod,
-          device_sync: activeDeviceSyncSlotMod,
         },
         { risuInstalled: risuOtaInstalled }
       ),
@@ -3171,14 +3088,7 @@ export default function App() {
       activeAiCoreSlotMod,
       activeAgentHubSlotMod,
       activeWebUiSlotMod,
-      activeGallerySlotMod,
-      activeWorkshopSlotMod,
-      activeModelHubSlotMod,
       activeTagDictSlotMod,
-      activeGroupChatSlotMod,
-      activeMemoryDocsSlotMod,
-      activePresetsSlotMod,
-      activeDeviceSyncSlotMod,
       risuOtaInstalled,
     ]
   );
@@ -3247,18 +3157,15 @@ export default function App() {
       if (!detail?.tab) return;
       if (detail.tab === 'voice_studio' && detail.launchPayload !== undefined && activeVoiceStudioSlotMod) {
         setPendingMiniAppLaunchPayload(activeVoiceStudioSlotMod.packId, detail.launchPayload);
-      } else if (detail.tab === 'ltm' && detail.launchPayload !== undefined && activeMemoryDocsSlotMod) {
-        setPendingMiniAppLaunchPayload(activeMemoryDocsSlotMod.packId, detail.launchPayload);
-      } else if (detail.tab === 'server_hub' && detail.launchPayload !== undefined && activeDeviceSyncSlotMod) {
-        setPendingMiniAppLaunchPayload(activeDeviceSyncSlotMod.packId, detail.launchPayload);
-      } else if (detail.tab === 'workshop' && detail.launchPayload !== undefined && activeWorkshopSlotMod) {
-        setPendingMiniAppLaunchPayload(activeWorkshopSlotMod.packId, detail.launchPayload);
+      } else if (detail.tab === 'workshop' && detail.launchPayload && typeof detail.launchPayload === 'object') {
+        const initTab = (detail.launchPayload as { initialTab?: WorkshopTab }).initialTab;
+        if (initTab) setWorkshopInitialTab(initTab);
       }
       navigateToTab(detail.tab);
     };
     window.addEventListener('rona:navigate-tab', onNavigateEvent);
     return () => window.removeEventListener('rona:navigate-tab', onNavigateEvent);
-  }, [activeVoiceStudioSlotMod, activeMemoryDocsSlotMod, activeDeviceSyncSlotMod, activeWorkshopSlotMod, navigateToTab]);
+  }, [activeVoiceStudioSlotMod, navigateToTab]);
 
   const handleUpsertModuleLtm = useCallback((nodes: LtmMemoryNode[]) => {
     const nowIso = new Date().toISOString();
@@ -4043,12 +3950,6 @@ export default function App() {
               }}
               onOpenWorkshopAiConsult={() => {
                 setWorkshopInitialTab('copilot');
-                if (activeWorkshopSlotMod) {
-                  setPendingMiniAppLaunchPayload(activeWorkshopSlotMod.packId, {
-                    characterId: activeCharId,
-                    initialTab: 'copilot',
-                  });
-                }
                 navigateToTab('workshop');
               }}
               onOpenWorkshop={() => {
@@ -4199,204 +4100,169 @@ export default function App() {
 
         {mountedTabSet.has('group') && (
           <KeepAliveTabLayer active={activeTab === 'group'}>
-              {activeGroupChatSlotMod && activeGroupChatPack ? (
-                <CustomPackRunner
-                  pack={activeGroupChatPack}
-                  isActive={activeTab === 'group'}
-                  settings={settings}
-                  models={models}
-                  characters={characters}
-                  activeCharId={activeCharId}
-                  sessionsByChar={sessionsByChar}
-                  activeSessionByChar={activeSessionByChar}
-                  personas={personas}
-                  activePersonaId={activePersonaId}
-                  ltmMemories={ltmMemories}
-                  ltmSettings={ltmSettings}
-                  onUpsertLtmMemories={handleUpsertModuleLtm}
-                  onDeleteLtmMemories={handleDeleteModuleLtm}
-                  groupSessions={groupSessions}
-                  onSaveGroupSession={(session) => {
-                    const stamped = { ...session, updatedAt: new Date().toISOString() };
-                    setGroupSessions((prev) =>
-                      prev.some((g) => g.id === stamped.id)
-                        ? prev.map((g) => (g.id === stamped.id ? stamped : g))
-                        : [stamped, ...prev]
-                    );
-                    setActiveGroupId(stamped.id);
-                  }}
-                  onDeleteGroupSession={(id) => {
-                    recordSyncDeletion('chats', `group:${id}`);
-                    setGroupSessions((prev) => {
-                      const next = prev.filter((g) => g.id !== id);
-                      if (activeGroupId === id) setActiveGroupId(next[0]?.id || '');
-                      return next;
-                    });
-                    scheduleImmediateDeleteFlush();
-                  }}
-                  worldviews={groupWorldviews}
-                  onSaveWorldview={(wv) => {
-                    const stamped = { ...wv, updatedAt: new Date().toISOString() };
-                    setGroupWorldviews((prev) =>
-                      prev.some((w) => w.id === stamped.id)
-                        ? prev.map((w) => (w.id === stamped.id ? stamped : w))
-                        : [stamped, ...prev]
-                    );
-                  }}
-                  onDeleteWorldview={(id) => {
-                    setGroupWorldviews((prev) => prev.filter((w) => w.id !== id));
-                  }}
-                  onUpdateSettings={updateSettings}
-                  onUpdateCharacter={persistCharacterUpdate}
-                  onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target === 'device_sync' ? 'server_hub' : target)}
-                  onOpenMiniApp={handleOpenMiniAppById}
-                  headerActionsHost={activeTab === 'group' ? headerActionsEl : null}
-                  slotOverride={{
-                    slot: 'group_chat',
-                    moduleId: activeGroupChatSlotMod.moduleId,
-                    version: activeGroupChatSlotMod.activeVersion,
-                    onFallbackToBuiltin: (disableModule) => {
-                      if (disableModule) {
-                        setRonaModuleEnabled(activeGroupChatSlotMod.moduleId, false);
-                      } else {
-                        setSlotLoadBypass((prev) => ({
-                          ...prev,
-                          group_chat: `${activeGroupChatSlotMod.moduleId}@${activeGroupChatSlotMod.activeVersion}`,
-                        }));
-                      }
-                    },
-                  }}
-                />
-              ) : (
-                <OtaSlotInstallCard
-                  slot="group_chat"
-                  title="그룹 대화"
-                  description="그룹 대화 모듈을 설치하면 다중 캐릭터 그룹 대화, 공유 세계관 편집, 발언 순서 라우팅과 화자별 음성 낭독을 사용할 수 있습니다."
-                  onGoHome={() => navigateToTab('home')}
-                  onOpenStore={() => setVaultOpen(true)}
-                />
-              )}
+              <GroupChatView
+                onBack={() => stepBackNavigation('ui')}
+                onUpdateSettings={updateSettings}
+                characters={characters}
+                worldviews={groupWorldviews}
+                groupSessions={groupSessions}
+                activeGroupId={activeGroupId}
+                onSelectGroup={setActiveGroupId}
+                onAddGroup={(session) => {
+                  const stamped = { ...session, updatedAt: new Date().toISOString() };
+                  setGroupSessions((prev) => [stamped, ...prev]);
+                  setActiveGroupId(stamped.id);
+                }}
+                onUpdateGroup={(session) => {
+                  const stamped = { ...session, updatedAt: new Date().toISOString() };
+                  setGroupSessions((prev) =>
+                    prev.map((g) => (g.id === stamped.id ? stamped : g))
+                  );
+                }}
+                onPatchGroup={(groupId, updater) =>
+                  setGroupSessions((prev) =>
+                    prev.map((g) =>
+                      g.id === groupId
+                        ? { ...updater(g), updatedAt: new Date().toISOString() }
+                        : g
+                    )
+                  )
+                }
+                onDeleteGroup={(id) => {
+                  recordSyncDeletion('chats', `group:${id}`);
+                  setGroupSessions((prev) => {
+                    const next = prev.filter((g) => g.id !== id);
+                    if (activeGroupId === id) setActiveGroupId(next[0]?.id || '');
+                    return next;
+                  });
+                  scheduleImmediateDeleteFlush();
+                }}
+                ltmMemories={ltmMemories}
+                ltmSettings={ltmSettings}
+                onAddLtmMemory={handleAddAutoLtmMemory}
+                presets={presets}
+                activePresetId={activePresetId}
+                onSelectPreset={setActivePresetId}
+                personas={personas}
+                activePersonaId={activePersonaId}
+                models={models}
+                settings={settings}
+                onOpenWorldviewEditor={() => {
+                  setWorkshopInitialTab('worldview');
+                  navigateToTab('workshop');
+                }}
+                onOpenWorkshop={() => {
+                  setWorkshopInitialTab('character');
+                  navigateToTab('workshop');
+                }}
+                onOpenLtmView={(sessionId) => {
+                  setLtmInitialSessionId(sessionId || null);
+                  navigateToTab('ltm');
+                }}
+                onOpenSettings={() => navigateToTab('settings')}
+                onOpenModels={() => navigateToTab('models')}
+                onOpenQuickModelRouting={() => setQuickModelRoutingOpen(true)}
+                onOpenAiCore={() => navigateToTab('aicore')}
+                onOpenModelHub={openModelHubWithContext}
+              />
           </KeepAliveTabLayer>
         )}
 
         {mountedTabSet.has('ltm') && (
           <KeepAliveTabLayer active={activeTab === 'ltm'}>
-              {activeMemoryDocsSlotMod && activeMemoryDocsPack ? (
-                <CustomPackRunner
-                  pack={activeMemoryDocsPack}
-                  isActive={activeTab === 'ltm'}
-                  settings={settings}
-                  models={models}
-                  characters={characters}
-                  activeCharId={activeCharId}
-                  sessionsByChar={sessionsByChar}
-                  activeSessionByChar={activeSessionByChar}
-                  personas={personas}
-                  activePersonaId={activePersonaId}
-                  ltmMemories={ltmMemories}
-                  ltmSettings={ltmSettings}
-                  groupSessions={groupSessions}
-                  onUpsertLtmMemories={handleUpsertModuleLtm}
-                  onDeleteLtmMemories={handleDeleteModuleLtm}
-                  onUpdateLtmSettings={(patch) => setLtmSettings((prev) => ({ ...prev, ...patch }))}
-                  onUpdateSettings={updateSettings}
-                  onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target === 'device_sync' ? 'server_hub' : target)}
-                  onOpenMiniApp={handleOpenMiniAppById}
-                  headerActionsHost={activeTab === 'ltm' ? headerActionsEl : null}
-                  slotOverride={{
-                    slot: 'memory_docs',
-                    moduleId: activeMemoryDocsSlotMod.moduleId,
-                    version: activeMemoryDocsSlotMod.activeVersion,
-                    onFallbackToBuiltin: (disableModule) => {
-                      if (disableModule) {
-                        setRonaModuleEnabled(activeMemoryDocsSlotMod.moduleId, false);
-                      } else {
-                        setSlotLoadBypass((prev) => ({
-                          ...prev,
-                          memory_docs: `${activeMemoryDocsSlotMod.moduleId}@${activeMemoryDocsSlotMod.activeVersion}`,
-                        }));
-                      }
-                    },
-                  }}
-                />
-              ) : (
-                <OtaSlotInstallCard
-                  slot="memory_docs"
-                  title="장기 기억 · 문서"
-                  description="장기 기억 · 문서 모듈을 설치하면 3D 기억 별자리 시각화, 기억 노드 편집과 한국어 PDF·TXT·MD 참조 문서 검색을 사용할 수 있습니다."
-                  onGoHome={() => navigateToTab('home')}
-                  onOpenStore={() => setVaultOpen(true)}
-                />
-              )}
+              <LtmConstellationView
+                memories={ltmMemories}
+                ltmSettings={ltmSettings}
+                settings={settings}
+                models={models}
+                characters={characters}
+                userName={effectiveUserName}
+                initialFilterSessionId={ltmInitialSessionId}
+                onUpdateLtmSettings={(patch) =>
+                  setLtmSettings((prev) => ({ ...prev, ...patch }))
+                }
+                onAddMemory={(node) =>
+                  setLtmMemories((prev) => [
+                    { ...node, updatedAt: new Date().toISOString() },
+                    ...prev,
+                  ])
+                }
+                onUpdateMemory={(node) =>
+                  setLtmMemories((prev) =>
+                    prev.map((m) =>
+                      m.id === node.id
+                        ? { ...node, updatedAt: new Date().toISOString() }
+                        : m
+                    )
+                  )
+                }
+                onDeleteMemory={(id) => {
+                  recordSyncDeletion('ltm', id);
+                  setLtmMemories((prev) => prev.filter((m) => m.id !== id));
+                  scheduleImmediateDeleteFlush();
+                }}
+                onImportMemories={(nodes) =>
+                  setLtmMemories((prev) => {
+                    const existing = new Set(prev.map((m) => m.id));
+                    const fresh = nodes.filter((n) => !existing.has(n.id));
+                    return [...fresh, ...prev];
+                  })
+                }
+                onOpenGroupChat={() => navigateToTab('group')}
+                onOpenSoloChat={() => navigateToTab('chat')}
+                smoothMotionEnabled={settings.smoothMotionEnabled !== false}
+              />
           </KeepAliveTabLayer>
         )}
 
         {mountedTabSet.has('image') && (
           <KeepAliveTabLayer active={activeTab === 'image'}>
-              {activeGallerySlotMod && activeGalleryPack ? (
-                <CustomPackRunner
-                  pack={activeGalleryPack}
-                  isActive={activeTab === 'image'}
-                  settings={settings}
-                  models={models}
-                  characters={characters}
-                  activeCharId={activeCharId}
-                  sessionsByChar={sessionsByChar}
-                  activeSessionByChar={activeSessionByChar}
-                  personas={personas}
-                  activePersonaId={activePersonaId}
-                  ltmMemories={ltmMemories}
-                  onUpsertLtmMemories={handleUpsertModuleLtm}
-                  onDeleteLtmMemories={handleDeleteModuleLtm}
-                  onUpdateSettings={updateSettings}
-                  onAddCharacter={handleAddCharacter}
-                  onUpdateCharacter={persistCharacterUpdate}
-                  onDeleteCharacter={handleDeleteCharacter}
-                  worldviews={groupWorldviews}
-                  onSaveWorldview={(wv) => {
-                    const stamped = { ...wv, updatedAt: new Date().toISOString() };
-                    setGroupWorldviews((prev) =>
-                      prev.some((w) => w.id === stamped.id)
-                        ? prev.map((w) => (w.id === stamped.id ? stamped : w))
-                        : [stamped, ...prev]
-                    );
-                  }}
-                  onDeleteWorldview={(id) => {
-                    setGroupWorldviews((prev) => prev.filter((w) => w.id !== id));
-                  }}
-                  presets={presets}
-                  activePresetId={activePresetId}
-                  onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target === 'device_sync' ? 'server_hub' : target)}
-                  onOpenMiniApp={handleOpenMiniAppById}
-                  headerActionsHost={activeTab === 'image' ? headerActionsEl : null}
-                  slotOverride={{
-                    slot: 'gallery',
-                    moduleId: activeGallerySlotMod.moduleId,
-                    version: activeGallerySlotMod.activeVersion,
-                    onFallbackToBuiltin: (disableModule) => {
-                      if (disableModule) {
-                        setRonaModuleEnabled(activeGallerySlotMod.moduleId, false);
-                      } else {
-                        setSlotLoadBypass((prev) => ({
-                          ...prev,
-                          gallery: `${activeGallerySlotMod.moduleId}@${activeGallerySlotMod.activeVersion}`,
-                        }));
+              <UnifiedGalleryView
+                settings={settings}
+                characters={characters}
+                activeCharId={activeCharId}
+                onSetCharacterAvatar={(charId, dataUrl) => {
+                  const nowIso = new Date().toISOString();
+                  setCharacters((prev) =>
+                    prev.map((c) => (c.id === charId ? { ...c, avatar: dataUrl, updatedAt: nowIso } : c))
+                  );
+                  void updateCharAvatarInIdb(charId, dataUrl);
+                }}
+                onAddCharacterAsset={(charId, assetName, dataUrl) => {
+                  const mimeMatch = dataUrl.match(/^data:(image\/[a-z0-9.+-]+);/i);
+                  const mimeType = mimeMatch?.[1]?.toLowerCase() || 'image/png';
+                  const ext = mimeType.split('/')[1]?.replace('jpeg', 'jpg').replace('+xml', '') || 'png';
+                  const newAsset = {
+                    name: assetName,
+                    type: mimeType,
+                    ext,
+                    dataUrl,
+                  };
+                  setCharacters((prev) =>
+                    prev.map((c) => {
+                      if (c.id !== charId) return c;
+                      if (hydratedAssetCharIdRef.current !== charId && c.assets.length === 0) {
+                        return c;
                       }
-                    },
-                  }}
-                />
-              ) : (
-                <OtaSlotInstallCard
-                  slot="gallery"
-                  title="갤러리"
-                  description="갤러리 모듈을 설치하면 생성 이미지와 영상 보관함, 프롬프트 검색, 리믹스 전송을 사용할 수 있습니다."
-                  onGoHome={() => navigateToTab('home')}
-                  onOpenStore={() => setVaultOpen(true)}
-                />
-              )}
+                      const nextAssets = [
+                        ...c.assets.filter(
+                          (a) => a.name.toLowerCase() !== assetName.toLowerCase()
+                        ),
+                        newAsset,
+                      ];
+                      return { ...c, assets: nextAssets };
+                    })
+                  );
+                  void upsertCharAssetInIdb(charId, newAsset);
+                }}
+                onImportCharacterCard={(card) => {
+                  handleAddCharacter(card);
+                  setActiveCharId(card.id);
+                }}
+                onOpenWebUi={() => navigateToTab('webui')}
+                onOpenSdStudio={() => navigateToTab('sd_studio')}
+                onSetWallpaper={(dataUrl) => handleChangeWallpaper(dataUrl)}
+              />
           </KeepAliveTabLayer>
         )}
 
@@ -4504,68 +4370,77 @@ export default function App() {
 
         {mountedTabSet.has('workshop') && (
           <KeepAliveTabLayer active={activeTab === 'workshop'}>
-              {activeWorkshopSlotMod && activeWorkshopPack ? (
-                <CustomPackRunner
-                  pack={activeWorkshopPack}
-                  isActive={activeTab === 'workshop'}
-                  settings={settings}
-                  models={models}
-                  characters={characters}
-                  activeCharId={activeCharId}
-                  sessionsByChar={sessionsByChar}
-                  activeSessionByChar={activeSessionByChar}
-                  personas={personas}
-                  activePersonaId={activePersonaId}
-                  ltmMemories={ltmMemories}
-                  onUpsertLtmMemories={handleUpsertModuleLtm}
-                  onDeleteLtmMemories={handleDeleteModuleLtm}
-                  onUpdateSettings={updateSettings}
-                  onAddCharacter={handleAddCharacter}
-                  onUpdateCharacter={persistCharacterUpdate}
-                  onDeleteCharacter={handleDeleteCharacter}
-                  worldviews={groupWorldviews}
-                  onSaveWorldview={(wv) => {
-                    const stamped = { ...wv, updatedAt: new Date().toISOString() };
-                    setGroupWorldviews((prev) =>
-                      prev.some((w) => w.id === stamped.id)
-                        ? prev.map((w) => (w.id === stamped.id ? stamped : w))
-                        : [stamped, ...prev]
-                    );
-                  }}
-                  onDeleteWorldview={(id) => {
-                    setGroupWorldviews((prev) => prev.filter((w) => w.id !== id));
-                  }}
-                  presets={presets}
-                  activePresetId={activePresetId}
-                  onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target === 'device_sync' ? 'server_hub' : target)}
-                  onOpenMiniApp={handleOpenMiniAppById}
-                  headerActionsHost={activeTab === 'workshop' ? headerActionsEl : null}
-                  slotOverride={{
-                    slot: 'workshop',
-                    moduleId: activeWorkshopSlotMod.moduleId,
-                    version: activeWorkshopSlotMod.activeVersion,
-                    onFallbackToBuiltin: (disableModule) => {
-                      if (disableModule) {
-                        setRonaModuleEnabled(activeWorkshopSlotMod.moduleId, false);
-                      } else {
-                        setSlotLoadBypass((prev) => ({
-                          ...prev,
-                          workshop: `${activeWorkshopSlotMod.moduleId}@${activeWorkshopSlotMod.activeVersion}`,
-                        }));
-                      }
-                    },
-                  }}
-                />
-              ) : (
-                <OtaSlotInstallCard
-                  slot="workshop"
-                  title="공방"
-                  description="공방 모듈을 설치하면 캐릭터 카드 생성·편집, 로어북 관리, AI 코파일럿 초안 생성을 사용할 수 있습니다."
-                  onGoHome={() => navigateToTab('home')}
-                  onOpenStore={() => setVaultOpen(true)}
-                />
-              )}
+              <CharacterWorkshopView
+                characters={characters}
+                activeCharId={activeCharId}
+                onSelectChar={setActiveCharId}
+                onAddCharacter={handleAddCharacter}
+                onUpdateCharacter={persistCharacterUpdate}
+                onDeleteCharacter={handleDeleteCharacter}
+                worldviews={groupWorldviews}
+                activeWorldviewId={activeWorldviewId}
+                onSelectWorldview={setActiveWorldviewId}
+                onAddWorldview={(w) =>
+                  setGroupWorldviews((prev) => [
+                    { ...w, updatedAt: new Date().toISOString() },
+                    ...prev,
+                  ])
+                }
+                onUpdateWorldview={(w) =>
+                  setGroupWorldviews((prev) =>
+                    prev.map((x) =>
+                      x.id === w.id ? { ...w, updatedAt: new Date().toISOString() } : x
+                    )
+                  )
+                }
+                onDeleteWorldview={(id) => {
+                  let deleted = false;
+                  setGroupWorldviews((prev) => {
+                    const next = prev.filter((x) => x.id !== id);
+                    if (next.length === 0) return prev;
+                    deleted = true;
+                    recordSyncDeletion('characters', `worldview:${id}`);
+                    if (activeWorldviewId === id && next[0]) {
+                      setActiveWorldviewId(next[0].id);
+                    }
+                    return next;
+                  });
+                  if (deleted) {
+                    scheduleImmediateDeleteFlush();
+                  }
+                }}
+                presets={presets}
+                activePresetId={activePresetId}
+                onSelectPreset={setActivePresetId}
+                onAddPreset={handleAddPreset}
+                onUpdatePreset={handleUpdatePreset}
+                models={models}
+                settings={settings}
+                ltmMemories={ltmMemories}
+                initialTab={workshopInitialTab}
+                onSyncFirstMessage={(charId, firstMessage) => {
+                  const targetSessionId =
+                    activeSessionByChar[charId] || sessionsByChar[charId]?.[0]?.id;
+                  if (!targetSessionId) return;
+                  handlePatchSession(charId, targetSessionId, (sess) => {
+                    if (sess.messages.length === 0) return sess;
+                    const first = sess.messages[0];
+                    if (first.role !== 'assistant') return sess;
+                    return {
+                      ...sess,
+                      messages: [
+                        { ...first, content: firstMessage, greetingIndex: 0 },
+                        ...sess.messages.slice(1),
+                      ],
+                    };
+                  });
+                }}
+                onOpenChat={() => navigateToTab('chat')}
+                onOpenGroupChat={() => navigateToTab('group')}
+                onOpenSettings={() => navigateToTab('settings')}
+                onOpenModels={() => navigateToTab('models')}
+                onOpenQuickModelRouting={() => setQuickModelRoutingOpen(true)}
+              />
           </KeepAliveTabLayer>
         )}
 
@@ -4878,117 +4753,46 @@ export default function App() {
 
         {mountedTabSet.has('model_hub') && (
           <KeepAliveTabLayer active={activeTab === 'model_hub'}>
-              {activeModelHubSlotMod && activeModelHubPack ? (
-                <CustomPackRunner
-                  pack={activeModelHubPack}
-                  isActive={activeTab === 'model_hub'}
-                  settings={settings}
-                  models={models}
-                  characters={characters}
-                  activeCharId={activeCharId}
-                  sessionsByChar={sessionsByChar}
-                  activeSessionByChar={activeSessionByChar}
-                  personas={personas}
-                  activePersonaId={activePersonaId}
-                  ltmMemories={ltmMemories}
-                  onUpsertLtmMemories={handleUpsertModuleLtm}
-                  onDeleteLtmMemories={handleDeleteModuleLtm}
-                  onUpdateSettings={updateSettings}
-                  onUpdateCharacter={persistCharacterUpdate}
-                  onAddModel={(m) => setModels((prev) => [m, ...prev])}
-                  onDeleteModel={(id) => setModels((prev) => prev.filter((x) => x.id !== id))}
-                  modelHubContext={modelHubContext}
-                  onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target === 'device_sync' ? 'server_hub' : target)}
-                  onOpenMiniApp={handleOpenMiniAppById}
-                  headerActionsHost={activeTab === 'model_hub' ? headerActionsEl : null}
-                  slotOverride={{
-                    slot: 'model_hub',
-                    moduleId: activeModelHubSlotMod.moduleId,
-                    version: activeModelHubSlotMod.activeVersion,
-                    onFallbackToBuiltin: (disableModule) => {
-                      if (disableModule) {
-                        setRonaModuleEnabled(activeModelHubSlotMod.moduleId, false);
-                      } else {
-                        setSlotLoadBypass((prev) => ({
-                          ...prev,
-                          model_hub: `${activeModelHubSlotMod.moduleId}@${activeModelHubSlotMod.activeVersion}`,
-                        }));
-                      }
-                    },
-                  }}
-                />
-              ) : (
-                <OtaSlotInstallCard
-                  slot="model_hub"
-                  title="모델 허브"
-                  description="모델 허브 모듈을 설치하면 추천 온디바이스 모델 꾸러미, HuggingFace 검색 및 보유 모델 무결성 관리를 사용할 수 있습니다."
-                  onGoHome={() => navigateToTab('home')}
-                  onOpenStore={() => setVaultOpen(true)}
-                />
-              )}
+              <ModelHubView
+                settings={settings}
+                models={models}
+                onAddModel={(m) => setModels((prev) => [m, ...prev])}
+                onUpdateModel={(m) =>
+                  setModels((prev) => prev.map((x) => (x.id === m.id ? m : x)))
+                }
+                onDeleteModel={(id) =>
+                  setModels((prev) => prev.filter((x) => x.id !== id))
+                }
+                onUpdateSettings={updateSettings}
+                initialContext={modelHubContext}
+                onOpenSettingsApp={() => navigateToTab('settings')}
+                onOpenTokenSettingsInApp={openHubTokenSettingsInSettingsView}
+                onOpenChat={() => navigateToTab('chat')}
+                onOpenSdStudio={() => navigateToTab('sd_studio')}
+              />
           </KeepAliveTabLayer>
         )}
 
         {mountedTabSet.has('presets') && (
           <KeepAliveTabLayer active={activeTab === 'presets'}>
-              {activePresetsSlotMod && activePresetsPack ? (
-                <CustomPackRunner
-                  pack={activePresetsPack}
-                  isActive={activeTab === 'presets'}
-                  settings={settings}
-                  models={models}
-                  characters={characters}
-                  activeCharId={activeCharId}
-                  sessionsByChar={sessionsByChar}
-                  activeSessionByChar={activeSessionByChar}
-                  personas={personas}
-                  activePersonaId={activePersonaId}
-                  ltmMemories={ltmMemories}
-                  presets={presets}
-                  activePresetId={activePresetId}
-                  onSelectPreset={setActivePresetId}
-                  onAddPreset={handleAddPreset}
-                  onUpdatePreset={handleUpdatePreset}
-                  onDeletePreset={(id) => {
-                    recordSyncDeletion('presets', id);
-                    setPresets((prev) => {
-                      const next = prev.filter((x) => x.id !== id);
-                      if (activePresetId === id) setActivePresetId(next[0]?.id || '');
-                      return next;
-                    });
-                    scheduleImmediateDeleteFlush();
-                  }}
-                  onUpdateSettings={updateSettings}
-                  onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target === 'device_sync' ? 'server_hub' : target)}
-                  onOpenMiniApp={handleOpenMiniAppById}
-                  headerActionsHost={activeTab === 'presets' ? headerActionsEl : null}
-                  slotOverride={{
-                    slot: 'presets',
-                    moduleId: activePresetsSlotMod.moduleId,
-                    version: activePresetsSlotMod.activeVersion,
-                    onFallbackToBuiltin: (disableModule) => {
-                      if (disableModule) {
-                        setRonaModuleEnabled(activePresetsSlotMod.moduleId, false);
-                      } else {
-                        setSlotLoadBypass((prev) => ({
-                          ...prev,
-                          presets: `${activePresetsSlotMod.moduleId}@${activePresetsSlotMod.activeVersion}`,
-                        }));
-                      }
-                    },
-                  }}
-                />
-              ) : (
-                <OtaSlotInstallCard
-                  slot="presets"
-                  title="프리셋"
-                  description="프리셋 모듈을 설치하면 프롬프트 블록 편집, 샘플링 수치 조절, 토글 및 금지어·정규식 관리와 JSON 입출력을 사용할 수 있습니다."
-                  onGoHome={() => navigateToTab('home')}
-                  onOpenStore={() => setVaultOpen(true)}
-                />
-              )}
+              <PresetManagerView
+                presets={presets}
+                activePresetId={activePresetId}
+                onSelectPreset={setActivePresetId}
+                onAddPreset={handleAddPreset}
+                onUpdatePreset={handleUpdatePreset}
+                onDeletePreset={(id) => {
+                  recordSyncDeletion('presets', id);
+                  setPresets((prev) => {
+                    const next = prev.filter((x) => x.id !== id);
+                    if (activePresetId === id) setActivePresetId(next[0]?.id || '');
+                    return next;
+                  });
+                  scheduleImmediateDeleteFlush();
+                }}
+                settings={settings}
+                onUpdateSettings={updateSettings}
+              />
           </KeepAliveTabLayer>
         )}
 
@@ -5045,49 +4849,10 @@ export default function App() {
 
         {mountedTabSet.has('server_hub') && (
           <KeepAliveTabLayer active={activeTab === 'server_hub'}>
-              {activeDeviceSyncSlotMod && activeDeviceSyncPack ? (
-                <CustomPackRunner
-                  pack={activeDeviceSyncPack}
-                  isActive={activeTab === 'server_hub'}
-                  settings={settings}
-                  models={models}
-                  characters={characters}
-                  activeCharId={activeCharId}
-                  sessionsByChar={sessionsByChar}
-                  activeSessionByChar={activeSessionByChar}
-                  personas={personas}
-                  activePersonaId={activePersonaId}
-                  ltmMemories={ltmMemories}
-                  onUpdateSettings={updateSettings}
-                  onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target === 'device_sync' ? 'server_hub' : target)}
-                  onOpenMiniApp={handleOpenMiniAppById}
-                  headerActionsHost={activeTab === 'server_hub' ? headerActionsEl : null}
-                  slotOverride={{
-                    slot: 'device_sync',
-                    moduleId: activeDeviceSyncSlotMod.moduleId,
-                    version: activeDeviceSyncSlotMod.activeVersion,
-                    onFallbackToBuiltin: (disableModule) => {
-                      if (disableModule) {
-                        setRonaModuleEnabled(activeDeviceSyncSlotMod.moduleId, false);
-                      } else {
-                        setSlotLoadBypass((prev) => ({
-                          ...prev,
-                          device_sync: `${activeDeviceSyncSlotMod.moduleId}@${activeDeviceSyncSlotMod.activeVersion}`,
-                        }));
-                      }
-                    },
-                  }}
-                />
-              ) : (
-                <OtaSlotInstallCard
-                  slot="device_sync"
-                  title="서버 · 기기 연동"
-                  description="서버 · 기기 연동 모듈을 설치하면 PC 서버 상세 제어, 런타임·원격 업데이트, 모바일 노드 공유와 기기 간 데이터 동기화를 사용할 수 있습니다."
-                  onGoHome={() => navigateToTab('home')}
-                  onOpenStore={() => setVaultOpen(true)}
-                />
-              )}
+              <ServerHubView
+                settings={settings}
+                onUpdateSettings={updateSettings}
+              />
           </KeepAliveTabLayer>
         )}
 

@@ -1284,6 +1284,7 @@ export interface EngineSettings {
   chatFontSize?: number;
   chatLineHeight?: number;
   chatBubbleWidth?: 'compact' | 'normal' | 'wide';
+  chatViewMode?: 'bubble' | 'novel';
   showMessageTimestamps?: boolean;
   showModelBadge?: boolean;
   enterToSend?: boolean;

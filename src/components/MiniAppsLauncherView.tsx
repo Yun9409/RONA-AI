@@ -122,6 +122,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
   const [openFolderId, setOpenFolderId] = useState<string | null>(null);
   const [mergeSourceAppId, setMergeSourceAppId] = useState<string | null>(null);
   const [hoverDropTargetId, setHoverDropTargetId] = useState<string | null>(null);
+  const [pinEditMode, setPinEditMode] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const longPressTimerRef = useRef<number | null>(null);
@@ -137,6 +138,9 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
   useOverlayBackHandler(Boolean(mergeSourceAppId) && !openFolderId, () => {
     setMergeSourceAppId(null);
     setHoverDropTargetId(null);
+  });
+  useOverlayBackHandler(pinEditMode && !openFolderId && !mergeSourceAppId, () => {
+    setPinEditMode(false);
   });
 
   useEffect(() => {
@@ -307,20 +311,43 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
 
           <div className="flex items-center gap-1.5 shrink-0">
             {viewMode === 'apps' && (
-              <button
-                type="button"
-                data-testid="miniapps-grid-settings-btn"
-                aria-label="배열 설정"
-                title="배열 설정"
-                onClick={() => setGridSettingsOpen((v) => !v)}
-                className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
-                  gridSettingsOpen
-                    ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
-                    : 'text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10'
-                }`}
-              >
-                <LayoutGrid className="w-4 h-4" />
-              </button>
+              <>
+                <button
+                  type="button"
+                  data-testid="miniapps-pin-edit-btn"
+                  aria-label={pinEditMode ? '홈 고정 편집 완료' : '홈 고정 편집'}
+                  title="홈 화면 고정앱 편집 (최대 5개)"
+                  onClick={() => {
+                    setMergeSourceAppId(null);
+                    setHoverDropTargetId(null);
+                    setPinEditMode((v) => !v);
+                  }}
+                  className={`h-8 px-2 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                    pinEditMode
+                      ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                      : 'text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10'
+                  }`}
+                >
+                  <Pin className="w-3.5 h-3.5 shrink-0" />
+                  <span className="tabular-nums">
+                    {pinEditMode ? `완료 (${pinnedIdSet.size}/5)` : `고정 ${pinnedIdSet.size}/5`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="miniapps-grid-settings-btn"
+                  aria-label="배열 설정"
+                  title="배열 설정"
+                  onClick={() => setGridSettingsOpen((v) => !v)}
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                    gridSettingsOpen
+                      ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                      : 'text-[var(--kora-text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/10'
+                  }`}
+                >
+                  <LayoutGrid className="w-4 h-4" />
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -329,6 +356,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                 setMergeSourceAppId(null);
                 setHoverDropTargetId(null);
                 setGridSettingsOpen(false);
+                setPinEditMode(false);
                 setViewMode((m) => (m === 'store' ? 'apps' : 'store'));
               }}
               className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
@@ -405,26 +433,29 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
             {reconciledItems.length > 0 && (
               <div className="flex items-center justify-between gap-2 px-1 min-h-[28px]">
                 <span className="text-[11px] text-[var(--kora-text-muted)] truncate">
-                  {mergeSourceAppId
-                    ? `"${selectedSourcePack ? getShortLauncherAppName(selectedSourcePack) : '앱'}" 선택됨 · 겹칠 앱이나 폴더를 탭하세요`
-                    : '아이콘을 길게 누르거나 드래그해 겹치면 폴더 생성'}
+                  {pinEditMode
+                    ? `홈 고정 편집 중 (${pinnedIdSet.size}/5) · 아이콘을 탭해 고정/해제`
+                    : mergeSourceAppId
+                      ? `"${selectedSourcePack ? getShortLauncherAppName(selectedSourcePack) : '앱'}" 선택됨 · 겹칠 앱을 탭하거나 홈에 고정`
+                      : '아이콘을 길게 눌러 홈에 고정하거나 드래그해 폴더 생성'}
                 </span>
                 {mergeSourceAppId && (
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
+                      data-testid="miniapps-pin-toggle-btn"
                       onClick={() => handleTogglePin(mergeSourceAppId)}
-                      className="h-7 px-2 rounded-lg bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[11px] font-semibold inline-flex items-center gap-1"
+                      className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                     >
                       {selectedSourcePinned ? (
                         <>
-                          <PinOff className="w-3 h-3" />
+                          <PinOff className="w-3 h-3 shrink-0" />
                           <span>홈 고정 해제</span>
                         </>
                       ) : (
                         <>
-                          <Pin className="w-3 h-3" />
-                          <span>홈 고정</span>
+                          <Pin className="w-3 h-3 shrink-0" />
+                          <span>홈에 고정</span>
                         </>
                       )}
                     </button>
@@ -434,7 +465,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                         setMergeSourceAppId(null);
                         setHoverDropTargetId(null);
                       }}
-                      className="h-7 px-2 rounded-lg bg-rose-500/15 text-rose-400 text-[11px] font-semibold"
+                      className="h-8 px-2.5 rounded-lg bg-rose-500/15 text-rose-500 dark:text-rose-400 text-[11px] font-semibold"
                     >
                       취소
                     </button>
@@ -599,6 +630,10 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                           longPressTriggeredRef.current = false;
                           return;
                         }
+                        if (pinEditMode) {
+                          handleTogglePin(item.id);
+                          return;
+                        }
                         if (mergeSourceAppId) {
                           if (mergeSourceAppId === item.id) {
                             setMergeSourceAppId(null);
@@ -618,9 +653,11 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                             ? 'ring-2 ring-white scale-105'
                             : isHoverTarget
                               ? 'ring-2 ring-[var(--kora-accent)] scale-105'
-                              : mergeSourceAppId
-                                ? 'ring-1 ring-white/25'
-                                : ''
+                              : pinEditMode && isPinned
+                                ? 'ring-2 ring-[var(--kora-accent)]'
+                                : mergeSourceAppId
+                                  ? 'ring-1 ring-white/25'
+                                  : ''
                         }`}
                         style={{
                           background: `linear-gradient(145deg, ${pack.accent}2e, ${pack.accent}14)`,
@@ -628,12 +665,22 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                         }}
                       >
                         {renderSquircleIcon(pack, gridCols === 5 ? 'compact' : 'normal')}
-                        {isPinned && (
+                        {isPinned ? (
                           <span
+                            data-testid={`launcher-pin-badge-${item.id}`}
                             title="홈에 고정됨"
-                            className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[var(--kora-accent)] ring-2 ring-[var(--kora-bg)]"
-                          />
-                        )}
+                            className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] ring-2 ring-[var(--kora-bg)] flex items-center justify-center shadow-sm"
+                          >
+                            <Pin className="w-2.5 h-2.5" strokeWidth={2.4} />
+                          </span>
+                        ) : pinEditMode ? (
+                          <span
+                            title="탭하여 홈에 고정"
+                            className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-black/35 dark:bg-white/20 text-white ring-2 ring-[var(--kora-bg)] flex items-center justify-center"
+                          >
+                            <Pin className="w-2.5 h-2.5 opacity-80" strokeWidth={2.2} />
+                          </span>
+                        ) : null}
                       </div>
                       <span className="text-[11.5px] font-medium text-[var(--kora-text)] truncate w-full text-center leading-tight">
                         {label}
@@ -685,6 +732,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                 const sub = packMap.get(subId);
                 if (!sub) return null;
                 const subLabel = getShortLauncherAppName(sub);
+                const subPinned = pinnedIdSet.has(sub.id);
                 return (
                   <div key={sub.id} className="relative flex flex-col items-center gap-1.5">
                     <button
@@ -707,6 +755,19 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                       <span className="text-[11px] font-medium text-[var(--kora-text)] truncate w-full text-center">
                         {subLabel}
                       </span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={subPinned ? `${subLabel} 홈 고정 해제` : `${subLabel} 홈에 고정`}
+                      title={subPinned ? '홈 고정 해제' : '홈에 고정'}
+                      onClick={() => handleTogglePin(sub.id)}
+                      className={`absolute -top-1 left-1 w-5 h-5 rounded-full flex items-center justify-center transition-colors ${
+                        subPinned
+                          ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                          : 'bg-black/45 dark:bg-white/15 text-white hover:bg-[var(--kora-accent)]'
+                      }`}
+                    >
+                      <Pin className="w-2.5 h-2.5" strokeWidth={2.4} />
                     </button>
                     <button
                       type="button"

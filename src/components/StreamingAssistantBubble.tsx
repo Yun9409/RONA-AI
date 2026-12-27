@@ -123,6 +123,7 @@ interface StreamingAssistantBubbleProps {
   avatarFallbackText?: string;
   modelBadge?: string;
   bubbleWidth?: 'compact' | 'normal' | 'wide';
+  novelView?: boolean;
   fontSize?: number;
   lineHeight?: number;
   chatTextColors?: ChatTextColorSettings;
@@ -141,6 +142,7 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
     avatarFallbackText,
     modelBadge,
     bubbleWidth = 'normal',
+    novelView = false,
     fontSize = 15,
     lineHeight = 1.65,
     chatTextColors,
@@ -255,6 +257,53 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
                 }}
                 className="text-slate-800 dark:text-slate-100 break-words"
               >
+                <ChatFormattedText
+                  text={snap.content}
+                  colors={chatTextColors}
+                  theme={theme}
+                  isUser={false}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    if (novelView) {
+      return (
+        <div className="py-4 space-y-2 w-full">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            {avatar && (
+              <CharacterAvatar
+                src={avatar}
+                alt={speakerName}
+                position={avatarPosition}
+                className="w-6 h-6 rounded-full shrink-0 border border-white/25 dark:border-white/10"
+              />
+            )}
+            <span className="font-semibold text-slate-800 dark:text-slate-200">
+              {speakerName}
+            </span>
+            {modelBadge && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-[11px] truncate max-w-[180px]">{modelBadge}</span>
+              </>
+            )}
+          </div>
+          <div
+            style={{ fontSize: `${fontSize}px`, lineHeight }}
+            className="py-0.5 text-[var(--kora-text)] space-y-2"
+          >
+            {(!snap.content || snap.isThinking) && (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--kora-accent-text)]">
+                <Sparkles className="w-3.5 h-3.5 animate-pulse shrink-0" />
+                <span>Thinking...</span>
+              </span>
+            )}
+            {snap.content && (
+              <div data-no-i18n="true" className="break-words">
                 <ChatFormattedText
                   text={snap.content}
                   colors={chatTextColors}

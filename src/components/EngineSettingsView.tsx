@@ -103,6 +103,11 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   onSelectPreset,
   onUpdateCharacter,
   initialSection,
+  ltmSettings,
+  ltmMemoryCount = 0,
+  onUpdateLtmSettings,
+  onOpenLtmView,
+  onOpenSdStudio,
   messageCount,
   modelCount,
   activeCharacter,
@@ -232,9 +237,17 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     return (
       <AdvancedCompactSettingsView
         settings={settings}
+        models={models}
         modelCount={modelCount}
         messageCount={messageCount}
+        ltmSettings={ltmSettings}
+        ltmMemoryCount={ltmMemoryCount}
         onUpdateSettings={onUpdateSettings}
+        onUpdateLtmSettings={onUpdateLtmSettings}
+        onOpenLtmView={onOpenLtmView}
+        onOpenModelHub={onOpenModelHub}
+        onOpenSdStudio={onOpenSdStudio}
+        onOpenHwAccel={onOpenHwAccel}
         onBack={() => setSubview('home')}
       />
     );

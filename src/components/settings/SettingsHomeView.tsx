@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  ChevronDown,
   ChevronRight,
   Cpu,
   Download,
@@ -9,17 +10,30 @@ import {
   Mic,
   Palette,
   RefreshCw,
+  RotateCcw,
   Server,
   Shield,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
+  Type,
   Upload,
   User,
   X,
   Zap,
 } from 'lucide-react';
-import type { AppColorPalette, EngineSettings } from '../../types/studio';
+import type {
+  AppColorPalette,
+  ChatTextColorSettings,
+  EngineSettings,
+} from '../../types/studio';
+import {
+  CHAT_COLOR_PRESETS,
+  ChatFormattedText,
+  DEFAULT_CHAT_TEXT_COLORS,
+  inferChatColorPresetId,
+  resolveChatColorsForTheme,
+} from '../ChatFormattedText';
 import { getDesktopBridge, type DesktopUpdateCheckResult } from '../../utils/desktopBridgeAdapter';
 import {
   DEFAULT_COMPONENT_MANIFEST_URL,
@@ -178,6 +192,35 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
   const [clearSoloChecked, setClearSoloChecked] = useState(true);
   const [clearGroupChecked, setClearGroupChecked] = useState(true);
   const [clearLtmChecked, setClearLtmChecked] = useState(false);
+  const [chatColorDetailOpen, setChatColorDetailOpen] = useState(false);
+
+  const chatColors: ChatTextColorSettings = useMemo(
+    () => ({
+      ...DEFAULT_CHAT_TEXT_COLORS,
+      ...(settings.chatTextColors || {}),
+    }),
+    [settings.chatTextColors]
+  );
+
+  const updateChatColors = useCallback(
+    (patch: Partial<ChatTextColorSettings>) => {
+      onUpdateSettings({
+        chatTextColors: {
+          ...chatColors,
+          ...patch,
+        },
+      });
+    },
+    [chatColors, onUpdateSettings]
+  );
+
+  const activeChatPresetId = useMemo(() => inferChatColorPresetId(chatColors), [chatColors]);
+  const resolvedChatPreview = useMemo(
+    () => resolveChatColorsForTheme(chatColors, !isDark, false),
+    [chatColors, isDark]
+  );
+  const preventUserImpersonation = settings.preventUserImpersonation !== false;
+  const chatViewMode = settings.chatViewMode === 'novel' ? 'novel' : 'bubble';
 
   const showToast = useCallback((msg: string, isErr = false) => {
     if (isErr) {
@@ -829,6 +872,364 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                 checked={settings.autoCheckUpdates !== false}
                 onChange={(v) => onUpdateSettings({ autoCheckUpdates: v })}
               />
+            </div>
+          </section>
+
+          {/* Group 4.5: 채팅 출력 스타일 (듀얼 테마 색상 · 볼드 · 이탤릭 · 라이브 미리보기) */}
+          <section
+            aria-label="채팅 출력 스타일"
+            data-testid="settings-chat-output-style"
+            className="space-y-1.5"
+          >
+            <div className="px-1 flex items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold text-[var(--kora-text-muted)]">
+                채팅 출력 스타일
+              </h2>
+              <button
+                type="button"
+                onClick={() =>
+                  updateChatColors({ ...DEFAULT_CHAT_TEXT_COLORS, presetId: 'risu_classic' })
+                }
+                className="h-7 px-2 rounded-lg text-[11px] font-semibold text-[var(--kora-accent-text)] hover:bg-[var(--kora-accent-soft)] inline-flex items-center gap-1 transition-colors"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>기본값</span>
+              </button>
+            </div>
+
+            <div className="rona-glass-card rounded-xl divide-y divide-[var(--kora-border)] overflow-hidden">
+              <ToggleRow
+                label="대사 · 지문 색상 구분 적용"
+                description="따옴표 대사 · 별표 지문 · 굵은 강조를 테마에 맞춰 실시간 색칠"
+                checked={chatColors.enabled}
+                testId="settings-chat-colors-toggle"
+                onChange={(v) => updateChatColors({ enabled: v })}
+              />
+
+              <ToggleRow
+                label="*별표* 기울임 (*이탤릭*) 렌더링"
+                description="별표로 감싼 행동·지문을 기울임체로 표시"
+                checked={chatColors.asteriskItalic}
+                testId="settings-chat-italic-toggle"
+                onChange={(v) => updateChatColors({ asteriskItalic: v })}
+              />
+
+              <ToggleRow
+                label="내 입력 말풍선에도 적용"
+                checked={chatColors.applyToUserMessages}
+                onChange={(v) => updateChatColors({ applyToUserMessages: v })}
+              />
+
+              <ToggleRow
+                label="USER 사칭 방지"
+                description="AI가 사용자의 행동·대사·속마음을 대신 쓰지 않도록 제한"
+                checked={preventUserImpersonation}
+                onChange={(v) => onUpdateSettings({ preventUserImpersonation: v })}
+              />
+
+              {/* Dual-Theme Chat Color Presets (4 presets) */}
+              <div className="px-3.5 py-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[var(--kora-text-secondary)]">
+                    듀얼 테마 색상 프리셋
+                  </span>
+                  <span className="text-[11px] text-[var(--kora-text-muted)]">
+                    {isDark ? '다크 팔레트 적용 중' : '라이트 팔레트 적용 중'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {CHAT_COLOR_PRESETS.map((preset) => {
+                    const swatch = isDark ? preset.darkColors : preset.lightColors;
+                    const selected = activeChatPresetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        data-testid={`chat-color-preset-${preset.id}`}
+                        aria-pressed={selected}
+                        onClick={() =>
+                          updateChatColors({
+                            enabled: true,
+                            presetId: preset.id,
+                            ...preset.darkColors,
+                          })
+                        }
+                        className={`h-9 px-2.5 rounded-lg text-left flex items-center gap-1.5 transition-colors border ${
+                          selected
+                            ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent)] text-[var(--kora-text)]'
+                            : 'bg-black/[0.03] dark:bg-white/[0.04] border-[var(--kora-border)] text-[var(--kora-text-secondary)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-0.5 shrink-0">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full"
+                            style={{ backgroundColor: swatch.doubleQuoteColor }}
+                          />
+                          <span
+                            className="w-2.5 h-2.5 rounded-full"
+                            style={{ backgroundColor: swatch.asteriskColor }}
+                          />
+                          <span
+                            className="w-2.5 h-2.5 rounded-full"
+                            style={{ backgroundColor: swatch.boldColor }}
+                          />
+                        </span>
+                        <span className="text-xs font-semibold truncate">{preset.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Per-Token Color Pickers (Dialogue / Narration / Bold / Inner Thought / Plain) */}
+              <div>
+                <button
+                  type="button"
+                  data-testid="settings-chat-colors-expand"
+                  onClick={() => setChatColorDetailOpen((v) => !v)}
+                  className="w-full min-h-[44px] px-3.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
+                >
+                  <span className="text-[13px] font-medium text-[var(--kora-text)]">
+                    대사 · 지문 · 볼드 색상 세부 조정
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-[var(--kora-text-muted)] transition-transform ${
+                      chatColorDetailOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                {chatColorDetailOpen && (
+                  <div className="divide-y divide-[var(--kora-border)] border-t border-[var(--kora-border)]">
+                    {(
+                      [
+                        {
+                          key: 'doubleQuoteColor',
+                          label: '"큰따옴표" · 대사 색상',
+                          hint: '예: "이제 바로 시작하자."',
+                          effectiveHex: resolvedChatPreview.doubleQuoteColor,
+                        },
+                        {
+                          key: 'asteriskColor',
+                          label: '*별표* · 지문 / 서술 색상',
+                          hint: '예: *고개를 끄덕인다*',
+                          effectiveHex: resolvedChatPreview.asteriskColor,
+                        },
+                        {
+                          key: 'boldColor',
+                          label: '**볼드** · 굵은 강조 색상',
+                          hint: '예: **중요한 약속**',
+                          effectiveHex:
+                            resolvedChatPreview.boldColor || (isDark ? '#F8FAFC' : '#0F172A'),
+                        },
+                        {
+                          key: 'singleQuoteColor',
+                          label: "'작은따옴표' · 속마음 색상",
+                          hint: "예: '조금 긴장되는데...'",
+                          effectiveHex: resolvedChatPreview.singleQuoteColor,
+                        },
+                        {
+                          key: 'plainColor',
+                          label: '일반 서술 텍스트 색상',
+                          hint: '비우면 테마 기본색',
+                          effectiveHex:
+                            resolvedChatPreview.plainColor || (isDark ? '#ECEFF4' : '#1E293B'),
+                        },
+                      ] as const
+                    ).map((item) => {
+                      const rawVal = chatColors[item.key] || '';
+                      const displayedVal =
+                        activeChatPresetId === 'custom'
+                          ? rawVal
+                          : item.key === 'plainColor' && !resolvedChatPreview.plainColor
+                            ? ''
+                            : item.effectiveHex;
+                      const pickerHex = /^#[0-9a-fA-F]{6}$/.test(displayedVal)
+                        ? displayedVal
+                        : item.effectiveHex;
+                      return (
+                        <div
+                          key={item.key}
+                          className="px-3.5 py-2 flex items-center justify-between gap-2.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-[var(--kora-text)] truncate">
+                              {item.label}
+                            </p>
+                            <p className="text-[10.5px] text-[var(--kora-text-muted)] truncate">
+                              {item.hint}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <input
+                              type="color"
+                              value={pickerHex}
+                              onChange={(e) =>
+                                updateChatColors({
+                                  presetId: 'custom',
+                                  [item.key]: e.target.value,
+                                })
+                              }
+                              aria-label={`${item.label} 선택`}
+                              className="w-8 h-8 rounded-lg border border-[var(--kora-border-strong)] bg-transparent cursor-pointer p-0.5"
+                            />
+                            <input
+                              type="text"
+                              value={displayedVal}
+                              onChange={(e) =>
+                                updateChatColors({
+                                  presetId: 'custom',
+                                  [item.key]: e.target.value,
+                                })
+                              }
+                              placeholder="자동"
+                              aria-label={`${item.label} HEX`}
+                              spellCheck={false}
+                              className="kora-input w-[76px] h-8 px-2 rounded-lg text-[11px] font-mono tabular-nums"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Chat View Mode (Bubble vs Novel) + Font Size & Line Height */}
+              <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Type className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
+                  <span className="text-[13px] font-medium text-[var(--kora-text)] truncate">
+                    대화 보기 방식
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  {(
+                    [
+                      { id: 'bubble', label: '말풍선 뷰' },
+                      { id: 'novel', label: '소설 몰입 뷰' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`settings-chat-view-${opt.id}`}
+                      onClick={() => onUpdateSettings({ chatViewMode: opt.id })}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition-colors ${
+                        chatViewMode === opt.id
+                          ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                          : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-muted)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="px-3.5 py-2.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[var(--kora-text-secondary)] font-medium">글자 크기</span>
+                    <span className="font-mono font-semibold text-[var(--kora-accent-text)] tabular-nums">
+                      {settings.chatFontSize ?? 15}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={12}
+                    max={22}
+                    step={1}
+                    value={settings.chatFontSize ?? 15}
+                    onChange={(e) => onUpdateSettings({ chatFontSize: Number(e.target.value) })}
+                    className="studio-slider w-full"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[var(--kora-text-secondary)] font-medium">줄 간격</span>
+                    <span className="font-mono font-semibold text-[var(--kora-accent-text)] tabular-nums">
+                      {(settings.chatLineHeight ?? 1.65).toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1.3}
+                    max={2.1}
+                    step={0.05}
+                    value={settings.chatLineHeight ?? 1.65}
+                    onChange={(e) => onUpdateSettings({ chatLineHeight: Number(e.target.value) })}
+                    className="studio-slider w-full"
+                  />
+                </div>
+              </div>
+
+              <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                <span className="text-[13px] font-medium text-[var(--kora-text)] shrink-0">
+                  말풍선 너비
+                </span>
+                <div className="flex items-center gap-1">
+                  {(
+                    [
+                      { id: 'compact', label: '좁게' },
+                      { id: 'normal', label: '보통' },
+                      { id: 'wide', label: '넓게' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ chatBubbleWidth: opt.id })}
+                      className={`h-7 px-2.5 rounded-lg text-xs font-semibold transition-colors ${
+                        (settings.chatBubbleWidth || 'normal') === opt.id
+                          ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                          : 'text-[var(--kora-text-muted)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Live Preview (1:1 & Group Chat Parity) */}
+              <div
+                data-testid="settings-chat-style-preview"
+                className="px-3.5 py-3 space-y-2 bg-black/[0.02] dark:bg-white/[0.02]"
+              >
+                <div className="flex items-center justify-between text-[11px] text-[var(--kora-text-muted)]">
+                  <span className="font-semibold">실시간 미리보기</span>
+                  <span>1:1 · 그룹 대화 공통 적용</span>
+                </div>
+                <div
+                  style={{
+                    fontSize: `${settings.chatFontSize ?? 15}px`,
+                    lineHeight: settings.chatLineHeight ?? 1.65,
+                  }}
+                  className="space-y-2"
+                >
+                  <ChatFormattedText
+                    text={
+                      '창밖으로 빗방울이 잔잔하게 떨어졌다. *그녀는 천천히 고개를 들어 미소 지었다.* "오래 기다렸지? 이제 바로 시작하자." \'오늘 대화는 꼭 기억해 두어야겠어.\' **중요한 약속**이었다.'
+                    }
+                    colors={chatColors}
+                    theme={settings.theme}
+                  />
+                  {chatColors.applyToUserMessages && (
+                    <div className="flex justify-end">
+                      <div className="max-w-[90%] rounded-xl px-3 py-1.5 kora-bubble-user-tinted text-xs sm:text-sm">
+                        <ChatFormattedText
+                          text={
+                            '*우산을 접어두며* "괜찮아, 나도 방금 도착했어." \'생각보다 일찍 만났네.\''
+                          }
+                          colors={chatColors}
+                          theme={settings.theme}
+                          isUser
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </section>
 

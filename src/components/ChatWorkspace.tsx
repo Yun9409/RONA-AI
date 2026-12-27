@@ -22,6 +22,7 @@ import {
   Image as ImageIcon,
   ImagePlus,
   Layers,
+  MessageSquare,
   MessageSquarePlus,
   MoreVertical,
   Plus,
@@ -4294,8 +4295,33 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               </button>
             </div>
 
-            {/* Right: Auto-Voice Toggle + Compact Model Chip + Tools Menu Button */}
+            {/* Right: Novel/Bubble View Toggle + Auto-Voice Toggle + Compact Model Chip + Tools Menu Button */}
             <div className="flex items-center gap-1.5 shrink-0">
+              {(() => {
+                const isNovel = settings.chatViewMode === 'novel';
+                return (
+                  <button
+                    type="button"
+                    data-testid="chat-view-mode-toggle"
+                    onClick={() =>
+                      onUpdateSettings({ chatViewMode: isNovel ? 'bubble' : 'novel' })
+                    }
+                    className={`kora-press h-9 w-9 rounded-full flex items-center justify-center transition-colors ${
+                      isNovel
+                        ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)]'
+                        : 'kora-btn-glass text-slate-600 dark:text-[#C4C7C5]'
+                    }`}
+                    aria-label={isNovel ? '말풍선 뷰로 전환' : '소설 몰입 뷰로 전환'}
+                    title={isNovel ? '소설 몰입 뷰 (탭하여 말풍선 뷰)' : '말풍선 뷰 (탭하여 소설 몰입 뷰)'}
+                  >
+                    {isNovel ? (
+                      <BookOpen className="w-4 h-4" />
+                    ) : (
+                      <MessageSquare className="w-4 h-4" />
+                    )}
+                  </button>
+                );
+              })()}
               {(() => {
                 const vr = getEffectiveVoiceRouting(settings);
                 const autoReadOn = Boolean(vr.autoPlayAssistantReplies);
@@ -4441,9 +4467,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           }}
           className="flex-1 overflow-y-auto px-3 sm:px-4 py-4 space-y-4"
         >
-          <div className="max-w-4xl mx-auto space-y-4">
+          <div
+            data-chat-view-mode={settings.chatViewMode === 'novel' ? 'novel' : 'bubble'}
+            className={
+              settings.chatViewMode === 'novel'
+                ? 'max-w-3xl mx-auto divide-y divide-[var(--kora-border)]'
+                : 'max-w-4xl mx-auto space-y-4'
+            }
+          >
             {messages.map((msg, idx) => {
               const isUser = msg.role === 'user';
+              const isNovelView = settings.chatViewMode === 'novel';
               const isEditingThis = editingMsgId === msg.id;
               const isContextDisabled =
                 Boolean(msg.disabled) ||
@@ -4460,11 +4494,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               return (
                 <div
                   key={msg.id}
-                  className={`flex gap-3 ${isUser ? 'justify-end' : 'justify-start'} ${
-                    isContextDisabled ? 'opacity-60' : ''
-                  }`}
+                  className={
+                    isNovelView
+                      ? `py-4 first:pt-1 space-y-2 ${isContextDisabled ? 'opacity-60' : ''}`
+                      : `flex gap-3 ${isUser ? 'justify-end' : 'justify-start'} ${
+                          isContextDisabled ? 'opacity-60' : ''
+                        }`
+                  }
                 >
-                  {!isUser && activeChar && (
+                  {!isNovelView && !isUser && activeChar && (
                     activeChar.avatar ? (
                       <CharacterAvatar
                         src={activeChar.avatar}
@@ -4481,19 +4519,35 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
                   <div
                     className={`${
-                      useRisuFrame || isEditingThis
-                        ? 'w-full max-w-[96%] sm:max-w-[92%]'
-                        : settings.chatBubbleWidth === 'compact'
-                          ? 'max-w-[74%] sm:max-w-[66%]'
-                          : settings.chatBubbleWidth === 'wide'
-                            ? 'max-w-[96%] sm:max-w-[92%]'
-                            : 'max-w-[86%] sm:max-w-[78%]'
-                    } space-y-1.5 ${isUser ? 'items-end' : 'items-start'}`}
+                      isNovelView
+                        ? 'w-full'
+                        : useRisuFrame || isEditingThis
+                          ? 'w-full max-w-[96%] sm:max-w-[92%]'
+                          : settings.chatBubbleWidth === 'compact'
+                            ? 'max-w-[74%] sm:max-w-[66%]'
+                            : settings.chatBubbleWidth === 'wide'
+                              ? 'max-w-[96%] sm:max-w-[92%]'
+                              : 'max-w-[86%] sm:max-w-[78%]'
+                    } space-y-1.5 ${!isNovelView && isUser ? 'items-end' : 'items-start'}`}
                   >
-                    {!isUser && activeChar && (
+                    {((!isUser && activeChar) || isNovelView) && (
                       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                        <span className="font-semibold text-slate-800 dark:text-slate-200">
-                          {effectiveCharName}
+                        {isNovelView && !isUser && activeChar?.avatar && (
+                          <CharacterAvatar
+                            src={activeChar.avatar}
+                            alt={activeChar.name}
+                            position={activeChar.avatarPosition}
+                            className="w-6 h-6 rounded-full shrink-0 border border-white/25 dark:border-white/10"
+                          />
+                        )}
+                        <span
+                          className={`font-semibold ${
+                            isUser
+                              ? 'text-[var(--kora-accent-text)]'
+                              : 'text-slate-800 dark:text-slate-200'
+                          }`}
+                        >
+                          {isUser ? effectiveUserName : effectiveCharName}
                         </span>
                         {settings.showMessageTimestamps !== false && (
                           <>
@@ -4501,7 +4555,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             <span className="font-mono text-[11px]">{msg.createdAt}</span>
                           </>
                         )}
-                        {settings.showModelBadge !== false && msg.modelUsed && (
+                        {!isUser && settings.showModelBadge !== false && msg.modelUsed && (
                           <>
                             <span aria-hidden="true">·</span>
                             <span className="font-mono text-[11px] truncate max-w-[160px]">
@@ -4574,15 +4628,23 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 lineHeight: settings.chatLineHeight ?? 1.65,
                               }
                         }
-                        className={`rounded-2xl overflow-hidden ${
-                          isUser
-                            ? settings.chatTextColors?.enabled &&
-                              settings.chatTextColors?.applyToUserMessages
-                              ? 'kora-bubble-user-tinted px-4 py-3 text-slate-900 dark:text-white'
-                              : 'kora-bubble-user-solid px-4 py-3'
-                            : useRisuFrame
-                              ? 'kora-surface p-1.5 sm:p-2 text-slate-800 dark:text-slate-100'
-                              : 'kora-surface px-4 py-3 text-slate-800 dark:text-slate-100'
+                        className={`overflow-hidden ${
+                          isNovelView
+                            ? isUser
+                              ? 'rounded-xl pl-3.5 py-2 border-l-2 border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]/35 text-[var(--kora-text)]'
+                              : useRisuFrame
+                                ? 'rounded-xl p-1 text-[var(--kora-text)]'
+                                : 'py-0.5 text-[var(--kora-text)]'
+                            : `rounded-2xl ${
+                                isUser
+                                  ? settings.chatTextColors?.enabled &&
+                                    settings.chatTextColors?.applyToUserMessages
+                                    ? 'kora-bubble-user-tinted px-4 py-3 text-slate-900 dark:text-white'
+                                    : 'kora-bubble-user-solid px-4 py-3'
+                                  : useRisuFrame
+                                    ? 'kora-surface p-1.5 sm:p-2 text-slate-800 dark:text-slate-100'
+                                    : 'kora-surface px-4 py-3 text-slate-800 dark:text-slate-100'
+                              }`
                         }`}
                       >
                         {!isUser && (() => {
@@ -4748,7 +4810,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     {!isEditingThis && (
                       <div
                         className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 px-1 ${
-                          isUser ? 'justify-end' : 'justify-start'
+                          !isNovelView && isUser ? 'justify-end' : 'justify-start'
                         }`}
                       >
                         {/* Greeting Swipe (< 1 / N >) for explicit alternateGreetings OR {{firstmsgindex}} */}
@@ -4947,6 +5009,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     : undefined
                 }
                 bubbleWidth={settings.chatBubbleWidth}
+                novelView={settings.chatViewMode === 'novel'}
                 fontSize={settings.chatFontSize ?? 15}
                 lineHeight={settings.chatLineHeight ?? 1.65}
                 chatTextColors={settings.chatTextColors}
@@ -6848,6 +6911,33 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   ))}
                 </select>
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateSettings({
+                    chatViewMode: settings.chatViewMode === 'novel' ? 'bubble' : 'novel',
+                  });
+                  setToolsMenuOpen(false);
+                }}
+                className="kora-glass-tile kora-press w-full min-h-[44px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center justify-between gap-3 text-left"
+              >
+                <span className="flex items-center gap-3">
+                  {settings.chatViewMode === 'novel' ? (
+                    <MessageSquare className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
+                  ) : (
+                    <BookOpen className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
+                  )}
+                  <span>
+                    {settings.chatViewMode === 'novel'
+                      ? '말풍선 뷰로 전환'
+                      : '소설 몰입 뷰로 전환'}
+                  </span>
+                </span>
+                <span className="text-[11px] font-semibold text-[var(--kora-accent-text)]">
+                  {settings.chatViewMode === 'novel' ? '소설 뷰' : '말풍선 뷰'}
+                </span>
+              </button>
 
               <button
                 type="button"

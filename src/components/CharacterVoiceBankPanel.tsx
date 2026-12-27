@@ -1286,7 +1286,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
         {pullOpen && (
           <div className="pt-2 space-y-2 border-t border-slate-200/60 dark:border-white/[0.06]">
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              원본 오디오와 대본을 로컬 보이스 뱅크에 영구 보관해 이후 크레딧 소모 없이 로컬 엔진으로 합성합니다.
+              원본 오디오와 대본을 내 목소리 보관함에 저장해 기기 로컬 엔진으로 바로 합성합니다.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input

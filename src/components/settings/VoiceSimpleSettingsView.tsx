@@ -539,7 +539,7 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
               <div className="space-y-2">
                 <div className="flex items-center justify-between px-1">
                   <span className="text-xs font-semibold text-[var(--kora-text-muted)]">
-                    내 목소리 · 무료로 사용
+                    내 목소리
                   </span>
                   <button
                     type="button"
@@ -621,7 +621,7 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
               {/* Offline Speakers 1~10 */}
               <div className="space-y-2">
                 <span className="px-1 text-xs font-semibold text-[var(--kora-text-muted)]">
-                  기본 한국어 목소리 10종 · 무료로 사용
+                  기본 한국어 목소리 10종
                 </span>
                 <div className="grid grid-cols-2 gap-2">
                   {OFFLINE_KO_SPEAKERS.map((spk) => {

@@ -9,7 +9,7 @@ import type {
   MlKitGenAiSettings,
   RisuPreset,
 } from '../types/studio';
-import { DEFAULT_SD_STUDIO_SETTINGS } from '../utils/sdStudioHelpers';
+import { DEFAULT_SD_STUDIO_SETTINGS } from '../utils/sdStudioHelpers.ts';
 
 export { DEFAULT_KOREAN_VOICE_ROUTING };
 

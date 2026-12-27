@@ -15,7 +15,7 @@ import type {
   RonaVideoProgress,
 } from '../sdk/ronaSdkTypes';
 import type { ActiveLlmRuntime, EngineSettings, ImageBackendMode, LocalModel } from '../types/studio';
-import { getDesktopLoopbackServerBinding, isDesktopApp } from './desktopEnv';
+import { getDesktopLoopbackServerBinding, isDesktopApp } from './desktopEnv.ts';
 
 // ───────────── 서버 프리셋 타입 (rona-pc-server 의 /api/presets 와 1:1) ─────────────
 

@@ -8,7 +8,7 @@ import {
 } from '@rona/core-ai';
 import type { GenerateImageParams, GenerateImageResult } from '@rona/core-image-hub';
 import type { EngineSettings } from '../types/studio';
-import { resolvePcServerBase } from './pcServerClient';
+import { resolvePcServerBase } from './pcServerClient.ts';
 
 export interface MobileNodePingInfo {
   ok: boolean;

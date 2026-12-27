@@ -7,12 +7,12 @@ import type {
   LocalModel,
   MlKitAgentToolId,
 } from '../types/studio';
-import { isNativeAndroidApp } from './nativeBridge';
+import { isNativeAndroidApp } from './nativeBridge.ts';
 import {
   idbGetValue,
   PERSIST_KEYS,
   schedulePersistedWrite,
-} from './studioPersistenceIdb';
+} from './studioPersistenceIdb.ts';
 
 const AGENTS_LS_KEY = 'kora_custom_agents_v1';
 const SKILLS_LS_KEY = 'kora_custom_skills_v1';

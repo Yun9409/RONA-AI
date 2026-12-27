@@ -21,19 +21,19 @@ import {
   type ImageBackendProbeResult,
 } from '@rona/core-image-hub';
 import type { EngineSettings, ImageBackendMode, LocalModel } from '../types/studio';
-import { isDesktopApp } from './desktopBridgeAdapter';
+import { isDesktopApp } from './desktopBridgeAdapter.ts';
 import {
   clampHiresFixDenoise,
   resolveHiresFixSteps,
   resolveHiresFixTargetDimensions,
-} from './galleryRemixHelpers';
+} from './galleryRemixHelpers.ts';
 import {
   cancelMobileNodeWork,
   chatViaMobileNode,
   fetchMobileNodeStatus,
   generateAuxiliaryViaPcServer,
   generateSdViaMobileNode,
-} from './mobileNodeClient';
+} from './mobileNodeClient.ts';
 import {
   buildServerLlmSettings,
   cancelActivePcServerImageJob,
@@ -43,7 +43,7 @@ import {
   isPcServerLlm,
   preloadPcServerLlm,
   testPcServerConnection,
-} from './pcServerClient';
+} from './pcServerClient.ts';
 
 /**
  * Server 모드(PC 서버) 및 RONA Desktop 양방향 타깃 라우팅 계층입니다.

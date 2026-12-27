@@ -5,8 +5,8 @@ import {
   isDesktopApp,
   setDesktopLoopbackServerBinding,
   type DesktopServerInfo,
-} from './desktopEnv';
-import { getDesktopKoraOnDeviceMethod } from './desktopNativeShim';
+} from './desktopEnv.ts';
+import { getDesktopKoraOnDeviceMethod } from './desktopNativeShim.ts';
 
 export {
   getDesktopBridge,
@@ -28,7 +28,7 @@ export {
   type DesktopUpdateProgress,
   type DesktopWindowBounds,
   type RonaDesktopBridge,
-} from './desktopEnv';
+} from './desktopEnv.ts';
 export { getDesktopKoraOnDeviceMethod };
 
 interface BundledDesktopModuleCatalog {

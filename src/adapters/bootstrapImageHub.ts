@@ -34,14 +34,14 @@ import {
   runWithLocalLlmLifecycle,
   sendLocalLlmChat,
   sendVisionLlmPrompt,
-} from '../utils/pcServerRouting';
+} from '../utils/pcServerRouting.ts';
 import {
   getLocalSdAuthToken,
   isNativeAndroidApp,
   KoraOnDevice,
   setLocalSdAuthToken,
-} from '../utils/nativeBridge';
-import { registerComfyWorkflowDetector } from './bootstrapCodecs';
+} from '../utils/nativeBridge.ts';
+import { registerComfyWorkflowDetector } from './bootstrapCodecs.ts';
 
 let imageHubInitialized = false;
 

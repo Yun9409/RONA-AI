@@ -1,4 +1,4 @@
-import { getDesktopBridge, type DesktopPickedFileEntry } from './desktopEnv';
+import { getDesktopBridge, type DesktopPickedFileEntry } from './desktopEnv.ts';
 
 type DesktopSdVaultCategory = 'checkpoints' | 'loras' | 'vae' | 'encoders' | 'upscalers';
 

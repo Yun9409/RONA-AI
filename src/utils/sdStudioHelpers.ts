@@ -1,2 +1,2 @@
-import '../adapters/bootstrapImageHub';
+import '../adapters/bootstrapImageHub.ts';
 export * from '@rona/core-image-hub';

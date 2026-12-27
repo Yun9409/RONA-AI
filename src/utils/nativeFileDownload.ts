@@ -1,4 +1,4 @@
-import { isNativeAndroidApp, KoraOnDevice } from './nativeBridge';
+import { isNativeAndroidApp, KoraOnDevice } from './nativeBridge.ts';
 
 function arrayBufferToBase64(bytes: Uint8Array): string {
   const chunk = 0x8000;

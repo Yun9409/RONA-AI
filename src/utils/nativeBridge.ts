@@ -1189,6 +1189,15 @@ export interface KoraOnDevicePlugin {
     requestId?: string;
   }): Promise<{ ok: boolean; cancelled?: boolean }>;
   stopZonosClone?(): Promise<{ ok: boolean }>;
+  deleteVoiceModel?(options: { modelId: string }): Promise<{
+    ok: boolean;
+    modelId: string;
+    deleted: boolean;
+    freedBytes: number;
+    freedMB: number;
+    sherpaStatus?: SherpaVoiceStatusResult;
+    zonosStatus?: ZonosVoiceStatusResult;
+  }>;
   describeImageWithMlKit(options: {
     image?: string;
     imageUri?: string;
@@ -1995,6 +2004,23 @@ export async function cancelZonosVoiceDownload(): Promise<void> {
     return;
   }
   await KoraOnDevice.cancelZonosVoiceDownload().catch(() => undefined);
+}
+
+export async function deleteNativeVoiceModel(modelId: string): Promise<{
+  ok: boolean;
+  modelId: string;
+  deleted: boolean;
+  freedBytes: number;
+  freedMB: number;
+  message?: string;
+  error?: string;
+  sherpaStatus?: SherpaVoiceStatusResult;
+  zonosStatus?: ZonosVoiceStatusResult;
+}> {
+  if (!isNativeAndroidApp() || typeof KoraOnDevice.deleteVoiceModel !== 'function') {
+    throw new Error('안드로이드 기기에서만 온디바이스 음성 모델을 삭제할 수 있습니다.');
+  }
+  return KoraOnDevice.deleteVoiceModel({ modelId });
 }
 
 /**

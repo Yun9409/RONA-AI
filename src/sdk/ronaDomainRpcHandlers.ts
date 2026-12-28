@@ -134,6 +134,7 @@ import {
   openPcVoicesFolder,
   pullElevenLabsVoiceToPcServer,
   startPcAudioInstall,
+  uninstallPcAudioArtifact,
 } from '../utils/mobileNodeClient';
 import { getDesktopBridge, isDesktopApp } from '../utils/desktopBridgeAdapter';
 import {
@@ -160,6 +161,7 @@ import { setPendingMiniAppLaunchPayload } from './ronaEventBus';
 import {
   cancelSherpaVoiceDownload,
   cancelZonosVoiceDownload,
+  deleteNativeVoiceModel,
   downloadSherpaVoiceModel,
   downloadZonosVoiceModel,
   getSherpaVoiceStatus,
@@ -200,6 +202,7 @@ import type {
   RonaModelHubIntegrityResult,
   RonaModelHubLocalModelItem,
   RonaModelHubStateSnapshot,
+  RonaModelHubVoiceModelItem,
   RonaNavigationTarget,
   RonaVoiceBankEntry,
   RonaVoiceCatalogSnapshot,
@@ -415,7 +418,86 @@ async function buildModelHubState(deps: DomainRpcHostDeps): Promise<RonaModelHub
     targetKind: pkg.category,
   }));
 
-  const totalModelBytes = mappedModels.reduce((acc, m) => acc + (m.sizeBytes || 0), 0);
+  const pcAllowed = canAccessPcVoiceStudio(settings);
+  const voiceModels: RonaModelHubVoiceModelItem[] = [];
+  let pcVoiceInstallStatus: RonaModelHubStateSnapshot['pcVoiceInstallStatus'] = null;
+
+  const [pcAudioCat, pcAudioSt, zonosSt, sherpaSt] = await Promise.all([
+    pcAllowed ? fetchPcAudioCatalog(settings).catch(() => null) : Promise.resolve(null),
+    pcAllowed ? fetchPcAudioStatus(settings).catch(() => null) : Promise.resolve(null),
+    isAndroid ? getZonosVoiceStatus().catch(() => null) : Promise.resolve(null),
+    isAndroid ? getSherpaVoiceStatus().catch(() => null) : Promise.resolve(null),
+  ]);
+
+  if (pcAudioCat?.installStatus) {
+    pcVoiceInstallStatus = {
+      running: Boolean(pcAudioCat.installStatus.running),
+      artifactId: pcAudioCat.installStatus.artifactId,
+      artifactName: pcAudioCat.installStatus.artifactName,
+      percent: Number(pcAudioCat.installStatus.percent) || 0,
+      message: pcAudioCat.installStatus.message,
+      error: pcAudioCat.installStatus.error ?? undefined,
+      completedIds: Array.isArray(pcAudioCat.installStatus.completed)
+        ? pcAudioCat.installStatus.completed
+        : undefined,
+      cancelled: Boolean(pcAudioCat.installStatus.cancelled),
+      finishedAt: pcAudioCat.installStatus.finishedAt ?? null,
+    };
+  }
+  if (pcAudioCat?.ok && Array.isArray(pcAudioCat.artifacts)) {
+    const zonosRunning = Boolean((pcAudioSt as unknown as { zonosServerRunning?: boolean } | null)?.zonosServerRunning);
+    for (const a of pcAudioCat.artifacts) {
+      const sizeBytes = Number((a as unknown as { sizeBytes?: number }).sizeBytes) || 0;
+      voiceModels.push({
+        id: a.id,
+        name: a.name,
+        target: 'pc',
+        kind: a.category || 'tts',
+        description: a.description,
+        sizeHint: a.sizeHint,
+        sizeBytes: sizeBytes > 0 ? sizeBytes : undefined,
+        recommended: Boolean(a.recommended),
+        installed: Boolean(a.installed),
+        running:
+          zonosRunning && (a.id === 'tts-zonos3-mini' || a.id === 'runtime-audiocpp'),
+        path: a.targetPath,
+      });
+    }
+  }
+  if (isAndroid) {
+    voiceModels.push({
+      id: 'zonos3-mini',
+      name: 'ZONOS3-Mini',
+      target: 'android',
+      kind: 'tts',
+      description: '오프라인 목소리 복제 및 감정 한국어 음성 합성 모델',
+      sizeHint: '약 540 MB',
+      sizeBytes: typeof zonosSt?.totalBytes === 'number' && zonosSt.totalBytes > 0 ? zonosSt.totalBytes : undefined,
+      recommended: true,
+      installed: Boolean(zonosSt?.installed),
+      running: Boolean(zonosSt?.ready),
+      path: zonosSt?.modelDir,
+    });
+    for (const m of sherpaSt?.models || []) {
+      voiceModels.push({
+        id: m.id,
+        name: m.name,
+        target: 'android',
+        kind: m.kind || 'stt',
+        description: m.description,
+        sizeHint: m.sizeHint,
+        sizeBytes: typeof m.sizeBytes === 'number' && m.sizeBytes > 0 ? m.sizeBytes : undefined,
+        recommended: Boolean(m.recommended),
+        installed: Boolean(m.installed),
+      });
+    }
+  }
+
+  const installedVoiceBytes = voiceModels
+    .filter((vm) => vm.installed)
+    .reduce((acc, vm) => acc + (vm.sizeBytes || 0), 0);
+  const totalModelBytes =
+    mappedModels.reduce((acc, m) => acc + (m.sizeBytes || 0), 0) + installedVoiceBytes;
   const activeBridge = snap.activeItem
     ? mapHubItemToBridge(snap.activeItem, 'downloading', {
         percent: snap.nativeStatus?.percent,
@@ -431,6 +513,8 @@ async function buildModelHubState(deps: DomainRpcHostDeps): Promise<RonaModelHub
     hfTokenMasked: maskToken(settings.hfToken),
     civitaiTokenConfigured: Boolean((settings.civitaiToken || '').trim()),
     localModels: mappedModels,
+    voiceModels,
+    pcVoiceInstallStatus,
     vaultFiles,
     curatedPackages,
     downloads: {
@@ -915,6 +999,53 @@ export async function handleDomainExtensionRpc(
           androidVoiceDownloadState.active = false;
           androidVoiceDownloadState.modelId = null;
         }
+      }
+
+      case 'voice.deleteModel': {
+        const target = params.target === 'android' ? 'android' : 'pc';
+        const modelId = String(params.modelId || params.id || '').trim();
+        if (!modelId) {
+          return { handled: true, result: { ok: false, error: '삭제할 음성 모델 ID가 필요합니다.' } };
+        }
+        if (target === 'pc') {
+          if (!pcAllowed) {
+            return {
+              handled: true,
+              result: { ok: false, error: 'PC 서버가 연결되어 있지 않거나 외부 클라우드 API 격리 모드입니다.' },
+            };
+          }
+          const res = await uninstallPcAudioArtifact(settings, modelId);
+          return {
+            handled: true,
+            result: {
+              ok: Boolean(res.ok),
+              id: res.id || modelId,
+              deleted: Boolean(res.deleted),
+              freedBytes: Number(res.freedBytes) || 0,
+              stoppedProcess: Boolean(res.stoppedProcess),
+              message: res.message,
+              error: res.error,
+            },
+          };
+        }
+        if (!isAndroid) {
+          return {
+            handled: true,
+            result: { ok: false, error: '안드로이드 앱에서만 기기 음성 모델을 삭제할 수 있습니다.' },
+          };
+        }
+        const delRes = await deleteNativeVoiceModel(modelId);
+        return {
+          handled: true,
+          result: {
+            ok: Boolean(delRes.ok),
+            id: delRes.modelId || modelId,
+            deleted: Boolean(delRes.deleted),
+            freedBytes: Number(delRes.freedBytes) || 0,
+            message: delRes.message,
+            error: delRes.error,
+          },
+        };
       }
 
       case 'voice.cancelInstall': {
@@ -3046,9 +3177,135 @@ export async function handleDomainExtensionRpc(
         }
         return { handled: true, result: { ok: true, id, cancelled: true } };
       }
+      case 'modelHub.installVoiceModel': {
+        const target = params.target === 'android' ? 'android' : 'pc';
+        const modelId = String(params.modelId || params.id || '').trim();
+        if (target === 'pc') {
+          if (!canAccessPcVoiceStudio(settings)) {
+            return {
+              handled: true,
+              result: { ok: false, error: 'PC 서버가 연결되어 있지 않습니다.' },
+            };
+          }
+          const ids = Array.isArray(params.ids)
+            ? params.ids.map((x) => String(x)).filter(Boolean)
+            : modelId
+              ? [modelId]
+              : [];
+          if (ids.length === 0) {
+            return { handled: true, result: { ok: false, error: '설치할 음성 모델 ID가 필요합니다.' } };
+          }
+          const finalIds = [...ids];
+          if (finalIds.includes('tts-zonos3-mini') && !finalIds.includes('runtime-audiocpp')) {
+            finalIds.unshift('runtime-audiocpp');
+          } else if (
+            finalIds.some((x) => x === 'tts-supertonic3-ko' || x === 'stt-qwen3-asr-0.6b' || x === 'stt-zipformer-ko') &&
+            !finalIds.includes('runtime-sherpa-onnx')
+          ) {
+            finalIds.unshift('runtime-sherpa-onnx');
+          }
+          const res = await startPcAudioInstall(settings, finalIds);
+          return {
+            handled: true,
+            result: {
+              ok: Boolean(res.accepted),
+              accepted: Boolean(res.accepted),
+              message: res.accepted ? '음성 모델 설치를 시작했습니다.' : undefined,
+              error: res.error,
+              state: await buildModelHubState(deps),
+            },
+          };
+        }
+        if (!isAndroid) {
+          return { handled: true, result: { ok: false, error: '안드로이드 앱에서만 기기 음성 모델을 설치할 수 있습니다.' } };
+        }
+        if (!modelId) {
+          return { handled: true, result: { ok: false, error: '설치할 음성 모델 ID가 필요합니다.' } };
+        }
+        if (modelId === 'zonos3-mini' || modelId === 'tts-zonos3-mini') {
+          const zSt = await downloadZonosVoiceModel();
+          return {
+            handled: true,
+            result: {
+              ok: Boolean(zSt?.installed),
+              message: zSt?.installed ? 'ZONOS3-Mini 음성 모델을 설치했습니다.' : undefined,
+              error: zSt?.installed ? undefined : 'ZONOS3-Mini 음성 모델 설치에 실패했습니다.',
+              state: await buildModelHubState(deps),
+            },
+          };
+        }
+        await downloadSherpaVoiceModel(modelId);
+        return {
+          handled: true,
+          result: {
+            ok: true,
+            message: '음성 모델을 설치했습니다.',
+            state: await buildModelHubState(deps),
+          },
+        };
+      }
+      case 'modelHub.deleteVoiceModel': {
+        const target = params.target === 'android' ? 'android' : 'pc';
+        const modelId = String(params.modelId || params.id || '').trim();
+        if (!modelId) {
+          return { handled: true, result: { ok: false, error: '삭제할 음성 모델 ID가 필요합니다.' } };
+        }
+        if (target === 'pc') {
+          if (!canAccessPcVoiceStudio(settings)) {
+            return { handled: true, result: { ok: false, error: 'PC 서버가 연결되어 있지 않습니다.' } };
+          }
+          const res = await uninstallPcAudioArtifact(settings, modelId);
+          return {
+            handled: true,
+            result: {
+              ok: Boolean(res.ok),
+              id: res.id || modelId,
+              deleted: Boolean(res.deleted),
+              freedBytes: Number(res.freedBytes) || 0,
+              stoppedProcess: Boolean(res.stoppedProcess),
+              message: res.message,
+              error: res.error,
+              state: await buildModelHubState(deps),
+            },
+          };
+        }
+        if (!isAndroid) {
+          return { handled: true, result: { ok: false, error: '안드로이드 앱에서만 기기 음성 모델을 삭제할 수 있습니다.' } };
+        }
+        const delRes = await deleteNativeVoiceModel(modelId);
+        return {
+          handled: true,
+          result: {
+            ok: Boolean(delRes.ok),
+            id: delRes.modelId || modelId,
+            deleted: Boolean(delRes.deleted),
+            freedBytes: Number(delRes.freedBytes) || 0,
+            message: delRes.message,
+            error: delRes.error,
+            state: await buildModelHubState(deps),
+          },
+        };
+      }
       case 'modelHub.deleteLocalModel': {
         const id = String(params.id || '');
         if (!id) return { handled: true, result: { ok: false, deletedId: '', error: '모델 ID가 필요합니다.' } };
+        if (id.startsWith('voice:pc:') || id.startsWith('voice:android:')) {
+          const target = id.startsWith('voice:pc:') ? 'pc' : 'android';
+          const modelId = id.slice(target === 'pc' ? 'voice:pc:'.length : 'voice:android:'.length);
+          const delRes =
+            target === 'pc'
+              ? await uninstallPcAudioArtifact(settings, modelId)
+              : await deleteNativeVoiceModel(modelId);
+          return {
+            handled: true,
+            result: {
+              ok: Boolean(delRes.ok),
+              deletedId: id,
+              deletedBytes: Number(delRes.freedBytes) || 0,
+              error: delRes.error,
+            },
+          };
+        }
         if (id.startsWith('vault:')) {
           const filePath = id.slice('vault:'.length);
           if (isAndroid && typeof KoraOnDevice.deleteSdVaultFile === 'function') {

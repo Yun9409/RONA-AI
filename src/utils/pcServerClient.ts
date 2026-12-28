@@ -327,6 +327,64 @@ const PC_SERVER_CTX_HINTS_STORAGE_KEY = 'kora_pc_server_ctx_hints_v1';
 
 const SAGE_ATTN_TOKEN_RE = /(?:^|[=,])sage(?:\d+(?:\+\+)?)?(?=$|,)/i;
 
+export type PcServerSdAttnMode = 'sage' | 'sage2' | 'sage2++' | 'int8' | 'off';
+
+export const PC_SERVER_SD_ATTN_OPTIONS: ReadonlyArray<{
+  value: PcServerSdAttnMode;
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: 'sage', label: 'SageAttention · sage', shortLabel: 'sage' },
+  { value: 'sage2', label: 'SageAttention 2 · sage2', shortLabel: 'sage2' },
+  { value: 'sage2++', label: 'SageAttention 2++ · sage2++', shortLabel: 'sage2++' },
+  { value: 'int8', label: 'INT8 Attention · int8', shortLabel: 'int8' },
+  { value: 'off', label: '사용 안 함 · off', shortLabel: 'off' },
+];
+
+export function normalizePcServerAttnMode(
+  sd?: Pick<PcServerSdPreset, 'attn_type' | 'flash_attn' | 'flash_attn_mode'> | string | null
+): PcServerSdAttnMode {
+  if (typeof sd === 'string') {
+    const clean = sd.trim().toLowerCase();
+    if (clean === 'sage' || clean === 'sage2' || clean === 'sage2++' || clean === 'int8' || clean === 'off') {
+      return clean;
+    }
+    if (clean === 'sage3') return 'sage2';
+    return 'sage';
+  }
+  if (!sd) return 'sage';
+  const attn = String(sd.attn_type ?? '').trim().toLowerCase();
+  if (attn === 'sage' || attn === 'sage2' || attn === 'sage2++' || attn === 'int8' || attn === 'off') {
+    return attn;
+  }
+  if (attn === 'sage3') return 'sage2';
+  if (
+    sd.flash_attn === false ||
+    sd.flash_attn === 'off' ||
+    sd.flash_attn === 'false' ||
+    sd.flash_attn === '0'
+  ) {
+    return 'off';
+  }
+  const flashMode = String(sd.flash_attn_mode ?? '').trim().toLowerCase();
+  if (flashMode === 'off') return 'off';
+  if (flashMode === 'sage' || flashMode === 'sage2' || flashMode === 'sage2++' || flashMode === 'int8') {
+    return flashMode;
+  }
+  return 'sage';
+}
+
+export function buildPcServerAttnModePatch(
+  mode: PcServerSdAttnMode | string
+): Pick<PcServerSdPreset, 'attn_type' | 'flash_attn' | 'flash_attn_mode'> {
+  const normalized = normalizePcServerAttnMode(mode);
+  return {
+    attn_type: normalized,
+    flash_attn: normalized !== 'off',
+    flash_attn_mode: '',
+  };
+}
+
 export function isPcServerSageAttentionEnabled(
   sd?: Pick<PcServerSdPreset, 'attn_type' | 'flash_attn' | 'flash_attn_mode'> | null
 ): boolean {
@@ -349,9 +407,7 @@ export function isPcServerSageAttentionEnabled(
 export function buildSageAttentionTogglePatch(
   enabled: boolean
 ): Pick<PcServerSdPreset, 'attn_type' | 'flash_attn' | 'flash_attn_mode'> {
-  return enabled
-    ? { attn_type: 'sage', flash_attn: true, flash_attn_mode: '' }
-    : { attn_type: 'off', flash_attn: false, flash_attn_mode: '' };
+  return buildPcServerAttnModePatch(enabled ? 'sage' : 'off');
 }
 
 export interface PcServerWarningEventDetail {

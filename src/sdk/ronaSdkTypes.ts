@@ -963,6 +963,20 @@ export interface RonaModelHubDownloadItem {
   error?: string;
 }
 
+export interface RonaModelHubVoiceModelItem {
+  id: string;
+  name: string;
+  target: 'pc' | 'android';
+  kind: string;
+  description?: string;
+  sizeHint?: string;
+  sizeBytes?: number;
+  recommended?: boolean;
+  installed: boolean;
+  running?: boolean;
+  path?: string;
+}
+
 export interface RonaModelHubStateSnapshot {
   isAndroid: boolean;
   hfTokenConfigured: boolean;
@@ -970,6 +984,8 @@ export interface RonaModelHubStateSnapshot {
   civitaiTokenConfigured?: boolean;
   autoQ4Enabled?: boolean;
   localModels: RonaModelHubLocalModelItem[];
+  voiceModels?: RonaModelHubVoiceModelItem[];
+  pcVoiceInstallStatus?: RonaVoiceInstallStatus | null;
   vaultFiles: Array<{
     id?: string;
     path: string;
@@ -1293,6 +1309,7 @@ export interface RonaVoiceRoutingConfig {
   quoteFilter: RonaSpeechQuoteFilterChoice;
   previewSampleText: string;
   autoPlayAssistantReplies: boolean;
+  minStreamCharsBeforeTts?: number;
   supertonicSpeakerId: number;
   supertonicSteps: number;
   externalCloneApiUrl: string;
@@ -2148,6 +2165,18 @@ export interface RonaSdk {
       ids?: string[];
       modelId?: string;
     }) => Promise<{ ok: boolean; accepted?: boolean; status?: RonaVoiceInstallStatus; sherpaStatus?: RonaVoiceStatusSnapshot['sherpaStatus']; error?: string }>;
+    deleteModel?: (payload: {
+      target: 'pc' | 'android';
+      modelId: string;
+    }) => Promise<{
+      ok: boolean;
+      id?: string;
+      deleted?: boolean;
+      freedBytes?: number;
+      stoppedProcess?: boolean;
+      message?: string;
+      error?: string;
+    }>;
     cancelInstall: (payload?: { target?: 'pc' | 'android' }) => Promise<{ ok: boolean; status?: RonaVoiceInstallStatus | null }>;
     listVoiceBank: () => Promise<{
       pcReady: boolean;

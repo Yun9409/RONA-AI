@@ -569,6 +569,37 @@ export function cancelPcAudioInstall(
   });
 }
 
+export type PcAudioArtifactItem = PcAudioCatalogArtifact;
+
+export async function uninstallPcAudioArtifact(
+  settings: PcConnSettings,
+  artifactId: string
+): Promise<{
+  ok: boolean;
+  id?: string;
+  deleted?: boolean;
+  freedBytes?: number;
+  removedPaths?: string[];
+  stoppedProcess?: boolean;
+  message?: string;
+  error?: string;
+  status?: PcAudioStatusResponse;
+  catalog?: { ok: boolean; artifacts: PcAudioCatalogArtifact[]; installStatus: PcAudioInstallStatus };
+}> {
+  try {
+    return await serverJson(settings, `/api/audio/models/${encodeURIComponent(artifactId)}`, {
+      method: 'DELETE',
+      timeoutMs: 20_000,
+    });
+  } catch {
+    return serverJson(settings, '/api/audio/uninstall', {
+      method: 'POST',
+      body: JSON.stringify({ id: artifactId }),
+      timeoutMs: 20_000,
+    });
+  }
+}
+
 export function updatePcAudioConfig(
   settings: PcConnSettings,
   audioPatch: Record<string, unknown>

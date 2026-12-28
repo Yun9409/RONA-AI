@@ -40,6 +40,7 @@ interface SettingsHomeViewProps {
   onNavigateSubview: (view: SettingsSubview) => void;
   onOpenServerHub?: () => void;
   onOpenHwAccel?: () => void;
+  onOpenVoiceStudio?: () => void;
 }
 
 export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
@@ -53,6 +54,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
   onNavigateSubview,
   onOpenServerHub,
   onOpenHwAccel,
+  onOpenVoiceStudio,
 }) => {
   const isSidebar = variant === 'sidebar';
   const rowCls = (key: SettingsSubview) =>
@@ -220,21 +222,27 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
               </button>
             )}
 
-            {/* 4. 보이스 설정 > */}
+            {/* 4. 보이스 스튜디오 > */}
             <button
               type="button"
               data-settings-row="voice"
-              onClick={() => onNavigateSubview('voice')}
+              onClick={() => {
+                if (onOpenVoiceStudio) {
+                  onOpenVoiceStudio();
+                } else {
+                  onNavigateSubview('voice');
+                }
+              }}
               className={`${rowCls('voice')} ${isSidebar ? 'rounded-xl' : ''}`}
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <Mic className="w-4 h-4 text-pink-400 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
-                    보이스 설정
+                    보이스 스튜디오
                   </p>
                   <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
-                    {voiceSummary || '기본 한국어 목소리'}
+                    {voiceSummary ? `${voiceSummary} · 보이스 스튜디오에서 관리` : '보이스 스튜디오 열기'}
                   </p>
                 </div>
               </div>

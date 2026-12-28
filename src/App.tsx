@@ -85,8 +85,11 @@ import {
   loadAllCharAssetsFromIdb,
   loadCharAvatarsOnlyFromIdb,
   loadSingleCharAssetsFromIdb,
+  mergeCharAssetsWithTombstones,
   mergeCharExpressionImagesInIdb,
+  mergeDeletionTombstones,
   mergeExpressionImageMaps,
+  resolveCharacterHydratedMedia,
   saveCharAssetsToIdb,
   saveCharExpressionImagesToIdb,
   updateCharAvatarInIdb,
@@ -195,6 +198,7 @@ import {
   isEchoSuppressed,
   isSyncTombstoned,
   isSyncTombstonedAt,
+  loadDisplayPrefsUpdatedAt,
   loadImgPrefixPresetsUpdatedAt,
   loadLocalSecretTimestamps,
   loadUserProfileUpdatedAt,
@@ -205,6 +209,7 @@ import {
   saveLocalSecretTimestamps,
   scheduleAutoSyncPush,
   stopRonaSyncRuntime,
+  touchDisplayPrefsUpdatedAt,
   touchImgPrefixPresetsUpdatedAt,
   touchUserProfileUpdatedAt,
   type SecretSyncEntry,
@@ -300,16 +305,32 @@ function migrateLegacyCharacterDefaults(list: CharacterCard[]): CharacterCard[] 
     let migrated = migrateLegacyAriaCharacter(c);
     const bundled = getBundledDefaultCharMedia(migrated.id);
     if (bundled) {
-      const needAssets = !Array.isArray(migrated.assets) || migrated.assets.length === 0;
+      const hasAssetTombs = Boolean(
+        migrated.deletedAssetTombstones && Object.keys(migrated.deletedAssetTombstones).length > 0
+      );
+      const hasExprTombs = Boolean(
+        migrated.deletedExpressionTombstones &&
+          Object.keys(migrated.deletedExpressionTombstones).length > 0
+      );
+      const needAssets = (!Array.isArray(migrated.assets) || migrated.assets.length === 0) && !hasAssetTombs;
       const needExprs =
-        !migrated.expressionImages || Object.keys(migrated.expressionImages).length === 0;
+        (!migrated.expressionImages || Object.keys(migrated.expressionImages).length === 0) && !hasExprTombs;
       const needAvatar = !migrated.avatar;
       if (needAssets || needExprs || needAvatar) {
+        const filteredBundledAssets = needAssets
+          ? mergeCharAssetsWithTombstones(bundled.assets, undefined, migrated.deletedAssetTombstones)
+          : migrated.assets;
+        const filteredBundledExprs = needExprs
+          ? mergeExpressionImageMaps(bundled.expressionImages, undefined, migrated.deletedExpressionTombstones)
+          : migrated.expressionImages;
         migrated = {
           ...migrated,
           avatar: migrated.avatar || bundled.avatar,
-          assets: needAssets ? bundled.assets : migrated.assets,
-          expressionImages: needExprs ? bundled.expressionImages : migrated.expressionImages,
+          assets: filteredBundledAssets,
+          expressionImages:
+            filteredBundledExprs && Object.keys(filteredBundledExprs).length > 0
+              ? filteredBundledExprs
+              : undefined,
         };
       }
     }
@@ -2252,37 +2273,26 @@ export default function App() {
         const next = prev.map((c) => {
           if (c.id === activeCharId) {
             const bundled = getBundledDefaultCharMedia(c.id);
-            const resolvedAssetsSource =
-              media && media.assets.length > 0
-                ? media.assets
-                : bundled?.assets || [];
-            const needAssetsHydrate = Boolean(
-              resolvedAssetsSource.length > 0 && c.assets.length === 0
-            );
-            const baseExpressions = bundled?.expressionImages
-              ? mergeExpressionImageMaps(bundled.expressionImages, c.expressionImages)
-              : c.expressionImages;
-            const mergedExpressions =
-              media?.expressionImages && Object.keys(media.expressionImages).length > 0
-                ? mergeExpressionImageMaps(baseExpressions, media.expressionImages)
-                : baseExpressions;
-            const currentExprKeys = Object.keys(c.expressionImages || {}).length;
-            const mergedExprKeys = Object.keys(mergedExpressions || {}).length;
-            const needExprHydrate =
-              mergedExprKeys > 0 &&
-              (mergedExprKeys !== currentExprKeys || currentExprKeys === 0);
+            const resolved = resolveCharacterHydratedMedia(c, media, bundled);
+            const mergedExprKeys = Object.keys(resolved.expressionImages || {}).length;
             if (mergedExprKeys > 0) {
               setExpressionCountsByChar((counts) =>
                 counts[c.id] === mergedExprKeys ? counts : { ...counts, [c.id]: mergedExprKeys }
               );
             }
-            if (needAssetsHydrate || needExprHydrate) {
+            if (resolved.changed) {
               changed = true;
               return {
                 ...c,
-                avatar: media?.avatar || c.avatar || bundled?.avatar || '',
-                assets: needAssetsHydrate ? resolvedAssetsSource : c.assets,
-                expressionImages: needExprHydrate ? mergedExpressions : c.expressionImages,
+                avatar: resolved.avatar,
+                assets: resolved.assets,
+                expressionImages: resolved.expressionImages,
+                ...(resolved.deletedExpressionTombstones
+                  ? { deletedExpressionTombstones: resolved.deletedExpressionTombstones }
+                  : {}),
+                ...(resolved.deletedAssetTombstones
+                  ? { deletedAssetTombstones: resolved.deletedAssetTombstones }
+                  : {}),
               };
             }
             return c;
@@ -2580,6 +2590,7 @@ export default function App() {
     activeHypaPresetId: ltmSettings.activeHypaPresetId,
     imgPromptPrefixPresets: settings.imgPromptPrefixPresets,
     imgPromptPrefix: settings.imgPromptPrefix,
+    showSensitiveContent: Boolean(settings.showSensitiveContent),
     sdPerModelSettings: settings.sdStudio?.sdPerModelSettings,
   });
   syncSnapshotRef.current = {
@@ -2597,6 +2608,7 @@ export default function App() {
     activeHypaPresetId: ltmSettings.activeHypaPresetId,
     imgPromptPrefixPresets: settings.imgPromptPrefixPresets,
     imgPromptPrefix: settings.imgPromptPrefix,
+    showSensitiveContent: Boolean(settings.showSensitiveContent),
     sdPerModelSettings: settings.sdStudio?.sdPerModelSettings,
   };
 
@@ -2634,6 +2646,7 @@ export default function App() {
         ...syncSnapshotRef.current,
         userProfileUpdatedAt: loadUserProfileUpdatedAt(),
         imgPromptPrefixUpdatedAt: loadImgPrefixPresetsUpdatedAt(),
+        displayPrefsUpdatedAt: loadDisplayPrefsUpdatedAt(),
         customAgents: loadCustomAgents(),
         customSkills: loadCustomSkills(),
         activeChatAgentId: loadActiveChatAgentId(),
@@ -2653,14 +2666,20 @@ export default function App() {
           const migratedPulled = migrateLegacyCharacterDefaults(patch.characters);
           setCharacters(migratedPulled);
           for (const card of migratedPulled) {
-            if (card.avatar) {
-              void updateCharAvatarInIdb(card.id, card.avatar);
-            }
-            if (card.expressionImages && Object.keys(card.expressionImages).length > 0) {
-              void saveCharExpressionImagesToIdb(card.id, card.expressionImages);
-              const exprCount = Object.keys(card.expressionImages).length;
-              setExpressionCountsByChar((prev) => ({ ...prev, [card.id]: exprCount }));
-            }
+            const exprCount = Object.keys(card.expressionImages || {}).length;
+            setExpressionCountsByChar((prev) =>
+              prev[card.id] === exprCount ? prev : { ...prev, [card.id]: exprCount }
+            );
+            void saveCharAssetsToIdb(
+              card.id,
+              Array.isArray(card.assets) ? card.assets : [],
+              card.avatar || '',
+              card.expressionImages || {},
+              {
+                deletedExpressionTombstones: card.deletedExpressionTombstones,
+                deletedAssetTombstones: card.deletedAssetTombstones,
+              }
+            );
           }
           setActiveCharId((prevId) =>
             patch.characters!.some((c) => c.id === prevId)
@@ -2745,6 +2764,7 @@ export default function App() {
         if (
           patch.imgPromptPrefixPresets !== undefined ||
           patch.imgPromptPrefix !== undefined ||
+          patch.showSensitiveContent !== undefined ||
           patch.sdPerModelSettings !== undefined
         ) {
           setSettings((prev) => {
@@ -2770,6 +2790,9 @@ export default function App() {
                 : {}),
               ...(patch.imgPromptPrefix !== undefined
                 ? { imgPromptPrefix: patch.imgPromptPrefix }
+                : {}),
+              ...(patch.showSensitiveContent !== undefined
+                ? { showSensitiveContent: patch.showSensitiveContent }
                 : {}),
               ...(nextSdStudio !== prev.sdStudio ? { sdStudio: nextSdStudio } : {}),
             };
@@ -2955,6 +2978,14 @@ export default function App() {
       ('imgPromptPrefix' in patch && patch.imgPromptPrefix !== prev.imgPromptPrefix);
     if (prefixPresetsChanged && !isEchoSuppressed()) {
       touchImgPrefixPresetsUpdatedAt();
+      scheduleAutoSyncPush();
+    }
+    if (
+      'showSensitiveContent' in patch &&
+      Boolean(patch.showSensitiveContent) !== Boolean(prev.showSensitiveContent) &&
+      !isEchoSuppressed()
+    ) {
+      touchDisplayPrefsUpdatedAt();
       scheduleAutoSyncPush();
     }
     const next = { ...prev, ...patch };
@@ -4205,14 +4236,22 @@ export default function App() {
       setCharacters((prev) =>
         prev.map((c) => (c.id === card.id ? card : c))
       );
-      if (card.assets.length === 0 && !card.avatar && !hasExpressions) {
+      const hasTombs = Boolean(
+        (card.deletedExpressionTombstones && Object.keys(card.deletedExpressionTombstones).length > 0) ||
+          (card.deletedAssetTombstones && Object.keys(card.deletedAssetTombstones).length > 0)
+      );
+      if (card.assets.length === 0 && !card.avatar && !hasExpressions && !hasTombs) {
         void deleteCharAssetsFromIdb(card.id);
       } else {
         void saveCharAssetsToIdb(
           card.id,
           card.assets,
           card.avatar,
-          card.expressionImages
+          card.expressionImages,
+          {
+            deletedExpressionTombstones: card.deletedExpressionTombstones,
+            deletedAssetTombstones: card.deletedAssetTombstones,
+          }
         );
       }
       return;
@@ -4233,20 +4272,23 @@ export default function App() {
         if (!charactersRef.current.some((c) => c.id === card.id)) {
           return;
         }
-        const existingAssets = existing?.assets || [];
-        const incomingKeys = new Set(
-          card.assets.map((a) => `${(a.name || '').toLowerCase()}::${(a.alias || '').toLowerCase()}`)
+        const mergedExprTombs = mergeDeletionTombstones(
+          existing?.deletedExpressionTombstones,
+          card.deletedExpressionTombstones
         );
-        const mergedAssets = [
-          ...existingAssets.filter(
-            (a) => !incomingKeys.has(`${(a.name || '').toLowerCase()}::${(a.alias || '').toLowerCase()}`)
-          ),
-          ...card.assets,
-        ];
+        const mergedAssetTombs = mergeDeletionTombstones(
+          existing?.deletedAssetTombstones,
+          card.deletedAssetTombstones
+        );
+        const mergedAssets = mergeCharAssetsWithTombstones(
+          existing?.assets,
+          card.assets,
+          mergedAssetTombs
+        );
         const mergedExpressions =
           card.expressionImages !== undefined
-            ? mergeExpressionImageMaps(existing?.expressionImages, card.expressionImages)
-            : existing?.expressionImages;
+            ? mergeExpressionImageMaps(existing?.expressionImages, card.expressionImages, mergedExprTombs)
+            : mergeExpressionImageMaps(existing?.expressionImages, undefined, mergedExprTombs);
         if (
           (activeTabRef.current === 'chat' ||
             activeTabRef.current === 'workshop' ||
@@ -4257,7 +4299,18 @@ export default function App() {
           setCharacters((prev) =>
             prev.map((c) =>
               c.id === card.id
-                ? { ...c, assets: mergedAssets, expressionImages: mergedExpressions }
+                ? {
+                    ...c,
+                    assets: mergedAssets,
+                    expressionImages:
+                      Object.keys(mergedExpressions).length > 0 ? mergedExpressions : undefined,
+                    ...(Object.keys(mergedExprTombs).length > 0
+                      ? { deletedExpressionTombstones: mergedExprTombs }
+                      : {}),
+                    ...(Object.keys(mergedAssetTombs).length > 0
+                      ? { deletedAssetTombstones: mergedAssetTombs }
+                      : {}),
+                  }
                 : c
             )
           );
@@ -4266,7 +4319,11 @@ export default function App() {
           card.id,
           mergedAssets,
           card.avatar || existing?.avatar || '',
-          mergedExpressions
+          mergedExpressions,
+          {
+            deletedExpressionTombstones: mergedExprTombs,
+            deletedAssetTombstones: mergedAssetTombs,
+          }
         );
       });
     } else {

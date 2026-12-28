@@ -22354,6 +22354,148 @@ public class KoraOnDevicePlugin extends Plugin {
         });
     }
 
+    private static long computeVoiceFileTreeBytes(File target) {
+        if (target == null || !target.exists()) return 0L;
+        if (target.isFile()) return Math.max(0L, target.length());
+        long total = 0L;
+        final File[] children = target.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                total += computeVoiceFileTreeBytes(child);
+            }
+        }
+        return total;
+    }
+
+    @PluginMethod
+    public void deleteVoiceModel(PluginCall call) {
+        final String rawModelId = call.getString("modelId", "").trim();
+        if (rawModelId.isEmpty()) {
+            call.reject("삭제할 음성 모델 ID가 필요합니다.");
+            return;
+        }
+        final Context rawCtx = getContext();
+        final Context appCtx = rawCtx != null
+            ? (rawCtx.getApplicationContext() != null ? rawCtx.getApplicationContext() : rawCtx)
+            : null;
+        if (appCtx == null) {
+            call.reject("안드로이드 컨텍스트를 사용할 수 없습니다.");
+            return;
+        }
+        final String lowId = rawModelId.toLowerCase(java.util.Locale.ROOT);
+        final String canonicalId =
+            ("zonos3-mini".equals(lowId) || "tts-zonos3-mini".equals(lowId) || "zonos3".equals(lowId))
+                ? "zonos3-mini"
+            : ("supertonic-3-ko".equals(lowId) || "tts-supertonic3-ko".equals(lowId) || "supertonic3".equals(lowId))
+                ? KoraSherpaVoiceEngine.MODEL_SUPERTONIC3_KO
+            : ("qwen3-asr-0.6b".equals(lowId) || "stt-qwen3-asr-0.6b".equals(lowId))
+                ? KoraSherpaVoiceEngine.MODEL_QWEN3_ASR
+            : ("zipformer-ko".equals(lowId) || "stt-zipformer-ko".equals(lowId))
+                ? KoraSherpaVoiceEngine.MODEL_ZIPFORMER_KO
+            : ("streaming-zipformer-ko".equals(lowId) || "stt-streaming-zipformer-ko".equals(lowId))
+                ? KoraSherpaVoiceEngine.MODEL_STREAMING_ZIPFORMER_KO
+            : ("sensevoice-ko-2024-07-17".equals(lowId) || "stt-sensevoice-ko".equals(lowId))
+                ? KoraSherpaVoiceEngine.MODEL_SENSEVOICE_KO
+            : ("silero_vad.onnx".equals(lowId) || "vad-silero".equals(lowId) || "silero-vad".equals(lowId))
+                ? KoraSherpaVoiceEngine.MODEL_SILERO_VAD
+            : "";
+        if (canonicalId.isEmpty()) {
+            call.reject("지원하지 않는 음성 모델 ID입니다: " + rawModelId);
+            return;
+        }
+
+        IO_EXECUTOR.execute(() -> {
+            try {
+                long freedBytes = 0L;
+                boolean deleted = false;
+                if ("zonos3-mini".equals(canonicalId)) {
+                    activeZonosVoiceDownloadCancel.set(true);
+                    final KoraZonosVoiceEngine zEng = zonosVoiceEngine;
+                    if (zEng != null) {
+                        try {
+                            zEng.stop();
+                            zEng.shutdownServer();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    final File vaultRoot = getKoraVaultRoot(appCtx);
+                    final File zonosDir = getZonosVoiceEngine().getModelDir();
+                    if (zonosDir != null && zonosDir.exists()) {
+                        final String rootCanon = vaultRoot.getCanonicalPath();
+                        final String targetCanon = zonosDir.getCanonicalPath();
+                        if (targetCanon.startsWith(rootCanon + File.separator)) {
+                            freedBytes = computeVoiceFileTreeBytes(zonosDir);
+                            deleteTreeQuietly(zonosDir);
+                            deleted = !zonosDir.exists();
+                        }
+                    }
+                } else {
+                    activeSherpaVoiceDownloadCancel.set(true);
+                    final KoraSherpaVoiceEngine sEng = sherpaVoiceEngine;
+                    if (sEng != null) {
+                        try {
+                            sEng.stopSpeechRecognition();
+                            sEng.stopTts();
+                            sEng.releaseAll();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    final File voiceRoot = KoraSherpaVoiceEngine.getVoiceModelsRoot(appCtx);
+                    final String rootCanon = voiceRoot.getCanonicalPath();
+                    if (KoraSherpaVoiceEngine.MODEL_SILERO_VAD.equals(canonicalId)) {
+                        final File vadFile = new File(voiceRoot, KoraSherpaVoiceEngine.MODEL_SILERO_VAD);
+                        final File vadPart = new File(voiceRoot, KoraSherpaVoiceEngine.MODEL_SILERO_VAD + ".part");
+                        if (vadFile.exists() && vadFile.isFile()) {
+                            freedBytes += Math.max(0L, vadFile.length());
+                            //noinspection ResultOfMethodCallIgnored
+                            vadFile.delete();
+                            deleted = !vadFile.exists();
+                        }
+                        if (vadPart.exists() && vadPart.isFile()) {
+                            freedBytes += Math.max(0L, vadPart.length());
+                            //noinspection ResultOfMethodCallIgnored
+                            vadPart.delete();
+                        }
+                    } else {
+                        final File modelDir = KoraSherpaVoiceEngine.getModelDir(appCtx, canonicalId);
+                        if (modelDir != null && modelDir.exists()) {
+                            final String targetCanon = modelDir.getCanonicalPath();
+                            if (targetCanon.startsWith(rootCanon + File.separator)) {
+                                freedBytes = computeVoiceFileTreeBytes(modelDir);
+                                deleteTreeQuietly(modelDir);
+                                deleted = !modelDir.exists();
+                            }
+                        }
+                    }
+                }
+
+                final JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("modelId", canonicalId);
+                ret.put("deleted", deleted);
+                ret.put("freedBytes", freedBytes);
+                ret.put("freedMB", Math.round((freedBytes / (1024.0 * 1024.0)) * 10.0) / 10.0);
+                try {
+                    final JSONObject sherpaSt = getSherpaVoiceEngine().getStatusJson();
+                    ret.put("sherpaStatus", new JSObject(sherpaSt.toString()));
+                } catch (Throwable ignored) {
+                }
+                try {
+                    final JSONObject zonosSt = getZonosVoiceEngine().getStatusJson(
+                        zonosVoiceDownloading.get(),
+                        zonosVoiceDownloadPercent,
+                        zonosVoiceDownloadPhase
+                    );
+                    ret.put("zonosStatus", new JSObject(zonosSt.toString()));
+                } catch (Throwable ignored) {
+                }
+                call.resolve(ret);
+            } catch (Throwable t) {
+                call.reject("음성 모델 삭제 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            }
+        });
+    }
+
     @Override
     protected void handleOnDestroy() {
         Context rawCtx = getContext();

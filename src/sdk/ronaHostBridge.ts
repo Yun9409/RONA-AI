@@ -135,6 +135,7 @@ import {
 import { restartDesktopLocalServer } from '../utils/desktopBridgeAdapter';
 import { getDesktopBridge, getDesktopLoopbackServerBinding } from '../utils/desktopEnv';
 import {
+  buildPcServerAttnModePatch,
   buildSageAttentionTogglePatch,
   cancelActivePcServerVideoJob,
   cancelPcServerSdConvert,
@@ -150,6 +151,7 @@ import {
   isPcServerFeatureEnabled,
   isPcServerImage,
   isPcServerSageAttentionEnabled,
+  normalizePcServerAttnMode,
   normalizePcServerSettingsPatch,
   resolvePcServerBase,
   savePcServerPresets,
@@ -757,8 +759,9 @@ export async function buildSdStudioSnapshot(
         settings.pcServerSdModelId && engineData.sd_models?.[settings.pcServerSdModelId]
           ? engineData.sd_models[settings.pcServerSdModelId]
           : engineData.sd_default;
-      sageAttentionEnabled = isPcServerSageAttentionEnabled(effSd);
-      sageAttentionMode = String(effSd?.attn_type ?? '').trim() || (sageAttentionEnabled ? 'sage' : 'off');
+      const normalizedAttn = normalizePcServerAttnMode(effSd);
+      sageAttentionEnabled = normalizedAttn !== 'off';
+      sageAttentionMode = normalizedAttn;
     }
   }
   const effectiveBackend = getEffectiveImageBackend(settings);
@@ -3043,15 +3046,22 @@ export function createRonaHostBridge(
                 server: { ontologyAdviceEnabled: params.ontologyAdviceEnabled },
               }).catch(() => undefined);
             }
-            if (typeof params.sageAttentionEnabled === 'boolean' && hasPcServerConfigured(base)) {
+            if (
+              (typeof params.sageAttentionMode === 'string' || typeof params.sageAttentionEnabled === 'boolean') &&
+              hasPcServerConfigured(base)
+            ) {
               const curModelId = (base.pcServerSdModelId || '').trim();
               const curEng = await fetchPcServerEngineSettings(base, {
                 sdModelId: curModelId || undefined,
               }).catch(() => null);
               const hasModelOverride = Boolean(curModelId && curEng?.sd_models?.[curModelId]);
+              const sdAttnPatch =
+                typeof params.sageAttentionMode === 'string' && params.sageAttentionMode.trim()
+                  ? buildPcServerAttnModePatch(params.sageAttentionMode)
+                  : buildSageAttentionTogglePatch(Boolean(params.sageAttentionEnabled));
               await updatePcServerEngineSettings(base, {
                 sdModelId: hasModelOverride ? curModelId : undefined,
-                sd: buildSageAttentionTogglePatch(params.sageAttentionEnabled),
+                sd: sdAttnPatch,
               });
               invalidateSdStudioSnapshotCache();
             }

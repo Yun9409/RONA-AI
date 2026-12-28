@@ -691,6 +691,8 @@ export function buildRonaBootstrapScript(options: {
       resumeDownload: function (id) { return sendRpc('modelHub.resumeDownload', { id: id }); },
       cancelDownload: function (id) { return sendRpc('modelHub.cancelDownload', { id: id }); },
       deleteLocalModel: function (id) { return sendRpc('modelHub.deleteLocalModel', { id: id }); },
+      installVoiceModel: function (payload) { return sendRpc('modelHub.installVoiceModel', payload || {}); },
+      deleteVoiceModel: function (payload) { return sendRpc('modelHub.deleteVoiceModel', payload || {}); },
       importExternalModelFile: function (params) { return sendRpc('modelHub.importExternalModelFile', params || {}); },
       saveHfToken: function (token) { return sendRpc('modelHub.saveHfToken', { token: String(token == null ? '' : token) }); },
       verifyModelIntegrity: function (id) { return sendRpc('modelHub.verifyModelIntegrity', { id: id }); }
@@ -861,6 +863,7 @@ export function buildRonaBootstrapScript(options: {
       getStatus: function () { return sendRpc('voice.getStatus'); },
       getCatalog: function () { return sendRpc('voice.getCatalog'); },
       installModel: function (payload) { return sendRpc('voice.installModel', payload || {}); },
+      deleteModel: function (payload) { return sendRpc('voice.deleteModel', payload || {}); },
       cancelInstall: function (payload) { return sendRpc('voice.cancelInstall', payload || {}); },
       listVoiceBank: function () { return sendRpc('voice.listVoiceBank'); },
       importVoice: function (payload) { return sendRpc('voice.importVoice', payload || {}); },

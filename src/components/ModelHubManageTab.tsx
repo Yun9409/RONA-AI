@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   Check,
+  Download,
   Edit3,
   FileWarning,
   FolderInput,
   HardDrive,
   Layers,
   Loader2,
+  Mic,
   Plus,
   RefreshCw,
   Search,
@@ -28,13 +30,20 @@ import type {
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { formatHubBytesLabel } from '../utils/modelHubAndComfy';
 import {
+  deleteNativeVoiceModel,
+  downloadSherpaVoiceModel,
+  downloadZonosVoiceModel,
+  getSherpaVoiceStatus,
+  getZonosVoiceStatus,
   isDesktopApp,
   isNativeAndroidApp,
   KoraOnDevice,
   type OnDeviceEngineStatus,
   type SdVaultFileEntry,
   type SdVaultPartialFileEntry,
+  type SherpaVoiceStatusResult,
   type VaultStorageInspectionResult,
+  type ZonosVoiceStatusResult,
 } from '../utils/nativeBridge';
 import {
   fetchPcServerModels,
@@ -51,7 +60,12 @@ import {
 import {
   fetchMobileNodeModels,
   fetchMobileNodeStatus,
+  fetchPcAudioCatalog,
+  fetchPcAudioStatus,
+  startPcAudioInstall,
+  uninstallPcAudioArtifact,
   type MobileNodeModelItem,
+  type PcAudioArtifactItem,
 } from '../utils/mobileNodeClient';
 import type { RonaServerModelItem } from '../sdk/ronaSdkTypes';
 import {
@@ -101,7 +115,8 @@ export type ModelManageCategory =
   | 'lora'
   | 'vae'
   | 'encoder'
-  | 'upscaler';
+  | 'upscaler'
+  | 'voice';
 
 interface ModelHubManageTabProps {
   settings: EngineSettings;
@@ -132,6 +147,14 @@ interface UnifiedManageItem {
   localModel?: LocalModel;
   sdModel?: SdModelConfig;
   serverModel?: RonaServerModelItem;
+  voiceModel?: {
+    id: string;
+    target: 'pc' | 'android';
+    kind: string;
+    installed: boolean;
+    sizeHint?: string;
+    description?: string;
+  };
   loraRef?: {
     name: string;
     filePath: string;
@@ -158,6 +181,7 @@ const CATEGORY_TABS: Array<{ id: ModelManageCategory; label: string }> = [
   { id: 'vae', label: 'VAE' },
   { id: 'encoder', label: '인코더' },
   { id: 'upscaler', label: '업스케일러' },
+  { id: 'voice', label: '음성 모델' },
 ];
 
 function formatCompactVaultPath(
@@ -210,6 +234,10 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
     }
   }, [isDesktop, pcServerReady]);
   const [pcServerModels, setPcServerModels] = useState<RonaServerModelItem[]>([]);
+  const [pcVoiceArtifacts, setPcVoiceArtifacts] = useState<PcAudioArtifactItem[]>([]);
+  const [pcZonosRunning, setPcZonosRunning] = useState(false);
+  const [androidZonosStatus, setAndroidZonosStatus] = useState<ZonosVoiceStatusResult | null>(null);
+  const [androidSherpaStatus, setAndroidSherpaStatus] = useState<SherpaVoiceStatusResult | null>(null);
   const [pcRescanning, setPcRescanning] = useState(false);
   const [mobileNodeReachable, setMobileNodeReachable] = useState(false);
   const [mobileNodeLabel, setMobileNodeLabel] = useState('');
@@ -334,10 +362,16 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
     else setRefreshing(true);
     setError(null);
     try {
-      const cat = await fetchPcServerModels(cur, rescan);
+      const [cat, audioCat, audioSt] = await Promise.all([
+        fetchPcServerModels(cur, rescan),
+        fetchPcAudioCatalog(cur).catch(() => null),
+        fetchPcAudioStatus(cur).catch(() => null),
+      ]);
       setPcServerModels(Array.isArray(cat?.models) ? cat.models : []);
+      setPcVoiceArtifacts(audioCat?.ok && Array.isArray(audioCat.artifacts) ? audioCat.artifacts : []);
+      setPcZonosRunning(Boolean((audioSt as unknown as { zonosServerRunning?: boolean } | null)?.zonosServerRunning));
       if (rescan) {
-        setNotice(`PC 서버 폴더 재스캔 완료 (${(cat?.models || []).length}개 모델 감지됨)`);
+        setNotice(`PC 서버 폴더 재스캔 완료 · ${(cat?.models || []).length}개 모델 감지됨`);
       }
       if (isDesktop) {
         const mobSt = await fetchMobileNodeStatus(cur).catch(() => null);
@@ -368,7 +402,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
     if (!isNative) return;
     setRefreshing(true);
     try {
-      const [statusRes, sdVaultRes, storageRes] = await Promise.all([
+      const [statusRes, sdVaultRes, storageRes, zonosRes, sherpaRes] = await Promise.all([
         KoraOnDevice.getEngineStatus({ light: true }).catch(() => null),
         KoraOnDevice.listSdVaultFiles().catch(() => ({
           files: [] as SdVaultFileEntry[],
@@ -377,11 +411,15 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         KoraOnDevice.inspectVaultStorage({
           referencedPaths: collectAllReferencedPaths(excludePaths),
         }).catch(() => null),
+        getZonosVoiceStatus().catch(() => null),
+        getSherpaVoiceStatus().catch(() => null),
       ]);
       if (statusRes) setEngineStatus(statusRes);
       if (sdVaultRes?.files) setVaultFiles(sdVaultRes.files);
       setPartialVaultFiles(Array.isArray(sdVaultRes?.partialFiles) ? sdVaultRes.partialFiles : []);
       if (storageRes) setStorageInfo(storageRes);
+      setAndroidZonosStatus(zonosRes);
+      setAndroidSherpaStatus(sherpaRes);
     } finally {
       setRefreshing(false);
     }
@@ -479,9 +517,44 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         serverModel: m,
       });
     }
+    for (const a of pcVoiceArtifacts) {
+      const sizeBytes = Number((a as unknown as { sizeBytes?: number }).sizeBytes) || 0;
+      const running =
+        pcZonosRunning && (a.id === 'tts-zonos3-mini' || a.id === 'runtime-audiocpp');
+      const kindLabel =
+        a.category === 'tts'
+          ? '음성 합성'
+          : a.category === 'stt'
+            ? '음성 인식'
+            : a.category === 'vad'
+              ? '음성 감지'
+              : '음성 엔진';
+      out.push({
+        key: `pc-voice:${a.id}`,
+        category: 'voice',
+        displayName: a.name,
+        fileName: a.id,
+        filePath: a.targetPath || '',
+        sizeBytes,
+        isolation: 'pc_server',
+        subtitle: `${kindLabel} · ${a.installed ? '설치됨' : '미설치'}`,
+        isRunning: running,
+        isActive: Boolean(a.installed),
+        voiceModel: {
+          id: a.id,
+          target: 'pc',
+          kind: a.category || 'tts',
+          installed: Boolean(a.installed),
+          sizeHint: a.sizeHint,
+          description: a.description,
+        },
+      });
+    }
     return out;
   }, [
     pcServerModels,
+    pcVoiceArtifacts,
+    pcZonosRunning,
     settings.pcServerLlmModelId,
     settings.pcServerSdModelId,
     settings.pcServerSdUpscalerModel,
@@ -781,12 +854,62 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
       }
     }
 
+    // 8. Android On-Device Voice Models (ZONOS3-Mini, Supertonic-3, Qwen3-ASR, Zipformer, Silero VAD)
+    if (isNative) {
+      out.push({
+        key: 'android-voice:zonos3-mini',
+        category: 'voice',
+        displayName: 'ZONOS3-Mini',
+        fileName: 'zonos3-mini',
+        filePath: androidZonosStatus?.modelDir || '',
+        sizeBytes: Number(androidZonosStatus?.totalBytes) || 0,
+        isolation: 'rona_vault',
+        subtitle: `음성 복제 · ${androidZonosStatus?.installed ? '설치됨' : '미설치'}`,
+        isRunning: Boolean(androidZonosStatus?.ready),
+        isActive: Boolean(androidZonosStatus?.installed),
+        voiceModel: {
+          id: 'zonos3-mini',
+          target: 'android',
+          kind: 'tts',
+          installed: Boolean(androidZonosStatus?.installed),
+          sizeHint: '약 540 MB',
+          description: '기기에서 바로 사용하는 한국어 목소리 복제 및 감정 음성 합성 모델',
+        },
+      });
+      for (const sm of androidSherpaStatus?.models || []) {
+        const kindLabel =
+          sm.kind === 'tts' ? '음성 합성' : sm.kind === 'vad' ? '음성 감지' : '음성 인식';
+        out.push({
+          key: `android-voice:${sm.id}`,
+          category: 'voice',
+          displayName: sm.name,
+          fileName: sm.id,
+          filePath: androidSherpaStatus?.modelsRoot ? `${androidSherpaStatus.modelsRoot}/${sm.id}` : '',
+          sizeBytes: Number(sm.sizeBytes) || 0,
+          isolation: 'rona_vault',
+          subtitle: `${kindLabel} · ${sm.installed ? '설치됨' : '미설치'}`,
+          isActive: Boolean(sm.installed),
+          voiceModel: {
+            id: sm.id,
+            target: 'android',
+            kind: sm.kind || 'stt',
+            installed: Boolean(sm.installed),
+            sizeHint: sm.sizeHint,
+            description: sm.description,
+          },
+        });
+      }
+    }
+
     return out;
   }, [
+    androidSherpaStatus,
+    androidZonosStatus,
     assetNameMap,
     diskBytesByPath,
     engineStatus,
     isDesktop,
+    isNative,
     loraMetaMap,
     manageSource,
     mobileNodeReachable,
@@ -816,6 +939,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
       vae: 0,
       encoder: 0,
       upscaler: 0,
+      voice: 0,
     };
     for (const item of unifiedItems) {
       counts[item.category] += 1;
@@ -1526,7 +1650,30 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
       const cur = settingsRef.current;
       const curStudio = resolveSdStudioSettings(cur.sdStudio);
 
-      if (target.localModel) {
+      if (target.voiceModel) {
+        const vm = target.voiceModel;
+        if (vm.target === 'pc') {
+          const delRes = await uninstallPcAudioArtifact(cur, vm.id);
+          if (!delRes.ok) {
+            throw new Error(delRes.error || 'PC 음성 모델 삭제에 실패했습니다.');
+          }
+          const freedBytes = typeof delRes.freedBytes === 'number' ? delRes.freedBytes : 0;
+          const freedLabel =
+            freedBytes > 0 ? ` · ${formatHubBytesLabel(freedBytes)} 확보` : '';
+          setNotice(`"${target.displayName}" PC 음성 모델을 삭제했습니다${freedLabel}.`);
+        } else {
+          const delRes = await deleteNativeVoiceModel(vm.id);
+          if (!delRes.ok) {
+            throw new Error(delRes.error || '기기 음성 모델 삭제에 실패했습니다.');
+          }
+          const freedBytes = typeof delRes.freedBytes === 'number' ? delRes.freedBytes : 0;
+          const freedLabel =
+            freedBytes > 0 ? ` · ${formatHubBytesLabel(freedBytes)} 확보` : '';
+          setNotice(`"${target.displayName}" 기기 음성 모델을 삭제했습니다${freedLabel}.`);
+        }
+        await refreshAll();
+        return;
+      } else if (target.localModel) {
         const lm = target.localModel;
         let freedMBLabel = '';
         let wasAlreadyMissing = false;
@@ -1795,6 +1942,52 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         return '인코더';
       case 'upscaler':
         return '업스케일러';
+      case 'voice':
+        return '음성 모델';
+    }
+  };
+
+  const handleInstallVoiceModelItem = async (item: UnifiedManageItem) => {
+    if (!item.voiceModel || busyKey) return;
+    const vm = item.voiceModel;
+    setBusyKey(`voice-install:${item.key}`);
+    setError(null);
+    setNotice(null);
+    try {
+      if (vm.target === 'pc') {
+        const ids = [vm.id];
+        if (vm.id === 'tts-zonos3-mini') {
+          const rtReady = pcVoiceArtifacts.some((a) => a.id === 'runtime-audiocpp' && a.installed);
+          if (!rtReady) ids.unshift('runtime-audiocpp');
+        } else if (
+          vm.id === 'tts-supertonic3-ko' ||
+          vm.id === 'stt-qwen3-asr-0.6b' ||
+          vm.id === 'stt-zipformer-ko'
+        ) {
+          const rtReady = pcVoiceArtifacts.some((a) => a.id === 'runtime-sherpa-onnx' && a.installed);
+          if (!rtReady) ids.unshift('runtime-sherpa-onnx');
+        }
+        const res = await startPcAudioInstall(settingsRef.current, ids);
+        if (!res.accepted) {
+          throw new Error(res.error || 'PC 음성 모델 설치를 시작하지 못했습니다.');
+        }
+        setNotice(`"${item.displayName}" PC 음성 모델 설치를 시작했습니다.`);
+      } else {
+        if (vm.id === 'zonos3-mini' || vm.id === 'tts-zonos3-mini') {
+          const st = await downloadZonosVoiceModel();
+          if (!st?.installed) {
+            throw new Error('ZONOS3-Mini 음성 모델 설치를 완료하지 못했습니다.');
+          }
+        } else {
+          await downloadSherpaVoiceModel(vm.id);
+        }
+        setNotice(`"${item.displayName}" 기기 음성 모델을 설치했습니다.`);
+      }
+      await refreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '음성 모델 설치 중 오류가 발생했습니다.');
+    } finally {
+      setBusyKey(null);
     }
   };
 
@@ -2235,8 +2428,14 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                       )}
                     </div>
 
-                    <span className="text-xs font-mono tabular-nums text-[#3B9EFF] font-semibold shrink-0">
-                      {item.sizeBytes > 0 ? formatHubBytesLabel(item.sizeBytes) : item.isolation === 'api' ? 'API' : '용량 미상'}
+                    <span className="text-xs font-mono tabular-nums text-[var(--kora-accent-text)] font-semibold shrink-0">
+                      {item.sizeBytes > 0
+                        ? formatHubBytesLabel(item.sizeBytes)
+                        : item.voiceModel?.sizeHint
+                          ? item.voiceModel.sizeHint
+                          : item.isolation === 'api'
+                            ? 'API'
+                            : '용량 미상'}
                     </span>
                   </div>
 
@@ -2300,6 +2499,57 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 </div>
 
                 {(() => {
+                  if (item.voiceModel) {
+                    const vm = item.voiceModel;
+                    const installingVoice = busyKey === `voice-install:${item.key}`;
+                    return (
+                      <div className="pt-2 border-t border-[var(--kora-border)] space-y-2">
+                        {vm.description && (
+                          <p className="text-xs text-[var(--kora-text-muted)] leading-relaxed">
+                            {vm.description}
+                          </p>
+                        )}
+                        <div className="grid grid-cols-2 gap-2">
+                          {vm.installed ? (
+                            <span className="min-h-[42px] px-3 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                              <span>{item.isRunning ? '실행 중' : '설치 완료'}</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={Boolean(busyKey)}
+                              onClick={() => void handleInstallVoiceModelItem(item)}
+                              className="kora-btn-primary min-h-[42px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                            >
+                              {installingVoice ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                              ) : (
+                                <Download className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>{installingVoice ? '설치 중' : '모델 설치'}</span>
+                            </button>
+                          )}
+                          {vm.installed ? (
+                            <button
+                              type="button"
+                              disabled={Boolean(busyKey)}
+                              onClick={() => setDeleteTarget(item)}
+                              className="min-h-[42px] px-3 rounded-xl border border-[var(--kora-danger)]/40 bg-[var(--kora-danger)]/12 text-[var(--kora-danger)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                              <span>모델 삭제</span>
+                            </button>
+                          ) : (
+                            <span className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-surface-2)] text-[var(--kora-text-muted)] text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
+                              <Mic className="w-3.5 h-3.5 shrink-0" />
+                              <span>{vm.target === 'pc' ? 'PC 서버' : '이 기기'}</span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
                   if (item.isolation === 'pc_server' && item.serverModel) {
                     const sm = item.serverModel;
                     return (
@@ -2989,21 +3239,27 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
                   {deleteTarget.displayName}
                 </p>
-                <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                  실행 중인 엔진은 먼저 안전하게 언로드되며, 앱 내부 보관함의 실제 파일(
-                  {deleteTarget.sizeBytes > 0
-                    ? formatHubBytesLabel(deleteTarget.sizeBytes)
-                    : '파일'}
-                  )과 레지스트리·라나 참조까지 모두 영구 삭제되어 저장 공간이 확보됩니다.
+                <p className="text-[12px] text-[var(--kora-text-muted)] leading-relaxed">
+                  {deleteTarget.voiceModel
+                    ? `실행 중인 음성 엔진을 먼저 안전하게 중지한 뒤 ${
+                        deleteTarget.sizeBytes > 0
+                          ? formatHubBytesLabel(deleteTarget.sizeBytes)
+                          : deleteTarget.voiceModel.sizeHint || '설치된 파일'
+                      } 규모의 음성 모델 파일을 완전히 삭제합니다.`
+                    : `실행 중인 엔진은 먼저 안전하게 언로드되며, 앱 내부 보관함의 실제 파일 ${
+                        deleteTarget.sizeBytes > 0
+                          ? formatHubBytesLabel(deleteTarget.sizeBytes)
+                          : ''
+                      } 및 연결 정보가 영구 삭제되어 저장 공간이 확보됩니다.`}
                 </p>
               </div>
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
-                className="kora-btn-glass h-9 px-3.5 rounded-xl text-xs font-semibold disabled:opacity-50"
+                className="kora-btn-glass min-h-[42px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap disabled:opacity-50"
               >
                 취소
               </button>
@@ -3011,10 +3267,10 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 type="button"
                 disabled={deleting}
                 onClick={() => void handleConfirmHardDelete()}
-                className="h-9 px-4 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                className="min-h-[42px] px-4 rounded-xl bg-[var(--kora-danger)] text-[var(--kora-accent-ink)] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
               >
                 {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                {deleting ? '삭제 중...' : '영구 삭제 (용량 확보)'}
+                <span>{deleting ? '삭제 중' : '영구 삭제'}</span>
               </button>
             </div>
           </div>

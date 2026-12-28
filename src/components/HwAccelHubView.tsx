@@ -28,13 +28,15 @@ import {
 import { HexagonMoeSettingsModule } from './HexagonMoeSettingsModule';
 import { WorkspaceOutlineIcon } from './CartridgeIcon';
 import {
-  buildSageAttentionTogglePatch,
+  buildPcServerAttnModePatch,
   fetchPcServerEngineSettings,
   hasPcServerConfigured,
-  isPcServerSageAttentionEnabled,
+  normalizePcServerAttnMode,
   PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT,
+  PC_SERVER_SD_ATTN_OPTIONS,
   updatePcServerEngineSettings,
   type PcServerEngineSettingsResponse,
+  type PcServerSdAttnMode,
 } from '../utils/pcServerClient';
 
 interface HwAccelHubViewProps {
@@ -67,7 +69,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
   );
   const [engineStatus, setEngineStatus] = useState<OnDeviceEngineStatus | null>(null);
   const [pcEngineData, setPcEngineData] = useState<PcServerEngineSettingsResponse | null>(null);
-  const [sageAttnOn, setSageAttnOn] = useState<boolean>(true);
+  const [attnMode, setAttnMode] = useState<PcServerSdAttnMode>('sage');
   const [sageBusy, setSageBusy] = useState<boolean>(false);
   const [sageStatusMsg, setSageStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
     null
@@ -93,7 +95,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
   useEffect(() => {
     if (!pcConfigured) {
       setPcEngineData(null);
-      setSageAttnOn(true);
+      setAttnMode('sage');
       setSageStatusMsg(null);
       return;
     }
@@ -109,7 +111,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
       .then((data) => {
         if (cancelled) return;
         setPcEngineData(data);
-        setSageAttnOn(isPcServerSageAttentionEnabled(resolveEffectiveSd(data)));
+        setAttnMode(normalizePcServerAttnMode(resolveEffectiveSd(data)));
       })
       .catch(() => undefined);
     return () => {
@@ -122,7 +124,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
       const detail = (ev as CustomEvent<PcServerEngineSettingsResponse>).detail;
       if (!detail || !detail.sd_default) return;
       setPcEngineData(detail);
-      setSageAttnOn(isPcServerSageAttentionEnabled(resolveEffectiveSd(detail)));
+      setAttnMode(normalizePcServerAttnMode(resolveEffectiveSd(detail)));
     };
     window.addEventListener(PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT, onUpdated);
     return () => {
@@ -130,26 +132,12 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
     };
   }, [resolveEffectiveSd]);
 
-  const effectivePcSd = useMemo(() => {
-    if (!pcEngineData) return null;
-    return resolveEffectiveSd(pcEngineData);
-  }, [pcEngineData, resolveEffectiveSd]);
+  const activeAttnLabel = attnMode === 'off' ? 'OFF' : `ON · ${attnMode}`;
 
-  const activeAttnLabel = useMemo(() => {
-    const rawAttn = String(effectivePcSd?.attn_type ?? '').trim().toLowerCase();
-    if (sageAttnOn) {
-      return `ON · ${rawAttn || 'sage'}`;
-    }
-    if (rawAttn && rawAttn !== 'off') {
-      return rawAttn;
-    }
-    return 'OFF';
-  }, [effectivePcSd, sageAttnOn]);
-
-  const handleToggleSageAttention = async () => {
-    if (!pcConfigured || sageBusy) return;
-    const nextOn = !sageAttnOn;
-    setSageAttnOn(nextOn);
+  const handleSelectAttnMode = async (nextMode: PcServerSdAttnMode) => {
+    if (!pcConfigured || sageBusy || nextMode === attnMode) return;
+    const prevMode = attnMode;
+    setAttnMode(nextMode);
     setSageBusy(true);
     setSageStatusMsg(null);
     try {
@@ -162,13 +150,13 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
         },
         {
           sdModelId: hasModelOverride ? pcSdModelId : undefined,
-          sd: buildSageAttentionTogglePatch(nextOn),
+          sd: buildPcServerAttnModePatch(nextMode),
         }
       );
       setPcEngineData(out);
-      setSageAttnOn(isPcServerSageAttentionEnabled(resolveEffectiveSd(out)));
+      setAttnMode(normalizePcServerAttnMode(resolveEffectiveSd(out)));
     } catch (err) {
-      setSageAttnOn(!nextOn);
+      setAttnMode(prevMode);
       setSageStatusMsg({
         kind: 'err',
         text: err instanceof Error ? err.message : String(err),
@@ -274,22 +262,22 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
             </div>
           ))}
 
-        {/* PC GPU Image Generation Acceleration (SageAttention Default ON) */}
+        {/* PC GPU Image Generation Acceleration (Unified Attention Mode Selector) */}
         <section className="space-y-1.5">
           <h2 className="px-1 text-xs font-semibold text-[var(--kora-text-muted)] flex items-center gap-1.5">
             <Zap className="w-3.5 h-3.5 text-[var(--kora-accent-text)]" />
             <span>이미지 생성 · PC GPU 가속</span>
           </h2>
           <div className="rona-glass-card rounded-xl divide-y divide-[var(--kora-border)] overflow-hidden">
-            <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
+            <div className="px-3.5 py-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <p className="text-[13px] font-medium text-[var(--kora-text)]">
-                    SageAttention 가속
+                    어텐션 가속
                   </p>
                   <span
                     className={`px-2 py-0.5 rounded-full text-[12px] font-semibold font-mono whitespace-nowrap ${
-                      sageAttnOn
+                      attnMode !== 'off'
                         ? 'bg-[var(--kora-accent)]/15 text-[var(--kora-accent-text)]'
                         : 'bg-black/[0.06] dark:bg-white/[0.08] text-[var(--kora-text-muted)]'
                     }`}
@@ -297,44 +285,56 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
                     {activeAttnLabel}
                   </span>
                 </div>
-                <p className="text-[12px] text-[var(--kora-text-muted)] leading-snug">
-                  기본 활성화됨 · GPU에 맞는 최적 SageAttention 커널을 자동 선택하며, 미지원 레이어는 Flash Attention으로 자동 전환됩니다.
-                </p>
-                {!pcConfigured && (
-                  <p className="text-[12px] text-[var(--kora-text-muted)] leading-snug">
-                    PC 서버를 연결하면 설정이 서버에 저장됩니다.
-                  </p>
-                )}
-                {sageStatusMsg?.kind === 'err' && (
-                  <p className="text-[12px] text-rose-600 dark:text-rose-400 leading-snug break-words">
-                    {sageStatusMsg.text}
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={sageAttnOn}
-                aria-label="SageAttention 가속"
-                data-testid="hw-accel-sage-attn-toggle"
-                disabled={!pcConfigured || sageBusy}
-                onClick={() => void handleToggleSageAttention()}
-                className="min-h-[44px] min-w-[52px] inline-flex items-center justify-center rounded-xl px-1.5 disabled:opacity-50 shrink-0"
-              >
-                <span
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                    sageAttnOn
-                      ? 'bg-[var(--kora-accent)]'
-                      : 'bg-slate-300 dark:bg-slate-600'
-                  }`}
+                <select
+                  aria-label="어텐션 가속"
+                  data-testid="hw-accel-sage-attn-select"
+                  value={attnMode}
+                  disabled={!pcConfigured || sageBusy}
+                  onChange={(e) => void handleSelectAttnMode(normalizePcServerAttnMode(e.target.value))}
+                  className="kora-input min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold text-[var(--kora-text)] sm:w-56 w-full disabled:opacity-50"
                 >
-                  <span
-                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
-                      sageAttnOn ? 'translate-x-5' : 'translate-x-0.5'
-                    }`}
-                  />
-                </span>
-              </button>
+                  {PC_SERVER_SD_ATTN_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {PC_SERVER_SD_ATTN_OPTIONS.map((opt) => {
+                  const selected = attnMode === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      data-testid={`hw-accel-attn-opt-${opt.value}`}
+                      aria-pressed={selected}
+                      disabled={!pcConfigured || sageBusy}
+                      onClick={() => void handleSelectAttnMode(opt.value)}
+                      className={`min-h-[42px] px-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-50 ${
+                        selected
+                          ? 'kora-btn-primary'
+                          : 'kora-btn-glass text-[var(--kora-text-secondary)]'
+                      }`}
+                    >
+                      {opt.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[12px] text-[var(--kora-text-muted)] leading-snug">
+                GPU 환경에서는 SageAttention 계열이 기본 적용되며, PC 서버 설정과 양방향으로 즉시 연동됩니다.
+              </p>
+              {!pcConfigured && (
+                <p className="text-[12px] text-[var(--kora-text-muted)] leading-snug">
+                  PC 서버를 연결하면 설정이 서버에 저장됩니다.
+                </p>
+              )}
+              {sageStatusMsg?.kind === 'err' && (
+                <p className="text-[12px] text-[var(--kora-danger)] leading-snug break-words">
+                  {sageStatusMsg.text}
+                </p>
+              )}
             </div>
           </div>
         </section>

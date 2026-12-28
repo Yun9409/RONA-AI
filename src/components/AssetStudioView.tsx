@@ -31,6 +31,7 @@ import {
 import type {
   CharacterCard,
   CharacterExpressionImage,
+  CharxAsset,
   EngineSettings,
   GeneratedImageItem,
   LocalModel,
@@ -51,7 +52,11 @@ import {
   buildAssetStudioAiFillMessages,
   buildAssetStudioTemplate,
   mergeAssetStudioTemplateIntoState,
+  normalizeAssetStudioSceneKey,
   parseAndNormalizeAssetStudioTemplate,
+  type AssetStudioAiScope,
+  type AssetStudioImportScope,
+  type AssetStudioSceneTemplateItem,
 } from '../utils/assetStudioTemplate';
 import {
   generateStudioImage,
@@ -59,10 +64,14 @@ import {
   resolveSdStudioSettings,
 } from '../utils/imageBackends';
 import {
+  deleteCharAssetFromIdb,
   deleteCharExpressionImageFromIdb,
   ensureIndependentImageDataUrl,
+  mergeDeletionTombstones,
+  normalizeSceneAssetKey,
   sanitizeExpressionEntry,
   syncAndMigrateCharacterExpressions,
+  upsertCharAssetInIdb,
   upsertCharExpressionImageInIdb,
 } from '../utils/assetStore';
 import {
@@ -156,6 +165,28 @@ function buildCombinedExpressionPrompt(input: {
     .join(', ');
 }
 
+function buildCombinedScenePrompt(input: {
+  appearancePrompt: string;
+  outfitPrompt: string;
+  scenePrompt: string;
+}): string {
+  return [
+    input.appearancePrompt.trim(),
+    input.outfitPrompt.trim(),
+    input.scenePrompt.trim(),
+    'cinematic lighting, detailed environment, consistent character design',
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+const IMPORT_SCOPE_OPTIONS: ReadonlyArray<{ value: AssetStudioImportScope; label: string }> = [
+  { value: 'all', label: '전체 반영' },
+  { value: 'normal', label: '일반 표정만' },
+  { value: 'extended', label: '확장 표정만' },
+  { value: 'scenes', label: '장면 에셋만' },
+];
+
 export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   characters,
   activeCharId,
@@ -244,17 +275,39 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   const [bottomToast, setBottomToast] = useState<{ message: string; isError: boolean } | null>(null);
   const bottomToastTimerRef = useRef<number | null>(null);
 
-  // JSON template modal & AI auto-fill state
+  // JSON template modal, selective import scope & 3-way isolated AI prompt generation state
   const [jsonModalOpen, setJsonModalOpen] = useState(false);
   const [jsonDraftText, setJsonDraftText] = useState('');
   const [jsonModalError, setJsonModalError] = useState<string | null>(null);
   const [jsonCopied, setJsonCopied] = useState(false);
-  const [aiRequestText, setAiRequestText] = useState('');
-  const [aiFilling, setAiFilling] = useState(false);
+  const [importScope, setImportScope] = useState<AssetStudioImportScope>('all');
+  const [normalAiRequest, setNormalAiRequest] = useState('');
+  const [extendedAiRequest, setExtendedAiRequest] = useState('');
+  const [sceneAiRequest, setSceneAiRequest] = useState('');
+  const [aiFillingScope, setAiFillingScope] = useState<AssetStudioAiScope | null>(null);
   const aiAbortRef = useRef<AbortController | null>(null);
   const jsonFileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Scene assets management state
+  const [sceneItems, setSceneItems] = useState<AssetStudioSceneTemplateItem[]>([]);
+  const [addingSceneOpen, setAddingSceneOpen] = useState(false);
+  const [newSceneName, setNewSceneName] = useState('');
+  const [newSceneLabel, setNewSceneLabel] = useState('');
+  const [newScenePrompt, setNewScenePrompt] = useState('');
+  const [generatingSceneKey, setGeneratingSceneKey] = useState<string | null>(null);
+  const [sceneQueueRunning, setSceneQueueRunning] = useState(false);
+  const sceneUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingSceneUploadKeyRef = useRef<string | null>(null);
+
+  // 2-step confirmation modal for destructive expression/scene deletion
+  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<
+    | { kind: 'expression'; key: string; label: string }
+    | { kind: 'scene'; key: string; label: string }
+    | null
+  >(null);
+
   useOverlayBackHandler(jsonModalOpen, () => setJsonModalOpen(false));
+  useOverlayBackHandler(Boolean(deleteConfirmTarget), () => setDeleteConfirmTarget(null));
 
   const showBottomToast = useCallback((message: string, isError = false) => {
     setBottomToast({ message, isError });
@@ -319,7 +372,64 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       });
     }
     setCustomEmotions(discoveredCustom);
+
+    // Hydrate scene assets from character card assets
+    const initialScenes: AssetStudioSceneTemplateItem[] = [];
+    const seenKeys = new Set<string>();
+    for (const asset of selectedChar.assets || []) {
+      const k = normalizeAssetStudioSceneKey(asset.name || asset.alias || '');
+      if (!k || seenKeys.has(k)) continue;
+      seenKeys.add(k);
+      initialScenes.push({
+        key: k,
+        name: asset.name || k,
+        label: asset.alias || asset.name || k,
+        prompt: asset.prompt || '',
+        enabled: true,
+        ...(asset.dataUrl ? { dataUrl: asset.dataUrl } : {}),
+      });
+    }
+    setSceneItems(initialScenes);
   }, [selectedChar?.id]);
+
+  // Keep scene image dataUrls synced when selectedChar.assets hydrates from IDB
+  useEffect(() => {
+    if (!selectedChar) return;
+    const assets = selectedChar.assets || [];
+    if (assets.length === 0) return;
+    setSceneItems((prev) => {
+      const prevMap = new Map(prev.map((item) => [item.key, item]));
+      let changed = false;
+      const next = [...prev];
+      for (const asset of assets) {
+        const k = normalizeAssetStudioSceneKey(asset.name || asset.alias || '');
+        if (!k) continue;
+        const existing = prevMap.get(k);
+        if (!existing) {
+          changed = true;
+          next.push({
+            key: k,
+            name: asset.name || k,
+            label: asset.alias || asset.name || k,
+            prompt: asset.prompt || '',
+            enabled: true,
+            ...(asset.dataUrl ? { dataUrl: asset.dataUrl } : {}),
+          });
+        } else if (asset.dataUrl && existing.dataUrl !== asset.dataUrl) {
+          changed = true;
+          const idx = next.findIndex((x) => x.key === k);
+          if (idx >= 0) {
+            next[idx] = {
+              ...existing,
+              dataUrl: asset.dataUrl,
+              prompt: existing.prompt || asset.prompt || '',
+            };
+          }
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [selectedChar?.assets, selectedChar]);
 
   // If showSensitiveContent is turned OFF, strip sensitive keys from active selection and reset mood preset
   useEffect(() => {
@@ -483,9 +593,14 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         ...(current.expressionImages || {}),
         [key]: cleanEntry,
       };
+      const nextExprTombs = { ...(current.deletedExpressionTombstones || {}) };
+      delete nextExprTombs[key.trim().toLowerCase()];
       const updatedCard: CharacterCard = {
         ...current,
         expressionImages: nextMap,
+        deletedExpressionTombstones:
+          Object.keys(nextExprTombs).length > 0 ? nextExprTombs : undefined,
+        updatedAt: new Date().toISOString(),
       };
       latestCharRef.current = updatedCard;
       void upsertCharExpressionImageInIdb(current.id, key, cleanEntry);
@@ -501,17 +616,63 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     [onUpdateCharacter]
   );
 
-  const handleDeleteExpressionCut = (key: string) => {
+  const persistSingleSceneAsset = useCallback(
+    (scene: AssetStudioSceneTemplateItem, dataUrl: string) => {
+      const current = latestCharRef.current;
+      if (!current) return;
+      const nowIso = new Date().toISOString();
+      const cleanKey = normalizeAssetStudioSceneKey(scene.key || scene.name || scene.label);
+      if (!cleanKey) return;
+      const nextAsset: CharxAsset = {
+        name: scene.name.trim() || cleanKey,
+        alias: scene.label.trim() || scene.name.trim() || cleanKey,
+        type: 'image/png',
+        ext: 'png',
+        dataUrl,
+        ...(scene.prompt.trim() ? { prompt: scene.prompt.trim() } : {}),
+        updatedAt: nowIso,
+      };
+      const targetNorm = normalizeSceneAssetKey(nextAsset);
+      const nextAssets = [
+        ...(current.assets || []).filter((a) => normalizeSceneAssetKey(a) !== targetNorm),
+        nextAsset,
+      ];
+      const nextAssetTombs = { ...(current.deletedAssetTombstones || {}) };
+      delete nextAssetTombs[targetNorm];
+      const updatedCard: CharacterCard = {
+        ...current,
+        assets: nextAssets,
+        deletedAssetTombstones:
+          Object.keys(nextAssetTombs).length > 0 ? nextAssetTombs : undefined,
+        updatedAt: nowIso,
+      };
+      latestCharRef.current = updatedCard;
+      void upsertCharAssetInIdb(current.id, nextAsset);
+      onUpdateCharacter(updatedCard);
+      setSceneItems((prev) =>
+        prev.map((item) => (item.key === cleanKey ? { ...item, dataUrl } : item))
+      );
+    },
+    [onUpdateCharacter]
+  );
+
+  const executeDeleteExpressionCut = (key: string) => {
     const current = latestCharRef.current;
     if (!current?.expressionImages?.[key]) return;
+    const deletedAtMs = Date.now();
     const nextMap = { ...current.expressionImages };
     delete nextMap[key];
+    const nextTombs = mergeDeletionTombstones(current.deletedExpressionTombstones, {
+      [key.trim().toLowerCase()]: deletedAtMs,
+    });
     const updatedCard: CharacterCard = {
       ...current,
       expressionImages: nextMap,
+      deletedExpressionTombstones: nextTombs,
+      updatedAt: new Date(deletedAtMs).toISOString(),
     };
     latestCharRef.current = updatedCard;
-    void deleteCharExpressionImageFromIdb(current.id, key);
+    void deleteCharExpressionImageFromIdb(current.id, key, deletedAtMs);
     onUpdateCharacter(updatedCard);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
@@ -520,7 +681,58 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         })
       );
     }
-    setNotice(`'${emotionByKey.get(key)?.labelKo || key}' 표정 이미지를 삭제했습니다.`);
+    setNotice(`${emotionByKey.get(key)?.labelKo || key} 표정 이미지를 삭제했습니다.`);
+  };
+
+  const executeDeleteSceneAsset = (sceneKey: string) => {
+    const current = latestCharRef.current;
+    const scene = sceneItems.find((s) => s.key === sceneKey);
+    const label = scene?.label || sceneKey;
+    const deletedAtMs = Date.now();
+    const normKey = normalizeSceneAssetKey({ name: scene?.name || sceneKey, alias: scene?.label });
+    setSceneItems((prev) => prev.filter((s) => s.key !== sceneKey));
+    if (current && normKey) {
+      const nextAssets = (current.assets || []).filter(
+        (a) => normalizeSceneAssetKey(a) !== normKey
+      );
+      const nextTombs = mergeDeletionTombstones(current.deletedAssetTombstones, {
+        [normKey]: deletedAtMs,
+      });
+      const updatedCard: CharacterCard = {
+        ...current,
+        assets: nextAssets,
+        deletedAssetTombstones: nextTombs,
+        updatedAt: new Date(deletedAtMs).toISOString(),
+      };
+      latestCharRef.current = updatedCard;
+      void deleteCharAssetFromIdb(current.id, scene?.name || sceneKey, deletedAtMs);
+      onUpdateCharacter(updatedCard);
+    }
+    setNotice(`${label} 장면 에셋을 삭제했습니다.`);
+  };
+
+  const handleAddSceneItem = () => {
+    const cleanKey = normalizeAssetStudioSceneKey(newSceneName || newSceneLabel);
+    if (!cleanKey) {
+      setErrorMsg('새 장면 에셋의 키 또는 이름을 입력해 주세요.');
+      return;
+    }
+    if (sceneItems.some((s) => s.key === cleanKey)) {
+      setErrorMsg(`'${cleanKey}' 장면 에셋이 이미 목록에 있습니다.`);
+      return;
+    }
+    const label = newSceneLabel.trim() || newSceneName.trim() || cleanKey;
+    const prompt = newScenePrompt.trim() || `${label}, detailed background scene`;
+    setSceneItems((prev) => [
+      ...prev,
+      { key: cleanKey, name: newSceneName.trim() || cleanKey, label, prompt, enabled: true },
+    ]);
+    setNewSceneName('');
+    setNewSceneLabel('');
+    setNewScenePrompt('');
+    setAddingSceneOpen(false);
+    setErrorMsg(null);
+    setNotice(`새 장면 에셋 '${label}' 항목을 추가했습니다.`);
   };
 
   const runCharacterExpressionSync = useCallback(
@@ -931,6 +1143,186 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     }
   };
 
+  const handleUploadSceneFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const key = pendingSceneUploadKeyRef.current;
+    pendingSceneUploadKeyRef.current = null;
+    if (!file || !key || !selectedChar) return;
+    const targetScene = sceneItems.find((s) => s.key === key);
+    if (!targetScene) return;
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      persistSingleSceneAsset(targetScene, dataUrl);
+      setNotice(`${targetScene.label} 장면 에셋 이미지를 업로드해 반영했습니다.`);
+      setErrorMsg(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '장면 이미지 업로드에 실패했습니다.');
+    }
+  };
+
+  const runLanaSingleScene = useCallback(
+    async (
+      scene: AssetStudioSceneTemplateItem,
+      signal: AbortSignal,
+      onProgress?: (percent: number, phase: string) => void
+    ): Promise<string> => {
+      const char = latestCharRef.current;
+      if (!char) throw new Error('먼저 대상 캐릭터를 선택해 주세요.');
+      const fullPrompt = buildCombinedScenePrompt({
+        appearancePrompt: appearancePrompt || char.name,
+        outfitPrompt,
+        scenePrompt: scene.prompt || scene.label,
+      });
+      const resolvedSeed = seedLocked ? seedValue : -1;
+      const activeLanaPreset = resolveActiveLanaPrefixPreset(settings);
+      const baseStudio = resolveSdStudioSettings(settings.sdStudio);
+      const genSettings: EngineSettings = {
+        ...settings,
+        imgSeed: resolvedSeed,
+        imgDenoisingStrength: activeReferenceDataUrl ? denoisingStrength : settings.imgDenoisingStrength,
+        imgPromptPrefix: activeLanaPreset.prefix,
+        imgPromptSuffix: activeLanaPreset.suffix,
+        imgNegativePrompt: negativePrompt.trim() || activeLanaPreset.negative || settings.imgNegativePrompt,
+        pcServerSdUpscalerModel: '',
+        sdStudio: {
+          ...baseStudio,
+          autoUpscale: false,
+          sdPerModelSettings: {},
+          generationOptions: { ...baseStudio.generationOptions, batchCount: 1 },
+          hiresFix: {
+            ...baseStudio.hiresFix,
+            enabled: 'off',
+            upscaler: 'Latent (bicubic antialiased)',
+            upscalerModel: '',
+          },
+        },
+      };
+      const res = await runWithImageBackendLifecycle(
+        genSettings,
+        () =>
+          generateStudioImage(genSettings, {
+            prompt: fullPrompt,
+            negativePrompt: genSettings.imgNegativePrompt,
+            initImageDataUrl: activeReferenceDataUrl || undefined,
+            promptOnly: false,
+            batchCount: 1,
+            overrideComfyWorkflowJson: char.comfyWorkflowJson?.trim() || undefined,
+            overrideComfyWorkflowName: char.comfyWorkflowName?.trim() || undefined,
+            comfyPromptMode: char.comfyPromptMode || 'append',
+            overrideComfyWorkflowOverrides: char.comfyWorkflowOverrides,
+            signal,
+            onProgress: (prog) => {
+              if (signal.aborted) return;
+              const pct =
+                typeof prog.percent === 'number' && Number.isFinite(prog.percent)
+                  ? Math.max(0, Math.min(100, Math.round(prog.percent)))
+                  : prog.step && prog.totalSteps
+                    ? Math.round((prog.step / Math.max(1, prog.totalSteps)) * 100)
+                    : 0;
+              onProgress?.(pct, prog.phase || '장면 에셋 생성 중');
+            },
+          }),
+        {
+          signal,
+          activityLabel: `에셋 스튜디오 · ${scene.label}`,
+          onStatus: (msg) => {
+            if (!signal.aborted) onProgress?.(0, msg);
+          },
+        }
+      );
+      if (signal.aborted) {
+        const abortErr = new Error('생성이 중단되었습니다.');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+      const independentDataUrl = await ensureIndependentImageDataUrl(res.dataUrl);
+      persistSingleSceneAsset(scene, independentDataUrl);
+      return independentDataUrl;
+    },
+    [
+      activeReferenceDataUrl,
+      appearancePrompt,
+      denoisingStrength,
+      negativePrompt,
+      outfitPrompt,
+      persistSingleSceneAsset,
+      seedLocked,
+      seedValue,
+      settings,
+    ]
+  );
+
+  const handleGenerateSingleScene = async (scene: AssetStudioSceneTemplateItem) => {
+    if (!lanaInstalled) {
+      setErrorMsg('장면 에셋을 생성하려면 스토어에서 Lana를 먼저 설치해 주세요.');
+      return;
+    }
+    if (!selectedChar || busy) return;
+    const ctrl = new AbortController();
+    abortControllerRef.current = ctrl;
+    abortedByUserRef.current = false;
+    setGeneratingSceneKey(scene.key);
+    setErrorMsg(null);
+    setNotice(null);
+    try {
+      await runLanaSingleScene(scene, ctrl.signal);
+      setNotice(`${scene.label} 장면 에셋을 생성해 캐릭터에 바로 저장했습니다.`);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        setNotice(`${scene.label} 장면 생성을 중단했습니다.`);
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : '장면 에셋 생성에 실패했습니다.');
+      }
+    } finally {
+      if (abortControllerRef.current === ctrl) abortControllerRef.current = null;
+      setGeneratingSceneKey(null);
+    }
+  };
+
+  const handleRunSceneBatchQueue = async () => {
+    if (!lanaInstalled) {
+      setErrorMsg('장면 에셋을 생성하려면 스토어에서 Lana를 먼저 설치해 주세요.');
+      return;
+    }
+    const targets = sceneItems.filter((s) => s.enabled);
+    if (!selectedChar || targets.length === 0 || busy) {
+      if (targets.length === 0) setErrorMsg('생성할 장면 에셋을 1개 이상 선택해 주세요.');
+      return;
+    }
+    const ctrl = new AbortController();
+    abortControllerRef.current = ctrl;
+    abortedByUserRef.current = false;
+    setSceneQueueRunning(true);
+    setErrorMsg(null);
+    setNotice(null);
+    let doneCount = 0;
+    try {
+      for (let i = 0; i < targets.length; i += 1) {
+        if (ctrl.signal.aborted || abortedByUserRef.current) break;
+        const sc = targets[i];
+        setGeneratingSceneKey(sc.key);
+        await runLanaSingleScene(sc, ctrl.signal);
+        doneCount += 1;
+      }
+      setNotice(
+        abortedByUserRef.current || ctrl.signal.aborted
+          ? `장면 생성을 중단했습니다 · 완성된 ${doneCount}장 보존됨`
+          : `${selectedChar.name}의 장면 에셋 ${doneCount}장을 생성해 저장했습니다.`
+      );
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        setNotice(`장면 생성을 중단했습니다 · 완성된 ${doneCount}장 보존됨`);
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : '장면 에셋 일괄 생성에 실패했습니다.');
+      }
+    } finally {
+      if (abortControllerRef.current === ctrl) abortControllerRef.current = null;
+      setGeneratingSceneKey(null);
+      setSceneQueueRunning(false);
+    }
+  };
+
   const buildCurrentTemplateObject = useCallback(
     () =>
       buildAssetStudioTemplate({
@@ -946,6 +1338,8 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         tagOverrides,
         customEmotions,
         savedExpressions: selectedChar?.expressionImages,
+        scenes: sceneItems,
+        savedAssets: selectedChar?.assets,
       }),
     [
       appearancePrompt,
@@ -960,11 +1354,14 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       tagOverrides,
       customEmotions,
       selectedChar?.expressionImages,
+      selectedChar?.assets,
+      sceneItems,
     ]
   );
 
   const applyTemplateFromRawJson = useCallback(
-    (rawText: string, sourceLabel: string): boolean => {
+    (rawText: string, sourceLabel: string, scopeOverride?: AssetStudioImportScope): boolean => {
+      const effectiveScope: AssetStudioImportScope = scopeOverride ?? importScope;
       const parsed = parseAndNormalizeAssetStudioTemplate(rawText, {
         showSensitive,
         fallbackAppearance: appearancePrompt,
@@ -990,28 +1387,78 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
           tagOverrides,
           customEmotions,
           selectedKeys,
+          scenes: sceneItems,
         },
         parsed.template,
-        showSensitive
+        showSensitive,
+        effectiveScope
       );
-      setAppearancePrompt(merged.appearance);
-      setOutfitPrompt(merged.outfit);
-      setNegativePrompt(merged.negativePrompt);
-      setSeedValue(merged.seed);
-      setSeedLocked(merged.seedLocked);
-      setMoodPresetId(merged.moodPresetId);
-      setCustomMoodTags(merged.customMoodTags);
-      setTagOverrides(merged.tagOverrides);
-      setCustomEmotions(merged.customEmotions);
-      setSelectedKeys(merged.selectedKeys);
-      setPresetMode('custom');
+      if (effectiveScope === 'all' || effectiveScope === 'normal') {
+        setAppearancePrompt(merged.appearance);
+        setOutfitPrompt(merged.outfit);
+        setNegativePrompt(merged.negativePrompt);
+        setSeedValue(merged.seed);
+        setSeedLocked(merged.seedLocked);
+        setCustomEmotions(merged.customEmotions);
+      }
+      if ((effectiveScope === 'all' || effectiveScope === 'extended') && showSensitive) {
+        setMoodPresetId(merged.moodPresetId);
+        setCustomMoodTags(merged.customMoodTags);
+      }
+      if (effectiveScope !== 'scenes') {
+        setTagOverrides(merged.tagOverrides);
+        setSelectedKeys(merged.selectedKeys);
+        setPresetMode('custom');
+      }
+      if ((effectiveScope === 'all' || effectiveScope === 'scenes') && Array.isArray(merged.scenes)) {
+        setSceneItems(merged.scenes);
+        // Persist any imported scene items that include image dataUrls onto the character
+        const current = latestCharRef.current;
+        if (current) {
+          const importedWithImages = merged.scenes.filter((s) => Boolean(s.dataUrl));
+          if (importedWithImages.length > 0) {
+            const nowIso = new Date().toISOString();
+            const assetMap = new Map<string, CharxAsset>();
+            for (const existingAsset of current.assets || []) {
+              const nk = normalizeSceneAssetKey(existingAsset);
+              if (nk) assetMap.set(nk, existingAsset);
+            }
+            for (const sc of importedWithImages) {
+              const nextAsset: CharxAsset = {
+                name: sc.name || sc.key,
+                alias: sc.label || sc.name || sc.key,
+                type: 'image/png',
+                ext: 'png',
+                dataUrl: sc.dataUrl!,
+                ...(sc.prompt ? { prompt: sc.prompt } : {}),
+                updatedAt: nowIso,
+              };
+              const nk = normalizeSceneAssetKey(nextAsset);
+              if (nk) {
+                assetMap.set(nk, nextAsset);
+                void upsertCharAssetInIdb(current.id, nextAsset);
+              }
+            }
+            const nextCard: CharacterCard = {
+              ...current,
+              assets: Array.from(assetMap.values()),
+              updatedAt: nowIso,
+            };
+            latestCharRef.current = nextCard;
+            onUpdateCharacter(nextCard);
+          }
+        }
+      }
       setJsonModalError(null);
       setErrorMsg(null);
-      const warnSuffix = parsed.warnings.length > 0 ? ` (${parsed.warnings[0]})` : '';
-      setNotice(`${sourceLabel} 반영을 완료했습니다 (선택 표정 ${merged.selectedKeys.length}종).${warnSuffix}`);
+      const scopeLabel =
+        IMPORT_SCOPE_OPTIONS.find((opt) => opt.value === effectiveScope)?.label || '전체 반영';
+      const warnSuffix = parsed.warnings.length > 0 ? ` · ${parsed.warnings[0]}` : '';
+      setNotice(`${sourceLabel} · ${scopeLabel} 완료${warnSuffix}`);
       return true;
     },
     [
+      importScope,
       showSensitive,
       appearancePrompt,
       outfitPrompt,
@@ -1023,6 +1470,8 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       tagOverrides,
       customEmotions,
       selectedKeys,
+      sceneItems,
+      onUpdateCharacter,
     ]
   );
 
@@ -1037,7 +1486,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
       await downloadBlobCrossPlatform(blob, fileName);
       setErrorMsg(null);
-      setNotice(`JSON 템플릿 파일(${fileName})을 내보냈습니다.`);
+      setNotice(`JSON 템플릿 파일 ${fileName} 내보내기를 완료했습니다.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'JSON 템플릿 내보내기에 실패했습니다.');
     }
@@ -1049,7 +1498,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     if (!file) return;
     try {
       const text = await file.text();
-      applyTemplateFromRawJson(text, `JSON 파일(${file.name})`);
+      applyTemplateFromRawJson(text, `JSON 파일 ${file.name}`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'JSON 파일을 읽지 못했습니다.');
     }
@@ -1086,27 +1535,41 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     }
   };
 
-  const handleAiAutoFillTemplate = async () => {
+  const handleAiAutoFillScoped = async (scope: AssetStudioAiScope) => {
     if (!selectedChar) {
       setErrorMsg('먼저 대상 캐릭터를 선택해 주세요.');
       return;
     }
-    if (aiFilling) {
+    if (aiFillingScope === scope) {
       aiAbortRef.current?.abort();
       return;
     }
+    if (aiFillingScope) return;
     const ctrl = new AbortController();
     aiAbortRef.current = ctrl;
-    setAiFilling(true);
+    setAiFillingScope(scope);
     setErrorMsg(null);
     setNotice(null);
+    const scopeTitle =
+      scope === 'normal'
+        ? '일반 표정 AI 생성'
+        : scope === 'extended'
+          ? '확장 표정 AI 생성'
+          : '장면 에셋 AI 생성';
+    const userRequest =
+      scope === 'normal'
+        ? normalAiRequest
+        : scope === 'extended'
+          ? extendedAiRequest
+          : sceneAiRequest;
     try {
       const currentTpl = buildCurrentTemplateObject();
       const { systemInstruction, userPrompt } = buildAssetStudioAiFillMessages({
         character: selectedChar,
         currentTemplate: currentTpl,
-        userRequest: aiRequestText,
+        userRequest,
         showSensitive,
+        scope,
       });
       const llmRes = await runWithLocalLlmLifecycle(
         settings,
@@ -1118,36 +1581,41 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
             [{ role: 'user', content: userPrompt }],
             ctrl.signal
           ),
-        { activityKind: 'llm', activityLabel: '에셋 스튜디오 · AI 자동 작성' }
+        { activityKind: 'llm', activityLabel: `에셋 스튜디오 · ${scopeTitle}` }
       );
       if (ctrl.signal.aborted) {
-        setNotice('AI 자동 작성을 중단했습니다.');
+        setNotice(`${scopeTitle}을 중단했습니다.`);
         return;
       }
       const rawReply = (llmRes?.text || '').trim();
       if (!rawReply) {
         throw new Error('AI 응답이 비어 있습니다. 연결된 언어 모델 상태를 확인해 주세요.');
       }
-      applyTemplateFromRawJson(rawReply, 'AI 자동 작성 템플릿');
+      applyTemplateFromRawJson(rawReply, scopeTitle, scope);
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
-        setNotice('AI 자동 작성을 중단했습니다.');
+        setNotice(`${scopeTitle}을 중단했습니다.`);
       } else {
         setErrorMsg(
           err instanceof Error
-            ? `AI 자동 작성 실패: ${err.message}`
-            : 'AI 자동 작성에 실패했습니다. 연결된 언어 모델 설정을 확인해 주세요.'
+            ? `${scopeTitle} 실패 · ${err.message}`
+            : `${scopeTitle}에 실패했습니다. 연결된 언어 모델 설정을 확인해 주세요.`
         );
       }
     } finally {
       if (aiAbortRef.current === ctrl) {
         aiAbortRef.current = null;
       }
-      setAiFilling(false);
+      setAiFillingScope(null);
     }
   };
 
-  const busy = queueState.running || Boolean(regeneratingKey) || aiFilling;
+  const busy =
+    queueState.running ||
+    sceneQueueRunning ||
+    Boolean(regeneratingKey) ||
+    Boolean(generatingSceneKey) ||
+    Boolean(aiFillingScope);
 
   return (
     <div className="kora-studio-canvas relative flex-1 flex flex-col min-h-0 overflow-hidden">
@@ -1157,6 +1625,13 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         accept="image/*"
         className="hidden"
         onChange={(e) => void handleUploadCutFile(e)}
+      />
+      <input
+        ref={sceneUploadInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => void handleUploadSceneFile(e)}
       />
       <input
         ref={refImageInputRef}
@@ -1350,7 +1825,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
             )}
           </section>
 
-          {/* 1.5 LLM AI Auto-Fill & JSON Template Toolbar */}
+          {/* 1.5 JSON Template Export / Selective Import Toolbar */}
           {selectedChar && (
             <section
               data-testid="asset-studio-ai-autofill"
@@ -1358,81 +1833,73 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <Wand2 className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
+                  <FileJson className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
                   <h2 className="text-xs font-bold text-[var(--kora-text)]">
-                    AI 자동 작성 · JSON 템플릿
+                    에셋 템플릿 JSON 내보내기 · 불러오기
                   </h2>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-[var(--kora-text-muted)]">
+                  일반 표정 · 확장 표정 · 장면 에셋 통합 지원
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="space-y-1 block">
+                  <span className="block text-xs font-semibold text-[var(--kora-text-secondary)]">
+                    불러오기 반영 범위
+                  </span>
+                  <select
+                    data-testid="asset-studio-import-scope"
+                    aria-label="불러오기 반영 범위"
+                    value={importScope}
+                    disabled={busy}
+                    onChange={(e) => setImportScope(e.target.value as AssetStudioImportScope)}
+                    className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-semibold text-[var(--kora-text)]"
+                  >
+                    {IMPORT_SCOPE_OPTIONS.filter(
+                      (opt) => showSensitive || opt.value !== 'extended'
+                    ).map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="grid grid-cols-3 gap-1.5 items-end">
                   <button
                     type="button"
                     data-testid="asset-studio-export-json"
                     disabled={busy}
                     onClick={() => void handleExportTemplateJson()}
-                    className="kora-btn-glass h-7 px-2.5 rounded-lg text-[12px] font-medium text-[var(--kora-text)] inline-flex items-center gap-1 disabled:opacity-45"
+                    className="kora-btn-glass min-h-[44px] px-2.5 rounded-xl text-xs font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-45"
                   >
-                    <Download className="w-3 h-3" />
-                    <span>.json 내보내기</span>
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span>내보내기</span>
                   </button>
                   <button
                     type="button"
                     data-testid="asset-studio-import-json"
                     disabled={busy}
                     onClick={() => jsonFileInputRef.current?.click()}
-                    className="kora-btn-glass h-7 px-2.5 rounded-lg text-[12px] font-medium text-[var(--kora-text)] inline-flex items-center gap-1 disabled:opacity-45"
+                    className="kora-btn-glass min-h-[44px] px-2.5 rounded-xl text-xs font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-45"
                   >
-                    <Upload className="w-3 h-3" />
-                    <span>.json 가져오기</span>
+                    <Upload className="w-3.5 h-3.5 shrink-0" />
+                    <span>불러오기</span>
                   </button>
                   <button
                     type="button"
                     data-testid="asset-studio-json-modal-btn"
                     disabled={busy}
                     onClick={handleOpenJsonModal}
-                    className="kora-btn-glass h-7 px-2.5 rounded-lg text-[12px] font-medium text-[var(--kora-text)] inline-flex items-center gap-1 disabled:opacity-45"
+                    className="kora-btn-glass min-h-[44px] px-2.5 rounded-xl text-xs font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-45"
                   >
-                    <Code2 className="w-3 h-3" />
-                    <span>JSON 복사 · 붙여넣기</span>
+                    <Code2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>JSON 편집</span>
                   </button>
                 </div>
               </div>
-
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  data-testid="asset-studio-ai-request-input"
-                  disabled={aiFilling || queueState.running || Boolean(regeneratingKey)}
-                  value={aiRequestText}
-                  onChange={(e) => setAiRequestText(e.target.value)}
-                  placeholder="요청사항 입력 (예: 수채화 애니풍, 세일러 교복, 도도하고 차가운 표정 강조)"
-                  className="kora-input w-full sm:flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
-                />
-                <button
-                  type="button"
-                  data-testid="asset-studio-ai-autofill-btn"
-                  disabled={queueState.running || Boolean(regeneratingKey)}
-                  onClick={() => void handleAiAutoFillTemplate()}
-                  className={`min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-45 ${
-                    aiFilling
-                      ? 'bg-rose-500 text-white'
-                      : 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
-                  }`}
-                >
-                  {aiFilling ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>작성 중 · 중단</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>AI 자동 작성</span>
-                    </>
-                  )}
-                </button>
-              </div>
-              <p className="text-[12px] text-[var(--kora-text-muted)]">
-                캐릭터 정보와 요청사항을 연결된 AI 모델로 보내 외형·의상·전체 표정 태그를 한 번에 채우거나, JSON으로 외부 편집 후 가져올 수 있습니다.
+              <p className="text-xs text-[var(--kora-text-muted)]">
+                반영 범위를 선택해 불러오면 지정한 영역만 안전하게 갱신되고 다른 영역 데이터는 그대로 유지됩니다.
               </p>
             </section>
           )}
@@ -1641,12 +2108,12 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
             </section>
           )}
 
-          {/* 3. Quick Selection Presets & Base 13 + Custom Emotions Checklist */}
+          {/* 3. Normal Expressions Section (with isolated Normal AI prompt generation) */}
           {selectedChar && (
             <section className="kora-surface rounded-2xl p-4 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-xs font-bold text-[var(--kora-text)]">
-                  표정 선택 ({selectedKeys.length}종 선택됨)
+                  일반 표정 에셋 · {selectedKeys.length}종 선택됨
                 </h2>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(
@@ -1661,7 +2128,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                       type="button"
                       disabled={busy}
                       onClick={() => applyPresetSelection(preset.id)}
-                      className={`h-8 px-3 rounded-lg text-xs font-semibold border transition-colors ${
+                      className={`min-h-[42px] px-3 rounded-xl text-xs font-semibold border whitespace-nowrap transition-colors ${
                         presetMode === preset.id
                           ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent)] text-[var(--kora-accent-text)]'
                           : 'bg-black/[0.025] dark:bg-white/[0.03] border-[var(--kora-border)] text-[var(--kora-text-secondary)]'
@@ -1674,12 +2141,57 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     type="button"
                     disabled={busy}
                     onClick={() => setAddingCustomOpen((v) => !v)}
-                    className="kora-btn-glass h-8 px-2.5 rounded-lg text-xs font-medium text-[var(--kora-text)] inline-flex items-center gap-1"
+                    className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-xs font-semibold text-[var(--kora-text)] inline-flex items-center gap-1 whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
                     <span>새 표정 추가</span>
                   </button>
                 </div>
+              </div>
+
+              {/* Isolated AI Prompt Generation for Normal Expressions Only */}
+              <div className="kora-glass-tile rounded-xl p-3 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--kora-text)]">
+                  <Wand2 className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
+                  <span>일반 표정 전용 AI 프롬프트 생성</span>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    data-testid="asset-studio-ai-normal-input"
+                    disabled={busy && aiFillingScope !== 'normal'}
+                    value={normalAiRequest}
+                    onChange={(e) => setNormalAiRequest(e.target.value)}
+                    placeholder="예: 수채화 애니풍, 단정한 교복, 밝고 섬세한 일반 표정 강조"
+                    className="kora-input w-full sm:flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                  />
+                  <button
+                    type="button"
+                    data-testid="asset-studio-ai-normal-btn"
+                    disabled={busy && aiFillingScope !== 'normal'}
+                    onClick={() => void handleAiAutoFillScoped('normal')}
+                    className={`min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45 ${
+                      aiFillingScope === 'normal'
+                        ? 'bg-[var(--kora-danger)] text-[var(--kora-accent-ink)]'
+                        : 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                    }`}
+                  >
+                    {aiFillingScope === 'normal' ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>생성 중 · 중단</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>일반 표정 AI 생성</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="text-xs text-[var(--kora-text-muted)]">
+                  일반 표정 항목만 갱신하며 확장 표정과 장면 에셋은 변경하지 않습니다.
+                </p>
               </div>
 
               {addingCustomOpen && (
@@ -1785,7 +2297,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
             </section>
           )}
 
-          {/* 4. Sensitive Content ON-Only Expansion Bundle Section (Strictly hidden when OFF) */}
+          {/* 4. Sensitive Content ON-Only Expansion Bundle Section (with isolated Extended AI prompt generation) */}
           {selectedChar && showSensitive && (
             <section
               data-testid="asset-studio-sensitive-section"
@@ -1794,7 +2306,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="space-y-0.5">
                   <h2 className="text-xs font-bold text-[var(--kora-text)]">
-                    성인 · 로맨스 확장 감정 번들 (7종)
+                    성인 · 로맨스 확장 표정 에셋 · 7종
                   </h2>
                   <p className="text-[12px] text-[var(--kora-text-muted)]">
                     민감 콘텐츠 표시가 켜져 있어 확장 감정 7종과 의상·분위기 변형 옵션을 사용할 수 있습니다.
@@ -1804,12 +2316,57 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={handleToggleAllSensitive}
-                  className="kora-btn-glass h-8 px-3 rounded-lg text-xs font-semibold text-[var(--kora-text)]"
+                  className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-xs font-semibold text-[var(--kora-text)] whitespace-nowrap"
                 >
                   {SENSITIVE_7_EMOTION_KEYS.every((k) => selectedKeys.includes(k))
                     ? '확장 7종 전체 해제'
                     : '확장 7종 전체 선택'}
                 </button>
+              </div>
+
+              {/* Isolated AI Prompt Generation for Extended Expressions Only */}
+              <div className="kora-glass-tile rounded-xl p-3 space-y-2 border border-rose-500/20">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--kora-text)]">
+                  <Wand2 className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                  <span>성인 · 로맨스 확장 전용 AI 프롬프트 생성</span>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    data-testid="asset-studio-ai-extended-input"
+                    disabled={busy && aiFillingScope !== 'extended'}
+                    value={extendedAiRequest}
+                    onChange={(e) => setExtendedAiRequest(e.target.value)}
+                    placeholder="예: 은은한 달빛, 실크 홈웨어, 몽환적이고 친밀한 눈빛 강조"
+                    className="kora-input w-full sm:flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                  />
+                  <button
+                    type="button"
+                    data-testid="asset-studio-ai-extended-btn"
+                    disabled={busy && aiFillingScope !== 'extended'}
+                    onClick={() => void handleAiAutoFillScoped('extended')}
+                    className={`min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45 ${
+                      aiFillingScope === 'extended'
+                        ? 'bg-[var(--kora-danger)] text-[var(--kora-accent-ink)]'
+                        : 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                    }`}
+                  >
+                    {aiFillingScope === 'extended' ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>생성 중 · 중단</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>확장 표정 AI 생성</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="text-xs text-[var(--kora-text-muted)]">
+                  확장 표정 7종과 분위기 변형만 갱신하며 일반 표정과 장면 에셋은 변경하지 않습니다.
+                </p>
               </div>
 
               {/* Outfit & Mood Variation Set */}
@@ -2063,12 +2620,18 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                             <button
                               type="button"
                               disabled={busy}
-                              onClick={() => handleDeleteExpressionCut(item.key)}
-                              className="h-7 w-7 rounded-lg text-rose-500 hover:bg-rose-500/12 inline-flex items-center justify-center shrink-0 disabled:opacity-45"
+                              onClick={() =>
+                                setDeleteConfirmTarget({
+                                  kind: 'expression',
+                                  key: item.key,
+                                  label: item.labelKo,
+                                })
+                              }
+                              className="min-h-[42px] min-w-[42px] rounded-xl text-[var(--kora-danger)] hover:bg-[var(--kora-danger)]/12 inline-flex items-center justify-center shrink-0 disabled:opacity-45"
                               title="표정 이미지 삭제"
                               aria-label={`${item.labelKo} 표정 이미지 삭제`}
                             >
-                              <Trash2 className="w-3 h-3" />
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           )}
                         </div>
@@ -2077,6 +2640,273 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   );
                 })}
               </div>
+            </section>
+          )}
+
+          {/* 7. Scene Assets Management & Isolated AI Prompt Generation Section */}
+          {selectedChar && (
+            <section
+              data-testid="asset-studio-scenes-section"
+              className="kora-surface rounded-2xl p-4 space-y-3.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <h2 className="text-xs font-bold text-[var(--kora-text)]">
+                    장면 에셋 · {sceneItems.length}개 항목
+                  </h2>
+                  <p className="text-xs text-[var(--kora-text-muted)]">
+                    캐릭터 상황 배경과 이벤트 장면을 관리하고 생성해 기기 간 동기화합니다.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setAddingSceneOpen((v) => !v)}
+                    className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-xs font-semibold text-[var(--kora-text)] inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
+                    <span>새 장면 추가</span>
+                  </button>
+                  {sceneQueueRunning ? (
+                    <button
+                      type="button"
+                      onClick={handleStopQueue}
+                      className="min-h-[42px] px-3.5 rounded-xl bg-[var(--kora-danger)] text-[var(--kora-accent-ink)] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Square className="w-3.5 h-3.5 fill-current" />
+                      <span>장면 생성 중단</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!lanaInstalled || sceneItems.filter((s) => s.enabled).length === 0 || busy}
+                      onClick={() => void handleRunSceneBatchQueue()}
+                      className="kora-btn-primary min-h-[42px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>선택 장면 일괄 생성</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Isolated AI Prompt Generation for Scene Assets Only */}
+              <div className="kora-glass-tile rounded-xl p-3 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--kora-text)]">
+                  <Wand2 className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
+                  <span>장면 에셋 전용 AI 프롬프트 생성</span>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    data-testid="asset-studio-ai-scene-input"
+                    disabled={busy && aiFillingScope !== 'scenes'}
+                    value={sceneAiRequest}
+                    onChange={(e) => setSceneAiRequest(e.target.value)}
+                    placeholder="예: 비 오는 골목 우산 씬, 노을 지는 방파제, 밤 도서관 등 일상 장면 구성"
+                    className="kora-input w-full sm:flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                  />
+                  <button
+                    type="button"
+                    data-testid="asset-studio-ai-scene-btn"
+                    disabled={busy && aiFillingScope !== 'scenes'}
+                    onClick={() => void handleAiAutoFillScoped('scenes')}
+                    className={`min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45 ${
+                      aiFillingScope === 'scenes'
+                        ? 'bg-[var(--kora-danger)] text-[var(--kora-accent-ink)]'
+                        : 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                    }`}
+                  >
+                    {aiFillingScope === 'scenes' ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>생성 중 · 중단</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>장면 에셋 AI 생성</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="text-xs text-[var(--kora-text-muted)]">
+                  장면 에셋 항목만 갱신하며 일반 표정과 확장 표정은 변경하지 않습니다.
+                </p>
+              </div>
+
+              {addingSceneOpen && (
+                <div className="kora-glass-tile rounded-xl p-3 space-y-2">
+                  <p className="text-xs font-semibold text-[var(--kora-text)]">새 장면 에셋 추가</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={newSceneName}
+                      onChange={(e) => setNewSceneName(e.target.value)}
+                      placeholder="장면 키 · 예: scene_sunset_walk"
+                      className="kora-input min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                    />
+                    <input
+                      type="text"
+                      value={newSceneLabel}
+                      onChange={(e) => setNewSceneLabel(e.target.value)}
+                      placeholder="장면 이름 · 예: 노을 산책길"
+                      className="kora-input min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                    />
+                    <input
+                      type="text"
+                      value={newScenePrompt}
+                      onChange={(e) => setNewScenePrompt(e.target.value)}
+                      placeholder="영문 장면 프롬프트"
+                      className="kora-input min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAddingSceneOpen(false)}
+                      className="kora-btn-glass min-h-[42px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap"
+                    >
+                      취소
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddSceneItem}
+                      className="kora-btn-primary min-h-[42px] px-4 rounded-xl text-xs font-semibold whitespace-nowrap"
+                    >
+                      장면 추가
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {sceneItems.length === 0 ? (
+                <div className="kora-glass-tile rounded-xl p-5 text-center space-y-1.5">
+                  <p className="text-xs font-semibold text-[var(--kora-text)]">
+                    등록된 장면 에셋이 아직 없습니다
+                  </p>
+                  <p className="text-xs text-[var(--kora-text-muted)]">
+                    새 장면 추가 또는 장면 에셋 AI 생성 버튼으로 장면 구성을 만들어 보세요.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {sceneItems.map((sc) => {
+                    const isGenThis = generatingSceneKey === sc.key;
+                    return (
+                      <div
+                        key={sc.key}
+                        className="kora-glass-tile rounded-xl overflow-hidden border border-[var(--kora-border)] flex flex-col"
+                      >
+                        <div className="relative aspect-video bg-black/[0.04] dark:bg-white/[0.04] flex items-center justify-center overflow-hidden">
+                          {sc.dataUrl ? (
+                            <img
+                              src={sc.dataUrl}
+                              alt={`${selectedChar.name} - ${sc.label}`}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="text-center px-2 space-y-1">
+                              <ImageIcon className="w-6 h-6 mx-auto text-[var(--kora-text-muted)] opacity-50" />
+                              <p className="text-xs text-[var(--kora-text-muted)]">장면 이미지 미생성</p>
+                            </div>
+                          )}
+                          {isGenThis && (
+                            <div className="absolute inset-0 bg-black/55 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1 text-[var(--kora-accent-ink)]">
+                              <Loader2 className="w-5 h-5 animate-spin" />
+                              <span className="text-xs font-semibold">장면 생성 중</span>
+                            </div>
+                          )}
+                        </div>
+                        <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  setSceneItems((prev) =>
+                                    prev.map((x) =>
+                                      x.key === sc.key ? { ...x, enabled: !x.enabled } : x
+                                    )
+                                  )
+                                }
+                                className="flex items-center gap-2 min-w-0 flex-1 text-left"
+                              >
+                                {sc.enabled ? (
+                                  <CheckSquare className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
+                                ) : (
+                                  <Square className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
+                                )}
+                                <span className="text-xs font-bold text-[var(--kora-text)] truncate">
+                                  {sc.label}
+                                </span>
+                              </button>
+                              <span className="text-xs font-mono text-[var(--kora-text-muted)] truncate max-w-[110px]">
+                                {sc.key}
+                              </span>
+                            </div>
+                            <input
+                              type="text"
+                              disabled={busy}
+                              value={sc.prompt}
+                              onChange={(e) =>
+                                setSceneItems((prev) =>
+                                  prev.map((x) =>
+                                    x.key === sc.key ? { ...x, prompt: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="영문 장면 프롬프트 입력"
+                              className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-mono text-[var(--kora-text)]"
+                            />
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!lanaInstalled || busy}
+                              onClick={() => void handleGenerateSingleScene(sc)}
+                              className="kora-btn-glass flex-1 min-h-[42px] px-3 rounded-xl text-xs font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-45"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                              <span>장면 생성</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                pendingSceneUploadKeyRef.current = sc.key;
+                                sceneUploadInputRef.current?.click();
+                              }}
+                              className="kora-btn-glass min-h-[42px] min-w-[42px] rounded-xl text-[var(--kora-text-secondary)] inline-flex items-center justify-center shrink-0 disabled:opacity-45"
+                              aria-label={`${sc.label} 장면 이미지 업로드`}
+                            >
+                              <Upload className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                setDeleteConfirmTarget({
+                                  kind: 'scene',
+                                  key: sc.key,
+                                  label: sc.label,
+                                })
+                              }
+                              className="min-h-[42px] min-w-[42px] rounded-xl border border-[var(--kora-danger)]/35 bg-[var(--kora-danger)]/10 text-[var(--kora-danger)] inline-flex items-center justify-center shrink-0 disabled:opacity-45"
+                              aria-label={`${sc.label} 장면 에셋 삭제`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
           )}
         </div>
@@ -2134,8 +2964,29 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
             </div>
 
             <p className="text-[12px] text-[var(--kora-text-secondary)] shrink-0">
-              현재 템플릿을 복사해 외부 AI에서 편집한 뒤 붙여넣으면 외형·의상·표정 배열을 한 번에 적용합니다.
+              현재 템플릿을 복사해 외부에서 편집한 뒤 붙여넣으면 선택한 영역만 안전하게 반영합니다.
             </p>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <label className="text-xs font-semibold text-[var(--kora-text-secondary)] shrink-0">
+                반영 범위
+              </label>
+              <select
+                data-testid="asset-studio-json-modal-scope"
+                aria-label="JSON 반영 범위"
+                value={importScope}
+                onChange={(e) => setImportScope(e.target.value as AssetStudioImportScope)}
+                className="kora-input min-h-[44px] flex-1 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-[var(--kora-text)]"
+              >
+                {IMPORT_SCOPE_OPTIONS.filter(
+                  (opt) => showSensitive || opt.value !== 'extended'
+                ).map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <textarea
               data-testid="asset-studio-json-textarea"
@@ -2150,16 +3001,16 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
             />
 
             {jsonModalError && (
-              <div className="rounded-xl px-3 py-2 text-xs font-medium bg-rose-500/12 border border-rose-500/30 text-rose-600 dark:text-rose-300 shrink-0">
+              <div className="rounded-xl px-3 py-2 text-xs font-medium bg-[var(--kora-danger)]/12 border border-[var(--kora-danger)]/30 text-[var(--kora-danger)] shrink-0">
                 {jsonModalError}
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2 shrink-0">
+            <div className="grid grid-cols-2 gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setJsonModalOpen(false)}
-                className="kora-btn-glass h-9 px-3.5 rounded-xl text-xs font-medium text-[var(--kora-text-secondary)]"
+                className="kora-btn-glass min-h-[42px] px-3.5 rounded-xl text-xs font-semibold text-[var(--kora-text-secondary)] whitespace-nowrap"
               >
                 취소
               </button>
@@ -2170,9 +3021,65 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   const ok = applyTemplateFromRawJson(jsonDraftText, '붙여넣은 JSON 템플릿');
                   if (ok) setJsonModalOpen(false);
                 }}
-                className="h-9 px-4 rounded-xl bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold"
+                className="min-h-[42px] px-4 rounded-xl bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold whitespace-nowrap"
               >
-                템플릿 적용
+                선택 범위 적용
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2-Step Confirmation Modal for Expression / Scene Asset Deletion */}
+      {deleteConfirmTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="에셋 영구 삭제 확인"
+          onClick={() => setDeleteConfirmTarget(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-[var(--kora-danger)]/40 bg-[var(--kora-surface-modal)] p-4 sm:p-5 space-y-3.5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[var(--kora-danger)]/15 text-[var(--kora-danger)] flex items-center justify-center shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h3 className="text-sm font-bold text-[var(--kora-text)]">
+                  {deleteConfirmTarget.kind === 'scene'
+                    ? '장면 에셋을 삭제할까요?'
+                    : '표정 이미지를 삭제할까요?'}
+                </h3>
+                <p className="text-xs font-semibold text-[var(--kora-text)] truncate">
+                  {deleteConfirmTarget.label}
+                </p>
+                <p className="text-xs text-[var(--kora-text-muted)] leading-relaxed">
+                  삭제 시각이 기록되어 다른 기기와 동기화해도 다시 복원되지 않습니다.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmTarget(null)}
+                className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = deleteConfirmTarget;
+                  setDeleteConfirmTarget(null);
+                  if (target.kind === 'scene') executeDeleteSceneAsset(target.key);
+                  else executeDeleteExpressionCut(target.key);
+                }}
+                className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-danger)] text-[var(--kora-accent-ink)] text-xs font-bold whitespace-nowrap"
+              >
+                영구 삭제
               </button>
             </div>
           </div>

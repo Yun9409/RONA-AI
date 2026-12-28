@@ -581,6 +581,8 @@ export interface CharxAsset {
   type: string;
   ext?: string;
   dataUrl: string;
+  prompt?: string;
+  updatedAt?: string;
 }
 
 export type PresetToggleKind =
@@ -691,6 +693,10 @@ export interface CharacterCard {
   voiceProfile?: CharacterVoiceProfile;
   /** Optional per-emotion expression portrait images (persisted independently in IDB) */
   expressionImages?: Record<string, CharacterExpressionImage>;
+  /** Per-expression deletion tombstones (emotionKey -> epoch ms) to prevent sync resurrection */
+  deletedExpressionTombstones?: Record<string, number>;
+  /** Per-scene asset deletion tombstones (normalized asset key -> epoch ms) to prevent sync resurrection */
+  deletedAssetTombstones?: Record<string, number>;
   /** Optional per-emotion voice sample overrides (single default voice works when omitted) */
   emotionVoiceSamples?: Record<string, CharacterEmotionVoiceSample>;
   /** Optional per-character RisuAI module activation overrides */

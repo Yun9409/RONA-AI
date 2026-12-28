@@ -4,9 +4,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  buildPcServerAttnModePatch,
   buildSageAttentionTogglePatch,
   isPcServerSageAttentionEnabled,
+  normalizePcServerAttnMode,
   PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT,
+  PC_SERVER_SD_ATTN_OPTIONS,
   updatePcServerEngineSettings,
 } from '../src/utils/pcServerClient.ts';
 
@@ -104,24 +107,38 @@ describe('SageAttention default ON toggle & bidirectional sync', () => {
     assert.equal(engineEvents[0].detail.sd_default.flash_attn, false);
   });
 
-  it('wires HwAccelHubView toggle copy and PcServerSettingsPanel int8 option with bidirectional sync', () => {
+  it('wires HwAccelHubView unified attention selector, PcServerSettingsPanel single selector, and LanaSamplingCard bidirectional sync', () => {
     const hwSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'HwAccelHubView.tsx'), 'utf8');
     const panelSrc = readFileSync(
       path.join(repoRoot, 'src', 'components', 'PcServerSettingsPanel.tsx'),
       'utf8'
     );
 
-    assert.ok(hwSrc.includes('data-testid="hw-accel-sage-attn-toggle"'));
-    assert.ok(
-      hwSrc.includes(
-        '기본 활성화됨 · GPU에 맞는 최적 SageAttention 커널을 자동 선택하며, 미지원 레이어는 Flash Attention으로 자동 전환됩니다.'
-      )
+    assert.deepEqual(
+      PC_SERVER_SD_ATTN_OPTIONS.map((o) => o.value),
+      ['sage', 'sage2', 'sage2++', 'int8', 'off']
     );
-    assert.ok(hwSrc.includes('PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT'));
-    assert.ok(hwSrc.includes('buildSageAttentionTogglePatch'));
+    assert.equal(normalizePcServerAttnMode({ attn_type: 'sage2++' }), 'sage2++');
+    assert.equal(normalizePcServerAttnMode({ attn_type: 'int8' }), 'int8');
+    assert.equal(normalizePcServerAttnMode({ attn_type: 'off' }), 'off');
+    assert.deepEqual(buildPcServerAttnModePatch('sage2'), {
+      attn_type: 'sage2',
+      flash_attn: true,
+      flash_attn_mode: '',
+    });
 
+    assert.ok(hwSrc.includes('data-testid="hw-accel-sage-attn-select"'));
+    assert.ok(hwSrc.includes('PC_SERVER_SD_ATTN_OPTIONS'));
+    assert.ok(hwSrc.includes('PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT'));
+    assert.ok(hwSrc.includes('buildPcServerAttnModePatch'));
+
+    assert.ok(panelSrc.includes("label: '어텐션 가속'"));
+    assert.ok(panelSrc.includes("['sage', 'SageAttention · sage']"));
+    assert.ok(panelSrc.includes("['sage2', 'SageAttention 2 · sage2']"));
+    assert.ok(panelSrc.includes("['sage2++', 'SageAttention 2++ · sage2++']"));
     assert.ok(panelSrc.includes("['int8', 'INT8 Attention · int8']"));
     assert.ok(panelSrc.includes("['off', '사용 안 함 · off']"));
+    assert.ok(!panelSrc.includes("key: 'flash_attn_mode'"));
     assert.ok(panelSrc.includes('PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT'));
   });
 

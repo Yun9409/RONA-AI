@@ -26,7 +26,13 @@ import {
   saveAgentBindingsUpdatedAt,
 } from './agentHubStore';
 import { getDesktopLoopbackServerBinding, isDesktopApp } from './desktopEnv';
-import { loadAllCharAssetsFromIdb, mergeExpressionImageMaps } from './assetStore';
+import {
+  loadAllCharAssetsFromIdb,
+  mergeCharAssetsWithTombstones,
+  mergeDeletionTombstones,
+  mergeExpressionImageMaps,
+  sanitizeDeletionTombstones,
+} from './assetStore';
 import { registerGallerySyncHooks } from './gallerySyncBridge';
 import {
   deleteGalleryItemsCompletely,
@@ -180,6 +186,8 @@ export interface RonaLocalSyncSnapshot {
   imgPromptPrefixPresets?: ImagePrefixPreset[];
   imgPromptPrefix?: string;
   imgPromptPrefixUpdatedAt?: number;
+  showSensitiveContent?: boolean;
+  displayPrefsUpdatedAt?: number;
   sdPerModelSettings?: Record<string, SdModelWorkState>;
   customAgents: KoraCustomAgent[];
   customSkills: KoraCustomSkill[];
@@ -204,6 +212,7 @@ export interface RonaPulledMergePatch {
   activeHypaPresetId?: string;
   imgPromptPrefixPresets?: ImagePrefixPreset[];
   imgPromptPrefix?: string;
+  showSensitiveContent?: boolean;
   sdPerModelSettings?: Record<string, SdModelWorkState>;
   customAgents?: KoraCustomAgent[];
   customSkills?: KoraCustomSkill[];
@@ -226,6 +235,7 @@ const SYNCED_HASHES_KEY = 'rona_sync_pushed_hashes_v1';
 const TOMBSTONES_KEY = 'rona_sync_tombstones_v1';
 const USER_PROFILE_UPDATED_AT_KEY = 'rona_sync_user_profile_updated_at_v1';
 const IMG_PREFIX_PRESETS_UPDATED_AT_KEY = 'rona_sync_img_prefix_presets_updated_at_v1';
+const DISPLAY_PREFS_UPDATED_AT_KEY = 'rona_sync_display_prefs_updated_at_v1';
 const PRE_SYNC_SNAPSHOT_META_KEY = 'rona_sync_pre_pull_snapshot_meta_v1';
 const PRE_SYNC_SNAPSHOTS_IDB_KEY = 'rona_sync_pre_pull_snapshots_v1';
 const PENDING_QUEUE_IDB_KEY = 'rona_sync_pending_queue_v1';
@@ -354,6 +364,31 @@ export function saveImgPrefixPresetsUpdatedAt(ts: number): void {
 export function touchImgPrefixPresetsUpdatedAt(ts = Date.now()): number {
   const clean = Math.max(1, Math.round(ts));
   saveImgPrefixPresetsUpdatedAt(clean);
+  return clean;
+}
+
+export function loadDisplayPrefsUpdatedAt(): number {
+  try {
+    const n = Number(localStorage.getItem(DISPLAY_PREFS_UPDATED_AT_KEY) || '0');
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveDisplayPrefsUpdatedAt(ts: number): void {
+  try {
+    if (Number.isFinite(ts) && ts > 0) {
+      localStorage.setItem(DISPLAY_PREFS_UPDATED_AT_KEY, String(Math.round(ts)));
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+export function touchDisplayPrefsUpdatedAt(ts = Date.now()): number {
+  const clean = Math.max(1, Math.round(ts));
+  saveDisplayPrefsUpdatedAt(clean);
   return clean;
 }
 
@@ -2511,6 +2546,30 @@ export function isUnmodifiedDefaultCharacter(c?: CharacterCard | null): boolean 
     const creator = (c.creator || '').trim();
     const subtitle = (c.subtitle || '').trim();
     const ts = readEntityTimestampMs(c, 0);
+    const hasCustomAvatar = Boolean(
+      c.avatar &&
+        (c.avatar.startsWith('data:') || !c.avatar.startsWith('/assets/defaults/char-seoyeon/'))
+    );
+    const hasCustomExpressions = Object.values(c.expressionImages || {}).some((entry) => {
+      if (!entry?.dataUrl) return false;
+      if (entry.dataUrl.startsWith('data:')) return true;
+      if (!entry.dataUrl.startsWith('/assets/defaults/char-seoyeon/')) return true;
+      const entryTs = entry.updatedAt ? Date.parse(entry.updatedAt) : 0;
+      return Number.isFinite(entryTs) && entryTs > 1;
+    });
+    const hasCustomAssets = (Array.isArray(c.assets) ? c.assets : []).some((asset) => {
+      if (!asset?.dataUrl) return false;
+      if (asset.dataUrl.startsWith('data:')) return true;
+      if (!asset.dataUrl.startsWith('/assets/defaults/char-seoyeon/')) return true;
+      const assetTs = asset.updatedAt ? Date.parse(asset.updatedAt) : 0;
+      return Number.isFinite(assetTs) && assetTs > 1;
+    });
+    const hasTombstones =
+      Object.keys(sanitizeDeletionTombstones(c.deletedExpressionTombstones)).length > 0 ||
+      Object.keys(sanitizeDeletionTombstones(c.deletedAssetTombstones)).length > 0;
+    if (hasCustomAvatar || hasCustomExpressions || hasCustomAssets || hasTombstones) {
+      return false;
+    }
     return (
       ts <= 1 &&
       (cleanName === '' || cleanName === '윤서연') &&
@@ -2652,7 +2711,13 @@ export function buildLocalChangesFromSnapshot(
       if (!c?.id) continue;
       // 미수정 기본 샘플 캐릭터("아리아 (샘플 캐릭터)", "새 캐릭터")는 PUSH에서 완전 제외합니다.
       if (isUnmodifiedDefaultCharacter(c)) continue;
-      pushEntity('characters', `char:${c.id}`, c, { kind: 'character', data: { ...c, assets: [] } });
+      pushEntity('characters', `char:${c.id}`, c, {
+        kind: 'character',
+        data: {
+          ...c,
+          assets: Array.isArray(c.assets) ? c.assets : [],
+        },
+      });
     }
     for (const p of snap.personas) {
       if (!p?.id) continue;
@@ -2835,6 +2900,22 @@ export function buildLocalChangesFromSnapshot(
         prefixTs
       );
     }
+    if (typeof snap.showSensitiveContent === 'boolean') {
+      const displayPrefsTs =
+        typeof snap.displayPrefsUpdatedAt === 'number' && snap.displayPrefsUpdatedAt > 0
+          ? snap.displayPrefsUpdatedAt
+          : loadDisplayPrefsUpdatedAt() || LEGACY_ENTITY_BASELINE_TS;
+      pushEntity(
+        'presets',
+        'display-prefs:active',
+        null,
+        {
+          kind: 'displayPrefs',
+          showSensitiveContent: snap.showSensitiveContent,
+        },
+        displayPrefsTs
+      );
+    }
   }
 
   if (nsSet.has('secrets') && prefs.syncApiTokens !== false && snap.apiSecrets) {
@@ -2946,6 +3027,11 @@ export async function applyPulledRecordsToLocal(
     typeof snap.imgPromptPrefixUpdatedAt === 'number' && snap.imgPromptPrefixUpdatedAt > 0
       ? snap.imgPromptPrefixUpdatedAt
       : loadImgPrefixPresetsUpdatedAt();
+  let pulledShowSensitiveContent: boolean | undefined;
+  let pulledDisplayPrefsTs =
+    typeof snap.displayPrefsUpdatedAt === 'number' && snap.displayPrefsUpdatedAt > 0
+      ? snap.displayPrefsUpdatedAt
+      : loadDisplayPrefsUpdatedAt();
   let agentDirty = false;
   let skillDirty = false;
   let secretsDirty = false;
@@ -3279,21 +3365,68 @@ export async function applyPulledRecordsToLocal(
           continue;
         }
         const localTs = existing ? readEntityTimestampMs(existing, 0) : 0;
+        const mergedExprTombs = mergeDeletionTombstones(
+          existing?.deletedExpressionTombstones,
+          incoming.deletedExpressionTombstones
+        );
+        const mergedAssetTombs = mergeDeletionTombstones(
+          existing?.deletedAssetTombstones,
+          incoming.deletedAssetTombstones
+        );
         if (existing && !isUnmodifiedDefaultCharacter(existing) && localTs > recUpdatedAt) {
+          const prunedExprs = mergeExpressionImageMaps(
+            existing.expressionImages,
+            undefined,
+            mergedExprTombs
+          );
+          const prunedAssets = mergeCharAssetsWithTombstones(
+            existing.assets,
+            undefined,
+            mergedAssetTombs
+          );
+          const hasNewTombs =
+            Object.keys(mergedExprTombs).length >
+              Object.keys(sanitizeDeletionTombstones(existing.deletedExpressionTombstones)).length ||
+            Object.keys(mergedAssetTombs).length >
+              Object.keys(sanitizeDeletionTombstones(existing.deletedAssetTombstones)).length;
+          if (hasNewTombs) {
+            charMap.set(incoming.id, {
+              ...existing,
+              assets: prunedAssets,
+              expressionImages: Object.keys(prunedExprs).length > 0 ? prunedExprs : undefined,
+              ...(Object.keys(mergedExprTombs).length > 0
+                ? { deletedExpressionTombstones: mergedExprTombs }
+                : {}),
+              ...(Object.keys(mergedAssetTombs).length > 0
+                ? { deletedAssetTombstones: mergedAssetTombs }
+                : {}),
+            });
+            charDirty = true;
+          }
           localWonKeySet.add(recKey);
           delete syncedHashes[recKey];
           continue;
         }
+        const mergedAssets = mergeCharAssetsWithTombstones(
+          existing?.assets,
+          incoming.assets,
+          mergedAssetTombs
+        );
+        const mergedExpressions = mergeExpressionImageMaps(
+          existing?.expressionImages,
+          incoming.expressionImages,
+          mergedExprTombs
+        );
         charMap.set(incoming.id, {
           ...incoming,
-          assets: existing?.assets || incoming.assets || [],
-          ...(incoming.expressionImages || existing?.expressionImages
-            ? {
-                expressionImages: mergeExpressionImageMaps(
-                  existing?.expressionImages,
-                  incoming.expressionImages
-                ),
-              }
+          assets: mergedAssets,
+          expressionImages:
+            Object.keys(mergedExpressions).length > 0 ? mergedExpressions : undefined,
+          ...(Object.keys(mergedExprTombs).length > 0
+            ? { deletedExpressionTombstones: mergedExprTombs }
+            : {}),
+          ...(Object.keys(mergedAssetTombs).length > 0
+            ? { deletedAssetTombstones: mergedAssetTombs }
             : {}),
           ...(recUpdatedIso ? { updatedAt: recUpdatedIso } : {}),
         });
@@ -3669,6 +3802,20 @@ export async function applyPulledRecordsToLocal(
           if (recUpdatedAt > pulledImgPrefixTs) {
             pulledImgPrefixTs = recUpdatedAt;
           }
+        } else if (obj.kind === 'displayPrefs') {
+          const rawObj = rec.payload as { showSensitiveContent?: unknown };
+          const localTs = pulledDisplayPrefsTs || 0;
+          if (localTs > recUpdatedAt && localTs > LEGACY_ENTITY_BASELINE_TS) {
+            localWonKeySet.add(recKey);
+            delete syncedHashes[recKey];
+            continue;
+          }
+          if (typeof rawObj.showSensitiveContent === 'boolean') {
+            pulledShowSensitiveContent = rawObj.showSensitiveContent;
+          }
+          if (recUpdatedAt > pulledDisplayPrefsTs) {
+            pulledDisplayPrefsTs = recUpdatedAt;
+          }
         } else if (obj.kind === 'agentBindings') {
           const inChat = typeof obj.activeChatAgentId === 'string' ? obj.activeChatAgentId.trim() : '';
           const inWorkshop =
@@ -3813,6 +3960,12 @@ export async function applyPulledRecordsToLocal(
     (pulledImgPrefixPresets !== undefined || pulledImgPromptPrefix !== undefined)
   ) {
     saveImgPrefixPresetsUpdatedAt(pulledImgPrefixTs);
+  }
+  if (pulledShowSensitiveContent !== undefined) {
+    patch.showSensitiveContent = pulledShowSensitiveContent;
+    if (pulledDisplayPrefsTs > 0) {
+      saveDisplayPrefsUpdatedAt(pulledDisplayPrefsTs);
+    }
   }
   if (secretsDirty) patch.apiSecrets = mergedSecrets;
   if (agentDirty) patch.customAgents = Array.from(agentMap.values());
@@ -4212,6 +4365,11 @@ export async function runRonaSyncNow(
             groupSessions: patch.groupSessions ?? snapForMerge.groupSessions,
             ltmMemories: patch.ltmMemories ?? snapForMerge.ltmMemories,
             presets: patch.presets ?? snapForMerge.presets,
+            imgPromptPrefixPresets: patch.imgPromptPrefixPresets ?? snapForMerge.imgPromptPrefixPresets,
+            imgPromptPrefix: patch.imgPromptPrefix ?? snapForMerge.imgPromptPrefix,
+            imgPromptPrefixUpdatedAt: loadImgPrefixPresetsUpdatedAt(),
+            showSensitiveContent: patch.showSensitiveContent ?? snapForMerge.showSensitiveContent,
+            displayPrefsUpdatedAt: loadDisplayPrefsUpdatedAt(),
             customAgents: patch.customAgents ?? snapForMerge.customAgents,
             customSkills: patch.customSkills ?? snapForMerge.customSkills,
             activeChatAgentId: patch.activeChatAgentId ?? snapForMerge.activeChatAgentId,
@@ -4349,12 +4507,36 @@ export async function runRonaSyncNow(
             ...rawSnapForPush,
             characters: rawSnapForPush.characters.map((c) => {
               const stored = storedCharMedia[c.id];
-              if (!stored?.expressionImages || Object.keys(stored.expressionImages).length === 0) {
-                return c;
-              }
+              if (!stored) return c;
+              const mergedExprTombs = mergeDeletionTombstones(
+                stored.deletedExpressionTombstones,
+                c.deletedExpressionTombstones
+              );
+              const mergedAssetTombs = mergeDeletionTombstones(
+                stored.deletedAssetTombstones,
+                c.deletedAssetTombstones
+              );
+              const mergedExpr = mergeExpressionImageMaps(
+                stored.expressionImages,
+                c.expressionImages,
+                mergedExprTombs
+              );
+              const mergedAssets = mergeCharAssetsWithTombstones(
+                stored.assets,
+                c.assets,
+                mergedAssetTombs
+              );
               return {
                 ...c,
-                expressionImages: mergeExpressionImageMaps(stored.expressionImages, c.expressionImages),
+                avatar: c.avatar || stored.avatar || '',
+                assets: mergedAssets,
+                expressionImages: Object.keys(mergedExpr).length > 0 ? mergedExpr : undefined,
+                ...(Object.keys(mergedExprTombs).length > 0
+                  ? { deletedExpressionTombstones: mergedExprTombs }
+                  : {}),
+                ...(Object.keys(mergedAssetTombs).length > 0
+                  ? { deletedAssetTombstones: mergedAssetTombs }
+                  : {}),
               };
             }),
           };

@@ -148,8 +148,10 @@ test('6. Asset Studio isolates generation from Hires.fix upscaler and provides b
   assert.ok(studioSrc.includes('data-testid="asset-studio-export-json"'));
   assert.ok(studioSrc.includes('data-testid="asset-studio-import-json"'));
   assert.ok(studioSrc.includes('data-testid="asset-studio-json-modal-btn"'));
-  assert.ok(studioSrc.includes('data-testid="asset-studio-ai-autofill"'));
-  assert.ok(studioSrc.includes('data-testid="asset-studio-ai-autofill-btn"'));
+  assert.ok(studioSrc.includes('data-testid="asset-studio-ai-normal-btn"'));
+  assert.ok(studioSrc.includes('data-testid="asset-studio-ai-extended-btn"'));
+  assert.ok(studioSrc.includes('data-testid="asset-studio-ai-scene-btn"'));
+  assert.ok(studioSrc.includes('data-testid="asset-studio-scenes-section"'));
 
   // Template export -> parse -> merge roundtrip & malformed JSON defense
   const exported = buildAssetStudioTemplate({

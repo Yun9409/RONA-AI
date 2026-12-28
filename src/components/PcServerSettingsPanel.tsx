@@ -89,21 +89,11 @@ const KV_TYPES: Array<[string, string]> = ['f32', 'f16', 'bf16', 'q8_0', 'q4_0',
   v,
 ]);
 
-const SD_FLASH_ATTN_PRESETS: Array<[string, string]> = [
-  ['off', '사용 안 함'],
-  ['off,diffusion=on,vae=on', '확산 + VAE 권장'],
-  ['off,diffusion=on', '확산만 사용'],
-  ['on', '전체 켜기'],
-  ['auto', '자동'],
-];
-
 const SD_ATTN_TYPE_OPTS: Array<[string, string]> = [
   ['sage', 'SageAttention · sage'],
   ['sage2', 'SageAttention 2 · sage2'],
   ['sage2++', 'SageAttention 2++ · sage2++'],
   ['int8', 'INT8 Attention · int8'],
-  ['flash', 'Flash Attention · flash'],
-  ['', '기본값 · Flash Attention 따름'],
   ['off', '사용 안 함 · off'],
 ];
 
@@ -209,18 +199,11 @@ const SD_PRIMARY_SECTIONS: SectionDef[] = [
         hint: '양자화 모델에서는 자동 권장 모드가 화질 저하를 방지합니다.',
       },
       {
-        key: 'flash_attn_select',
-        label: 'Flash Attention',
-        kind: 'select',
-        opts: SD_FLASH_ATTN_PRESETS,
-        hint: '확산 모델과 VAE에 Flash Attention을 적용해 속도와 메모리를 개선합니다.',
-      },
-      {
         key: 'attn_type',
-        label: '어텐션 방식',
+        label: '어텐션 가속',
         kind: 'select',
         opts: SD_ATTN_TYPE_OPTS,
-        hint: '이미지 생성 시 사용할 어텐션 가속 방식을 선택합니다.',
+        hint: 'GPU 환경에서는 SageAttention 계열이 기본 적용되며, 미지원 실행 파일이나 CPU 환경에서는 안전하게 자동 전환됩니다.',
       },
       {
         key: 'conditioning_cache_size',
@@ -665,32 +648,27 @@ function normalizeSdLoraModeForUi(mode?: PcServerSdLoraApplyMode): PcServerSdLor
   return 'auto';
 }
 
-function sdFlashAttnToSelectValue(sd: PcServerSdPreset): string {
-  const mode = (sd.flash_attn_mode || '').trim();
-  if (mode) return mode;
-  if (typeof sd.flash_attn === 'string') {
-    const clean = sd.flash_attn.trim();
-    if (!clean || clean.toLowerCase() === 'false' || clean === '0') return 'off';
-    if (clean.toLowerCase() === 'true' || clean === '1') return 'off,diffusion=on,vae=on';
-    return clean;
-  }
-  return sd.flash_attn ? 'off,diffusion=on,vae=on' : 'off';
-}
-
 function normalizeSdDraft(src: PcServerSdPreset, graceSec: number): PcServerSdEngineSettings {
-  const rawAttn = typeof src.attn_type === 'string' ? src.attn_type.trim() : '';
-  const hasFlashMode = Boolean(typeof src.flash_attn_mode === 'string' && src.flash_attn_mode.trim());
-  const resolvedAttn =
-    rawAttn ||
-    (src.flash_attn === false || src.flash_attn === 'off' || src.flash_attn === 'false' || src.flash_attn === '0'
+  const rawAttn = typeof src.attn_type === 'string' ? src.attn_type.trim().toLowerCase() : '';
+  const isKnownAttn =
+    rawAttn === 'sage' ||
+    rawAttn === 'sage2' ||
+    rawAttn === 'sage2++' ||
+    rawAttn === 'int8' ||
+    rawAttn === 'off';
+  const resolvedAttn = isKnownAttn
+    ? rawAttn
+    : src.flash_attn === false ||
+        src.flash_attn === 'off' ||
+        src.flash_attn === 'false' ||
+        src.flash_attn === '0' ||
+        (typeof src.flash_attn_mode === 'string' && src.flash_attn_mode.trim().toLowerCase() === 'off')
       ? 'off'
-      : hasFlashMode
-        ? ''
-        : 'sage');
+      : 'sage';
   return {
     ...src,
-    flash_attn: src.flash_attn ?? true,
-    flash_attn_mode: src.flash_attn_mode ?? '',
+    flash_attn: resolvedAttn !== 'off',
+    flash_attn_mode: '',
     attn_type: resolvedAttn,
     vae_tile_overlap:
       typeof src.vae_tile_overlap === 'number' && Number.isFinite(src.vae_tile_overlap) ? src.vae_tile_overlap : 0.125,
@@ -1356,22 +1334,14 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
   const changeSd = (key: string, value: unknown) => {
     setSdDraft((prev) => {
       if (!prev) return prev;
-      if (key === 'flash_attn_select') {
-        const modeVal = String(value || 'off');
-        if (modeVal === 'off') {
-          return { ...prev, flash_attn: false, flash_attn_mode: '', attn_type: 'off' };
-        }
-        return { ...prev, flash_attn: true, flash_attn_mode: modeVal, attn_type: '' };
-      }
       if (key === 'attn_type') {
-        const nextAttn = String(value ?? '').trim();
-        if (nextAttn === 'off') {
-          return { ...prev, attn_type: 'off', flash_attn: false, flash_attn_mode: '' };
-        }
-        if (nextAttn) {
-          return { ...prev, attn_type: nextAttn, flash_attn: true, flash_attn_mode: '' };
-        }
-        return { ...prev, attn_type: '' };
+        const nextAttn = String(value ?? '').trim().toLowerCase() || 'sage';
+        return {
+          ...prev,
+          attn_type: nextAttn,
+          flash_attn: nextAttn !== 'off',
+          flash_attn_mode: '',
+        };
       }
       if (key === 'vae_tiling') {
         const on = Boolean(value);
@@ -1391,7 +1361,6 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
     if (!sdDraft) return null;
     return {
       ...sdDraft,
-      flash_attn_select: sdFlashAttnToSelectValue(sdDraft),
     } as Record<string, unknown>;
   }, [sdDraft]);
 

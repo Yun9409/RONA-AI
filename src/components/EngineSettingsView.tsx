@@ -251,9 +251,6 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
       return (
         <VoiceSimpleSettingsView
           settings={settings}
-          activeCharacter={activeCharacter}
-          onUpdateSettings={onUpdateSettings}
-          onUpdateCharacter={onUpdateCharacter}
           onOpenVoiceStudio={onOpenVoiceStudio}
           onBack={() => setSubview('home')}
           embeddedInSplitLayout={embedded}
@@ -370,6 +367,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               onNavigateSubview={setSubview}
               onOpenServerHub={onOpenServerHub}
               onOpenHwAccel={onOpenHwAccel}
+              onOpenVoiceStudio={onOpenVoiceStudio}
             />
           </aside>
           <main className="flex-1 min-w-0 min-h-0 overflow-hidden">
@@ -394,6 +392,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
       onNavigateSubview={setSubview}
       onOpenServerHub={onOpenServerHub}
       onOpenHwAccel={onOpenHwAccel}
+      onOpenVoiceStudio={onOpenVoiceStudio}
     />
   );
 };

@@ -1,4 +1,4 @@
-import { getNativeWebViewFetch, normalizeUrl, sanitizeBearerToken } from '@rona/core-ai';
+import { getNativeWebViewFetch, isLocalOrLanUrl, normalizeUrl, sanitizeBearerToken } from '@rona/core-ai';
 import {
   buildActiveSdPayloadExtensions,
   captureImageGenerationSnapshot,
@@ -382,9 +382,26 @@ export function isPcServerFeatureEnabled(
 }
 
 export function isPcServerLlm(
-  s: Pick<EngineSettings, 'pcServerLlmActive' | 'pcServerEnabled'>
+  s: Pick<EngineSettings, 'pcServerLlmActive' | 'pcServerEnabled'> &
+    Partial<Pick<EngineSettings, 'desktopLlmTarget' | 'activeLlmRuntime' | 'llmBaseUrl'>>
 ): boolean {
-  return isPcServerFeatureEnabled(s) && s.pcServerLlmActive === true;
+  if (!isPcServerFeatureEnabled(s)) return false;
+  if (s.pcServerLlmActive === true) return true;
+  if (
+    isDesktopApp() &&
+    s.desktopLlmTarget !== 'cloud_api' &&
+    s.desktopLlmTarget !== 'mobile_node'
+  ) {
+    if (
+      s.activeLlmRuntime === 'api' &&
+      Boolean(s.llmBaseUrl?.trim()) &&
+      !isLocalOrLanUrl(s.llmBaseUrl!.trim())
+    ) {
+      return false;
+    }
+    return true;
+  }
+  return false;
 }
 
 export function isPcServerImage(
@@ -1307,7 +1324,7 @@ export function buildServerLlmSettings(settings: EngineSettings): EngineSettings
     ...settings,
     activeLlmRuntime: 'api',
     llmBaseUrl: `${base}/v1`,
-    llmAccessToken: settings.pcServerAccessToken || '',
+    llmAccessToken: getDesktopLoopbackServerBinding()?.authToken || settings.pcServerAccessToken || '',
     llmModelName: modelId,
     llmExtraHeadersJson: '',
     repeatPenaltyRange: safeRepeatRange as unknown as number,

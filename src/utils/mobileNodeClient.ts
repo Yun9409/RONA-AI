@@ -255,7 +255,9 @@ async function serverJson<T>(
         : res.status >= 500
           ? '서버 처리 중 오류가 발생했습니다.'
           : '요청을 처리하지 못했습니다.');
-    throw new Error(msg);
+    const err = new Error(msg) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   return (parsed ?? {}) as T;
 }

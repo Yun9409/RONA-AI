@@ -40,6 +40,7 @@ import {
 } from './elevenLabsAudioConditioner';
 import {
   fetchPcAudioStatus,
+  importPcVoiceBankEntry,
   synthesizeSpeechViaPcServer,
   transcribeAudioViaPcServer,
   type PcAudioStatusResponse,
@@ -76,6 +77,82 @@ export interface ResolvedSttRoute {
   pcProvider?: string;
   sherpaModelId?: string;
   label: string;
+}
+
+export interface PcVoiceRefRecoveryState {
+  voiceId?: string;
+  referenceAudioBase64?: string;
+  promptText?: string;
+  autoRegisterAttempted?: boolean;
+}
+
+export function isPcVoiceReferenceMissingError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const status = (err as { status?: unknown }).status;
+  if (status === 404) return true;
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /찾을\s*수\s*없|voice\s*not\s*found|레퍼런스/i.test(msg);
+}
+
+export async function synthesizePcTtsSegmentWithVoiceFallback<TRes extends { ok: boolean }>(params: {
+  state: PcVoiceRefRecoveryState;
+  localRefAudioBase64?: string;
+  localVoiceName?: string;
+  localVoiceMimeType?: string;
+  characterId?: string;
+  callTts: (voiceId: string | undefined, referenceAudioBase64: string | undefined) => Promise<TRes>;
+  registerVoice?: (payload: {
+    id?: string;
+    name: string;
+    audioBase64: string;
+    mimeType?: string;
+    promptText?: string;
+    characterId?: string;
+    language?: string;
+  }) => Promise<{ ok: boolean; voice?: { id?: string } }>;
+}): Promise<TRes> {
+  const { state, localRefAudioBase64, callTts, registerVoice } = params;
+  const cleanLocalRef = localRefAudioBase64?.trim() || undefined;
+  if (!state.voiceId && cleanLocalRef) {
+    state.referenceAudioBase64 = cleanLocalRef;
+  }
+
+  try {
+    return await callTts(state.voiceId, state.referenceAudioBase64);
+  } catch (err) {
+    // PC 보이스 뱅크에 등록되지 않은 voiceId(404)이고 로컬 레퍼런스 오디오가 있으면
+    // 자동 등록을 시도한 뒤(실패 시 wavBase64 인라인 폴백) 동일 세그먼트를 재시도합니다.
+    if (
+      state.voiceId &&
+      cleanLocalRef &&
+      !state.referenceAudioBase64 &&
+      isPcVoiceReferenceMissingError(err)
+    ) {
+      if (!state.autoRegisterAttempted && registerVoice) {
+        state.autoRegisterAttempted = true;
+        try {
+          const imported = await registerVoice({
+            id: state.voiceId,
+            name: (params.localVoiceName || '').trim() || '내 목소리',
+            audioBase64: cleanLocalRef,
+            mimeType: params.localVoiceMimeType || 'audio/wav',
+            promptText: state.promptText,
+            characterId: params.characterId,
+            language: 'ko',
+          });
+          if (imported?.ok && imported.voice?.id) {
+            state.voiceId = imported.voice.id;
+            return await callTts(state.voiceId, undefined);
+          }
+        } catch {
+          // 자동 등록이 실패하면 인라인 wavBase64 동봉 폴백으로 전환합니다.
+        }
+      }
+      state.referenceAudioBase64 = cleanLocalRef;
+      return await callTts(state.voiceId, state.referenceAudioBase64);
+    }
+    throw err;
+  }
 }
 
 export interface ResolvedTtsRoute {
@@ -1309,17 +1386,14 @@ async function synthesizeAndPlaySingleText(
         );
       }
     } else {
-      let referenceAudioBase64: string | undefined;
-      let voiceId = resolved.voiceBankId;
-      let promptText = resolved.promptText;
-      if (!voiceId && localBlob) {
-        if (localBlob.pcVoiceBankId) {
-          voiceId = localBlob.pcVoiceBankId;
-        } else {
-          referenceAudioBase64 = localBlob.wavBase64;
-        }
-        if (!promptText) promptText = localBlob.promptText;
-      }
+      let voiceId = resolved.voiceBankId || localBlob?.pcVoiceBankId || undefined;
+      let promptText = resolved.promptText || localBlob?.promptText || undefined;
+      const localRefAudioBase64 = localBlob?.wavBase64?.trim() || undefined;
+      const pcVoiceState: PcVoiceRefRecoveryState = {
+        voiceId,
+        referenceAudioBase64: !voiceId ? localRefAudioBase64 : undefined,
+        promptText,
+      };
       try {
         const pcPlayed = await runWithLookaheadPrefetch({
           items: effectiveSegments.length > 1 ? effectiveSegments : [{ text: speakable, pauseAfterMs: 0, boundaryKind: 'none' as const }],
@@ -1328,29 +1402,38 @@ async function synthesizeAndPlaySingleText(
             const pcText = shouldNormalizeKoreanTextForPcRoute(resolved.route)
               ? normalizeKoreanTextForLocalTts(seg.text)
               : seg.text;
-            return synthesizeSpeechViaPcServer(
-              settings,
-              {
-                text: pcText,
-                provider: resolved.pcProvider,
-                voiceId,
-                referenceAudioBase64,
-                promptText,
-                rate: resolved.speed,
-                speakerId: resolved.supertonicSpeakerId,
-                steps: resolved.supertonicSteps,
-                readNarration: resolved.readNarration,
-                language: 'ko',
-                ...(emotionEnabled && activeEmotion
-                  ? {
-                      emotion: activeEmotion.key,
-                      emotionIntensity: activeEmotion.intensity,
-                      prosodyPause: true,
-                    }
-                  : { prosodyPause: true }),
-              },
-              signal
-            );
+            return synthesizePcTtsSegmentWithVoiceFallback({
+              state: pcVoiceState,
+              localRefAudioBase64,
+              localVoiceName: localBlob?.name || effectiveCharacter?.name || '내 목소리',
+              localVoiceMimeType: 'audio/wav',
+              characterId: effectiveCharacter?.id,
+              callTts: (effVoiceId, effRefBase64) =>
+                synthesizeSpeechViaPcServer(
+                  settings,
+                  {
+                    text: pcText,
+                    provider: resolved.pcProvider,
+                    voiceId: effVoiceId,
+                    referenceAudioBase64: effRefBase64,
+                    promptText: pcVoiceState.promptText,
+                    rate: resolved.speed,
+                    speakerId: resolved.supertonicSpeakerId,
+                    steps: resolved.supertonicSteps,
+                    readNarration: resolved.readNarration,
+                    language: 'ko',
+                    ...(emotionEnabled && activeEmotion
+                      ? {
+                          emotion: activeEmotion.key,
+                          emotionIntensity: activeEmotion.intensity,
+                          prosodyPause: true,
+                        }
+                      : { prosodyPause: true }),
+                  },
+                  signal
+                ),
+              registerVoice: (payload) => importPcVoiceBankEntry(settings, payload),
+            });
           },
           play: async (pcRes) => {
             if (pcRes.ok && pcRes.audioBase64 && pcRes.fallback !== 'browser') {

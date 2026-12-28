@@ -157,6 +157,24 @@ export async function bootstrapDesktopApp(
     );
 
     // PC 데스크톱은 기존 LAN IP 등이 저장되어 있어도 항상 루프백(127.0.0.1:<port>)과 현재 토큰으로 강제 바인딩합니다.
+    const isLegacyExternalCloudUrl = Boolean(
+      current.activeLlmRuntime === 'api' &&
+        current.llmBaseUrl?.trim() &&
+        !/^https?:\/\/(?:localhost|127\.|0\.0\.0\.0|\[::1\]|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/i.test(
+          current.llmBaseUrl.trim()
+        )
+    );
+    const shouldRecoverDesktopLlm =
+      hasExistingBackendChoice &&
+      current.desktopLlmTarget !== 'cloud_api' &&
+      current.desktopLlmTarget !== 'mobile_node' &&
+      !isLegacyExternalCloudUrl &&
+      (current.activeLlmRuntime === 'llama_native' || current.pcServerLlmActive !== true);
+    const shouldRecoverDesktopImage =
+      hasExistingBackendChoice &&
+      current.desktopImageTarget !== 'mobile_node' &&
+      current.imageBackend === 'sd';
+
     const patch: Partial<EngineSettings> = {
       pcServerEnabled: true,
       pcServerBaseUrl: info.baseUrl,
@@ -166,14 +184,24 @@ export async function bootstrapDesktopApp(
             pcServerLlmActive: true,
             pcServerImageActive: true,
             activeLlmRuntime: 'api' as const,
+            desktopLlmTarget: 'pc_cuda' as const,
             imageBackend: 'custom_api' as const,
           }
-        : current.desktopImageTarget !== 'mobile_node' && current.imageBackend === 'sd'
-          ? {
-              pcServerImageActive: true,
-              imageBackend: 'custom_api' as const,
-            }
-          : {}),
+        : {
+            ...(shouldRecoverDesktopLlm
+              ? {
+                  pcServerLlmActive: true,
+                  activeLlmRuntime: 'api' as const,
+                  desktopLlmTarget: 'pc_cuda' as const,
+                }
+              : {}),
+            ...(shouldRecoverDesktopImage
+              ? {
+                  pcServerImageActive: true,
+                  imageBackend: 'custom_api' as const,
+                }
+              : {}),
+          }),
     };
 
     if (!current.pcServerLlmModelId && llmModels.length > 0) {

@@ -13734,28 +13734,137 @@ public class KoraOnDevicePlugin extends Plugin {
     }
 
     private void downloadFileWithProgress(String urlStr, File destFile, int timeoutMs, boolean requireHttps) throws IOException {
-        HttpURLConnection conn = openHttpWithRedirects(urlStr, timeoutMs, requireHttps);
-        try {
-            long total = conn.getContentLengthLong();
-            updateTotalBytes = Math.max(0L, total);
-            updateDownloadedBytes = 0L;
-            try (InputStream in = new BufferedInputStream(conn.getInputStream());
-                 OutputStream out = new FileOutputStream(destFile)) {
-                byte[] buf = new byte[32768];
-                long readSum = 0L;
-                int n;
-                while ((n = in.read(buf)) != -1) {
-                    out.write(buf, 0, n);
-                    readSum += n;
-                    updateDownloadedBytes = readSum;
-                    if (total > 0) {
-                        updatePercent = (int) Math.min(99, (readSum * 100L) / total);
+        final int maxAttempts = 3;
+        File parentDir = destFile.getParentFile();
+        if (parentDir != null && !parentDir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            parentDir.mkdirs();
+        }
+        File partFile = new File(parentDir, destFile.getName() + ".part");
+        if (partFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            partFile.delete();
+        }
+
+        IOException lastError = null;
+        long knownTotal = -1L;
+
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            long existingBytes = partFile.isFile() ? Math.max(0L, partFile.length()) : 0L;
+            HttpURLConnection conn = null;
+            try {
+                conn = openHttpWithRedirects(urlStr, timeoutMs, requireHttps, existingBytes);
+                int code = conn.getResponseCode();
+                long contentLen = conn.getContentLengthLong();
+                boolean resumed = existingBytes > 0L && code == 206;
+
+                long expectedTotal = -1L;
+                if (resumed) {
+                    String contentRange = conn.getHeaderField("Content-Range");
+                    if (contentRange != null) {
+                        int slashIdx = contentRange.lastIndexOf('/');
+                        if (slashIdx > 0 && slashIdx + 1 < contentRange.length()) {
+                            String totalPart = contentRange.substring(slashIdx + 1).trim();
+                            if (!"*".equals(totalPart)) {
+                                try {
+                                    long parsedTotal = Long.parseLong(totalPart);
+                                    if (parsedTotal > 0L) expectedTotal = parsedTotal;
+                                } catch (NumberFormatException ignoredRange) {
+                                    // Fall back to existingBytes + contentLen
+                                }
+                            }
+                        }
+                    }
+                    if (expectedTotal <= 0L && contentLen > 0L) {
+                        expectedTotal = existingBytes + contentLen;
+                    }
+                    if (expectedTotal <= 0L && knownTotal > 0L) {
+                        expectedTotal = knownTotal;
+                    }
+                } else {
+                    // Server did not return 206 Partial Content (or first attempt): restart from byte 0
+                    existingBytes = 0L;
+                    if (contentLen > 0L) {
+                        expectedTotal = contentLen;
                     }
                 }
+
+                if (expectedTotal > 0L) {
+                    knownTotal = expectedTotal;
+                }
+                long totalForProgress = expectedTotal > 0L ? expectedTotal : Math.max(0L, knownTotal);
+                updateTotalBytes = Math.max(0L, totalForProgress);
+                updateDownloadedBytes = existingBytes;
+
+                long readSum = existingBytes;
+                try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                     FileOutputStream out = new FileOutputStream(partFile, resumed)) {
+                    byte[] buf = new byte[32768];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                        readSum += n;
+                        updateDownloadedBytes = readSum;
+                        if (totalForProgress > 0L) {
+                            updatePercent = (int) Math.min(99, (readSum * 100L) / totalForProgress);
+                        }
+                    }
+                    out.flush();
+                }
+
+                if (expectedTotal > 0L && readSum != expectedTotal) {
+                    throw new IOException("다운로드가 중간에 중단되었습니다 (" + readSum + "/" + expectedTotal + " bytes)");
+                }
+                if (readSum <= 0L) {
+                    throw new IOException("다운로드 응답이 비어 있습니다.");
+                }
+
+                if (destFile.exists() && !destFile.delete()) {
+                    throw new IOException("기존 임시 파일을 교체할 수 없습니다: " + destFile.getName());
+                }
+                if (!partFile.renameTo(destFile)) {
+                    try (InputStream inCopy = new BufferedInputStream(new FileInputStream(partFile));
+                         OutputStream outCopy = new FileOutputStream(destFile, false)) {
+                        byte[] copyBuf = new byte[32768];
+                        int cn;
+                        while ((cn = inCopy.read(copyBuf)) != -1) {
+                            outCopy.write(copyBuf, 0, cn);
+                        }
+                        outCopy.flush();
+                    }
+                    //noinspection ResultOfMethodCallIgnored
+                    partFile.delete();
+                }
+                if (expectedTotal > 0L && destFile.length() != expectedTotal) {
+                    throw new IOException("저장된 파일 크기가 일치하지 않습니다 (" + destFile.length() + "/" + expectedTotal + " bytes)");
+                }
+                return;
+            } catch (IOException ioe) {
+                lastError = ioe;
+                if (attempt < maxAttempts) {
+                    updateMessage = "연결이 끊겨 이어받기를 다시 시도하는 중... (" + attempt + "/" + maxAttempts + ")";
+                    try {
+                        Thread.sleep(600L * attempt);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
             }
-        } finally {
-            conn.disconnect();
         }
+
+        if (partFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            partFile.delete();
+        }
+        String errDetail = lastError != null && lastError.getMessage() != null
+            ? lastError.getMessage()
+            : "알 수 없는 네트워크 오류";
+        throw new IOException("파일 다운로드에 실패했습니다 (" + maxAttempts + "회 시도): " + errDetail, lastError);
     }
 
     @PluginMethod
@@ -13967,6 +14076,30 @@ public class KoraOnDevicePlugin extends Plugin {
                 }
                 deleteDirRecursive(backupDir);
 
+                // Re-read on-disk kora-risu-meta.json after atomic swap to guarantee expected shortSha persisted
+                File appliedIndexFile = new File(targetDir, "index.html");
+                File appliedMetaFile = new File(targetDir, "kora-risu-meta.json");
+                if (!appliedIndexFile.isFile() || !appliedMetaFile.isFile()) {
+                    throw new IOException("RisuAI 업데이트 적용 후 필수 파일이 확인되지 않습니다.");
+                }
+                JSONObject verifiedMeta = new JSONObject(readFileUtf8(appliedMetaFile));
+                String diskSha = verifiedMeta.optString("sha", "").trim();
+                String diskShortSha = verifiedMeta.optString(
+                    "shortSha",
+                    diskSha.length() >= 7 ? diskSha.substring(0, 7) : diskSha
+                ).trim();
+                String expectedShortSha = shortSha != null ? shortSha.trim() : "";
+                if (!expectedShortSha.isEmpty() && !expectedShortSha.equalsIgnoreCase(diskShortSha)) {
+                    throw new IOException(
+                        "RisuAI 버전 메타 검증에 실패했습니다 (기대: " + expectedShortSha + ", 디스크: " + diskShortSha + ")"
+                    );
+                }
+                if (!remoteSha.isEmpty() && !diskSha.isEmpty() && !remoteSha.equalsIgnoreCase(diskSha)) {
+                    throw new IOException(
+                        "RisuAI 커밋 해시 검증에 실패했습니다 (기대: " + remoteSha + ", 디스크: " + diskSha + ")"
+                    );
+                }
+
                 // Clear WebView cache on UI thread so updated assets load immediately
                 Activity act = getActivity();
                 if (act != null && getBridge() != null && getBridge().getWebView() != null) {
@@ -14053,6 +14186,10 @@ public class KoraOnDevicePlugin extends Plugin {
     }
 
     private HttpURLConnection openHttpWithRedirects(String urlStr, int timeoutMs, boolean requireHttps) throws IOException {
+        return openHttpWithRedirects(urlStr, timeoutMs, requireHttps, 0L);
+    }
+
+    private HttpURLConnection openHttpWithRedirects(String urlStr, int timeoutMs, boolean requireHttps, long rangeStartBytes) throws IOException {
         String current = urlStr;
         for (int hops = 0; hops < 6; hops++) {
             URL parsedCurrent = new URL(current);
@@ -14065,6 +14202,9 @@ public class KoraOnDevicePlugin extends Plugin {
             conn.setReadTimeout(timeoutMs);
             conn.setRequestProperty("User-Agent", "KoraStudio-Android/1.0");
             conn.setRequestProperty("Accept", "*/*");
+            if (rangeStartBytes > 0L) {
+                conn.setRequestProperty("Range", "bytes=" + rangeStartBytes + "-");
+            }
             int code;
             try {
                 code = conn.getResponseCode();

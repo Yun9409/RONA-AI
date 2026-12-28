@@ -427,17 +427,21 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
   };
 
   const applySingleMiniAppUpdate = useCallback(
-    async (packId: string, silentToast = false): Promise<boolean> => {
+    async (
+      packId: string,
+      silentToast = false
+    ): Promise<{ ok: boolean; label: string; error?: string }> => {
       const desc = updatesByPackId[packId];
-      if (!desc) return false;
       const pack = packMap.get(packId);
       const label = pack ? getShortLauncherAppName(pack) : '미니앱';
+      if (!desc) return { ok: false, label, error: '업데이트 대상을 찾을 수 없습니다.' };
       setUpdatingPackId(packId);
       try {
         if (desc.kind === 'risu') {
           if (!isNativeAndroidApp() && !isDesktopApp()) {
-            if (!silentToast) showToast('RONA 모바일 또는 PC 데스크톱 앱에서 RisuAI 업데이트를 지원합니다.');
-            return false;
+            const msg = 'RONA 모바일 또는 PC 데스크톱 앱에서 RisuAI 업데이트를 지원합니다.';
+            if (!silentToast) showToast(msg);
+            return { ok: false, label, error: msg };
           }
           const res = await KoraOnDevice.installRisuOtaFromUrl({
             manifestUrl: platformUpdateState?.risu.manifestUrl || RISU_MANIFEST_URL,
@@ -469,14 +473,14 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
             })
           );
           if (!silentToast) showToast('RisuAI를 최신 버전으로 업데이트했습니다.');
-          return true;
+          return { ok: true, label };
         }
 
         if (desc.kind === 'tag_data') {
           const meta = await installOrUpdateTagDataPackage(remoteTagData || undefined);
           setInstalledTagData(meta);
           if (!silentToast) showToast(`${label} 데이터를 최신 버전으로 업데이트했습니다.`);
-          return true;
+          return { ok: true, label };
         }
 
         const entry =
@@ -509,14 +513,13 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
         if (!silentToast) {
           showToast(`${label} v${rec.activeVersion} 업데이트를 완료했습니다.`);
         }
-        return true;
+        return { ok: true, label };
       } catch (err) {
+        const reason = err instanceof Error && err.message ? err.message : `${label} 업데이트에 실패했습니다.`;
         if (!silentToast) {
-          showToast(
-            err instanceof Error ? err.message : `${label} 업데이트에 실패했습니다.`
-          );
+          showToast(reason);
         }
-        return false;
+        return { ok: false, label, error: reason };
       } finally {
         setUpdatingPackId((cur) => (cur === packId ? null : cur));
       }
@@ -528,15 +531,34 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
     if (updatingAll || Boolean(updatingPackId) || updatablePackIds.length === 0) return;
     setUpdatingAll(true);
     let doneCount = 0;
+    const failedItems: Array<{ label: string; reason: string }> = [];
     try {
       for (const packId of updatablePackIds) {
-        const ok = await applySingleMiniAppUpdate(packId, true);
-        if (ok) doneCount += 1;
+        const res = await applySingleMiniAppUpdate(packId, true);
+        if (res.ok) {
+          doneCount += 1;
+        } else {
+          failedItems.push({
+            label: res.label,
+            reason: res.error || '업데이트에 실패했습니다.',
+          });
+        }
       }
-      if (doneCount > 0) {
+      if (failedItems.length > 0) {
+        const firstFailure = failedItems[0];
+        const detail =
+          failedItems.length === 1
+            ? `${firstFailure.label}: ${firstFailure.reason}`
+            : `${firstFailure.label} 외 ${failedItems.length - 1}건 실패 · ${firstFailure.reason}`;
+        if (doneCount > 0) {
+          showToast(`${doneCount}개 완료, 일부 실패 · ${detail}`);
+        } else {
+          showToast(`업데이트 실패 · ${detail}`);
+        }
+      } else if (doneCount > 0) {
         showToast(`${doneCount}개 미니앱 업데이트를 완료했습니다.`);
       } else {
-        showToast('업데이트를 완료하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+        showToast('업데이트할 미니앱이 없습니다.');
       }
     } finally {
       setUpdatingAll(false);
@@ -864,8 +886,8 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                         disabled={updatingAll || updatingPackId === mergeSourceAppId}
                         onClick={() => {
                           const targetId = mergeSourceAppId;
-                          void applySingleMiniAppUpdate(targetId).then((ok) => {
-                            if (ok) setMergeSourceAppId(null);
+                          void applySingleMiniAppUpdate(targetId).then((res) => {
+                            if (res.ok) setMergeSourceAppId(null);
                           });
                         }}
                         className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-55"

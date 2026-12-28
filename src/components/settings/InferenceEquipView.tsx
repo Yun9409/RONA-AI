@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -24,9 +24,10 @@ import type {
   SavedEngineCombo,
   UserPersona,
 } from '../../types/studio';
+import type { RonaServerModelItem } from '../../sdk/ronaSdkTypes';
 import { isDesktopApp } from '../../utils/desktopEnv';
 import { isMmprojModelFile } from '../../utils/onDeviceLifecycle';
-import { hasPcServerConfigured } from '../../utils/pcServerClient';
+import { fetchPcServerModels, hasPcServerConfigured } from '../../utils/pcServerClient';
 import { isSdVaultModelPath, resolveSdStudioSettings } from '../../utils/sdStudioHelpers';
 import type { ModelHubLaunchContext } from '../../utils/modelHubAndComfy';
 
@@ -84,6 +85,33 @@ interface InferenceEquipViewProps {
   embeddedInSplitLayout?: boolean;
 }
 
+const RAW_PC_MODEL_HASH_ID_RE =
+  /^(?:checkpoints|diffusion_models|llm|loras|vae|unet|clip|text_encoders|embeddings):[0-9a-f]{8,}$/i;
+
+export function isRawPcModelHashId(value?: string | null): boolean {
+  return RAW_PC_MODEL_HASH_ID_RE.test((value || '').trim());
+}
+
+export function resolvePcServerModelDisplayName(
+  explicitLabel: string | undefined,
+  modelId: string | undefined,
+  catalogItems: ReadonlyArray<Pick<RonaServerModelItem, 'id' | 'displayName' | 'filename'>>,
+  fallbackLabel: string
+): string {
+  const cleanLabel = (explicitLabel || '').trim();
+  if (cleanLabel && !isRawPcModelHashId(cleanLabel)) {
+    return cleanLabel;
+  }
+  const cleanId = (modelId || '').trim();
+  if (cleanId) {
+    const matched = catalogItems.find((m) => m.id === cleanId);
+    const resolved = (matched?.displayName || matched?.filename || '').trim();
+    if (resolved) return resolved;
+    if (!isRawPcModelHashId(cleanId)) return cleanId;
+  }
+  return fallbackLabel;
+}
+
 export function resolveCurrentRuntimeMode(settings: EngineSettings): RuntimeModeChoice {
   if (settings.pcServerLlmActive && settings.pcServerEnabled !== false) {
     return 'pc';
@@ -115,9 +143,57 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
   const [comboNameDraft, setComboNameDraft] = useState('');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [showCloudApiKey, setShowCloudApiKey] = useState(false);
+  const [pcCatalogModels, setPcCatalogModels] = useState<RonaServerModelItem[]>([]);
+  const [pcModelsLoading, setPcModelsLoading] = useState(false);
+  const [pcModelsError, setPcModelsError] = useState<string | null>(null);
 
   const isDesktop = isDesktopApp();
   const runtimeMode = resolveCurrentRuntimeMode(settings);
+  const isPcLlmMode = runtimeMode === 'pc' || (isDesktop && runtimeMode !== 'cloud');
+  const pcServerReady = isDesktop || hasPcServerConfigured(settings);
+
+  useEffect(() => {
+    const needsPcCatalog =
+      pcServerReady &&
+      (pickerSlot === 'llm' ||
+        pickerSlot === 'image' ||
+        isPcLlmMode ||
+        (settings.pcServerImageActive && Boolean(settings.pcServerSdModelId) && !settings.pcServerSdModelLabel));
+    if (!needsPcCatalog) return;
+    let cancelled = false;
+    setPcModelsLoading(true);
+    setPcModelsError(null);
+    void fetchPcServerModels(settings)
+      .then((catalog) => {
+        if (cancelled) return;
+        setPcCatalogModels(Array.isArray(catalog?.models) ? catalog.models : []);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setPcModelsError(err instanceof Error ? err.message : 'PC 서버 모델 목록을 불러오지 못했습니다.');
+      })
+      .finally(() => {
+        if (!cancelled) setPcModelsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    pcServerReady,
+    pickerSlot,
+    isPcLlmMode,
+    settings.pcServerBaseUrl,
+    settings.pcServerAccessToken,
+    settings.pcServerEnabled,
+    settings.pcServerImageActive,
+    settings.pcServerSdModelId,
+    settings.pcServerSdModelLabel,
+  ]);
+
+  const pcLlmModels = useMemo(
+    () => pcCatalogModels.filter((m) => m.category === 'llm'),
+    [pcCatalogModels]
+  );
 
   const localLlmModels = useMemo(
     () =>
@@ -191,25 +267,43 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
   };
 
   const llmBadge = useMemo(() => {
-    if (runtimeMode === 'pc' || (isDesktop && runtimeMode !== 'cloud')) return isDesktop ? '이 PC' : 'PC';
+    if (isPcLlmMode) return isDesktop ? '이 PC' : 'PC';
     if (runtimeMode === 'cloud') return '클라우드';
     if (settings.activeLlmRuntime === 'litert_native') return 'LiteRT';
     if (settings.activeLlmRuntime === 'aicore') return '기기 기본 AI';
     return 'GGUF';
-  }, [runtimeMode, isDesktop, settings.activeLlmRuntime]);
+  }, [isPcLlmMode, runtimeMode, isDesktop, settings.activeLlmRuntime]);
 
   const llmDisplayName = useMemo(() => {
-    if (runtimeMode === 'pc' || (isDesktop && runtimeMode !== 'cloud')) {
-      return settings.pcServerLlmModelLabel || settings.pcServerLlmModelId || (isDesktop ? '이 PC 로컬 모델' : 'PC 서버 모델');
+    if (isPcLlmMode) {
+      return resolvePcServerModelDisplayName(
+        settings.pcServerLlmModelLabel,
+        settings.pcServerLlmModelId,
+        pcLlmModels,
+        isDesktop ? '이 PC 로컬 모델' : 'PC 서버 모델'
+      );
     }
     if (runtimeMode === 'cloud') {
       return settings.llmModelName.trim() || '클라우드 모델 미지정';
+    }
+    if (settings.activeLlmRuntime === 'aicore') {
+      return '기기 기본 AI';
     }
     if (activeLocalLlm) {
       return activeLocalLlm.name || activeLocalLlm.fileName;
     }
     return '장착된 모델 없음';
-  }, [runtimeMode, isDesktop, settings.pcServerLlmModelLabel, settings.pcServerLlmModelId, settings.llmModelName, activeLocalLlm]);
+  }, [
+    isPcLlmMode,
+    runtimeMode,
+    isDesktop,
+    settings.pcServerLlmModelLabel,
+    settings.pcServerLlmModelId,
+    settings.llmModelName,
+    settings.activeLlmRuntime,
+    pcLlmModels,
+    activeLocalLlm,
+  ]);
 
   const visionDisplayName = useMemo(() => {
     if (settings.llamaMmprojModelId === 'off') return '사용 안 함';
@@ -218,15 +312,20 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
   }, [settings.llamaMmprojModelId, activeVision, mmprojModels.length]);
 
   const imageDisplayName = useMemo(() => {
-    if (settings.pcServerImageActive && hasPcServerConfigured(settings)) {
-      return settings.pcServerSdModelLabel || settings.pcServerSdModelId || 'PC 이미지 서버';
+    if (settings.pcServerImageActive && (isDesktop || hasPcServerConfigured(settings))) {
+      return resolvePcServerModelDisplayName(
+        settings.pcServerSdModelLabel,
+        settings.pcServerSdModelId,
+        pcCatalogModels,
+        'PC 이미지 모델'
+      );
     }
     if (settings.imageBackend === 'sd' && activeSdModel) {
       return activeSdModel.name;
     }
     const found = IMAGE_BACKEND_OPTIONS.find((b) => b.id === settings.imageBackend);
     return found ? found.label : '미선택';
-  }, [settings, activeSdModel]);
+  }, [settings, isDesktop, pcCatalogModels, activeSdModel]);
 
   const handleEquipLocalLlm = (model: LocalModel) => {
     const isLiteRt =
@@ -239,6 +338,30 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
     });
     setPickerSlot(null);
     notify(`${model.name || model.fileName} 모델을 장착했습니다.`);
+  };
+
+  const handleEquipAiCore = () => {
+    onUpdateSettings({
+      pcServerLlmActive: false,
+      desktopLlmTarget: undefined,
+      activeLlmRuntime: 'aicore',
+    });
+    setPickerSlot(null);
+    notify('기기 기본 AI를 장착했습니다.');
+  };
+
+  const handleEquipPcLlm = (model: RonaServerModelItem) => {
+    const label = (model.displayName || model.filename || model.id).trim();
+    onUpdateSettings({
+      pcServerEnabled: true,
+      pcServerLlmActive: true,
+      activeLlmRuntime: 'api',
+      desktopLlmTarget: 'pc_cuda',
+      pcServerLlmModelId: model.id,
+      pcServerLlmModelLabel: label,
+    });
+    setPickerSlot(null);
+    notify(`${label} 모델을 장착했습니다.`);
   };
 
   const handleSaveCombo = () => {
@@ -650,54 +773,143 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
               {/* LLM Picker */}
               {pickerSlot === 'llm' && (
                 <>
-                  {onOpenModelHub && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPickerSlot(null);
-                        onOpenModelHub({ tab: 'huggingface', mode: 'llm', hfFilter: 'gguf' });
-                      }}
-                      className="w-full min-h-[48px] px-4 rounded-xl border border-dashed border-[var(--kora-accent)] text-[var(--kora-accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>새 언어 모델 추가</span>
-                    </button>
-                  )}
-                  {localLlmModels.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-[var(--kora-text-muted)]">
-                      기기에 등록된 로컬 언어 모델이 없습니다.
-                    </p>
-                  ) : (
-                    localLlmModels.map((m) => {
-                      const active =
-                        runtimeMode === 'device' && settings.activeLocalModelId === m.id;
-                      const badge =
-                        m.format === 'LITERT' || /\.(litertlm|task)$/i.test(m.fileName)
-                          ? 'LiteRT'
-                          : 'GGUF';
-                      return (
+                  {isPcLlmMode ? (
+                    <>
+                      {onOpenServerHub && (
                         <button
-                          key={m.id}
                           type="button"
-                          onClick={() => handleEquipLocalLlm(m)}
+                          onClick={() => {
+                            setPickerSlot(null);
+                            onOpenServerHub();
+                          }}
+                          className="w-full min-h-[48px] px-4 rounded-xl border border-dashed border-[var(--kora-accent)] text-[var(--kora-accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5"
+                        >
+                          <Server className="w-4 h-4" />
+                          <span>PC 서버 모델 관리 열기</span>
+                        </button>
+                      )}
+                      {pcModelsLoading ? (
+                        <p className="py-6 text-center text-xs text-[var(--kora-text-muted)]">
+                          PC 서버 언어 모델 목록을 불러오는 중...
+                        </p>
+                      ) : pcModelsError ? (
+                        <p className="py-6 text-center text-xs text-rose-500">
+                          {pcModelsError}
+                        </p>
+                      ) : pcLlmModels.length === 0 ? (
+                        <p className="py-6 text-center text-xs text-[var(--kora-text-muted)]">
+                          PC 서버에 등록된 언어 모델이 없습니다.
+                        </p>
+                      ) : (
+                        pcLlmModels.map((m) => {
+                          const active = settings.pcServerLlmModelId === m.id;
+                          const sizeGb =
+                            typeof m.sizeBytes === 'number' && m.sizeBytes > 0
+                              ? `${(m.sizeBytes / (1024 * 1024 * 1024)).toFixed(1)} GB`
+                              : '';
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => handleEquipPcLlm(m)}
+                              className={`w-full min-h-[54px] px-4 py-3 rounded-xl border flex items-center justify-between gap-3 text-left ${
+                                active
+                                  ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'
+                                  : 'border-[var(--kora-border)] bg-[var(--kora-surface-1)]'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-semibold text-[var(--kora-text)] truncate">
+                                  {m.displayName || m.filename}
+                                </p>
+                                <p className="text-[12px] text-[var(--kora-text-muted)] truncate tabular-nums">
+                                  {isDesktop ? '이 PC' : 'PC 서버'}{sizeGb ? ` · ${sizeGb}` : ''}
+                                </p>
+                              </div>
+                              {active && <Check className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />}
+                            </button>
+                          );
+                        })
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {!isDesktop && (
+                        <button
+                          type="button"
+                          data-testid="equip-llm-aicore"
+                          onClick={handleEquipAiCore}
                           className={`w-full min-h-[54px] px-4 py-3 rounded-xl border flex items-center justify-between gap-3 text-left ${
-                            active
+                            runtimeMode === 'device' && settings.activeLlmRuntime === 'aicore'
                               ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'
                               : 'border-[var(--kora-border)] bg-[var(--kora-surface-1)]'
                           }`}
                         >
                           <div className="min-w-0 flex-1">
                             <p className="text-sm font-semibold text-[var(--kora-text)] truncate">
-                              {m.name || m.fileName}
+                              기기 기본 AI
                             </p>
                             <p className="text-[12px] text-[var(--kora-text-muted)] truncate">
-                              {badge} · 직접 참조
+                              AI Core · 기기에서 바로 사용
                             </p>
                           </div>
-                          {active && <Check className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />}
+                          {runtimeMode === 'device' && settings.activeLlmRuntime === 'aicore' && (
+                            <Check className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
+                          )}
                         </button>
-                      );
-                    })
+                      )}
+                      {onOpenModelHub && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPickerSlot(null);
+                            onOpenModelHub({ tab: 'huggingface', mode: 'llm', hfFilter: 'gguf' });
+                          }}
+                          className="w-full min-h-[48px] px-4 rounded-xl border border-dashed border-[var(--kora-accent)] text-[var(--kora-accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>새 언어 모델 추가</span>
+                        </button>
+                      )}
+                      {localLlmModels.length === 0 ? (
+                        <p className="py-6 text-center text-xs text-[var(--kora-text-muted)]">
+                          기기에 등록된 로컬 언어 모델이 없습니다.
+                        </p>
+                      ) : (
+                        localLlmModels.map((m) => {
+                          const active =
+                            runtimeMode === 'device' &&
+                            settings.activeLlmRuntime !== 'aicore' &&
+                            settings.activeLocalModelId === m.id;
+                          const badge =
+                            m.format === 'LITERT' || /\.(litertlm|task)$/i.test(m.fileName)
+                              ? 'LiteRT'
+                              : 'GGUF';
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => handleEquipLocalLlm(m)}
+                              className={`w-full min-h-[54px] px-4 py-3 rounded-xl border flex items-center justify-between gap-3 text-left ${
+                                active
+                                  ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'
+                                  : 'border-[var(--kora-border)] bg-[var(--kora-surface-1)]'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-semibold text-[var(--kora-text)] truncate">
+                                  {m.name || m.fileName}
+                                </p>
+                                <p className="text-[12px] text-[var(--kora-text-muted)] truncate">
+                                  {badge} · 직접 참조
+                                </p>
+                              </div>
+                              {active && <Check className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />}
+                            </button>
+                          );
+                        })
+                      )}
+                    </>
                   )}
                 </>
               )}

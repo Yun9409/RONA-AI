@@ -26,28 +26,28 @@
       ]
     },
     "rona-engine-llamacpp": {
-      "version": "1.0.4",
-      "tag": "v1.0.4",
+      "version": "1.0.3",
+      "tag": "v1.0.3",
       "repo": "Yun9409/rona-engine-llamacpp",
       "kind": "native-so-zip",
       "targetDir": "android/app/src/main/jniLibs/arm64-v8a",
       "upstream": {
-        "sha": "fa786e7e98e32a671afe3bdae7fefb98f21f2d8c",
-        "shortSha": "fa786e7",
-        "commitDate": "2026-12-27T14:44:51+01:00"
+        "sha": "eab7ba7ffcc21ecc0ec05004cf14c7ebdfc3cb2d",
+        "shortSha": "eab7ba7",
+        "commitDate": "2026-12-22T10:11:34+01:00"
       },
       "assets": [
         {
           "name": "manifest.json",
-          "url": "https://github.com/Yun9409/rona-engine-llamacpp/releases/download/v1.0.4/manifest.json",
+          "url": "https://github.com/Yun9409/rona-engine-llamacpp/releases/download/v1.0.3/manifest.json",
           "size": 1208,
-          "sha256": "c06a64804b71db59d712289b58ee2bf21b1259c9f40ab06d63cf5fd8c1a6d69e"
+          "sha256": "2e6389d48757e3d911e82b9892845a93843c27327be9b031256a53a65813620f"
         },
         {
-          "name": "rona-engine-llamacpp-arm64-v8a-v1.0.4.zip",
-          "url": "https://github.com/Yun9409/rona-engine-llamacpp/releases/download/v1.0.4/rona-engine-llamacpp-arm64-v8a-v1.0.4.zip",
-          "size": 19236006,
-          "sha256": "7fa859899d6a0eeaf831818262d0bdf3153fac52c30413e7fa6bc4c3df1f211f"
+          "name": "rona-engine-llamacpp-arm64-v8a-v1.0.3.zip",
+          "url": "https://github.com/Yun9409/rona-engine-llamacpp/releases/download/v1.0.3/rona-engine-llamacpp-arm64-v8a-v1.0.3.zip",
+          "size": 19136870,
+          "sha256": "0e20bf246b94694573700afec2fba36c41afcb7b37305a3c03a749af98493abc"
         }
       ]
     },

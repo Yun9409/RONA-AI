@@ -125,18 +125,18 @@ describe('SageAttention default ON toggle & bidirectional sync', () => {
     assert.ok(panelSrc.includes('PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT'));
   });
 
-  it('pins rona-engine-llamacpp v1.0.4 (b13733) in rona-artifacts.lock.json with valid SHA256 digests', () => {
+  it('pins verified rona-engine-llamacpp v1.0.3 (b13604) in rona-artifacts.lock.json with valid SHA256 digests', () => {
     const lock = JSON.parse(readFileSync(path.join(repoRoot, 'rona-artifacts.lock.json'), 'utf8'));
     const llama = lock.artifacts?.['rona-engine-llamacpp'];
     assert.ok(llama);
-    assert.equal(llama.version, '1.0.4');
-    assert.equal(llama.tag, 'v1.0.4');
+    assert.equal(llama.version, '1.0.3');
+    assert.equal(llama.tag, 'v1.0.3');
     assert.match(llama.upstream?.sha || '', /^[0-9a-f]{40}$/);
     assert.ok(Array.isArray(llama.assets) && llama.assets.length === 2);
     for (const asset of llama.assets) {
       assert.match(asset.sha256 || '', /^[0-9a-f]{64}$/);
       assert.ok(asset.size > 0);
-      assert.ok(asset.url.includes('/v1.0.4/'));
+      assert.ok(asset.url.includes('/v1.0.3/'));
     }
   });
 });

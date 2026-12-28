@@ -24,6 +24,9 @@ import { embedTextsUnified } from './unifiedEmbeddingRouter.ts';
 import { isExternalCloudApiLlm, sendLocalLlmChat } from './pcServerRouting.ts';
 import { applyRisuModuleRegexScripts } from './risuModuleStore.ts';
 
+/** 미수정 기본/시드 하이파 프리셋에 부여하는 고정 과거 타임스탬프 (LWW에서 항상 커스텀 프리셋 우선) */
+export const DEFAULT_HYPA_PRESET_SEED_UPDATED_AT = '1970-01-01T00:00:00.000Z';
+
 export const DEFAULT_HYPA_PRESETS: ReadonlyArray<HypaMemoryPreset> = [
   {
     id: 'hypa-balanced',
@@ -38,7 +41,7 @@ export const DEFAULT_HYPA_PRESETS: ReadonlyArray<HypaMemoryPreset> = [
     embeddingMode: 'auto',
     injectionFormat: 'bracket',
     includePinnedFirst: true,
-    updatedAt: '2026-12-27T00:00:00.000Z',
+    updatedAt: DEFAULT_HYPA_PRESET_SEED_UPDATED_AT,
   },
   {
     id: 'hypa-story',
@@ -53,7 +56,7 @@ export const DEFAULT_HYPA_PRESETS: ReadonlyArray<HypaMemoryPreset> = [
     embeddingMode: 'auto',
     injectionFormat: 'xml',
     includePinnedFirst: true,
-    updatedAt: '2026-12-27T00:00:00.000Z',
+    updatedAt: DEFAULT_HYPA_PRESET_SEED_UPDATED_AT,
   },
   {
     id: 'hypa-battery',
@@ -67,7 +70,7 @@ export const DEFAULT_HYPA_PRESETS: ReadonlyArray<HypaMemoryPreset> = [
     embeddingMode: 'lexical',
     injectionFormat: 'markdown',
     includePinnedFirst: true,
-    updatedAt: '2026-12-27T00:00:00.000Z',
+    updatedAt: DEFAULT_HYPA_PRESET_SEED_UPDATED_AT,
   },
 ];
 
@@ -184,7 +187,7 @@ export function clampHypaPreset(raw: Partial<HypaMemoryPreset>, fallback?: HypaM
     updatedAt:
       typeof raw.updatedAt === 'string' && raw.updatedAt.trim()
         ? raw.updatedAt
-        : new Date().toISOString(),
+        : DEFAULT_HYPA_PRESET_SEED_UPDATED_AT,
   };
 }
 

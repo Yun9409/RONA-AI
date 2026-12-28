@@ -37,8 +37,9 @@ interface RisuMeta {
   builtAt: string;
 }
 
-const DEFAULT_OTA_MANIFEST_URL =
-  'https://github.com/Yun9409/rona-mod-risu-bridge/releases/download/risu-latest/risu-version.json';
+import { DEFAULT_RISU_OTA_MANIFEST_URL, normalizeRisuOtaManifestUrl } from '../utils/componentUpdater';
+
+const DEFAULT_OTA_MANIFEST_URL = DEFAULT_RISU_OTA_MANIFEST_URL;
 
 function getCardImportKey(card: PendingRisuCardImport | null): string {
   if (!card) return '';
@@ -507,9 +508,9 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
       const currentSha = meta?.sha || '';
       const currentBuiltAt = meta?.builtAt || '';
 
-      const manifestUrl = (
+      const manifestUrl = normalizeRisuOtaManifestUrl(
         settings.risuOtaManifestUrl || DEFAULT_OTA_MANIFEST_URL
-      ).trim();
+      );
 
       if (manifestUrl) {
         try {
@@ -608,7 +609,9 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
     setInstallError(null);
     setInstallPercent(0);
     setInstallMessage('RisuAI 설치 패키지를 준비하는 중입니다...');
-    const manifestUrl = (settings.risuOtaManifestUrl || DEFAULT_OTA_MANIFEST_URL).trim();
+    const manifestUrl = normalizeRisuOtaManifestUrl(
+      settings.risuOtaManifestUrl || DEFAULT_OTA_MANIFEST_URL
+    );
 
     const stopPoll = createVisibilityAwareInterval(
       () => {

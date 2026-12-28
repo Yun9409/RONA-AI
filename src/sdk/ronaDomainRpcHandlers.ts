@@ -129,6 +129,7 @@ import {
   fetchPcAudioInstallStatus,
   fetchPcAudioStatus,
   fetchPcVoiceBank,
+  fetchPcVoiceBankAudioBase64,
   getPcVoiceBankAudioUrl,
   openPcVoicesFolder,
   pullElevenLabsVoiceToPcServer,
@@ -1132,6 +1133,19 @@ export async function handleDomainExtensionRpc(
             };
           }
         }
+        // PC 보이스 삭제 시 동일 PC ID에 연결된 로컬 복사본도 함께 정리해 reconcile 시 좀비 부활 방지
+        if (target === 'pc' || target === 'both') {
+          try {
+            const locals = await listLocalVoiceBlobs().catch(() => []);
+            for (const lv of locals) {
+              if (lv.id === voiceId || lv.pcVoiceBankId === voiceId) {
+                await deleteLocalVoiceBlob(lv.id).catch(() => undefined);
+              }
+            }
+          } catch {
+            // ignore secondary local cleanup errors
+          }
+        }
         return { handled: true, result: { ok: true } };
       }
 
@@ -1331,21 +1345,11 @@ export async function handleDomainExtensionRpc(
           const clean = (rec.name || rec.fileName || voiceId).replace(/\.[^.]+$/, '').replace(/[^\w\uAC00-\uD7A3.-]+/g, '_');
           fileName = `${clean || voiceId}.wav`;
         } else {
-          const url = getPcVoiceBankAudioUrl(settings, voiceId);
-          if (!url) {
-            return { handled: true, result: { ok: false, error: 'PC 서버 주소가 설정되지 않았습니다.' } };
-          }
-          const resp = await fetch(url);
-          if (!resp.ok) {
+          const fetched = await fetchPcVoiceBankAudioBase64(settings, voiceId).catch(() => null);
+          if (!fetched?.base64) {
             return { handled: true, result: { ok: false, error: 'PC 서버에서 WAV 파일을 내려받지 못했습니다.' } };
           }
-          const buf = await resp.arrayBuffer();
-          const bytes = new Uint8Array(buf);
-          let bin = '';
-          for (let i = 0; i < bytes.length; i += 0x8000) {
-            bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-          }
-          wavBase64 = btoa(bin);
+          wavBase64 = fetched.base64;
           fileName = `pc-${voiceId}.wav`;
         }
 
@@ -1458,15 +1462,40 @@ export async function handleDomainExtensionRpc(
       }
 
       case 'voice.previewSpeak': {
-        if (typeof params.localVoiceBlobId === 'string' && params.localVoiceBlobId && !params.text) {
-          const rec = await getLocalVoiceBlob(params.localVoiceBlobId);
-          if (!rec?.wavBase64) {
-            return { handled: true, result: { ok: false, error: '로컬 보이스 샘플을 찾을 수 없습니다.' } };
+        if (!params.text && (typeof params.localVoiceBlobId === 'string' || typeof params.voiceBankId === 'string')) {
+          const localId = typeof params.localVoiceBlobId === 'string' ? params.localVoiceBlobId.trim() : '';
+          const pcVoiceId = typeof params.voiceBankId === 'string' ? params.voiceBankId.trim() : '';
+          if (localId) {
+            const rec = await getLocalVoiceBlob(localId);
+            if (rec?.wavBase64) {
+              return {
+                handled: true,
+                result: { ok: true, audioDataUrl: `data:audio/wav;base64,${rec.wavBase64}` },
+              };
+            }
           }
-          return {
-            handled: true,
-            result: { ok: true, audioDataUrl: `data:audio/wav;base64,${rec.wavBase64}` },
-          };
+          if (pcVoiceId) {
+            const locals = await listLocalVoiceBlobs().catch(() => []);
+            const matchedLocal = locals.find((lv) => lv.id === pcVoiceId || lv.pcVoiceBankId === pcVoiceId);
+            if (matchedLocal?.wavBase64) {
+              return {
+                handled: true,
+                result: { ok: true, audioDataUrl: `data:audio/wav;base64,${matchedLocal.wavBase64}` },
+              };
+            }
+            try {
+              const fetched = await fetchPcVoiceBankAudioBase64(settings, pcVoiceId);
+              if (fetched?.base64) {
+                return {
+                  handled: true,
+                  result: { ok: true, audioDataUrl: `data:${fetched.mimeType};base64,${fetched.base64}` },
+                };
+              }
+            } catch {
+              // Fall through to error below
+            }
+          }
+          return { handled: true, result: { ok: false, error: '원본 음성 샘플을 불러올 수 없습니다.' } };
         }
         const text = String(params.text || '').trim();
         if (!text) return { handled: true, result: { ok: false, error: '미리듣기 문장이 비어 있습니다.' } };

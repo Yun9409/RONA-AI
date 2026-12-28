@@ -605,6 +605,23 @@ export const DEFAULT_COMPONENT_MANIFEST_URL =
 export const DEFAULT_RISU_OTA_MANIFEST_URL =
   'https://github.com/Yun9409/rona-mod-risu-bridge/releases/download/risu-latest/risu-version.json';
 
+/**
+ * 구버전 설정(localStorage)에 남아 있는 구 RONA-AI/KoraStudio 리포지토리의 risu-latest 주소를
+ * 현재 공식 rona-mod-risu-bridge 릴리스 매니페스트로 자동 정규화해 RisuAI OTA 무한 다운그레이드 루프를 방지합니다.
+ */
+export function normalizeRisuOtaManifestUrl(rawUrl?: string | null): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return DEFAULT_RISU_OTA_MANIFEST_URL;
+  if (
+    /github\.com\/Yun9409\/(?:RONA-AI|Kora-Studio|KoraStudio)\/releases\/download\/risu-latest\//i.test(
+      trimmed
+    )
+  ) {
+    return DEFAULT_RISU_OTA_MANIFEST_URL;
+  }
+  return trimmed;
+}
+
 const TRUSTED_OTA_HOSTS = new Set<string>([
   'github.com',
   'api.github.com',
@@ -996,10 +1013,7 @@ export async function checkUnifiedPlatformOtaUpdates(options?: {
   const manifestUrl = isAllowedOtaHttpsUrl(rawManifestUrl)
     ? rawManifestUrl
     : DEFAULT_COMPONENT_MANIFEST_URL;
-  const rawRisuUrl = (options?.risuManifestUrl || DEFAULT_RISU_OTA_MANIFEST_URL).trim();
-  const risuManifestUrl = isAllowedOtaHttpsUrl(rawRisuUrl)
-    ? rawRisuUrl
-    : DEFAULT_RISU_OTA_MANIFEST_URL;
+  const risuManifestUrl = normalizeRisuOtaManifestUrl(options?.risuManifestUrl);
 
   const bust = `t=${Date.now()}`;
   const [installed, remoteManifest, remoteRisuMeta, nativeRisuStatus] = await Promise.all([

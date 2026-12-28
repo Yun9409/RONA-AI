@@ -6998,9 +6998,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             exit={{ opacity: 0, y: 14, scale: 0.98 }}
             transition={{ type: 'spring', stiffness: 420, damping: 34 }}
             onClick={(e) => e.stopPropagation()}
-            className="kora-sheet w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl flex flex-col overflow-hidden pb-[max(1rem,var(--safe-bottom))]"
+            className="kora-sheet w-full sm:max-w-md max-h-[85dvh] rounded-t-3xl sm:rounded-3xl flex flex-col overflow-hidden pb-[max(1rem,var(--safe-bottom))]"
           >
-            <div className="px-5 py-4 flex items-center justify-between shrink-0">
+            <div className="px-5 py-3.5 flex items-center justify-between shrink-0 border-b border-black/[0.06] dark:border-white/[0.06]">
               <h2 className="text-base font-semibold text-slate-900 dark:text-[#E3E3E3]">
                 채팅 도구
               </h2>
@@ -7014,9 +7014,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               </button>
             </div>
 
-            <div className="px-4 pb-3 space-y-1.5">
-              {/* Custom Agent Selector */}
-              <div className="kora-glass-tile w-full px-3.5 py-2.5 rounded-2xl space-y-1.5">
+            <div className="px-3.5 pt-3 pb-3 overflow-y-auto overscroll-contain grid grid-cols-2 gap-2">
+              {/* Custom Agent Selector (Full-width header row) */}
+              <div className="col-span-2 kora-glass-tile w-full px-3.5 py-2.5 rounded-2xl space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-800 dark:text-[#E3E3E3] flex items-center gap-1.5">
                     <Bot className="w-3.5 h-3.5 text-violet-500 shrink-0" />
@@ -7051,22 +7051,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   });
                   setToolsMenuOpen(false);
                 }}
-                className="kora-glass-tile kora-press w-full min-h-[44px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center justify-between gap-3 text-left"
+                className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center justify-between gap-1.5 text-left min-w-0"
               >
-                <span className="flex items-center gap-3">
+                <span className="flex items-center gap-2 min-w-0">
                   {settings.chatViewMode === 'novel' ? (
                     <MessageSquare className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
                   ) : (
                     <BookOpen className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
                   )}
-                  <span>
-                    {settings.chatViewMode === 'novel'
-                      ? '말풍선 뷰로 전환'
-                      : '소설 몰입 뷰로 전환'}
+                  <span className="truncate">
+                    {settings.chatViewMode === 'novel' ? '말풍선 뷰' : '소설 몰입 뷰'}
                   </span>
                 </span>
-                <span className="text-[12px] font-semibold text-[var(--kora-accent-text)]">
-                  {settings.chatViewMode === 'novel' ? '소설 뷰' : '말풍선 뷰'}
+                <span className="text-[12px] font-semibold text-[var(--kora-accent-text)] shrink-0">
+                  전환
                 </span>
               </button>
 
@@ -7076,10 +7074,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   setToolsMenuOpen(false);
                   setSessionsModalOpen(true);
                 }}
-                className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left"
+                className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left min-w-0"
               >
                 <MessageSquarePlus className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
-                <span>채팅방 전환 · 분기 ({activeSession?.name || '채팅 #1'})</span>
+                <span className="truncate">채팅방 · 분기</span>
               </button>
 
               <button
@@ -7088,10 +7086,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   setToolsMenuOpen(false);
                   setCharConfigOpen(true);
                 }}
-                className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left"
+                className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left min-w-0"
               >
                 <Settings2 className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
-                <span>캐릭터 · 채팅 설정</span>
+                <span className="truncate">캐릭터 · 채팅 설정</span>
               </button>
 
               <button
@@ -7101,10 +7099,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   setEditingPersonaId(null);
                   setPersonaModalOpen(true);
                 }}
-                className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left"
+                className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left min-w-0"
               >
                 <User className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>페르소나 ({effectiveUserName})</span>
+                <span className="truncate">페르소나 ({effectiveUserName})</span>
               </button>
 
               <button
@@ -7113,10 +7111,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   setToolsMenuOpen(false);
                   setPresetModalOpen(true);
                 }}
-                className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left"
+                className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left min-w-0"
               >
                 <Layers className="w-4 h-4 text-amber-400 shrink-0" />
-                <span>프리셋 · 모듈</span>
+                <span className="truncate">프리셋 · 모듈</span>
               </button>
 
               <button
@@ -7145,23 +7143,23 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   }
                   setTimeout(() => setImportNotice(null), 2600);
                 }}
-                className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center justify-between gap-3 text-left"
+                className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center justify-between gap-1.5 text-left min-w-0"
               >
-                <span className="flex items-center gap-3 min-w-0">
+                <span className="flex items-center gap-2 min-w-0">
                   <Layers className="w-4 h-4 text-sky-400 shrink-0" />
-                  <span className="truncate">이 채팅방 Risu 모듈</span>
+                  <span className="truncate">Risu 모듈</span>
                 </span>
                 <span
-                  className={`text-[12px] font-semibold px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap ${
+                  className={`text-[12px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 whitespace-nowrap ${
                     activeRisuModules.length > 0
                       ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                       : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   {risuModules.length === 0
-                    ? '모듈 관리'
+                    ? '관리'
                     : activeRisuModules.length > 0
-                      ? `켜짐 (${activeRisuModules.length})`
+                      ? `켜짐 ${activeRisuModules.length}`
                       : '꺼짐'}
                 </span>
               </button>
@@ -7174,10 +7172,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     setToolsMenuOpen(false);
                     setAssetsModalOpen(true);
                   }}
-                  className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left"
+                  className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left min-w-0"
                 >
                   <ImageIcon className="w-4 h-4 text-sky-400 shrink-0" />
-                  <span>
+                  <span className="truncate">
                     에셋 ({activeChar.assets.length + Object.keys(activeChar.expressionImages || {}).length})
                   </span>
                 </button>
@@ -7219,10 +7217,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         .finally(() => setIsQuickSummarizing(false));
                     });
                   }}
-                  className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left disabled:opacity-50"
+                  className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left min-w-0 disabled:opacity-50"
                 >
                   <Sparkles className={`w-4 h-4 text-sky-400 shrink-0 ${isQuickSummarizing ? 'animate-spin' : ''}`} />
-                  <span>{isQuickSummarizing ? '대화 요약 중...' : '대화 요약'}</span>
+                  <span className="truncate">{isQuickSummarizing ? '대화 요약 중...' : '대화 요약'}</span>
                 </button>
               )}
 
@@ -7257,10 +7255,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         .finally(() => setIsQuickDescribingImage(false));
                     });
                   }}
-                  className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left disabled:opacity-50"
+                  className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left min-w-0 disabled:opacity-50"
                 >
                   <ImageIcon className="w-4 h-4 text-sky-400 shrink-0" />
-                  <span>{isQuickDescribingImage ? '이미지 설명 추출 중...' : '첨부 이미지 설명'}</span>
+                  <span className="truncate">{isQuickDescribingImage ? '설명 추출 중...' : '첨부 이미지 설명'}</span>
                 </button>
               )}
 
@@ -7271,10 +7269,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     setToolsMenuOpen(false);
                     onOpenAiCore();
                   }}
-                  className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left"
+                  className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left min-w-0"
                 >
                   <Cpu className="w-4 h-4 text-sky-500 shrink-0" />
-                  <span>AI Core · 에이전트 도구 설정</span>
+                  <span className="truncate">AI Core · 에이전트</span>
                 </button>
               )}
 
@@ -7286,10 +7284,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     setToolsMenuOpen(false);
                     void handleManualSoloLtmSummarize();
                   }}
-                  className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left disabled:opacity-50"
+                  className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left min-w-0 disabled:opacity-50"
                 >
                   <Sparkles className={`w-4 h-4 text-violet-400 shrink-0 ${ltmSummarizing ? 'animate-spin' : ''}`} />
-                  <span>{ltmSummarizing ? '기억 요약 중...' : '기억 요약'}</span>
+                  <span className="truncate">{ltmSummarizing ? '기억 요약 중...' : '기억 요약'}</span>
                 </button>
               )}
 
@@ -7302,10 +7300,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     setToolsMenuOpen(false);
                     void handleManualHypaSummarizeNow();
                   }}
-                  className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left disabled:opacity-50"
+                  className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left min-w-0 disabled:opacity-50"
                 >
                   <Database className={`w-4 h-4 text-indigo-400 shrink-0 ${ltmSummarizing ? 'animate-spin' : ''}`} />
-                  <span>{ltmSummarizing ? '하이파메모리 요약 중...' : '하이파메모리 지금 요약 실행'}</span>
+                  <span className="truncate">{ltmSummarizing ? '하이파 요약 중...' : '하이파 지금 요약'}</span>
                 </button>
               )}
 
@@ -7316,10 +7314,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     setToolsMenuOpen(false);
                     onOpenLtm(activeSession?.id);
                   }}
-                  className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left"
+                  className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left min-w-0"
                 >
                   <Database className="w-4 h-4 text-violet-400 shrink-0" />
-                  <span>기억 그래프 {ltmCountForChar > 0 ? `(${ltmCountForChar})` : ''}</span>
+                  <span className="truncate">기억 그래프 {ltmCountForChar > 0 ? `(${ltmCountForChar})` : ''}</span>
                 </button>
               )}
 
@@ -7330,10 +7328,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     setToolsMenuOpen(false);
                     onOpenGroupChat();
                   }}
-                  className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left"
+                  className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left min-w-0"
                 >
                   <Users className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>그룹</span>
+                  <span className="truncate">그룹 대화</span>
                 </button>
               )}
 
@@ -7344,14 +7342,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     emotionEngineEnabled: settings.emotionEngineEnabled === false,
                   });
                 }}
-                className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center justify-between gap-3 text-left"
+                className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center justify-between gap-1.5 text-left min-w-0"
               >
-                <span className="flex items-center gap-3 min-w-0">
+                <span className="flex items-center gap-2 min-w-0">
                   <Smile className="w-4 h-4 text-pink-400 shrink-0" />
-                  <span className="truncate">감정 표현 엔진</span>
+                  <span className="truncate">감정 엔진</span>
                 </span>
                 <span
-                  className={`text-[12px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                  className={`text-[12px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 ${
                     settings.emotionEngineEnabled !== false
                       ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                       : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
@@ -7370,14 +7368,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         settings.emotionTypingBreathEnabled === false,
                     });
                   }}
-                  className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center justify-between gap-3 text-left"
+                  className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center justify-between gap-1.5 text-left min-w-0"
                 >
-                  <span className="flex items-center gap-3 min-w-0">
+                  <span className="flex items-center gap-2 min-w-0">
                     <Sparkles className="w-4 h-4 text-sky-400 shrink-0" />
-                    <span className="truncate">말줄임표(...) 타이핑 호흡</span>
+                    <span className="truncate">타이핑 호흡</span>
                   </span>
                   <span
-                    className={`text-[12px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                    className={`text-[12px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 ${
                       settings.emotionTypingBreathEnabled !== false
                         ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                         : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
@@ -7395,10 +7393,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     setToolsMenuOpen(false);
                     onOpenAssetStudio();
                   }}
-                  className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left"
+                  className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left min-w-0"
                 >
                   <Palette className="w-4 h-4 text-fuchsia-400 shrink-0" />
-                  <span>에셋 스튜디오</span>
+                  <span className="truncate">에셋 스튜디오</span>
                 </button>
               )}
 
@@ -7409,10 +7407,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     setToolsMenuOpen(false);
                     onOpenWorkshop();
                   }}
-                  className="kora-glass-tile kora-press w-full min-h-[46px] px-4 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-3 text-left"
+                  className="kora-glass-tile kora-press w-full min-h-[46px] px-3 py-2 rounded-2xl text-[12px] sm:text-[13px] font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left min-w-0"
                 >
                   <BookOpen className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>공방에서 편집</span>
+                  <span className="truncate">공방에서 편집</span>
                 </button>
               )}
             </div>

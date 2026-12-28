@@ -446,8 +446,37 @@ export function resolveEffectiveTtsRoute(
     };
   }
 
-  // 명시적 모바일 온디바이스 ZONOS3-Mini 복제 선택 시 최우선
-  if (choice === 'ondevice_zonos3_clone') {
+  // 캐릭터가 명시적으로 기본 한국어 화자(preset_voice)를 지정한 경우 전역 복제 모드에 납치되지 않도록 우선 존중
+  if (profile?.mode === 'preset_voice') {
+    if (choice === 'ondevice_supertonic3_ko' || (nativeAndroid && !allowPc)) {
+      return {
+        ...baseMeta,
+        route: 'ondevice_supertonic3_ko',
+        usesPcServer: false,
+        label: `온디바이스 Supertonic-3 · 한국어 화자 ${supertonicSpeakerId + 1}`,
+      };
+    }
+    if (allowPc) {
+      return {
+        ...baseMeta,
+        route: 'pc_supertonic3_ko',
+        usesPcServer: true,
+        pcProvider: 'supertonic3_ko',
+        label: `PC Supertonic-3 · 한국어 화자 ${supertonicSpeakerId + 1}`,
+      };
+    }
+    if (nativeAndroid && sherpa?.ttsReady) {
+      return {
+        ...baseMeta,
+        route: 'ondevice_supertonic3_ko',
+        usesPcServer: false,
+        label: `온디바이스 Supertonic-3 · 한국어 화자 ${supertonicSpeakerId + 1}`,
+      };
+    }
+  }
+
+  // 명시적 모바일 온디바이스 ZONOS3-Mini 복제 선택 시 최우선 (캐릭터에 로컬 음성이 없고 PC 보이스만 연결된 경우 PC 우선)
+  if (choice === 'ondevice_zonos3_clone' && !(voiceBankId && !localVoiceBlobId && pcZonosAvailable)) {
     return {
       ...baseMeta,
       route: 'ondevice_zonos3_clone',

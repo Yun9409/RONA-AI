@@ -639,6 +639,27 @@ export function getPcVoiceBankAudioUrl(settings: PcConnSettings, id: string): st
   return `${base}/api/audio/voices/${encodeURIComponent(id)}/audio`;
 }
 
+export async function fetchPcVoiceBankAudioBase64(
+  settings: PcConnSettings,
+  id: string
+): Promise<{ base64: string; mimeType: string } | null> {
+  const base = resolvePcServerBase(settings);
+  if (!base) return null;
+  const res = await serverFetch(settings, `/api/audio/voices/${encodeURIComponent(id)}/audio`, {
+    method: 'GET',
+    timeoutMs: 30_000,
+  });
+  if (!res.ok) return null;
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  const mimeType = (res.headers.get('content-type') || 'audio/wav').split(';')[0].trim() || 'audio/wav';
+  return { base64: btoa(bin), mimeType };
+}
+
 export async function openPcVoicesFolder(
   settings: PcConnSettings
 ): Promise<{ ok: boolean; folderPath?: string; error?: string }> {

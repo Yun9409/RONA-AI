@@ -361,7 +361,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
 
   return (
     <div className="kora-studio-canvas flex-1 overflow-y-auto overscroll-contain">
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-4 pb-12 space-y-5">
+      <div className="max-w-6xl xl:max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-12 space-y-5">
         {/* Header Card */}
         <section className="rona-glass-card rounded-[22px] p-4 sm:p-5 space-y-3.5">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -844,7 +844,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                                     [mod.id]: !prev[mod.id],
                                   }))
                                 }
-                                className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-[13px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap"
+                                className="kora-btn-glass min-h-[42px] min-w-0 overflow-hidden px-3 rounded-xl text-[13px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap"
                               >
                                 <ChevronDown
                                   className={`w-4 h-4 transition-transform ${isExpanded ? 'rotate-180' : ''}`}

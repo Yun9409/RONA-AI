@@ -48,6 +48,7 @@ import {
   X,
 } from 'lucide-react';
 import { KoreanStreamingSentenceSplitter } from '@rona/core-ai';
+import { KOREAN_SUMMARY_PROSE_GUIDELINE } from '../utils/koreanProseGuidelines';
 import {
   buildServerLlmSettings,
   getPcServerCtxHint,
@@ -1960,7 +1961,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           setLlmStatusMsg(null);
           return sendLocalLlmChat(
             settings,
-            '당신은 롤플레잉 장기기억 요약 보조기입니다. 주어진 대화에서 핵심 사건, 장소, 감정/관계 변화, 중요 약속만 간결한 한국어 개조식(5~8줄)으로 요약하세요.',
+            `당신은 롤플레잉 장기기억 요약 보조기입니다. 주어진 대화에서 핵심 사건, 장소, 감정/관계 변화, 중요 약속만 간결한 한국어 개조식(5~8줄)으로 요약하세요.\n\n${KOREAN_SUMMARY_PROSE_GUIDELINE}`,
             [
               {
                 role: 'user',
@@ -5430,7 +5431,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         autoCapitalize="none"
                         autoCorrect="off"
                         spellCheck={false}
-                        className="kora-input w-full h-9 px-2.5 rounded-xl text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none"
+                        className="kora-input w-full min-h-[44px] px-3 py-[11px] leading-[20px] rounded-xl text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none"
                       />
                     </div>
                   )}
@@ -5452,7 +5453,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         onChange={(e) =>
                           onUpdateSettings({ comfySelectedWorkflowId: e.target.value })
                         }
-                        className="kora-input w-full h-9 px-2.5 rounded-xl text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none"
+                        className="kora-input w-full min-h-[44px] px-3 py-[11px] leading-[20px] rounded-xl text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none"
                       >
                         <option value="__last__">
                           마지막 실행 워크플로우 자동 연결
@@ -5588,7 +5589,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={handleStopGeneration}
-                className="h-10 w-10 rounded-full bg-rose-500 hover:bg-rose-600 text-white flex items-center justify-center transition-colors shrink-0"
+                className="h-11 w-11 rounded-full bg-rose-500 hover:bg-rose-600 text-white flex items-center justify-center transition-colors shrink-0"
                 aria-label="생성 중단"
                 title="생성 중단"
               >
@@ -5598,7 +5599,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => sceneAbortRef.current?.abort()}
-                className="h-10 w-10 rounded-full bg-rose-500 hover:bg-rose-600 text-white flex items-center justify-center transition-colors shrink-0"
+                className="h-11 w-11 rounded-full bg-rose-500 hover:bg-rose-600 text-white flex items-center justify-center transition-colors shrink-0"
                 aria-label="장면 생성 중단"
                 title="장면 생성 중단"
               >
@@ -5751,7 +5752,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     aria-label="채팅 프리셋 선택"
                     value={activePreset?.id || ''}
                     onChange={(e) => onSelectPreset(e.target.value)}
-                    className="kora-input flex-1 min-w-0 h-10 px-3 rounded-xl text-sm text-slate-900 dark:text-slate-100"
+                    className="kora-input flex-1 min-w-0 min-h-[44px] px-3 py-[11px] leading-[20px] rounded-xl text-sm text-slate-900 dark:text-slate-100"
                   >
                     <option value="">프리셋 사용 안 함 · 컨텍스트 절약</option>
                     {presets.map((p) => (
@@ -5865,7 +5866,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   value={presetFilter}
                   onChange={(e) => setPresetFilter(e.target.value)}
                   placeholder="설정 이름, 드롭다운 옵션, 정규식 패턴, 키로 검색..."
-                  className="kora-input w-full h-10 px-3.5 rounded-xl text-xs text-slate-900 dark:text-slate-100"
+                  className="kora-input w-full min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs text-slate-900 dark:text-slate-100"
                 />
               )}
 
@@ -6101,7 +6102,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       value={personaFormName}
                       onChange={(e) => setPersonaFormName(e.target.value)}
                       placeholder="예: 민준"
-                      className="kora-input w-full h-10 px-3 rounded-xl text-sm text-slate-900 dark:text-slate-100"
+                      className="kora-input w-full min-h-[44px] px-3 py-[11px] leading-[20px] rounded-xl text-sm text-slate-900 dark:text-slate-100"
                     />
                   </div>
 
@@ -6114,7 +6115,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       value={personaFormMemo}
                       onChange={(e) => setPersonaFormMemo(e.target.value)}
                       placeholder="예: 호그와트 슬리데린 편입생 버전"
-                      className="kora-input w-full h-10 px-3 rounded-xl text-sm text-slate-900 dark:text-slate-100"
+                      className="kora-input w-full min-h-[44px] px-3 py-[11px] leading-[20px] rounded-xl text-sm text-slate-900 dark:text-slate-100"
                     />
                   </div>
 
@@ -6301,7 +6302,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   value={assetSearch}
                   onChange={(e) => setAssetSearch(e.target.value)}
                   placeholder="에셋 이름 또는 표정 검색..."
-                  className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-slate-900 dark:text-slate-100"
+                  className="kora-input w-full min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
             )}
@@ -6577,7 +6578,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       value={applyOutfitName}
                       onChange={(e) => setApplyOutfitName(e.target.value)}
                       placeholder="의상 이름"
-                      className="kora-input w-full h-8 px-2.5 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                      className="kora-input w-full min-h-[44px] px-3 py-[11px] leading-[20px] rounded-lg text-xs text-slate-900 dark:text-slate-100"
                     />
                   )}
                 </div>
@@ -7032,7 +7033,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   aria-label="1:1 채팅 커스텀 에이전트 선택"
                   value={activeChatAgentId}
                   onChange={(e) => handleSelectChatAgent(e.target.value)}
-                  className="kora-input w-full h-9 px-2.5 rounded-xl text-xs"
+                  className="kora-input w-full min-h-[44px] px-3 py-[11px] leading-[20px] rounded-xl text-xs"
                 >
                   <option value="">사용 안 함 (기본 캐릭터 채팅)</option>
                   {customAgents.map((ag) => (
@@ -7550,7 +7551,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setPendingDeleteMsgId(null)}
-                className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-[13px] font-semibold text-[var(--kora-text)] whitespace-nowrap"
+                className="kora-btn-glass min-h-[42px] min-w-0 overflow-hidden px-3 rounded-xl text-[13px] font-semibold text-[var(--kora-text)] whitespace-nowrap"
               >
                 취소
               </button>
@@ -7562,7 +7563,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   setPendingDeleteMsgId(null);
                   performDeleteMessage(target);
                 }}
-                className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-danger)] text-white text-[13px] font-semibold whitespace-nowrap hover:brightness-110 transition-all"
+                className="min-h-[42px] min-w-0 overflow-hidden px-3 rounded-xl bg-[var(--kora-danger)] text-white text-[13px] font-semibold whitespace-nowrap hover:brightness-110 transition-all"
               >
                 삭제
               </button>

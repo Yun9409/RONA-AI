@@ -631,7 +631,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
         className="hidden"
       />
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-4 pb-[max(2rem,var(--safe-bottom))] space-y-4">
+      <div className="max-w-6xl xl:max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-[max(2rem,var(--safe-bottom))] space-y-4">
         {/* Top LTM Settings & Navigation Bar */}
         <section className="rona-glass-card rounded-2xl p-4 space-y-3">
           {importNotice && (
@@ -764,7 +764,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                       key={n}
                       type="button"
                       onClick={() => onUpdateLtmSettings({ turnInterval: n })}
-                      className={`min-h-[38px] px-1 rounded-md text-[12px] font-semibold tabular-nums flex items-center justify-center whitespace-nowrap transition-colors ${
+                      className={`min-h-[38px] min-w-0 overflow-hidden px-1 rounded-md text-[12px] font-semibold tabular-nums flex items-center justify-center whitespace-nowrap transition-colors ${
                         ltmSettings.turnInterval === n
                           ? 'kora-glass-pill text-slate-900 dark:text-white'
                           : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -806,7 +806,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                   <button
                     type="button"
                     onClick={() => importInputRef.current?.click()}
-                    className="kora-btn-glass min-h-[42px] w-full px-3 rounded-xl text-[12.5px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap"
+                    className="kora-btn-glass min-h-[42px] w-full min-w-0 overflow-hidden px-3 rounded-xl text-[12.5px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap"
                   >
                     <Upload className="w-3.5 h-3.5 shrink-0" />
                     불러오기
@@ -952,14 +952,14 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                 <button
                   type="button"
                   onClick={handleCreateHypaPreset}
-                  className="kora-btn-glass min-h-[42px] px-2.5 rounded-xl text-[13px] font-semibold whitespace-nowrap"
+                  className="kora-btn-glass min-h-[42px] min-w-0 overflow-hidden px-2.5 rounded-xl text-[13px] font-semibold whitespace-nowrap"
                 >
                   새 프리셋
                 </button>
                 <button
                   type="button"
                   onClick={handleDuplicateHypaPreset}
-                  className="kora-btn-glass min-h-[42px] px-2.5 rounded-xl text-[13px] font-semibold whitespace-nowrap"
+                  className="kora-btn-glass min-h-[42px] min-w-0 overflow-hidden px-2.5 rounded-xl text-[13px] font-semibold whitespace-nowrap"
                 >
                   복제
                 </button>
@@ -973,14 +973,14 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                 <button
                   type="button"
                   onClick={() => hypaImportInputRef.current?.click()}
-                  className="kora-btn-glass min-h-[42px] px-2.5 rounded-xl text-[13px] font-semibold whitespace-nowrap"
+                  className="kora-btn-glass min-h-[42px] min-w-0 overflow-hidden px-2.5 rounded-xl text-[13px] font-semibold whitespace-nowrap"
                 >
                   가져오기
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleExportHypaPreset()}
-                  className="kora-btn-glass min-h-[42px] px-2.5 rounded-xl text-[13px] font-semibold whitespace-nowrap"
+                  className="kora-btn-glass min-h-[42px] min-w-0 overflow-hidden px-2.5 rounded-xl text-[13px] font-semibold whitespace-nowrap"
                 >
                   내보내기
                 </button>
@@ -994,7 +994,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                   rows={3}
                   value={hypaDraft.summaryPrompt}
                   onChange={(e) => setHypaDraft((d) => ({ ...d, summaryPrompt: e.target.value }))}
-                  className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-white leading-relaxed"
+                  className="kora-input w-full min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-[13px] text-slate-900 dark:text-white"
                 />
               </label>
 
@@ -1007,7 +1007,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                   value={hypaDraft.reSummaryPrompt || ''}
                   onChange={(e) => setHypaDraft((d) => ({ ...d, reSummaryPrompt: e.target.value }))}
                   placeholder="누적 요약이 한도를 넘을 때 다시 압축할 프롬프트"
-                  className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-white leading-relaxed"
+                  className="kora-input w-full min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-[13px] text-slate-900 dark:text-white"
                 />
               </label>
 
@@ -1473,7 +1473,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                 key={f.id}
                 type="button"
                 onClick={() => setScopeFilter(f.id)}
-                className={`h-7 px-2 rounded-[8px] text-[12px] font-semibold flex items-center justify-center whitespace-nowrap transition-colors ${
+                className={`h-7 min-w-0 overflow-hidden px-2 rounded-[8px] text-[12px] font-semibold flex items-center justify-center whitespace-nowrap transition-colors ${
                   scopeFilter === f.id
                     ? 'kora-segmented-thumb text-[var(--kora-text)]'
                     : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
@@ -2121,7 +2121,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                     type="button"
                     data-testid={`bulk-delete-tab-${t.id}`}
                     onClick={() => setBulkTab(t.id)}
-                    className={`min-h-[42px] px-2 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap ${
+                    className={`min-h-[42px] min-w-0 overflow-hidden px-2 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap ${
                       bulkTab === t.id
                         ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : 'text-[var(--kora-text-secondary)]'
@@ -2160,7 +2160,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setBulkGroupSubMode('group_all')}
-                      className={`min-h-[42px] px-3 rounded-xl text-[13px] font-semibold whitespace-nowrap border ${
+                      className={`min-h-[42px] min-w-0 overflow-hidden px-3 rounded-xl text-[13px] font-semibold whitespace-nowrap border ${
                         bulkGroupSubMode === 'group_all'
                           ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent)] text-[var(--kora-text)]'
                           : 'kora-btn-glass text-[var(--kora-text-secondary)]'
@@ -2171,7 +2171,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setBulkGroupSubMode('group_single')}
-                      className={`min-h-[42px] px-3 rounded-xl text-[13px] font-semibold whitespace-nowrap border ${
+                      className={`min-h-[42px] min-w-0 overflow-hidden px-3 rounded-xl text-[13px] font-semibold whitespace-nowrap border ${
                         bulkGroupSubMode === 'group_single'
                           ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent)] text-[var(--kora-text)]'
                           : 'kora-btn-glass text-[var(--kora-text-secondary)]'
@@ -2243,7 +2243,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setBulkDeleteOpen(false)}
-                  className="kora-btn-glass min-h-[44px] px-4 rounded-xl text-[14px] font-semibold whitespace-nowrap"
+                  className="kora-btn-glass min-h-[44px] min-w-0 overflow-hidden px-4 rounded-xl text-[14px] font-semibold whitespace-nowrap"
                 >
                   취소
                 </button>

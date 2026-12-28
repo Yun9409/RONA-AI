@@ -656,7 +656,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                   onClick={() =>
                     setSourceFilter((prev) => (prev === chip.id ? 'all' : chip.id))
                   }
-                  className={`kora-press h-9 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
+                  className={`kora-press h-9 min-w-0 overflow-hidden px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
                     active
                       ? 'kora-btn-primary shadow-sm'
                       : 'kora-btn-glass text-slate-700 dark:text-slate-200'

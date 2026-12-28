@@ -203,7 +203,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
 
   return (
     <div className="kora-studio-canvas flex-1 overflow-y-auto overscroll-contain">
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-4 pb-12 space-y-4">
+      <div className="max-w-5xl xl:max-w-[1160px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-12 space-y-4">
         <div className="flex items-center gap-3 px-0.5">
           <WorkspaceOutlineIcon accent="#38BDF8" size="vault">
             <Zap className="w-5 h-5" strokeWidth={1.85} />
@@ -311,7 +311,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
                       aria-pressed={selected}
                       disabled={!pcConfigured || sageBusy}
                       onClick={() => void handleSelectAttnMode(opt.value)}
-                      className={`min-h-[42px] px-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-50 ${
+                      className={`min-h-[42px] min-w-0 overflow-hidden px-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-50 ${
                         selected
                           ? 'kora-btn-primary'
                           : 'kora-btn-glass text-[var(--kora-text-secondary)]'
@@ -495,7 +495,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
                     onClick={() => onUpdateSettings({ kvCacheTypeK: q, kvCacheTypeV: q })}
                     className={`${
                       idx < 3 ? 'col-span-2' : 'col-span-3'
-                    } sm:col-span-1 min-h-[38px] px-2 rounded-lg text-[12px] font-semibold font-mono whitespace-nowrap ${
+                    } sm:col-span-1 min-h-[38px] min-w-0 overflow-hidden px-2 rounded-lg text-[12px] font-semibold font-mono whitespace-nowrap ${
                       settings.kvCacheTypeK === q && settings.kvCacheTypeV === q
                         ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
@@ -517,7 +517,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
                     key={opt.id}
                     type="button"
                     onClick={() => onUpdateSettings({ llamaMoeMode: opt.id })}
-                    className={`min-h-[38px] px-2.5 rounded-lg text-[12px] font-semibold whitespace-nowrap ${
+                    className={`min-h-[38px] min-w-0 overflow-hidden px-2.5 rounded-lg text-[12px] font-semibold whitespace-nowrap ${
                       (settings.llamaMoeMode || 'auto') === opt.id
                         ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'

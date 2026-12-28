@@ -324,7 +324,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               </p>
               <p className="leading-relaxed">
                 {serverInfo.portConflictMessage ||
-                  `기본 포트 ${serverInfo.requestedPort ?? 8787}이 다른 프로세스에 의해 점유되어 임시 포트 ${serverInfo.port}로 실행 중입니다. 기존 점유 프로세스를 정리한 뒤 로컬 엔진 재시작을 눌러 주세요.`}
+                  `기본 포트 ${serverInfo.requestedPort ?? 8787}이 다른 프로세스가 사용 중이라 임시 포트 ${serverInfo.port}로 실행 중입니다. 기존 점유 프로세스를 정리한 뒤 로컬 엔진 재시작을 눌러 주세요.`}
               </p>
             </div>
           )}

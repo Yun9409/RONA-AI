@@ -1886,7 +1886,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                       <button
                         type="button"
                         onClick={addEmbedding}
-                        className="kora-btn-glass w-full h-9 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap"
+                        className="kora-btn-glass w-full h-9 min-w-0 overflow-hidden px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         임베딩 추가

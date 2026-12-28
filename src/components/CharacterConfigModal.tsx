@@ -1498,7 +1498,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                       setNewVarKey('');
                       setNewVarVal('');
                     }}
-                    className="kora-btn-primary h-9 px-3 rounded-lg text-xs font-semibold disabled:opacity-40 whitespace-nowrap shrink-0"
+                    className="kora-btn-primary h-9 min-w-0 overflow-hidden px-3 rounded-lg text-xs font-semibold disabled:opacity-40 whitespace-nowrap shrink-0"
                   >
                     추가
                   </button>
@@ -1589,7 +1589,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                             key={opt.id}
                             type="button"
                             onClick={() => setMode(opt.id)}
-                            className={`min-h-[42px] px-2 rounded-xl text-[12.5px] font-semibold transition-colors whitespace-nowrap ${
+                            className={`min-h-[42px] min-w-0 overflow-hidden px-2 rounded-xl text-[12.5px] font-semibold transition-colors whitespace-nowrap ${
                               mode === opt.id
                                 ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                                 : 'kora-btn-glass text-slate-600 dark:text-slate-300'

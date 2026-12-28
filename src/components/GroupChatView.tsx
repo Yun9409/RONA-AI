@@ -2147,7 +2147,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
         </div>
       </header>
 
-      <div className="max-w-5xl w-full mx-auto flex-1 flex flex-col min-h-0 px-3 sm:px-6 pt-1 pb-2 gap-2.5">
+      <div className="max-w-6xl xl:max-w-[1280px] w-full mx-auto flex-1 flex flex-col min-h-0 px-3 sm:px-6 lg:px-8 pt-1 pb-2 gap-2.5">
         {/* Tap-to-Speak Strip + Expandable Drawers */}
         {(activeGroup || createPanelOpen || ltmNotice || errorMsg) && (
         <section className="space-y-2 shrink-0">
@@ -2527,14 +2527,14 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setCreatePanelOpen(true)}
-                  className="kora-btn-primary min-h-[40px] px-3 rounded-xl text-xs font-semibold leading-none flex items-center justify-center whitespace-nowrap shrink-0"
+                  className="kora-btn-primary min-h-[40px] min-w-0 overflow-hidden px-3 rounded-xl text-xs font-semibold leading-none flex items-center justify-center whitespace-nowrap shrink-0"
                 >
                   첫 그룹방 만들기
                 </button>
                 <button
                   type="button"
                   onClick={onOpenWorldviewEditor}
-                  className="kora-btn-glass min-h-[40px] px-3 rounded-xl text-xs font-semibold leading-none text-slate-700 dark:text-slate-100 flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="kora-btn-glass min-h-[40px] min-w-0 overflow-hidden px-3 rounded-xl text-xs font-semibold leading-none text-slate-700 dark:text-slate-100 flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <BookOpen className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                   그룹 세계관 설정
@@ -3019,7 +3019,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                   type="button"
                   disabled={isSending}
                   onClick={() => setAttachMenuOpen((v) => !v)}
-                  className={`kora-btn-glass h-10 w-10 rounded-full flex items-center justify-center shrink-0 disabled:opacity-45 ${
+                  className={`kora-btn-glass h-11 w-11 rounded-full flex items-center justify-center shrink-0 disabled:opacity-45 ${
                     pendingImage ? 'text-[var(--kora-accent-text)]' : 'text-slate-700 dark:text-[#E3E3E3]'
                   }`}
                   aria-label="비전 이미지 첨부"
@@ -3100,7 +3100,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                 <button
                   type="button"
                   onClick={handleStop}
-                  className="h-10 w-10 rounded-full bg-rose-500 hover:bg-rose-600 text-white flex items-center justify-center shrink-0"
+                  className="h-11 w-11 rounded-full bg-rose-500 hover:bg-rose-600 text-white flex items-center justify-center shrink-0"
                   aria-label="생성 중단"
                   title="생성 중단"
                 >
@@ -3715,7 +3715,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
               <button
                 type="button"
                 onClick={() => setPendingDeleteMsgId(null)}
-                className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-[13px] font-semibold text-[var(--kora-text)] whitespace-nowrap"
+                className="kora-btn-glass min-h-[42px] min-w-0 overflow-hidden px-3 rounded-xl text-[13px] font-semibold text-[var(--kora-text)] whitespace-nowrap"
               >
                 취소
               </button>
@@ -3727,7 +3727,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                   setPendingDeleteMsgId(null);
                   performDeleteMsg(target);
                 }}
-                className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-danger)] text-white text-[13px] font-semibold whitespace-nowrap hover:brightness-110 transition-all"
+                className="min-h-[42px] min-w-0 overflow-hidden px-3 rounded-xl bg-[var(--kora-danger)] text-white text-[13px] font-semibold whitespace-nowrap hover:brightness-110 transition-all"
               >
                 삭제
               </button>

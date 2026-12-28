@@ -1081,20 +1081,24 @@
     background-color 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Unified comfortable touch height & vertical padding across all app form inputs (44px baseline) */
+/* Unified comfortable touch height & exact 44px vertical centering across all app form inputs */
 input.kora-input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([data-compact-input="true"]),
 select.kora-input:not([data-compact-input="true"]) {
+  box-sizing: border-box;
+  height: auto;
   min-height: 44px;
-  padding-top: 0.625rem;
-  padding-bottom: 0.625rem;
-  line-height: 1.4;
+  padding-top: 11px;
+  padding-bottom: 11px;
+  line-height: 20px;
+  vertical-align: middle;
 }
 
 textarea.kora-input:not([data-compact-input="true"]) {
+  box-sizing: border-box;
   min-height: 44px;
-  padding-top: 0.625rem;
-  padding-bottom: 0.625rem;
-  line-height: 1.5;
+  padding-top: 11px;
+  padding-bottom: 11px;
+  line-height: 20px;
 }
 
 .kora-input::placeholder {

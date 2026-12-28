@@ -1037,10 +1037,12 @@ async function synthesizeAndPlayElevenLabsDirect(
       ...(signal ? { signal } : {}),
     });
 
-  // Only split into multiple ElevenLabs requests on explicit ellipsis/dash breaks when clauses are substantial
+  // Only split into multiple ElevenLabs requests on explicit dash breaks when text exceeds single-chunk budget
   const rawSegments = splitTextWithProsodyPauses(speakable, {
     pauseScale: modulation?.pauseScale ?? 1.0,
     splitOnPunctShift: false,
+    splitOnEllipsis: false,
+    skipSplitWithinChars: 200,
   });
   const segments =
     rawSegments.length > 1 &&
@@ -1320,9 +1322,15 @@ async function synthesizeAndPlaySingleText(
   speakable = stripEmotionTags(speakable);
   if (!speakable) return;
 
+  const maxSingleChunkChars =
+    resolved.route === 'ondevice_zonos3_clone' || resolved.route === 'pc_zonos3_clone'
+      ? 160
+      : 200;
   const prosodySegments = splitTextWithProsodyPauses(speakable, {
     pauseScale: modulation.pauseScale,
     splitOnPunctShift: false,
+    splitOnEllipsis: false,
+    skipSplitWithinChars: maxSingleChunkChars,
     minPunctShiftChars: 25,
   });
   const effectiveSegments =

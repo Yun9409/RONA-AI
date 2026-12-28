@@ -145,6 +145,8 @@ function pickFirstStr(obj: Record<string, unknown>, keys: string[]): string | un
   return undefined;
 }
 
+import { KOREAN_NATURAL_PROSE_GUIDELINE } from './koreanProseGuidelines';
+
 const FIXED_PROMPT_KEYS = [
   'fixedPrompt',
   'fixed_prompt',
@@ -204,6 +206,7 @@ export function buildCopilotSystemPrompt(params: {
     '기존 설정(특히 <unified_rag_context> 내 핵심/로어/장기기억)과 충돌하거나 모순되는 점이 발견되면 conflicts 배열에 명확히 보고하세요.',
     `출력 언어: ${outputLanguage} (단, visualAppearance와 visualOutfits[].prompt는 이미지 모델용 간결한 영문 태그만 사용하세요).`,
     '대사와 지문에는 {{char}}, {{user}} 매크로를 자연스럽게 활용하세요.',
+    KOREAN_NATURAL_PROSE_GUIDELINE,
     '[엄격한 단일 JSON 출력 스키마 — 반드시 준수]',
     '- 마크다운 코드블록(```)이나 바깥 서문/설명 없이 반드시 유효한 단일 JSON 객체({ ... })만 출력하세요.',
     '- 문자열 내부 큰따옴표(")는 \\", 줄바꿈은 \\n으로 이스케이프하고 후행 쉼표를 넣지 마세요.',

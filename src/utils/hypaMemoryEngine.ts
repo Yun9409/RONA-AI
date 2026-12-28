@@ -19,6 +19,7 @@ import type {
   LtmSettings,
   RegexScript,
 } from '../types/studio';
+import { KOREAN_SUMMARY_PROSE_GUIDELINE } from './koreanProseGuidelines.ts';
 import { summarizeTurnsWithLtmRouting, type LtmTurnInput } from './ltmEngine.ts';
 import { embedTextsUnified } from './unifiedEmbeddingRouter.ts';
 import { isExternalCloudApiLlm, sendLocalLlmChat } from './pcServerRouting.ts';
@@ -950,11 +951,15 @@ export async function summarizeHypaChunkAsync(opts: {
       charName: opts.charName || opts.sessionName,
       userName: opts.userName || '사용자',
     });
+    const guidedPrompt = {
+      ...parsedPrompt,
+      systemPrompt: [parsedPrompt.systemPrompt, KOREAN_SUMMARY_PROSE_GUIDELINE].filter(Boolean).join('\n\n'),
+    };
     const out = await executeHypaLlmCall({
       engineSettings: opts.engineSettings,
       ltmSettings: opts.ltmSettings,
       preset: opts.preset,
-      parsedPrompt,
+      parsedPrompt: guidedPrompt,
       signal: opts.signal,
       auxChatFn: opts.auxChatFn,
       mainChatFn: opts.mainChatFn,
@@ -1009,11 +1014,15 @@ export async function reSummarizeHypaMemoriesAsync(opts: {
     charName: opts.charName || opts.sessionName,
     userName: opts.userName || '사용자',
   });
+  const guidedPrompt = {
+    ...parsedPrompt,
+    systemPrompt: [parsedPrompt.systemPrompt, KOREAN_SUMMARY_PROSE_GUIDELINE].filter(Boolean).join('\n\n'),
+  };
   const out = await executeHypaLlmCall({
     engineSettings: opts.engineSettings,
     ltmSettings: opts.ltmSettings,
     preset: opts.preset,
-    parsedPrompt,
+    parsedPrompt: guidedPrompt,
     signal: opts.signal,
     auxChatFn: opts.auxChatFn,
     mainChatFn: opts.mainChatFn,

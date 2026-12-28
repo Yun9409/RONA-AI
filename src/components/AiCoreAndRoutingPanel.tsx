@@ -256,7 +256,7 @@ export const MlKitSlotModelPickerModal: React.FC<MlKitSlotModelPickerModalProps>
             type="button"
             onClick={() => void handlePickFromDevice()}
             disabled={picking}
-            className="kora-btn-primary kora-press min-h-[38px] px-3 rounded-xl text-xs font-semibold leading-none whitespace-nowrap inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+            className="kora-btn-primary kora-press min-h-[38px] min-w-0 overflow-hidden px-3 rounded-xl text-xs font-semibold leading-none whitespace-nowrap inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             {picking ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />

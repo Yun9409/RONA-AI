@@ -220,6 +220,42 @@ function readDigitsIndividually(digits: string): string {
 }
 
 /**
+ * 말줄임표(..., ……, …, ⋯, ..)를 TTS가 과도한 무음을 생성하지 않도록 정규화합니다.
+ * - 문장 중간 말줄임표 -> 짧은 자연 쉼표 `, `
+ * - 물음표/느낌표 앞 말줄임표 -> 제거 (`정말...?` -> `정말?`)
+ * - 문장 끝(문자열/줄바꿈 끝, 닫는 따옴표/괄호 앞 포함) 말줄임표 -> 마침표 `.`
+ * - 줄 맨 앞 선행 말줄임표 -> 제거
+ * - 소수점(3.5, 1.2 등)의 단일 마침표는 절대 변경하지 않습니다.
+ */
+export function normalizeEllipsisForTts(rawText: string): string {
+  if (typeof rawText !== 'string' || !rawText) return '';
+  let text = rawText;
+  // 연속/혼합 말줄임표(…, ⋯, ..., .. 등)를 임시 단일 마커로 치환 (단일 마침표는 보존)
+  const MARKER = '__RONA_ELLIPSIS__';
+  text = text.replace(/(?:[…⋯]+|\.{2,})(?:\s*(?:[…⋯]+|\.{2,}))*/g, MARKER);
+  if (!text.includes(MARKER)) return rawText;
+
+  // 선행 말줄임표 제거 (줄 시작 또는 여는 따옴표/괄호 직후)
+  text = text.replace(new RegExp(`(^|\\n)([ \\t]*["'“”‘’(\\[\\s]*)${MARKER}[ \\t]*`, 'g'), '$1$2');
+  // 물음표/느낌표 직전 말줄임표 제거
+  text = text.replace(new RegExp(`[ \\t]*${MARKER}[ \\t]*([!?]+)`, 'g'), '$1');
+  // 문장/줄 끝 (닫는 따옴표·괄호 앞 포함) 말줄임표 -> 마침표 `.`
+  text = text.replace(new RegExp(`[ \\t]*${MARKER}(?=[ \\t]*["'”’)\\]]*(?:\\r?\\n|$))`, 'g'), '.');
+  // 쉼표 직전/직후 중복 구두점 정리
+  text = text.replace(new RegExp(`[,;][ \\t]*${MARKER}[ \\t]*`, 'g'), ', ');
+  text = text.replace(new RegExp(`[ \\t]*${MARKER}[ \\t]*[,;]`, 'g'), ', ');
+  // 문장 중간 말줄임표 -> 짧은 자연 쉼표 `, `
+  text = text.replace(new RegExp(`[ \\t]*${MARKER}[ \\t]*`, 'g'), ', ');
+  // 종결부호(. ! ?) 직후 공백으로 이어지지 않은 중복 쉼표 및 잔여 점 정리
+  text = text.replace(/([.!?])[ \t]*,[ \t]*/g, '$1 ');
+  text = text.replace(/[ \t]+([.,!?])/g, '$1');
+  text = text.replace(/,[ \t]*,+/g, ', ');
+  text = text.replace(/^[ \t]*,[ \t]*/gm, '');
+  text = text.replace(/[ \t]{2,}/g, ' ');
+  return text.trim();
+}
+
+/**
  * 한국어 온디바이스/로컬 TTS 입력 직전 텍스트 발음 정규화.
  */
 export function normalizeKoreanTextForLocalTts(rawText: string): string {
@@ -345,6 +381,9 @@ export function normalizeKoreanTextForLocalTts(rawText: string): string {
       return spoken + fixKoreanParticle(spoken, particle);
     }
   );
+
+  // 10) 말줄임표(..., ……, …, ..) 무음 지연 원천 차단 정규화
+  text = normalizeEllipsisForTts(text);
 
   return text.replace(/[ \t]{2,}/g, ' ').trim();
 }

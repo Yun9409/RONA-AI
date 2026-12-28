@@ -2081,7 +2081,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
               type="button"
               onClick={() => void refreshAll()}
               disabled={refreshing || pcRescanning}
-              className="kora-btn-glass h-10 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+              className="kora-btn-glass h-10 min-w-0 overflow-hidden px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${refreshing ? 'animate-spin' : ''}`} />
               <span>새로고침</span>
@@ -3259,7 +3259,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 type="button"
                 disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
-                className="kora-btn-glass min-h-[42px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                className="kora-btn-glass min-h-[42px] min-w-0 overflow-hidden px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap disabled:opacity-50"
               >
                 취소
               </button>
@@ -3267,7 +3267,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 type="button"
                 disabled={deleting}
                 onClick={() => void handleConfirmHardDelete()}
-                className="min-h-[42px] px-4 rounded-xl bg-[var(--kora-danger)] text-[var(--kora-accent-ink)] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                className="min-h-[42px] min-w-0 overflow-hidden px-4 rounded-xl bg-[var(--kora-danger)] text-[var(--kora-accent-ink)] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
               >
                 {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>{deleting ? '삭제 중' : '영구 삭제'}</span>

@@ -1812,7 +1812,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                         saveModelHubPrefs({ hfSort: opt.id });
                         void runHuggingFaceSearch(undefined, undefined, opt.id);
                       }}
-                      className={`h-8 px-2 rounded-lg text-[12px] font-semibold whitespace-nowrap transition ${
+                      className={`h-8 min-w-0 overflow-hidden px-2 rounded-lg text-[12px] font-semibold whitespace-nowrap transition ${
                         active
                           ? 'kora-segmented-thumb text-[var(--kora-text)]'
                           : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
@@ -3561,7 +3561,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
 
   return (
     <div className="kora-studio-canvas flex-1 overflow-y-auto overscroll-contain">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-4 pb-[max(2.5rem,var(--safe-bottom))]">
+      <div className="max-w-6xl xl:max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 space-y-4 pb-[max(2.5rem,var(--safe-bottom))]">
         {content}
       </div>
     </div>

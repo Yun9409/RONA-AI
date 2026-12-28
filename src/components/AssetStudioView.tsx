@@ -1237,6 +1237,38 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         throw abortErr;
       }
       const independentDataUrl = await ensureIndependentImageDataUrl(res.dataUrl);
+      if (saveToGalleryOnGenerate) {
+        const nowIso = new Date().toISOString();
+        const cleanSceneKey = normalizeAssetStudioSceneKey(scene.key || scene.name || scene.label);
+        const dims = await probeImageDimensions(independentDataUrl);
+        const resolvedSource =
+          res.backend === 'comfyui' || res.backend === 'forge' || res.backend === 'sd'
+            ? ('webui' as const)
+            : ('chat' as const);
+        const galleryItem: GeneratedImageItem = {
+          id: `asset-studio-scene-${char.id}-${cleanSceneKey}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          dataUrl: independentDataUrl,
+          mediaType: 'image',
+          prompt: fullPrompt,
+          negativePrompt: genSettings.imgNegativePrompt,
+          width: dims.width,
+          height: dims.height,
+          steps: genSettings.imgSteps,
+          cfgScale: genSettings.imgCfgScale,
+          sampler: genSettings.imgSampler,
+          seed: res.seed,
+          model: res.model,
+          backend: res.backend,
+          source: resolvedSource,
+          createdAt: nowIso,
+        };
+        await saveGalleryImageToIdb(galleryItem, { force: true });
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('kora:gallery-updated', { detail: { addedCount: 1 } })
+          );
+        }
+      }
       persistSingleSceneAsset(scene, independentDataUrl);
       return independentDataUrl;
     },
@@ -1247,6 +1279,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       negativePrompt,
       outfitPrompt,
       persistSingleSceneAsset,
+      saveToGalleryOnGenerate,
       seedLocked,
       seedValue,
       settings,
@@ -1267,7 +1300,11 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     setNotice(null);
     try {
       await runLanaSingleScene(scene, ctrl.signal);
-      setNotice(`${scene.label} 장면 에셋을 생성해 캐릭터에 바로 저장했습니다.`);
+      setNotice(
+        saveToGalleryOnGenerate
+          ? `${scene.label} 장면 에셋을 생성해 캐릭터 전용 에셋과 갤러리에 함께 저장했습니다.`
+          : `${scene.label} 장면 에셋을 생성해 캐릭터에 바로 저장했습니다.`
+      );
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
         setNotice(`${scene.label} 장면 생성을 중단했습니다.`);
@@ -1308,7 +1345,9 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       setNotice(
         abortedByUserRef.current || ctrl.signal.aborted
           ? `장면 생성을 중단했습니다 · 완성된 ${doneCount}장 보존됨`
-          : `${selectedChar.name}의 장면 에셋 ${doneCount}장을 생성해 저장했습니다.`
+          : saveToGalleryOnGenerate
+            ? `${selectedChar.name}의 장면 에셋 ${doneCount}장을 캐릭터 전용 에셋과 갤러리에 함께 저장했습니다.`
+            : `${selectedChar.name}의 장면 에셋 ${doneCount}장을 생성해 저장했습니다.`
       );
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
@@ -1650,7 +1689,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
 
       {/* Slim Header */}
       <header className="kora-header pt-[var(--safe-top)] px-3 sm:px-4 shrink-0 z-20">
-        <div className="h-[54px] max-w-4xl mx-auto flex items-center justify-between gap-2">
+        <div className="h-[54px] max-w-6xl xl:max-w-[1320px] mx-auto flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             {onBack && (
               <button
@@ -1690,7 +1729,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
 
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto px-3 sm:px-4 pt-3 pb-[max(2.5rem,var(--safe-bottom))]">
-        <div className="max-w-4xl mx-auto space-y-4">
+        <div className="max-w-6xl xl:max-w-[1320px] mx-auto space-y-4">
           {/* Missing Lana Guidance Banner */}
           {!lanaInstalled && (
             <section
@@ -1854,7 +1893,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     value={importScope}
                     disabled={busy}
                     onChange={(e) => setImportScope(e.target.value as AssetStudioImportScope)}
-                    className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-semibold text-[var(--kora-text)]"
+                    className="kora-input w-full min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs font-semibold text-[var(--kora-text)]"
                   >
                     {IMPORT_SCOPE_OPTIONS.filter(
                       (opt) => showSensitive || opt.value !== 'extended'
@@ -1871,7 +1910,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     data-testid="asset-studio-export-json"
                     disabled={busy}
                     onClick={() => void handleExportTemplateJson()}
-                    className="kora-btn-glass min-h-[44px] px-2.5 rounded-xl text-xs font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-45"
+                    className="kora-btn-glass min-h-[44px] min-w-0 overflow-hidden px-2.5 rounded-xl text-xs font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-45"
                   >
                     <Download className="w-3.5 h-3.5 shrink-0" />
                     <span>내보내기</span>
@@ -1881,7 +1920,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     data-testid="asset-studio-import-json"
                     disabled={busy}
                     onClick={() => jsonFileInputRef.current?.click()}
-                    className="kora-btn-glass min-h-[44px] px-2.5 rounded-xl text-xs font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-45"
+                    className="kora-btn-glass min-h-[44px] min-w-0 overflow-hidden px-2.5 rounded-xl text-xs font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-45"
                   >
                     <Upload className="w-3.5 h-3.5 shrink-0" />
                     <span>불러오기</span>
@@ -1891,7 +1930,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     data-testid="asset-studio-json-modal-btn"
                     disabled={busy}
                     onClick={handleOpenJsonModal}
-                    className="kora-btn-glass min-h-[44px] px-2.5 rounded-xl text-xs font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-45"
+                    className="kora-btn-glass min-h-[44px] min-w-0 overflow-hidden px-2.5 rounded-xl text-xs font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-45"
                   >
                     <Code2 className="w-3.5 h-3.5 shrink-0" />
                     <span>JSON 편집</span>
@@ -1968,7 +2007,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   value={negativePrompt}
                   disabled={busy}
                   onChange={(e) => setNegativePrompt(e.target.value)}
-                  className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                  className="kora-input w-full min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs text-[var(--kora-text)]"
                 />
               </div>
 
@@ -2010,7 +2049,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                         const parsed = parseInt(e.target.value, 10);
                         if (Number.isFinite(parsed) && parsed >= 0) setSeedValue(parsed);
                       }}
-                      className="kora-input flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-mono text-[var(--kora-text)] disabled:opacity-50"
+                      className="kora-input flex-1 min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs font-mono text-[var(--kora-text)] disabled:opacity-50"
                     />
                     <button
                       type="button"
@@ -2083,7 +2122,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     생성 시 갤러리에도 함께 저장
                   </span>
                   <p className="text-[12px] text-[var(--kora-text-muted)]">
-                    꺼두면 갤러리 목록을 채우지 않고 캐릭터 전용 에셋에만 깔끔하게 저장됩니다. (켜도 갤러리 삭제 시 캐릭터 표정은 유지됩니다)
+                    표정과 장면 에셋을 생성할 때 통합 갤러리에도 함께 보관합니다. 꺼두면 캐릭터 전용 에셋에만 저장되며, 갤러리에서 삭제해도 캐릭터 에셋은 유지됩니다.
                   </p>
                 </div>
                 <button
@@ -2163,7 +2202,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     value={normalAiRequest}
                     onChange={(e) => setNormalAiRequest(e.target.value)}
                     placeholder="예: 수채화 애니풍, 단정한 교복, 밝고 섬세한 일반 표정 강조"
-                    className="kora-input w-full sm:flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                    className="kora-input w-full sm:flex-1 min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs text-[var(--kora-text)]"
                   />
                   <button
                     type="button"
@@ -2205,21 +2244,21 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                       value={newCustomKey}
                       onChange={(e) => setNewCustomKey(e.target.value)}
                       placeholder="표정 키 (예: smug_wink)"
-                      className="kora-input min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                      className="kora-input min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs text-[var(--kora-text)]"
                     />
                     <input
                       type="text"
                       value={newCustomLabel}
                       onChange={(e) => setNewCustomLabel(e.target.value)}
                       placeholder="표시 이름 (예: 도도한 미소)"
-                      className="kora-input min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                      className="kora-input min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs text-[var(--kora-text)]"
                     />
                     <input
                       type="text"
                       value={newCustomTags}
                       onChange={(e) => setNewCustomTags(e.target.value)}
                       placeholder="영문 표정 태그 (예: smug grin, tilted head)"
-                      className="kora-input min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                      className="kora-input min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs text-[var(--kora-text)]"
                     />
                   </div>
                   <div className="flex justify-end gap-1.5">
@@ -2338,7 +2377,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     value={extendedAiRequest}
                     onChange={(e) => setExtendedAiRequest(e.target.value)}
                     placeholder="예: 은은한 달빛, 실크 홈웨어, 몽환적이고 친밀한 눈빛 강조"
-                    className="kora-input w-full sm:flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                    className="kora-input w-full sm:flex-1 min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs text-[var(--kora-text)]"
                   />
                   <button
                     type="button"
@@ -2404,7 +2443,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     value={customMoodTags}
                     onChange={(e) => setCustomMoodTags(e.target.value)}
                     placeholder="커스텀 의상·조명 영문 태그 입력 (예: silk nightgown, moonlight window glow)"
-                    className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                    className="kora-input w-full min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs text-[var(--kora-text)]"
                   />
                 )}
               </div>
@@ -2705,7 +2744,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     value={sceneAiRequest}
                     onChange={(e) => setSceneAiRequest(e.target.value)}
                     placeholder="예: 비 오는 골목 우산 씬, 노을 지는 방파제, 밤 도서관 등 일상 장면 구성"
-                    className="kora-input w-full sm:flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                    className="kora-input w-full sm:flex-1 min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs text-[var(--kora-text)]"
                   />
                   <button
                     type="button"
@@ -2745,21 +2784,21 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                       value={newSceneName}
                       onChange={(e) => setNewSceneName(e.target.value)}
                       placeholder="장면 키 · 예: scene_sunset_walk"
-                      className="kora-input min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                      className="kora-input min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs text-[var(--kora-text)]"
                     />
                     <input
                       type="text"
                       value={newSceneLabel}
                       onChange={(e) => setNewSceneLabel(e.target.value)}
                       placeholder="장면 이름 · 예: 노을 산책길"
-                      className="kora-input min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                      className="kora-input min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs text-[var(--kora-text)]"
                     />
                     <input
                       type="text"
                       value={newScenePrompt}
                       onChange={(e) => setNewScenePrompt(e.target.value)}
                       placeholder="영문 장면 프롬프트"
-                      className="kora-input min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs text-[var(--kora-text)]"
+                      className="kora-input min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs text-[var(--kora-text)]"
                     />
                   </div>
                   <div className="flex justify-end gap-2">
@@ -2859,7 +2898,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                                 )
                               }
                               placeholder="영문 장면 프롬프트 입력"
-                              className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-mono text-[var(--kora-text)]"
+                              className="kora-input w-full min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-xs font-mono text-[var(--kora-text)]"
                             />
                           </div>
 
@@ -2976,7 +3015,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                 aria-label="JSON 반영 범위"
                 value={importScope}
                 onChange={(e) => setImportScope(e.target.value as AssetStudioImportScope)}
-                className="kora-input min-h-[44px] flex-1 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-[var(--kora-text)]"
+                className="kora-input min-h-[44px] flex-1 px-3.5 py-[11px] leading-[20px] rounded-xl text-xs font-semibold text-[var(--kora-text)]"
               >
                 {IMPORT_SCOPE_OPTIONS.filter(
                   (opt) => showSensitive || opt.value !== 'extended'
@@ -3010,7 +3049,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
               <button
                 type="button"
                 onClick={() => setJsonModalOpen(false)}
-                className="kora-btn-glass min-h-[42px] px-3.5 rounded-xl text-xs font-semibold text-[var(--kora-text-secondary)] whitespace-nowrap"
+                className="kora-btn-glass min-h-[42px] min-w-0 overflow-hidden px-3.5 rounded-xl text-xs font-semibold text-[var(--kora-text-secondary)] whitespace-nowrap"
               >
                 취소
               </button>
@@ -3021,7 +3060,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   const ok = applyTemplateFromRawJson(jsonDraftText, '붙여넣은 JSON 템플릿');
                   if (ok) setJsonModalOpen(false);
                 }}
-                className="min-h-[42px] px-4 rounded-xl bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold whitespace-nowrap"
+                className="min-h-[42px] min-w-0 overflow-hidden px-4 rounded-xl bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold whitespace-nowrap"
               >
                 선택 범위 적용
               </button>
@@ -3065,7 +3104,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
               <button
                 type="button"
                 onClick={() => setDeleteConfirmTarget(null)}
-                className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap"
+                className="kora-btn-glass min-h-[42px] min-w-0 overflow-hidden px-3 rounded-xl text-xs font-semibold whitespace-nowrap"
               >
                 취소
               </button>
@@ -3077,7 +3116,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   if (target.kind === 'scene') executeDeleteSceneAsset(target.key);
                   else executeDeleteExpressionCut(target.key);
                 }}
-                className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-danger)] text-[var(--kora-accent-ink)] text-xs font-bold whitespace-nowrap"
+                className="min-h-[42px] min-w-0 overflow-hidden px-3 rounded-xl bg-[var(--kora-danger)] text-[var(--kora-accent-ink)] text-xs font-bold whitespace-nowrap"
               >
                 영구 삭제
               </button>

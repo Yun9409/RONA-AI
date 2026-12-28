@@ -424,7 +424,7 @@ export const WebUiBrowserPanel: React.FC<WebUiBrowserPanelProps> = ({
         className={
           fullscreen
             ? 'flex-1 flex flex-col min-h-0 gap-2.5'
-            : 'max-w-5xl w-full mx-auto px-3 sm:px-5 py-3 pb-[max(1.5rem,var(--safe-bottom))] space-y-3'
+            : 'max-w-6xl xl:max-w-[1320px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-3 pb-[max(1.5rem,var(--safe-bottom))] space-y-3'
         }
       >
       {/* AI-Specialized Browser Control Card */}
@@ -445,7 +445,7 @@ export const WebUiBrowserPanel: React.FC<WebUiBrowserPanelProps> = ({
                   key={p.id}
                   type="button"
                   onClick={() => handleSelectPreset(p.id)}
-                  className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center justify-center whitespace-nowrap ${
+                  className={`min-h-[38px] min-w-0 overflow-hidden px-3 rounded-xl text-xs font-semibold flex items-center justify-center whitespace-nowrap ${
                     selected
                       ? 'kora-btn-primary'
                       : 'kora-btn-glass text-slate-600 dark:text-slate-200'

@@ -2730,7 +2730,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 <button
                   type="button"
                   onClick={resetAllFilters}
-                  className="kora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  className="kora-btn-primary h-9 min-w-0 overflow-hidden px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
                   <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                   필터 초기화
@@ -2740,7 +2740,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 <button
                   type="button"
                   onClick={onOpenSdStudio}
-                  className="kora-btn-primary h-9 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  className="kora-btn-primary h-9 min-w-0 overflow-hidden px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
                   <Sparkles className="w-3.5 h-3.5 shrink-0" />
                   Lana 열기

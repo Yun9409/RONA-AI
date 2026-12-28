@@ -610,7 +610,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                           onClick={() => onUpdateSettings({ llamaAccelerator: opt.id })}
                           className={`${
                             idx < 3 ? 'col-span-2' : 'col-span-3'
-                          } sm:col-span-1 min-h-[38px] px-2 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap ${
+                          } sm:col-span-1 min-h-[38px] min-w-0 overflow-hidden px-2 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap ${
                             currentAccel === opt.id
                               ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
@@ -690,7 +690,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                           key={opt.id}
                           type="button"
                           onClick={() => onUpdateSettings({ llamaMoeMode: opt.id })}
-                          className={`min-h-[38px] px-2.5 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap ${
+                          className={`min-h-[38px] min-w-0 overflow-hidden px-2.5 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap ${
                             (settings.llamaMoeMode || 'auto') === opt.id
                               ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'

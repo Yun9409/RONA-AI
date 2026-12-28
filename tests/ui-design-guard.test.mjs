@@ -48,6 +48,21 @@ const BG_F8FAFC_DARK_TEXT_REGEX =
 const MULTI_COLUMN_REGEX =
   /(?<![A-Za-z0-9_-])(?:(?:sm|md|lg|xl|2xl|max-[a-z]+):)?columns-[2-9]\b/g;
 
+const AI_PROSE_RULES = [
+  { label: '~에 있어(서)', regex: /에\s*있어서|에\s*있어(?=\s|[.,])/g },
+  { label: '~와/과 관련하여', regex: /[와과]\s*관련하여/g },
+  { label: '~에 기반하여', regex: /에\s*기반하여/g },
+  { label: '이중 피동', regex: /되어지[는진다졌고며]|지게\s*(?:됩니다|된다|되어)/g },
+  { label: '~에 의해(서)', regex: /에\s*의해(?:서)?/g },
+  { label: '단순한 X를 넘어', regex: /단순한\s+[^.,\n]{1,20}넘어/g },
+  { label: '~하는 것이 가능', regex: /하는\s*것이\s*가능/g },
+  { label: '~할 수 있도록 해줍니다', regex: /할\s*수\s*있도록\s*(?:해\s*줍니다|해줍니다)/g },
+  { label: '과장 수식어', regex: /(?:혁신적|획기적|압도적|궁극의|최강의|차세대)/g },
+  { label: '번역투 버즈워드', regex: /(?:심리스|레버리지|패러다임)/g },
+  { label: 'AI 결산 상투어', regex: /(?:시사하는\s*바|주목할\s*만|주목할\s*점은|결론적으로|요약하자면|정리하자면|이를\s*통해)/g },
+  { label: '직역 은유', regex: /(?:잠재력[을를]?\s*잠금\s*해제|(?:의미|통찰|교훈)[을를]\s*길어\s*올리|(?:마음|시선|생각)[을를]\s*포개)/g },
+];
+
 const TECH_ATTR_REGEX =
   /\b(?:className|data-testid|href|src|id|key)\s*=\s*(?:"[^"]*"|'[^']*'|\{(?:[^{}]|\{[^{}]*\})*\})/g;
 const URL_LITERAL_REGEX = /https?:\/\/[^\s'"`)}]+/gi;
@@ -393,6 +408,48 @@ function isSafeF8fafcLine(lines, idx, ext, cssDarkLines, darkPaletteLines) {
   return false;
 }
 
+export function findAiProseMatches(line) {
+  const scrubbed = line.replace(TECH_ATTR_REGEX, ' ').replace(URL_LITERAL_REGEX, ' ');
+  const found = new Set();
+  const candidateSegments = [];
+
+  STRING_LITERAL_REGEX.lastIndex = 0;
+  let strMatch;
+  while ((strMatch = STRING_LITERAL_REGEX.exec(scrubbed)) !== null) {
+    candidateSegments.push(strMatch[0]);
+  }
+  JSX_BETWEEN_TAGS_REGEX.lastIndex = 0;
+  let jsxMatch;
+  while ((jsxMatch = JSX_BETWEEN_TAGS_REGEX.exec(scrubbed)) !== null) {
+    candidateSegments.push(jsxMatch[1]);
+  }
+  const trimmed = scrubbed.trim();
+  if (
+    trimmed &&
+    !CODE_DECL_PREFIX_REGEX.test(trimmed) &&
+    !trimmed.includes('=>') &&
+    !/=\s/.test(trimmed) &&
+    !/\($/.test(trimmed) &&
+    !trimmed.startsWith('{') &&
+    !trimmed.startsWith('}') &&
+    !trimmed.startsWith('<') &&
+    !trimmed.startsWith('//')
+  ) {
+    candidateSegments.push(trimmed);
+  }
+
+  for (const segment of candidateSegments) {
+    for (const rule of AI_PROSE_RULES) {
+      rule.regex.lastIndex = 0;
+      if (rule.regex.test(segment)) {
+        found.add(rule.label);
+      }
+    }
+  }
+
+  return [...found];
+}
+
 function findForbiddenCopyMatches(line) {
   const scrubbed = line.replace(TECH_ATTR_REGEX, ' ').replace(URL_LITERAL_REGEX, ' ');
   const found = new Set();
@@ -517,6 +574,7 @@ const results = {
   tinyFont: [],
   standaloneLightHex: [],
   multiColumn: [],
+  aiProse: [],
 };
 
 for (const filePath of files) {
@@ -542,6 +600,10 @@ for (const filePath of files) {
       const parens = findParenLabelMatches(line);
       if (parens.length > 0) {
         results.parenLabel.push({ file: relPath, line: idx + 1, tokens: parens, snippet });
+      }
+      const aiProseHits = findAiProseMatches(line);
+      if (aiProseHits.length > 0) {
+        results.aiProse.push({ file: relPath, line: idx + 1, tokens: aiProseHits, snippet });
       }
     }
 
@@ -577,7 +639,7 @@ for (const filePath of files) {
 console.log(`=== RONA UI Design Guard (${isStrict ? 'strict' : 'report'}) ===`);
 console.log(`스캔 경로: ${path.relative(process.cwd(), srcRoot) || 'src'} (대상 파일 ${files.length}개)`);
 console.log(
-  `요약: UI 금지어=${results.forbiddenCopy.length} | 괄호 라벨=${results.parenLabel.length} | 초소형 폰트=${results.tinyFont.length} | #F8FAFC 단독=${results.standaloneLightHex.length} | columns-[2-9]=${results.multiColumn.length}`
+  `요약: UI 금지어=${results.forbiddenCopy.length} | 괄호 라벨=${results.parenLabel.length} | 초소형 폰트=${results.tinyFont.length} | #F8FAFC 단독=${results.standaloneLightHex.length} | columns-[2-9]=${results.multiColumn.length} | AI 문체=${results.aiProse.length}`
 );
 
 printCategoryReport('1. UI 금지어 (.tsx/.jsx)', results.forbiddenCopy, isStrict && results.forbiddenCopy.length > 0);
@@ -589,6 +651,7 @@ printCategoryReport(
   isStrict && results.standaloneLightHex.length > 0
 );
 printCategoryReport('5. 세로 채우기 columns-[2-9]', results.multiColumn, isStrict && results.multiColumn.length > 0);
+printCategoryReport('6. AI 문체 · 번역투 · 과장 수식어 (.tsx/.jsx)', results.aiProse, isStrict && results.aiProse.length > 0);
 
 const strictFailures = [];
 if (results.forbiddenCopy.length > 0) strictFailures.push(`UI 금지어(${results.forbiddenCopy.length})`);
@@ -596,12 +659,13 @@ if (results.parenLabel.length > 0) strictFailures.push(`괄호 라벨(${results.
 if (results.tinyFont.length > 0) strictFailures.push(`초소형 폰트(${results.tinyFont.length})`);
 if (results.standaloneLightHex.length > 0) strictFailures.push(`#F8FAFC 단독(${results.standaloneLightHex.length})`);
 if (results.multiColumn.length > 0) strictFailures.push(`columns-[2-9](${results.multiColumn.length})`);
+if (results.aiProse.length > 0) strictFailures.push(`AI 문체(${results.aiProse.length})`);
 
 if (isStrict) {
   if (strictFailures.length > 0) {
     console.error(`\n[STRICT FAIL] 해결 필요한 위반 항목: ${strictFailures.join(', ')}`);
     process.exitCode = 1;
   } else {
-    console.log('\n[STRICT PASS] 금지어 · 괄호 라벨 · 초소형 폰트 · columns-[2-9] · #F8FAFC 단독 하드코딩 0건');
+    console.log('\n[STRICT PASS] 금지어 · 괄호 라벨 · 초소형 폰트 · columns-[2-9] · #F8FAFC 단독 하드코딩 · AI 문체 0건');
   }
 }

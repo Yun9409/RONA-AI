@@ -412,7 +412,7 @@ export const ChatStyleSettingsView: React.FC<{
                       aria-selected={active}
                       data-testid={`chat-palette-tab-${modeOpt.id}`}
                       onClick={() => setEditingPaletteMode(modeOpt.id)}
-                      className={`min-h-[42px] px-3 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap ${
+                      className={`min-h-[42px] min-w-0 overflow-hidden px-3 rounded-lg text-[13px] font-semibold transition-colors whitespace-nowrap ${
                         active
                           ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                           : 'text-[var(--kora-text-secondary)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
@@ -601,7 +601,7 @@ export const ChatStyleSettingsView: React.FC<{
                     type="button"
                     data-testid={`settings-chat-view-${opt.id}`}
                     onClick={() => onUpdateSettings({ chatViewMode: opt.id })}
-                    className={`min-h-[42px] px-2.5 sm:px-3 rounded-xl text-[12.5px] sm:text-[13px] font-semibold transition-colors whitespace-nowrap ${
+                    className={`min-h-[42px] min-w-0 overflow-hidden px-2.5 sm:px-3 rounded-xl text-[12.5px] sm:text-[13px] font-semibold transition-colors whitespace-nowrap ${
                       chatViewMode === opt.id
                         ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-muted)]'
@@ -666,7 +666,7 @@ export const ChatStyleSettingsView: React.FC<{
                     key={opt.id}
                     type="button"
                     onClick={() => onUpdateSettings({ chatBubbleWidth: opt.id })}
-                    className={`min-h-[42px] px-3 rounded-xl text-[13px] font-semibold transition-colors whitespace-nowrap ${
+                    className={`min-h-[42px] min-w-0 overflow-hidden px-3 rounded-xl text-[13px] font-semibold transition-colors whitespace-nowrap ${
                       (settings.chatBubbleWidth || 'normal') === opt.id
                         ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-muted)]'

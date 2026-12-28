@@ -154,43 +154,65 @@ function hasRealSpeechChars(text: string): boolean {
  */
 export function splitTextWithProsodyPauses(
   rawText: string,
-  options: {
-    pauseScale?: number;
-    maxSegmentChars?: number;
-    splitOnPunctShift?: boolean;
-    minPunctShiftChars?: number;
-    skipSplitWithinChars?: number;
-  } = {}
+  options:
+    | number
+    | {
+        pauseScale?: number;
+        maxSegmentChars?: number;
+        splitOnPunctShift?: boolean;
+        splitOnEllipsis?: boolean;
+        minPunctShiftChars?: number;
+        skipSplitWithinChars?: number;
+      } = {}
 ): ProsodySegment[] {
+  const opts = typeof options === 'number' ? { pauseScale: options } : options;
   const cleaned = stripEmotionTags(rawText).replace(/\s+/g, ' ').trim();
   if (!cleaned || !hasRealSpeechChars(cleaned)) return [];
 
+  const splitOnEllipsis = opts.splitOnEllipsis !== false;
+  const effectiveSkipLimit =
+    typeof opts.skipSplitWithinChars === 'number' &&
+    Number.isFinite(opts.skipSplitWithinChars) &&
+    opts.skipSplitWithinChars > 0
+      ? opts.skipSplitWithinChars
+      : !splitOnEllipsis &&
+          typeof opts.maxSegmentChars === 'number' &&
+          Number.isFinite(opts.maxSegmentChars) &&
+          opts.maxSegmentChars > 0
+        ? opts.maxSegmentChars
+        : 0;
+
+  if (effectiveSkipLimit > 0 && !splitOnEllipsis && cleaned.length <= effectiveSkipLimit) {
+    return [{ text: cleaned, pauseAfterMs: 0, boundaryKind: 'none' }];
+  }
   if (
-    typeof options.skipSplitWithinChars === 'number' &&
-    Number.isFinite(options.skipSplitWithinChars) &&
-    options.skipSplitWithinChars > 0 &&
-    cleaned.length <= options.skipSplitWithinChars
+    typeof opts.skipSplitWithinChars === 'number' &&
+    Number.isFinite(opts.skipSplitWithinChars) &&
+    opts.skipSplitWithinChars > 0 &&
+    cleaned.length <= opts.skipSplitWithinChars
   ) {
     return [{ text: cleaned, pauseAfterMs: 0, boundaryKind: 'none' }];
   }
 
   const pauseScale =
-    typeof options.pauseScale === 'number' && Number.isFinite(options.pauseScale)
-      ? clamp(options.pauseScale, 0.8, 1.3)
+    typeof opts.pauseScale === 'number' && Number.isFinite(opts.pauseScale)
+      ? clamp(opts.pauseScale, 0.8, 1.3)
       : 1.0;
-  const splitOnPunctShift = options.splitOnPunctShift === true;
+  const splitOnPunctShift = opts.splitOnPunctShift === true;
   const minPunctShiftChars =
-    typeof options.minPunctShiftChars === 'number' && Number.isFinite(options.minPunctShiftChars)
-      ? Math.max(0, Math.round(options.minPunctShiftChars))
+    typeof opts.minPunctShiftChars === 'number' && Number.isFinite(opts.minPunctShiftChars)
+      ? Math.max(0, Math.round(opts.minPunctShiftChars))
       : 25;
 
   // Match prosody break points:
-  // 1) Ellipsis (... or …) followed by more text
+  // 1) Optional ellipsis (... or …) when splitOnEllipsis !== false
   // 2) Em-dash / double hyphen (— or --)
   // 3) Optional exclamation/question shift (! or ? followed by whitespace) when explicitly enabled
-  const boundaryRe = splitOnPunctShift
-    ? /(\.{3,}|…+|—|--|[!?]+)(?=\s*[^\s])/g
-    : /(\.{3,}|…+|—|--)(?=\s*[^\s])/g;
+  const boundaryParts: string[] = [];
+  if (splitOnEllipsis) boundaryParts.push('\\.{3,}', '…+');
+  boundaryParts.push('—', '--');
+  if (splitOnPunctShift) boundaryParts.push('[!?]+');
+  const boundaryRe = new RegExp(`(${boundaryParts.join('|')})(?=\\s*[^\\s])`, 'g');
 
   const rawParts: Array<{ text: string; kind: ProsodySegment['boundaryKind']; basePause: number }> = [];
   let cursor = 0;
@@ -291,14 +313,43 @@ export function buildOnDeviceDirectTtsSegments(
   const baseSegs = splitTextWithProsodyPauses(cleaned, {
     pauseScale: options.pauseScale,
     splitOnPunctShift: false,
+    splitOnEllipsis: false,
     minPunctShiftChars: 25,
   });
+
+  const fallbackSplitWithinLimit = (text: string, maxChars: number): string[] => {
+    const out: string[] = [];
+    let rest = text.trim();
+    while (rest.length > maxChars) {
+      const slice = rest.slice(0, maxChars);
+      let cut = -1;
+      for (const re of [/[.!?…]\s+/g, /,\s+/g, /\s+/g]) {
+        let lastEnd = -1;
+        let match: RegExpExecArray | null;
+        while ((match = re.exec(slice)) !== null) {
+          lastEnd = match.index + match[0].length;
+        }
+        if (lastEnd >= Math.floor(maxChars * 0.4)) {
+          cut = lastEnd;
+          break;
+        }
+      }
+      if (cut <= 0) cut = maxChars;
+      const head = rest.slice(0, cut).trim();
+      if (head) out.push(head);
+      rest = rest.slice(cut).trim();
+    }
+    if (rest) out.push(rest);
+    return out;
+  };
 
   const packed: ProsodySegment[] = [];
   const pushPiece = (seg: ProsodySegment) => {
     const subChunks =
-      seg.text.length > limit && options.splitChunks
-        ? options.splitChunks(seg.text, limit)
+      seg.text.length > limit
+        ? options.splitChunks
+          ? options.splitChunks(seg.text, limit)
+          : fallbackSplitWithinLimit(seg.text, limit)
         : [seg.text];
     subChunks.forEach((chunkText, idx) => {
       const trimmed = chunkText.trim();

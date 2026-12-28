@@ -781,14 +781,14 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
             <button
               type="button"
               onClick={onOpenModels}
-              className="kora-btn-tonal h-8 w-full px-3 rounded-full text-xs font-semibold flex items-center justify-center whitespace-nowrap"
+              className="kora-btn-tonal h-8 w-full min-w-0 overflow-hidden px-3 rounded-full text-xs font-semibold flex items-center justify-center whitespace-nowrap"
             >
               로컬 모델
             </button>
             <button
               type="button"
               onClick={onOpenSettings}
-              className="kora-btn-glass h-8 w-full px-3 rounded-full text-xs font-semibold flex items-center justify-center whitespace-nowrap"
+              className="kora-btn-glass h-8 w-full min-w-0 overflow-hidden px-3 rounded-full text-xs font-semibold flex items-center justify-center whitespace-nowrap"
             >
               API 설정
             </button>
@@ -1375,7 +1375,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
         )}
         <div className="flex items-end gap-2">
           <textarea
-            rows={2}
+            rows={1}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -1389,7 +1389,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
                 ? '검토 카드에서 수정하고 싶은 부분만 말씀해 주세요...'
                 : '만들고 싶은 캐릭터, 세계관, 로어북 방향을 자유롭게 입력해 주세요...'
             }
-            className="kora-input flex-1 min-w-0 rounded-2xl p-3 text-xs sm:text-sm leading-relaxed resize-none"
+            className="kora-input flex-1 min-w-0 min-h-[44px] max-h-32 rounded-2xl px-3.5 py-[11px] text-sm leading-[20px] resize-none"
           />
           <button
             type="button"

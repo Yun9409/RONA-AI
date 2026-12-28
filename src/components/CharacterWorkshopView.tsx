@@ -132,6 +132,7 @@ import {
 import { PresetSamplingEditor } from './PresetSamplingEditor';
 import { WorkshopLorebookList } from './WorkshopLorebookList';
 import { WorkshopCopilotTab } from './WorkshopCopilotTab';
+import { KOREAN_NATURAL_PROSE_GUIDELINE } from '../utils/koreanProseGuidelines';
 import {
   buildCopilotApplyFeedback,
   type CopilotLoreProposal,
@@ -908,6 +909,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
       const sys = [
         '당신은 다인 그룹 롤플레잉(그룹 채팅)용 세계관 및 공유 로어북 전문 작가입니다.',
         '모든 캐릭터가 함께 공유할 수 있는 세계관 설정과 로어북 항목을 반드시 유효한 JSON 객체 하나로만 출력하세요.',
+        KOREAN_NATURAL_PROSE_GUIDELINE,
         STRICT_JSON_OBJECT_OUTPUT_RULE,
         '스키마: {"name":"세계관 이름","description":"세계관 핵심 개요(3~5문장)","scenario":"그룹 캐릭터들이 함께 모이는 기본 시나리오","lorebook":[{"name":"항목 제목","keys":["키워드1","키워드2"],"content":"상세 설정 본문","alwaysActive":false}]}',
       ].join('\n');
@@ -969,6 +971,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
       const sys = [
         '당신은 다인 그룹 채팅용 공유 로어북 작가입니다.',
         '현재 세계관에 자연스럽게 이어지는 새 공유 로어북 항목을 JSON 배열로만 출력하세요.',
+        KOREAN_NATURAL_PROSE_GUIDELINE,
         STRICT_JSON_ARRAY_OUTPUT_RULE,
         '스키마: [{"name":"항목 제목","keys":["키워드1","키워드2"],"content":"상세 설정 본문","alwaysActive":false}]',
       ].join('\n');
@@ -1732,6 +1735,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
       '당신은 RisuAI · SillyTavern 캐릭터 카드 및 로어북 전문 작가이자 정밀 편집자입니다.',
       modeRules,
       DETAILED_PROFILE_WRITING_RULES,
+      KOREAN_NATURAL_PROSE_GUIDELINE,
       `출력 언어: ${targetLang} (단, visualAppearance와 visualOutfits[].prompt는 이미지 모델용 영문 태그로 유지하고, 사용자가 다른 언어를 지정했다면 사용자 요청을 따르세요.)`,
       '대사와 지문에서는 {{char}}, {{user}} 매크로를 자연스럽게 유지·활용하세요.',
       STRICT_JSON_OBJECT_OUTPUT_RULE,
@@ -1995,6 +1999,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
             '- <previous_value>가 있더라도 그대로 베끼지 말고 새로운 구상·표현으로 다시 생성하세요.',
           ].join('\n'),
       `기본 언어: ${targetLang} (단, <user_request>나 <current_value>에서 다른 언어를 원하면 그에 맞추세요.)`,
+      KOREAN_NATURAL_PROSE_GUIDELINE,
       '절대 설명, 머리말("수정 결과:" 등), 마크다운 코드블록(```)을 붙이지 말고 해당 항목에 바로 들어갈 결과 텍스트만 출력하세요.',
     ].join('\n\n');
 
@@ -2731,6 +2736,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
     const sys = [
       '당신은 롤플레잉 세계관 로어북 설계자입니다.',
       '요청한 주제에 맞는 로어북 항목들을 반드시 유효한 JSON 배열로만 출력하세요.',
+      KOREAN_NATURAL_PROSE_GUIDELINE,
       STRICT_JSON_ARRAY_OUTPUT_RULE,
       '형식: [{"name":"항목 제목","keys":["트리거키워드1","키워드2"],"content":"상세 세계관 설정","alwaysActive":false}]',
     ].join('\n');
@@ -2809,6 +2815,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
       mode === 'edit'
         ? '작업 모드: [AI 수정] — <current_value>의 기존 로어북 본문을 <user_request>에 맞춰 정확히 수정하고, 무관한 설정은 유지하세요.'
         : '작업 모드: [재생성] — 항목 제목, 트리거 키워드, <user_request>를 바탕으로 새롭고 입체적인 로어북 본문을 처음부터 다시 작성하세요.',
+      KOREAN_NATURAL_PROSE_GUIDELINE,
       '설명이나 코드블록 없이 로어북 본문 텍스트만 출력하세요.',
     ].join('\n\n');
 
@@ -3194,7 +3201,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
         className="hidden"
       />
 
-      <div className="max-w-5xl mx-auto px-3 sm:px-6 pt-3 pb-[max(5rem,var(--safe-bottom))] space-y-4">
+      <div className="max-w-6xl xl:max-w-[1320px] mx-auto px-3 sm:px-6 lg:px-8 pt-3 pb-[max(5rem,var(--safe-bottom))] space-y-4">
         {/* Compact Top Context Bar */}
         <section className="rona-glass-card rounded-2xl p-3 space-y-2">
           <div className="flex flex-col sm:flex-row sm:items-center gap-2">
@@ -3202,7 +3209,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
               value={activeChar.id}
               onChange={(e) => onSelectChar(e.target.value)}
               aria-label="편집할 캐릭터 선택"
-              className="kora-input w-full sm:flex-1 sm:min-w-[150px] h-9 px-3 rounded-xl text-sm font-semibold text-[var(--kora-text)]"
+              className="kora-input w-full sm:flex-1 sm:min-w-[150px] min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-sm font-semibold text-[var(--kora-text)]"
             >
               {characters.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -3216,7 +3223,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                 <button
                   type="button"
                   onClick={onOpenQuickModelRouting}
-                  className="kora-btn-glass kora-press h-9 w-full sm:w-auto px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                  className="kora-btn-glass kora-press min-h-[44px] w-full sm:w-auto px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0 overflow-hidden"
                   title="모델 · 기능 빠른 전환"
                 >
                   <Sliders className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
@@ -3226,7 +3233,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
               <button
                 type="button"
                 onClick={handleCreateNewChar}
-                className="kora-btn-glass h-9 w-full sm:w-auto px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                className="kora-btn-glass min-h-[44px] w-full sm:w-auto px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0 overflow-hidden"
               >
                 <UserPlus className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
                 <span className="truncate">새 캐릭터</span>
@@ -3235,7 +3242,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
               <button
                 type="button"
                 onClick={() => setManageMenuOpen(true)}
-                className="kora-btn-glass h-9 w-full sm:w-auto px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                className="kora-btn-glass min-h-[44px] w-full sm:w-auto px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-[var(--kora-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0 overflow-hidden"
                 title="가져오기 · 내보내기 · 번역 · 프리셋 · RAG 관리"
               >
                 <MoreVertical className="w-3.5 h-3.5 shrink-0" />
@@ -3245,7 +3252,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenChat}
-                className="kora-btn-primary h-9 w-full sm:w-auto px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                className="kora-btn-primary min-h-[44px] w-full sm:w-auto px-2.5 sm:px-3.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 overflow-hidden"
               >
                 <MessageSquare className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">채팅 열기</span>
@@ -3444,11 +3451,11 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
             <section className="kora-surface rounded-2xl p-4 space-y-4">
               <div className="flex flex-col sm:flex-row gap-4">
                 {/* Avatar Picker */}
-                <div className="flex sm:flex-col items-center gap-3 shrink-0 sm:w-32">
+                <div className="flex sm:flex-col items-center gap-3 shrink-0 sm:w-52 md:w-56 min-w-0">
                   <button
                     type="button"
                     onClick={() => setGalleryPickerMode('avatar')}
-                    className="kora-glass-tile w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden flex items-center justify-center hover:border-[#3B9EFF]/60 transition-colors shrink-0"
+                    className="kora-glass-tile w-24 h-24 sm:w-32 sm:h-32 rounded-2xl overflow-hidden flex items-center justify-center hover:border-[#3B9EFF]/60 transition-colors shrink-0"
                     title="통합 갤러리에서 아바타 선택"
                   >
                     {activeChar.avatar ? (
@@ -3465,23 +3472,23 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                       </div>
                     )}
                   </button>
-                  <div className="flex flex-col gap-1.5 flex-1 sm:flex-none sm:w-full min-w-0">
+                  <div className="flex flex-col gap-2 flex-1 sm:flex-none w-full min-w-0">
                     <button
                       type="button"
                       onClick={() => setGalleryPickerMode('avatar')}
-                      className="h-9 px-2.5 rounded-xl border border-[#3B9EFF]/45 bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] hover:bg-[#3B9EFF]/20 text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
+                      className="w-full min-w-0 overflow-hidden min-h-[42px] px-3 rounded-xl border border-[#3B9EFF]/45 bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] hover:bg-[#3B9EFF]/20 text-[12px] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                     >
                       <Images className="w-3.5 h-3.5 shrink-0" />
-                      RONA 갤러리에서 선택
+                      <span className="truncate">RONA 갤러리에서 선택</span>
                     </button>
-                    <div className={`grid ${activeChar.avatar ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5`}>
+                    <div className={`grid ${activeChar.avatar ? 'grid-cols-2' : 'grid-cols-1'} gap-2 w-full min-w-0`}>
                       <button
                         type="button"
                         onClick={() => avatarInputRef.current?.click()}
-                        className="kora-btn-glass h-9 px-2.5 rounded-xl text-[12px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap"
+                        className="kora-btn-glass w-full min-w-0 overflow-hidden min-h-[42px] px-2.5 rounded-xl text-[12px] font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap"
                       >
-                        <Upload className="w-3 h-3 shrink-0" />
-                        기기 파일
+                        <Upload className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">기기 파일</span>
                       </button>
                       {activeChar.avatar && (
                         <button
@@ -3489,9 +3496,9 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                           onClick={() =>
                             updateCharField({ avatar: '', avatarPosition: undefined })
                           }
-                          className="kora-btn-glass h-9 px-2.5 rounded-xl text-[12px] text-slate-500 hover:text-rose-500 flex items-center justify-center whitespace-nowrap"
+                          className="kora-btn-glass w-full min-w-0 overflow-hidden min-h-[42px] px-2.5 rounded-xl text-[12px] text-slate-500 hover:text-rose-500 flex items-center justify-center whitespace-nowrap"
                         >
-                          제거
+                          <span className="truncate">제거</span>
                         </button>
                       )}
                     </div>
@@ -3499,34 +3506,36 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setAvatarPosModalOpen(true)}
-                        className="kora-btn-glass h-9 px-2.5 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap"
+                        className="kora-btn-glass w-full min-w-0 overflow-hidden min-h-[42px] px-3 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap"
                       >
-                        <Sliders className="w-3 h-3 text-[#3B9EFF] shrink-0" />
-                        위치 조정
+                        <Sliders className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                        <span className="truncate">위치 조정</span>
                       </button>
                     )}
                     {activeChar.avatar && (
-                      <MlKitImageDescribeButton
-                        imageDataUrl={activeChar.avatar}
-                        settings={settings}
-                        models={models}
-                        compact
-                        label="아바타 외형 추출"
-                        onDescribed={(desc) => {
-                          const prevDesc = (activeChar.description || '').trim();
-                          const nextDesc = prevDesc
-                            ? `${prevDesc}\n\n[외형 · 의상 묘사]\n${desc}`
-                            : `[외형 · 의상 묘사]\n${desc}`;
-                          updateCharField({
-                            description: nextDesc,
-                            ...(activeChar.visualAppearance?.trim()
-                              ? {}
-                              : { visualAppearance: desc }),
-                          });
-                          setNotice('아바타 이미지에서 온디바이스 외형 묘사를 추출해 설정에 반영했습니다.');
-                        }}
-                        onNotice={(m) => setErrorMsg(m)}
-                      />
+                      <div className="w-full min-w-0 overflow-hidden">
+                        <MlKitImageDescribeButton
+                          imageDataUrl={activeChar.avatar}
+                          settings={settings}
+                          models={models}
+                          compact
+                          label="아바타 외형 추출"
+                          onDescribed={(desc) => {
+                            const prevDesc = (activeChar.description || '').trim();
+                            const nextDesc = prevDesc
+                              ? `${prevDesc}\n\n[외형 · 의상 묘사]\n${desc}`
+                              : `[외형 · 의상 묘사]\n${desc}`;
+                            updateCharField({
+                              description: nextDesc,
+                              ...(activeChar.visualAppearance?.trim()
+                                ? {}
+                                : { visualAppearance: desc }),
+                            });
+                            setNotice('아바타 이미지에서 온디바이스 외형 묘사를 추출해 설정에 반영했습니다.');
+                          }}
+                          onNotice={(m) => setErrorMsg(m)}
+                        />
+                      </div>
                     )}
                   </div>
                 </div>
@@ -3645,7 +3654,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   updateCharField({ worldviewId: e.target.value || undefined })
                 }
                 aria-label="캐릭터에 연결할 공유 세계관 선택"
-                className="kora-input w-full h-10 px-3 rounded-2xl text-xs font-semibold"
+                className="kora-input w-full min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-2xl text-xs font-semibold"
               >
                 <option value="">연결된 공유 세계관 없음</option>
                 {worldviews.map((w) => (
@@ -3994,7 +4003,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                                 updateCharField({ visualOutfits: next });
                               }}
                               placeholder="의상 이름 (예: 교복, 드레스)"
-                              className="kora-input flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                              className="kora-input flex-1 min-w-0 min-h-[44px] px-3 py-[11px] leading-[20px] rounded-lg text-xs text-slate-900 dark:text-slate-100"
                             />
                             <button
                               type="button"
@@ -4255,21 +4264,21 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     value={userPoseOverride}
                     onChange={(e) => setUserPoseOverride(e.target.value)}
                     placeholder="포즈 · 표정 (최우선, 예: dynamic action pose)"
-                    className="kora-input h-9 px-2.5 rounded-lg text-xs text-slate-900 dark:text-white"
+                    className="kora-input min-h-[44px] px-3 py-[11px] leading-[20px] rounded-lg text-xs text-slate-900 dark:text-white"
                   />
                   <input
                     type="text"
                     value={userBgOverride}
                     onChange={(e) => setUserBgOverride(e.target.value)}
                     placeholder="배경 · 장소 (최우선, 예: rocky canyon)"
-                    className="kora-input h-9 px-2.5 rounded-lg text-xs text-slate-900 dark:text-white"
+                    className="kora-input min-h-[44px] px-3 py-[11px] leading-[20px] rounded-lg text-xs text-slate-900 dark:text-white"
                   />
                   <input
                     type="text"
                     value={userVisualExtra}
                     onChange={(e) => setUserVisualExtra(e.target.value)}
                     placeholder="추가 키워드 / RAG 쿼리 (예: 야간 조명, 외투)"
-                    className="kora-input h-9 px-2.5 rounded-lg text-xs text-slate-900 dark:text-white"
+                    className="kora-input min-h-[44px] px-3 py-[11px] leading-[20px] rounded-lg text-xs text-slate-900 dark:text-white"
                   />
                 </div>
 
@@ -4794,7 +4803,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                         value={activeWorldview.name}
                         onChange={(e) => updateWorldviewField({ name: e.target.value })}
                         placeholder="예: 낡은 등대 마을, 심야 라운지"
-                        className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl text-sm text-slate-900 dark:text-[#E3E3E3]"
+                        className="kora-input w-full min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-2xl text-sm text-slate-900 dark:text-[#E3E3E3]"
                       />
                     </label>
                     <label className="block space-y-1">
@@ -4806,7 +4815,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                         value={activeWorldview.scenario}
                         onChange={(e) => updateWorldviewField({ scenario: e.target.value })}
                         placeholder="인물들이 함께 모이는 상황·분위기"
-                        className="kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl text-sm text-slate-900 dark:text-[#E3E3E3]"
+                        className="kora-input w-full min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-2xl text-sm text-slate-900 dark:text-[#E3E3E3]"
                       />
                     </label>
                   </div>
@@ -4887,13 +4896,13 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     value={worldAiTopic}
                     onChange={(e) => setWorldAiTopic(e.target.value)}
                     placeholder="예: 각자 사연을 지닌 인물들이 드나드는 항구 도시의 야간 쉼터"
-                    className="kora-input w-full sm:flex-1 min-w-0 min-h-[44px] px-3.5 py-2.5 rounded-2xl text-xs sm:text-sm text-slate-900 dark:text-[#E3E3E3]"
+                    className="kora-input w-full sm:flex-1 min-w-0 min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-2xl text-xs sm:text-sm text-slate-900 dark:text-[#E3E3E3]"
                   />
                   <select
                     value={worldAiLoreCount}
                     onChange={(e) => setWorldAiLoreCount(Number(e.target.value))}
                     aria-label="생성할 공유 로어북 수"
-                    className="kora-input min-h-[44px] px-3.5 py-2.5 rounded-2xl text-xs"
+                    className="kora-input min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-2xl text-xs"
                   >
                     {[2, 3, 4, 5, 6].map((n) => (
                       <option key={n} value={n}>
@@ -5391,7 +5400,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     value={translateTargetLang}
                     onChange={(e) => setTranslateTargetLang(e.target.value as CardTranslateLang)}
                     aria-label="번역 대상 언어"
-                    className="kora-input h-10 px-3 rounded-xl text-xs font-medium min-w-0"
+                    className="kora-input min-h-[44px] px-3 py-[11px] leading-[20px] rounded-xl text-xs font-medium min-w-0"
                   >
                     <option value="auto">
                       앱 언어 자동 · {appLanguageToTargetName(settings.language)}
@@ -5439,7 +5448,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     value={activePreset?.id || ''}
                     onChange={(e) => onSelectPreset(e.target.value)}
                     aria-label="전역 RisuP 프리셋 선택"
-                    className="kora-input flex-1 min-w-0 h-9 px-2.5 rounded-xl text-xs"
+                    className="kora-input flex-1 min-w-0 min-h-[44px] px-3 py-[11px] leading-[20px] rounded-xl text-xs"
                   >
                     <option value="">프리셋 사용 안 함 (끄기)</option>
                     {presets.map((p) => (
@@ -5483,7 +5492,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     aria-label="캐릭터 공방 커스텀 에이전트 선택"
                     value={activeWorkshopAgentId}
                     onChange={(e) => handleSelectWorkshopAgent(e.target.value)}
-                    className="kora-input w-full h-9 px-2.5 rounded-xl text-xs"
+                    className="kora-input w-full min-h-[44px] px-3 py-[11px] leading-[20px] rounded-xl text-xs"
                   >
                     <option value="">사용 안 함 (기본 공방 AI)</option>
                     {customAgents.map((ag) => (
@@ -5572,7 +5581,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                         value={ragTestQuery}
                         onChange={(e) => setRagTestQuery(e.target.value)}
                         placeholder="RAG 검색 테스트 쿼리..."
-                        className="kora-input flex-1 min-w-[160px] h-8 px-2.5 rounded-lg text-xs"
+                        className="kora-input flex-1 min-w-[160px] min-h-[44px] px-3 py-[11px] leading-[20px] rounded-lg text-xs"
                       />
                       <button
                         type="button"

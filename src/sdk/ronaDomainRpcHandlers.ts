@@ -43,6 +43,7 @@ import {
 import { parseCharacterFile } from '../utils/fileParsers';
 import { downloadBlobCrossPlatform } from '../utils/nativeFileDownload';
 import { applyPresetSampling, extractJsonFromLlm } from '../utils/presetUtils';
+import { KOREAN_NATURAL_PROSE_GUIDELINE } from '../utils/koreanProseGuidelines';
 import {
   buildCopilotSystemPrompt,
   buildCopilotUserPrompt,
@@ -2949,15 +2950,15 @@ export async function handleDomainExtensionRpc(
           return { handled: true, result: { ok: false, error: '코파일럿 요청 내용이 비어 있습니다.' } };
         }
 
-        let sysPrompt = '당신은 한국어 캐릭터 카드 제작 전문가입니다. 마크다운 코드블록 없이 지시된 형식으로만 응답하세요.';
+        let sysPrompt = `당신은 한국어 캐릭터 카드 제작 전문가입니다. 마크다운 코드블록 없이 지시된 형식으로만 응답하세요.\n\n${KOREAN_NATURAL_PROSE_GUIDELINE}`;
         if (mode === 'character_draft') {
           sysPrompt =
-            '당신은 롤플레이 캐릭터 카드 제작 전문가입니다. 반드시 유효한 단일 JSON 객체로만 출력하세요. 키: name, subtitle, personality, description, scenario, firstMessage, visualAppearance, tags(문자열 배열).';
+            `당신은 롤플레이 캐릭터 카드 제작 전문가입니다. 반드시 유효한 단일 JSON 객체로만 출력하세요. 키: name, subtitle, personality, description, scenario, firstMessage, visualAppearance, tags(문자열 배열).\n\n${KOREAN_NATURAL_PROSE_GUIDELINE}`;
         } else if (mode === 'lorebook') {
           sysPrompt =
-            '당신은 세계관 로어북 제작 전문가입니다. 반드시 유효한 단일 JSON 배열로만 출력하세요. 각 원소 키: name, keys(문자열 배열), content, alwaysActive(boolean), priority(number).';
+            `당신은 세계관 로어북 제작 전문가입니다. 반드시 유효한 단일 JSON 배열로만 출력하세요. 각 원소 키: name, keys(문자열 배열), content, alwaysActive(boolean), priority(number).\n\n${KOREAN_NATURAL_PROSE_GUIDELINE}`;
         } else if (mode === 'enhance_field') {
-          sysPrompt = `당신은 캐릭터 카드 문장 편집자입니다. 대상 항목(${targetField})에 바로 붙여 넣을 완성된 본문 텍스트만 깔끔하게 출력하세요.`;
+          sysPrompt = `당신은 캐릭터 카드 문장 편집자입니다. 대상 항목(${targetField})에 바로 붙여 넣을 완성된 본문 텍스트만 깔끔하게 출력하세요.\n\n${KOREAN_NATURAL_PROSE_GUIDELINE}`;
         }
 
         const contextSnippet = currentChar?.name

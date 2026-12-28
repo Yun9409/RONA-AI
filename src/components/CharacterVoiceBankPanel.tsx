@@ -991,7 +991,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
           onChange={(e) => handleSampleTextChange(e.target.value)}
           onBlur={() => persistPreviewSample(sampleText)}
           placeholder="미리듣기할 한국어 테스트 문장을 입력하세요"
-          className="kora-input w-full px-3 py-2 rounded-xl text-xs leading-relaxed text-slate-900 dark:text-slate-100 resize-y"
+          className="kora-input w-full px-3.5 py-[11px] rounded-xl text-xs leading-[20px] text-slate-900 dark:text-slate-100 resize-y"
         />
       </div>
 
@@ -1015,7 +1015,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
             value={elApiKey}
             onChange={(e) => setElApiKey(e.target.value)}
             placeholder="ElevenLabs API 키 입력"
-            className="kora-input sm:col-span-5 min-h-[44px] px-3.5 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-slate-100"
+            className="kora-input sm:col-span-5 min-h-[44px] px-3.5 py-[11px] leading-[20px] rounded-xl text-[13px] text-slate-900 dark:text-slate-100"
           />
           <select
             aria-label="ElevenLabs 기본 모델"
@@ -1025,7 +1025,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                 elevenLabsModelId: e.target.value as ElevenLabsModelChoice,
               })
             }
-            className="kora-input sm:col-span-4 min-h-[44px] px-3 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-slate-100"
+            className="kora-input sm:col-span-4 min-h-[44px] px-3 py-[11px] leading-[20px] rounded-xl text-[13px] text-slate-900 dark:text-slate-100"
           >
             {ELEVENLABS_MODEL_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
@@ -1110,7 +1110,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                   value={elSearchQuery}
                   onChange={(e) => setElSearchQuery(e.target.value)}
                   placeholder="보이스 이름 검색"
-                  className="kora-input w-full h-8 pl-8 pr-2.5 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                  className="kora-input w-full min-h-[44px] pl-8 pr-3 py-[11px] leading-[20px] rounded-lg text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -1283,14 +1283,14 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                 value={stagedName}
                 onChange={(e) => setStagedName(e.target.value)}
                 placeholder="보이스 표시 이름"
-                className="kora-input h-9 px-3 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                className="kora-input min-h-[44px] px-3 py-[11px] leading-[20px] rounded-lg text-xs text-slate-900 dark:text-slate-100"
               />
               <input
                 type="text"
                 value={stagedPromptText}
                 onChange={(e) => setStagedPromptText(e.target.value)}
                 placeholder="샘플 한국어 대본 · 비워두면 자동 받아쓰기"
-                className="kora-input h-9 px-3 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                className="kora-input min-h-[44px] px-3 py-[11px] leading-[20px] rounded-lg text-xs text-slate-900 dark:text-slate-100"
               />
             </div>
 
@@ -1353,14 +1353,14 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                 value={elHistoryId}
                 onChange={(e) => setElHistoryId(e.target.value)}
                 placeholder="기록 ID"
-                className="kora-input h-9 px-3 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                className="kora-input min-h-[44px] px-3 py-[11px] leading-[20px] rounded-lg text-xs text-slate-900 dark:text-slate-100"
               />
               <input
                 type="text"
                 value={elVoiceId}
                 onChange={(e) => setElVoiceId(e.target.value)}
                 placeholder="보이스 ID"
-                className="kora-input h-9 px-3 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+                className="kora-input min-h-[44px] px-3 py-[11px] leading-[20px] rounded-lg text-xs text-slate-900 dark:text-slate-100"
               />
             </div>
             <div className="flex justify-end">
@@ -1524,7 +1524,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
             onChange={(e) =>
               patchProfile({ mode: e.target.value as CharacterVoiceProfile['mode'] })
             }
-            className="kora-input w-full h-9 px-2.5 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+            className="kora-input w-full min-h-[44px] px-3 py-[11px] leading-[20px] rounded-lg text-xs text-slate-900 dark:text-slate-100"
           >
             <option value="inherit">전역 기본 따르기</option>
             <option value="cloned_voice">등록된 복제 보이스</option>
@@ -1549,7 +1549,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                 patchProfile({ readNarration: next.readNarration, quoteFilter: next.quoteFilter });
               }
             }}
-            className="kora-input w-full h-9 px-2.5 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+            className="kora-input w-full min-h-[44px] px-3 py-[11px] leading-[20px] rounded-lg text-xs text-slate-900 dark:text-slate-100"
           >
             <option value="inherit">전역 설정 따르기</option>
             {READING_SCOPE_OPTIONS.map((opt) => (
@@ -1573,7 +1573,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                 supertonicSpeakerId: Number(e.target.value),
               })
             }
-            className="kora-input w-full h-9 px-2.5 rounded-lg text-xs text-slate-900 dark:text-slate-100"
+            className="kora-input w-full min-h-[44px] px-3 py-[11px] leading-[20px] rounded-lg text-xs text-slate-900 dark:text-slate-100"
           >
             {SPEAKER_OPTIONS.map((sp) => (
               <option key={sp.id} value={sp.id}>
@@ -1631,7 +1631,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
             onChange={(e) =>
               patchProfile({ elevenLabsModelId: e.target.value as ElevenLabsModelChoice })
             }
-            className="kora-input min-h-[44px] px-3 py-2.5 rounded-xl text-[13px] text-slate-900 dark:text-slate-100"
+            className="kora-input min-h-[44px] px-3 py-[11px] leading-[20px] rounded-xl text-[13px] text-slate-900 dark:text-slate-100"
           >
             {ELEVENLABS_MODEL_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
@@ -1804,6 +1804,7 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
                         aria-label={`${emo.labelKo} 감정 음성 선택`}
                         value={selectedValue}
                         onChange={(e) => handleAssignExistingVoice(emo.key, e.target.value)}
+                        data-compact-input="true"
                         className="kora-input h-8 px-2 rounded-lg text-[12px] text-slate-800 dark:text-slate-100 max-w-[165px]"
                       >
                         <option value="">기본 목소리 사용</option>

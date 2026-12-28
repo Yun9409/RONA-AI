@@ -373,7 +373,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
                   type="button"
                   disabled={!prefs.enabled}
                   onClick={() => saveRonaSyncPrefs({ syncMode: mode.id })}
-                  className={`min-h-[42px] px-3 rounded-lg text-[12.5px] font-semibold transition-colors whitespace-nowrap disabled:opacity-50 ${
+                  className={`min-h-[42px] min-w-0 overflow-hidden px-3 rounded-lg text-[12.5px] font-semibold transition-colors whitespace-nowrap disabled:opacity-50 ${
                     active
                       ? 'bg-[#3B9EFF] text-white shadow-xs'
                       : 'text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10'

@@ -2901,20 +2901,27 @@ export function buildLocalChangesFromSnapshot(
       );
     }
     if (typeof snap.showSensitiveContent === 'boolean') {
-      const displayPrefsTs =
+      const explicitDisplayPrefsTs =
         typeof snap.displayPrefsUpdatedAt === 'number' && snap.displayPrefsUpdatedAt > 0
           ? snap.displayPrefsUpdatedAt
-          : loadDisplayPrefsUpdatedAt() || LEGACY_ENTITY_BASELINE_TS;
-      pushEntity(
-        'presets',
-        'display-prefs:active',
-        null,
-        {
-          kind: 'displayPrefs',
-          showSensitiveContent: snap.showSensitiveContent,
-        },
-        displayPrefsTs
-      );
+          : loadDisplayPrefsUpdatedAt();
+      const hasUserToggle = explicitDisplayPrefsTs > LEGACY_ENTITY_BASELINE_TS;
+      // 사용자가 실제로 토글한 적이 없는 미수정 기본값(showSensitiveContent: false)은 허브에 푸시하지 않습니다.
+      if (snap.showSensitiveContent === true || hasUserToggle) {
+        const displayPrefsTs = hasUserToggle
+          ? explicitDisplayPrefsTs
+          : LEGACY_ENTITY_BASELINE_TS + 1;
+        pushEntity(
+          'presets',
+          'display-prefs:active',
+          null,
+          {
+            kind: 'displayPrefs',
+            showSensitiveContent: snap.showSensitiveContent,
+          },
+          displayPrefsTs
+        );
+      }
     }
   }
 
@@ -3811,6 +3818,19 @@ export async function applyPulledRecordsToLocal(
             continue;
           }
           if (typeof rawObj.showSensitiveContent === 'boolean') {
+            const localEffectiveShowSensitive =
+              pulledShowSensitiveContent !== undefined
+                ? pulledShowSensitiveContent
+                : Boolean(snap.showSensitiveContent);
+            const isIncomingUnmodifiedDefaultFalse =
+              rawObj.showSensitiveContent === false && recUpdatedAt <= LEGACY_ENTITY_BASELINE_TS;
+            if (isIncomingUnmodifiedDefaultFalse) {
+              if (localEffectiveShowSensitive) {
+                localWonKeySet.add(recKey);
+                delete syncedHashes[recKey];
+              }
+              continue;
+            }
             pulledShowSensitiveContent = rawObj.showSensitiveContent;
           }
           if (recUpdatedAt > pulledDisplayPrefsTs) {

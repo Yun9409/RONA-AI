@@ -2986,7 +2986,7 @@ export default function App() {
       !isEchoSuppressed()
     ) {
       touchDisplayPrefsUpdatedAt();
-      scheduleAutoSyncPush();
+      scheduleAutoSyncPush(true);
     }
     const next = { ...prev, ...patch };
     latestSettingsRef.current = next;
@@ -3019,7 +3019,8 @@ export default function App() {
       'pcServerSdLlmEncoderId' in patch ||
       'pcServerSdUpscalerModel' in patch ||
       'sdStudio' in patch ||
-      'activeLoras' in patch;
+      'activeLoras' in patch ||
+      'showSensitiveContent' in patch;
     if (isCriticalStudioPatch) {
       window.setTimeout(() => {
         flushAllPendingPersistedWrites();
@@ -5881,7 +5882,6 @@ export default function App() {
                   navigateToTab('hw_accel');
                 }}
                 onOpenModelHub={openModelHubWithContext}
-                onOpenVoiceStudio={() => navigateToTab('voice_studio')}
                 onOpenPresets={() => navigateToTab('presets')}
                 onOpenPersonas={() => navigateToTab('personas')}
                 cartridges={cartridges}

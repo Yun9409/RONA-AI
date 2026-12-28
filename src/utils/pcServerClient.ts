@@ -1453,6 +1453,38 @@ function joinPrompt(prefix: string, text: string): string {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+export interface PcServerLoraRequestItem {
+  id?: string;
+  path?: string;
+  name?: string;
+  weight: number;
+  enabled: true;
+}
+
+export function buildPcServerLoraPayload(
+  activeLoras?: EngineSettings['activeLoras']
+): PcServerLoraRequestItem[] {
+  return (activeLoras || [])
+    .filter((l) => {
+      if (!l || l.enabled === false) return false;
+      const w = Number(l.weight);
+      return Number.isFinite(w) && w !== 0;
+    })
+    .map((l) => {
+      const rawPath = (l.filePath || '').trim();
+      const rawId = (l.id || '').trim();
+      const serverCatalogId =
+        rawId.startsWith('loras:') && rawId.length > 'loras:'.length ? rawId : '';
+      const ref = serverCatalogId || rawPath;
+      return {
+        ...(ref ? { id: ref, path: ref } : {}),
+        name: l.name,
+        weight: Number(l.weight),
+        enabled: true as const,
+      };
+    });
+}
+
 export async function generatePcServerImage(
   settings: EngineSettings,
   params: GenerateImageParams
@@ -1484,23 +1516,7 @@ export async function generatePcServerImage(
     controlNetImageDataUrl: params.sdControlNetImageDataUrl,
     ipAdapterImageDataUrl: params.sdIpAdapterImageDataUrl,
   });
-  const loras = (settings.activeLoras || [])
-    .filter((l) => {
-      if (!l || l.enabled === false) return false;
-      const w = Number(l.weight);
-      return Number.isFinite(w) && w !== 0;
-    })
-    .map((l) => {
-      const rawPath = (l.filePath || '').trim();
-      const rawId = (l.id || '').trim();
-      const ref = rawPath || (rawId.startsWith('loras:') ? rawId : '');
-      return {
-        ...(ref ? { id: ref, path: ref } : {}),
-        name: l.name,
-        weight: Number(l.weight),
-        enabled: true,
-      };
-    });
+  const loras = buildPcServerLoraPayload(settings.activeLoras);
   const resolvedFlowShift =
     typeof sd.advancedSampling?.flowShift === 'number' && Number.isFinite(sd.advancedSampling.flowShift)
       ? sd.advancedSampling.flowShift

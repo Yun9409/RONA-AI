@@ -266,14 +266,14 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
         <section className="space-y-1.5">
           <h2 className="px-1 text-xs font-semibold text-[var(--kora-text-muted)] flex items-center gap-1.5">
             <Zap className="w-3.5 h-3.5 text-[var(--kora-accent-text)]" />
-            <span>이미지 생성 · PC GPU 가속</span>
+            <span>이미지 생성 전용 · PC GPU 가속</span>
           </h2>
           <div className="rona-glass-card rounded-xl divide-y divide-[var(--kora-border)] overflow-hidden">
             <div className="px-3.5 py-3 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <p className="text-[13px] font-medium text-[var(--kora-text)]">
-                    어텐션 가속
+                    이미지 생성 전용 어텐션 가속
                   </p>
                   <span
                     className={`px-2 py-0.5 rounded-full text-[12px] font-semibold font-mono whitespace-nowrap ${
@@ -286,7 +286,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
                   </span>
                 </div>
                 <select
-                  aria-label="어텐션 가속"
+                  aria-label="이미지 생성 전용 어텐션 가속"
                   data-testid="hw-accel-sage-attn-select"
                   value={attnMode}
                   disabled={!pcConfigured || sageBusy}
@@ -323,7 +323,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
                 })}
               </div>
               <p className="text-[12px] text-[var(--kora-text-muted)] leading-snug">
-                GPU 환경에서는 SageAttention 계열이 기본 적용되며, PC 서버 설정과 양방향으로 즉시 연동됩니다.
+                이미지 생성 전용 가속 설정이며 LLM 대화 추론에는 적용되지 않습니다. GPU 환경에서는 SageAttention 계열이 기본 적용되며 PC 서버 설정과 양방향으로 즉시 연동됩니다.
               </p>
               {!pcConfigured && (
                 <p className="text-[12px] text-[var(--kora-text-muted)] leading-snug">

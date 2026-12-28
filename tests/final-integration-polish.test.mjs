@@ -120,7 +120,7 @@ describe('RONA 최종 통합 작업(구조·UI·모델허브·공방 코파일�
     assert.ok(launcherSrc.includes('data-testid="home-pin-editor-modal"'));
   });
 
-  it('4) 설정 첫 화면은 9개 하위 메뉴 행으로 통일되고, 시작 화면 설정은 삭제되었으며, 프로필 편집은 페르소나 화면에 위치한다', () => {
+  it('4) 설정 첫 화면은 보이스 스튜디오를 제외한 8개 하위 메뉴 행으로 통일되고, 시작 화면 설정은 삭제되었으며, 프로필 편집은 페르소나 화면에 위치한다', () => {
     const settingsHomeSrc = readFileSync(
       path.join(repoRoot, 'src', 'components', 'settings', 'SettingsHomeView.tsx'),
       'utf8'
@@ -139,7 +139,6 @@ describe('RONA 최종 통합 작업(구조·UI·모델허브·공방 코파일�
       'AI 모델 설정',
       'PC 연결 · 서버',
       '기기 성능 · 하드웨어 가속',
-      '보이스 설정',
       '고급 설정',
       '네트워크 · 권한',
       '테마 · 기본 설정',
@@ -148,6 +147,9 @@ describe('RONA 최종 통합 작업(구조·UI·모델허브·공방 코파일�
     ]) {
       assert.ok(settingsHomeSrc.includes(label), `설정 첫 화면에 '${label}' 메뉴가 있어야 합니다.`);
     }
+    assert.equal(settingsHomeSrc.includes('보이스 스튜디오'), false);
+    assert.equal(settingsHomeSrc.includes('보이스 설정'), false);
+    assert.equal(settingsHomeSrc.includes('data-settings-row="voice"'), false);
     assert.equal(settingsHomeSrc.includes('프로필 편집'), false);
     assert.equal(settingsHomeSrc.includes('시작 화면'), false);
     assert.equal(settingsSubSrc.includes('시작 화면'), false);

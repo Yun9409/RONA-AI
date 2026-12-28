@@ -4,7 +4,6 @@ import {
   ChevronRight,
   Cpu,
   HardDrive,
-  Mic,
   Palette,
   Server,
   Shield,
@@ -22,7 +21,6 @@ import { loadMiniAppAllowAllOrigins } from './MiniAppPermissionsView';
 export type SettingsSubview =
   | 'home'
   | 'inference'
-  | 'voice'
   | 'advanced'
   | 'permissions'
   | 'theme_general'
@@ -32,7 +30,6 @@ export type SettingsSubview =
 interface SettingsHomeViewProps {
   settings: EngineSettings;
   modelSummary: string;
-  voiceSummary: string;
   installedMiniAppCount: number;
   variant?: 'list' | 'sidebar';
   activeSubview?: SettingsSubview;
@@ -40,13 +37,11 @@ interface SettingsHomeViewProps {
   onNavigateSubview: (view: SettingsSubview) => void;
   onOpenServerHub?: () => void;
   onOpenHwAccel?: () => void;
-  onOpenVoiceStudio?: () => void;
 }
 
 export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
   settings,
   modelSummary,
-  voiceSummary,
   installedMiniAppCount,
   variant = 'list',
   activeSubview,
@@ -54,7 +49,6 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
   onNavigateSubview,
   onOpenServerHub,
   onOpenHwAccel,
-  onOpenVoiceStudio,
 }) => {
   const isSidebar = variant === 'sidebar';
   const rowCls = (key: SettingsSubview) =>
@@ -139,7 +133,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
       </header>
       )}
 
-      {/* Clean Unified Submenu List (9 Top-Level Navigation Rows Only) */}
+      {/* Clean Unified Submenu List (8 Top-Level Navigation Rows Only) */}
       <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
         <div className={isSidebar ? 'p-3' : 'max-w-2xl md:max-w-[960px] mx-auto px-4 md:px-8 pt-4 pb-[max(2.5rem,var(--safe-bottom))]'}>
           <nav
@@ -222,34 +216,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
               </button>
             )}
 
-            {/* 4. 보이스 스튜디오 > */}
-            <button
-              type="button"
-              data-settings-row="voice"
-              onClick={() => {
-                if (onOpenVoiceStudio) {
-                  onOpenVoiceStudio();
-                } else {
-                  onNavigateSubview('voice');
-                }
-              }}
-              className={`${rowCls('voice')} ${isSidebar ? 'rounded-xl' : ''}`}
-            >
-              <div className="flex items-center gap-3 min-w-0 flex-1">
-                <Mic className="w-4 h-4 text-pink-400 shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
-                    보이스 스튜디오
-                  </p>
-                  <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
-                    {voiceSummary ? `${voiceSummary} · 보이스 스튜디오에서 관리` : '보이스 스튜디오 열기'}
-                  </p>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
-            </button>
-
-            {/* 5. 고급 설정 > */}
+            {/* 4. 고급 설정 > */}
             <button
               type="button"
               data-settings-row="advanced"
@@ -270,7 +237,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
               <ChevronRight className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
             </button>
 
-            {/* 6. 네트워크 · 권한 > */}
+            {/* 5. 네트워크 · 권한 > */}
             <button
               type="button"
               data-settings-row="permissions"
@@ -292,7 +259,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
               <ChevronRight className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
             </button>
 
-            {/* 7. 테마 · 기본 설정 > */}
+            {/* 6. 테마 · 기본 설정 > */}
             <button
               type="button"
               data-settings-row="theme_general"
@@ -314,7 +281,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
               <ChevronRight className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
             </button>
 
-            {/* 8. 채팅 출력 스타일 > */}
+            {/* 7. 채팅 출력 스타일 > */}
             <button
               type="button"
               data-settings-row="chat_style"
@@ -335,7 +302,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
               <ChevronRight className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
             </button>
 
-            {/* 9. 데이터 · 백업 · 업데이트 > */}
+            {/* 8. 데이터 · 백업 · 업데이트 > */}
             <button
               type="button"
               data-settings-row="data_backup"

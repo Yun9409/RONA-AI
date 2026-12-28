@@ -10,7 +10,6 @@ import type {
 } from '../types/studio';
 import type { ModelHubLaunchContext } from '../utils/modelHubAndComfy';
 import { getInstalledRonaModules, subscribeRonaModules } from '../sdk/ronaExtensionStore';
-import { getEffectiveVoiceRouting } from '../utils/unifiedVoiceRouter';
 import { isMmprojModelFile } from '../utils/onDeviceLifecycle';
 import { isSdVaultModelPath } from '../utils/sdStudioHelpers';
 import { useOverlayBackHandler } from '../utils/backNavigation';
@@ -23,7 +22,6 @@ import {
   ThemeGeneralSettingsView,
 } from './settings/SettingsSubViews';
 import { InferenceEquipView, resolveCurrentRuntimeMode } from './settings/InferenceEquipView';
-import { VoiceSimpleSettingsView } from './settings/VoiceSimpleSettingsView';
 import { MiniAppPermissionsView } from './settings/MiniAppPermissionsView';
 import { AdvancedCompactSettingsView } from './settings/AdvancedCompactSettingsView';
 
@@ -58,7 +56,6 @@ interface EngineSettingsViewProps {
   onOpenHwAccel?: () => void;
   onOpenModelHub?: (ctx: ModelHubLaunchContext) => void;
   onOpenQuickModelRouting?: () => void;
-  onOpenVoiceStudio?: () => void;
   onOpenPresets?: () => void;
   onOpenPersonas?: () => void;
   cartridges?: KoraCartridge[];
@@ -125,7 +122,6 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   onOpenServerHub,
   onOpenHwAccel,
   onOpenModelHub,
-  onOpenVoiceStudio,
   onOpenPresets,
   onOpenPersonas,
   cartridges = [],
@@ -210,20 +206,6 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     return '모델을 선택해 주세요';
   }, [settings, models]);
 
-  const voiceSummary = useMemo(() => {
-    const vr = getEffectiveVoiceRouting(settings);
-    if (vr.ttsProvider === 'ondevice_zonos3_clone' || vr.ttsProvider === 'pc_zonos3_clone') {
-      return '내 목소리';
-    }
-    if (vr.ttsProvider === 'elevenlabs_direct') {
-      return '일레븐랩스';
-    }
-    const spk = Number.isFinite(vr.supertonicSpeakerId)
-      ? Math.max(0, Math.min(9, Math.round(vr.supertonicSpeakerId)))
-      : 0;
-    return `기본 한국어 목소리 ${spk + 1}`;
-  }, [settings]);
-
   const renderDetailSubview = (targetView: SettingsSubview, embedded: boolean) => {
     if (targetView === 'inference') {
       return (
@@ -241,17 +223,6 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
           onOpenServerHub={onOpenServerHub}
           onOpenPresets={onOpenPresets}
           onOpenProfile={onOpenPersonas}
-          onBack={() => setSubview('home')}
-          embeddedInSplitLayout={embedded}
-        />
-      );
-    }
-
-    if (targetView === 'voice') {
-      return (
-        <VoiceSimpleSettingsView
-          settings={settings}
-          onOpenVoiceStudio={onOpenVoiceStudio}
           onBack={() => setSubview('home')}
           embeddedInSplitLayout={embedded}
         />
@@ -361,13 +332,11 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
               activeSubview={activeSplitView}
               settings={settings}
               modelSummary={modelSummary}
-              voiceSummary={voiceSummary}
               installedMiniAppCount={installedMiniAppCount}
               onBack={onBack}
               onNavigateSubview={setSubview}
               onOpenServerHub={onOpenServerHub}
               onOpenHwAccel={onOpenHwAccel}
-              onOpenVoiceStudio={onOpenVoiceStudio}
             />
           </aside>
           <main className="flex-1 min-w-0 min-h-0 overflow-hidden">
@@ -386,13 +355,11 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     <SettingsHomeView
       settings={settings}
       modelSummary={modelSummary}
-      voiceSummary={voiceSummary}
       installedMiniAppCount={installedMiniAppCount}
       onBack={onBack}
       onNavigateSubview={setSubview}
       onOpenServerHub={onOpenServerHub}
       onOpenHwAccel={onOpenHwAccel}
-      onOpenVoiceStudio={onOpenVoiceStudio}
     />
   );
 };

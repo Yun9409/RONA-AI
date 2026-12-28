@@ -605,21 +605,55 @@ export const DEFAULT_COMPONENT_MANIFEST_URL =
 export const DEFAULT_RISU_OTA_MANIFEST_URL =
   'https://github.com/Yun9409/rona-mod-risu-bridge/releases/download/risu-latest/risu-version.json';
 
+const LEGACY_YUN9409_RISU_MANIFEST_RE =
+  /^https?:\/\/(?:www\.)?(?:github\.com\/Yun9409\/(?!rona-mod-risu-bridge\/)[^/?#]+\/releases\/(?:[^?#]*\/)?|raw\.githubusercontent\.com\/Yun9409\/(?!rona-mod-risu-bridge\/)[^/?#]+\/(?:[^?#]*\/)?)risu-version\.json(?:[?#].*)?$/i;
+
 /**
- * 구버전 설정(localStorage)에 남아 있는 구 RONA-AI/KoraStudio 리포지토리의 risu-latest 주소를
+ * 구버전 설정(localStorage)에 남아 있는 구 Yun9409 리포지토리의 risu-version.json 주소를
  * 현재 공식 rona-mod-risu-bridge 릴리스 매니페스트로 자동 정규화해 RisuAI OTA 무한 다운그레이드 루프를 방지합니다.
  */
 export function normalizeRisuOtaManifestUrl(rawUrl?: string | null): string {
   const trimmed = (rawUrl || '').trim();
   if (!trimmed) return DEFAULT_RISU_OTA_MANIFEST_URL;
-  if (
-    /github\.com\/Yun9409\/(?:RONA-AI|Kora-Studio|KoraStudio)\/releases\/download\/risu-latest\//i.test(
-      trimmed
-    )
-  ) {
+  if (LEGACY_YUN9409_RISU_MANIFEST_RE.test(trimmed)) {
     return DEFAULT_RISU_OTA_MANIFEST_URL;
   }
   return trimmed;
+}
+
+/**
+ * localStorage에 저장된 설정 객체(kora_studio_settings_fast_v1, kora_studio_state_v1)의
+ * 구형 risuOtaManifestUrl을 로드 시점에 영구 교정합니다.
+ */
+export function migrateStoredRisuOtaManifestUrlInStorage(
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null
+): boolean {
+  const store =
+    storage ??
+    (typeof window !== 'undefined' && window.localStorage ? window.localStorage : null);
+  if (!store) return false;
+
+  let mutated = false;
+  const keys = ['kora_studio_settings_fast_v1', 'kora_studio_state_v1'] as const;
+  for (const key of keys) {
+    try {
+      const raw = store.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as { settings?: { risuOtaManifestUrl?: unknown } };
+      if (!parsed || !parsed.settings || typeof parsed.settings !== 'object') continue;
+      const currentUrl = parsed.settings.risuOtaManifestUrl;
+      if (typeof currentUrl !== 'string') continue;
+      const normalized = normalizeRisuOtaManifestUrl(currentUrl);
+      if (normalized !== currentUrl) {
+        parsed.settings.risuOtaManifestUrl = normalized;
+        store.setItem(key, JSON.stringify(parsed));
+        mutated = true;
+      }
+    } catch {
+      // Ignore malformed JSON or storage errors
+    }
+  }
+  return mutated;
 }
 
 const TRUSTED_OTA_HOSTS = new Set<string>([
@@ -1072,11 +1106,19 @@ export async function checkUnifiedPlatformOtaUpdates(options?: {
   const sameRisuSha = isSameRisuSha(currentRisuSha, latestRisuSha);
   const sameRisuBuild =
     !latestRisuBuiltAt || !currentRisuBuiltAt || currentRisuBuiltAt === latestRisuBuiltAt;
+  const currentBuiltMs = currentRisuBuiltAt ? Date.parse(currentRisuBuiltAt) : Number.NaN;
+  const latestBuiltMs = latestRisuBuiltAt ? Date.parse(latestRisuBuiltAt) : Number.NaN;
+  const isRemoteRisuOlder =
+    Boolean(currentRisuBuiltAt && latestRisuBuiltAt) &&
+    (Number.isFinite(currentBuiltMs) && Number.isFinite(latestBuiltMs)
+      ? latestBuiltMs < currentBuiltMs
+      : latestRisuBuiltAt < currentRisuBuiltAt);
   const risuAvailable =
     supportsRisuOta &&
     risuInstalled &&
     Boolean(latestRisuSha) &&
     Boolean(currentRisuSha) &&
+    !isRemoteRisuOlder &&
     (!sameRisuSha || !sameRisuBuild);
 
   return {

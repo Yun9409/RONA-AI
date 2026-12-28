@@ -254,6 +254,10 @@ import {
   resolveOfflineFallbackLlmSettings,
   type PcServerWarningEventDetail,
 } from './utils/pcServerClient';
+import {
+  migrateStoredRisuOtaManifestUrlInStorage,
+  normalizeRisuOtaManifestUrl,
+} from './utils/componentUpdater';
 
 declare global {
   interface Window {
@@ -442,6 +446,9 @@ function migrateLegacyImageSettings(saved: Partial<EngineSettings>): Partial<Eng
   }
   if (typeof patched.comfySelectedWorkflowId !== 'string') {
     patched.comfySelectedWorkflowId = '';
+  }
+  if (typeof patched.risuOtaManifestUrl === 'string') {
+    patched.risuOtaManifestUrl = normalizeRisuOtaManifestUrl(patched.risuOtaManifestUrl);
   }
   return patched;
 }
@@ -1636,6 +1643,7 @@ export default function App() {
   }, [activeWorldviewId, activeGroupId, storageHydrated]);
 
   const [settings, setSettings] = useState<EngineSettings>(() => {
+    migrateStoredRisuOtaManifestUrlInStorage();
     const savedBase = loadSavedState<Partial<EngineSettings>>('settings', {});
     const fastMirror = loadFastSettingsMirror();
     const saved: Partial<EngineSettings> = fastMirror
@@ -1669,6 +1677,7 @@ export default function App() {
           ...DEFAULT_ENGINE_SETTINGS.chatTextColors,
           ...(migratedSaved.chatTextColors || {}),
         },
+        risuOtaManifestUrl: normalizeRisuOtaManifestUrl(migratedSaved.risuOtaManifestUrl),
         llmBaseUrl,
         llmModelName,
         rememberTokens: remember,
@@ -1874,6 +1883,7 @@ export default function App() {
                     ...DEFAULT_ENGINE_SETTINGS.chatTextColors,
                     ...(baseSettings.chatTextColors || {}),
                   },
+                  risuOtaManifestUrl: normalizeRisuOtaManifestUrl(baseSettings.risuOtaManifestUrl),
                   llmAccessToken: prev.llmAccessToken,
                   sdAccessToken: prev.sdAccessToken,
                   imageAccessToken: prev.imageAccessToken,
@@ -4100,7 +4110,7 @@ export default function App() {
               hfToken: prev.hfToken,
               civitaiToken: prev.civitaiToken,
               componentManifestUrl: prev.componentManifestUrl,
-              risuOtaManifestUrl: prev.risuOtaManifestUrl,
+              risuOtaManifestUrl: normalizeRisuOtaManifestUrl(prev.risuOtaManifestUrl),
             },
             importedModels
           )

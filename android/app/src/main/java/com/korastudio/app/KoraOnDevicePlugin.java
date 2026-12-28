@@ -13906,9 +13906,65 @@ public class KoraOnDevicePlugin extends Plugin {
         });
     }
 
+    static final String CANONICAL_RISU_OTA_MANIFEST_URL =
+        "https://github.com/Yun9409/rona-mod-risu-bridge/releases/download/risu-latest/risu-version.json";
+
+    private static final Pattern LEGACY_YUN9409_RISU_MANIFEST_PATTERN = Pattern.compile(
+        "^https?://(?:www\\.)?(?:github\\.com/Yun9409/(?!rona-mod-risu-bridge/)[^/?#]+/releases/(?:[^?#]*/)?|raw\\.githubusercontent\\.com/Yun9409/(?!rona-mod-risu-bridge/)[^/?#]+/(?:[^?#]*/)?)risu-version\\.json(?:[?#].*)?$",
+        Pattern.CASE_INSENSITIVE
+    );
+
+    static String normalizeRisuOtaManifestUrlNative(String rawUrl) {
+        if (rawUrl == null) return "";
+        String trimmed = rawUrl.trim();
+        if (trimmed.isEmpty()) return "";
+        if (LEGACY_YUN9409_RISU_MANIFEST_PATTERN.matcher(trimmed).matches()) {
+            return CANONICAL_RISU_OTA_MANIFEST_URL;
+        }
+        return trimmed;
+    }
+
+    private static long parseIsoEpochMsFlexible(String iso) {
+        if (iso == null) return 0L;
+        String trimmed = iso.trim();
+        if (trimmed.isEmpty()) return 0L;
+        try {
+            return java.time.Instant.parse(trimmed).toEpochMilli();
+        } catch (Throwable ignored) {
+            try {
+                return java.time.OffsetDateTime.parse(trimmed).toInstant().toEpochMilli();
+            } catch (Throwable ignored2) {
+                return 0L;
+            }
+        }
+    }
+
+    static boolean isRemoteRisuBuildOlder(String remoteBuiltAt, String localBuiltAt) {
+        if (remoteBuiltAt == null || localBuiltAt == null) return false;
+        String r = remoteBuiltAt.trim();
+        String l = localBuiltAt.trim();
+        if (r.isEmpty() || l.isEmpty()) return false;
+        long remoteMs = parseIsoEpochMsFlexible(r);
+        long localMs = parseIsoEpochMsFlexible(l);
+        if (remoteMs > 0L && localMs > 0L) {
+            return remoteMs < localMs;
+        }
+        return r.compareTo(l) < 0;
+    }
+
+    static boolean shouldBlockRisuOtaDowngrade(
+        boolean force,
+        boolean installedOnDisk,
+        String remoteBuiltAt,
+        String localBuiltAt
+    ) {
+        return !force && installedOnDisk && isRemoteRisuBuildOlder(remoteBuiltAt, localBuiltAt);
+    }
+
     @PluginMethod
     public void installRisuOtaFromUrl(PluginCall call) {
-        final String manifestUrl = call.getString("manifestUrl", "").trim();
+        final String rawManifestUrl = call.getString("manifestUrl", "").trim();
+        final String manifestUrl = normalizeRisuOtaManifestUrlNative(rawManifestUrl);
         final String currentSha = call.getString("currentSha", "").trim();
         final String currentBuiltAt = call.getString("currentBuiltAt", "").trim();
         final boolean force = safeBool(call, "force", false);
@@ -13956,25 +14012,66 @@ public class KoraOnDevicePlugin extends Plugin {
                     return;
                 }
 
-                // Already on latest version? Fallback to on-disk kora-risu-meta.json if caller did not pass currentSha/currentBuiltAt.
+                // Already on latest version? Always inspect on-disk kora-risu-meta.json to guard against stale callers/downgrades.
                 String effectiveCurrentSha = currentSha;
+                String effectiveCurrentShortSha = effectiveCurrentSha.length() >= 7 ? effectiveCurrentSha.substring(0, 7) : effectiveCurrentSha;
+                String effectiveCurrentCommitDate = "";
+                String effectiveCurrentCommitMessage = "";
                 String effectiveCurrentBuiltAt = currentBuiltAt;
                 boolean installedOnDisk = targetDir.isDirectory() && new File(targetDir, "index.html").isFile();
-                if (installedOnDisk && (effectiveCurrentSha.isEmpty() || effectiveCurrentBuiltAt.isEmpty())) {
+                if (installedOnDisk) {
                     File existingMetaFile = new File(targetDir, "kora-risu-meta.json");
                     if (existingMetaFile.isFile()) {
                         try {
                             JSONObject existingMeta = new JSONObject(readFileUtf8(existingMetaFile));
-                            if (effectiveCurrentSha.isEmpty()) {
-                                effectiveCurrentSha = existingMeta.optString("sha", "").trim();
+                            String diskSha = existingMeta.optString("sha", "").trim();
+                            String diskShortSha = existingMeta.optString(
+                                "shortSha",
+                                diskSha.length() >= 7 ? diskSha.substring(0, 7) : diskSha
+                            ).trim();
+                            String diskCommitDate = existingMeta.optString("commitDate", "");
+                            String diskCommitMessage = existingMeta.optString("commitMessage", "");
+                            String diskBuiltAt = existingMeta.optString("builtAt", "").trim();
+                            boolean diskIsNewer = !diskBuiltAt.isEmpty()
+                                && !effectiveCurrentBuiltAt.isEmpty()
+                                && isRemoteRisuBuildOlder(effectiveCurrentBuiltAt, diskBuiltAt);
+
+                            if (effectiveCurrentSha.isEmpty() || (diskIsNewer && !diskSha.isEmpty())) {
+                                effectiveCurrentSha = diskSha;
                             }
-                            if (effectiveCurrentBuiltAt.isEmpty()) {
-                                effectiveCurrentBuiltAt = existingMeta.optString("builtAt", "").trim();
+                            if (effectiveCurrentShortSha.isEmpty() || (diskIsNewer && !diskShortSha.isEmpty())) {
+                                effectiveCurrentShortSha = diskShortSha;
+                            } else if (effectiveCurrentShortSha.isEmpty() && !effectiveCurrentSha.isEmpty()) {
+                                effectiveCurrentShortSha = effectiveCurrentSha.length() >= 7 ? effectiveCurrentSha.substring(0, 7) : effectiveCurrentSha;
+                            }
+                            if (effectiveCurrentCommitDate.isEmpty() || diskIsNewer) {
+                                effectiveCurrentCommitDate = diskCommitDate;
+                            }
+                            if (effectiveCurrentCommitMessage.isEmpty() || diskIsNewer) {
+                                effectiveCurrentCommitMessage = diskCommitMessage;
+                            }
+                            if (effectiveCurrentBuiltAt.isEmpty() || diskIsNewer) {
+                                effectiveCurrentBuiltAt = diskBuiltAt;
                             }
                         } catch (Exception ignoredMeta) {
                             // Ignore malformed existing metadata and proceed with update
                         }
                     }
+                }
+                if (shouldBlockRisuOtaDowngrade(force, installedOnDisk, builtAt, effectiveCurrentBuiltAt)) {
+                    JSObject ret = new JSObject();
+                    ret.put("ok", true);
+                    ret.put("updated", false);
+                    ret.put("upToDate", true);
+                    ret.put("downgradeBlocked", true);
+                    ret.put("sha", !effectiveCurrentSha.isEmpty() ? effectiveCurrentSha : remoteSha);
+                    ret.put("shortSha", !effectiveCurrentShortSha.isEmpty() ? effectiveCurrentShortSha : shortSha);
+                    ret.put("commitDate", effectiveCurrentCommitDate);
+                    ret.put("commitMessage", effectiveCurrentCommitMessage);
+                    ret.put("builtAt", effectiveCurrentBuiltAt);
+                    ret.put("message", "이미 최신 RisuAI 버전입니다. (구버전 다운그레이드 차단)");
+                    call.resolve(ret);
+                    return;
                 }
                 boolean sameSha = !remoteSha.isEmpty() && !effectiveCurrentSha.isEmpty() && remoteSha.equalsIgnoreCase(effectiveCurrentSha);
                 boolean sameBuild = builtAt.isEmpty() || effectiveCurrentBuiltAt.isEmpty() || builtAt.equals(effectiveCurrentBuiltAt);

@@ -59,6 +59,9 @@ export interface DesktopServerInfo {
   portConflict?: boolean;
   portConflictMessage?: string;
   lastStartupError?: string;
+  httpReachable?: boolean;
+  httpPingLatencyMs?: number;
+  httpPingError?: string;
   diagnosticLogs?: string[];
   authEnabled: boolean;
   authToken: string;

@@ -81,6 +81,7 @@ interface InferenceEquipViewProps {
   onOpenPresets?: () => void;
   onOpenProfile?: () => void;
   onBack: () => void;
+  embeddedInSplitLayout?: boolean;
 }
 
 export function resolveCurrentRuntimeMode(settings: EngineSettings): RuntimeModeChoice {
@@ -108,6 +109,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
   onOpenPresets,
   onOpenProfile,
   onBack,
+  embeddedInSplitLayout = false,
 }) => {
   const [pickerSlot, setPickerSlot] = useState<EquipPickerSlot>(null);
   const [comboNameDraft, setComboNameDraft] = useState('');
@@ -351,9 +353,10 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
   ];
 
   return (
-    <div className="h-full overflow-y-auto overflow-x-hidden">
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-3 pb-28 space-y-5">
-        <header className="flex items-center gap-2">
+    <div className="h-full flex flex-col overflow-hidden">
+      <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
+        <div className={`${embeddedInSplitLayout ? 'w-full px-6' : 'max-w-2xl md:max-w-none w-full mx-auto px-4 sm:px-6 md:px-8'} h-13 flex items-center gap-2`}>
+          {!embeddedInSplitLayout && (
           <button
             type="button"
             onClick={onBack}
@@ -362,8 +365,12 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
+          )}
           <h1 className="text-[17px] font-bold text-[var(--kora-text)]">AI 모델</h1>
-        </header>
+        </div>
+      </header>
+      <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
+        <div className="max-w-2xl md:max-w-[960px] mx-auto px-4 sm:px-6 md:px-8 pt-4 pb-28 space-y-5">
 
         {/* Top Runtime Mode Switch: Desktop 2-tab (이 PC에서 사용 | 외부 API), Mobile 3-tab */}
         <section className="space-y-2">
@@ -612,6 +619,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
             {toastMsg}
           </div>
         )}
+        </div>
       </div>
 
       {/* Slot Swap Modal Sheet */}

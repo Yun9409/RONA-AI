@@ -441,6 +441,8 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
           }
           const res = await KoraOnDevice.installRisuOtaFromUrl({
             manifestUrl: platformUpdateState?.risu.manifestUrl || RISU_MANIFEST_URL,
+            currentSha: platformUpdateState?.risu.currentSha || undefined,
+            currentBuiltAt: platformUpdateState?.risu.currentBuiltAt || undefined,
             force: true,
           });
           if (!res?.ok) throw new Error(res?.message || 'RisuAI 업데이트에 실패했습니다.');
@@ -456,12 +458,15 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                     available: false,
                     currentSha: res.sha || prev.risu.latestSha,
                     currentShortSha: res.shortSha || prev.risu.latestShortSha,
+                    currentBuiltAt: res.builtAt || prev.risu.latestBuiltAt || prev.risu.currentBuiltAt,
                   },
                 }
               : prev
           );
           window.dispatchEvent(
-            new CustomEvent('rona:risu-ota-changed', { detail: { installed: true } })
+            new CustomEvent('rona:risu-ota-changed', {
+              detail: { installed: true, sha: res.sha, builtAt: res.builtAt },
+            })
           );
           if (!silentToast) showToast('RisuAI를 최신 버전으로 업데이트했습니다.');
           return true;
@@ -570,7 +575,9 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
 
   const gridCols = launcherState.gridCols;
   const gridClass =
-    gridCols === 5 ? 'grid-cols-5 gap-y-4 gap-x-2' : 'grid-cols-4 gap-y-5 gap-x-3';
+    gridCols === 5
+      ? 'grid-cols-5 md:grid-cols-6 lg:grid-cols-7 xl:grid-cols-8 gap-y-4 gap-x-2 md:gap-y-6 md:gap-x-5'
+      : 'grid-cols-4 md:grid-cols-6 lg:grid-cols-7 xl:grid-cols-8 gap-y-5 gap-x-3 md:gap-y-6 md:gap-x-5';
   const folderBoxSize =
     gridCols === 5 ? 'w-12 h-12 rounded-[12px]' : 'w-14 h-14 rounded-[14px]';
   const iconRenderSize: WorkspaceBrandIconSize = gridCols === 5 ? 'launcher5' : 'launcher4';
@@ -608,7 +615,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
       <>
       {/* Sticky Translucent Glass Header (Apps Grid) */}
       <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
-        <div className="max-w-2xl mx-auto h-13 px-3 sm:px-4 flex items-center justify-between gap-1.5">
+        <div className="max-w-2xl md:max-w-none w-full mx-auto h-13 px-3 sm:px-4 md:px-8 flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
@@ -711,7 +718,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
       </header>
 
       <div className="flex-1 overflow-y-auto overscroll-contain">
-          <div className="max-w-2xl mx-auto px-4 pt-3.5 pb-[max(2.5rem,var(--safe-bottom))] space-y-4">
+          <div className="max-w-2xl md:max-w-[1160px] xl:max-w-[1280px] mx-auto px-4 md:px-8 pt-3.5 md:pt-5 pb-[max(2.5rem,var(--safe-bottom))] space-y-4">
             {/* Inline One-Tap Batch & Individual Update Panel (No Store Redirect) */}
             {updateSheetOpen && updateCount > 0 && (
               <div

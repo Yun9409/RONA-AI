@@ -113,9 +113,9 @@ export const ProfileEditView: React.FC<ProfileEditViewProps> = ({
   };
 
   return (
-    <div className="h-full overflow-y-auto overflow-x-hidden">
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-3 pb-28 space-y-5">
-        <header className="flex items-center gap-2">
+    <div className="h-full flex flex-col overflow-hidden">
+      <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
+        <div className="max-w-2xl md:max-w-none w-full mx-auto h-13 px-4 sm:px-6 md:px-8 flex items-center gap-2">
           <button
             type="button"
             onClick={onBack}
@@ -124,8 +124,11 @@ export const ProfileEditView: React.FC<ProfileEditViewProps> = ({
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <h1 className="text-[18px] font-bold text-[var(--kora-text)]">내 페르소나 · 프로필 편집</h1>
-        </header>
+          <h1 className="text-[17px] font-bold text-[var(--kora-text)] truncate">내 페르소나 · 프로필 편집</h1>
+        </div>
+      </header>
+      <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
+        <div className="max-w-2xl md:max-w-[960px] mx-auto px-4 sm:px-6 md:px-8 pt-4 pb-28 space-y-5">
 
         {/* User Avatar & Display Name */}
         <section className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-5 space-y-4">
@@ -305,6 +308,7 @@ export const ProfileEditView: React.FC<ProfileEditViewProps> = ({
             </div>
           </section>
         )}
+        </div>
       </div>
     </div>
   );

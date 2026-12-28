@@ -81,12 +81,14 @@ interface MiniAppPermissionsViewProps {
   onBack: () => void;
   cartridges?: KoraCartridge[];
   onSetCartridgeMounted?: (id: string, mounted: boolean) => void;
+  embeddedInSplitLayout?: boolean;
 }
 
 export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({
   onBack,
   cartridges = [],
   onSetCartridgeMounted,
+  embeddedInSplitLayout = false,
 }) => {
   const [allowAllOrigins, setAllowAllOrigins] = useState<boolean>(loadMiniAppAllowAllOrigins);
   const [origins, setOrigins] = useState<string[]>(loadMiniAppAllowedOrigins);
@@ -165,10 +167,11 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({
   };
 
   return (
-    <div className="h-full overflow-y-auto overflow-x-hidden">
-      <div className="max-w-2xl mx-auto px-4 pt-3 pb-24 space-y-5">
-        <header className="flex items-center justify-between gap-2">
+    <div className="h-full flex flex-col overflow-hidden">
+      <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
+        <div className={`${embeddedInSplitLayout ? 'w-full px-6' : 'max-w-2xl md:max-w-none w-full mx-auto px-4 md:px-8'} h-13 flex items-center justify-between gap-2`}>
           <div className="flex items-center gap-2 min-w-0">
+            {!embeddedInSplitLayout && (
             <button
               type="button"
               onClick={onBack}
@@ -177,6 +180,7 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
+            )}
             <h1 className="text-[17px] font-bold text-[var(--kora-text)] truncate">
               미니앱 · 네트워크 권한
             </h1>
@@ -189,7 +193,10 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({
             <RotateCcw className="w-3.5 h-3.5" />
             <span>초기화</span>
           </button>
-        </header>
+        </div>
+      </header>
+      <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
+        <div className="max-w-2xl md:max-w-[960px] mx-auto px-4 md:px-6 lg:px-8 pt-4 pb-24 space-y-5">
 
         {/* Top Master Toggle: Allow All Network Origins */}
         <section
@@ -386,6 +393,7 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({
             )}
           </div>
         </section>
+        </div>
       </div>
     </div>
   );

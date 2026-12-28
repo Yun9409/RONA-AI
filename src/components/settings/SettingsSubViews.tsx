@@ -101,14 +101,16 @@ export const ThemeGeneralSettingsView: React.FC<{
   settings: EngineSettings;
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
   onBack: () => void;
-}> = ({ settings, onUpdateSettings, onBack }) => {
+  embeddedInSplitLayout?: boolean;
+}> = ({ settings, onUpdateSettings, onBack, embeddedInSplitLayout = false }) => {
   const isDark = resolveEffectiveTheme(settings.theme) === 'dark';
   const activePalette: AppColorPalette = settings.themePalette === 'plana' ? 'plana' : 'arona';
 
   return (
     <div data-testid="settings-theme-general-view" className="h-full flex flex-col overflow-hidden">
       <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
-        <div className="max-w-2xl mx-auto h-13 px-4 flex items-center gap-2">
+        <div className={`${embeddedInSplitLayout ? 'w-full px-6' : 'max-w-2xl md:max-w-none w-full mx-auto px-4 md:px-8'} h-13 flex items-center gap-2`}>
+          {!embeddedInSplitLayout && (
           <button
             type="button"
             onClick={onBack}
@@ -117,6 +119,7 @@ export const ThemeGeneralSettingsView: React.FC<{
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
+          )}
           <h1 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">
             테마 · 기본 설정
           </h1>
@@ -124,7 +127,7 @@ export const ThemeGeneralSettingsView: React.FC<{
       </header>
 
       <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
-        <div className="max-w-2xl mx-auto px-4 pt-4 pb-[max(2.5rem,var(--safe-bottom))] space-y-4">
+        <div className="max-w-2xl md:max-w-[960px] mx-auto px-4 md:px-6 lg:px-8 pt-4 pb-[max(2.5rem,var(--safe-bottom))] space-y-4">
           <section className="rona-glass-card rounded-xl divide-y divide-[var(--kora-border)] overflow-hidden">
             {/* Signature Aurora Color Palette Selector: Arona Blue / Plana Pink */}
             <div className="px-3.5 py-3 flex items-center justify-between gap-3">
@@ -206,7 +209,8 @@ export const ChatStyleSettingsView: React.FC<{
   settings: EngineSettings;
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
   onBack: () => void;
-}> = ({ settings, onUpdateSettings, onBack }) => {
+  embeddedInSplitLayout?: boolean;
+}> = ({ settings, onUpdateSettings, onBack, embeddedInSplitLayout = false }) => {
   const isDark = resolveEffectiveTheme(settings.theme) === 'dark';
   const [chatColorDetailOpen, setChatColorDetailOpen] = useState(false);
   const [editingPaletteMode, setEditingPaletteMode] = useState<'light' | 'dark'>(
@@ -283,8 +287,9 @@ export const ChatStyleSettingsView: React.FC<{
   return (
     <div data-testid="settings-chat-output-style" className="h-full flex flex-col overflow-hidden">
       <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
-        <div className="max-w-2xl mx-auto h-13 px-4 flex items-center justify-between gap-2">
+        <div className={`${embeddedInSplitLayout ? 'w-full px-6' : 'max-w-2xl md:max-w-none w-full mx-auto px-4 md:px-8'} h-13 flex items-center justify-between gap-2`}>
           <div className="flex items-center gap-2 min-w-0">
+            {!embeddedInSplitLayout && (
             <button
               type="button"
               onClick={onBack}
@@ -293,6 +298,7 @@ export const ChatStyleSettingsView: React.FC<{
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
+            )}
             <h1 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">
               채팅 출력 스타일
             </h1>
@@ -312,7 +318,7 @@ export const ChatStyleSettingsView: React.FC<{
       </header>
 
       <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
-        <div className="max-w-2xl mx-auto px-4 pt-4 pb-[max(2.5rem,var(--safe-bottom))] space-y-4">
+        <div className="max-w-2xl md:max-w-[960px] mx-auto px-4 md:px-6 lg:px-8 pt-4 pb-[max(2.5rem,var(--safe-bottom))] space-y-4">
           <section className="rona-glass-card rounded-xl divide-y divide-[var(--kora-border)] overflow-hidden">
             <ToggleRow
               label="대사 · 지문 색상 구분 적용"
@@ -762,6 +768,7 @@ export const DataBackupUpdateSettingsView: React.FC<{
   onImportBackup: (jsonText: string) => { ok: boolean; error?: string } | void;
   onClearHistory?: (targets?: { solo?: boolean; group?: boolean; ltm?: boolean }) => void;
   onBack: () => void;
+  embeddedInSplitLayout?: boolean;
 }> = ({
   settings,
   messageCount = 0,
@@ -769,6 +776,7 @@ export const DataBackupUpdateSettingsView: React.FC<{
   onImportBackup,
   onClearHistory,
   onBack,
+  embeddedInSplitLayout = false,
 }) => {
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const isDesktop = isDesktopApp();
@@ -1106,8 +1114,9 @@ export const DataBackupUpdateSettingsView: React.FC<{
   return (
     <div data-testid="settings-data-backup-view" className="h-full flex flex-col overflow-hidden">
       <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
-        <div className="max-w-2xl mx-auto h-13 px-4 flex items-center justify-between gap-2">
+        <div className={`${embeddedInSplitLayout ? 'w-full px-6' : 'max-w-2xl md:max-w-none w-full mx-auto px-4 md:px-8'} h-13 flex items-center justify-between gap-2`}>
           <div className="flex items-center gap-2 min-w-0">
+            {!embeddedInSplitLayout && (
             <button
               type="button"
               onClick={onBack}
@@ -1116,6 +1125,7 @@ export const DataBackupUpdateSettingsView: React.FC<{
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
+            )}
             <h1 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">
               데이터 · 백업 · 업데이트
             </h1>
@@ -1127,7 +1137,7 @@ export const DataBackupUpdateSettingsView: React.FC<{
       </header>
 
       <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
-        <div className="max-w-2xl mx-auto px-4 pt-4 pb-[max(2.5rem,var(--safe-bottom))] space-y-4">
+        <div className="max-w-2xl md:max-w-[960px] mx-auto px-4 md:px-6 lg:px-8 pt-4 pb-[max(2.5rem,var(--safe-bottom))] space-y-4">
           <section className="rona-glass-card rounded-xl divide-y divide-[var(--kora-border)] overflow-hidden">
             <button
               type="button"

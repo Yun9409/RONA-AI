@@ -731,6 +731,48 @@ export async function preloadPcServerLlm(
   }
 }
 
+const inFlightPcGetRequests = new Map<string, Promise<unknown>>();
+
+function deduplicatedPcGet<T>(
+  settings: PcSettings,
+  path: string,
+  opts: { timeoutMs?: number; signal?: AbortSignal } = {}
+): Promise<T> {
+  const base = resolvePcServerBase(settings);
+  const key = `${base}${path}`;
+  let shared = inFlightPcGetRequests.get(key) as Promise<T> | undefined;
+  if (!shared) {
+    shared = pcJson<T>(settings, path, {
+      method: 'GET',
+      timeoutMs: opts.timeoutMs,
+    }).finally(() => {
+      if (inFlightPcGetRequests.get(key) === shared) {
+        inFlightPcGetRequests.delete(key);
+      }
+    });
+    inFlightPcGetRequests.set(key, shared);
+  }
+  const outer = opts.signal;
+  if (!outer) return shared;
+  if (outer.aborted) {
+    return Promise.reject(createAbortError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(createAbortError());
+    outer.addEventListener('abort', onAbort, { once: true });
+    shared!.then(
+      (val) => {
+        outer.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        outer.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 export function fetchPcServerStatus(
   settings: PcSettings,
   signalOrOpts?: AbortSignal | { signal?: AbortSignal; timeoutMs?: number }
@@ -739,7 +781,7 @@ export function fetchPcServerStatus(
     signalOrOpts && typeof AbortSignal !== 'undefined' && signalOrOpts instanceof AbortSignal
       ? { signal: signalOrOpts }
       : (signalOrOpts as { signal?: AbortSignal; timeoutMs?: number } | undefined) || {};
-  return pcJson<PcServerStatus>(settings, '/api/status', {
+  return deduplicatedPcGet<PcServerStatus>(settings, '/api/status', {
     signal: opts.signal,
     timeoutMs: opts.timeoutMs ?? 12000,
   });
@@ -761,7 +803,7 @@ export function updatePcServerConfig(
 }
 
 export function fetchPcServerRuntime(settings: PcSettings, signal?: AbortSignal): Promise<PcServerRuntimeResponse> {
-  return pcJson<PcServerRuntimeResponse>(settings, '/api/runtime', { signal });
+  return deduplicatedPcGet<PcServerRuntimeResponse>(settings, '/api/runtime', { signal });
 }
 
 export function ensurePcServerRuntime(
@@ -781,11 +823,13 @@ export function ensurePcServerRuntime(
 }
 
 export async function fetchPcServerModels(settings: PcSettings, rescan = false): Promise<RonaServerModelsCatalog> {
-  const catalog = await pcJson<RonaServerModelsCatalog>(
-    settings,
-    rescan ? '/api/models/rescan' : '/api/models',
-    rescan ? { method: 'POST', body: '{}', timeoutMs: 60000 } : {}
-  );
+  const catalog = rescan
+    ? await pcJson<RonaServerModelsCatalog>(settings, '/api/models/rescan', {
+        method: 'POST',
+        body: '{}',
+        timeoutMs: 60000,
+      })
+    : await deduplicatedPcGet<RonaServerModelsCatalog>(settings, '/api/models');
   if (rescan || !getPcServerCtxHint(settings)) {
     void syncPcServerCtxHints(settings, { force: rescan }).catch(() => undefined);
   }

@@ -8,6 +8,7 @@ import {
 } from '@rona/core-ai';
 import type { GenerateImageParams, GenerateImageResult } from '@rona/core-image-hub';
 import type { EngineSettings } from '../types/studio';
+import { getDesktopLoopbackServerBinding, isDesktopApp } from './desktopEnv';
 import { resolvePcServerBase } from './pcServerClient.ts';
 
 export interface MobileNodePingInfo {
@@ -154,6 +155,48 @@ export interface PcVoiceBankEntry {
 
 type PcConnSettings = Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken'>;
 
+const inFlightGetRequests = new Map<string, Promise<unknown>>();
+
+function deduplicatedServerGet<T>(
+  settings: PcConnSettings,
+  path: string,
+  opts: { timeoutMs?: number; signal?: AbortSignal } = {}
+): Promise<T> {
+  const base = resolvePcServerBase(settings);
+  const key = `${base}${path}`;
+  let shared = inFlightGetRequests.get(key) as Promise<T> | undefined;
+  if (!shared) {
+    shared = serverJson<T>(settings, path, {
+      method: 'GET',
+      timeoutMs: opts.timeoutMs,
+    }).finally(() => {
+      if (inFlightGetRequests.get(key) === shared) {
+        inFlightGetRequests.delete(key);
+      }
+    });
+    inFlightGetRequests.set(key, shared);
+  }
+  const outer = opts.signal;
+  if (!outer) return shared;
+  if (outer.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+    outer.addEventListener('abort', onAbort, { once: true });
+    shared!.then(
+      (val) => {
+        outer.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        outer.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 async function serverFetch(
   settings: PcConnSettings,
   path: string,
@@ -163,7 +206,8 @@ async function serverFetch(
   if (!base) throw new Error('PC 서버 주소가 설정되어 있지 않습니다.');
   const doFetch: typeof fetch = getNativeWebViewFetch() || fetch;
   const headers = new Headers(init.headers || {});
-  const token = sanitizeBearerToken(settings.pcServerAccessToken);
+  const desktopBinding = isDesktopApp() ? getDesktopLoopbackServerBinding() : null;
+  const token = sanitizeBearerToken(desktopBinding?.authToken || settings.pcServerAccessToken);
   if (token) headers.set('Authorization', `Bearer ${token}`);
   if (init.body && typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -216,8 +260,14 @@ async function serverJson<T>(
   return (parsed ?? {}) as T;
 }
 
-export function fetchMobileNodeStatus(settings: PcConnSettings): Promise<MobileNodeStatusResponse> {
-  return serverJson<MobileNodeStatusResponse>(settings, '/api/mobile-node/status', { timeoutMs: 8000 });
+export function fetchMobileNodeStatus(
+  settings: PcConnSettings,
+  signal?: AbortSignal
+): Promise<MobileNodeStatusResponse> {
+  return deduplicatedServerGet<MobileNodeStatusResponse>(settings, '/api/mobile-node/status', {
+    timeoutMs: 8000,
+    signal,
+  });
 }
 
 export function saveMobileNodeConfig(
@@ -467,8 +517,14 @@ export async function upscaleImageViaDesktopTarget(
   return { ok: true, dataUrl, width: res.width, height: res.height, model: res.model };
 }
 
-export function fetchPcAudioStatus(settings: PcConnSettings): Promise<PcAudioStatusResponse> {
-  return serverJson<PcAudioStatusResponse>(settings, '/api/audio/status', { timeoutMs: 8000 });
+export function fetchPcAudioStatus(
+  settings: PcConnSettings,
+  signal?: AbortSignal
+): Promise<PcAudioStatusResponse> {
+  return deduplicatedServerGet<PcAudioStatusResponse>(settings, '/api/audio/status', {
+    timeoutMs: 8000,
+    signal,
+  });
 }
 
 export function fetchPcAudioCatalog(settings: PcConnSettings): Promise<{
@@ -491,9 +547,14 @@ export function startPcAudioInstall(
 }
 
 export function fetchPcAudioInstallStatus(
-  settings: PcConnSettings
+  settings: PcConnSettings,
+  signal?: AbortSignal
 ): Promise<{ ok: boolean } & PcAudioInstallStatus> {
-  return serverJson(settings, '/api/audio/install/status', { timeoutMs: 8000 });
+  return deduplicatedServerGet<{ ok: boolean } & PcAudioInstallStatus>(
+    settings,
+    '/api/audio/install/status',
+    { timeoutMs: 8000, signal }
+  );
 }
 
 export function cancelPcAudioInstall(
@@ -761,7 +822,7 @@ export function fetchPcEmbeddingStatus(
   settings: PcConnSettings,
   signal?: AbortSignal
 ): Promise<PcEmbeddingStatusResponse> {
-  return serverJson<PcEmbeddingStatusResponse>(settings, '/api/embeddings/status', {
+  return deduplicatedServerGet<PcEmbeddingStatusResponse>(settings, '/api/embeddings/status', {
     timeoutMs: 8000,
     signal,
   });

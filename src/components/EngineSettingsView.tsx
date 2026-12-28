@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
 import type {
   CharacterCard,
   EngineSettings,
@@ -89,6 +90,24 @@ function mapInitialSection(section?: SettingsSectionTab): SettingsSubview {
   return 'home';
 }
 
+function useIsDesktopSplitLayout(): boolean {
+  const [isSplit, setIsSplit] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(min-width: 1024px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsSplit(e.matches);
+    setIsSplit(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  return isSplit;
+}
+
 export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   settings,
   models,
@@ -126,6 +145,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   activeCharacter,
   onBack,
 }) => {
+  const isDesktopSplit = useIsDesktopSplitLayout();
   const [subview, setSubview] = useState<SettingsSubview>(() => mapInitialSection(initialSection));
   const [installedOtaCount, setInstalledOtaCount] = useState<number>(
     () =>
@@ -153,7 +173,7 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   );
   const installedMiniAppCount = installedOtaCount + installedBuiltinCount;
 
-  useOverlayBackHandler(subview !== 'home', () => setSubview('home'));
+  useOverlayBackHandler(!isDesktopSplit && subview !== 'home', () => setSubview('home'));
 
   const activePersona = useMemo(
     () => personas.find((p) => p.id === activePersonaId) || personas[0] || null,
@@ -204,101 +224,164 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
     return `기본 한국어 목소리 ${spk + 1}`;
   }, [settings]);
 
-  if (subview === 'inference') {
+  const renderDetailSubview = (targetView: SettingsSubview, embedded: boolean) => {
+    if (targetView === 'inference') {
+      return (
+        <InferenceEquipView
+          settings={settings}
+          models={models}
+          presets={presets}
+          activePresetId={activePresetId}
+          personas={personas}
+          activePersonaId={activePersonaId}
+          onUpdateSettings={onUpdateSettings}
+          onSelectPreset={onSelectPreset}
+          onSelectPersona={onSelectPersona}
+          onOpenModelHub={onOpenModelHub}
+          onOpenServerHub={onOpenServerHub}
+          onOpenPresets={onOpenPresets}
+          onOpenProfile={onOpenPersonas}
+          onBack={() => setSubview('home')}
+          embeddedInSplitLayout={embedded}
+        />
+      );
+    }
+
+    if (targetView === 'voice') {
+      return (
+        <VoiceSimpleSettingsView
+          settings={settings}
+          activeCharacter={activeCharacter}
+          onUpdateSettings={onUpdateSettings}
+          onUpdateCharacter={onUpdateCharacter}
+          onOpenVoiceStudio={onOpenVoiceStudio}
+          onBack={() => setSubview('home')}
+          embeddedInSplitLayout={embedded}
+        />
+      );
+    }
+
+    if (targetView === 'permissions') {
+      return (
+        <MiniAppPermissionsView
+          cartridges={cartridges}
+          onSetCartridgeMounted={onSetCartridgeMounted}
+          onBack={() => setSubview('home')}
+          embeddedInSplitLayout={embedded}
+        />
+      );
+    }
+
+    if (targetView === 'theme_general') {
+      return (
+        <ThemeGeneralSettingsView
+          settings={settings}
+          onUpdateSettings={onUpdateSettings}
+          onBack={() => setSubview('home')}
+          embeddedInSplitLayout={embedded}
+        />
+      );
+    }
+
+    if (targetView === 'chat_style') {
+      return (
+        <ChatStyleSettingsView
+          settings={settings}
+          onUpdateSettings={onUpdateSettings}
+          onBack={() => setSubview('home')}
+          embeddedInSplitLayout={embedded}
+        />
+      );
+    }
+
+    if (targetView === 'data_backup') {
+      return (
+        <DataBackupUpdateSettingsView
+          settings={settings}
+          messageCount={messageCount}
+          onExportBackup={onExportBackup}
+          onImportBackup={onImportBackup}
+          onClearHistory={onClearHistory}
+          onBack={() => setSubview('home')}
+          embeddedInSplitLayout={embedded}
+        />
+      );
+    }
+
+    if (targetView === 'advanced') {
+      return (
+        <AdvancedCompactSettingsView
+          settings={settings}
+          models={models}
+          modelCount={modelCount}
+          messageCount={messageCount}
+          ltmSettings={ltmSettings}
+          ltmMemoryCount={ltmMemoryCount}
+          onUpdateSettings={onUpdateSettings}
+          onUpdateLtmSettings={onUpdateLtmSettings}
+          onOpenLtmView={onOpenLtmView}
+          onOpenModelHub={onOpenModelHub}
+          onOpenSdStudio={onOpenSdStudio}
+          onOpenHwAccel={onOpenHwAccel}
+          onBack={() => setSubview('home')}
+          embeddedInSplitLayout={embedded}
+        />
+      );
+    }
+
+    return null;
+  };
+
+  if (isDesktopSplit) {
+    const activeSplitView: SettingsSubview = subview === 'home' ? 'inference' : subview;
     return (
-      <InferenceEquipView
-        settings={settings}
-        models={models}
-        presets={presets}
-        activePresetId={activePresetId}
-        personas={personas}
-        activePersonaId={activePersonaId}
-        onUpdateSettings={onUpdateSettings}
-        onSelectPreset={onSelectPreset}
-        onSelectPersona={onSelectPersona}
-        onOpenModelHub={onOpenModelHub}
-        onOpenServerHub={onOpenServerHub}
-        onOpenPresets={onOpenPresets}
-        onOpenProfile={onOpenPersonas}
-        onBack={() => setSubview('home')}
-      />
+      <div
+        data-testid="settings-split-layout"
+        className="h-full flex flex-col overflow-hidden"
+      >
+        <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
+          <div className="w-full h-13 px-6 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={onBack}
+                  aria-label="홈으로 돌아가기"
+                  className="w-8 h-8 -ml-1 rounded-lg hover:bg-black/[0.06] dark:hover:bg-white/10 flex items-center justify-center text-[var(--kora-text)] shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              )}
+              <h1 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">설정</h1>
+            </div>
+          </div>
+        </header>
+
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          <aside className="w-[290px] xl:w-[320px] shrink-0 border-r border-[var(--kora-border)] bg-[var(--kora-surface-1)]/35 overflow-hidden">
+            <SettingsHomeView
+              variant="sidebar"
+              activeSubview={activeSplitView}
+              settings={settings}
+              modelSummary={modelSummary}
+              voiceSummary={voiceSummary}
+              installedMiniAppCount={installedMiniAppCount}
+              onBack={onBack}
+              onNavigateSubview={setSubview}
+              onOpenServerHub={onOpenServerHub}
+              onOpenHwAccel={onOpenHwAccel}
+            />
+          </aside>
+          <main className="flex-1 min-w-0 min-h-0 overflow-hidden">
+            {renderDetailSubview(activeSplitView, true)}
+          </main>
+        </div>
+      </div>
     );
   }
 
-  if (subview === 'voice') {
-    return (
-      <VoiceSimpleSettingsView
-        settings={settings}
-        activeCharacter={activeCharacter}
-        onUpdateSettings={onUpdateSettings}
-        onUpdateCharacter={onUpdateCharacter}
-        onOpenVoiceStudio={onOpenVoiceStudio}
-        onBack={() => setSubview('home')}
-      />
-    );
-  }
-
-  if (subview === 'permissions') {
-    return (
-      <MiniAppPermissionsView
-        cartridges={cartridges}
-        onSetCartridgeMounted={onSetCartridgeMounted}
-        onBack={() => setSubview('home')}
-      />
-    );
-  }
-
-  if (subview === 'theme_general') {
-    return (
-      <ThemeGeneralSettingsView
-        settings={settings}
-        onUpdateSettings={onUpdateSettings}
-        onBack={() => setSubview('home')}
-      />
-    );
-  }
-
-  if (subview === 'chat_style') {
-    return (
-      <ChatStyleSettingsView
-        settings={settings}
-        onUpdateSettings={onUpdateSettings}
-        onBack={() => setSubview('home')}
-      />
-    );
-  }
-
-  if (subview === 'data_backup') {
-    return (
-      <DataBackupUpdateSettingsView
-        settings={settings}
-        messageCount={messageCount}
-        onExportBackup={onExportBackup}
-        onImportBackup={onImportBackup}
-        onClearHistory={onClearHistory}
-        onBack={() => setSubview('home')}
-      />
-    );
-  }
-
-  if (subview === 'advanced') {
-    return (
-      <AdvancedCompactSettingsView
-        settings={settings}
-        models={models}
-        modelCount={modelCount}
-        messageCount={messageCount}
-        ltmSettings={ltmSettings}
-        ltmMemoryCount={ltmMemoryCount}
-        onUpdateSettings={onUpdateSettings}
-        onUpdateLtmSettings={onUpdateLtmSettings}
-        onOpenLtmView={onOpenLtmView}
-        onOpenModelHub={onOpenModelHub}
-        onOpenSdStudio={onOpenSdStudio}
-        onOpenHwAccel={onOpenHwAccel}
-        onBack={() => setSubview('home')}
-      />
-    );
+  if (subview !== 'home') {
+    return <>{renderDetailSubview(subview, false)}</>;
   }
 
   return (

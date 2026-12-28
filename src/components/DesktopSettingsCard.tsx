@@ -39,6 +39,9 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
     launchAtLogin: false,
   });
   const [serverInfo, setServerInfo] = useState<DesktopServerInfo | null>(null);
+  const [pingOk, setPingOk] = useState<boolean | null>(null);
+  const [pingLatencyMs, setPingLatencyMs] = useState<number | null>(null);
+  const [pingError, setPingError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -46,35 +49,87 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
   const [restartingEngine, setRestartingEngine] = useState(false);
   const [engineRestartNotice, setEngineRestartNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
-  const refreshServerInfo = useCallback(async () => {
+  const refreshServerInfo = useCallback(async (signal?: AbortSignal) => {
     if (!bridge) return;
     try {
       const info = await bridge.getServerInfo();
+      if (signal?.aborted) return;
       setServerInfo(info);
+      if (typeof info.httpReachable === 'boolean') {
+        setPingOk(info.httpReachable);
+        setPingLatencyMs(typeof info.httpPingLatencyMs === 'number' ? info.httpPingLatencyMs : null);
+        setPingError(info.httpPingError || null);
+      }
+      if (info.baseUrl) {
+        const ctrl = new AbortController();
+        const timer = window.setTimeout(() => ctrl.abort(), 2500);
+        const onOuter = () => ctrl.abort();
+        signal?.addEventListener('abort', onOuter, { once: true });
+        const t0 = performance.now();
+        try {
+          const pingRes = await fetch(`${info.baseUrl.replace(/\/+$/, '')}/api/ping`, {
+            method: 'GET',
+            cache: 'no-store',
+            signal: ctrl.signal,
+          });
+          if (!signal?.aborted) {
+            setPingOk(pingRes.ok);
+            setPingLatencyMs(Math.round(performance.now() - t0));
+            setPingError(pingRes.ok ? null : `응답 오류 (${pingRes.status})`);
+          }
+        } catch (err) {
+          if (!signal?.aborted) {
+            setPingOk(false);
+            setPingLatencyMs(null);
+            setPingError(
+              ctrl.signal.aborted
+                ? '응답 시간 초과'
+                : err instanceof Error
+                  ? err.message
+                  : '연결 실패'
+            );
+          }
+        } finally {
+          window.clearTimeout(timer);
+          signal?.removeEventListener('abort', onOuter);
+        }
+      }
     } catch {
-      /* 일시적 조회 실패 무시 */
+      if (!signal?.aborted) {
+        setPingOk(false);
+        setPingError('상태 조회 실패');
+      }
     }
   }, [bridge]);
 
   useEffect(() => {
     if (!bridge) return;
-    let active = true;
+    let alive = true;
+    const ctrl = new AbortController();
     Promise.all([
       bridge.getDesktopSettings().catch(() => null),
       bridge.getServerInfo().catch(() => null),
     ]).then(([ds, info]) => {
-      if (!active) return;
+      if (!alive) return;
       if (ds) setSettings(ds);
-      if (info) setServerInfo(info);
+      if (info) {
+        setServerInfo(info);
+        if (typeof info.httpReachable === 'boolean') {
+          setPingOk(info.httpReachable);
+          setPingLatencyMs(typeof info.httpPingLatencyMs === 'number' ? info.httpPingLatencyMs : null);
+          setPingError(info.httpPingError || null);
+        }
+      }
       setLoading(false);
     });
 
     const unsub = bridge.onDesktopSettingsChanged((next) => {
-      if (active) setSettings(next);
+      if (alive) setSettings(next);
     });
 
     return () => {
-      active = false;
+      alive = false;
+      ctrl.abort();
       unsub();
     };
   }, [bridge]);
@@ -82,14 +137,19 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
   // Only poll live PC GPU/VRAM status while this screen is active AND the card is expanded
   useEffect(() => {
     if (!bridge || !active || !open) return;
-    void refreshServerInfo();
-    return createVisibilityAwareInterval(
+    const ctrl = new AbortController();
+    void refreshServerInfo(ctrl.signal);
+    const stopPoll = createVisibilityAwareInterval(
       () => {
-        void refreshServerInfo();
+        void refreshServerInfo(ctrl.signal);
       },
       4000,
       { runOnResume: true }
     );
+    return () => {
+      ctrl.abort();
+      stopPoll();
+    };
   }, [bridge, active, open, refreshServerInfo]);
 
   if (!isDesktopApp() || !bridge) return null;
@@ -159,6 +219,20 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
     .filter(Boolean)
     .join(' · ');
 
+  const effectiveHttpHealthy = Boolean(
+    serverInfo && (pingOk !== null ? pingOk : serverInfo.httpReachable !== false)
+  );
+  const statusBadgeText = !serverInfo
+    ? '확인 중'
+    : !effectiveHttpHealthy
+      ? '응답 지연'
+      : serverInfo.stateLabel || '실행 중';
+  const statusBadgeCls = !serverInfo
+    ? 'bg-slate-500/12 text-slate-500 dark:text-[#9AA0A6]'
+    : !effectiveHttpHealthy
+      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+      : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300';
+
   return (
     <CollapsibleBlock
       title="PC 데스크톱 · 로컬 CUDA 서버"
@@ -168,13 +242,10 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
       onOpenChange={onOpenChange}
       headerRight={
         <span
-          className={`px-2.5 py-0.5 rounded-full text-[12px] font-semibold whitespace-nowrap ${
-            serverInfo
-              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-              : 'bg-slate-500/12 text-slate-500 dark:text-[#9AA0A6]'
-          }`}
+          data-testid="desktop-server-health-badge"
+          className={`px-2.5 py-0.5 rounded-full text-[12px] font-semibold whitespace-nowrap ${statusBadgeCls}`}
         >
-          {serverInfo ? serverInfo.stateLabel || '실행 중' : '확인 중'}
+          {statusBadgeText}
         </span>
       }
     >
@@ -206,11 +277,25 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               </span>
             </div>
             {serverInfo && (
-              <span className="text-[12px] font-medium text-slate-500 dark:text-slate-400">
-                {serverInfo.stateLabel} · 포트 {serverInfo.port}
+              <span className="text-[12px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                {effectiveHttpHealthy
+                  ? `${serverInfo.stateLabel} · 포트 ${serverInfo.port}${pingLatencyMs !== null ? ` · ${pingLatencyMs}ms` : ''}`
+                  : `응답 없음 · 포트 ${serverInfo.port}`}
               </span>
             )}
           </div>
+
+          {serverInfo && !effectiveHttpHealthy && (
+            <div
+              role="alert"
+              className="rounded-lg border border-amber-500/45 bg-amber-500/12 px-2.5 py-2 text-[12px] text-amber-800 dark:text-amber-200 space-y-0.5"
+            >
+              <p className="font-semibold">PC 서버 응답 점검 필요</p>
+              <p className="leading-relaxed">
+                프로세스는 열려 있으나 상태 응답이 확인되지 않습니다{pingError ? ` (${pingError})` : ''}. 아래의 로컬 엔진 재시작 버튼을 눌러 복구해 주세요.
+              </p>
+            </div>
+          )}
 
           {vramTotalGb && (
             <div className="space-y-1">

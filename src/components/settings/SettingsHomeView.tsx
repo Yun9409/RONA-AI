@@ -34,6 +34,8 @@ interface SettingsHomeViewProps {
   modelSummary: string;
   voiceSummary: string;
   installedMiniAppCount: number;
+  variant?: 'list' | 'sidebar';
+  activeSubview?: SettingsSubview;
   onBack?: () => void;
   onNavigateSubview: (view: SettingsSubview) => void;
   onOpenServerHub?: () => void;
@@ -45,11 +47,20 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
   modelSummary,
   voiceSummary,
   installedMiniAppCount,
+  variant = 'list',
+  activeSubview,
   onBack,
   onNavigateSubview,
   onOpenServerHub,
   onOpenHwAccel,
 }) => {
+  const isSidebar = variant === 'sidebar';
+  const rowCls = (key: SettingsSubview) =>
+    `w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors ${
+      isSidebar && activeSubview === key
+        ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+        : 'hover:bg-black/[0.025] dark:hover:bg-white/[0.035]'
+    }`;
   const isDesktop = isDesktopApp();
   const isDark = resolveEffectiveTheme(settings.theme) === 'dark';
   const activePalette: AppColorPalette = settings.themePalette === 'plana' ? 'plana' : 'arona';
@@ -101,10 +112,11 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
   }, [isDesktop]);
 
   return (
-    <div data-testid="settings-screen" className="h-full flex flex-col overflow-hidden">
-      {/* Sticky Translucent Glass Header */}
+    <div data-testid="settings-screen" className={isSidebar ? 'h-full flex flex-col overflow-hidden' : 'h-full flex flex-col overflow-hidden'}>
+      {/* Sticky Translucent Glass Header (omitted in split sidebar because outer shell owns full-width header) */}
+      {!isSidebar && (
       <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
-        <div className="max-w-2xl mx-auto h-13 px-4 flex items-center justify-between gap-2">
+        <div className="max-w-2xl md:max-w-none w-full mx-auto h-13 px-4 md:px-8 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             {onBack && (
               <button
@@ -123,21 +135,26 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
           </span>
         </div>
       </header>
+      )}
 
       {/* Clean Unified Submenu List (9 Top-Level Navigation Rows Only) */}
       <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
-        <div className="max-w-2xl mx-auto px-4 pt-4 pb-[max(2.5rem,var(--safe-bottom))]">
+        <div className={isSidebar ? 'p-3' : 'max-w-2xl md:max-w-[960px] mx-auto px-4 md:px-8 pt-4 pb-[max(2.5rem,var(--safe-bottom))]'}>
           <nav
             aria-label="설정 메뉴"
             data-testid="settings-home-menu"
-            className="rona-glass-card rounded-2xl divide-y divide-[var(--kora-border)] overflow-hidden"
+            className={
+              isSidebar
+                ? 'rounded-2xl space-y-1 overflow-hidden'
+                : 'rona-glass-card rounded-2xl divide-y divide-[var(--kora-border)] overflow-hidden'
+            }
           >
             {/* 1. AI 모델 설정 > */}
             <button
               type="button"
               data-settings-row="inference"
               onClick={() => onNavigateSubview('inference')}
-              className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
+              className={`${rowCls('inference')} ${isSidebar ? 'rounded-xl' : ''}`}
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <Cpu className="w-4 h-4 text-sky-400 shrink-0" />
@@ -208,7 +225,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
               type="button"
               data-settings-row="voice"
               onClick={() => onNavigateSubview('voice')}
-              className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
+              className={`${rowCls('voice')} ${isSidebar ? 'rounded-xl' : ''}`}
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <Mic className="w-4 h-4 text-pink-400 shrink-0" />
@@ -229,7 +246,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
               type="button"
               data-settings-row="advanced"
               onClick={() => onNavigateSubview('advanced')}
-              className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
+              className={`${rowCls('advanced')} ${isSidebar ? 'rounded-xl' : ''}`}
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <SlidersHorizontal className="w-4 h-4 text-[var(--kora-text-secondary)] shrink-0" />
@@ -250,7 +267,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
               type="button"
               data-settings-row="permissions"
               onClick={() => onNavigateSubview('permissions')}
-              className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
+              className={`${rowCls('permissions')} ${isSidebar ? 'rounded-xl' : ''}`}
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <Shield className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -272,7 +289,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
               type="button"
               data-settings-row="theme_general"
               onClick={() => onNavigateSubview('theme_general')}
-              className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
+              className={`${rowCls('theme_general')} ${isSidebar ? 'rounded-xl' : ''}`}
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <Palette className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
@@ -294,7 +311,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
               type="button"
               data-settings-row="chat_style"
               onClick={() => onNavigateSubview('chat_style')}
-              className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
+              className={`${rowCls('chat_style')} ${isSidebar ? 'rounded-xl' : ''}`}
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <Type className="w-4 h-4 text-violet-400 shrink-0" />
@@ -315,7 +332,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
               type="button"
               data-settings-row="data_backup"
               onClick={() => onNavigateSubview('data_backup')}
-              className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
+              className={`${rowCls('data_backup')} ${isSidebar ? 'rounded-xl' : ''}`}
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <HardDrive className="w-4 h-4 text-teal-400 shrink-0" />

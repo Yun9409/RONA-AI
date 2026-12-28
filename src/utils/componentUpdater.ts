@@ -965,8 +965,21 @@ export interface UnifiedPlatformOtaState {
     currentShortSha: string;
     latestSha: string;
     latestShortSha: string;
+    currentBuiltAt?: string;
+    latestBuiltAt?: string;
     manifestUrl: string;
   };
+}
+
+function isSameRisuSha(currentSha: string, latestSha: string): boolean {
+  const a = currentSha.trim().toLowerCase();
+  const b = latestSha.trim().toLowerCase();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a))) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -1034,18 +1047,23 @@ export async function checkUnifiedPlatformOtaUpdates(options?: {
     nativeRisuStatus?.shortSha ||
     (currentRisuSha ? currentRisuSha.slice(0, 7) : '')
   ).trim();
+  const currentRisuBuiltAt = (nativeRisuStatus?.builtAt || '').trim();
   const latestRisuSha = (remoteRisuMeta?.sha || remoteManifest?.risu?.sha || '').trim();
   const latestRisuShort = (
     remoteRisuMeta?.shortSha ||
     remoteManifest?.risu?.shortSha ||
     (latestRisuSha ? latestRisuSha.slice(0, 7) : '')
   ).trim();
+  const latestRisuBuiltAt = (remoteRisuMeta?.builtAt || '').trim();
+  const sameRisuSha = isSameRisuSha(currentRisuSha, latestRisuSha);
+  const sameRisuBuild =
+    !latestRisuBuiltAt || !currentRisuBuiltAt || currentRisuBuiltAt === latestRisuBuiltAt;
   const risuAvailable =
     supportsRisuOta &&
     risuInstalled &&
     Boolean(latestRisuSha) &&
     Boolean(currentRisuSha) &&
-    latestRisuSha !== currentRisuSha;
+    (!sameRisuSha || !sameRisuBuild);
 
   return {
     webBundle: {
@@ -1064,6 +1082,8 @@ export async function checkUnifiedPlatformOtaUpdates(options?: {
       currentShortSha: currentRisuShort,
       latestSha: latestRisuSha,
       latestShortSha: latestRisuShort,
+      currentBuiltAt: currentRisuBuiltAt,
+      latestBuiltAt: latestRisuBuiltAt,
       manifestUrl: risuManifestUrl,
     },
   };

@@ -25,7 +25,7 @@ import {
   loadAgentBindingsUpdatedAt,
   saveAgentBindingsUpdatedAt,
 } from './agentHubStore';
-import { isDesktopApp } from './desktopEnv';
+import { getDesktopLoopbackServerBinding, isDesktopApp } from './desktopEnv';
 import { loadAllCharAssetsFromIdb, mergeExpressionImageMaps } from './assetStore';
 import { registerGallerySyncHooks } from './gallerySyncBridge';
 import {
@@ -1017,7 +1017,8 @@ async function syncFetch(
   if (!base) throw new Error('PC 서버 주소가 설정되어 있지 않습니다.');
   const doFetch: typeof fetch = getNativeWebViewFetch() || fetch;
   const headers = new Headers(init.headers || {});
-  const token = sanitizeBearerToken(settings.pcServerAccessToken);
+  const desktopBinding = isDesktopApp() ? getDesktopLoopbackServerBinding() : null;
+  const token = sanitizeBearerToken(desktopBinding?.authToken || settings.pcServerAccessToken);
   if (token) headers.set('Authorization', `Bearer ${token}`);
   if (init.body && typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -4884,10 +4885,19 @@ export function scheduleAutoSyncPush(immediate = false): void {
   }, immediate ? 250 : AUTO_PUSH_DEBOUNCE_MS);
 }
 
+let sseGeneration = 0;
+let sseActiveReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+
 function stopSyncEventStream(): void {
+  sseGeneration += 1;
   if (sseReconnectTimer !== null && typeof window !== 'undefined') {
     window.clearTimeout(sseReconnectTimer);
     sseReconnectTimer = null;
+  }
+  if (sseActiveReader) {
+    const reader = sseActiveReader;
+    sseActiveReader = null;
+    void reader.cancel().catch(() => undefined);
   }
   if (sseAbortController) {
     sseAbortController.abort();
@@ -4904,11 +4914,13 @@ function restartSyncEventStream(): void {
   if (!isSyncAllowedBySettings(settings) || !settings) return;
   if (sseOfflineFailures > OFFLINE_BACKOFF_DELAYS_MS.length) return;
 
+  const gen = sseGeneration;
   const ctrl = new AbortController();
   sseAbortController = ctrl;
   const myDevice = getRonaSyncDeviceId();
 
   void (async () => {
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     try {
       const res = await syncFetch(settings, '/api/sync/events', {
         method: 'GET',
@@ -4916,18 +4928,23 @@ function restartSyncEventStream(): void {
         timeoutMs: 0,
         stageLabel: '실시간 동기화 연결',
       });
+      if (gen !== sseGeneration || ctrl.signal.aborted) {
+        void res.body?.cancel().catch(() => undefined);
+        return;
+      }
       if (!res.ok || !res.body) {
         throw new Error(formatSyncHttpReason('실시간 동기화 연결', res.status));
       }
       sseOfflineFailures = 0;
       syncOfflineFailures = 0;
       emitState({ connected: true, lastError: null });
-      const reader = res.body.getReader();
+      reader = res.body.getReader();
+      sseActiveReader = reader;
       const decoder = new TextDecoder();
       let buf = '';
       for (;;) {
         const { value, done } = await reader.read();
-        if (done || ctrl.signal.aborted) break;
+        if (done || gen !== sseGeneration || ctrl.signal.aborted) break;
         buf += decoder.decode(value, { stream: true });
         const frames = buf.split('\n\n');
         buf = frames.pop() ?? '';
@@ -4957,18 +4974,18 @@ function restartSyncEventStream(): void {
         }
       }
       // Clean EOF while still visible: schedule gentle backoff reconnect
-      if (!ctrl.signal.aborted && !isDocumentHidden() && !syncPausedInBackground) {
+      if (gen === sseGeneration && !ctrl.signal.aborted && !isDocumentHidden() && !syncPausedInBackground) {
         sseOfflineFailures += 1;
         if (sseOfflineFailures <= OFFLINE_BACKOFF_DELAYS_MS.length && typeof window !== 'undefined') {
           const delayMs = OFFLINE_BACKOFF_DELAYS_MS[sseOfflineFailures - 1];
           sseReconnectTimer = window.setTimeout(() => {
             sseReconnectTimer = null;
-            restartSyncEventStream();
+            if (gen === sseGeneration) restartSyncEventStream();
           }, delayMs);
         }
       }
     } catch {
-      if (!ctrl.signal.aborted) {
+      if (gen === sseGeneration && !ctrl.signal.aborted) {
         emitState({ connected: false });
         if (isDocumentHidden() || syncPausedInBackground) return;
         sseOfflineFailures += 1;
@@ -4977,9 +4994,16 @@ function restartSyncEventStream(): void {
           const delayMs = OFFLINE_BACKOFF_DELAYS_MS[sseOfflineFailures - 1];
           sseReconnectTimer = window.setTimeout(() => {
             sseReconnectTimer = null;
-            restartSyncEventStream();
+            if (gen === sseGeneration) restartSyncEventStream();
           }, delayMs);
         }
+      }
+    } finally {
+      if (reader && sseActiveReader === reader) {
+        sseActiveReader = null;
+      }
+      if (reader) {
+        void reader.cancel().catch(() => undefined);
       }
     }
   })();

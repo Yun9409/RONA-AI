@@ -1,4 +1,5 @@
-import React, { lazy, Suspense, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import { AnchoredPortalPopover } from '../AnchoredPortalPopover';
 import {
   ArrowLeft,
   Brain,
@@ -192,21 +193,31 @@ interface HelpLabelProps {
   onToggleHelp: (id: string) => void;
 }
 
-const HelpLabel: React.FC<HelpLabelProps> = ({ id, label, helpText, openHelpId, onToggleHelp }) => (
-  <div className="relative flex items-start gap-1.5 flex-1 min-w-0">
-    <span className="text-[13px] font-medium text-[var(--kora-text)] leading-snug break-words">{label}</span>
-    <button
-      type="button"
-      onClick={() => onToggleHelp(id)}
-      aria-label={`${label} 도움말`}
-      className="w-6 h-6 mt-0.5 rounded-full flex items-center justify-center text-[var(--kora-text-muted)] hover:text-[var(--kora-accent-text)] shrink-0"
-    >
-      <HelpCircle className="w-3.5 h-3.5" />
-    </button>
-    {openHelpId === id && (
-      <div
+const HelpLabel: React.FC<HelpLabelProps> = ({ id, label, helpText, openHelpId, onToggleHelp }) => {
+  const helpBtnRef = useRef<HTMLButtonElement | null>(null);
+  return (
+    <div className="relative flex items-start gap-1.5 flex-1 min-w-0">
+      <span className="text-[13px] font-medium text-[var(--kora-text)] leading-snug break-words">{label}</span>
+      <button
+        ref={helpBtnRef}
+        type="button"
+        onClick={() => onToggleHelp(id)}
+        aria-label={`${label} 도움말`}
+        aria-expanded={openHelpId === id}
+        className="w-6 h-6 mt-0.5 rounded-full flex items-center justify-center text-[var(--kora-text-muted)] hover:text-[var(--kora-accent-text)] shrink-0"
+      >
+        <HelpCircle className="w-3.5 h-3.5" />
+      </button>
+      <AnchoredPortalPopover
+        open={openHelpId === id}
+        anchorEl={helpBtnRef.current}
+        onClose={() => {
+          if (openHelpId === id) onToggleHelp(id);
+        }}
+        align="start"
+        side="bottom"
         role="tooltip"
-        className="absolute left-0 top-7 z-30 w-60 max-w-[75vw] rounded-xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] p-3 text-xs text-[var(--kora-text-secondary)] shadow-xl leading-relaxed"
+        className="w-60 max-w-[75vw] rounded-xl border border-[var(--kora-border-strong)] bg-[var(--kora-surface-modal)] backdrop-blur-xl p-3 text-xs text-[var(--kora-text-secondary)] shadow-xl leading-relaxed"
       >
         <div className="flex items-start justify-between gap-2">
           <span>{helpText}</span>
@@ -219,10 +230,10 @@ const HelpLabel: React.FC<HelpLabelProps> = ({ id, label, helpText, openHelpId, 
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
-      </div>
-    )}
-  </div>
-);
+      </AnchoredPortalPopover>
+    </div>
+  );
+};
 
 interface CompactNumberRowProps {
   id: string;
@@ -321,6 +332,7 @@ interface AdvancedCompactSettingsViewProps {
   onOpenSdStudio?: () => void;
   onOpenHwAccel?: () => void;
   onBack: () => void;
+  embeddedInSplitLayout?: boolean;
 }
 
 export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewProps> = ({
@@ -337,6 +349,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
   onOpenSdStudio,
   onOpenHwAccel,
   onBack,
+  embeddedInSplitLayout = false,
 }) => {
   const [activeTab, setActiveTab] = useState<AdvancedTabId>('engine');
   const [openHelpId, setOpenHelpId] = useState<string | null>(null);
@@ -498,9 +511,10 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
     <div data-testid="advanced-settings-screen" className="h-full flex flex-col overflow-hidden">
       {/* Sticky Translucent Glass Header */}
       <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
-        <div className="max-w-2xl mx-auto px-4 pt-2 pb-2.5 space-y-2">
+        <div className={`${embeddedInSplitLayout ? 'w-full px-6' : 'max-w-2xl md:max-w-none w-full mx-auto px-4 md:px-8'} pt-2 pb-2.5 space-y-2`}>
           <div className="h-9 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
+              {!embeddedInSplitLayout && (
               <button
                 type="button"
                 onClick={onBack}
@@ -509,6 +523,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
+              )}
               <h1 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">
                 고급 엔진 설정
               </h1>
@@ -565,7 +580,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
       </header>
 
       <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
-        <div className="max-w-2xl mx-auto px-4 pt-4 pb-[max(2.5rem,var(--safe-bottom))] space-y-5">
+        <div className="max-w-2xl md:max-w-[960px] mx-auto px-4 md:px-6 lg:px-8 pt-4 pb-[max(2.5rem,var(--safe-bottom))] space-y-5">
           {/* ==================== TAB 1: KV · MoE · 로컬 엔진 · 추측 디코딩 ==================== */}
           {activeTab === 'engine' && (
             <>

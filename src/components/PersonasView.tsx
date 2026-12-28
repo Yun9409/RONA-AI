@@ -769,7 +769,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
 
       {/* Sticky Aurora Glass Header */}
       <header className="sticky top-0 z-30 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
-        <div className="max-w-5xl mx-auto h-13 px-2.5 sm:px-5 flex items-center justify-between gap-1 sm:gap-2">
+        <div className="w-full h-13 px-2.5 sm:px-5 md:px-8 flex items-center justify-between gap-1 sm:gap-2">
           <div className="flex items-center gap-0.5 sm:gap-1 min-w-0 shrink-0">
             <button
               type="button"
@@ -913,8 +913,8 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
           onWheel={handleStageWheel}
           className="relative flex-1 w-full overflow-hidden select-none touch-none"
         >
-          {/* Centered Deck Orbit Frame (keeps right rail comfortably reachable on PC and mobile) */}
-          <div className="relative max-w-2xl mx-auto w-full h-full">
+          {/* Centered Deck Orbit Frame (expands gracefully on wide PC windows) */}
+          <div className="relative max-w-2xl md:max-w-4xl lg:max-w-5xl mx-auto w-full h-full">
             {visibleDeckItems.map(({ char, index, style: cardStyle, suppressTransition }) => {
               const isCenter = cardStyle.absOff < 0.08;
               const isHomeActive = char.id === activeCharId;
@@ -1173,8 +1173,8 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
           data-testid="personas-grid-view"
           className="flex-1 overflow-y-auto overscroll-contain"
         >
-          <div className="max-w-5xl mx-auto px-3.5 sm:px-5 pt-4 pb-[max(6.5rem,calc(var(--safe-bottom)+5.5rem))]">
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="max-w-5xl md:max-w-6xl xl:max-w-7xl mx-auto px-3.5 sm:px-5 md:px-8 pt-4 pb-[max(6.5rem,calc(var(--safe-bottom)+5.5rem))]">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
               {characters.map((char, idx) => {
                 const isHomeActive = char.id === activeCharId;
                 const isFav = favoriteIds.has(char.id);

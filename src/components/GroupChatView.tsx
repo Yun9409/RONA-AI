@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { AnchoredPortalPopover } from './AnchoredPortalPopover';
 import {
   ArrowLeft,
   BookOpen,
@@ -466,17 +467,6 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
   const roundRobinCursorRef = useRef(0);
   const groupImageInputRef = useRef<HTMLInputElement | null>(null);
   const attachMenuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!attachMenuOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (attachMenuRef.current && !attachMenuRef.current.contains(e.target as Node)) {
-        setAttachMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
-  }, [attachMenuOpen]);
 
   const charById = useMemo(
     () => new Map(characters.map((c) => [c.id, c])),
@@ -3037,8 +3027,16 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                 >
                   <ImagePlus className="w-4 h-4 shrink-0" />
                 </button>
-                {attachMenuOpen && (
-                  <div className="kora-sheet absolute bottom-full left-0 mb-2 w-48 rounded-2xl p-2 z-40 space-y-1">
+                <AnchoredPortalPopover
+                  open={attachMenuOpen}
+                  anchorEl={attachMenuRef.current}
+                  onClose={() => setAttachMenuOpen(false)}
+                  align="start"
+                  side="top"
+                  gap={8}
+                  role="menu"
+                  className="kora-sheet w-48 rounded-2xl p-2 shadow-2xl space-y-1"
+                >
                     <button
                       type="button"
                       onClick={() => {
@@ -3061,8 +3059,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                       <ImageIcon className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
                       RONA 갤러리에서 선택
                     </button>
-                  </div>
-                )}
+                </AnchoredPortalPopover>
               </div>
               {isSending ? (
                 <div className="flex-1 min-w-0 min-h-[44px] px-2.5 flex items-center justify-between gap-2 text-xs sm:text-sm text-slate-700 dark:text-[#E3E3E3]">

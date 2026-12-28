@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { AnchoredPortalPopover } from './AnchoredPortalPopover';
 import {
   AlertCircle,
   ArrowLeft,
@@ -748,20 +749,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const sceneAbortRef = useRef<AbortController | null>(null);
   const sceneToolMenuRef = useRef<HTMLDivElement | null>(null);
   const attachMenuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!sceneToolMenuOpen && !attachMenuOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (sceneToolMenuRef.current && !sceneToolMenuRef.current.contains(e.target as Node)) {
-        setSceneToolMenuOpen(false);
-      }
-      if (attachMenuRef.current && !attachMenuRef.current.contains(e.target as Node)) {
-        setAttachMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
-  }, [sceneToolMenuOpen, attachMenuOpen]);
 
   // Inline message editor state
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
@@ -5291,8 +5278,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               >
                 <ImagePlus className="w-4 h-4 text-[#3B9EFF] shrink-0" />
               </button>
-              {attachMenuOpen && (
-                <div className="kora-glass-modal absolute bottom-full left-0 mb-2 w-48 rounded-2xl p-2 shadow-2xl z-40 space-y-1 border border-white/50 dark:border-white/[0.12]">
+              <AnchoredPortalPopover
+                open={attachMenuOpen}
+                anchorEl={attachMenuRef.current}
+                onClose={() => setAttachMenuOpen(false)}
+                align="start"
+                side="top"
+                gap={8}
+                role="menu"
+                className="kora-glass-modal w-48 rounded-2xl p-2 shadow-2xl space-y-1 border border-white/50 dark:border-white/[0.12]"
+              >
                   <button
                     type="button"
                     onClick={() => {
@@ -5315,8 +5310,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     <ImageIcon className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
                     RONA 갤러리에서 선택
                   </button>
-                </div>
-              )}
+              </AnchoredPortalPopover>
             </div>
             <div ref={sceneToolMenuRef} className="relative flex items-center shrink-0">
               <div className="kora-btn-glass h-11 rounded-xl flex items-center overflow-hidden shrink-0">
@@ -5356,8 +5350,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 </button>
               </div>
 
-              {sceneToolMenuOpen && (
-                <div className="kora-glass-modal absolute bottom-full -left-[3.25rem] sm:left-0 mb-2 w-[min(20rem,calc(100vw-1.5rem))] rounded-2xl p-3.5 shadow-2xl z-40 space-y-3 border border-white/50 dark:border-white/[0.12]">
+              <AnchoredPortalPopover
+                open={sceneToolMenuOpen}
+                anchorEl={sceneToolMenuRef.current}
+                onClose={() => setSceneToolMenuOpen(false)}
+                align="start"
+                side="top"
+                gap={8}
+                className="kora-glass-modal w-[min(20rem,calc(100vw-1.5rem))] max-h-[75dvh] overflow-y-auto rounded-2xl p-3.5 shadow-2xl space-y-3 border border-white/50 dark:border-white/[0.12]"
+              >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                       <Layers className="w-3.5 h-3.5 text-[#3B9EFF]" />
@@ -5535,8 +5536,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-relaxed">
                     모델·LoRA·해상도는 선택한 툴/워크플로우의 세팅값을 그대로 따르며, 프롬프트만 전달해 결과물을 받습니다.
                   </p>
-                </div>
-              )}
+              </AnchoredPortalPopover>
             </div>
             {(isSending || generatingSceneMsgId) ? (
               <div className="flex-1 min-w-0 min-h-[44px] px-2.5 flex items-center justify-between gap-2 text-xs sm:text-sm text-slate-700 dark:text-[#E3E3E3]">

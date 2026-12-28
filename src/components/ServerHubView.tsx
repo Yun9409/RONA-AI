@@ -86,7 +86,7 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
 
   return (
     <div className="kora-studio-canvas flex-1 overflow-y-auto overscroll-contain">
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-5 pb-12 sm:py-7 space-y-4">
+      <div className="max-w-3xl lg:max-w-[1040px] xl:max-w-[1160px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-12 sm:py-7 space-y-4">
         <div className="flex items-center justify-between gap-3 px-0.5">
           <div className="flex items-center gap-3 min-w-0">
             <WorkspaceOutlineIcon accent="var(--kora-accent)" size="vault">

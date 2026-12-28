@@ -104,6 +104,16 @@ const PC_STT_CHOICES = new Set<SttProviderChoice>([
   'pc_sensevoice_ko',
 ]);
 
+const PC_KOREAN_NORMALIZED_ROUTES = new Set<string>([
+  'pc_supertonic3_ko',
+  'pc_zonos3_clone',
+  'pc_external_clone',
+]);
+
+export function shouldNormalizeKoreanTextForPcRoute(route: string): boolean {
+  return PC_KOREAN_NORMALIZED_ROUTES.has(route);
+}
+
 const PC_TTS_CHOICES = new Set<TtsProviderChoice>([
   'pc_zonos3_clone',
   'pc_supertonic3_ko',
@@ -1315,10 +1325,9 @@ async function synthesizeAndPlaySingleText(
           items: effectiveSegments.length > 1 ? effectiveSegments : [{ text: speakable, pauseAfterMs: 0, boundaryKind: 'none' as const }],
           isCancelled: () => generation !== activePlaybackGeneration,
           prefetch: async (seg, _idx, signal) => {
-            const pcText =
-              resolved.route === 'pc_supertonic3_ko'
-                ? normalizeKoreanTextForLocalTts(seg.text)
-                : seg.text;
+            const pcText = shouldNormalizeKoreanTextForPcRoute(resolved.route)
+              ? normalizeKoreanTextForLocalTts(seg.text)
+              : seg.text;
             return synthesizeSpeechViaPcServer(
               settings,
               {

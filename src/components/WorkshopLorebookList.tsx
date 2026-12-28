@@ -17,6 +17,7 @@ import type { EngineSettings, LocalModel, LorebookCategory, LorebookEntry } from
 import { inferLoreCategory } from '../utils/unifiedRagEngine';
 import { CommaTokenInput } from './CommaTokenInput';
 import { MlKitTextAssistBar } from './MlKitAssistWidgets';
+import { AnchoredPortalPopover } from './AnchoredPortalPopover';
 
 export type LorebookFilterKey = 'all' | LorebookCategory | 'always';
 
@@ -104,7 +105,9 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
   const [activeFilter, setActiveFilter] = useState<LorebookFilterKey>('all');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [toolbarMenuOpen, setToolbarMenuOpen] = useState(false);
+  const [toolbarMenuAnchorEl, setToolbarMenuAnchorEl] = useState<HTMLElement | null>(null);
   const [cardMenuId, setCardMenuId] = useState<string | null>(null);
+  const [cardMenuAnchorEl, setCardMenuAnchorEl] = useState<HTMLElement | null>(null);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [aiTopic, setAiTopic] = useState('');
   const [aiCount, setAiCount] = useState(3);
@@ -168,26 +171,41 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
         <div className="relative shrink-0">
           <button
             type="button"
-            onClick={() => setToolbarMenuOpen((v) => !v)}
+            onClick={(e) => {
+              if (toolbarMenuOpen) {
+                setToolbarMenuOpen(false);
+                setToolbarMenuAnchorEl(null);
+              } else {
+                setToolbarMenuAnchorEl(e.currentTarget);
+                setToolbarMenuOpen(true);
+              }
+            }}
             className="kora-btn-glass h-10 w-10 rounded-full flex items-center justify-center text-slate-700 dark:text-[#E3E3E3]"
             aria-label="로어북 작업 메뉴"
+            aria-expanded={toolbarMenuOpen}
             title="AI 생성 · JSON 가져오기/내보내기"
           >
             <MoreVertical className="w-4 h-4" />
           </button>
 
-          {toolbarMenuOpen && (
-            <>
-              <div
-                className="fixed inset-0 z-30"
-                onClick={() => setToolbarMenuOpen(false)}
-              />
-              <div className="kora-sheet absolute right-0 top-full mt-1.5 w-48 rounded-2xl p-1.5 z-40 space-y-0.5">
+          <AnchoredPortalPopover
+            open={toolbarMenuOpen}
+            anchorEl={toolbarMenuAnchorEl}
+            onClose={() => {
+              setToolbarMenuOpen(false);
+              setToolbarMenuAnchorEl(null);
+            }}
+            align="end"
+            side="bottom"
+            role="menu"
+            className="kora-sheet w-48 rounded-2xl p-1.5 space-y-0.5 shadow-xl"
+          >
                 {onAiBatchGenerate && (
                   <button
                     type="button"
                     onClick={() => {
                       setToolbarMenuOpen(false);
+                      setToolbarMenuAnchorEl(null);
                       setAiDrawerOpen((v) => !v);
                     }}
                     className="w-full h-9 px-3 rounded-xl hover:bg-black/5 dark:hover:bg-white/[0.06] text-xs font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left"
@@ -200,6 +218,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                   type="button"
                   onClick={() => {
                     setToolbarMenuOpen(false);
+                    setToolbarMenuAnchorEl(null);
                     onImportJson();
                   }}
                   className="w-full h-9 px-3 rounded-xl hover:bg-black/5 dark:hover:bg-white/[0.06] text-xs font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left"
@@ -212,6 +231,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                   disabled={entries.length === 0}
                   onClick={() => {
                     setToolbarMenuOpen(false);
+                    setToolbarMenuAnchorEl(null);
                     onExportJson();
                   }}
                   className="w-full h-9 px-3 rounded-xl hover:bg-black/5 dark:hover:bg-white/[0.06] text-xs font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-2 text-left disabled:opacity-40"
@@ -219,9 +239,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                   <Download className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
                   <span>JSON 내보내기</span>
                 </button>
-              </div>
-            </>
-          )}
+          </AnchoredPortalPopover>
         </div>
       </div>
 
@@ -567,49 +585,61 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                       <div className="relative shrink-0">
                         <button
                           type="button"
-                          onClick={() =>
-                            setCardMenuId((prev) => (prev === entry.id ? null : entry.id))
-                          }
+                          aria-expanded={cardMenuId === entry.id}
+                          onClick={(e) => {
+                            if (cardMenuId === entry.id) {
+                              setCardMenuId(null);
+                              setCardMenuAnchorEl(null);
+                            } else {
+                              setCardMenuAnchorEl(e.currentTarget);
+                              setCardMenuId(entry.id);
+                            }
+                          }}
                           className="kora-btn-glass h-8 w-8 rounded-full flex items-center justify-center text-slate-500 dark:text-[#C4C7C5]"
                           aria-label="항목 더보기"
                         >
                           <MoreVertical className="w-3.5 h-3.5" />
                         </button>
 
-                        {cardMenuId === entry.id && (
-                          <>
-                            <div
-                              className="fixed inset-0 z-30"
-                              onClick={() => setCardMenuId(null)}
-                            />
-                            <div className="kora-sheet absolute right-0 bottom-full mb-1 w-36 rounded-2xl p-1.5 z-40 space-y-0.5">
-                              {onDuplicateEntry && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setCardMenuId(null);
-                                    onDuplicateEntry(entry);
-                                  }}
-                                  className="w-full h-8 px-2.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/[0.06] text-xs text-slate-700 dark:text-[#E3E3E3] flex items-center gap-2"
-                                >
-                                  <Copy className="w-3.5 h-3.5" />
-                                  <span>복제</span>
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setCardMenuId(null);
-                                  onDeleteEntry(entry.id);
-                                }}
-                                className="w-full h-8 px-2.5 rounded-xl hover:bg-rose-500/10 text-xs text-rose-500 flex items-center gap-2"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>삭제</span>
-                              </button>
-                            </div>
-                          </>
-                        )}
+                        <AnchoredPortalPopover
+                          open={cardMenuId === entry.id}
+                          anchorEl={cardMenuAnchorEl}
+                          onClose={() => {
+                            setCardMenuId(null);
+                            setCardMenuAnchorEl(null);
+                          }}
+                          align="end"
+                          side="top"
+                          role="menu"
+                          className="kora-sheet w-36 rounded-2xl p-1.5 space-y-0.5 shadow-xl"
+                        >
+                          {onDuplicateEntry && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCardMenuId(null);
+                                setCardMenuAnchorEl(null);
+                                onDuplicateEntry(entry);
+                              }}
+                              className="w-full h-8 px-2.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/[0.06] text-xs text-slate-700 dark:text-[#E3E3E3] flex items-center gap-2"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>복제</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCardMenuId(null);
+                              setCardMenuAnchorEl(null);
+                              onDeleteEntry(entry.id);
+                            }}
+                            className="w-full h-8 px-2.5 rounded-xl hover:bg-rose-500/10 text-xs text-rose-500 flex items-center gap-2"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>삭제</span>
+                          </button>
+                        </AnchoredPortalPopover>
                       </div>
                     </div>
                   </div>

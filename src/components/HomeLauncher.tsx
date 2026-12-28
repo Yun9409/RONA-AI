@@ -183,9 +183,9 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
       data-launching={isLaunching ? 'true' : undefined}
       className="h-full w-full overflow-y-auto overflow-x-hidden flex flex-col"
     >
-      <div className="min-h-full w-full max-w-md md:max-w-[920px] mx-auto flex flex-col px-5 md:px-8 pt-[max(1rem,var(--safe-top))] pb-[max(1.5rem,var(--safe-bottom))]">
-        {/* 1. Top Right: Single Translucent Circular Recent Chat History Button */}
-        <div className="w-full flex items-center justify-end shrink-0">
+      <div className="min-h-full w-full flex flex-col pt-[max(1rem,var(--safe-top))] pb-[max(1.5rem,var(--safe-bottom))]">
+        {/* 1. Top Right: Full-width Bar on Desktop so Clock Button sits at Top-Right Corner */}
+        <div className="w-full max-w-md md:max-w-none mx-auto px-5 md:px-8 lg:px-10 flex items-center justify-end shrink-0">
           <button
             type="button"
             data-testid="home-history-btn"
@@ -201,12 +201,12 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
         {/* Mobile 1-column balanced layout / Desktop 2-column wide layout */}
         <div
           data-testid="home-wide-layout"
-          className="flex-1 min-h-0 flex flex-col justify-between gap-4 py-1 md:grid md:grid-cols-[minmax(280px,360px)_minmax(0,1fr)] md:items-center md:gap-10 md:py-4"
+          className="flex-1 min-h-0 w-full max-w-md md:max-w-[1180px] xl:max-w-[1260px] mx-auto px-5 md:px-8 lg:px-10 flex flex-col justify-between gap-4 py-1 md:grid md:grid-cols-[minmax(300px,400px)_minmax(0,1fr)] lg:grid-cols-[minmax(340px,440px)_minmax(0,1fr)] md:items-center md:gap-12 lg:gap-16 md:py-6"
         >
           {/* 2. Left Column: Enlarged Circular Character Profile — Tap to Start Chat */}
           <div
             data-testid="home-left-col"
-            className="flex-1 md:flex-none flex flex-col items-center justify-center text-center py-1 md:py-4 shrink-0"
+            className="flex-1 md:flex-none flex flex-col items-center justify-center text-center py-1 md:py-6 shrink-0"
           >
             <button
               type="button"
@@ -220,7 +220,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                   onOpenApp('chat', origin, '#38BDF8');
                 }
               }}
-              className="rona-hero-ring relative w-[clamp(224px,62vw,264px)] h-[clamp(224px,62vw,264px)] md:w-[clamp(240px,26vw,264px)] md:h-[clamp(240px,26vw,264px)] rounded-full p-[3px] focus:outline-none group shrink-0"
+              className="rona-hero-ring relative w-[clamp(224px,62vw,264px)] h-[clamp(224px,62vw,264px)] md:w-[clamp(260px,24vw,320px)] md:h-[clamp(260px,24vw,320px)] rounded-full p-[3px] focus:outline-none group shrink-0"
             >
               <div className="w-full h-full rounded-full overflow-hidden bg-[#0e1322] relative flex items-center justify-center transition-transform duration-200 group-active:scale-95">
                 {activeChar?.avatar ? (
@@ -261,7 +261,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
               <div
                 data-testid="home-pinned-apps"
                 aria-label="고정된 미니앱"
-                className="w-full flex items-start flex-nowrap justify-evenly gap-1 md:grid md:grid-cols-3 lg:grid-cols-6 md:gap-3 md:p-4 md:rounded-2xl md:border md:border-[var(--kora-border)] md:bg-[var(--kora-surface-1)]/60"
+                className="w-full flex items-start flex-nowrap justify-evenly gap-1 md:flex-wrap md:items-center md:justify-evenly md:gap-4 lg:gap-6 md:px-6 md:py-5 md:rounded-2xl md:border md:border-[var(--kora-border)] md:bg-[var(--kora-surface-1)]/60"
               >
                 {pinnedApps.map((pack) => {
                   const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
@@ -277,7 +277,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                       type="button"
                       data-testid={`home-pinned-${pack.id}`}
                       onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
-                      className="flex flex-col items-center gap-1.5 group w-[48px] min-[390px]:w-[52px] sm:w-[56px] md:w-full shrink-0 focus:outline-none"
+                      className="flex flex-col items-center gap-1.5 group w-[48px] min-[390px]:w-[52px] sm:w-[56px] md:w-[88px] lg:w-[96px] shrink-0 focus:outline-none"
                     >
                       {useDedicatedIcon && dedicatedIconSrc ? (
                         <WorkspaceBrandIcon

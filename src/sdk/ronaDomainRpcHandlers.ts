@@ -1086,11 +1086,51 @@ export async function handleDomainExtensionRpc(
         const voiceId = String(params.voiceId || '');
         const target = String(params.target || 'both');
         if (!voiceId) return { handled: true, result: { ok: false, error: 'voiceId가 필요합니다.' } };
-        if ((target === 'pc' || target === 'both') && pcAllowed) {
-          await deletePcVoiceBankEntry(settings, voiceId).catch(() => undefined);
+        if (target === 'pc' || target === 'both') {
+          if (!pcAllowed || !hasPcServerConfigured(settings)) {
+            return {
+              handled: true,
+              result: { ok: false, error: 'PC 서버에 연결되어 있지 않아 삭제할 수 없습니다.' },
+            };
+          }
+          try {
+            const delRes = await deletePcVoiceBankEntry(settings, voiceId);
+            if (!delRes?.ok) {
+              return {
+                handled: true,
+                result: { ok: false, error: 'PC 서버에서 목소리를 삭제하지 못했습니다.' },
+              };
+            }
+          } catch (err) {
+            const raw = err instanceof Error ? err.message : String(err);
+            const isConnErr =
+              /연결|초과|timeout|fetch|network|abort|failed to fetch|econn/i.test(raw);
+            return {
+              handled: true,
+              result: {
+                ok: false,
+                error: isConnErr
+                  ? 'PC 서버에 연결되어 있지 않아 삭제할 수 없습니다.'
+                  : raw || 'PC 서버 목소리 삭제에 실패했습니다.',
+              },
+            };
+          }
         }
         if (target === 'local' || target === 'both') {
-          await deleteLocalVoiceBlob(voiceId).catch(() => undefined);
+          try {
+            await deleteLocalVoiceBlob(voiceId);
+          } catch (err) {
+            return {
+              handled: true,
+              result: {
+                ok: false,
+                error:
+                  err instanceof Error && err.message
+                    ? err.message
+                    : '기기 저장 목소리 삭제에 실패했습니다.',
+              },
+            };
+          }
         }
         return { handled: true, result: { ok: true } };
       }

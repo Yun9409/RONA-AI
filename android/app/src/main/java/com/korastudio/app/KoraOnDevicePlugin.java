@@ -13778,11 +13778,11 @@ public class KoraOnDevicePlugin extends Plugin {
                 if (hasOverride && metaFile.isFile()) {
                     String raw = readFileUtf8(metaFile);
                     JSONObject obj = new JSONObject(raw);
-                    sha = obj.optString("sha", "");
-                    shortSha = obj.optString("shortSha", sha.length() >= 7 ? sha.substring(0, 7) : sha);
-                    commitDate = obj.optString("commitDate", "");
+                    sha = obj.optString("sha", "").trim();
+                    shortSha = obj.optString("shortSha", sha.length() >= 7 ? sha.substring(0, 7) : sha).trim();
+                    commitDate = obj.optString("commitDate", "").trim();
                     commitMessage = obj.optString("commitMessage", "");
-                    builtAt = obj.optString("builtAt", "");
+                    builtAt = obj.optString("builtAt", "").trim();
                 }
 
                 ret.put("sha", sha);
@@ -13847,10 +13847,29 @@ public class KoraOnDevicePlugin extends Plugin {
                     return;
                 }
 
-                // Already on latest version? Also check builtAt when available so newly patched bundles for the same upstream SHA apply automatically.
-                boolean sameSha = !remoteSha.isEmpty() && !currentSha.isEmpty() && remoteSha.equalsIgnoreCase(currentSha);
-                boolean sameBuild = builtAt.isEmpty() || currentBuiltAt.isEmpty() || builtAt.equals(currentBuiltAt);
-                if (!force && sameSha && sameBuild) {
+                // Already on latest version? Fallback to on-disk kora-risu-meta.json if caller did not pass currentSha/currentBuiltAt.
+                String effectiveCurrentSha = currentSha;
+                String effectiveCurrentBuiltAt = currentBuiltAt;
+                boolean installedOnDisk = targetDir.isDirectory() && new File(targetDir, "index.html").isFile();
+                if (installedOnDisk && (effectiveCurrentSha.isEmpty() || effectiveCurrentBuiltAt.isEmpty())) {
+                    File existingMetaFile = new File(targetDir, "kora-risu-meta.json");
+                    if (existingMetaFile.isFile()) {
+                        try {
+                            JSONObject existingMeta = new JSONObject(readFileUtf8(existingMetaFile));
+                            if (effectiveCurrentSha.isEmpty()) {
+                                effectiveCurrentSha = existingMeta.optString("sha", "").trim();
+                            }
+                            if (effectiveCurrentBuiltAt.isEmpty()) {
+                                effectiveCurrentBuiltAt = existingMeta.optString("builtAt", "").trim();
+                            }
+                        } catch (Exception ignoredMeta) {
+                            // Ignore malformed existing metadata and proceed with update
+                        }
+                    }
+                }
+                boolean sameSha = !remoteSha.isEmpty() && !effectiveCurrentSha.isEmpty() && remoteSha.equalsIgnoreCase(effectiveCurrentSha);
+                boolean sameBuild = builtAt.isEmpty() || effectiveCurrentBuiltAt.isEmpty() || builtAt.equals(effectiveCurrentBuiltAt);
+                if (!force && installedOnDisk && sameSha && sameBuild) {
                     JSObject ret = new JSObject();
                     ret.put("ok", true);
                     ret.put("updated", false);
@@ -13900,12 +13919,37 @@ public class KoraOnDevicePlugin extends Plugin {
                     throw new IOException("다운로드된 번들에 index.html이 없습니다.");
                 }
 
-                // Write kora-risu-meta.json if not already included in zip
+                // Always write normalized kora-risu-meta.json atomically from the fetched manifest
+                JSONObject metaToWrite = new JSONObject();
+                String branch = manifest.optString("branch", "").trim();
+                String channel = manifest.optString("channel", "").trim();
+                if (!branch.isEmpty()) metaToWrite.put("branch", branch);
+                if (!channel.isEmpty()) metaToWrite.put("channel", channel);
+                metaToWrite.put("sha", remoteSha);
+                metaToWrite.put("shortSha", shortSha);
+                metaToWrite.put("commitDate", commitDate);
+                metaToWrite.put("commitMessage", commitMessage);
+                metaToWrite.put("builtAt", builtAt);
+                metaToWrite.put("bundleUrl", bundleUrl);
+
                 File stagedMeta = new File(stagingDir, "kora-risu-meta.json");
-                if (!stagedMeta.isFile()) {
-                    try (FileOutputStream fos = new FileOutputStream(stagedMeta)) {
-                        fos.write(manifest.toString(2).getBytes(StandardCharsets.UTF_8));
+                File stagedMetaTmp = new File(stagingDir, "kora-risu-meta.json.tmp");
+                byte[] metaBytes = metaToWrite.toString(2).getBytes(StandardCharsets.UTF_8);
+                try (FileOutputStream fos = new FileOutputStream(stagedMetaTmp, false)) {
+                    fos.write(metaBytes);
+                    fos.flush();
+                    try {
+                        fos.getFD().sync();
+                    } catch (IOException ignoredSync) {
+                        // Ignore filesystem sync restrictions
                     }
+                }
+                if (stagedMeta.exists() && !stagedMeta.delete()) {
+                    throw new IOException("기존 RisuAI 메타데이터 파일을 교체할 수 없습니다.");
+                }
+                if (!stagedMetaTmp.renameTo(stagedMeta)) {
+                    if (stagedMetaTmp.exists()) stagedMetaTmp.delete();
+                    throw new IOException("RisuAI 메타데이터 파일 원자적 교체에 실패했습니다.");
                 }
 
                 // Atomic-style swap into filesDir/risu_ota

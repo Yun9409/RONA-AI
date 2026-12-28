@@ -31,6 +31,7 @@ import {
   type DetectedComfyLoraNode,
   type DetectedComfyModelNode,
 } from '../utils/modelHubAndComfy';
+import { AnchoredPortalPopover } from './AnchoredPortalPopover';
 
 interface CharComfyWorkflowEditorProps {
   workflowJson: string;
@@ -101,19 +102,7 @@ const ComfyFileCombobox: React.FC<ComfyFileComboboxProps> = ({
   const [hasTypedSinceOpen, setHasTypedSinceOpen] = useState(false);
   const [dropdownQuery, setDropdownQuery] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleOutside = (e: PointerEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-        setHasTypedSinceOpen(false);
-        setDropdownQuery('');
-      }
-    };
-    document.addEventListener('pointerdown', handleOutside);
-    return () => document.removeEventListener('pointerdown', handleOutside);
-  }, [open]);
+  const inputWrapperRef = useRef<HTMLDivElement>(null);
 
   const filteredChoices = useMemo(() => {
     const activeFilter = dropdownQuery.trim()
@@ -131,7 +120,7 @@ const ComfyFileCombobox: React.FC<ComfyFileComboboxProps> = ({
 
   return (
     <div ref={containerRef} className="relative space-y-1">
-      <div className="flex items-center gap-1">
+      <div ref={inputWrapperRef} className="flex items-center gap-1">
         <div className="relative flex-1 min-w-0">
           <input
             type="text"
@@ -199,59 +188,71 @@ const ComfyFileCombobox: React.FC<ComfyFileComboboxProps> = ({
         </div>
       )}
 
-      {open && (
-        <div className="absolute left-0 right-0 z-40 mt-1 rounded-xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl shadow-xl overflow-hidden">
-          {choices.length > 6 && (
-            <div className="p-1.5 border-b border-slate-200/70 dark:border-white/10 flex items-center gap-1.5">
-              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-1" />
-              <input
-                type="text"
-                value={dropdownQuery}
-                onChange={(e) => setDropdownQuery(e.target.value)}
-                placeholder={`목록 내 검색 (${choices.length}개)...`}
-                spellCheck={false}
-                className="w-full bg-transparent text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none py-1"
-              />
-            </div>
-          )}
-
-          <div className="max-h-52 overflow-y-auto py-1">
-            {choices.length === 0 ? (
-              <div className="px-3 py-2 text-[12px] text-slate-500 dark:text-slate-400">
-                동기화된 목록이 없습니다. 입력창에 파일명을 직접 입력해 주세요.
-              </div>
-            ) : filteredChoices.length === 0 ? (
-              <div className="px-3 py-2 text-[12px] text-slate-500 dark:text-slate-400">
-                일치하는 항목이 없습니다. 입력한 텍스트가 그대로 적용됩니다.
-              </div>
-            ) : (
-              filteredChoices.map((choice) => {
-                const selected = choice === value;
-                return (
-                  <button
-                    key={choice}
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      onChange(choice);
-                      setOpen(false);
-                      setHasTypedSinceOpen(false);
-                      setDropdownQuery('');
-                    }}
-                    className={`w-full text-left px-3 py-1.5 text-[12px] font-mono break-all transition-colors ${
-                      selected
-                        ? 'bg-[#3B9EFF]/18 text-[#1A7FE8] dark:text-[#7CC4FF] font-semibold'
-                        : 'text-slate-700 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10'
-                    }`}
-                  >
-                    {choice}
-                  </button>
-                );
-              })
-            )}
+      <AnchoredPortalPopover
+        open={open}
+        anchorEl={inputWrapperRef.current}
+        onClose={() => {
+          setOpen(false);
+          setHasTypedSinceOpen(false);
+          setDropdownQuery('');
+        }}
+        align="start"
+        side="bottom"
+        matchAnchorWidth
+        gap={4}
+        role="listbox"
+        className="rounded-xl border border-slate-200/80 dark:border-white/15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl shadow-xl overflow-hidden"
+      >
+        {choices.length > 6 && (
+          <div className="p-1.5 border-b border-slate-200/70 dark:border-white/10 flex items-center gap-1.5">
+            <Search className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-1" />
+            <input
+              type="text"
+              value={dropdownQuery}
+              onChange={(e) => setDropdownQuery(e.target.value)}
+              placeholder={`목록 내 검색 (${choices.length}개)...`}
+              spellCheck={false}
+              className="w-full bg-transparent text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none py-1"
+            />
           </div>
+        )}
+
+        <div className="max-h-52 overflow-y-auto py-1">
+          {choices.length === 0 ? (
+            <div className="px-3 py-2 text-[12px] text-slate-500 dark:text-slate-400">
+              동기화된 목록이 없습니다. 입력창에 파일명을 직접 입력해 주세요.
+            </div>
+          ) : filteredChoices.length === 0 ? (
+            <div className="px-3 py-2 text-[12px] text-slate-500 dark:text-slate-400">
+              일치하는 항목이 없습니다. 입력한 텍스트가 그대로 적용됩니다.
+            </div>
+          ) : (
+            filteredChoices.map((choice) => {
+              const selected = choice === value;
+              return (
+                <button
+                  key={choice}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    onChange(choice);
+                    setOpen(false);
+                    setHasTypedSinceOpen(false);
+                    setDropdownQuery('');
+                  }}
+                  className={`w-full text-left px-3 py-1.5 text-[12px] font-mono break-all transition-colors ${
+                    selected
+                      ? 'bg-[#3B9EFF]/18 text-[#1A7FE8] dark:text-[#7CC4FF] font-semibold'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10'
+                  }`}
+                >
+                  {choice}
+                </button>
+              );
+            })
+          )}
         </div>
-      )}
+      </AnchoredPortalPopover>
     </div>
   );
 };

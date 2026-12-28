@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { EngineSettings } from '../types/studio';
 import { desktopSpeakText, isDesktopApp } from '../utils/desktopBridgeAdapter';
+import { resolvePcServerBase } from '../utils/pcServerClient';
 import {
   fetchMobileNodeModels,
   fetchMobileNodeStatus,
@@ -49,16 +50,29 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
   const [nodeStatus, setNodeStatus] = useState<MobileNodeStatusResponse | null>(null);
   const [models, setModels] = useState<MobileNodeModelItem[]>([]);
   const [audioStatus, setAudioStatus] = useState<PcAudioStatusResponse | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
-  const loadAll = useCallback(async () => {
-    if (!settings.pcServerBaseUrl) return;
+  const loadAll = useCallback(async (signal?: AbortSignal) => {
+    if (!resolvePcServerBase(settings)) return;
+    setStatusError(null);
     try {
       const [st, aud] = await Promise.all([
-        fetchMobileNodeStatus(settings).catch(() => null),
-        fetchPcAudioStatus(settings).catch(() => null),
+        fetchMobileNodeStatus(settings, signal).catch((err) => {
+          if (!signal?.aborted) {
+            setStatusError(err instanceof Error ? err.message : '상태 조회에 실패했습니다.');
+          }
+          return null;
+        }),
+        fetchPcAudioStatus(settings, signal).catch((err) => {
+          if (!signal?.aborted) {
+            setStatusError((prev) => prev || (err instanceof Error ? err.message : '음성 상태 조회에 실패했습니다.'));
+          }
+          return null;
+        }),
       ]);
+      if (signal?.aborted) return;
       if (st) {
         setNodeStatus(st);
         if (st.config) {
@@ -69,14 +83,18 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
         }
       }
       if (aud) setAudioStatus(aud);
-    } catch {
-      /* 초기 로드 무시 */
+    } catch (err) {
+      if (!signal?.aborted) {
+        setStatusError(err instanceof Error ? err.message : '상태 조회에 실패했습니다.');
+      }
     }
   }, [settings.pcServerBaseUrl, settings.pcServerAccessToken]);
 
   useEffect(() => {
     if (!isDesktopApp()) return;
-    void loadAll();
+    const ctrl = new AbortController();
+    void loadAll(ctrl.signal);
+    return () => ctrl.abort();
   }, [loadAll]);
 
   if (!isDesktopApp()) return null;
@@ -473,7 +491,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
                 : '브라우저 음성 인식 대기'}
             </div>
             <div className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {audioStatus?.stt?.message || '상태 조회 대기 중'}
+              {audioStatus?.stt?.message || statusError || 'PC 서버 응답을 확인하는 중'}
             </div>
           </div>
           <div className="rounded-lg bg-slate-900/[0.04] dark:bg-white/[0.04] px-2.5 py-2">
@@ -493,7 +511,7 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
             </div>
             <div className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
               등록된 보이스 {audioStatus?.voiceBankCount ?? 0}개 ·{' '}
-              {audioStatus?.tts?.message || '상태 조회 대기 중'}
+              {audioStatus?.tts?.message || statusError || 'PC 서버 응답을 확인하는 중'}
             </div>
           </div>
         </div>

@@ -11,6 +11,7 @@ import {
 import { scheduleAutoSyncPush } from '../utils/ronaSyncClient';
 import { registerGlobalFlushHook } from '../utils/studioPersistenceIdb';
 import { createVisibilityAwareInterval } from '../utils/visibilityPolling';
+import { useMiniAppBackHandler } from '../utils/backNavigation';
 
 export interface PendingRisuCardImport {
   fileName: string;
@@ -64,13 +65,31 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
   const [bundleStatus, setBundleStatus] = useState<'checking' | 'ready' | 'missing'>('checking');
   const [reloadNonce, setReloadNonce] = useState(0);
   const [updatePendingReload, setUpdatePendingReload] = useState(false);
+  const [updateNoticeError, setUpdateNoticeError] = useState<string | null>(null);
   const [syncPendingReload, setSyncPendingReload] = useState(false);
   const [installingRisu, setInstallingRisu] = useState(false);
   const [installPercent, setInstallPercent] = useState<number>(0);
   const [installMessage, setInstallMessage] = useState<string>('');
   const [installError, setInstallError] = useState<string | null>(null);
+  const [exitConfirmToastVisible, setExitConfirmToastVisible] = useState(false);
 
   const pendingFlushAckRef = useRef<{ requestId: string; onAck: () => void } | null>(null);
+  const pendingBackAckRef = useRef<{
+    requestId: string;
+    timer: number;
+    resolve: (handled: boolean) => void;
+  } | null>(null);
+  const lastRisuExitBackAtRef = useRef<number>(0);
+  const risuExitToastTimerRef = useRef<number | null>(null);
+
+  const dismissExitConfirmToast = useCallback(() => {
+    lastRisuExitBackAtRef.current = 0;
+    if (risuExitToastTimerRef.current !== null) {
+      window.clearTimeout(risuExitToastTimerRef.current);
+      risuExitToastTimerRef.current = null;
+    }
+    setExitConfirmToastVisible(false);
+  }, []);
 
   const notifyLocalRisuChangesAfterFlush = useCallback(() => {
     if (isRisuRemoteDbPendingReload()) return;
@@ -161,6 +180,14 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
       }
       if (cardImportTimerRef.current !== null) {
         window.clearTimeout(cardImportTimerRef.current);
+      }
+      if (risuExitToastTimerRef.current !== null) {
+        window.clearTimeout(risuExitToastTimerRef.current);
+      }
+      if (pendingBackAckRef.current) {
+        window.clearTimeout(pendingBackAckRef.current.timer);
+        pendingBackAckRef.current.resolve(false);
+        pendingBackAckRef.current = null;
       }
     };
   }, []);
@@ -278,11 +305,79 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
           pendingFlushAckRef.current = null;
           pending.onAck();
         }
+      } else if (data?.type === 'kora:risu-back-result') {
+        const pendingBack = pendingBackAckRef.current;
+        if (pendingBack && (!data.requestId || data.requestId === pendingBack.requestId)) {
+          window.clearTimeout(pendingBack.timer);
+          pendingBackAckRef.current = null;
+          pendingBack.resolve(Boolean((data as { handled?: boolean }).handled));
+        }
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
   }, [deliverPendingCardImport]);
+
+  const askIframeHandleBack = useCallback((): Promise<boolean> => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win || !iframeLoadedRef.current) {
+      return Promise.resolve(false);
+    }
+    if (pendingBackAckRef.current) {
+      window.clearTimeout(pendingBackAckRef.current.timer);
+      pendingBackAckRef.current.resolve(false);
+      pendingBackAckRef.current = null;
+    }
+    return new Promise<boolean>((resolve) => {
+      const requestId = `back-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const timer = window.setTimeout(() => {
+        if (pendingBackAckRef.current?.requestId === requestId) {
+          pendingBackAckRef.current = null;
+          resolve(false);
+        }
+      }, 220);
+      pendingBackAckRef.current = { requestId, timer, resolve };
+      try {
+        win.postMessage({ type: 'kora:risu-back', requestId }, window.location.origin);
+      } catch {
+        window.clearTimeout(timer);
+        pendingBackAckRef.current = null;
+        resolve(false);
+      }
+    });
+  }, []);
+
+  const handleRisuBack = useCallback(async (): Promise<boolean> => {
+    const handledInternally = await askIframeHandleBack();
+    if (handledInternally) {
+      dismissExitConfirmToast();
+      return true;
+    }
+    const now = Date.now();
+    if (lastRisuExitBackAtRef.current > 0 && now - lastRisuExitBackAtRef.current <= 2000) {
+      dismissExitConfirmToast();
+      return false;
+    }
+    lastRisuExitBackAtRef.current = now;
+    setExitConfirmToastVisible(true);
+    if (risuExitToastTimerRef.current !== null) {
+      window.clearTimeout(risuExitToastTimerRef.current);
+    }
+    risuExitToastTimerRef.current = window.setTimeout(() => {
+      risuExitToastTimerRef.current = null;
+      lastRisuExitBackAtRef.current = 0;
+      setExitConfirmToastVisible(false);
+    }, 2000);
+    return true;
+  }, [askIframeHandleBack, dismissExitConfirmToast]);
+
+  useMiniAppBackHandler(isActive && bundleStatus === 'ready', handleRisuBack);
+
+  useEffect(() => {
+    if (!isActive) {
+      dismissExitConfirmToast();
+    }
+  }, [isActive, dismissExitConfirmToast]);
 
   useEffect(() => {
     if (bundleStatus === 'ready') {
@@ -424,11 +519,32 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
             currentBuiltAt,
             force: false,
           });
+          if (!otaRes?.ok) {
+            const msg = otaRes?.message || 'RisuAI 업데이트 확인에 실패했습니다.';
+            console.error('[RisuFullMiniApp] RisuAI 업데이트 실패:', msg);
+            setUpdateNoticeError(msg);
+            return;
+          }
+          setUpdateNoticeError(null);
           if (otaRes.updated) {
             setUpdatePendingReload(true);
+            window.dispatchEvent(
+              new CustomEvent('rona:risu-ota-changed', {
+                detail: {
+                  installed: true,
+                  sha: otaRes.sha,
+                  builtAt: otaRes.builtAt,
+                },
+              })
+            );
           }
-        } catch {
-          // Ignore silent OTA fetch errors
+        } catch (err) {
+          const msg =
+            err instanceof Error && err.message
+              ? err.message
+              : 'RisuAI 업데이트 확인 중 오류가 발생했습니다.';
+          console.error('[RisuFullMiniApp] RisuAI 업데이트 확인/적용 실패:', err);
+          setUpdateNoticeError(msg);
         }
       }
     } finally {
@@ -669,8 +785,34 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
 
   return (
     <div className="kora-studio-canvas relative flex-1 flex flex-col min-h-0 w-full overflow-hidden">
-      {(updatePendingReload || syncPendingReload) && (
-        <div className="absolute top-2.5 right-3 z-20 flex items-center gap-1.5">
+      {(updatePendingReload || syncPendingReload || updateNoticeError) && (
+        <div className="absolute top-2.5 right-3 z-20 flex flex-wrap items-center justify-end gap-1.5 max-w-[calc(100%-1.5rem)]">
+          {updateNoticeError && (
+            <div
+              role="alert"
+              className="rounded-full border border-rose-500/40 bg-rose-950/90 text-rose-100 backdrop-blur-md px-3 py-1.5 text-[12px] font-medium shadow-lg flex items-center gap-2"
+            >
+              <span className="truncate max-w-[220px] sm:max-w-[320px]">{updateNoticeError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setUpdateNoticeError(null);
+                  void checkSilentRisuOta();
+                }}
+                className="underline underline-offset-2 text-rose-200 hover:text-white whitespace-nowrap shrink-0"
+              >
+                다시 시도
+              </button>
+              <button
+                type="button"
+                aria-label="오류 안내 닫기"
+                onClick={() => setUpdateNoticeError(null)}
+                className="text-rose-200 hover:text-white whitespace-nowrap shrink-0"
+              >
+                닫기
+              </button>
+            </div>
+          )}
           {syncPendingReload && (
             <button
               type="button"
@@ -710,6 +852,16 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
         allow="clipboard-read; clipboard-write; microphone"
         className="flex-1 w-full h-full border-0 bg-[#1c1c1e]"
       />
+
+      {exitConfirmToastVisible && (
+        <div
+          role="status"
+          data-testid="risu-exit-confirm-toast"
+          className="pointer-events-none fixed bottom-[max(1.5rem,calc(env(safe-area-inset-bottom,0px)+1rem))] left-1/2 -translate-x-1/2 z-[120] rounded-full border border-white/15 bg-slate-900/92 text-slate-50 px-4 py-2 text-xs font-medium shadow-xl backdrop-blur-md whitespace-nowrap"
+        >
+          한 번 더 뒤로가면 RisuAI를 닫습니다
+        </div>
+      )}
     </div>
   );
 };

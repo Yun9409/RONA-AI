@@ -45,6 +45,7 @@ import {
   subscribeUnifiedTtsState,
   type UnifiedTtsState,
 } from '../utils/unifiedVoiceRouter';
+import { AnchoredPortalPopover } from './AnchoredPortalPopover';
 
 function FeatureStatusDot({ feature }: { feature: MlKitGenAiFeatureId }) {
   const cap = getMlKitFeatureCapability(feature);
@@ -129,6 +130,7 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
   const [listening, setListening] = useState(false);
   const [translating, setTranslating] = useState(false);
   const [showRewriteMenu, setShowRewriteMenu] = useState(false);
+  const rewriteBtnRef = useRef<HTMLButtonElement | null>(null);
   const [undoText, setUndoText] = useState<string | null>(null);
   const [inlineMsg, setInlineMsg] = useState<string | null>(null);
   const sttBaseTextRef = useRef('');
@@ -466,6 +468,7 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
 
       {canRewrite && (
         <button
+          ref={rewriteBtnRef}
           type="button"
           onClick={() => void handleToggleRewriteMenu()}
           disabled={disabled || busyAction !== null}
@@ -521,20 +524,26 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
         </span>
       )}
       </div>
-      {showRewriteMenu && (
-        <div className="absolute left-0 bottom-full mb-1.5 z-40 min-w-[140px] rounded-2xl border border-black/[0.08] dark:border-white/[0.12] bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xl shadow-xl p-1.5 flex flex-col gap-0.5">
-          {REWRITE_TONE_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => void handleRewrite(opt.value)}
-              className="text-left px-3 py-1.5 rounded-xl text-[12px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-300 transition"
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-      )}
+      <AnchoredPortalPopover
+        open={showRewriteMenu}
+        anchorEl={rewriteBtnRef.current}
+        onClose={() => setShowRewriteMenu(false)}
+        align="start"
+        side="top"
+        role="menu"
+        className="min-w-[140px] rounded-2xl border border-black/[0.08] dark:border-white/[0.12] bg-white/95 dark:bg-zinc-900/95 backdrop-blur-xl shadow-xl p-1.5 flex flex-col gap-0.5"
+      >
+        {REWRITE_TONE_OPTIONS.map((opt) => (
+          <button
+            key={opt.value}
+            type="button"
+            onClick={() => void handleRewrite(opt.value)}
+            className="text-left px-3 py-1.5 rounded-xl text-[12px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-300 transition"
+          >
+            {opt.label}
+          </button>
+        ))}
+      </AnchoredPortalPopover>
     </div>
   );
 };

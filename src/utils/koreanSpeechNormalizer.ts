@@ -301,16 +301,23 @@ export function normalizeKoreanTextForLocalTts(rawText: string): string {
   }
 
   // 7) 고유어 수사 결합 명사 (1시~24시, 1번~99번, 개/명/살/잔/권/장/마리/시간/달 등)
-  const counterAlt = NATIVE_COUNTERS.join('|');
-  const nativeCounterRe = new RegExp(`(?<!\\d)(\\d{1,2})\\s*(${counterAlt})(?![가-힣])`, 'g');
-  text = text.replace(nativeCounterRe, (_m, numStr: string, counter: string) => {
+  const counterAlt = [...NATIVE_COUNTERS].sort((a, b) => b.length - a.length).join('|');
+  const nativeSuffixAlt = [
+    '에서', '부터', '까지', '으로', '이랑', '이나', '밖에', '마다', '보다', '처럼', '같이', '짜리', '동안',
+    '에', '쯤', '경', '반', '은', '는', '이', '가', '을', '를', '도', '만', '씩', '의', '로', '와', '과', '랑', '나', '째',
+  ].join('|');
+  const nativeCounterRe = new RegExp(
+    `(?<!\\d)(\\d{1,2})\\s*(${counterAlt})((?:${nativeSuffixAlt}){0,3})(?![가-힣])`,
+    'g'
+  );
+  text = text.replace(nativeCounterRe, (_m, numStr: string, counter: string, suffix = '') => {
     const n = Number.parseInt(numStr, 10);
     if (!Number.isFinite(n)) return _m;
-    if (n === 0) return `영 ${counter}`;
+    if (n === 0) return `영 ${counter}${suffix}`;
     if (counter === '시' && n > 24) {
-      return `${intToSinoKorean(n)} ${counter}`;
+      return `${intToSinoKorean(n)} ${counter}${suffix}`;
     }
-    return `${intToNativeKoreanDeterminer(n)} ${counter}`;
+    return `${intToNativeKoreanDeterminer(n)} ${counter}${suffix}`;
   });
 
   // 8) 영문 약어 및 비타민 + 뒤따르는 조사 받침 교정

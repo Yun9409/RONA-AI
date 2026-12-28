@@ -34,4 +34,19 @@ describe('한국어 로컬 TTS 발음 정규화기 (koreanSpeechNormalizer)', ()
       '피디에프를 에이아이는 티티에스와 오백 밀리리터를 이 킬로그램으로'
     );
   });
+
+  it('고유어 수사 단위 뒤에 한국어 조사·접미가 붙어도 조사를 보존하며 고유어 관형사로 변환한다', () => {
+    assert.equal(
+      normalizeKoreanTextForLocalTts('오전 2시에 500mg을 먹었다.'),
+      '오전 두 시에 오백 밀리그램을 먹었다.'
+    );
+    assert.equal(
+      normalizeKoreanTextForLocalTts('3개를 2명만 2시부터 2시반까지'),
+      '세 개를 두 명만 두 시부터 두 시반까지'
+    );
+    assert.equal(
+      normalizeKoreanTextForLocalTts('2시간 동안 2시반에 3개짜리를'),
+      '두 시간 동안 두 시반에 세 개짜리를'
+    );
+  });
 });

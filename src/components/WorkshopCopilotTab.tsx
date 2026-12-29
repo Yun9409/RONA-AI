@@ -1379,6 +1379,7 @@ export const WorkshopCopilotTab: React.FC<WorkshopCopilotTabProps> = ({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === 'Enter' && !e.shiftKey && !busy) {
                 e.preventDefault();
                 void handleSend();

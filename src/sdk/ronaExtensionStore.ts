@@ -534,6 +534,7 @@ function openRonaExtensionsDb(): Promise<IDBDatabase> {
       if (sharedRonaExtensionsDbPromise === openPromise) {
         sharedRonaExtensionsDbPromise = null;
       }
+      reject(new Error('RONA 확장 저장소가 다른 탭에서 잠겨 있습니다.'));
     };
   });
   sharedRonaExtensionsDbPromise = openPromise;
@@ -547,6 +548,7 @@ export async function saveRonaExtensionToIdb(bundle: RonaExtensionBundle): Promi
     tx.objectStore(STORE_BUNDLES).put(bundle);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error || new Error('RONA 확장 저장 실패'));
+    tx.onabort = () => reject(tx.error || new Error('RONA 확장 저장이 중단되었습니다.'));
   });
 }
 

@@ -883,7 +883,7 @@ export async function handleDomainV15ExtensionRpc(
         return {
           enabled: Boolean(st?.running),
           running: Boolean(st?.running),
-          port: st?.port || 8788,
+          port: st?.port || 18790,
           hostUrl: st?.urls?.[0] || '',
           localIp: st?.urls?.[0] || '',
           accessToken: st?.token || '',
@@ -892,7 +892,7 @@ export async function handleDomainV15ExtensionRpc(
           allowAux: true,
         };
       }
-      return { enabled: false, running: false, port: 8788, allowLlm: true, allowImage: true, allowAux: true };
+      return { enabled: false, running: false, port: 18790, allowLlm: true, allowImage: true, allowAux: true };
     };
 
     switch (method) {
@@ -1059,21 +1059,35 @@ export async function handleDomainV15ExtensionRpc(
           ? (params.categories.map((c) => String(c)) as SyncNamespace[])
           : undefined;
         if (categories && categories.length > 0) {
-          saveRonaSyncPrefs({ namespaces: categories });
+          const prevPrefs = loadRonaSyncPrefs();
+          const mergedNs = Array.from(
+            new Set([
+              ...categories,
+              ...(prevPrefs.namespaces.includes('secrets') && !categories.includes('secrets')
+                ? (['secrets'] as SyncNamespace[])
+                : []),
+            ])
+          );
+          saveRonaSyncPrefs({ namespaces: mergedNs });
         }
         const direction = params.direction === 'push' || params.direction === 'pull' ? params.direction : 'both';
-        await runRonaSyncNow(settings, {
+        const ranOk = await runRonaSyncNow(settings, {
+          pushOnly: direction === 'push',
+          pullOnly: direction === 'pull',
           forceFullPull: direction !== 'push',
           retryFailed: true,
         });
         const status = buildSyncStatus();
+        const effectiveOk = Boolean(ranOk && status.ok);
         return {
           handled: true,
           result: {
-            ok: status.ok,
+            ok: effectiveOk,
             status,
-            message: status.ok ? '기기 간 데이터 동기화를 완료했습니다.' : status.lastError || '동기화 중 오류가 발생했습니다.',
-            error: status.lastError || undefined,
+            message: effectiveOk
+              ? '기기 간 데이터 동기화를 완료했습니다.'
+              : status.lastError || '동기화가 비활성화되었거나 실행에 실패했습니다.',
+            error: effectiveOk ? undefined : status.lastError || '동기화 실행에 실패했습니다.',
           },
         };
       }

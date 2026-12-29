@@ -400,6 +400,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
         e.preventDefault();
         stepDeck(-1);
       } else if (e.key === 'Enter') {
+        if (e.isComposing || e.keyCode === 229) return;
         const current = characters[safeFocusedIndex];
         if (current) {
           e.preventDefault();

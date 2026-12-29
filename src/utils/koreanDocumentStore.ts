@@ -1129,7 +1129,7 @@ let docsHydrated = false;
 function openKnowledgeDocsDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   if (docsDbPromise) return docsDbPromise;
-  docsDbPromise = new Promise<IDBDatabase | null>((resolve) => {
+  const openPromise = new Promise<IDBDatabase | null>((resolve) => {
     try {
       const req = indexedDB.open(KNOWLEDGE_DOCS_DB, 1);
       req.onupgradeneeded = () => {
@@ -1138,13 +1138,32 @@ function openKnowledgeDocsDb(): Promise<IDBDatabase | null> {
           db.createObjectStore(KNOWLEDGE_DOCS_STORE, { keyPath: 'docId' });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onclose = () => {
+          if (docsDbPromise === openPromise) docsDbPromise = null;
+        };
+        db.onversionchange = () => {
+          db.close();
+          if (docsDbPromise === openPromise) docsDbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        if (docsDbPromise === openPromise) docsDbPromise = null;
+        resolve(null);
+      };
+      req.onblocked = () => {
+        if (docsDbPromise === openPromise) docsDbPromise = null;
+        resolve(null);
+      };
     } catch {
+      if (docsDbPromise === openPromise) docsDbPromise = null;
       resolve(null);
     }
   });
-  return docsDbPromise;
+  docsDbPromise = openPromise;
+  return openPromise;
 }
 
 function emitDocsChanged(): void {

@@ -2097,6 +2097,7 @@ export async function generatePcServerVideo(
     const isAbort =
       ctrl.signal.aborted || (err instanceof DOMException && err.name === 'AbortError');
     if (isAbort) {
+      await cancelActivePcServerVideoJob().catch(() => undefined);
       return {
         ok: false,
         ready: true,
@@ -2115,8 +2116,10 @@ export async function generatePcServerVideo(
     };
   } finally {
     req.signal?.removeEventListener('abort', onOuterAbort);
-    if (activePcVideoAbort === ctrl) activePcVideoAbort = null;
-    activePcVideoJobCtx = null;
+    if (activePcVideoAbort === ctrl) {
+      activePcVideoAbort = null;
+      activePcVideoJobCtx = null;
+    }
   }
 }
 

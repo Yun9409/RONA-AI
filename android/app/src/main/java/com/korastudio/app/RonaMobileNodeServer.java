@@ -495,11 +495,48 @@ public class RonaMobileNodeServer {
         );
     }
 
+    private static final class TrackingOutputStream extends OutputStream {
+        private final OutputStream delegate;
+        private volatile boolean written = false;
+
+        TrackingOutputStream(OutputStream delegate) {
+            this.delegate = delegate;
+        }
+
+        boolean hasWritten() {
+            return written;
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            written = true;
+            delegate.write(b);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            if (len > 0) written = true;
+            delegate.write(b, off, len);
+        }
+
+        @Override
+        public void flush() throws IOException {
+            delegate.flush();
+        }
+
+        @Override
+        public void close() throws IOException {
+            delegate.close();
+        }
+    }
+
     private void handleClient(Socket socket) {
+        TrackingOutputStream trackedOut = null;
         try {
             socket.setSoTimeout(CLIENT_SO_TIMEOUT_MS);
             BufferedInputStream in = new BufferedInputStream(socket.getInputStream());
-            OutputStream out = socket.getOutputStream();
+            trackedOut = new TrackingOutputStream(socket.getOutputStream());
+            OutputStream out = trackedOut;
             HttpRequest req = readHttpRequest(in);
             if (req == null) return;
 
@@ -568,13 +605,15 @@ public class RonaMobileNodeServer {
             Log.w(TAG, "클라이언트 요청 타임아웃");
         } catch (Throwable t) {
             Log.w(TAG, "요청 처리 오류: " + t.getMessage());
-            try {
-                writeJsonResponse(
-                    socket.getOutputStream(),
-                    500,
-                    errorJson("모바일 노드 처리 중 오류: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()), "INTERNAL_ERROR")
-                );
-            } catch (Throwable ignored) {
+            if (trackedOut == null || !trackedOut.hasWritten()) {
+                try {
+                    writeJsonResponse(
+                        socket.getOutputStream(),
+                        500,
+                        errorJson("모바일 노드 처리 중 오류: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()), "INTERNAL_ERROR")
+                    );
+                } catch (Throwable ignored) {
+                }
             }
         } finally {
             closeQuietly(socket);
@@ -710,18 +749,26 @@ public class RonaMobileNodeServer {
         payload.put("width", body.optInt("width", 1024));
         payload.put("height", body.optInt("height", 1024));
         payload.put("steps", body.optInt("steps", 20));
-        payload.put("cfg_scale", body.optDouble("cfg_scale", 6.5));
-        if (body.has("seed")) payload.put("seed", body.optLong("seed", -1L));
-        if (body.has("sampler")) payload.put("sample_method", body.optString("sampler", ""));
-        if (body.has("scheduler")) payload.put("scheduler", body.optString("scheduler", ""));
-        if (body.has("clip_skip") && body.optInt("clip_skip", -1) > 0) payload.put("clip_skip", body.optInt("clip_skip"));
-        if (body.has("flow_shift")) payload.put("flow_shift", body.optDouble("flow_shift"));
-        if (body.has("distilled_guidance")) payload.put("distilled_guidance", body.optDouble("distilled_guidance"));
+        double cfgScale = body.optDouble("cfg_scale", 6.5);
+        payload.put("cfg_scale", Double.isFinite(cfgScale) ? cfgScale : 6.5);
+        if (body.has("seed") && !body.isNull("seed")) payload.put("seed", body.optLong("seed", -1L));
+        if (body.has("sampler") && !body.isNull("sampler")) payload.put("sample_method", body.optString("sampler", ""));
+        if (body.has("scheduler") && !body.isNull("scheduler")) payload.put("scheduler", body.optString("scheduler", ""));
+        if (body.has("clip_skip") && !body.isNull("clip_skip") && body.optInt("clip_skip", -1) > 0) payload.put("clip_skip", body.optInt("clip_skip"));
+        if (body.has("flow_shift") && !body.isNull("flow_shift")) {
+            double flowShift = body.optDouble("flow_shift", Double.NaN);
+            if (Double.isFinite(flowShift)) payload.put("flow_shift", flowShift);
+        }
+        if (body.has("distilled_guidance") && !body.isNull("distilled_guidance")) {
+            double dg = body.optDouble("distilled_guidance", Double.NaN);
+            if (Double.isFinite(dg)) payload.put("distilled_guidance", dg);
+        }
         if (hasInitImage) {
             String rawInit = body.optString("init_image", "").trim();
             int comma = rawInit.indexOf(',');
             payload.put("init_image", comma >= 0 ? rawInit.substring(comma + 1) : rawInit);
-            payload.put("strength", body.optDouble("denoising_strength", 0.65));
+            double strength = body.optDouble("denoising_strength", 0.65);
+            payload.put("strength", Double.isFinite(strength) ? strength : 0.65);
         }
 
         HttpResult submitRes = callLocalSdServer(port, token, "POST", endpoint, payload.toString(), 300_000);

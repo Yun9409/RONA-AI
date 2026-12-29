@@ -268,6 +268,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
               value={aiTopic}
               onChange={(e) => setAiTopic(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Enter' && !aiBusyKey) {
                   e.preventDefault();
                   void handleRunAiBatch();

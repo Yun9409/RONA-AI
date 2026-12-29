@@ -1082,23 +1082,30 @@
 }
 
 /* Unified comfortable touch height & exact 44px vertical centering across all app form inputs */
-input.kora-input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([data-compact-input="true"]),
-select.kora-input:not([data-compact-input="true"]) {
-  box-sizing: border-box;
-  height: auto;
-  min-height: 44px;
-  padding-top: 11px;
-  padding-bottom: 11px;
-  line-height: 20px;
-  vertical-align: middle;
-}
+@layer components {
+  input.kora-input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([data-compact-input="true"]),
+  select.kora-input:not([data-compact-input="true"]) {
+    box-sizing: border-box;
+    min-height: 44px;
+    padding-top: 11px;
+    padding-bottom: 11px;
+    line-height: 20px;
+    vertical-align: middle;
+  }
 
-textarea.kora-input:not([data-compact-input="true"]) {
-  box-sizing: border-box;
-  min-height: 44px;
-  padding-top: 11px;
-  padding-bottom: 11px;
-  line-height: 20px;
+  select.kora-input:not([data-compact-input="true"]) {
+    padding-top: 10px;
+    padding-bottom: 10px;
+    line-height: 22px;
+  }
+
+  textarea.kora-input:not([data-compact-input="true"]) {
+    box-sizing: border-box;
+    min-height: 44px;
+    padding-top: 11px;
+    padding-bottom: 11px;
+    line-height: 20px;
+  }
 }
 
 .kora-input::placeholder {

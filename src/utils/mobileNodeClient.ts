@@ -356,32 +356,70 @@ export async function chatViaMobileNode(
     let accThinking = '';
     let modelName = settings.mobileNodeLlmModelId || '모바일 노드';
 
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      const lines = buf.split('\n');
-      buf = lines.pop() ?? '';
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line.startsWith('data:')) continue;
-        const payload = line.slice(5).trim();
-        if (!payload || payload === '[DONE]') continue;
-        try {
-          const parsed = JSON.parse(payload) as {
-            model?: string;
-            choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
-          };
-          if (parsed.model) modelName = parsed.model;
-          const delta = parsed.choices?.[0]?.delta;
-          if (delta?.content) accText += delta.content;
-          if (delta?.reasoning_content) accThinking += delta.reasoning_content;
-          if (delta?.content || delta?.reasoning_content) {
-            onStream(extractThinkingAndContent(accText, accThinking));
-          }
-        } catch {
-          /* 조각 파싱 무시 */
+    const processSseLine = (rawLine: string) => {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) return;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+      try {
+        const parsed = JSON.parse(payload) as {
+          model?: string;
+          choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
+        };
+        if (parsed.model) modelName = parsed.model;
+        const delta = parsed.choices?.[0]?.delta;
+        if (delta?.content) accText += delta.content;
+        if (delta?.reasoning_content) accThinking += delta.reasoning_content;
+        if (delta?.content || delta?.reasoning_content) {
+          onStream(extractThinkingAndContent(accText, accThinking));
         }
+      } catch {
+        /* 조각 파싱 무시 */
+      }
+    };
+
+    const onStreamAbort = () => {
+      void reader.cancel().catch(() => undefined);
+    };
+    if (signal) {
+      if (signal.aborted) {
+        onStreamAbort();
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      signal.addEventListener('abort', onStreamAbort, { once: true });
+    }
+
+    try {
+      for (;;) {
+        if (signal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() ?? '';
+        for (const rawLine of lines) {
+          processSseLine(rawLine);
+        }
+      }
+      buf += decoder.decode();
+      if (buf.trim()) {
+        for (const rawLine of buf.split('\n')) {
+          processSseLine(rawLine);
+        }
+      }
+    } catch (err) {
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      throw err;
+    } finally {
+      signal?.removeEventListener('abort', onStreamAbort);
+      try {
+        reader.releaseLock();
+      } catch {
+        /* ignore */
       }
     }
     const finalParsed = extractThinkingAndContent(accText, accThinking);

@@ -183,6 +183,7 @@ export interface RonaLocalSyncSnapshot {
   risuModules?: RisuModule[];
   hypaPresets?: HypaMemoryPreset[];
   activeHypaPresetId?: string;
+  activeHypaPresetUpdatedAt?: number;
   imgPromptPrefixPresets?: ImagePrefixPreset[];
   imgPromptPrefix?: string;
   imgPromptPrefixUpdatedAt?: number;
@@ -210,6 +211,7 @@ export interface RonaPulledMergePatch {
   risuModules?: RisuModule[];
   hypaPresets?: HypaMemoryPreset[];
   activeHypaPresetId?: string;
+  activeHypaPresetUpdatedAt?: number;
   imgPromptPrefixPresets?: ImagePrefixPreset[];
   imgPromptPrefix?: string;
   showSensitiveContent?: boolean;
@@ -236,6 +238,7 @@ const TOMBSTONES_KEY = 'rona_sync_tombstones_v1';
 const USER_PROFILE_UPDATED_AT_KEY = 'rona_sync_user_profile_updated_at_v1';
 const IMG_PREFIX_PRESETS_UPDATED_AT_KEY = 'rona_sync_img_prefix_presets_updated_at_v1';
 const DISPLAY_PREFS_UPDATED_AT_KEY = 'rona_sync_display_prefs_updated_at_v1';
+const HYPA_ACTIVE_UPDATED_AT_KEY = 'rona_sync_hypa_active_updated_at_v1';
 const PRE_SYNC_SNAPSHOT_META_KEY = 'rona_sync_pre_pull_snapshot_meta_v1';
 const PRE_SYNC_SNAPSHOTS_IDB_KEY = 'rona_sync_pre_pull_snapshots_v1';
 const PENDING_QUEUE_IDB_KEY = 'rona_sync_pending_queue_v1';
@@ -243,6 +246,7 @@ const RISU_LEDGER_KEY = 'rona_sync_risu_ledger_v1';
 const RISU_OPTIN_MIGRATED_KEY = 'rona_sync_risu_optin_migrated_v1';
 const SECRETS_OPTIN_MIGRATED_KEY = 'rona_sync_secrets_optin_migrated_v1';
 const SECRET_TIMESTAMPS_KEY = 'rona_secret_ts_v1';
+const SECRET_CLEARED_TIMESTAMPS_KEY = 'rona_secret_cleared_ts_v1';
 
 /** Non-Empty LWW secret merge shared between client and server semantics. */
 export function mergeSecretsEntriesNonEmptyLww(
@@ -308,6 +312,31 @@ export function saveLocalSecretTimestamps(map: Record<string, number>): void {
     /* ignore */
   }
 }
+
+export function loadLocalSecretClearedTimestamps(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(SECRET_CLEARED_TIMESTAMPS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed || {})) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = Math.round(v);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalSecretClearedTimestamps(map: Record<string, number>): void {
+  try {
+    localStorage.setItem(SECRET_CLEARED_TIMESTAMPS_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore */
+  }
+}
+
+export const SYNC_LEGACY_BASELINE_TS = 1_000;
 
 const MAX_PRE_SYNC_SNAPSHOTS = 3;
 const AUTO_PUSH_DEBOUNCE_MS = 3_000;
@@ -389,6 +418,31 @@ export function saveDisplayPrefsUpdatedAt(ts: number): void {
 export function touchDisplayPrefsUpdatedAt(ts = Date.now()): number {
   const clean = Math.max(1, Math.round(ts));
   saveDisplayPrefsUpdatedAt(clean);
+  return clean;
+}
+
+export function loadActiveHypaPresetUpdatedAt(): number {
+  try {
+    const n = Number(localStorage.getItem(HYPA_ACTIVE_UPDATED_AT_KEY) || '0');
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveActiveHypaPresetUpdatedAt(ts: number): void {
+  try {
+    if (Number.isFinite(ts) && ts > 0) {
+      localStorage.setItem(HYPA_ACTIVE_UPDATED_AT_KEY, String(Math.round(ts)));
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+export function touchActiveHypaPresetUpdatedAt(ts = Date.now()): number {
+  const clean = Math.max(1, Math.round(ts));
+  saveActiveHypaPresetUpdatedAt(clean);
   return clean;
 }
 
@@ -1451,17 +1505,53 @@ function countLocalEntitiesByNamespace(snap: RonaLocalSyncSnapshot): Record<Sync
     }
   }
 
+  const explicitBindingsTs =
+    typeof snap.agentBindingsUpdatedAt === 'number' && snap.agentBindingsUpdatedAt > 0
+      ? snap.agentBindingsUpdatedAt
+      : loadAgentBindingsUpdatedAt();
+  const hasAgentBindingsRecord =
+    Boolean(snap.activeChatAgentId || snap.activeWorkshopAgentId) ||
+    explicitBindingsTs > LEGACY_ENTITY_BASELINE_TS;
+  const explicitPrefixTs =
+    typeof snap.imgPromptPrefixUpdatedAt === 'number' && snap.imgPromptPrefixUpdatedAt > 0
+      ? snap.imgPromptPrefixUpdatedAt
+      : loadImgPrefixPresetsUpdatedAt();
+  const hasImgPrefixRecord =
+    explicitPrefixTs > LEGACY_ENTITY_BASELINE_TS ||
+    Boolean((snap.imgPromptPrefix || '').trim()) ||
+    (Array.isArray(snap.imgPromptPrefixPresets) &&
+      snap.imgPromptPrefixPresets.some((p) => Boolean(p && !String(p.id || '').startsWith('preset-default'))));
+  const explicitDisplayTs =
+    typeof snap.displayPrefsUpdatedAt === 'number' && snap.displayPrefsUpdatedAt > 0
+      ? snap.displayPrefsUpdatedAt
+      : loadDisplayPrefsUpdatedAt();
+  const hasDisplayPrefsRecord =
+    snap.showSensitiveContent === true || explicitDisplayTs > LEGACY_ENTITY_BASELINE_TS;
+
   const presetCount =
     (snap.presets || []).filter((p) => Boolean(p?.id)).length +
     (snap.risuModules || []).filter((m) => Boolean(m?.id)).length +
     Object.keys(snap.sdPerModelSettings || {}).length +
     (snap.customAgents || []).filter((a) => a?.id && !isUnmodifiedDefaultAgent(a)).length +
     (snap.customSkills || []).filter((s) => s?.id && !isUnmodifiedDefaultSkill(s)).length +
-    (snap.activeChatAgentId || snap.activeWorkshopAgentId ? 1 : 0);
+    (hasAgentBindingsRecord ? 1 : 0) +
+    (hasImgPrefixRecord ? 1 : 0) +
+    (hasDisplayPrefsRecord ? 1 : 0);
 
-  const secretEntryCount = Object.values(snap.apiSecrets || {}).some((e) => e?.value?.trim())
+  const secretEntryCount = Object.values(snap.apiSecrets || {}).some(
+    (e) => Boolean(e?.value?.trim()) || Boolean(e?.clearedAt && e.clearedAt > 0)
+  )
     ? 1
     : 0;
+
+  const explicitHypaActiveTs =
+    typeof snap.activeHypaPresetUpdatedAt === 'number' && snap.activeHypaPresetUpdatedAt > 0
+      ? snap.activeHypaPresetUpdatedAt
+      : loadActiveHypaPresetUpdatedAt();
+  const hasHypaActiveRecord = Boolean(
+    snap.activeHypaPresetId &&
+      (snap.activeHypaPresetId !== 'hypa-balanced' || explicitHypaActiveTs > LEGACY_ENTITY_BASELINE_TS)
+  );
 
   return {
     characters: charCount,
@@ -1469,7 +1559,7 @@ function countLocalEntitiesByNamespace(snap: RonaLocalSyncSnapshot): Record<Sync
     ltm:
       (snap.ltmMemories || []).filter((m) => Boolean(m?.id)).length +
       (snap.hypaPresets || []).filter((hp) => Boolean(hp?.id)).length +
-      (snap.activeHypaPresetId ? 1 : 0),
+      (hasHypaActiveRecord ? 1 : 0),
     presets: presetCount,
     galleryMeta: 0,
     risuData: 0,
@@ -1735,7 +1825,12 @@ export async function syncRisuDataWithHub(
   let tombstonesMutated = false;
 
   await adapter.flushLiveIframe?.().catch(() => undefined);
-  await detectAndRecordRisuLocalChanges({ adapter, now }).catch(() => undefined);
+  await detectAndRecordRisuLocalChanges({
+    adapter,
+    now,
+    untrackedBaselineTs:
+      pulledRisuRecords.length > 0 && !opts?.pushOnly ? LEGACY_ENTITY_BASELINE_TS : undefined,
+  }).catch(() => undefined);
   const localMtimeMap = loadRisuLocalMtimeMap();
   const reassertRisuTombstones: SyncPushChange[] = [];
 
@@ -2822,16 +2917,28 @@ export function buildLocalChangesFromSnapshot(
       pushEntity('ltm', `hypa-preset:${hp.id}`, hp, { kind: 'hypaPreset', data: hp });
     }
     if (snap.activeHypaPresetId) {
-      pushEntity(
-        'ltm',
-        'hypa-settings:active',
-        null,
-        {
-          kind: 'hypaActive',
-          activeHypaPresetId: snap.activeHypaPresetId,
-        },
-        now
-      );
+      const explicitHypaActiveTs =
+        typeof snap.activeHypaPresetUpdatedAt === 'number' && snap.activeHypaPresetUpdatedAt > 0
+          ? snap.activeHypaPresetUpdatedAt
+          : loadActiveHypaPresetUpdatedAt();
+      const hasUserHypaChange = explicitHypaActiveTs > LEGACY_ENTITY_BASELINE_TS;
+      const isDefaultHypa = snap.activeHypaPresetId === 'hypa-balanced';
+      if (!isDefaultHypa || hasUserHypaChange) {
+        const hypaActiveTs = hasUserHypaChange
+          ? explicitHypaActiveTs
+          : LEGACY_ENTITY_BASELINE_TS;
+        pushEntity(
+          'ltm',
+          'hypa-settings:active',
+          null,
+          {
+            kind: 'hypaActive',
+            activeHypaPresetId: snap.activeHypaPresetId,
+            ...(hasUserHypaChange ? { explicit: true } : {}),
+          },
+          hypaActiveTs
+        );
+      }
     }
   }
 
@@ -2853,11 +2960,12 @@ export function buildLocalChangesFromSnapshot(
       pushEntity('presets', `skill:${skill.id}`, skill, { kind: 'customSkill', data: skill });
     }
     const hasAgentBindings = Boolean(snap.activeChatAgentId || snap.activeWorkshopAgentId);
-    if (hasAgentBindings) {
-      const bindingsTs =
-        typeof snap.agentBindingsUpdatedAt === 'number' && snap.agentBindingsUpdatedAt > 0
-          ? snap.agentBindingsUpdatedAt
-          : loadAgentBindingsUpdatedAt();
+    const bindingsTs =
+      typeof snap.agentBindingsUpdatedAt === 'number' && snap.agentBindingsUpdatedAt > 0
+        ? snap.agentBindingsUpdatedAt
+        : loadAgentBindingsUpdatedAt();
+    const hasExplicitBindingsChange = bindingsTs > LEGACY_ENTITY_BASELINE_TS;
+    if (hasAgentBindings || hasExplicitBindingsChange) {
       pushEntity(
         'presets',
         'agent-bindings:active',
@@ -2866,8 +2974,9 @@ export function buildLocalChangesFromSnapshot(
           kind: 'agentBindings',
           activeChatAgentId: snap.activeChatAgentId || '',
           activeWorkshopAgentId: snap.activeWorkshopAgentId || '',
+          ...(hasExplicitBindingsChange ? { explicit: true } : {}),
         },
-        bindingsTs
+        hasExplicitBindingsChange ? bindingsTs : Math.max(bindingsTs, LEGACY_ENTITY_BASELINE_TS)
       );
     }
     for (const mod of snap.risuModules || []) {
@@ -2884,21 +2993,29 @@ export function buildLocalChangesFromSnapshot(
       });
     }
     if (Array.isArray(snap.imgPromptPrefixPresets) || typeof snap.imgPromptPrefix === 'string') {
-      const prefixTs =
+      const explicitPrefixTs =
         typeof snap.imgPromptPrefixUpdatedAt === 'number' && snap.imgPromptPrefixUpdatedAt > 0
           ? snap.imgPromptPrefixUpdatedAt
-          : loadImgPrefixPresetsUpdatedAt() || LEGACY_ENTITY_BASELINE_TS;
-      pushEntity(
-        'presets',
-        'img-prefix-presets:active',
-        null,
-        {
-          kind: 'imgPrefixPresets',
-          presets: Array.isArray(snap.imgPromptPrefixPresets) ? snap.imgPromptPrefixPresets : [],
-          imgPromptPrefix: typeof snap.imgPromptPrefix === 'string' ? snap.imgPromptPrefix : '',
-        },
-        prefixTs
-      );
+          : loadImgPrefixPresetsUpdatedAt();
+      const hasUserPrefixTouch = explicitPrefixTs > LEGACY_ENTITY_BASELINE_TS;
+      const hasNonEmptyPrefix = typeof snap.imgPromptPrefix === 'string' && snap.imgPromptPrefix.trim().length > 0;
+      const hasCustomPrefixPresets =
+        Array.isArray(snap.imgPromptPrefixPresets) &&
+        snap.imgPromptPrefixPresets.some((p) => Boolean(p && !String(p.id || '').startsWith('preset-default')));
+      if (hasUserPrefixTouch || hasNonEmptyPrefix || hasCustomPrefixPresets) {
+        const prefixTs = hasUserPrefixTouch ? explicitPrefixTs : LEGACY_ENTITY_BASELINE_TS + 1;
+        pushEntity(
+          'presets',
+          'img-prefix-presets:active',
+          null,
+          {
+            kind: 'imgPrefixPresets',
+            presets: Array.isArray(snap.imgPromptPrefixPresets) ? snap.imgPromptPrefixPresets : [],
+            imgPromptPrefix: typeof snap.imgPromptPrefix === 'string' ? snap.imgPromptPrefix : '',
+          },
+          prefixTs
+        );
+      }
     }
     if (typeof snap.showSensitiveContent === 'boolean') {
       const explicitDisplayPrefsTs =
@@ -3028,6 +3145,10 @@ export async function applyPulledRecordsToLocal(
   let hypaPresetDirty = false;
   let sdPerModelDirty = false;
   let pulledActiveHypaPresetId: string | undefined;
+  let pulledHypaActiveTs =
+    typeof snap.activeHypaPresetUpdatedAt === 'number' && snap.activeHypaPresetUpdatedAt > 0
+      ? snap.activeHypaPresetUpdatedAt
+      : loadActiveHypaPresetUpdatedAt();
   let pulledImgPrefixPresets: ImagePrefixPreset[] | undefined;
   let pulledImgPromptPrefix: string | undefined;
   let pulledImgPrefixTs =
@@ -3207,13 +3328,24 @@ export async function applyPulledRecordsToLocal(
           recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
         }
       } else if (rawRec.namespace === 'ltm') {
-        const existing = ltmMap.get(rawRec.id);
-        if (shouldLocalSurvive(existing, false)) {
-          markLocalSurvivor();
-          continue;
+        if (rawRec.id.startsWith('hypa-preset:')) {
+          const hid = rawRec.id.slice(12);
+          const existing = hypaPresetMap.get(hid);
+          if (shouldLocalSurvive(existing, false)) {
+            markLocalSurvivor();
+            continue;
+          }
+          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
+          if (hypaPresetMap.delete(hid)) hypaPresetDirty = true;
+        } else {
+          const existing = ltmMap.get(rawRec.id);
+          if (shouldLocalSurvive(existing, false)) {
+            markLocalSurvivor();
+            continue;
+          }
+          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
+          if (ltmMap.delete(rawRec.id)) ltmDirty = true;
         }
-        recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
-        if (ltmMap.delete(rawRec.id)) ltmDirty = true;
       } else if (rawRec.namespace === 'presets') {
         if (rawRec.id.startsWith('agent:')) {
           const aid = rawRec.id.slice(6);
@@ -3660,8 +3792,26 @@ export async function applyPulledRecordsToLocal(
           hypaPresetDirty = true;
         } else if (obj.kind === 'hypaActive') {
           const inActive = obj.activeHypaPresetId;
+          const isExplicit = (rec.payload as { explicit?: unknown }).explicit === true;
           if (typeof inActive === 'string' && inActive.trim()) {
-            pulledActiveHypaPresetId = inActive.trim();
+            const cleanActive = inActive.trim();
+            const isIncomingUnmodifiedDefault =
+              cleanActive === 'hypa-balanced' && !isExplicit && recUpdatedAt <= LEGACY_ENTITY_BASELINE_TS;
+            const localEffectiveActive = pulledActiveHypaPresetId ?? snap.activeHypaPresetId ?? 'hypa-balanced';
+            if (isIncomingUnmodifiedDefault && localEffectiveActive !== 'hypa-balanced') {
+              localWonKeySet.add(recKey);
+              delete syncedHashes[recKey];
+              continue;
+            }
+            if (pulledHypaActiveTs > recUpdatedAt && pulledHypaActiveTs > LEGACY_ENTITY_BASELINE_TS) {
+              localWonKeySet.add(recKey);
+              delete syncedHashes[recKey];
+              continue;
+            }
+            pulledActiveHypaPresetId = cleanActive;
+            if (recUpdatedAt > pulledHypaActiveTs) {
+              pulledHypaActiveTs = recUpdatedAt;
+            }
           }
         } else {
           const node = rec.payload as LtmMemoryNode;
@@ -3760,9 +3910,28 @@ export async function applyPulledRecordsToLocal(
           });
           hypaPresetDirty = true;
         } else if (obj.kind === 'hypaActive') {
-          const inActive = (rec.payload as { activeHypaPresetId?: string }).activeHypaPresetId;
+          const rawHypa = rec.payload as { activeHypaPresetId?: string; explicit?: unknown };
+          const inActive = rawHypa.activeHypaPresetId;
+          const isExplicit = rawHypa.explicit === true;
           if (typeof inActive === 'string' && inActive.trim()) {
-            pulledActiveHypaPresetId = inActive.trim();
+            const cleanActive = inActive.trim();
+            const isIncomingUnmodifiedDefault =
+              cleanActive === 'hypa-balanced' && !isExplicit && recUpdatedAt <= LEGACY_ENTITY_BASELINE_TS;
+            const localEffectiveActive = pulledActiveHypaPresetId ?? snap.activeHypaPresetId ?? 'hypa-balanced';
+            if (isIncomingUnmodifiedDefault && localEffectiveActive !== 'hypa-balanced') {
+              localWonKeySet.add(recKey);
+              delete syncedHashes[recKey];
+              continue;
+            }
+            if (pulledHypaActiveTs > recUpdatedAt && pulledHypaActiveTs > LEGACY_ENTITY_BASELINE_TS) {
+              localWonKeySet.add(recKey);
+              delete syncedHashes[recKey];
+              continue;
+            }
+            pulledActiveHypaPresetId = cleanActive;
+            if (recUpdatedAt > pulledHypaActiveTs) {
+              pulledHypaActiveTs = recUpdatedAt;
+            }
           }
         } else if (
           obj.kind === 'sdPerModelSetting' &&
@@ -3840,8 +4009,16 @@ export async function applyPulledRecordsToLocal(
           const inChat = typeof obj.activeChatAgentId === 'string' ? obj.activeChatAgentId.trim() : '';
           const inWorkshop =
             typeof obj.activeWorkshopAgentId === 'string' ? obj.activeWorkshopAgentId.trim() : '';
+          const isExplicit = (rec.payload as { explicit?: unknown }).explicit === true;
           const localHasBindings = Boolean(snap.activeChatAgentId || snap.activeWorkshopAgentId);
-          if (localHasBindings && localBindingsTs > recUpdatedAt) {
+          const localHasExplicitBindings = localHasBindings || localBindingsTs > LEGACY_ENTITY_BASELINE_TS;
+          if (localHasExplicitBindings && localBindingsTs > recUpdatedAt) {
+            localWonKeySet.add(recKey);
+            delete syncedHashes[recKey];
+            continue;
+          }
+          const incomingIsEmptyUnmodified = !inChat && !inWorkshop && !isExplicit && recUpdatedAt <= LEGACY_ENTITY_BASELINE_TS;
+          if (incomingIsEmptyUnmodified && localHasBindings) {
             localWonKeySet.add(recKey);
             delete syncedHashes[recKey];
             continue;
@@ -3972,7 +4149,12 @@ export async function applyPulledRecordsToLocal(
   if (risuModuleDirty) patch.risuModules = Array.from(risuModuleMap.values());
   if (hypaPresetDirty) patch.hypaPresets = Array.from(hypaPresetMap.values());
   if (sdPerModelDirty) patch.sdPerModelSettings = sdPerModelMap;
-  if (pulledActiveHypaPresetId) patch.activeHypaPresetId = pulledActiveHypaPresetId;
+  if (pulledActiveHypaPresetId) {
+    patch.activeHypaPresetId = pulledActiveHypaPresetId;
+    if (pulledHypaActiveTs > 0) {
+      saveActiveHypaPresetUpdatedAt(pulledHypaActiveTs);
+    }
+  }
   if (pulledImgPrefixPresets !== undefined) patch.imgPromptPrefixPresets = pulledImgPrefixPresets;
   if (pulledImgPromptPrefix !== undefined) patch.imgPromptPrefix = pulledImgPromptPrefix;
   if (
@@ -4282,6 +4464,7 @@ export async function runRonaSyncNow(
       }
 
       // 0) & 1) Pull remote delta (skipped only when pushOnly is explicitly set)
+      let postPullMergedSnap: RonaLocalSyncSnapshot | null = null;
       if (!opts?.pushOnly) {
         let shouldFullPull = Boolean(opts?.forceFullPull) || runtimeState.cursor <= 0;
         const preStatusRes = await syncFetch(settings, '/api/sync/status', {
@@ -4385,6 +4568,12 @@ export async function runRonaSyncNow(
             groupSessions: patch.groupSessions ?? snapForMerge.groupSessions,
             ltmMemories: patch.ltmMemories ?? snapForMerge.ltmMemories,
             presets: patch.presets ?? snapForMerge.presets,
+            risuModules: patch.risuModules ?? snapForMerge.risuModules,
+            hypaPresets: patch.hypaPresets ?? snapForMerge.hypaPresets,
+            activeHypaPresetId: patch.activeHypaPresetId ?? snapForMerge.activeHypaPresetId,
+            activeHypaPresetUpdatedAt: loadActiveHypaPresetUpdatedAt(),
+            sdPerModelSettings: patch.sdPerModelSettings ?? snapForMerge.sdPerModelSettings,
+            apiSecrets: patch.apiSecrets ?? snapForMerge.apiSecrets,
             imgPromptPrefixPresets: patch.imgPromptPrefixPresets ?? snapForMerge.imgPromptPrefixPresets,
             imgPromptPrefix: patch.imgPromptPrefix ?? snapForMerge.imgPromptPrefix,
             imgPromptPrefixUpdatedAt: loadImgPrefixPresetsUpdatedAt(),
@@ -4396,6 +4585,7 @@ export async function runRonaSyncNow(
             activeWorkshopAgentId: patch.activeWorkshopAgentId ?? snapForMerge.activeWorkshopAgentId,
             agentBindingsUpdatedAt: loadAgentBindingsUpdatedAt(),
           };
+          postPullMergedSnap = mergedSnap;
           const pulledIdSet = new Set(pullJson.records.map((r) => `${r.namespace}:${r.id}`));
           const localWonKeySet = new Set(appliedResult.localWonKeys || []);
           const postPullBuilt = buildLocalChangesFromSnapshot(mergedSnap, prefs, now, syncedHashes, tombstones);
@@ -4518,7 +4708,8 @@ export async function runRonaSyncNow(
       }
 
       // 2) Delta-only push: skipped during pullOnly (except reasserting local delete tombstones)
-      const rawSnapForPush = opts?.overrideSnapshot ?? activeSnapshotProvider?.() ?? initialSnap;
+      const rawSnapForPush =
+        postPullMergedSnap ?? opts?.overrideSnapshot ?? activeSnapshotProvider?.() ?? initialSnap;
       let snapForPush = rawSnapForPush;
       if (!opts?.pullOnly && rawSnapForPush && entityNsSet.has('characters') && rawSnapForPush.characters.length > 0) {
         const storedCharMedia = await loadAllCharAssetsFromIdb().catch(() => null);
@@ -4979,7 +5170,7 @@ export async function runRonaSyncNow(
       const msg = err instanceof Error ? err.message : String(err);
       const unsent = deltaEntityChanges.filter((item) => !pushedKeys.has(`${item.namespace}:${item.id}`));
       if (unsent.length > 0) {
-        await savePendingQueue(unsent.slice(0, 200));
+        await enqueuePendingChanges(unsent.slice(0, 200));
       }
       emitState({ connected: false, syncing: false, progressText: null, lastError: msg });
       return false;

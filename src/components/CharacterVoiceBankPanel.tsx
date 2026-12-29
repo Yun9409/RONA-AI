@@ -656,19 +656,23 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
         fileName: `${voice.voiceId}.mp3`,
         mimeType: 'audio/mpeg',
       });
-      const registered = await registerConditionedVoice({
-        settings,
-        conditioned,
-        name: voice.name,
-        fileName: `${voice.voiceId}.wav`,
-        characterId: character.id,
-        elevenLabsVoiceId: voice.voiceId,
-        syncToPcIfConnected: false,
-      });
-      if (conditioned.blobUrl) {
-        try {
-          URL.revokeObjectURL(conditioned.blobUrl);
-        } catch {}
+      let registered: Awaited<ReturnType<typeof registerConditionedVoice>>;
+      try {
+        registered = await registerConditionedVoice({
+          settings,
+          conditioned,
+          name: voice.name,
+          fileName: `${voice.voiceId}.wav`,
+          characterId: character.id,
+          elevenLabsVoiceId: voice.voiceId,
+          syncToPcIfConnected: false,
+        });
+      } finally {
+        if (conditioned.blobUrl) {
+          try {
+            URL.revokeObjectURL(conditioned.blobUrl);
+          } catch {}
+        }
       }
       if (profile.elevenLabsVoiceId === voice.voiceId) {
         patchProfile({
@@ -796,17 +800,26 @@ export const CharacterVoiceBankPanel: React.FC<CharacterVoiceBankPanelProps> = (
         fileName: `${historyItemId || voiceId}.mp3`,
         mimeType: 'audio/mpeg',
       });
-      const registered = await registerConditionedVoice({
-        settings,
-        conditioned,
-        name: fetchedName,
-        fileName: `${historyItemId || voiceId}.wav`,
-        characterId: character.id,
-        promptText,
-        elevenLabsVoiceId: resolvedElevenLabsVoiceId || undefined,
-        elevenLabsHistoryItemId: historyItemId || undefined,
-        syncToPcIfConnected: false,
-      });
+      let registered: Awaited<ReturnType<typeof registerConditionedVoice>>;
+      try {
+        registered = await registerConditionedVoice({
+          settings,
+          conditioned,
+          name: fetchedName,
+          fileName: `${historyItemId || voiceId}.wav`,
+          characterId: character.id,
+          promptText,
+          elevenLabsVoiceId: resolvedElevenLabsVoiceId || undefined,
+          elevenLabsHistoryItemId: historyItemId || undefined,
+          syncToPcIfConnected: false,
+        });
+      } finally {
+        if (conditioned.blobUrl) {
+          try {
+            URL.revokeObjectURL(conditioned.blobUrl);
+          } catch {}
+        }
+      }
       patchProfile({
         mode: 'cloned_voice',
         localVoiceBlobId: registered.localRecord.id,

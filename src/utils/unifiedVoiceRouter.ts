@@ -30,6 +30,7 @@ import {
 } from './emotionEngine';
 import {
   buildOnDeviceDirectTtsSegments,
+  planOnDeviceZonosChunks,
   resolveEmotionVoiceModulation,
   splitTextWithProsodyPauses,
   type EmotionVoiceModulation,
@@ -827,9 +828,16 @@ export function subscribeUnifiedTtsState(listener: (st: UnifiedTtsState) => void
   };
 }
 
+let activeAudioCancelResolver: (() => void) | null = null;
+let activeMlKitCancelResolver: (() => void) | null = null;
+
 function cleanupActiveAudioElement(): void {
+  const resolveAudio = activeAudioCancelResolver;
+  activeAudioCancelResolver = null;
   if (activeAudioEl) {
     try {
+      activeAudioEl.onended = null;
+      activeAudioEl.onerror = null;
       activeAudioEl.pause();
       activeAudioEl.src = '';
     } catch {}
@@ -840,6 +848,11 @@ function cleanupActiveAudioElement(): void {
       URL.revokeObjectURL(activeAudioObjectUrl);
     } catch {}
     activeAudioObjectUrl = null;
+  }
+  if (resolveAudio) {
+    try {
+      resolveAudio();
+    } catch {}
   }
 }
 
@@ -853,6 +866,13 @@ export async function stopUnifiedTts(): Promise<void> {
   }
   activeTtsAbortControllers.clear();
   cleanupActiveAudioElement();
+  const resolveMlKit = activeMlKitCancelResolver;
+  activeMlKitCancelResolver = null;
+  if (resolveMlKit) {
+    try {
+      resolveMlKit();
+    } catch {}
+  }
 
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
@@ -894,22 +914,45 @@ function playAudioBlobOrBase64(
       return;
     }
 
+    let settled = false;
+    const settleResolve = () => {
+      if (settled) return;
+      settled = true;
+      if (activeAudioCancelResolver === settleResolve) {
+        activeAudioCancelResolver = null;
+      }
+      resolve();
+    };
+    const settleReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      if (activeAudioCancelResolver === settleResolve) {
+        activeAudioCancelResolver = null;
+      }
+      reject(err);
+    };
+
     const audio = new Audio(src);
     activeAudioEl = audio;
+    activeAudioCancelResolver = settleResolve;
     const finish = () => {
       if (activeAudioEl === audio) {
         cleanupActiveAudioElement();
       }
-      resolve();
+      settleResolve();
     };
     audio.onended = finish;
     audio.onerror = () => {
+      const wasCancelled = generation !== activePlaybackGeneration;
       if (activeAudioEl === audio) cleanupActiveAudioElement();
-      reject(new Error('오디오 재생에 실패했습니다.'));
+      if (wasCancelled) settleResolve();
+      else settleReject(new Error('오디오 재생에 실패했습니다.'));
     };
     audio.play().catch((err) => {
+      const wasCancelled = generation !== activePlaybackGeneration;
       if (activeAudioEl === audio) cleanupActiveAudioElement();
-      reject(err);
+      if (wasCancelled) settleResolve();
+      else settleReject(err instanceof Error ? err : new Error(String(err)));
     });
   });
 }
@@ -1177,20 +1220,21 @@ export async function runOnDeviceZonosCloneSegments(params: {
   if (typeof params.bridge.synthesizeZonosClone !== 'function') {
     return false;
   }
-  const directZonosSegments = buildOnDeviceDirectTtsSegments(params.speakable, {
-    maxChunkChars: 160,
-    pauseScale: params.pauseScale,
-    splitChunks: splitKoreanSpeakableChunks,
+  const plannedChunks = planOnDeviceZonosChunks(params.speakable, {
+    softMaxChars: 135,
+    hardMaxChars: 160,
+    minTailChars: 30,
+    normalizeText: normalizeKoreanTextForLocalTts,
   });
-  for (let idx = 0; idx < directZonosSegments.length; idx += 1) {
+  for (let idx = 0; idx < plannedChunks.length; idx += 1) {
     if (params.isCancelled()) return true;
-    const seg = directZonosSegments[idx];
-    const normalizedChunk = normalizeKoreanTextForLocalTts(seg.text);
+    const normalizedChunk = plannedChunks[idx];
     if (!normalizedChunk) continue;
+    const omitRedundantBase64 = idx > 0 && Boolean(params.referenceWavPath?.trim());
     const res = await params.bridge.synthesizeZonosClone({
       text: normalizedChunk,
       voiceId: params.voiceId,
-      referenceWavBase64: params.referenceWavBase64 || '',
+      referenceWavBase64: omitRedundantBase64 ? '' : params.referenceWavBase64 || '',
       referenceWavPath: params.referenceWavPath || '',
       speed: params.speed,
       requestId: `zonos-tts-${params.generation}-${idx}`,
@@ -1430,7 +1474,9 @@ async function synthesizeAndPlaySingleText(
             resolved,
             generation,
             true,
-            emotionEnabled ? modulation : undefined
+            emotionEnabled ? modulation : undefined,
+            activeEmotion,
+            settings
           );
           return;
         }
@@ -1542,7 +1588,9 @@ async function synthesizeAndPlaySingleText(
         resolved,
         generation,
         explicitCloned,
-        emotionEnabled ? modulation : undefined
+        emotionEnabled ? modulation : undefined,
+        activeEmotion,
+        settings
       );
       if (ok) return;
     }
@@ -1618,36 +1666,64 @@ async function synthesizeAndPlaySingleText(
       engineLabel: '기기 내장 음성 합성',
     });
     await new Promise<void>((resolve, reject) => {
+      if (generation !== activePlaybackGeneration) {
+        resolve();
+        return;
+      }
       const reqId = `sys-tts-${generation}-${Date.now()}`;
       let removeHandle: { remove: () => Promise<void> } | null = null;
+      let settled = false;
       const cleanup = () => {
+        if (activeMlKitCancelResolver === cancelResolve) {
+          activeMlKitCancelResolver = null;
+        }
         void removeHandle?.remove?.();
         removeHandle = null;
       };
+      const cancelResolve = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+      activeMlKitCancelResolver = cancelResolve;
       const start = async () => {
-        if (typeof KoraOnDevice.addListener === 'function') {
-          removeHandle = await KoraOnDevice.addListener('mlKitTtsEvent', (ev) => {
+        const addListenerFn = KoraOnDevice.addListener;
+        const hasListener = typeof addListenerFn === 'function';
+        if (hasListener) {
+          removeHandle = await addListenerFn('mlKitTtsEvent', (ev) => {
             if (ev.requestId && ev.requestId !== reqId) return;
             if (ev.type === 'status' && (ev.status === 'done' || ev.status === 'stop')) {
-              cleanup();
-              resolve();
+              cancelResolve();
             } else if (ev.type === 'error') {
+              if (settled) return;
+              settled = true;
               cleanup();
               reject(new Error(ev.message || '기기 내장 음성 출력 오류'));
             }
           });
         }
-        await KoraOnDevice.synthesizeMlKitTts({
+        if (generation !== activePlaybackGeneration) {
+          cancelResolve();
+          return;
+        }
+        await KoraOnDevice.synthesizeMlKitTts?.({
           text: normalizedLocal || speakable,
           locale: 'ko-KR',
           speechRate: resolved.speed,
           pitch: resolved.pitch,
           requestId: reqId,
         });
+        if (!hasListener) {
+          cancelResolve();
+        }
       };
       start().catch((err) => {
+        if (settled) return;
+        settled = true;
         cleanup();
-        reject(err);
+        if (generation !== activePlaybackGeneration) resolve();
+        else reject(err);
       });
     });
     return;
@@ -1689,16 +1765,48 @@ export async function speakWithUnifiedTts(params: {
   isPreviewSample?: boolean;
   emotion?: ChatEmotionState | null;
 }): Promise<void> {
-  await stopUnifiedTts();
-  const generation = activePlaybackGeneration;
+  // Synchronously claim the next generation BEFORE awaiting async native stops so rapid double-clicks never share a generation
+  const myGeneration = ++activePlaybackGeneration;
+  streamingQueue.length = 0;
+  for (const ctrl of Array.from(activeTtsAbortControllers)) {
+    try {
+      ctrl.abort();
+    } catch {}
+  }
+  activeTtsAbortControllers.clear();
+  cleanupActiveAudioElement();
+  const resolveMlKit = activeMlKitCancelResolver;
+  activeMlKitCancelResolver = null;
+  if (resolveMlKit) {
+    try {
+      resolveMlKit();
+    } catch {}
+  }
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {}
+  }
+  if (isNativeAndroidApp()) {
+    try {
+      await KoraOnDevice.stopZonosClone?.();
+    } catch {}
+    try {
+      await KoraOnDevice.stopSherpaTts?.();
+    } catch {}
+    try {
+      await KoraOnDevice.stopMlKitTts?.();
+    } catch {}
+  }
+  if (myGeneration !== activePlaybackGeneration) return;
   emitTtsState({ activeItemId: params.itemId, speaking: true, engineLabel: '' });
   try {
-    await synthesizeAndPlaySingleText(params.text, params.settings, params.character, generation, {
+    await synthesizeAndPlaySingleText(params.text, params.settings, params.character, myGeneration, {
       isPreviewSample: params.isPreviewSample === true,
       emotion: params.emotion ?? null,
     });
   } finally {
-    if (generation === activePlaybackGeneration) {
+    if (myGeneration === activePlaybackGeneration) {
       emitTtsState({ activeItemId: null, speaking: false, engineLabel: '' });
     }
   }
@@ -1785,34 +1893,64 @@ async function startPcMicSttSession(params: {
     throw new Error('마이크 녹음을 지원하지 않는 환경입니다.');
   }
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const win = window as unknown as Record<string, unknown>;
-  const AudioCtxCtor = (win.AudioContext || win.webkitAudioContext) as new () => AudioContext;
-  const ctx = new AudioCtxCtor();
-  const source = ctx.createMediaStreamSource(stream);
-  const processor = ctx.createScriptProcessor(4096, 1, 1);
+  let ctx: AudioContext | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+  let processor: ScriptProcessorNode | null = null;
   const recordedChunks: Float32Array[] = [];
-  processor.onaudioprocess = (ev) => {
-    const ch = ev.inputBuffer.getChannelData(0);
-    recordedChunks.push(new Float32Array(ch));
-  };
-  source.connect(processor);
-  processor.connect(ctx.destination);
+  let recordedSampleCount = 0;
+  const MAX_RECORDING_SEC = 300;
+  try {
+    const win = window as unknown as Record<string, unknown>;
+    const AudioCtxCtor = (win.AudioContext || win.webkitAudioContext) as new () => AudioContext;
+    ctx = new AudioCtxCtor();
+    source = ctx.createMediaStreamSource(stream);
+    processor = ctx.createScriptProcessor(4096, 1, 1);
+    const maxSamples = Math.max(16000, Math.round((ctx.sampleRate || 44100) * MAX_RECORDING_SEC));
+    processor.onaudioprocess = (ev) => {
+      if (recordedSampleCount >= maxSamples) return;
+      const ch = ev.inputBuffer.getChannelData(0);
+      const copy = new Float32Array(ch);
+      recordedChunks.push(copy);
+      recordedSampleCount += copy.length;
+    };
+    source.connect(processor);
+    processor.connect(ctx.destination);
+  } catch (initErr) {
+    try {
+      processor?.disconnect();
+    } catch {}
+    try {
+      source?.disconnect();
+    } catch {}
+    try {
+      stream.getTracks().forEach((t) => t.stop());
+    } catch {}
+    if (ctx) {
+      await ctx.close().catch(() => undefined);
+    }
+    throw initErr;
+  }
 
+  const activeCtx = ctx;
+  const activeSource = source;
+  const activeProcessor = processor;
   let stopped = false;
   return {
     stop: async () => {
       if (stopped) return;
       stopped = true;
       try {
-        processor.disconnect();
-        source.disconnect();
+        activeProcessor.onaudioprocess = null;
+        activeProcessor.disconnect();
+        activeSource.disconnect();
         stream.getTracks().forEach((t) => t.stop());
       } catch {}
-      const sr = ctx.sampleRate || 44100;
-      await ctx.close().catch(() => undefined);
+      const sr = activeCtx.sampleRate || 44100;
+      await activeCtx.close().catch(() => undefined);
 
       const totalLen = recordedChunks.reduce((acc, a) => acc + a.length, 0);
       if (totalLen < Math.round(sr * 0.2)) {
+        recordedChunks.length = 0;
         params.onCompleted();
         return;
       }
@@ -1822,6 +1960,7 @@ async function startPcMicSttSession(params: {
         merged.set(c, off);
         off += c.length;
       }
+      recordedChunks.length = 0;
       // 16 kHz 모노 WAV 변환
       const ratio = sr / 16000;
       const outLen = Math.max(1, Math.round(merged.length / ratio));

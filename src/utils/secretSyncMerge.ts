@@ -27,7 +27,9 @@ export function applyApiSecretsToSettings(
       else if (e.clearedAt && !e.value) delete nextProviderKeys[pk];
     } else if (k.startsWith('sdModel:')) {
       const mid = k.slice('sdModel:'.length);
-      if (mid) nextSdModelKeys[mid] = e.value || '';
+      if (!mid) continue;
+      if (e.value && e.value.trim()) nextSdModelKeys[mid] = e.value.trim();
+      else if (e.clearedAt && !e.value) nextSdModelKeys[mid] = '';
     }
   }
 

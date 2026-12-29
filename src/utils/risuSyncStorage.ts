@@ -159,6 +159,7 @@ async function computeBytesSha256Hex(bytes: Uint8Array): Promise<string> {
 export async function detectAndRecordRisuLocalChanges(opts?: {
   adapter?: RisuStorageAdapter;
   now?: number;
+  untrackedBaselineTs?: number;
 }): Promise<{ changed: boolean; changedIds: string[] }> {
   if (risuRemoteDbPendingReload) {
     return { changed: false, changedIds: [] };
@@ -235,7 +236,16 @@ export async function detectAndRecordRisuLocalChanges(opts?: {
         dirty = true;
         continue;
       }
-      const effectiveTs = entryLastMod ?? now;
+      // 원격 RisuAI 레코드가 수신된 Pull 사전 스캔 시 IndexedDB(entryLastMod 없음)에서 최초 발견된 미추적 기존 파일에
+      // 현재 시각(now)을 찍으면 최신 원격 DB를 구형 로컬 DB로 덮어쓸 수 있으므로 untrackedBaselineTs(1000)로 기록하고,
+      // 이미 추적되던 항목의 해시가 실제로 변경된 경우에만 현재 시각(now)을 기록합니다.
+      const isUntrackedLegacyIdb =
+        entryLastMod === undefined &&
+        !prevMtime &&
+        !led &&
+        typeof opts?.untrackedBaselineTs === 'number' &&
+        opts.untrackedBaselineTs > 0;
+      const effectiveTs = entryLastMod ?? (isUntrackedLegacyIdb ? opts!.untrackedBaselineTs! : now);
       mtimeMap[recordId] = {
         sha256: sha,
         modifiedAt: effectiveTs,
@@ -506,8 +516,10 @@ function openOrCreateIdb(dbName: string, storeName: string): Promise<IDBDatabase
         };
         upgradeReq.onsuccess = () => resolve(upgradeReq.result);
         upgradeReq.onerror = () => resolve(null);
+        upgradeReq.onblocked = () => resolve(null);
       };
       req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
     } catch {
       resolve(null);
     }

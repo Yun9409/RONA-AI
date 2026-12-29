@@ -1735,6 +1735,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 value={hfQuery}
                 onChange={(e) => setHfQuery(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === 'Enter') void runHuggingFaceSearch();
                 }}
                 placeholder={
@@ -2730,6 +2731,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 value={civitaiQuery}
                 onChange={(e) => setCivitaiQuery(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === 'Enter') void runCivitaiSearch();
                 }}
                 placeholder="Civitai 모델 검색 (예: illustrious, noobai, anime style, flux, detailer)..."
@@ -2832,6 +2834,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                       setBaseSearchText(e.target.value);
                     }}
                     onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                       if (e.key === 'Escape') {
                         closeBaseCombo();
                         baseComboInputRef.current?.blur();

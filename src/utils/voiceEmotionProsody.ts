@@ -4,6 +4,7 @@ import {
   normalizeEmotionKey,
   stripEmotionTags,
 } from './emotionEngine';
+import { normalizeKoreanTextForLocalTts } from './koreanSpeechNormalizer';
 
 export interface ProsodySegment {
   text: string;
@@ -378,4 +379,183 @@ export function buildOnDeviceDirectTtsSegments(
     packed[packed.length - 1].boundaryKind = 'none';
   }
   return packed.length > 0 ? packed : [{ text: cleaned, pauseAfterMs: 0, boundaryKind: 'none' }];
+}
+
+/**
+ * 온디바이스 ZONOS3-Mini Phase A 문장 경계 보호 청크 플래너 (보호 엔진·정규화기 무변경 · TS 전용).
+ * 1) 정규화 선행(Normalize-First): 숫자·날짜·말줄임표 팽창 이후의 실제 길이를 기준으로 160자 한도를 측정합니다.
+ * 2) 실제 문장 종결부 우선 분할: 비종결 음절([요다죠네까]) 오분할("바다", "모두 다", "아까", "보다")을 차단하고
+ *    소수점(3.5)을 보존하면서 실제 마침표/물음표/느낌표/개행 경계로 문장을 분리합니다.
+ * 3) Soft(135) / Hard(160) 패킹 및 꼬리 자투리(<30자) 균형화로 160자 경계 불필요 재합성 횟수를 최소화합니다.
+ */
+export function planOnDeviceZonosChunks(
+  rawSpeakable: string,
+  options: {
+    softMaxChars?: number;
+    hardMaxChars?: number;
+    minTailChars?: number;
+    normalizeText?: (text: string) => string;
+  } = {}
+): string[] {
+  const stripped = stripEmotionTags(rawSpeakable || '').trim();
+  if (!stripped || !hasRealSpeechChars(stripped)) return [];
+
+  const hardMax = Math.max(60, Math.round(options.hardMaxChars ?? 160));
+  const softMax = Math.max(40, Math.min(hardMax, Math.round(options.softMaxChars ?? 135)));
+  const minTail = Math.max(12, Math.min(Math.floor(softMax / 2), Math.round(options.minTailChars ?? 30)));
+  const normalizer = options.normalizeText ?? normalizeKoreanTextForLocalTts;
+
+  // Preserve explicit line breaks as natural sentence boundaries before normalizing each paragraph
+  const rawParagraphs = stripped
+    .replace(/\r\n?/g, '\n')
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter((p) => p && hasRealSpeechChars(p));
+
+  const normalizedParagraphs = rawParagraphs
+    .map((p) => normalizer(p).replace(/\s+/g, ' ').trim())
+    .filter((p) => p && hasRealSpeechChars(p));
+
+  if (normalizedParagraphs.length === 0) return [];
+  const fullNormalized = normalizedParagraphs.join(' ');
+  if (fullNormalized.length <= hardMax) {
+    return [fullNormalized];
+  }
+
+  // Split into true sentences (never splitting on non-terminal Korean syllables like 바다/모두 다/아까/보다 or decimals like 3.5)
+  const splitIntoRealSentences = (para: string): string[] => {
+    const out: string[] = [];
+    let start = 0;
+    const len = para.length;
+    for (let i = 0; i < len; i += 1) {
+      const ch = para[i];
+      if (ch !== '.' && ch !== '!' && ch !== '?') continue;
+      // Do not split decimal numbers (e.g. 3.5, 1.0)
+      if (ch === '.' && i > 0 && i + 1 < len && /\d/.test(para[i - 1]) && /\d/.test(para[i + 1])) {
+        continue;
+      }
+      // Consume repeated terminal punctuation (?! / !!) and closing quotes/brackets
+      let end = i + 1;
+      while (end < len && /[.!?]/.test(para[end])) end += 1;
+      while (end < len && /["'”’)\]]/.test(para[end])) end += 1;
+      if (end >= len || /\s/.test(para[end])) {
+        const sentence = para.slice(start, end).trim();
+        if (sentence && hasRealSpeechChars(sentence)) {
+          out.push(sentence);
+        }
+        start = end;
+        i = end - 1;
+      }
+    }
+    const rem = para.slice(start).trim();
+    if (rem && hasRealSpeechChars(rem)) {
+      out.push(rem);
+    }
+    return out;
+  };
+
+  // Split a single oversized sentence (> hardMax) only at natural clause/connective/space boundaries
+  const splitOversizedSentence = (sentence: string): string[] => {
+    const out: string[] = [];
+    let rest = sentence.trim();
+    while (rest.length > hardMax) {
+      const windowSlice = rest.slice(0, hardMax);
+      const minCut = Math.max(24, Math.floor(Math.min(rest.length * 0.35, hardMax * 0.45)));
+      const idealMaxCut =
+        rest.length <= hardMax * 1.75
+          ? Math.min(hardMax, Math.ceil(rest.length * 0.58))
+          : hardMax;
+      const searchSlice = windowSlice.slice(0, Math.max(minCut + 1, idealMaxCut));
+
+      const findBestBoundary = (slice: string, patterns: RegExp[]): number => {
+        for (const re of patterns) {
+          re.lastIndex = 0;
+          let best = -1;
+          let m: RegExpExecArray | null;
+          while ((m = re.exec(slice)) !== null) {
+            const pos = m.index + m[0].length;
+            if (pos >= minCut && pos <= hardMax) {
+              best = pos;
+            }
+          }
+          if (best > 0) return best;
+        }
+        return -1;
+      };
+
+      const clausePatterns = [
+        /(?:—|--|[;:])\s+/g,
+        /,\s+/g,
+        /(?:는데|지만|면서|니까|거든|다가|라면|고서|어서|아서)\s+/g,
+        /\s+/g,
+      ];
+
+      let cut = findBestBoundary(searchSlice, clausePatterns);
+      if (cut <= 0 && searchSlice.length < windowSlice.length) {
+        cut = findBestBoundary(windowSlice, clausePatterns);
+      }
+      if (cut <= 0) cut = hardMax;
+
+      const head = rest.slice(0, cut).trim();
+      if (head && hasRealSpeechChars(head)) out.push(head);
+      rest = rest.slice(cut).trim();
+    }
+    if (rest && hasRealSpeechChars(rest)) out.push(rest);
+    return out;
+  };
+
+  const units: string[] = [];
+  for (const para of normalizedParagraphs) {
+    for (const s of splitIntoRealSentences(para)) {
+      if (s.length <= hardMax) {
+        units.push(s);
+      } else {
+        units.push(...splitOversizedSentence(s));
+      }
+    }
+  }
+  if (units.length <= 1) return units;
+
+  // Soft/Hard packing: pack sentences up to softMax (135), stretching up to hardMax (160) to finish cleanly
+  const chunks: string[][] = [];
+  const joinLen = (arr: string[]) => arr.reduce((sum, u, idx) => sum + u.length + (idx > 0 ? 1 : 0), 0);
+
+  for (let idx = 0; idx < units.length; idx += 1) {
+    const unit = units[idx];
+    const lastGroup = chunks[chunks.length - 1];
+    if (!lastGroup) {
+      chunks.push([unit]);
+      continue;
+    }
+    const candidateLen = joinLen(lastGroup) + 1 + unit.length;
+    const isLastUnit = idx === units.length - 1;
+    const nextUnit = !isLastUnit ? units[idx + 1] : null;
+    const wouldLeaveTinyTail = isLastUnit && unit.length < minTail;
+    const canStretchToHard =
+      candidateLen <= hardMax &&
+      (isLastUnit || wouldLeaveTinyTail || (nextUnit !== null && unit.length + 1 + nextUnit.length > hardMax));
+
+    if (candidateLen <= softMax || canStretchToHard) {
+      lastGroup.push(unit);
+    } else {
+      chunks.push([unit]);
+    }
+  }
+
+  // Tail rebalance: if final chunk is tiny (< minTail), pull one sentence from previous chunk if it fits
+  if (chunks.length >= 2) {
+    const prev = chunks[chunks.length - 2];
+    const last = chunks[chunks.length - 1];
+    if (joinLen(last) < minTail && prev.length >= 2) {
+      const moved = prev[prev.length - 1];
+      if (moved.length + 1 + joinLen(last) <= hardMax) {
+        prev.pop();
+        last.unshift(moved);
+      }
+    }
+  }
+
+  return chunks
+    .map((g) => g.join(' ').trim())
+    .filter((c) => c && hasRealSpeechChars(c));
 }

@@ -926,39 +926,565 @@ export function isStatusCodeBlock(lang: string, code: string): boolean {
   return kvCount >= 2;
 }
 
+function splitCssSelectorsTopLevel(selectorText: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let quote: '"' | "'" | '' = '';
+  for (let i = 0; i < selectorText.length; i += 1) {
+    const ch = selectorText[i];
+    if (quote) {
+      cur += ch;
+      if (ch === '\\' && i + 1 < selectorText.length) {
+        cur += selectorText[i + 1];
+        i += 1;
+      } else if (ch === quote) {
+        quote = '';
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+    } else if (ch === '(') {
+      parenDepth += 1;
+      cur += ch;
+    } else if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+      cur += ch;
+    } else if (ch === '[') {
+      bracketDepth += 1;
+      cur += ch;
+    } else if (ch === ']') {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+      cur += ch;
+    } else if (ch === ',' && parenDepth === 0 && bracketDepth === 0) {
+      out.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim()) out.push(cur);
+  return out;
+}
+
+function scopeSingleCssSelector(rawSelector: string): string {
+  const s = rawSelector.trim();
+  if (!s) return '';
+  if (/^(?:html|body|:root)(?=[\s>+~.:#[\],]|$)/i.test(s)) {
+    return s.replace(/^(?:html|body|:root)/i, '.rona-status-card-scope');
+  }
+  if (s.includes('.rona-status-card-scope')) return s;
+  return `.rona-status-card-scope ${s}`;
+}
+
+function scopeCssRuleBlock(cssText: string, depth = 0): string {
+  if (!cssText || depth > 8) return '';
+  const len = cssText.length;
+  let i = 0;
+  let out = '';
+
+  const skipWs = () => {
+    while (i < len && /\s/.test(cssText[i])) i += 1;
+  };
+
+  while (i < len) {
+    skipWs();
+    if (i >= len) break;
+
+    // Read prelude up to '{' or ';' respecting quotes/parens
+    const preludeStart = i;
+    let quote: '"' | "'" | '' = '';
+    let parenDepth = 0;
+    while (i < len) {
+      const ch = cssText[i];
+      if (quote) {
+        if (ch === '\\' && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (ch === quote) quote = '';
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        i += 1;
+        continue;
+      }
+      if (ch === '(') {
+        parenDepth += 1;
+        i += 1;
+        continue;
+      }
+      if (ch === ')') {
+        parenDepth = Math.max(0, parenDepth - 1);
+        i += 1;
+        continue;
+      }
+      if (parenDepth === 0 && (ch === '{' || ch === ';' || ch === '}')) {
+        break;
+      }
+      i += 1;
+    }
+
+    const prelude = cssText.slice(preludeStart, i).trim();
+    if (i >= len) break;
+    const delim = cssText[i];
+    i += 1;
+    if (delim === '}') continue;
+    if (delim === ';') {
+      // Allow harmless non-block at-rules only if not @import/@charset/@namespace
+      if (prelude && !/^@(?:import|charset|namespace)\b/i.test(prelude) && prelude.startsWith('@')) {
+        out += `${prelude}; `;
+      }
+      continue;
+    }
+
+    // delim === '{': capture matching block body with balanced braces
+    const bodyStart = i;
+    let braceDepth = 1;
+    quote = '';
+    while (i < len && braceDepth > 0) {
+      const ch = cssText[i];
+      if (quote) {
+        if (ch === '\\' && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (ch === quote) quote = '';
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '{') {
+        braceDepth += 1;
+      } else if (ch === '}') {
+        braceDepth -= 1;
+        if (braceDepth === 0) break;
+      }
+      i += 1;
+    }
+    const body = cssText.slice(bodyStart, i);
+    if (i < len && cssText[i] === '}') i += 1;
+
+    if (!prelude) continue;
+    if (prelude.startsWith('@')) {
+      const lowerPrelude = prelude.toLowerCase();
+      if (/^@(?:import|charset|namespace|page)\b/.test(lowerPrelude)) {
+        continue;
+      }
+      if (/^@(?:media|supports|container|layer|scope|document|-moz-document)\b/.test(lowerPrelude)) {
+        const innerScoped = scopeCssRuleBlock(body, depth + 1);
+        if (innerScoped.trim()) {
+          out += `${prelude} { ${innerScoped} } `;
+        }
+        continue;
+      }
+      if (/^@(?:(?:-webkit-|-moz-)?keyframes|font-face|property)\b/.test(lowerPrelude)) {
+        out += `${prelude} { ${body.trim()} } `;
+        continue;
+      }
+      continue;
+    }
+
+    const scopedSelectors = splitCssSelectorsTopLevel(prelude)
+      .map(scopeSingleCssSelector)
+      .filter(Boolean)
+      .join(', ');
+    if (scopedSelectors) {
+      out += `${scopedSelectors} { ${body.trim()} } `;
+    }
+  }
+  return out.trim();
+}
+
 export function sanitizeScopedStatusCss(rawCss: string): string {
   if (!rawCss) return '';
-  let css = rawCss
+  const cleaned = rawCss
     .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/@import[^;]*;?/gi, '')
-    .replace(/@charset[^;]*;?/gi, '')
+    .replace(/<\s*\/\s*style/gi, '')
+    .replace(/@import[^;{}]*;?/gi, '')
+    .replace(/@charset[^;{}]*;?/gi, '')
+    .replace(/@namespace[^;{}]*;?/gi, '')
     .replace(/expression\s*\([^)]*\)/gi, '')
+    .replace(/-moz-binding\s*:[^;{}]+;?/gi, '')
     .replace(/javascript\s*:/gi, '')
     .replace(/vbscript\s*:/gi, '')
+    .replace(/data\s*:\s*text\/html/gi, '')
     .replace(/behavior\s*:[^;{}]+;?/gi, '')
     .replace(/position\s*:\s*fixed\b/gi, 'position: relative')
     .replace(/min-height\s*:\s*\d+(?:\.\d+)?(?:d|s|l)?vh\b/gi, 'min-height: 0')
     .replace(/\bheight\s*:\s*100(?:d|s|l)?vh\b/gi, 'height: auto');
 
-  // Prefix plain selectors with `.rona-status-card-scope` to prevent leaking into app shell
-  css = css.replace(/(^|\})\s*([^{}@]+?)\s*\{/g, (_match, prefix: string, selectors: string) => {
-    const trimmed = selectors.trim();
-    if (!trimmed || trimmed.startsWith('@') || trimmed.startsWith('from') || trimmed.startsWith('to') || /^\d+%/.test(trimmed)) {
-      return `${prefix} ${selectors} {`;
+  return scopeCssRuleBlock(cleaned, 0);
+}
+
+const STATUS_HTML_DROP_WITH_CONTENT_TAGS = new Set([
+  'script',
+  'iframe',
+  'frame',
+  'frameset',
+  'object',
+  'embed',
+  'applet',
+  'noscript',
+  'template',
+  'textarea',
+  'select',
+  'form',
+  'button',
+  'svg',
+  'math',
+  'style',
+  'title',
+  'head',
+]);
+
+const STATUS_HTML_ALLOWED_TAGS = new Set([
+  'a',
+  'abbr',
+  'article',
+  'aside',
+  'b',
+  'bdi',
+  'bdo',
+  'blockquote',
+  'br',
+  'caption',
+  'cite',
+  'code',
+  'col',
+  'colgroup',
+  'data',
+  'dd',
+  'del',
+  'details',
+  'dfn',
+  'div',
+  'dl',
+  'dt',
+  'em',
+  'figcaption',
+  'figure',
+  'footer',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'header',
+  'hr',
+  'i',
+  'img',
+  'ins',
+  'kbd',
+  'li',
+  'main',
+  'mark',
+  'meter',
+  'nav',
+  'ol',
+  'p',
+  'pre',
+  'progress',
+  'q',
+  'rp',
+  'rt',
+  'ruby',
+  's',
+  'samp',
+  'section',
+  'small',
+  'span',
+  'strong',
+  'sub',
+  'summary',
+  'sup',
+  'table',
+  'tbody',
+  'td',
+  'tfoot',
+  'th',
+  'thead',
+  'time',
+  'tr',
+  'u',
+  'ul',
+  'var',
+  'wbr',
+]);
+
+const STATUS_HTML_VOID_TAGS = new Set(['br', 'col', 'hr', 'img', 'wbr']);
+
+const STATUS_HTML_URL_ATTRS = new Set(['href', 'src', 'poster', 'cite']);
+
+const STATUS_HTML_ALLOWED_ATTRS = new Set([
+  'align',
+  'alt',
+  'aria-hidden',
+  'aria-label',
+  'border',
+  'cellpadding',
+  'cellspacing',
+  'class',
+  'colspan',
+  'datetime',
+  'dir',
+  'height',
+  'high',
+  'href',
+  'id',
+  'lang',
+  'loading',
+  'low',
+  'max',
+  'min',
+  'open',
+  'optimum',
+  'rel',
+  'role',
+  'rowspan',
+  'scope',
+  'src',
+  'start',
+  'style',
+  'target',
+  'title',
+  'valign',
+  'value',
+  'width',
+]);
+
+function decodeBasicHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&#x([0-9a-f]+);?/gi, (_m, hex: string) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);?/g, (_m, dec: string) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&colon;/gi, ':')
+    .replace(/&tab;/gi, '\t')
+    .replace(/&newline;/gi, '\n')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&amp;/gi, '&');
+}
+
+function isSafeStatusHtmlUrl(attrName: string, rawVal: string): boolean {
+  const decoded = decodeBasicHtmlEntities(rawVal).replace(/[\u0000-\u0020\u007f-\u009f]+/g, '').trim();
+  if (!decoded) return false;
+  const lower = decoded.toLowerCase();
+  if (lower.startsWith('#') || lower.startsWith('/') && !lower.startsWith('//')) {
+    return true;
+  }
+  if (lower.startsWith('https:') || lower.startsWith('http:')) {
+    return true;
+  }
+  if (attrName === 'href' && lower.startsWith('mailto:')) {
+    return true;
+  }
+  if (attrName === 'src' && /^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,[a-z0-9+/=]+$/i.test(lower)) {
+    return true;
+  }
+  return false;
+}
+
+function sanitizeInlineStatusStyle(rawStyle: string): string {
+  const decoded = decodeBasicHtmlEntities(rawStyle);
+  return decoded
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/expression\s*\([^)]*\)/gi, '')
+    .replace(/-moz-binding\s*:[^;]*/gi, '')
+    .replace(/behavior\s*:[^;]*/gi, '')
+    .replace(/url\s*\(\s*(['"]?)\s*(?!https?:|data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,)[^)]*\)/gi, 'none')
+    .replace(/(?:javascript|vbscript)\s*:[^;]*/gi, '')
+    .replace(/position\s*:\s*fixed\b/gi, 'position: relative')
+    .replace(/min-height\s*:\s*\d+(?:\.\d+)?(?:d|s|l)?vh\b/gi, 'min-height: 0')
+    .replace(/\bheight\s*:\s*100(?:d|s|l)?vh\b/gi, 'height: auto')
+    .trim();
+}
+
+function escapeStatusAttrValue(v: string): string {
+  return v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function parseAndSanitizeHtmlAttributes(tagName: string, rawAttrStr: string): string {
+  const attrs: Array<[string, string | null]> = [];
+  let i = 0;
+  const len = rawAttrStr.length;
+  while (i < len) {
+    // Skip whitespace AND stray '/' delimiters (blocks <img/src=x/onerror=...>)
+    while (i < len && (/[\s/]/.test(rawAttrStr[i]) || rawAttrStr[i] === '\0')) i += 1;
+    if (i >= len) break;
+    const nameStart = i;
+    while (i < len && !/[\s=/<>'"`]/.test(rawAttrStr[i])) i += 1;
+    const attrName = rawAttrStr.slice(nameStart, i).toLowerCase().trim();
+    if (!attrName) {
+      i += 1;
+      continue;
     }
-    const scoped = trimmed
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((s) => {
-        if (s === 'body' || s === 'html' || s === ':root') return '.rona-status-card-scope';
-        if (s.includes('.rona-status-card-scope')) return s;
-        return `.rona-status-card-scope ${s}`;
-      })
-      .join(', ');
-    return `${prefix} ${scoped} {`;
-  });
-  return css;
+    while (i < len && /\s/.test(rawAttrStr[i])) i += 1;
+    let attrVal: string | null = null;
+    if (i < len && rawAttrStr[i] === '=') {
+      i += 1;
+      while (i < len && /\s/.test(rawAttrStr[i])) i += 1;
+      if (i < len && (rawAttrStr[i] === '"' || rawAttrStr[i] === "'")) {
+        const quote = rawAttrStr[i];
+        i += 1;
+        const valStart = i;
+        while (i < len && rawAttrStr[i] !== quote) i += 1;
+        attrVal = rawAttrStr.slice(valStart, i);
+        if (i < len && rawAttrStr[i] === quote) i += 1;
+      } else {
+        const valStart = i;
+        while (i < len && !/[\s>]/.test(rawAttrStr[i])) {
+          // Stop unquoted attribute at '/' ONLY if followed by another attribute (e.g. src=x/onerror=1)
+          if (rawAttrStr[i] === '/' && /[a-z]/i.test(rawAttrStr[i + 1] || '')) {
+            const rest = rawAttrStr.slice(i + 1);
+            if (/^on[a-z0-9_-]*\s*=/i.test(rest) || /^[a-z][a-z0-9_-]*\s*=/i.test(rest)) {
+              break;
+            }
+          }
+          i += 1;
+        }
+        attrVal = rawAttrStr.slice(valStart, i);
+      }
+    }
+
+    // Strict whitelist: drop all event handlers (on*) and unknown attributes
+    if (attrName.startsWith('on')) continue;
+    const isSafeDataAttr =
+      attrName.startsWith('data-') &&
+      /^data-[a-z0-9_-]{1,40}$/.test(attrName);
+    if (!isSafeDataAttr && !STATUS_HTML_ALLOWED_ATTRS.has(attrName)) continue;
+
+    if (STATUS_HTML_URL_ATTRS.has(attrName)) {
+      if (!attrVal || !isSafeStatusHtmlUrl(attrName, attrVal)) continue;
+      attrs.push([attrName, decodeBasicHtmlEntities(attrVal).trim()]);
+      continue;
+    }
+    if (attrName === 'style') {
+      const cleanStyle = sanitizeInlineStatusStyle(attrVal || '');
+      if (cleanStyle) attrs.push(['style', cleanStyle]);
+      continue;
+    }
+    if (attrName === 'target') {
+      const cleanTarget = (attrVal || '').trim().toLowerCase();
+      if (cleanTarget === '_blank' || cleanTarget === '_self') {
+        attrs.push(['target', cleanTarget]);
+      }
+      continue;
+    }
+    attrs.push([attrName, attrVal]);
+  }
+
+  if (tagName === 'a' && attrs.some(([k]) => k === 'target') && !attrs.some(([k]) => k === 'rel')) {
+    attrs.push(['rel', 'noopener noreferrer']);
+  }
+
+  if (attrs.length === 0) return '';
+  return (
+    ' ' +
+    attrs
+      .map(([k, v]) => (v === null ? k : `${k}="${escapeStatusAttrValue(v)}"`))
+      .join(' ')
+  );
+}
+
+function sanitizeStatusHtmlTokens(rawHtml: string): string {
+  let out = '';
+  let i = 0;
+  const len = rawHtml.length;
+  while (i < len) {
+    const lt = rawHtml.indexOf('<', i);
+    if (lt < 0) {
+      out += rawHtml.slice(i);
+      break;
+    }
+    out += rawHtml.slice(i, lt);
+
+    // HTML comments <!-- ... -->
+    if (rawHtml.startsWith('<!--', lt)) {
+      const endComment = rawHtml.indexOf('-->', lt + 4);
+      i = endComment >= 0 ? endComment + 3 : len;
+      continue;
+    }
+
+    // Find end of tag respecting quoted attribute values
+    let j = lt + 1;
+    let quote: '"' | "'" | '' = '';
+    while (j < len) {
+      const ch = rawHtml[j];
+      if (quote) {
+        if (ch === quote) quote = '';
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        break;
+      }
+      j += 1;
+    }
+    if (j >= len) {
+      // Unclosed '<': emit escaped literal text
+      out += '&lt;' + rawHtml.slice(lt + 1);
+      break;
+    }
+
+    const inner = rawHtml.slice(lt + 1, j);
+    const nextPos = j + 1;
+    const tagMatch = inner.match(/^(\/?)\s*([a-zA-Z][a-zA-Z0-9:-]*)(.*)$/s);
+    if (!tagMatch) {
+      out += '&lt;' + inner + '&gt;';
+      i = nextPos;
+      continue;
+    }
+
+    const isClosing = tagMatch[1] === '/';
+    const tagName = tagMatch[2].toLowerCase();
+    const restAttrs = tagMatch[3] || '';
+
+    if (!isClosing && STATUS_HTML_DROP_WITH_CONTENT_TAGS.has(tagName)) {
+      // Skip until matching closing tag (supports </script >, </svg/> etc.)
+      const closeRe = new RegExp(`<\\s*/\\s*${tagName}(?:[\\s/>]|$)`, 'gi');
+      closeRe.lastIndex = nextPos;
+      const cm = closeRe.exec(rawHtml);
+      if (cm) {
+        const closeEnd = rawHtml.indexOf('>', cm.index);
+        i = closeEnd >= 0 ? closeEnd + 1 : len;
+      } else {
+        i = nextPos;
+      }
+      continue;
+    }
+
+    if (!STATUS_HTML_ALLOWED_TAGS.has(tagName)) {
+      i = nextPos;
+      continue;
+    }
+
+    if (isClosing) {
+      if (!STATUS_HTML_VOID_TAGS.has(tagName)) {
+        out += `</${tagName}>`;
+      }
+      i = nextPos;
+      continue;
+    }
+
+    const selfClose = /\/\s*$/.test(restAttrs.trimEnd());
+    const cleanAttrSrc = selfClose ? restAttrs.trimEnd().slice(0, -1) : restAttrs;
+    const safeAttrs = parseAndSanitizeHtmlAttributes(tagName, cleanAttrSrc);
+    out += `<${tagName}${safeAttrs}${selfClose && STATUS_HTML_VOID_TAGS.has(tagName) ? ' /' : ''}>`;
+    i = nextPos;
+  }
+  return out;
 }
 
 export function sanitizeLightweightStatusHtml(rawHtml: string): {
@@ -968,45 +1494,26 @@ export function sanitizeLightweightStatusHtml(rawHtml: string): {
 } {
   if (!rawHtml) return { html: '', styleCss: '' };
   const styles: string[] = [];
-  let html = rawHtml.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_m, css: string) => {
-    styles.push(css);
-    return '';
-  });
+  // Extract <style> blocks including slash-separated attributes (<style/type="text/css">)
+  const htmlWithoutStyles = rawHtml.replace(
+    /<\s*style(?:[\s/][^>]*)?>([\s\S]*?)<\s*\/\s*style\s*>/gi,
+    (_m, css: string) => {
+      styles.push(css);
+      return '';
+    }
+  );
 
-  // Drop dangerous tags completely including inner content
-  html = html.replace(
-    /<\s*(script|iframe|frame|frameset|object|embed|applet|noscript|template|textarea|select|form|button)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi,
-    ''
-  );
-  // Drop self-closing / dangling dangerous tags
-  html = html.replace(
-    /<\s*\/?\s*(script|iframe|frame|frameset|object|embed|applet|meta|link|base|input|form)\b[^>]*\/?>/gi,
-    ''
-  );
-  // Remove inline event handlers (on*="...", on*='...', on*=value)
-  html = html.replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  // Neutralize javascript:/vbscript:/data:text/html URLs in href/src/action/xlink:href
-  html = html.replace(
-    /\s+(href|src|action|formaction|xlink:href)\s*=\s*(["']?)\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"'>\s]*\2/gi,
-    ''
-  );
-  // Remove dangerous CSS expression/url(javascript:) inside inline style attributes
-  html = html.replace(/\bstyle\s*=\s*("([^"]*)"|'([^']*)')/gi, (_m, _full, dq, sq) => {
-    const val = String(dq ?? sq ?? '')
-      .replace(/expression\s*\([^)]*\)/gi, '')
-      .replace(/javascript\s*:[^;]*/gi, '')
-      .replace(/position\s*:\s*fixed\b/gi, 'position: relative')
-      .replace(/min-height\s*:\s*\d+(?:\.\d+)?(?:d|s|l)?vh\b/gi, 'min-height: 0');
-    return `style="${val.replace(/"/g, '&quot;')}"`;
-  });
+  const sanitized = sanitizeStatusHtmlTokens(htmlWithoutStyles);
 
-  const titleMatch = html.match(/<(?:h[1-5]|summary|caption|div[^>]*class=["'][^"']*(?:title|header)[^"']*["'])[^>]*>([\s\S]{1,80}?)<\/(?:h[1-5]|summary|caption|div)>/i);
+  const titleMatch = sanitized.match(
+    /<(?:h[1-5]|summary|caption|div[^>]*class=["'][^"']*(?:title|header)[^"']*["'])[^>]*>([\s\S]{1,80}?)<\/(?:h[1-5]|summary|caption|div)>/i
+  );
   const title = titleMatch
     ? titleMatch[1].replace(/<[^>]+>/g, '').trim() || undefined
     : undefined;
 
   return {
-    html: html.trim(),
+    html: sanitized.trim(),
     styleCss: styles.map((s) => sanitizeScopedStatusCss(s)).filter(Boolean).join('\n'),
     title,
   };

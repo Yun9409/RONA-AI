@@ -14,6 +14,7 @@ import {
   parseMarkdownBlocks,
   resolveChatColorsForTheme,
   sanitizeLightweightStatusHtml,
+  sanitizeScopedStatusCss,
   tokenizeChatText,
   type ChatColorPalette,
   type ChatColorPresetItem,
@@ -36,6 +37,7 @@ export {
   parseMarkdownBlocks,
   resolveChatColorsForTheme,
   sanitizeLightweightStatusHtml,
+  sanitizeScopedStatusCss,
   tokenizeChatText,
   type ChatColorPalette,
   type ChatColorPresetItem,
@@ -327,7 +329,10 @@ const StatusHtmlCard: React.FC<{
 }> = ({ html, styleCss, title, isLight }) => {
   const [open, setOpen] = useState(true);
   const safe = useMemo(() => sanitizeLightweightStatusHtml(html), [html]);
-  const safeStyle = styleCss || safe.styleCss;
+  const safeStyle = useMemo(
+    () => (styleCss ? sanitizeScopedStatusCss(styleCss) : safe.styleCss),
+    [styleCss, safe.styleCss]
+  );
 
   return (
     <div

@@ -472,7 +472,7 @@ public class MainActivity extends BridgeActivity {
             destroyTempWebView(v);
         }
         if (isFinishing()) {
-            if (!KoraKeepAliveService.isMobileNodeStandbyActive()) {
+            if (!KoraKeepAliveService.isMobileNodeStandbyActive() && !KoraKeepAliveService.hasRunningWorkload()) {
                 try {
                     stopService(new Intent(this, KoraKeepAliveService.class));
                 } catch (Throwable ignored) {

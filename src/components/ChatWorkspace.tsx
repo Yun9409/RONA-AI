@@ -889,6 +889,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       summarizeAbortRef.current?.abort();
       summarizeAbortRef.current = null;
       sceneAbortRef.current?.abort();
+      resetStreamingTtsQueue();
       const latestSettings = latestSettingsRef.current;
       if (
         (latestSettings.activeLlmRuntime === 'llama_native' ||
@@ -969,12 +970,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       summarizeAbortRef.current.abort();
       summarizeAbortRef.current = null;
     }
+    resetStreamingTtsQueue();
     pendingHistoryRef.current = null;
     pendingAppendRef.current = false;
     pendingTargetRef.current = null;
     pendingModelLabelRef.current = '';
     streamingContentRef.current = '';
     streamingThinkingRef.current = '';
+    lastStreamEmotionRef.current = null;
+    lastStreamEllipsisCountRef.current = 0;
+    setLiveStreamEmotion(null);
+    clearTypingBreathTimer();
     sendingLockRef.current = false;
     setIsSending(false);
     setLlmStatusMsg(null);
@@ -2003,6 +2009,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   const handleStopGeneration = () => {
     generationRunIdRef.current += 1;
+    resetStreamingTtsQueue();
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -2300,11 +2307,23 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         activeChar.voiceProfile?.quoteFilter && activeChar.voiceProfile.quoteFilter !== 'inherit'
           ? activeChar.voiceProfile.quoteFilter
           : voiceCfgForRun.quoteFilter;
+      const isOnDeviceZonosLikely =
+        isNativeAndroidApp() &&
+        (activeChar.voiceProfile?.mode === 'cloned_voice' ||
+          Boolean(activeChar.voiceProfile?.localVoiceBlobId) ||
+          voiceCfgForRun.ttsProvider === 'ondevice_zonos3_clone' ||
+          voiceCfgForRun.ttsProvider === 'pc_zonos3_clone');
       const streamTtsSplitter = autoReadTurn
         ? new KoreanStreamingSentenceSplitter({
             readNarration:
               activeChar.voiceProfile?.readNarration ?? voiceCfgForRun.readNarrationByDefault,
             quoteFilter: effectiveQuoteFilter,
+            ...(isOnDeviceZonosLikely
+              ? {
+                  maxChunkChars: 135,
+                  minSentenceChars: Math.max(8, voiceCfgForRun.minStreamCharsBeforeTts || 30),
+                }
+              : {}),
           })
         : null;
       if (autoReadTurn) {

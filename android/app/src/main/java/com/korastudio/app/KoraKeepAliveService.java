@@ -39,6 +39,7 @@ public class KoraKeepAliveService extends Service {
     private static PowerManager.WakeLock sWakeLock = null;
     private static WifiManager.WifiLock sWifiLock = null;
     private static volatile KoraKeepAliveService sInstance = null;
+    private static int sLastStartId = -1;
     private static boolean sPendingStopWhenIdle = false;
     private static volatile Handler sWatchdogHandler = null;
     private static final Runnable SAFETY_RELEASE_RUNNABLE = () -> {
@@ -47,16 +48,19 @@ public class KoraKeepAliveService extends Service {
     };
     private static final Runnable STOP_WHEN_IDLE_RUNNABLE = () -> {
         final KoraKeepAliveService svcToStop;
+        final int stopStartId;
         synchronized (LOCK) {
             if (sTotalActiveTasks == 0 && !sMobileNodeStandby) {
                 sPendingStopWhenIdle = false;
                 svcToStop = sInstance;
+                stopStartId = sLastStartId;
             } else {
                 svcToStop = null;
+                stopStartId = -1;
             }
         }
         if (svcToStop != null) {
-            stopServiceCleanly(svcToStop);
+            stopServiceCleanly(svcToStop, stopStartId);
         }
     };
 
@@ -166,6 +170,7 @@ public class KoraKeepAliveService extends Service {
             sWakeLock = null;
             sWifiLock = null;
             sInstance = null;
+            sLastStartId = -1;
         }
     }
 
@@ -231,6 +236,7 @@ public class KoraKeepAliveService extends Service {
             : null;
         final boolean shouldStartOrRefresh;
         final KoraKeepAliveService serviceToStop;
+        final int stopStartId;
         final KoraKeepAliveService serviceToRefresh;
         synchronized (LOCK) {
             sMobileNodeStandby = active;
@@ -243,6 +249,7 @@ public class KoraKeepAliveService extends Service {
                 shouldStartOrRefresh = (appCtx != null);
                 serviceToRefresh = sInstance;
                 serviceToStop = null;
+                stopStartId = -1;
             } else {
                 shouldStartOrRefresh = false;
                 if (sTotalActiveTasks == 0) {
@@ -250,9 +257,11 @@ public class KoraKeepAliveService extends Service {
                     releaseWifiLockLocked();
                     releaseCpuWakeLockLocked();
                     serviceToStop = sInstance;
+                    stopStartId = sLastStartId;
                     serviceToRefresh = null;
                 } else {
                     serviceToStop = null;
+                    stopStartId = -1;
                     serviceToRefresh = sInstance;
                 }
             }
@@ -268,7 +277,7 @@ public class KoraKeepAliveService extends Service {
         } else if (serviceToRefresh != null) {
             serviceToRefresh.refreshForegroundNotification();
         } else if (serviceToStop != null) {
-            stopServiceCleanly(serviceToStop);
+            stopServiceCleanly(serviceToStop, stopStartId);
         }
     }
 
@@ -307,6 +316,7 @@ public class KoraKeepAliveService extends Service {
     public static void releaseTask(String tag) {
         final String key = normalizeTag(tag);
         final KoraKeepAliveService serviceToStop;
+        final int stopStartId;
         final KoraKeepAliveService serviceToRefresh;
         synchronized (LOCK) {
             Integer prev = ACTIVE_TASK_COUNTS.get(key);
@@ -329,9 +339,11 @@ public class KoraKeepAliveService extends Service {
                     if (sPendingStopWhenIdle) {
                         cancelScheduledStopLocked();
                         serviceToStop = sInstance;
+                        stopStartId = sLastStartId;
                         sPendingStopWhenIdle = false;
                     } else {
                         serviceToStop = null;
+                        stopStartId = -1;
                         if (sInstance != null) {
                             scheduleStopWhenIdleLocked(STOP_WHEN_IDLE_DELAY_MS);
                         }
@@ -339,15 +351,17 @@ public class KoraKeepAliveService extends Service {
                     serviceToRefresh = null;
                 } else {
                     serviceToStop = null;
+                    stopStartId = -1;
                     serviceToRefresh = sInstance;
                 }
             } else {
                 serviceToStop = null;
+                stopStartId = -1;
                 serviceToRefresh = sInstance;
             }
         }
         if (serviceToStop != null) {
-            stopServiceCleanly(serviceToStop);
+            stopServiceCleanly(serviceToStop, stopStartId);
         } else if (serviceToRefresh != null) {
             serviceToRefresh.refreshForegroundNotification();
         }
@@ -360,6 +374,7 @@ public class KoraKeepAliveService extends Service {
             : null;
         final boolean shouldEnsureService;
         final KoraKeepAliveService serviceToStop;
+        final int stopStartId;
         final KoraKeepAliveService serviceToRefresh;
         synchronized (LOCK) {
             Integer prev = ACTIVE_TASK_COUNTS.get(key);
@@ -377,6 +392,7 @@ public class KoraKeepAliveService extends Service {
                 }
                 shouldEnsureService = (sInstance == null && appCtx != null);
                 serviceToStop = null;
+                stopStartId = -1;
                 serviceToRefresh = sInstance;
             } else {
                 shouldEnsureService = false;
@@ -394,9 +410,11 @@ public class KoraKeepAliveService extends Service {
                         if (sPendingStopWhenIdle) {
                             cancelScheduledStopLocked();
                             serviceToStop = sInstance;
+                            stopStartId = sLastStartId;
                             sPendingStopWhenIdle = false;
                         } else {
                             serviceToStop = null;
+                            stopStartId = -1;
                             if (sInstance != null) {
                                 scheduleStopWhenIdleLocked(STOP_WHEN_IDLE_DELAY_MS);
                             }
@@ -404,10 +422,12 @@ public class KoraKeepAliveService extends Service {
                         serviceToRefresh = null;
                     } else {
                         serviceToStop = null;
+                        stopStartId = -1;
                         serviceToRefresh = sInstance;
                     }
                 } else {
                     serviceToStop = null;
+                    stopStartId = -1;
                     serviceToRefresh = sInstance;
                 }
             }
@@ -419,7 +439,7 @@ public class KoraKeepAliveService extends Service {
                 logWarn("Could not start foreground keep-alive service for tag=" + key, t);
             }
         } else if (serviceToStop != null) {
-            stopServiceCleanly(serviceToStop);
+            stopServiceCleanly(serviceToStop, stopStartId);
         } else if (serviceToRefresh != null) {
             serviceToRefresh.refreshForegroundNotification();
         }
@@ -437,26 +457,31 @@ public class KoraKeepAliveService extends Service {
 
     private static void releaseOneShotTasksOnlyInternal(boolean stopIfPending) {
         final KoraKeepAliveService serviceToStop;
+        final int stopStartId;
         synchronized (LOCK) {
             ACTIVE_TASK_COUNTS.clear();
             sTotalActiveTasks = 0;
             releaseCpuWakeLockLocked();
+            // Always release one-shot WifiLock even when mobile node standby stays active
+            releaseWifiLockLocked();
             if (!sMobileNodeStandby) {
                 cancelScheduledStopLocked();
-                releaseWifiLockLocked();
                 serviceToStop = (stopIfPending || sPendingStopWhenIdle) ? sInstance : null;
+                stopStartId = serviceToStop != null ? sLastStartId : -1;
                 sPendingStopWhenIdle = false;
             } else {
                 serviceToStop = null;
+                stopStartId = -1;
             }
         }
         if (serviceToStop != null) {
-            stopServiceCleanly(serviceToStop);
+            stopServiceCleanly(serviceToStop, stopStartId);
         }
     }
 
     private static void releaseAllLocksInternal(boolean stopIfPending) {
         final KoraKeepAliveService serviceToStop;
+        final int stopStartId;
         synchronized (LOCK) {
             cancelScheduledStopLocked();
             ACTIVE_TASK_COUNTS.clear();
@@ -467,23 +492,36 @@ public class KoraKeepAliveService extends Service {
             releaseCpuWakeLockLocked();
             releaseWifiLockLocked();
             serviceToStop = (stopIfPending && sPendingStopWhenIdle) ? sInstance : null;
+            stopStartId = serviceToStop != null ? sLastStartId : -1;
             sPendingStopWhenIdle = false;
         }
         if (serviceToStop != null) {
-            stopServiceCleanly(serviceToStop);
+            stopServiceCleanly(serviceToStop, stopStartId);
         }
     }
 
-    private static void stopServiceCleanly(KoraKeepAliveService svc) {
-        try {
-            svc.stopForeground(STOP_FOREGROUND_REMOVE);
-        } catch (Throwable t) {
-            Log.w(TAG, "stopForeground failed", t);
-        }
-        try {
-            svc.stopSelf();
-        } catch (Throwable t) {
-            Log.w(TAG, "stopSelf failed", t);
+    private static void stopServiceCleanly(KoraKeepAliveService svc, int expectedStartId) {
+        synchronized (LOCK) {
+            if (svc == null || sInstance != svc || sTotalActiveTasks > 0 || sMobileNodeStandby) {
+                return;
+            }
+            if (expectedStartId > 0 && sLastStartId > expectedStartId) {
+                return;
+            }
+            try {
+                svc.stopForeground(STOP_FOREGROUND_REMOVE);
+            } catch (Throwable t) {
+                Log.w(TAG, "stopForeground failed", t);
+            }
+            try {
+                if (expectedStartId > 0) {
+                    svc.stopSelfResult(expectedStartId);
+                } else {
+                    svc.stopSelf();
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "stopSelf failed", t);
+            }
         }
     }
 
@@ -637,6 +675,8 @@ public class KoraKeepAliveService extends Service {
             final Runnable stopCallback;
             final boolean hasOtherTasks;
             synchronized (LOCK) {
+                sInstance = this;
+                sLastStartId = startId;
                 stopCallback = sMobileNodeStopHandler;
                 sMobileNodeStandby = false;
                 sMobileNodeAddressLabel = "";
@@ -659,7 +699,7 @@ public class KoraKeepAliveService extends Service {
                 stopper.start();
             }
             if (!hasOtherTasks) {
-                stopServiceCleanly(this);
+                stopServiceCleanly(this, startId);
                 return START_NOT_STICKY;
             }
             refreshForegroundNotification();
@@ -669,6 +709,7 @@ public class KoraKeepAliveService extends Service {
         final boolean idleAtStart;
         synchronized (LOCK) {
             sInstance = this;
+            sLastStartId = startId;
             sPendingStopWhenIdle = false;
             if (sTotalActiveTasks > 0) {
                 cancelScheduledStopLocked();
@@ -768,10 +809,15 @@ public class KoraKeepAliveService extends Service {
         } catch (Throwable t) {
             Log.w(TAG, "stopForeground failed in onDestroy", t);
         } finally {
-            releaseAllLocksForShutdown();
             synchronized (LOCK) {
                 if (sInstance == this) {
                     sInstance = null;
+                    sLastStartId = -1;
+                }
+                if (sTotalActiveTasks == 0 && !sMobileNodeStandby) {
+                    cancelScheduledStopLocked();
+                    releaseCpuWakeLockLocked();
+                    releaseWifiLockLocked();
                 }
             }
         }

@@ -1269,7 +1269,8 @@ export async function generateLocalAndroidVideo(
     }
     const pollPath = (submitJson.poll_url || `/sdcpp/v1/jobs/${encodeURIComponent(jobId)}`).trim();
     const pollUrl = pollPath.startsWith('http') ? pollPath : `${baseUrl}${pollPath.startsWith('/') ? '' : '/'}${pollPath}`;
-    activeLocalVideoCancelCtx = { baseUrl, token, jobId };
+    const myCancelCtx = { baseUrl, token, jobId };
+    activeLocalVideoCancelCtx = myCancelCtx;
 
     let lastPreviewKey = '';
     while (true) {
@@ -1448,8 +1449,10 @@ export async function generateLocalAndroidVideo(
     };
   } finally {
     req.signal?.removeEventListener('abort', onExternalAbort);
-    if (activeLocalVideoAbort === ac) activeLocalVideoAbort = null;
-    activeLocalVideoCancelCtx = null;
+    if (activeLocalVideoAbort === ac) {
+      activeLocalVideoAbort = null;
+      activeLocalVideoCancelCtx = null;
+    }
     if (keepAliveSet) {
       void KoraOnDevice.setKeepAliveWorkloadState?.({ imageActive: false }).catch(() => undefined);
     }

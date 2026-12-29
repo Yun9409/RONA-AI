@@ -47,6 +47,7 @@ app.use('/api/llm', requireServerTokenIfConfigured);
 app.use('/api/image', requireServerTokenIfConfigured);
 app.use('/api/chat', requireServerTokenIfConfigured);
 app.use('/api/prompt', requireServerTokenIfConfigured);
+app.use('/api/ota-module-zip', requireServerTokenIfConfigured);
 
 const aiRouteHits = new Map<string, { count: number; resetAt: number }>();
 
@@ -160,9 +161,50 @@ app.get('/api/ota-module-zip', async (req, res) => {
     if (!upstream || !upstream.ok) {
       return res.status(upstream?.status || 502).json({ error: '원격 모듈 ZIP 다운로드 실패' });
     }
-    const buf = Buffer.from(await upstream.arrayBuffer());
-    if (buf.byteLength > 128 * 1024 * 1024) {
+    const maxZipBytes = 128 * 1024 * 1024;
+    const contentLen = Number(upstream.headers.get('content-length') || '0');
+    if (Number.isFinite(contentLen) && contentLen > maxZipBytes) {
+      try {
+        await upstream.body?.cancel();
+      } catch {
+        /* ignore */
+      }
       return res.status(413).json({ error: '모듈 ZIP 크기가 허용 상한(128MB)을 초과했습니다.' });
+    }
+    let buf: Buffer;
+    if (upstream.body) {
+      const reader = upstream.body.getReader();
+      const chunks: Buffer[] = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          total += value.byteLength;
+          if (total > maxZipBytes) {
+            try {
+              await reader.cancel();
+            } catch {
+              /* ignore */
+            }
+            return res.status(413).json({ error: '모듈 ZIP 크기가 허용 상한(128MB)을 초과했습니다.' });
+          }
+          chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+        }
+      } finally {
+        try {
+          reader.releaseLock();
+        } catch {
+          /* ignore */
+        }
+      }
+      buf = Buffer.concat(chunks, total);
+    } else {
+      buf = Buffer.from(await upstream.arrayBuffer());
+      if (buf.byteLength > maxZipBytes) {
+        return res.status(413).json({ error: '모듈 ZIP 크기가 허용 상한(128MB)을 초과했습니다.' });
+      }
     }
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Cache-Control', 'no-store');

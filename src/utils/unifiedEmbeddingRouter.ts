@@ -108,7 +108,7 @@ function makeCacheKey(providerTag: string, role: EmbeddingRole, nfcText: string)
 function openEmbeddingCacheDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   if (idbPromise) return idbPromise;
-  idbPromise = new Promise<IDBDatabase | null>((resolve) => {
+  const openPromise = new Promise<IDBDatabase | null>((resolve) => {
     try {
       const req = indexedDB.open(EMBEDDING_CACHE_DB, 1);
       req.onupgradeneeded = () => {
@@ -118,13 +118,32 @@ function openEmbeddingCacheDb(): Promise<IDBDatabase | null> {
           store.createIndex('updatedAt', 'updatedAt', { unique: false });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onclose = () => {
+          if (idbPromise === openPromise) idbPromise = null;
+        };
+        db.onversionchange = () => {
+          db.close();
+          if (idbPromise === openPromise) idbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        if (idbPromise === openPromise) idbPromise = null;
+        resolve(null);
+      };
+      req.onblocked = () => {
+        if (idbPromise === openPromise) idbPromise = null;
+        resolve(null);
+      };
     } catch {
+      if (idbPromise === openPromise) idbPromise = null;
       resolve(null);
     }
   });
-  return idbPromise;
+  idbPromise = openPromise;
+  return openPromise;
 }
 
 async function readCachedVectors(keys: string[]): Promise<Map<string, number[]>> {

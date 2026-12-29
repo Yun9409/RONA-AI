@@ -345,10 +345,15 @@ function handlePcConvertTerminal(job: PcSdConvertJob): void {
   }
 }
 
+let pcPollConsecutiveFailures = 0;
+const PC_POLL_MAX_CONSECUTIVE_FAILURES = 6;
+
 async function pollPcJobsOnce(): Promise<void> {
   if (isNativeAndroidApp() || !activeBindings || pcPollInFlight) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
   const settings = activeBindings.getSettings();
   if (!hasPcServerConfigured(settings)) {
+    pcPollConsecutiveFailures = 0;
     stopPcPollTimer();
     return;
   }
@@ -358,6 +363,16 @@ async function pollPcJobsOnce(): Promise<void> {
       fetchPcServerModelDownloadStatus(settings).catch(() => null),
       fetchPcServerSdConvertStatus(settings, pcConvertState?.id || undefined).catch(() => null),
     ]);
+
+    if (!dlRes?.ok && !convRes?.ok) {
+      pcPollConsecutiveFailures += 1;
+      if (pcPollConsecutiveFailures >= PC_POLL_MAX_CONSECUTIVE_FAILURES) {
+        pcPollConsecutiveFailures = 0;
+        stopPcPollTimer();
+      }
+      return;
+    }
+    pcPollConsecutiveFailures = 0;
 
     let changed = false;
 
@@ -405,6 +420,7 @@ async function pollPcJobsOnce(): Promise<void> {
 
 function ensurePcPollTimerRunning(): void {
   if (pcPollTimer || isNativeAndroidApp()) return;
+  pcPollConsecutiveFailures = 0;
   pcPollTimer = setInterval(() => {
     void pollPcJobsOnce();
   }, 550);

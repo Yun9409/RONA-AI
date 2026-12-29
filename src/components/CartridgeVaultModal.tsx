@@ -1412,6 +1412,14 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
               onSubmit={handleCreateEndpointPack}
               className="flex-1 overflow-y-auto p-4 pb-[max(1.25rem,var(--safe-bottom))] space-y-3.5"
             >
+              {errorMsg && (
+                <p
+                  role="alert"
+                  className="rounded-xl px-3 py-2 text-xs text-rose-700 dark:text-rose-300 bg-rose-500/10 border border-rose-500/25 font-medium"
+                >
+                  {errorMsg}
+                </p>
+              )}
               <p className="text-xs text-[var(--kora-text-muted)]">
                 외부 WebUI 주소를 미니앱으로 등록합니다. IP:포트만 입력해도 연결됩니다.
               </p>
@@ -1568,6 +1576,14 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
             </div>
 
             <div className="p-5 pb-[max(1.5rem,var(--safe-bottom))] space-y-4 text-center">
+              {errorMsg && (
+                <p
+                  role="alert"
+                  className="rounded-xl px-3 py-2 text-left text-xs text-rose-700 dark:text-rose-300 bg-rose-500/10 border border-rose-500/25 font-medium"
+                >
+                  {errorMsg}
+                </p>
+              )}
               <div className="w-12 h-12 mx-auto rounded-2xl bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] flex items-center justify-center">
                 <Package className="w-5 h-5" strokeWidth={1.75} />
               </div>

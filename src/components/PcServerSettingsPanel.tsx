@@ -1482,6 +1482,22 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
           </div>
         </div>
       )}
+      {/* 상태 알림 배너 (접힘 블록 외부 상단 배치로 ServerHubView에서도 항상 노출) */}
+      {notice && (
+        <div
+          role="status"
+          className={`rounded-xl px-3 py-2 text-[12px] break-words border flex items-start gap-2 ${
+            notice.kind === 'err'
+              ? 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300'
+              : notice.kind === 'warn'
+                ? 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+          }`}
+        >
+          {notice.kind === 'err' && <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
+          <span className="min-w-0">{notice.text}</span>
+        </div>
+      )}
       {/* PC 서버 연결 (기본 접힘 아코디언) */}
       {!hideConnectionBlock && (
       <CollapsibleBlock
@@ -1565,21 +1581,6 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
               }`}
             >
               {probe.text}
-            </div>
-          )}
-          {notice && (
-            <div
-              role="status"
-              className={`rounded-xl px-3 py-2 text-[12px] break-words border flex items-start gap-2 ${
-                notice.kind === 'err'
-                  ? 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300'
-                  : notice.kind === 'warn'
-                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
-                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-              }`}
-            >
-              {notice.kind === 'err' && <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
-              <span className="min-w-0">{notice.text}</span>
             </div>
           )}
           <p className={hintCls}>

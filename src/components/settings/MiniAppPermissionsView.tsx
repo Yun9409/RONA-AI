@@ -268,6 +268,7 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({
                   disabled={allowAllOrigins}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === 'Enter') handleAdd();
                   }}
                   placeholder="https://example.com"

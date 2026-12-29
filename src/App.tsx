@@ -192,23 +192,28 @@ import {
 } from './utils/nativeBridge';
 import { bootstrapDesktopApp } from './utils/desktopBridgeAdapter';
 import {
+  SYNC_LEGACY_BASELINE_TS,
   attachRonaSyncHost,
   clearSyncTombstone,
   dedupeGreetingMessages,
   isEchoSuppressed,
   isSyncTombstoned,
   isSyncTombstonedAt,
+  loadActiveHypaPresetUpdatedAt,
   loadDisplayPrefsUpdatedAt,
   loadImgPrefixPresetsUpdatedAt,
+  loadLocalSecretClearedTimestamps,
   loadLocalSecretTimestamps,
   loadUserProfileUpdatedAt,
   mergeSecretsEntriesNonEmptyLww,
   readEntityTimestampMs,
   recordSyncDeletion,
   recordSyncDeletions,
+  saveLocalSecretClearedTimestamps,
   saveLocalSecretTimestamps,
   scheduleAutoSyncPush,
   stopRonaSyncRuntime,
+  touchActiveHypaPresetUpdatedAt,
   touchDisplayPrefsUpdatedAt,
   touchImgPrefixPresetsUpdatedAt,
   touchUserProfileUpdatedAt,
@@ -381,6 +386,7 @@ function loadFastSettingsMirror(): FastSettingsEnvelope | null {
 function stripSensitiveTokensFromSettings(s: EngineSettings): EngineSettings {
   return {
     ...s,
+    pcServerAccessToken: '',
     llmAccessToken: '',
     providerApiKeys: {},
     sdAccessToken: '',
@@ -406,14 +412,18 @@ function stripSensitiveTokensFromSettings(s: EngineSettings): EngineSettings {
 
 function collectApiSecretsFromSettings(
   s: EngineSettings,
-  timestamps: Record<string, number>
+  timestamps: Record<string, number>,
+  clearedTimestamps: Record<string, number> = {}
 ): Record<string, SecretSyncEntry> {
   const out: Record<string, SecretSyncEntry> = {};
   const add = (key: string, rawVal: unknown) => {
     const val = typeof rawVal === 'string' ? rawVal.trim() : '';
     const ts = timestamps[key] || 0;
+    const clearedTs = clearedTimestamps[key] || 0;
     if (val) {
-      out[key] = { value: val, updatedAt: ts > 0 ? ts : Date.now() };
+      out[key] = { value: val, updatedAt: ts > 0 ? ts : SYNC_LEGACY_BASELINE_TS };
+    } else if (clearedTs > 0) {
+      out[key] = { value: '', updatedAt: Math.max(ts, clearedTs), clearedAt: clearedTs };
     }
   };
   // Intentionally EXCLUDES pcServerAccessToken and pcServerBaseUrl so hub auth is never clobbered
@@ -435,7 +445,12 @@ function collectApiSecretsFromSettings(
   }
   if (s.sdStudio?.models) {
     for (const m of s.sdStudio.models) {
-      if (m.id && m.apiKey) add(`sdModel:${m.id}`, m.apiKey);
+      if (m.id) add(`sdModel:${m.id}`, m.apiKey);
+    }
+  }
+  for (const [ck, clearedTs] of Object.entries(clearedTimestamps)) {
+    if (!(ck in out) && clearedTs > 0) {
+      out[ck] = { value: '', updatedAt: Math.max(timestamps[ck] || 0, clearedTs), clearedAt: clearedTs };
     }
   }
   return out;
@@ -2136,22 +2151,36 @@ export default function App() {
     const prevVals = lastTrackedSecretValuesRef.current;
     const isInitialTrack = Object.keys(prevVals).length === 0;
     const tsMap = loadLocalSecretTimestamps();
+    const clearedMap = loadLocalSecretClearedTimestamps();
     let tsChanged = false;
+    let clearedChanged = false;
     const nowTs = Date.now();
-    for (const [k, v] of Object.entries(flatNow)) {
-      const trimmed = v.trim();
+    const trackedKeys = new Set([...Object.keys(prevVals), ...Object.keys(flatNow)]);
+    for (const k of trackedKeys) {
+      const trimmed = (flatNow[k] || '').trim();
+      const prevTrimmed = (prevVals[k] || '').trim();
       if (isInitialTrack) {
         if (trimmed && !tsMap[k]) {
-          tsMap[k] = nowTs;
+          tsMap[k] = SYNC_LEGACY_BASELINE_TS;
           tsChanged = true;
         }
-      } else if ((prevVals[k] || '').trim() !== trimmed) {
+      } else if (prevTrimmed !== trimmed) {
         tsMap[k] = nowTs;
         tsChanged = true;
+        if (trimmed) {
+          if (k in clearedMap) {
+            delete clearedMap[k];
+            clearedChanged = true;
+          }
+        } else if (prevTrimmed) {
+          clearedMap[k] = nowTs;
+          clearedChanged = true;
+        }
       }
     }
     lastTrackedSecretValuesRef.current = flatNow;
     if (tsChanged) saveLocalSecretTimestamps(tsMap);
+    if (clearedChanged) saveLocalSecretClearedTimestamps(clearedMap);
 
     pendingTokenSaveRef.current = payload;
     const timer = window.setTimeout(() => {
@@ -2613,6 +2642,8 @@ export default function App() {
   };
 
   const syncAutoPushPrimedRef = useRef(false);
+  const vaultReadyRef = useRef(vaultReady);
+  vaultReadyRef.current = vaultReady;
 
   useEffect(() => {
     if (!storageHydrated) return;
@@ -2645,6 +2676,7 @@ export default function App() {
       getSnapshot: () => ({
         ...syncSnapshotRef.current,
         userProfileUpdatedAt: loadUserProfileUpdatedAt(),
+        activeHypaPresetUpdatedAt: loadActiveHypaPresetUpdatedAt(),
         imgPromptPrefixUpdatedAt: loadImgPrefixPresetsUpdatedAt(),
         displayPrefsUpdatedAt: loadDisplayPrefsUpdatedAt(),
         customAgents: loadCustomAgents(),
@@ -2652,11 +2684,12 @@ export default function App() {
         activeChatAgentId: loadActiveChatAgentId(),
         activeWorkshopAgentId: loadActiveWorkshopAgentId(),
         agentBindingsUpdatedAt: loadAgentBindingsUpdatedAt(),
-        ...(vaultReady
+        ...(vaultReadyRef.current
           ? {
               apiSecrets: collectApiSecretsFromSettings(
                 latestSettingsRef.current,
-                loadLocalSecretTimestamps()
+                loadLocalSecretTimestamps(),
+                loadLocalSecretClearedTimestamps()
               ),
             }
           : {}),
@@ -2800,19 +2833,51 @@ export default function App() {
         }
         if (patch.apiSecrets) {
           const curTs = loadLocalSecretTimestamps();
-          const curEntries = collectApiSecretsFromSettings(latestSettingsRef.current, curTs);
+          const curCleared = loadLocalSecretClearedTimestamps();
+          const curEntries = collectApiSecretsFromSettings(
+            latestSettingsRef.current,
+            curTs,
+            curCleared
+          );
           const mergedEntries = mergeSecretsEntriesNonEmptyLww(curEntries, patch.apiSecrets);
           const nextTs: Record<string, number> = { ...curTs };
+          const nextCleared: Record<string, number> = { ...curCleared };
           for (const [k, e] of Object.entries(mergedEntries)) {
             if (e?.updatedAt) nextTs[k] = Math.max(nextTs[k] || 0, e.updatedAt);
+            if (e?.value?.trim()) {
+              delete nextCleared[k];
+            } else if (e?.clearedAt && e.clearedAt > 0) {
+              nextCleared[k] = Math.max(nextCleared[k] || 0, e.clearedAt);
+            }
           }
           saveLocalSecretTimestamps(nextTs);
+          saveLocalSecretClearedTimestamps(nextCleared);
           setSettings((prev) => {
             const next = applyApiSecretsToSettings(prev, mergedEntries);
             const sdModelApiKeys: Record<string, string> = {};
             for (const m of next.sdStudio?.models || []) {
               if (m.id && m.apiKey?.trim()) sdModelApiKeys[m.id] = m.apiKey.trim();
             }
+            const nextTracked: Record<string, string> = {
+              llmAccessToken: next.llmAccessToken || '',
+              elevenLabsApiKey: next.voiceRouting?.elevenLabsApiKey || '',
+              embeddingCustomApiKey: next.embeddingRouting?.customApiKey || '',
+              sdAccessToken: next.sdAccessToken || '',
+              imageAccessToken: next.imageAccessToken || '',
+              novelAiAccessToken: next.novelAiAccessToken || '',
+              customImageAccessToken: next.customImageAccessToken || '',
+              forgeAccessToken: next.forgeAccessToken || '',
+              comfyAccessToken: next.comfyAccessToken || '',
+              hfToken: next.hfToken || '',
+              civitaiToken: next.civitaiToken || '',
+            };
+            for (const [pk, pv] of Object.entries(next.providerApiKeys || {})) {
+              if (pk.trim()) nextTracked[`provider:${pk.trim()}`] = pv || '';
+            }
+            for (const [mid, mv] of Object.entries(sdModelApiKeys)) {
+              nextTracked[`sdModel:${mid}`] = mv || '';
+            }
+            lastTrackedSecretValuesRef.current = nextTracked;
             if (next.rememberTokens) {
               void saveTokensToDevice({
                 llmAccessToken: next.llmAccessToken,
@@ -4122,8 +4187,22 @@ export default function App() {
       }
       if (data.settings && typeof data.settings === 'object') {
         const migrated = migrateLegacyImageSettings(data.settings);
-        setSettings((prev) =>
-          sanitizeMmprojSettings(
+        setSettings((prev) => {
+          const prevSdModelKeys = new Map<string, string>();
+          for (const m of prev.sdStudio?.models || []) {
+            if (m?.id && m.apiKey) prevSdModelKeys.set(m.id, m.apiKey);
+          }
+          const preservedSdStudio = migrated.sdStudio
+            ? {
+                ...migrated.sdStudio,
+                models: (migrated.sdStudio.models || []).map((m) =>
+                  m?.id && prevSdModelKeys.has(m.id)
+                    ? { ...m, apiKey: prevSdModelKeys.get(m.id) || '' }
+                    : m
+                ),
+              }
+            : prev.sdStudio;
+          return sanitizeMmprojSettings(
             {
               ...prev,
               ...migrated,
@@ -4132,7 +4211,9 @@ export default function App() {
                 ...(prev.chatTextColors || {}),
                 ...(migrated.chatTextColors || {}),
               },
+              pcServerAccessToken: prev.pcServerAccessToken,
               llmAccessToken: prev.llmAccessToken,
+              providerApiKeys: { ...(prev.providerApiKeys || {}) },
               sdAccessToken: prev.sdAccessToken,
               imageAccessToken: prev.imageAccessToken,
               novelAiAccessToken: prev.novelAiAccessToken,
@@ -4141,12 +4222,25 @@ export default function App() {
               customImageAccessToken: prev.customImageAccessToken,
               hfToken: prev.hfToken,
               civitaiToken: prev.civitaiToken,
+              voiceRouting: migrated.voiceRouting
+                ? {
+                    ...migrated.voiceRouting,
+                    elevenLabsApiKey: prev.voiceRouting?.elevenLabsApiKey || '',
+                  }
+                : prev.voiceRouting,
+              embeddingRouting: migrated.embeddingRouting
+                ? {
+                    ...migrated.embeddingRouting,
+                    customApiKey: prev.embeddingRouting?.customApiKey || '',
+                  }
+                : prev.embeddingRouting,
+              sdStudio: preservedSdStudio,
               componentManifestUrl: prev.componentManifestUrl,
               risuOtaManifestUrl: normalizeRisuOtaManifestUrl(prev.risuOtaManifestUrl),
             },
             importedModels
-          )
-        );
+          );
+        });
       }
       window.setTimeout(() => {
         flushAllPendingPersistedWrites();
@@ -4943,9 +5037,12 @@ export default function App() {
                 sessionsByChar={sessionsByChar}
                 userName={effectiveUserName}
                 initialFilterSessionId={ltmInitialSessionId}
-                onUpdateLtmSettings={(patch) =>
-                  setLtmSettings((prev) => ({ ...prev, ...patch }))
-                }
+                onUpdateLtmSettings={(patch) => {
+                  if (typeof patch.activeHypaPresetId === 'string') {
+                    touchActiveHypaPresetUpdatedAt();
+                  }
+                  setLtmSettings((prev) => ({ ...prev, ...patch }));
+                }}
                 onAddMemory={(node) =>
                   setLtmMemories((prev) => [
                     { ...node, updatedAt: new Date().toISOString() },
@@ -5899,9 +5996,12 @@ export default function App() {
                 initialSection={settingsInitialSection}
                 ltmSettings={ltmSettings}
                 ltmMemoryCount={ltmMemories.length}
-                onUpdateLtmSettings={(patch) =>
-                  setLtmSettings((prev) => ({ ...prev, ...patch }))
-                }
+                onUpdateLtmSettings={(patch) => {
+                  if (typeof patch.activeHypaPresetId === 'string') {
+                    touchActiveHypaPresetUpdatedAt();
+                  }
+                  setLtmSettings((prev) => ({ ...prev, ...patch }));
+                }}
                 onOpenLtmView={() => navigateToTab('ltm')}
                 messageCount={totalMessages}
                 modelCount={models.length}
@@ -6231,7 +6331,16 @@ export default function App() {
             onUpdateSettings={updateSettings}
             models={models}
             ltmSettings={ltmSettings}
-            onUpdateLtmSettings={setLtmSettings}
+            onUpdateLtmSettings={(nextOrUpdater) => {
+              setLtmSettings((prev) => {
+                const next =
+                  typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
+                if (next.activeHypaPresetId !== prev.activeHypaPresetId) {
+                  touchActiveHypaPresetUpdatedAt();
+                }
+                return next;
+              });
+            }}
             onOpenServerHub={() => navigateToTab('server_hub')}
             onOpenSettings={() => navigateToTab('settings')}
           />

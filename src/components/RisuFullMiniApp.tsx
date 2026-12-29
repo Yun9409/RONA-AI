@@ -692,11 +692,11 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
     return () => window.removeEventListener('kora:risu-sync-updated', onRisuSyncUpdated);
   }, []);
 
-  // Run silent OTA update check in the background when enabled
+  // Run silent OTA update check in the background when enabled (both Android & PC Desktop)
   useEffect(() => {
-    if (bundleStatus !== 'ready' || !isNative || !settings.risuAutoUpdate) return;
+    if (bundleStatus !== 'ready' || !supportsOnDemandRisu || !settings.risuAutoUpdate) return;
     void checkSilentRisuOta();
-  }, [bundleStatus, reloadNonce, isNative, settings.risuAutoUpdate, checkSilentRisuOta]);
+  }, [bundleStatus, reloadNonce, supportsOnDemandRisu, settings.risuAutoUpdate, checkSilentRisuOta]);
 
   if (bundleStatus === 'checking') {
     return (

@@ -49,6 +49,7 @@ export const CommaTokenInput: React.FC<CommaTokenInputProps> = ({
         commitDraft(e.target.value);
       }}
       onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter') {
           e.preventDefault();
           commitDraft((e.target as HTMLInputElement).value);

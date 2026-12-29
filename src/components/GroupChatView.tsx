@@ -600,6 +600,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       abortRef.current = null;
       ltmAbortRef.current?.abort();
       ltmAbortRef.current = null;
+      resetStreamingTtsQueue();
       sendingLockRef.current = false;
       const latestSettings = latestSettingsRef.current;
       if (
@@ -623,6 +624,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       ltmAbortRef.current.abort();
       ltmAbortRef.current = null;
     }
+    resetStreamingTtsQueue();
     sendingLockRef.current = false;
     setIsSending(false);
     setSpeakingCharName(null);
@@ -1216,11 +1218,23 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       speaker.voiceProfile?.quoteFilter && speaker.voiceProfile.quoteFilter !== 'inherit'
         ? speaker.voiceProfile.quoteFilter
         : groupVoiceCfg.quoteFilter;
+    const isGroupOnDeviceZonosLikely =
+      isNativeAndroidApp() &&
+      (speaker.voiceProfile?.mode === 'cloned_voice' ||
+        Boolean(speaker.voiceProfile?.localVoiceBlobId) ||
+        groupVoiceCfg.ttsProvider === 'ondevice_zonos3_clone' ||
+        groupVoiceCfg.ttsProvider === 'pc_zonos3_clone');
     const groupTtsSplitter = groupAutoReadTurn
       ? new KoreanStreamingSentenceSplitter({
           readNarration:
             speaker.voiceProfile?.readNarration ?? groupVoiceCfg.readNarrationByDefault,
           quoteFilter: groupEffectiveQuoteFilter,
+          ...(isGroupOnDeviceZonosLikely
+            ? {
+                maxChunkChars: 135,
+                minSentenceChars: Math.max(8, groupVoiceCfg.minStreamCharsBeforeTts || 30),
+              }
+            : {}),
         })
       : null;
     if (groupAutoReadTurn) {
@@ -1992,6 +2006,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
 
   const handleStop = () => {
     generationRunIdRef.current += 1;
+    resetStreamingTtsQueue();
     abortRef.current?.abort();
     abortRef.current = null;
     sendingLockRef.current = false;

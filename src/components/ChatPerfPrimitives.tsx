@@ -139,6 +139,19 @@ export const IsolatedChatComposer = memo(
       [draft, onDraftSync]
     );
 
+    const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+
+    const syncTextareaHeight = React.useCallback((el: HTMLTextAreaElement | null) => {
+      if (!el) return;
+      el.style.height = 'auto';
+      const nextHeight = Math.max(44, Math.min(128, el.scrollHeight));
+      el.style.height = `${nextHeight}px`;
+    }, []);
+
+    React.useLayoutEffect(() => {
+      syncTextareaHeight(textareaRef.current);
+    }, [draft, syncTextareaHeight]);
+
     const handleChange = (val: string) => {
       setDraft(val);
       onDraftSync?.(val);
@@ -152,11 +165,13 @@ export const IsolatedChatComposer = memo(
     return (
       <>
         <textarea
+          ref={textareaRef}
           data-no-i18n="true"
           rows={1}
           value={draft}
           onChange={(e) => handleChange(e.target.value)}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (enterToSend && e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               submitNow();
@@ -166,7 +181,7 @@ export const IsolatedChatComposer = memo(
             }
           }}
           placeholder={placeholder}
-          className="flex-1 min-w-0 min-h-[44px] max-h-32 resize-none bg-transparent border-0 focus:outline-none px-2.5 py-[12px] text-sm leading-[20px] text-slate-900 dark:text-[#E3E3E3] placeholder:text-slate-400 dark:placeholder:text-[#8E918F]"
+          className="flex-1 min-w-0 min-h-[44px] max-h-32 resize-none bg-transparent border-0 focus:outline-none px-2.5 pt-[13px] pb-[11px] text-sm leading-[20px] text-slate-900 dark:text-[#E3E3E3] placeholder:text-slate-400 dark:placeholder:text-[#8E918F]"
         />
         {renderSendButton && (
           <button

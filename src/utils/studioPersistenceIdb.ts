@@ -142,12 +142,20 @@ function openStudioDb(): Promise<IDBDatabase> {
       dbPromise = null;
       reject(req.error || new Error('Failed to open studio persistence DB'));
     };
+    req.onblocked = () => {
+      cachedDbSync = null;
+      dbPromise = null;
+      reject(new Error('Studio persistence DB open blocked'));
+    };
   });
 
   return dbPromise;
 }
 
 export async function idbGetValue<T>(key: string): Promise<T | null> {
+  if (pendingWrites.has(key)) {
+    return pendingWrites.get(key) as T;
+  }
   if (typeof indexedDB === 'undefined') return null;
   try {
     const db = await openStudioDb();
@@ -159,6 +167,7 @@ export async function idbGetValue<T>(key: string): Promise<T | null> {
         resolve(rec && 'value' in rec ? (rec.value as T) : null);
       };
       req.onerror = () => resolve(null);
+      tx.onabort = () => resolve(null);
     });
   } catch {
     return null;
@@ -167,18 +176,26 @@ export async function idbGetValue<T>(key: string): Promise<T | null> {
 
 export async function idbGetMany(keys: string[]): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = {};
-  if (typeof indexedDB === 'undefined' || keys.length === 0) return out;
+  const missingKeys: string[] = [];
+  for (const k of keys) {
+    if (pendingWrites.has(k)) {
+      out[k] = pendingWrites.get(k);
+    } else {
+      missingKeys.push(k);
+    }
+  }
+  if (typeof indexedDB === 'undefined' || missingKeys.length === 0) return out;
   try {
     const db = await openStudioDb();
     await new Promise<void>((resolve) => {
       const tx = db.transaction(STORE_KV, 'readonly');
       const store = tx.objectStore(STORE_KV);
-      let remaining = keys.length;
+      let remaining = missingKeys.length;
       const done = () => {
         remaining -= 1;
         if (remaining <= 0) resolve();
       };
-      for (const k of keys) {
+      for (const k of missingKeys) {
         const req = store.get(k);
         req.onsuccess = () => {
           const rec = req.result as KvRecord | undefined;
@@ -190,6 +207,7 @@ export async function idbGetMany(keys: string[]): Promise<Record<string, unknown
         req.onerror = () => done();
       }
       tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
     });
   } catch {
     // Return partial/empty map gracefully
@@ -197,10 +215,21 @@ export async function idbGetMany(keys: string[]): Promise<Record<string, unknown
   return out;
 }
 
-async function writeIdbValueRaw(key: string, value: unknown): Promise<void> {
+async function writeIdbValueRaw(
+  key: string,
+  value: unknown,
+  expectedGen?: number,
+  retryCount = 0
+): Promise<void> {
   if (typeof indexedDB === 'undefined') return;
+  if (expectedGen !== undefined && expectedGen !== (keyWriteGen.get(key) || 0)) {
+    return;
+  }
   try {
     const db = await openStudioDb();
+    if (expectedGen !== undefined && expectedGen !== (keyWriteGen.get(key) || 0)) {
+      return;
+    }
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_KV, 'readwrite');
       tx.objectStore(STORE_KV).put({
@@ -213,21 +242,34 @@ async function writeIdbValueRaw(key: string, value: unknown): Promise<void> {
       tx.onabort = () => reject(tx.error || new Error('IndexedDB write aborted'));
     });
   } catch {
-    // Reset handle on broken connection so next write retries cleanly
+    // Reset handle on broken connection and requeue latest value so write is not silently dropped
     cachedDbSync = null;
     dbPromise = null;
+    const isStillLatest = expectedGen === undefined || expectedGen === (keyWriteGen.get(key) || 0);
+    if (isStillLatest && retryCount < 2 && typeof window !== 'undefined' && !pendingWrites.has(key)) {
+      pendingWrites.set(key, value);
+      const retryGen = expectedGen ?? (keyWriteGen.get(key) || 0);
+      const retryTid = window.setTimeout(() => {
+        if (pendingTimers.get(key) === retryTid) pendingTimers.delete(key);
+        if (retryGen !== (keyWriteGen.get(key) || 0) || !pendingWrites.has(key)) return;
+        const latest = pendingWrites.get(key);
+        pendingWrites.delete(key);
+        void writeIdbValueRaw(key, latest, retryGen, retryCount + 1);
+      }, 400 * (retryCount + 1));
+      pendingTimers.set(key, retryTid);
+    }
   }
 }
 
 export async function idbSetValue(key: string, value: unknown): Promise<void> {
-  bumpKeyGen(key);
+  const gen = bumpKeyGen(key);
   const existing = pendingTimers.get(key);
   if (existing !== undefined && typeof window !== 'undefined') {
     window.clearTimeout(existing);
     pendingTimers.delete(key);
   }
   pendingWrites.delete(key);
-  await writeIdbValueRaw(key, value);
+  await writeIdbValueRaw(key, value, gen);
 }
 
 export async function idbDeleteValue(key: string): Promise<void> {
@@ -246,6 +288,7 @@ export async function idbDeleteValue(key: string): Promise<void> {
       tx.objectStore(STORE_KV).delete(key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
     });
   } catch {
     cachedDbSync = null;
@@ -262,7 +305,7 @@ export function schedulePersistedWrite(
   value: unknown,
   debounceMs = 80
 ): void {
-  bumpKeyGen(key);
+  const gen = bumpKeyGen(key);
   pendingWrites.set(key, value);
   const existing = pendingTimers.get(key);
   if (existing !== undefined && typeof window !== 'undefined') {
@@ -271,7 +314,7 @@ export function schedulePersistedWrite(
   if (typeof window === 'undefined' || debounceMs <= 0) {
     pendingTimers.delete(key);
     pendingWrites.delete(key);
-    void writeIdbValueRaw(key, value);
+    void writeIdbValueRaw(key, value, gen);
     return;
   }
   const tid = window.setTimeout(() => {
@@ -279,7 +322,7 @@ export function schedulePersistedWrite(
     if (!pendingWrites.has(key)) return;
     const latest = pendingWrites.get(key);
     pendingWrites.delete(key);
-    void writeIdbValueRaw(key, latest);
+    void writeIdbValueRaw(key, latest, gen);
   }, debounceMs);
   pendingTimers.set(key, tid);
 }

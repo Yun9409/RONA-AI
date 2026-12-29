@@ -1171,28 +1171,32 @@ export async function handleDomainExtensionRpc(
         });
         const safeWavName = `${rawSourceName.replace(/\.[^.]+$/, '').replace(/[^\w\uAC00-\uD7A3.-]+/g, '_') || 'voice'}.wav`;
         let savedFilePath: string | undefined;
-        if (isAndroid && typeof KoraOnDevice.saveVoiceWavToVisibleStorage === 'function') {
-          const savedRes = await KoraOnDevice.saveVoiceWavToVisibleStorage({
-            wavBase64: conditioned.wavBase64,
-            fileName: safeWavName,
-          }).catch(() => null);
-          if (savedRes?.ok && savedRes.savedFilePath) {
-            savedFilePath = savedRes.savedFilePath;
+        let registered: Awaited<ReturnType<typeof registerConditionedVoice>>;
+        try {
+          if (isAndroid && typeof KoraOnDevice.saveVoiceWavToVisibleStorage === 'function') {
+            const savedRes = await KoraOnDevice.saveVoiceWavToVisibleStorage({
+              wavBase64: conditioned.wavBase64,
+              fileName: safeWavName,
+            }).catch(() => null);
+            if (savedRes?.ok && savedRes.savedFilePath) {
+              savedFilePath = savedRes.savedFilePath;
+            }
           }
-        }
-        const registered = await registerConditionedVoice({
-          settings,
-          conditioned,
-          name: String(params.name || '새 보이스'),
-          fileName: safeWavName,
-          promptText: typeof params.promptText === 'string' ? params.promptText : '',
-          savedFilePath,
-          syncToPcIfConnected: params.syncToPc !== false,
-        });
-        if (conditioned.blobUrl) {
-          try {
-            URL.revokeObjectURL(conditioned.blobUrl);
-          } catch {}
+          registered = await registerConditionedVoice({
+            settings,
+            conditioned,
+            name: String(params.name || '새 보이스'),
+            fileName: safeWavName,
+            promptText: typeof params.promptText === 'string' ? params.promptText : '',
+            savedFilePath,
+            syncToPcIfConnected: params.syncToPc !== false,
+          });
+        } finally {
+          if (conditioned.blobUrl) {
+            try {
+              URL.revokeObjectURL(conditioned.blobUrl);
+            } catch {}
+          }
         }
         const resolvedSavedPath =
           registered.pcEntry?.savedFilePath || registered.pcEntry?.wavFile || savedFilePath || registered.localRecord.savedFilePath;
@@ -1418,30 +1422,34 @@ export async function handleDomainExtensionRpc(
           mimeType: 'audio/mpeg',
         });
         let savedFilePath: string | undefined;
-        if (isAndroid && typeof KoraOnDevice.saveVoiceWavToVisibleStorage === 'function') {
-          const savedRes = await KoraOnDevice.saveVoiceWavToVisibleStorage({
-            wavBase64: conditioned.wavBase64,
-            fileName: safeWavName,
-          }).catch(() => null);
-          if (savedRes?.ok && savedRes.savedFilePath) {
-            savedFilePath = savedRes.savedFilePath;
+        let reg: Awaited<ReturnType<typeof registerConditionedVoice>>;
+        try {
+          if (isAndroid && typeof KoraOnDevice.saveVoiceWavToVisibleStorage === 'function') {
+            const savedRes = await KoraOnDevice.saveVoiceWavToVisibleStorage({
+              wavBase64: conditioned.wavBase64,
+              fileName: safeWavName,
+            }).catch(() => null);
+            if (savedRes?.ok && savedRes.savedFilePath) {
+              savedFilePath = savedRes.savedFilePath;
+            }
           }
-        }
-        const reg = await registerConditionedVoice({
-          settings,
-          conditioned,
-          name: fetchedName,
-          fileName: safeWavName,
-          promptText,
-          savedFilePath,
-          elevenLabsVoiceId: resolvedElevenLabsVoiceId || undefined,
-          elevenLabsHistoryItemId: historyItemId || undefined,
-          syncToPcIfConnected: false,
-        });
-        if (conditioned.blobUrl) {
-          try {
-            URL.revokeObjectURL(conditioned.blobUrl);
-          } catch {}
+          reg = await registerConditionedVoice({
+            settings,
+            conditioned,
+            name: fetchedName,
+            fileName: safeWavName,
+            promptText,
+            savedFilePath,
+            elevenLabsVoiceId: resolvedElevenLabsVoiceId || undefined,
+            elevenLabsHistoryItemId: historyItemId || undefined,
+            syncToPcIfConnected: false,
+          });
+        } finally {
+          if (conditioned.blobUrl) {
+            try {
+              URL.revokeObjectURL(conditioned.blobUrl);
+            } catch {}
+          }
         }
         return {
           handled: true,

@@ -593,6 +593,8 @@ interface SdServerSnapshotCacheEntry {
   fetchedAt: number;
   serverModels?: RonaServerModelsCatalog;
   serverStatus?: RonaServerStatusSnapshot;
+  sageAttentionEnabled?: boolean;
+  sageAttentionMode?: string;
 }
 
 interface SdRemoteUpscalersCacheEntry {
@@ -730,7 +732,7 @@ export async function buildSdStudioSnapshot(
     (isPcServerImage(settings) || isDesktopMobileNodeImageTarget(settings)) &&
     hasPcServerConfigured(settings)
   ) {
-    const serverCacheKey = `${resolvePcServerBase(settings)}|${settings.desktopImageTarget || 'pc_cuda'}|${settings.pcServerAccessToken || ''}`;
+    const serverCacheKey = `${resolvePcServerBase(settings)}|${settings.desktopImageTarget || 'pc_cuda'}|${settings.pcServerSdModelId || ''}|${settings.pcServerAccessToken || ''}`;
     const serverCacheValid =
       !forceRefresh &&
       sdServerSnapshotCache !== null &&
@@ -739,29 +741,35 @@ export async function buildSdStudioSnapshot(
     if (serverCacheValid && sdServerSnapshotCache) {
       serverModels = sdServerSnapshotCache.serverModels;
       serverStatus = sdServerSnapshotCache.serverStatus;
+      sageAttentionEnabled = sdServerSnapshotCache.sageAttentionEnabled;
+      sageAttentionMode = sdServerSnapshotCache.sageAttentionMode;
     } else {
-      [serverModels, serverStatus] = await Promise.all([
+      const [fetchedModels, fetchedStatus, engineData] = await Promise.all([
         fetchEffectiveServerModels(settings).catch(() => undefined),
         getEffectiveServerStatusSnapshot(settings),
+        fetchPcServerEngineSettings(settings, {
+          sdModelId: settings.pcServerSdModelId || undefined,
+        }).catch(() => null),
       ]);
+      serverModels = fetchedModels;
+      serverStatus = fetchedStatus;
+      if (engineData) {
+        const effSd =
+          settings.pcServerSdModelId && engineData.sd_models?.[settings.pcServerSdModelId]
+            ? engineData.sd_models[settings.pcServerSdModelId]
+            : engineData.sd_default;
+        const normalizedAttn = normalizePcServerAttnMode(effSd);
+        sageAttentionEnabled = normalizedAttn !== 'off';
+        sageAttentionMode = normalizedAttn;
+      }
       sdServerSnapshotCache = {
         key: serverCacheKey,
         fetchedAt: Date.now(),
         serverModels,
         serverStatus,
+        sageAttentionEnabled,
+        sageAttentionMode,
       };
-    }
-    const engineData = await fetchPcServerEngineSettings(settings, {
-      sdModelId: settings.pcServerSdModelId || undefined,
-    }).catch(() => null);
-    if (engineData) {
-      const effSd =
-        settings.pcServerSdModelId && engineData.sd_models?.[settings.pcServerSdModelId]
-          ? engineData.sd_models[settings.pcServerSdModelId]
-          : engineData.sd_default;
-      const normalizedAttn = normalizePcServerAttnMode(effSd);
-      sageAttentionEnabled = normalizedAttn !== 'off';
-      sageAttentionMode = normalizedAttn;
     }
   }
   const effectiveBackend = getEffectiveImageBackend(settings);
@@ -3777,6 +3785,16 @@ export function createRonaHostBridge(
         }
 
         case 'videos.cancel': {
+          for (const [reqId, entry] of Array.from(activeControllers.entries())) {
+            if (reqId.startsWith('vid-')) {
+              try {
+                entry.controller.abort();
+              } catch {
+                /* ignore */
+              }
+              activeControllers.delete(reqId);
+            }
+          }
           await Promise.allSettled([
             cancelActiveLocalVideoJob(),
             cancelActivePcServerVideoJob(),

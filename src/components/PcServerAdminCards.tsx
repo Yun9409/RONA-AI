@@ -356,6 +356,7 @@ export const PcServerModelDirsCard: React.FC<AdminCardProps> = ({
                           setNewPathByCat((prev) => ({ ...prev, [cat.key]: e.target.value }))
                         }
                         onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                           if (e.key === 'Enter') {
                             e.preventDefault();
                             handleAddCategoryDir(cat.key);

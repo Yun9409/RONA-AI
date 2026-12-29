@@ -2044,7 +2044,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 ret.put("llamaRunning", llamaAlive);
                 ret.put("llamaLoadedModel", llamaAlive ? llamaLoadedModel : "");
                 ret.put("liteRtLoaded", liteRtReady);
-                ret.put("liteRtRuntime.getLoadedModel()", liteRtReady ? liteRtRuntime.getLoadedModel() : "");
+                ret.put("liteRtLoadedModel", liteRtReady ? liteRtRuntime.getLoadedModel() : "");
                 call.resolve(ret);
             } catch (Exception e) {
                 call.reject("하드웨어 모니터링 조회 실패: " + e.getMessage());
@@ -2145,7 +2145,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 ret.put("llamaRunning", false);
                 ret.put("llamaLoadedModel", "");
                 ret.put("liteRtLoaded", false);
-                ret.put("liteRtRuntime.getLoadedModel()", "");
+                ret.put("liteRtLoadedModel", "");
                 call.resolve(ret);
             } catch (Exception e) {
                 call.reject("메모리 정리 중 오류가 발생했습니다: " + e.getMessage());
@@ -2325,14 +2325,14 @@ public class KoraOnDevicePlugin extends Plugin {
                 ret.put("llamaUbatchSize", llamaAlive ? llamaEffectiveUbatchSize : 0);
                 ret.put("llamaBaseUrl", "http://127.0.0.1:" + llamaPort + "/v1");
                 ret.put("liteRtLoaded", liteRtReady);
-                ret.put("liteRtRuntime.getLoadedModel()", liteRtReady ? liteRtRuntime.getLoadedModel() : "");
-                ret.put("liteRtRuntime.getLoadedPath()", liteRtReady ? liteRtRuntime.getLoadedPath() : "");
+                ret.put("liteRtLoadedModel", liteRtReady ? liteRtRuntime.getLoadedModel() : "");
+                ret.put("liteRtLoadedPath", liteRtReady ? liteRtRuntime.getLoadedPath() : "");
                 ret.put("liteRtBackend", liteRtReady ? liteRtRuntime.getActiveBackend() : "");
                 ret.put("liteRtMaxTokens", liteRtReady ? liteRtRuntime.getLoadedMaxTokens() : 0);
-                ret.put("liteRtRuntime.getRequestedMaxTokens()", liteRtReady ? liteRtRuntime.getRequestedMaxTokens() : 0);
-                ret.put("liteRtRuntime.isContextFallbackApplied()", liteRtReady && liteRtRuntime.isContextFallbackApplied());
-                ret.put("liteRtRuntime.getContextFallbackReason()", liteRtReady ? liteRtRuntime.getContextFallbackReason() : "");
-                ret.put("liteRtRuntime.hasVision()", liteRtReady && liteRtRuntime.hasVision());
+                ret.put("liteRtRequestedMaxTokens", liteRtReady ? liteRtRuntime.getRequestedMaxTokens() : 0);
+                ret.put("liteRtContextFallbackApplied", liteRtReady && liteRtRuntime.isContextFallbackApplied());
+                ret.put("liteRtContextFallbackReason", liteRtReady ? liteRtRuntime.getContextFallbackReason() : "");
+                ret.put("liteRtHasVision", liteRtReady && liteRtRuntime.hasVision());
                 ret.put("liteRtSpeculative", liteRtReady && liteRtRuntime.isSpeculativeEnabled());
                 ret.put("aiCoreLoaded", aiCoreBridge.isLoaded());
                 ret.put("aiCoreModelName", aiCoreBridge.getCachedModelName());

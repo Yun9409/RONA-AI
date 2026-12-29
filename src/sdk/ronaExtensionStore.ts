@@ -287,6 +287,35 @@ function normalizeManifestSlot(manifest: RonaExtensionManifest): RonaModuleSlot 
   return undefined;
 }
 
+export async function computeBytesSha256Hex(bytes: Uint8Array): Promise<string> {
+  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.subtle) {
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', copy.buffer);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  throw new Error('SHA-256 검증을 위한 WebCrypto API를 사용할 수 없습니다.');
+}
+
+export async function verifyBytesSha256(
+  bytes: Uint8Array,
+  expectedSha256?: string
+): Promise<{ ok: boolean; expected?: string; actual?: string }> {
+  const normalizedExpected = String(expectedSha256 || '').trim().toLowerCase();
+  if (!normalizedExpected) return { ok: true };
+  if (!/^[0-9a-f]{64}$/.test(normalizedExpected)) {
+    return { ok: false, expected: normalizedExpected, actual: '' };
+  }
+  const actual = await computeBytesSha256Hex(bytes);
+  return {
+    ok: actual === normalizedExpected,
+    expected: normalizedExpected,
+    actual,
+  };
+}
+
 export function resolveModulePackId(moduleId: string): string {
   const clean = slugifyModuleId(moduleId);
   return clean.startsWith('pack-rona-') ? clean : `pack-rona-${clean}`;
@@ -1192,12 +1221,14 @@ export async function installRonaModuleFromOta(
   report(`${entry.name} (v${cleanSemver(entry.latestVersion)}) 다운로드 및 설치 중...`);
 
   if (isNativeAndroidApp()) {
+    const expectedSha = String(entry.sha256 || '').trim().toLowerCase();
     const res = await KoraOnDevice.installRonaModuleZip({
       zipUrl: resolvedDownloadUrl,
       moduleId: entry.id,
       expectedVersion: cleanSemver(entry.latestVersion),
+      ...(expectedSha ? { expectedSha256: expectedSha } : {}),
       keepVersions: MAX_RETAINED_MODULE_VERSIONS,
-    });
+    } as Parameters<typeof KoraOnDevice.installRonaModuleZip>[0]);
     const parsedManifest = JSON.parse(res.manifestJson || '{}') as Partial<RonaExtensionManifest>;
     const moduleId = slugifyModuleId(res.moduleId || entry.id);
     const version = cleanSemver(res.version || entry.latestVersion);
@@ -1340,6 +1371,14 @@ export async function installRonaModuleFromOta(
   }
   if (!zipBytes) {
     throw new Error(`미니앱 다운로드 실패 (${entry.name})`);
+  }
+  if (entry.sha256 && String(entry.sha256).trim()) {
+    const check = await verifyBytesSha256(zipBytes, entry.sha256);
+    if (!check.ok) {
+      throw new Error(
+        `미니앱 무결성(SHA-256) 검증에 실패했습니다 (${entry.name}). 기대값: ${(check.expected || '').slice(0, 12)}, 실제값: ${(check.actual || '').slice(0, 12)}`
+      );
+    }
   }
   const installed = await installRonaModuleFromZipBytes(zipBytes, entry.name, { repo: entry.repo });
   clearRonaModuleUserRemoved(entry.id);

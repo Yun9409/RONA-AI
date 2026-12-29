@@ -2135,7 +2135,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
               onClick={() =>
                 onOpenQuickModelRouting ? onOpenQuickModelRouting() : setModelSheetOpen(true)
               }
-              className="kora-btn-glass kora-press h-9 max-w-[144px] sm:max-w-[200px] px-3 rounded-full text-xs font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-1.5"
+              className="kora-btn-glass kora-press h-9 max-w-[108px] min-[390px]:max-w-[144px] sm:max-w-[200px] px-2.5 sm:px-3 rounded-full text-xs font-medium text-slate-800 dark:text-[#E3E3E3] flex items-center gap-1.5"
               title="모델 · 기능 빠른 전환"
             >
               {isPcServerLlm(settings) ? (

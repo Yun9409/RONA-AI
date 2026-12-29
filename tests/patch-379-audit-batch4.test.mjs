@@ -352,7 +352,9 @@ describe('Patch v1.0.379 Audit Batch 4 — Security, Sync LWW, Android/Voice Sta
     assert.ok(dlSrc.includes("document.visibilityState === 'hidden'"));
 
     const buildGradle = readSrc('android/app/build.gradle');
-    assert.ok(buildGradle.includes("'479'"));
-    assert.ok(buildGradle.includes("'1.0.379'"));
+    const vcMatch = buildGradle.match(/koraVersionCode'\)\s*\?:\s*'(\d+)'/);
+    const vnMatch = buildGradle.match(/koraVersionName'\)\s*\?:\s*'1\.0\.(\d+)'/);
+    assert.ok(vcMatch && Number(vcMatch[1]) >= 479);
+    assert.ok(vnMatch && Number(vnMatch[1]) >= 379);
   });
 });

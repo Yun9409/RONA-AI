@@ -9,12 +9,10 @@ import {
   inferLoraBaseModelFromHints,
   isGatedAccessErrorMessage,
   isTrustedHuggingFaceAuthHost,
-  normalizeHuggingFaceMirrorBaseUrl,
   normalizeLoraTriggerWords,
   reconcileHubDownloadsNow as coreReconcileHubDownloadsNow,
   resolveEffectiveHubItemTarget,
   resolveSdStudioSettings,
-  rewriteHuggingFaceMirrorUrl,
   saveLoraMetadata,
   stripModelFileExtension,
   subscribeHubDownloadManager as coreSubscribeHubDownloadManager,
@@ -211,15 +209,14 @@ function mapTargetRoleToPcCategory(role: HubTargetRole): string {
 
 function inferProviderForDownloadUrl(
   url: string,
-  fallbackSource?: HubDownloadItem['source'],
-  hfMirrorBaseUrl?: string
+  fallbackSource?: HubDownloadItem['source']
 ): 'huggingface' | 'civitai' | '' {
   try {
     const parsed = new URL(url);
     const host = parsed.hostname.toLowerCase();
     if (host === 'huggingface.co' || host.endsWith('.huggingface.co')) return 'huggingface';
     if (host === 'civitai.com' || host.endsWith('.civitai.com')) return 'civitai';
-    if (isTrustedHuggingFaceAuthHost(url, hfMirrorBaseUrl)) return 'huggingface';
+    if (isTrustedHuggingFaceAuthHost(url)) return 'huggingface';
     return '';
   } catch {
     if (fallbackSource === 'civitai') return 'civitai';
@@ -508,12 +505,11 @@ export async function enqueueOrStartHubDownload(item: HubDownloadItem): Promise<
         );
       }
 
-      const hfMirrorBaseUrl = normalizeHuggingFaceMirrorBaseUrl(settings.hfMirrorBaseUrl);
-      const effectiveUrl = rewriteHuggingFaceMirrorUrl(item.downloadUrl, hfMirrorBaseUrl);
-      const provider = inferProviderForDownloadUrl(effectiveUrl, item.source, hfMirrorBaseUrl);
+      const effectiveUrl = item.downloadUrl;
+      const provider = inferProviderForDownloadUrl(effectiveUrl, item.source);
       const authToken =
         provider === 'huggingface'
-          ? isTrustedHuggingFaceAuthHost(effectiveUrl, hfMirrorBaseUrl)
+          ? isTrustedHuggingFaceAuthHost(effectiveUrl)
             ? (settings.hfToken || '').trim()
             : ''
           : provider === 'civitai'
@@ -535,7 +531,6 @@ export async function enqueueOrStartHubDownload(item: HubDownloadItem): Promise<
           category: mapTargetRoleToPcCategory(target.targetRole),
           authToken,
           authProvider: provider,
-          ...(hfMirrorBaseUrl ? { hfMirrorBaseUrl } : {}),
           autoConvertGguf: autoConvert,
           convertWeightType: pcConvertWeightType,
           deleteSourceAfterConvert: pcDeleteSourceAfterConvert,

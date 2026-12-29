@@ -352,6 +352,7 @@ export function buildRonaBootstrapScript(options: {
   }
 
   window.addEventListener('message', function (event) {
+    if (event.source !== window.parent) return;
     var d = event && event.data;
     if (!d || typeof d !== 'object') return;
 
@@ -392,7 +393,7 @@ export function buildRonaBootstrapScript(options: {
           }
         } catch (_) {}
         themeListeners.forEach(function (fn) {
-          try { fn(d.payload); } catch (_) {}
+          try { fn(d.payload, d.palette); } catch (_) {}
         });
       } else if (d.kind === 'network_policy' && d.payload && typeof d.payload === 'object') {
         ALLOW_ALL_ORIGINS = Boolean(d.payload.allowAllOrigins);
@@ -573,10 +574,18 @@ export function buildRonaBootstrapScript(options: {
             });
           };
           if (typeof clean.initImageDataUrl === 'string' && clean.initImageDataUrl.startsWith('blob:')) {
-            resolveBridgeMediaUrlToDataUrl(clean.initImageDataUrl).then(function (resolvedUrl) {
-              clean.initImageDataUrl = resolvedUrl;
-              dispatchGenerate();
-            });
+            resolveBridgeMediaUrlToDataUrl(clean.initImageDataUrl)
+              .then(function (resolvedUrl) {
+                clean.initImageDataUrl = resolvedUrl;
+                dispatchGenerate();
+              })
+              .catch(function (err) {
+                var pending = pendingRpc.get(requestId);
+                if (pending) {
+                  pendingRpc.delete(requestId);
+                  pending.reject(err instanceof Error ? err : new Error(String(err || '참조 이미지를 읽지 못했습니다.')));
+                }
+              });
           } else {
             dispatchGenerate();
           }
@@ -585,7 +594,7 @@ export function buildRonaBootstrapScript(options: {
       cancel: function () { return sendRpc('images.cancel'); },
       getGenerationState: function () { return sendRpc('images.getGenerationState'); },
       listBackends: function () { return sendRpc('images.listBackends'); },
-      getStudioState: function () { return sendRpc('images.getStudioState'); },
+      getStudioState: function (opts) { return sendRpc('images.getStudioState', opts || {}); },
       updateStudioState: function (patch) { return sendRpc('images.updateStudioState', patch || {}); },
       searchTags: function (query, limit) { return sendRpc('images.searchTags', { query: query || '', limit: limit || 24 }); },
       testBackend: function (backend) { return sendRpc('images.testBackend', { backend: backend || null }); }
@@ -625,12 +634,31 @@ export function buildRonaBootstrapScript(options: {
               reject(err);
             }
           });
-          postToHost({
-            __ronaRpc: true,
-            requestId: requestId,
-            method: 'videos.generate',
-            params: clean
-          });
+          var dispatchVideoGenerate = function () {
+            if (sig && sig.aborted) return;
+            postToHost({
+              __ronaRpc: true,
+              requestId: requestId,
+              method: 'videos.generate',
+              params: clean
+            });
+          };
+          if (typeof clean.initImageDataUrl === 'string' && clean.initImageDataUrl.startsWith('blob:')) {
+            resolveBridgeMediaUrlToDataUrl(clean.initImageDataUrl)
+              .then(function (resolvedUrl) {
+                clean.initImageDataUrl = resolvedUrl;
+                dispatchVideoGenerate();
+              })
+              .catch(function (err) {
+                var pending = pendingRpc.get(requestId);
+                if (pending) {
+                  pendingRpc.delete(requestId);
+                  pending.reject(err instanceof Error ? err : new Error(String(err || '참조 이미지를 읽지 못했습니다.')));
+                }
+              });
+          } else {
+            dispatchVideoGenerate();
+          }
         });
       },
       cancel: function () { return sendRpc('videos.cancel'); },
@@ -735,7 +763,8 @@ export function buildRonaBootstrapScript(options: {
       downloadUpscaler: function (opts) { return sendRpc('models.downloadUpscaler', opts || {}); },
       listServerModels: function (opts) { return sendRpc('models.listServerModels', opts || {}); },
       getServerStatus: function () { return sendRpc('models.getServerStatus'); },
-      unloadServerEngine: function () { return sendRpc('models.unloadServerEngine'); }
+      unloadServerEngine: function () { return sendRpc('models.unloadServerEngine'); },
+      restartLocalServer: function () { return sendRpc('models.restartLocalServer'); }
     },
     fs: {
       pickAndPreviewMojibake: function (opts) { return sendRpc('fs.pickAndPreviewMojibake', opts || {}); },
@@ -974,8 +1003,12 @@ export function buildRonaBootstrapScript(options: {
       setBlob: function (key, dataBase64, mimeType, opts) {
         var scope = (opts && opts.scope) || 'app';
         var resolvedMime = mimeType || 'application/octet-stream';
-        if (typeof dataBase64 === 'string' && dataBase64.length > 0) {
-          var buf = base64ToArrayBuffer(dataBase64);
+        var cleanBase64 =
+          typeof dataBase64 === 'string' && dataBase64.startsWith('data:') && dataBase64.indexOf(',') !== -1
+            ? dataBase64.slice(dataBase64.indexOf(',') + 1)
+            : dataBase64;
+        if (typeof cleanBase64 === 'string' && cleanBase64.length > 0) {
+          var buf = base64ToArrayBuffer(cleanBase64);
           if (buf) {
             var requestId = nextId('rpc');
             return new Promise(function (resolve, reject) {

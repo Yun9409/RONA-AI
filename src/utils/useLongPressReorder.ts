@@ -132,6 +132,7 @@ export function useLongPressReorder<T>(
       resetDragState();
 
       const activePointerId = e.pointerId;
+      const dragEl = e.currentTarget;
       const startX = e.clientX;
       const startY = e.clientY;
       const fromIndex = index;
@@ -186,12 +187,24 @@ export function useLongPressReorder<T>(
         window.removeEventListener('pointerup', onPointerUp);
         window.removeEventListener('pointercancel', onPointerCancel);
         window.removeEventListener('touchmove', onTouchMove);
+        try {
+          if (dragEl.hasPointerCapture?.(activePointerId)) {
+            dragEl.releasePointerCapture(activePointerId);
+          }
+        } catch {
+          // Ignore pointer capture release errors
+        }
       };
 
       pendingTimerRef.current = window.setTimeout(() => {
         pendingTimerRef.current = null;
         isDraggingRef.current = true;
         overIndexRef.current = fromIndex;
+        try {
+          dragEl.setPointerCapture?.(activePointerId);
+        } catch {
+          // Ignore pointer capture errors
+        }
         setDraggingIndex(fromIndex);
         setOverIndex(fromIndex);
         setDragOffsetY(0);
@@ -215,12 +228,21 @@ export function useLongPressReorder<T>(
     }
   }, []);
 
+  const handleClickCapture = useCallback((e: React.MouseEvent<HTMLElement>) => {
+    if (isDraggingRef.current || Date.now() < justDraggedUntilRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, []);
+
   const getItemDragProps = useCallback(
     (index: number) => ({
       onPointerDown: (e: React.PointerEvent<HTMLElement>) => handlePointerDown(index, e),
       onContextMenu: handleContextMenu,
+      onClickCapture: handleClickCapture,
+      style: draggingIndex === index ? ({ touchAction: 'none' } as React.CSSProperties) : undefined,
     }),
-    [handleContextMenu, handlePointerDown]
+    [draggingIndex, handleClickCapture, handleContextMenu, handlePointerDown]
   );
 
   const getDropIndicatorPosition = useCallback(

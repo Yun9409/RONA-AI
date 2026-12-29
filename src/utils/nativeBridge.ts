@@ -1071,7 +1071,6 @@ export interface KoraOnDevicePlugin {
     subdir?: string;
     authToken?: string;
     authProvider?: 'huggingface' | 'civitai' | '';
-    hfMirrorBaseUrl?: string;
     targetVault?: 'sd_vault' | 'llm_vault' | 'kora_models' | '';
     sdCategory?: SdVaultCategory;
     metaJson?: string;

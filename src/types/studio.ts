@@ -1267,7 +1267,6 @@ export interface EngineSettings {
   comfyAccessToken: string;
   customImageAccessToken: string;
   hfToken: string;
-  hfMirrorBaseUrl?: string;
   civitaiToken: string;
 
   imgWidth: number;

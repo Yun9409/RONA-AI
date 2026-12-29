@@ -4742,7 +4742,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setCharDrawerOpen(true)}
-                className="kora-press min-h-[44px] min-w-[96px] flex-1 px-1.5 sm:px-2 rounded-2xl flex items-center gap-2 sm:gap-2.5 hover:bg-black/5 dark:hover:bg-white/[0.05] text-left"
+                className="kora-press min-h-[44px] min-w-0 flex-1 px-1.5 sm:px-2 rounded-2xl flex items-center gap-2 sm:gap-2.5 hover:bg-black/5 dark:hover:bg-white/[0.05] text-left"
                 title="캐릭터 목록 열기"
               >
                 {headerAvatarResolved.src ? (
@@ -4778,11 +4778,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     type="button"
                     data-testid="chat-active-emotion-pill"
                     onClick={() => setEmotionInspectorOpen((v) => !v)}
-                    className="kora-press shrink-0 h-8 px-2.5 rounded-full text-[12px] font-semibold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)] inline-flex items-center gap-1 tabular-nums whitespace-nowrap"
+                    className="kora-press shrink-0 h-8 px-2 min-[390px]:px-2.5 rounded-full text-[12px] font-semibold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)] inline-flex items-center gap-1 tabular-nums whitespace-nowrap"
                     title="감정 엔진 상태 자세히 보기"
                   >
                     <span>{activeEmotionDef.shortLabelKo}</span>
-                    <span className="opacity-80">
+                    <span className="hidden min-[390px]:inline opacity-80">
                       {Math.round((activeChatEmotion.intensity ?? 0.5) * 100)}%
                     </span>
                   </button>

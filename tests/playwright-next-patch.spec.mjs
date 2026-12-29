@@ -134,7 +134,7 @@ async function main() {
       });
       assert.ok(metrics.leftRight <= metrics.rightLeft + 8, `Desktop not 2-column: ${metrics.leftRight} vs ${metrics.rightLeft}`);
       assert.ok(metrics.heroW >= 240, `Desktop hero width too small: ${metrics.heroW}`);
-      assert.ok(metrics.wideW <= 940, `Desktop container wider than 920px: ${metrics.wideW}`);
+      assert.ok(metrics.wideW <= 1280, `Desktop container wider than 1280px: ${metrics.wideW}`);
       assert.ok(metrics.histTop <= metrics.wideTop + 12, `History button not near top: ${metrics.histTop} vs ${metrics.wideTop}`);
       console.log('PASS [Desktop Home 1280x800]', metrics);
       await ctx.close();

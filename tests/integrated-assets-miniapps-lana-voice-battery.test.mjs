@@ -144,7 +144,10 @@ test('4 & 5. Home pinned apps space-evenly & unified 44px input heights/padding 
   assert.equal(homeSrc.includes("pinnedApps.length === 1 ? 'justify-center' : 'justify-between gap-1'"), false);
 
   const studioSrc = readFile(path.join(REPO_ROOT, 'src/components/AssetStudioView.tsx'));
-  assert.ok(studioSrc.includes('w-full sm:flex-1 min-h-[44px] px-3.5 py-2.5'));
+  assert.ok(
+    studioSrc.includes('w-full sm:flex-1 min-h-[44px] px-3.5 py-2.5') ||
+      studioSrc.includes('w-full sm:flex-1 min-h-[44px] px-3.5 py-[11px]')
+  );
 
   const cssSrc = readFile(path.join(REPO_ROOT, 'src/index.css'));
   assert.ok(cssSrc.includes('min-height: 44px;'));

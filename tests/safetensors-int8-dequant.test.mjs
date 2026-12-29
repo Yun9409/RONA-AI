@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
 
-const dequantizerJavaPath = path.join(
+const localDequantizerJavaPath = path.join(
   repoRoot,
   'android',
   'app',
@@ -21,6 +21,22 @@ const dequantizerJavaPath = path.join(
   'app',
   'SafetensorsInt8Dequantizer.java'
 );
+const modularVideoDequantizerJavaPath = path.resolve(
+  repoRoot,
+  '..',
+  'rona-engine-video',
+  'lib',
+  'src',
+  'main',
+  'java',
+  'com',
+  'korastudio',
+  'app',
+  'SafetensorsInt8Dequantizer.java'
+);
+const dequantizerJavaPath = existsSync(localDequantizerJavaPath)
+  ? localDequantizerJavaPath
+  : modularVideoDequantizerJavaPath;
 const dequantizerTestJavaPath = path.join(
   repoRoot,
   'android',

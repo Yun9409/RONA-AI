@@ -702,6 +702,18 @@ export function deletePcVoiceBankEntry(
   });
 }
 
+export function renamePcVoiceBankEntry(
+  settings: PcConnSettings,
+  id: string,
+  name: string
+): Promise<{ ok: boolean; voice?: PcVoiceBankEntry; id?: string; name?: string }> {
+  return serverJson(settings, `/api/audio/voices/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ name }),
+    timeoutMs: 10_000,
+  });
+}
+
 export function getPcVoiceBankAudioUrl(settings: PcConnSettings, id: string): string {
   const base = resolvePcServerBase(settings);
   if (!base) return '';
@@ -753,7 +765,9 @@ export function pullElevenLabsVoiceToPcServer(
     apiKey: string;
     historyItemId?: string;
     voiceId?: string;
+    sampleId?: string;
     name?: string;
+    promptText?: string;
     characterId?: string;
     trimStartSec?: number;
     trimEndSec?: number;

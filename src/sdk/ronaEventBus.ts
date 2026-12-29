@@ -40,6 +40,12 @@ const pendingLaunchPayloads = new Map<string, unknown>();
 
 let ipcSeq = 0;
 
+export function normalizeExtensionRuntimeId(rawId: string): string {
+  const clean = String(rawId || '').trim().toLowerCase();
+  if (!clean) return '';
+  return clean.startsWith('pack-rona-') ? clean.slice('pack-rona-'.length) : clean;
+}
+
 export function subscribeBus(
   subscriberId: string,
   topic: string,
@@ -66,10 +72,11 @@ export function emitBus(senderId: string, topic: string, payload?: unknown): voi
 }
 
 export function registerIpcEndpoint(extensionId: string, deliverFn: IpcDeliverFn): () => void {
-  ipcEndpoints.set(extensionId, deliverFn);
+  const key = normalizeExtensionRuntimeId(extensionId) || extensionId;
+  ipcEndpoints.set(key, deliverFn);
   return () => {
-    if (ipcEndpoints.get(extensionId) === deliverFn) {
-      ipcEndpoints.delete(extensionId);
+    if (ipcEndpoints.get(key) === deliverFn) {
+      ipcEndpoints.delete(key);
     }
   };
 }
@@ -98,7 +105,8 @@ export function callIpc(
   params?: unknown,
   timeoutMs = 15000
 ): Promise<unknown> {
-  const deliver = ipcEndpoints.get(targetExtensionId);
+  const key = normalizeExtensionRuntimeId(targetExtensionId) || targetExtensionId;
+  const deliver = ipcEndpoints.get(key) ?? ipcEndpoints.get(targetExtensionId);
   if (!deliver) {
     return Promise.reject(
       new Error(`Target extension "${targetExtensionId}" is not active in RONA runtime.`)
@@ -132,17 +140,19 @@ export function registerServiceProvider(
   extensionId: string,
   service: Omit<RonaServiceDescriptor, 'extensionId'>
 ): RonaServiceDescriptor {
+  const key = normalizeExtensionRuntimeId(extensionId) || extensionId;
   const descriptor: RonaServiceDescriptor = {
     ...service,
-    extensionId,
+    extensionId: key,
   };
-  serviceRegistry.set(service.id, { descriptor, extensionId });
+  serviceRegistry.set(service.id, { descriptor, extensionId: key });
   return descriptor;
 }
 
 export function unregisterServiceProvider(extensionId: string, providerId: string): void {
+  const key = normalizeExtensionRuntimeId(extensionId) || extensionId;
   const existing = serviceRegistry.get(providerId);
-  if (existing && existing.extensionId === extensionId) {
+  if (existing && (existing.extensionId === key || existing.extensionId === extensionId)) {
     serviceRegistry.delete(providerId);
   }
 }
@@ -167,7 +177,8 @@ export function invokeServiceProvider(
   if (!rec) {
     return Promise.reject(new Error(`Service provider "${providerId}" is not registered.`));
   }
-  const deliver = ipcEndpoints.get(rec.extensionId);
+  const ownerKey = normalizeExtensionRuntimeId(rec.extensionId) || rec.extensionId;
+  const deliver = ipcEndpoints.get(ownerKey) ?? ipcEndpoints.get(rec.extensionId);
   if (!deliver) {
     return Promise.reject(
       new Error(`Provider owner "${rec.extensionId}" is not currently mounted.`)
@@ -198,28 +209,39 @@ export function invokeServiceProvider(
 }
 
 export function unregisterExtensionEndpoints(extensionId: string): void {
+  const key = normalizeExtensionRuntimeId(extensionId) || extensionId;
+  ipcEndpoints.delete(key);
   ipcEndpoints.delete(extensionId);
-  for (const [key, sub] of busSubscribers.entries()) {
-    if (sub.subscriberId === extensionId) {
-      busSubscribers.delete(key);
+  for (const [subKey, sub] of busSubscribers.entries()) {
+    if (sub.subscriberId === extensionId || normalizeExtensionRuntimeId(sub.subscriberId) === key) {
+      busSubscribers.delete(subKey);
     }
   }
   for (const [pid, rec] of serviceRegistry.entries()) {
-    if (rec.extensionId === extensionId) {
+    if (rec.extensionId === key || rec.extensionId === extensionId) {
       serviceRegistry.delete(pid);
     }
   }
 }
 
 export function setPendingMiniAppLaunchPayload(extensionId: string, payload: unknown): void {
+  const key = normalizeExtensionRuntimeId(extensionId) || extensionId;
   if (payload === undefined) {
+    pendingLaunchPayloads.delete(key);
     pendingLaunchPayloads.delete(extensionId);
   } else {
-    pendingLaunchPayloads.set(extensionId, payload);
+    pendingLaunchPayloads.set(key, payload);
   }
 }
 
 export function consumePendingMiniAppLaunchPayload(extensionId: string): unknown {
+  const key = normalizeExtensionRuntimeId(extensionId) || extensionId;
+  if (pendingLaunchPayloads.has(key)) {
+    const val = pendingLaunchPayloads.get(key);
+    pendingLaunchPayloads.delete(key);
+    pendingLaunchPayloads.delete(extensionId);
+    return val;
+  }
   if (!pendingLaunchPayloads.has(extensionId)) return undefined;
   const val = pendingLaunchPayloads.get(extensionId);
   pendingLaunchPayloads.delete(extensionId);

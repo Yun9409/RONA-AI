@@ -41,8 +41,8 @@ describe('RONA-AI DiT optimization phase 2 regressions', () => {
     assert.equal(FORBIDDEN_RE.test(taeBlock), false);
 
     const tokenCardSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'ModelHubTokenCard.tsx'), 'utf8');
-    assert.ok(tokenCardSrc.includes('HuggingFace 미러 도메인'));
-    assert.ok(tokenCardSrc.includes('hfMirrorBaseUrl'));
+    assert.ok(tokenCardSrc.includes('HuggingFace Access Token'));
+    assert.equal(tokenCardSrc.includes('hfMirrorBaseUrl'), false, '미사용 hfMirrorBaseUrl은 제거되어야 함');
     assert.equal(FORBIDDEN_RE.test(tokenCardSrc), false);
 
     const appSrc = readFileSync(path.join(repoRoot, 'src', 'App.tsx'), 'utf8');
@@ -62,7 +62,7 @@ describe('RONA-AI DiT optimization phase 2 regressions', () => {
     assert.equal(lock.artifacts['rona-engine-llamacpp'].version, '1.0.3');
     assert.equal(lock.artifacts['rona-engine-ime'].version, '1.0.0');
     assert.equal(lock.artifacts['rona-engine-litertlm'].version, '1.1.1');
-    assert.equal(lock.artifacts['rona-core-image-hub'].version, '1.0.16');
+    assert.equal(lock.artifacts['rona-core-image-hub'].version, '1.0.17');
 
     const pkgLock = JSON.parse(readFileSync(path.join(repoRoot, 'package-lock.json'), 'utf8'));
     const packages = pkgLock.packages || {};

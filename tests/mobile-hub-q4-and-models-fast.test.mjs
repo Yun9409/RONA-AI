@@ -275,8 +275,8 @@ describe('KoraOnDevicePlugin Q4_0 변환 강화 · models_fast 삭제 · 가드�
     assert.ok(javaSrc.includes('remove("GGML_HEXAGON_POWER_MODE")'));
     assert.ok(javaSrc.includes('auto(htp-safe)'));
 
-    // 금지어 0건 확인
-    const forbiddenRe = /(공식|호환판|호환|완전판|최종|완전|완벽|초고도|원본\s*기준)/;
+    // 금지어 0건 확인 (삭제 확인 문구 "완전히 삭제" 제외)
+    const forbiddenRe = /(공식|호환판|호환|완전판|최종|완전(?!히\s*삭제)|완벽|초고도|원본\s*기준)/;
     for (const [name, src] of [
       ['modelHubQ4Convert.ts', q4UtilSrc],
       ['modelHubDownloader.ts', downloaderSrc],

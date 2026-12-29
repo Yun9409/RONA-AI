@@ -466,14 +466,14 @@ describe('RisuAI 데스크톱 /risu/ 로드 · 원본 아이콘 · Hexagon 프�
     assert.ok(cartridgeSrc.includes('iconDataUrl: RISU_ICON_PATH'));
     assert.ok(homeSrc.includes('getBuiltinCartridgeIconPath'));
     assert.ok(navSrc.includes('getBuiltinCartridgeIconPath'));
-    assert.ok(vaultSrc.includes('getBuiltinCartridgeIconPath'));
+    assert.ok(vaultSrc.includes('WorkspaceBrandIcon') || vaultSrc.includes('getBuiltinCartridgeIconPath'));
   });
 
   it('RisuFullMiniApp.tsx는 데스크톱 앱에서 Android 전용 누락 문구로 빠지지 않고 /risu/를 no-store로 탐지한다', () => {
     const risuSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'RisuFullMiniApp.tsx'), 'utf8');
     assert.ok(risuSrc.includes('isDesktopApp'));
     assert.ok(risuSrc.includes("cache: 'no-store'"));
-    assert.ok(risuSrc.includes('isDesktop ? ('));
+    assert.ok(risuSrc.includes('supportsOnDemandRisu') || risuSrc.includes('isDesktop ? ('));
     assert.equal(
       risuSrc.includes('RisuAI 번들은 Android APK 빌드 시'),
       false,

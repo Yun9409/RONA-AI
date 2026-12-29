@@ -305,6 +305,7 @@ export interface RonaHostBridgeController {
   handleMessage: (event: MessageEvent) => void;
   notifyThemeChanged: (theme: 'light' | 'dark', palette?: 'arona' | 'plana') => void;
   notifyNetworkPolicyChanged: (allowAllOrigins: boolean, allowedOrigins: string[]) => void;
+  syncManifestProviders?: () => void;
   emitGameEvent: (payload: unknown) => void;
   handleBack: (timeoutMs?: number) => Promise<boolean>;
   abortAll: () => void;
@@ -314,10 +315,13 @@ export interface RonaHostBridgeController {
 const ALL_CAPABILITIES: RonaPermission[] = [
   'llm',
   'images',
+  'videos',
   'gallery',
   'memories',
   'characters',
   'models',
+  'model_hub',
+  'tags',
   'audio',
   'storage.shared',
   'ui',
@@ -336,7 +340,78 @@ const ALL_CAPABILITIES: RonaPermission[] = [
   'docs',
   'presets',
   'device_sync',
+  'asset_studio',
 ];
+
+const HOST_PRIVATE_MEDIA_SETTINGS_PACK = '__rona_host_media__';
+const HOST_PRIVATE_MEDIA_SETTINGS_KEY = '__host_media_settings_v1';
+
+/**
+ * Returns the set of acceptable manifest permissions for a given host RPC call.
+ * Returns `null` when the RPC is a core lifecycle/runtime call allowed for all extensions.
+ */
+export function resolveRequiredPermissionsForRpc(
+  method: string,
+  params?: Record<string, unknown>
+): RonaPermission[] | null {
+  const m = String(method || '').trim();
+  if (!m) return ['ui'];
+  if (m.startsWith('info.') || m.startsWith('navigation.') || m.startsWith('bus.')) {
+    return null;
+  }
+  if (m === 'registry.listProviders') return null;
+  if (m.startsWith('storage.')) {
+    const key = typeof params?.key === 'string' ? params.key : '';
+    if (key === '__media_settings_v1' || key === '__media_playlists_v1' || key === HOST_PRIVATE_MEDIA_SETTINGS_KEY) {
+      return ['media'];
+    }
+    return params?.scope === 'shared' ? ['storage.shared'] : null;
+  }
+  if (m.startsWith('llm.')) return ['llm'];
+  if (m.startsWith('images.')) return ['images'];
+  if (m.startsWith('videos.')) return ['videos'];
+  if (m.startsWith('gallery.')) return ['gallery'];
+  if (m.startsWith('tags.')) return ['tags'];
+  if (m.startsWith('workshop.')) return ['characters'];
+  if (m.startsWith('modelHub.')) return ['model_hub'];
+  if (m.startsWith('memories.')) return ['memories', 'memory'];
+  if (m.startsWith('characters.')) return ['characters'];
+  if (m.startsWith('models.')) return ['models'];
+  if (m.startsWith('fs.')) return ['fs'];
+  if (m.startsWith('encoding.')) return ['encoding'];
+  if (m.startsWith('games.')) return ['games'];
+  if (m.startsWith('media.')) return ['media'];
+  if (m.startsWith('audio.')) return ['audio'];
+  if (m.startsWith('voice.')) return ['voice'];
+  if (m.startsWith('aicore.')) return ['aicore'];
+  if (m.startsWith('agents.')) return ['agents'];
+  if (m.startsWith('webui.')) return ['webui'];
+  if (m.startsWith('groupChat.')) return ['group_chat'];
+  if (m.startsWith('memoryDocs.')) return ['memory', 'memories', 'docs', 'rag'];
+  if (m.startsWith('presets.')) return ['presets'];
+  if (m.startsWith('deviceSync.')) return ['device_sync'];
+  if (m.startsWith('ui.')) return ['ui'];
+  if (m.startsWith('ipc.') || m.startsWith('registry.')) return ['ipc'];
+  return ['ui'];
+}
+
+export function isRpcMethodPermitted(
+  grantedPermissions: ReadonlyArray<string> | undefined,
+  method: string,
+  params?: Record<string, unknown>
+): { allowed: boolean; required: RonaPermission[] | null } {
+  const required = resolveRequiredPermissionsForRpc(method, params);
+  if (!required || required.length === 0) {
+    return { allowed: true, required: null };
+  }
+  const effective = new Set(
+    (Array.isArray(grantedPermissions) ? grantedPermissions : ['ui'])
+      .map((p) => String(p || '').trim())
+      .filter(Boolean)
+  );
+  const allowed = required.some((perm) => effective.has(perm));
+  return { allowed, required };
+}
 
 function toRonaMemory(node: LtmMemoryNode): RonaMemoryEntry {
   return {
@@ -2151,12 +2226,15 @@ export function createRonaHostBridge(
     });
   });
 
-  const initialManifest = options.getBundle()?.manifest;
-  if (Array.isArray(initialManifest?.providers)) {
-    for (const p of initialManifest.providers) {
-      if (p?.id) registerServiceProvider(options.packId, p);
+  const syncManifestProviders = () => {
+    const manifest = options.getBundle()?.manifest;
+    if (Array.isArray(manifest?.providers)) {
+      for (const p of manifest.providers) {
+        if (p?.id) registerServiceProvider(options.packId, p);
+      }
     }
-  }
+  };
+  syncManifestProviders();
 
   const resolvePersonaName = (): string => {
     const personas = options.getPersonas();
@@ -2671,9 +2749,23 @@ export function createRonaHostBridge(
     };
 
     try {
+      const manifestPerms = options.getBundle()?.manifest?.permissions;
+      const permCheck = isRpcMethodPermitted(manifestPerms, req.method, params);
+      if (!permCheck.allowed) {
+        const needed = (permCheck.required || []).join(' 또는 ');
+        throw new Error(
+          `권한이 거부되었습니다: "${req.method}" 호출에는 manifest.permissions 에 "${needed}" 선언이 필요합니다.`
+        );
+      }
+
       switch (req.method) {
         case 'info.get': {
           const s = options.getSettings();
+          const grantedCaps: RonaPermission[] = Array.isArray(manifestPerms)
+            ? (manifestPerms.filter((p): p is RonaPermission =>
+                ALL_CAPABILITIES.includes(p as RonaPermission)
+              ) as RonaPermission[])
+            : ['ui'];
           sendOk({
             appName: 'RONA',
             sdkVersion: RONA_SDK_VERSION,
@@ -2681,10 +2773,11 @@ export function createRonaHostBridge(
             platform: isNativeAndroidApp() ? 'android' : 'web',
             isDesktop: isDesktopApp(),
             theme: resolveEffectiveTheme(s.theme),
+            palette: s.themePalette === 'plana' ? 'plana' : 'arona',
             themeMode: s.theme,
             language: s.language,
             extensionId: options.packId,
-            capabilities: ALL_CAPABILITIES,
+            capabilities: grantedCaps,
             launchPayload: consumePendingMiniAppLaunchPayload(options.packId),
           });
           return;
@@ -3351,6 +3444,8 @@ export function createRonaHostBridge(
             base,
             {
               ...workPatch,
+              ...serverIdParams,
+              imageBackend: requestedBackend,
               ...(rawEffSettings.sdStudio ? { sdStudio: rawEffSettings.sdStudio } : {}),
             },
             promptPrefixIdOverride
@@ -3942,6 +4037,39 @@ export function createRonaHostBridge(
                   },
                 ],
               });
+            } else {
+              let downloadHref = dataUrl;
+              let revokeUrl: string | null = null;
+              if (!downloadHref && nativePath) {
+                throw new Error('웹/데스크톱 환경에서는 영상 데이터 URL이 필요합니다.');
+              }
+              if (downloadHref.startsWith('http://') || downloadHref.startsWith('https://')) {
+                const resp = await fetch(downloadHref);
+                if (!resp.ok) throw new Error('영상 파일을 내려받지 못했습니다.');
+                const blob = await resp.blob();
+                downloadHref = URL.createObjectURL(blob);
+                revokeUrl = downloadHref;
+              } else if (downloadHref.startsWith('data:video/')) {
+                const resp = await fetch(downloadHref);
+                const blob = await resp.blob();
+                downloadHref = URL.createObjectURL(blob);
+                revokeUrl = downloadHref;
+              }
+              if (!downloadHref) {
+                throw new Error('저장할 영상 데이터가 비어 있습니다.');
+              }
+              if (typeof document !== 'undefined') {
+                const a = document.createElement('a');
+                a.href = downloadHref;
+                a.download = saveName;
+                a.style.display = 'none';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                if (revokeUrl) {
+                  window.setTimeout(() => URL.revokeObjectURL(revokeUrl!), 30_000);
+                }
+              }
             }
             sendOk({ id: saveName, width: 0, height: 0 });
             return;
@@ -4769,7 +4897,7 @@ export function createRonaHostBridge(
               ? Math.min(160, Math.floor(params.maxLogLines))
               : 120;
           const curSettings = options.getSettings();
-          if (!isNativeAndroidApp() && (isPcServerImage(curSettings) || isDesktopApp())) {
+          if (isPcServerImage(curSettings) || (!isNativeAndroidApp() && isDesktopApp())) {
             const activeJob = getHostBridgeImageGenerationSnapshot();
             const prog = (activeJob?.progress || {}) as Record<string, unknown>;
             const pcStatus = hasPcServerConfigured(curSettings)
@@ -5642,8 +5770,24 @@ export function createRonaHostBridge(
             autoRestoreMainLlmOnExit: false,
           };
           if (!isNativeAndroidApp()) {
-            const saved = (await ronaStorageGet(options.packId, '__media_settings_v1', 'shared')) as Record<string, unknown> | null;
-            sendOk({ ...webFallbackSettings, ...(saved || {}) });
+            const isolated = (await ronaStorageGet(
+              HOST_PRIVATE_MEDIA_SETTINGS_PACK,
+              HOST_PRIVATE_MEDIA_SETTINGS_KEY,
+              'app'
+            )) as Record<string, unknown> | null;
+            const legacyShared = isolated
+              ? null
+              : ((await ronaStorageGet(options.packId, '__media_settings_v1', 'shared')) as Record<string, unknown> | null);
+            if (!isolated && legacyShared) {
+              await ronaStorageSet(
+                HOST_PRIVATE_MEDIA_SETTINGS_PACK,
+                HOST_PRIVATE_MEDIA_SETTINGS_KEY,
+                legacyShared,
+                'app'
+              ).catch(() => undefined);
+              await ronaStorageRemove(options.packId, '__media_settings_v1', 'shared').catch(() => undefined);
+            }
+            sendOk({ ...webFallbackSettings, ...(isolated || legacyShared || {}) });
             return;
           }
           sendOk(await KoraOnDevice.getMediaSettings());
@@ -5656,9 +5800,18 @@ export function createRonaHostBridge(
               ? (params.patch as Record<string, unknown>)
               : {};
           if (!isNativeAndroidApp()) {
-            const prev = (await ronaStorageGet(options.packId, '__media_settings_v1', 'shared')) as Record<string, unknown> | null;
+            const prev = (await ronaStorageGet(
+              HOST_PRIVATE_MEDIA_SETTINGS_PACK,
+              HOST_PRIVATE_MEDIA_SETTINGS_KEY,
+              'app'
+            )) as Record<string, unknown> | null;
             const merged = { ...(prev || {}), ...patch };
-            await ronaStorageSet(options.packId, '__media_settings_v1', merged, 'shared');
+            await ronaStorageSet(
+              HOST_PRIVATE_MEDIA_SETTINGS_PACK,
+              HOST_PRIVATE_MEDIA_SETTINGS_KEY,
+              merged,
+              'app'
+            );
             sendOk(merged);
             return;
           }
@@ -6378,6 +6531,7 @@ export function createRonaHostBridge(
         payload: { allowAllOrigins, allowedOrigins },
       });
     },
+    syncManifestProviders,
     emitGameEvent: (payload: unknown) => {
       postToIframe({
         __ronaEvent: true,

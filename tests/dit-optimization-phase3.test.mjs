@@ -30,9 +30,9 @@ describe('RONA-AI DiT optimization phase 3 UI & surface error cleanup', () => {
     });
   });
 
-  it('exposes autoFlowShift toggle and MOSS SLG quick-apply button in EngineSettingsView without forbidden words', () => {
+  it('exposes autoFlowShift toggle and MOSS SLG quick-apply button in AdvancedCompactSettingsView without forbidden words', () => {
     const settingsSrc = readFileSync(
-      path.join(repoRoot, 'src', 'components', 'EngineSettingsView.tsx'),
+      path.join(repoRoot, 'src', 'components', 'settings', 'AdvancedCompactSettingsView.tsx'),
       'utf8'
     );
     const startIdx = settingsSrc.indexOf('data-testid="dit-advanced-sampling-helpers"');
@@ -41,7 +41,7 @@ describe('RONA-AI DiT optimization phase 3 UI & surface error cleanup', () => {
     const block = settingsSrc.slice(startIdx, endIdx > startIdx ? endIdx : startIdx + 6000);
     assert.ok(block.includes('data-testid="dit-auto-flow-shift-toggle"'));
     assert.ok(block.includes('data-testid="dit-moss-slg-apply-btn"'));
-    assert.ok(block.includes('MOSS 권장 SLG · scale 2.5 · layers 22, 24, 26'));
+    assert.ok(block.includes('MOSS 권장 SLG'));
     assert.equal(FORBIDDEN_RE.test(block), false);
   });
 

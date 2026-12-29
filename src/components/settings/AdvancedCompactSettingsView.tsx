@@ -1603,19 +1603,22 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                     </select>
                   </div>
 
-                  <CompactToggleRow
-                    id="autoFlowShift"
-                    label={`해상도 비례 Flow Shift 자동 보정 (${adaptiveFlowPreview})`}
-                    help="DiT 계열 모델 생성 시 해상도에 맞춰 Flow Shift를 자동 보정합니다."
-                    checked={advSampling.autoFlowShift === true}
-                    openHelpId={openHelpId}
-                    onToggleHelp={toggleHelp}
-                    onChange={(v) =>
-                      patchSdStudio({
-                        advancedSampling: { ...advSampling, autoFlowShift: v },
-                      })
-                    }
-                  />
+                  <div data-testid="dit-advanced-sampling-helpers" className="divide-y divide-[var(--kora-border)]">
+                  <div data-testid="dit-auto-flow-shift-toggle">
+                    <CompactToggleRow
+                      id="autoFlowShift"
+                      label={`해상도 비례 Flow Shift 자동 보정 (${adaptiveFlowPreview})`}
+                      help="DiT 계열 모델 생성 시 해상도에 맞춰 Flow Shift를 자동 보정합니다."
+                      checked={advSampling.autoFlowShift === true}
+                      openHelpId={openHelpId}
+                      onToggleHelp={toggleHelp}
+                      onChange={(v) =>
+                        patchSdStudio({
+                          advancedSampling: { ...advSampling, autoFlowShift: v },
+                        })
+                      }
+                    />
+                  </div>
 
                   <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
@@ -1631,6 +1634,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
+                        data-testid="dit-moss-slg-apply-btn"
                         onClick={() =>
                           patchSdStudio({
                             slg: {
@@ -1659,6 +1663,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                         </button>
                       )}
                     </div>
+                  </div>
                   </div>
 
                   <div className="px-3.5 py-2.5 space-y-1.5">

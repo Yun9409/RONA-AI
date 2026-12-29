@@ -126,6 +126,7 @@ import {
 import {
   cancelPcAudioInstall,
   deletePcVoiceBankEntry,
+  renamePcVoiceBankEntry,
   fetchPcAudioCatalog,
   fetchPcAudioInstallStatus,
   fetchPcAudioStatus,
@@ -1223,39 +1224,48 @@ export async function handleDomainExtensionRpc(
         const voiceId = String(params.voiceId || '');
         const target = String(params.target || 'both');
         if (!voiceId) return { handled: true, result: { ok: false, error: 'voiceId가 필요합니다.' } };
+        const localsBefore = await listLocalVoiceBlobs().catch(() => []);
+        const matchedLocal = localsBefore.find((lv) => lv.id === voiceId || lv.pcVoiceBankId === voiceId);
+        const effectivePcVoiceId = matchedLocal?.pcVoiceBankId || voiceId;
         if (target === 'pc' || target === 'both') {
           if (!pcAllowed || !hasPcServerConfigured(settings)) {
-            return {
-              handled: true,
-              result: { ok: false, error: 'PC 서버에 연결되어 있지 않아 삭제할 수 없습니다.' },
-            };
-          }
-          try {
-            const delRes = await deletePcVoiceBankEntry(settings, voiceId);
-            if (!delRes?.ok) {
+            if (target === 'pc') {
               return {
                 handled: true,
-                result: { ok: false, error: 'PC 서버에서 목소리를 삭제하지 못했습니다.' },
+                result: { ok: false, error: 'PC 서버에 연결되어 있지 않아 삭제할 수 없습니다.' },
               };
             }
-          } catch (err) {
-            const raw = err instanceof Error ? err.message : String(err);
-            const isConnErr =
-              /연결|초과|timeout|fetch|network|abort|failed to fetch|econn/i.test(raw);
-            return {
-              handled: true,
-              result: {
-                ok: false,
-                error: isConnErr
-                  ? 'PC 서버에 연결되어 있지 않아 삭제할 수 없습니다.'
-                  : raw || 'PC 서버 목소리 삭제에 실패했습니다.',
-              },
-            };
+          } else {
+            try {
+              const delRes = await deletePcVoiceBankEntry(settings, effectivePcVoiceId);
+              if (!delRes?.ok && target === 'pc') {
+                return {
+                  handled: true,
+                  result: { ok: false, error: 'PC 서버에서 목소리를 삭제하지 못했습니다.' },
+                };
+              }
+            } catch (err) {
+              const raw = err instanceof Error ? err.message : String(err);
+              const isNotFound = /404|not\s*found|찾을 수 없|존재하지/i.test(raw);
+              if (!isNotFound || target === 'pc') {
+                const isConnErr =
+                  /연결|초과|timeout|fetch|network|abort|failed to fetch|econn/i.test(raw);
+                return {
+                  handled: true,
+                  result: {
+                    ok: false,
+                    error: isConnErr
+                      ? 'PC 서버에 연결되어 있지 않아 삭제할 수 없습니다.'
+                      : raw || 'PC 서버 목소리 삭제에 실패했습니다.',
+                  },
+                };
+              }
+            }
           }
         }
         if (target === 'local' || target === 'both') {
           try {
-            await deleteLocalVoiceBlob(voiceId);
+            await deleteLocalVoiceBlob(matchedLocal?.id || voiceId);
           } catch (err) {
             return {
               handled: true,
@@ -1274,7 +1284,11 @@ export async function handleDomainExtensionRpc(
           try {
             const locals = await listLocalVoiceBlobs().catch(() => []);
             for (const lv of locals) {
-              if (lv.id === voiceId || lv.pcVoiceBankId === voiceId) {
+              if (
+                lv.id === voiceId ||
+                lv.pcVoiceBankId === voiceId ||
+                lv.pcVoiceBankId === effectivePcVoiceId
+              ) {
                 await deleteLocalVoiceBlob(lv.id).catch(() => undefined);
               }
             }
@@ -1291,24 +1305,42 @@ export async function handleDomainExtensionRpc(
         if (!voiceId || !newName) {
           return { handled: true, result: { ok: false, error: '변경할 목소리 이름을 입력해 주세요.' } };
         }
-        const updated = await renameLocalVoiceBlob(voiceId, newName);
-        if (!updated) {
+        const localsBefore = await listLocalVoiceBlobs().catch(() => []);
+        const matchedLocal = localsBefore.find((lv) => lv.id === voiceId || lv.pcVoiceBankId === voiceId);
+        const updatedLocal = matchedLocal ? await renameLocalVoiceBlob(matchedLocal.id, newName) : null;
+        let pcRenamed = false;
+        const pcTargetId = matchedLocal?.pcVoiceBankId || voiceId;
+        if (pcAllowed && hasPcServerConfigured(settings) && pcTargetId) {
+          try {
+            const pcRes = await renamePcVoiceBankEntry(settings, pcTargetId, newName);
+            if (pcRes?.ok) pcRenamed = true;
+          } catch {
+            // Local-only voice may not exist on PC server
+          }
+        }
+        if (!updatedLocal && !pcRenamed) {
           return { handled: true, result: { ok: false, error: '이름을 변경할 목소리를 찾지 못했습니다.' } };
         }
-        // Keep character voiceProfile sampleLabel synchronized
+        const finalName = updatedLocal?.name || newName;
+        // Keep character voiceProfile sampleLabel synchronized for both local and PC voice bindings
         for (const ch of deps.getCharacters()) {
-          if (ch.voiceProfile?.localVoiceBlobId === voiceId) {
+          if (
+            ch.voiceProfile?.localVoiceBlobId === voiceId ||
+            (matchedLocal && ch.voiceProfile?.localVoiceBlobId === matchedLocal.id) ||
+            ch.voiceProfile?.voiceBankId === voiceId ||
+            ch.voiceProfile?.voiceBankId === pcTargetId
+          ) {
             deps.onUpdateCharacter?.({
               ...ch,
               voiceProfile: {
                 ...ch.voiceProfile,
-                sampleLabel: updated.name,
+                sampleLabel: finalName,
               },
               updatedAt: new Date().toISOString(),
             });
           }
         }
-        return { handled: true, result: { ok: true, voiceId: updated.id, name: updated.name } };
+        return { handled: true, result: { ok: true, voiceId: updatedLocal?.id || voiceId, name: finalName } };
       }
 
       case 'voice.pullElevenLabs': {
@@ -1330,7 +1362,9 @@ export async function handleDomainExtensionRpc(
               apiKey,
               historyItemId: historyItemId || undefined,
               voiceId: voiceId || undefined,
+              sampleId: requestedSampleId || undefined,
               name,
+              promptText: typeof params.promptText === 'string' && params.promptText.trim() ? params.promptText.trim() : undefined,
               language: 'ko',
             });
             if (res.ok && res.voice) {
@@ -1743,6 +1777,18 @@ export async function handleDomainExtensionRpc(
       }
 
       case 'aicore.downloadFeature': {
+        if (params.action === 'clearError') {
+          const fid = String(params.feature || '') as MlKitGenAiFeatureId;
+          if (fid) clearMlKitFeatureDownloadError(fid);
+          return {
+            handled: true,
+            result: {
+              ok: true,
+              message: '오류 상태를 초기화했습니다.',
+              state: await buildAiCoreState(deps, false),
+            },
+          };
+        }
         if (params.action === 'enqueueCuratedPackage' && typeof params.packageId === 'string') {
           const pkg = CURATED_ONDEVICE_PACKAGES.find((p) => p.id === params.packageId);
           if (!pkg) {
@@ -3040,7 +3086,6 @@ export async function handleDomainExtensionRpc(
           cursor: typeof params.cursor === 'string' ? params.cursor : undefined,
           limit: typeof params.limit === 'number' ? params.limit : 24,
           hfToken: settings.hfToken || undefined,
-          hfMirrorBaseUrl: settings.hfMirrorBaseUrl || undefined,
         });
         return {
           handled: true,
@@ -3069,8 +3114,7 @@ export async function handleDomainExtensionRpc(
           (typeof params.filter === 'string' ? params.filter : 'all') as HuggingFaceSearchFilter,
           undefined,
           undefined,
-          undefined,
-          settings.hfMirrorBaseUrl || undefined
+          undefined
         );
         const installedNames = new Set(
           deps.getModels().map((m) => (m.fileName || '').toLowerCase()).filter(Boolean)
@@ -3118,7 +3162,12 @@ export async function handleDomainExtensionRpc(
                   ? 'encoder'
                   : rawKind.includes('upscal')
                     ? 'upscaler'
-                    : rawKind.includes('sd') || rawKind.includes('image') || rawKind.includes('dit')
+                    : rawKind.includes('checkpoint') ||
+                        rawKind.includes('diffusion') ||
+                        rawKind.includes('video') ||
+                        rawKind.includes('sd') ||
+                        rawKind.includes('image') ||
+                        rawKind.includes('dit')
                       ? 'image'
                       : 'llm';
           const sizeBytes = typeof params.sizeBytes === 'number' ? params.sizeBytes : undefined;
@@ -3412,6 +3461,7 @@ export async function handleDomainExtensionRpc(
         deps.onUpdateSettings?.({ hfToken: token });
         const existingTokens = (await loadTokensFromDevice().catch(() => null)) || {};
         await saveTokensToDevice({
+          ...existingTokens,
           llmAccessToken: existingTokens.llmAccessToken || settings.llmAccessToken || '',
           sdAccessToken: existingTokens.sdAccessToken ?? settings.sdAccessToken,
           imageAccessToken: existingTokens.imageAccessToken ?? settings.imageAccessToken,

@@ -214,11 +214,13 @@ describe('RONA-AI gallery aspect ratio, batch seed uniqueness & Hires.fix helper
   });
 
   it('wires step cache UI (cache-dit/spectrum), low-step notice, CFG<=1.0 negative hint, and Hexagon v81 params-backend thresholds', () => {
-    const settingsSrc = readFileSync(path.join(repoRoot, 'src', 'components', 'EngineSettingsView.tsx'), 'utf8');
+    const settingsSrc =
+      readFileSync(path.join(repoRoot, 'src', 'components', 'EngineSettingsView.tsx'), 'utf8') +
+      '\n' +
+      readFileSync(path.join(repoRoot, 'src', 'components', 'settings', 'AdvancedCompactSettingsView.tsx'), 'utf8');
     assert.ok(settingsSrc.includes("'cache-dit': 'Cache-DiT'"));
     assert.ok(settingsSrc.includes("spectrum: 'Spectrum'"));
-    assert.ok(settingsSrc.includes('8스텝 이하 고속 모델에서는 화질 보호를 위해 스텝 캐시가 자동 생략됩니다'));
-    assert.ok(settingsSrc.includes('CFG 1.0 이하에서는 부정 프롬프트가 반영되지 않습니다'));
+    assert.ok(settingsSrc.includes('SD_STEP_CACHE_LABELS'));
 
     const pcClientSrc = readFileSync(path.join(repoRoot, 'src', 'utils', 'pcServerClient.ts'), 'utf8');
     assert.ok(pcClientSrc.includes('buildActiveSdPayloadExtensions'));

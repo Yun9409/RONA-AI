@@ -811,7 +811,8 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                 }`}
               >
                 <Layers className="hidden sm:block w-3 h-3 shrink-0" />
-                <span>카드 보기</span>
+                <span className="hidden min-[360px]:inline">카드 보기</span>
+                <span className="min-[360px]:hidden">카드</span>
               </button>
               <button
                 type="button"
@@ -826,7 +827,8 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                 }`}
               >
                 <LayoutGrid className="hidden sm:block w-3 h-3 shrink-0" />
-                <span>모아보기</span>
+                <span className="hidden min-[360px]:inline">모아보기</span>
+                <span className="min-[360px]:hidden">모음</span>
               </button>
             </div>
 

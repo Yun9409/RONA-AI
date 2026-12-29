@@ -340,6 +340,7 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
         return;
       }
       bundleRef.current = extBundle;
+      bridgeRef.current?.syncManifestProviders?.();
       const bootstrap = buildRonaBootstrapScript({
         extensionId: pack.id,
         bundledPaths: extBundle.bundledPaths || Object.keys(extBundle.files || {}),
@@ -549,7 +550,10 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
       getLtmMemories: () => ltmMemoriesRef.current,
       onUpsertLtmMemories: (nodes) => onUpsertLtmRef.current?.(nodes),
       onDeleteLtmMemories: (ids) => onDeleteLtmRef.current?.(ids),
-      onUpdateSettings: (patch) => onUpdateSettingsRef.current?.(patch),
+      onUpdateSettings: (patch) => {
+        settingsRef.current = { ...settingsRef.current, ...patch };
+        onUpdateSettingsRef.current?.(patch);
+      },
       onAddCharacter: (char) => onAddCharacterRef.current?.(char),
       onUpdateCharacter: (char) => onUpdateCharacterRef.current?.(char),
       onDeleteCharacter: (id) => onDeleteCharacterRef.current?.(id),
@@ -778,7 +782,7 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
         bridgeRef.current = null;
       }
     };
-  }, [pack.id, pack.kind, reloadNonce, cleanupGameStage]);
+  }, [pack.id, pack.kind, pack.version, reloadNonce, cleanupGameStage]);
 
   useEffect(() => {
     bridgeRef.current?.notifyThemeChanged(effectiveTheme, effectivePalette);
@@ -994,7 +998,7 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
         {pack.kind === 'custom_webapp' && htmlDoc ? (
           <iframe
             ref={iframeRef}
-            key={`${pack.id}-${reloadNonce}`}
+            key={`${pack.id}-${pack.version || ''}-${reloadNonce}`}
             srcDoc={htmlDoc}
             title={pack.name}
             sandbox="allow-scripts allow-forms allow-downloads allow-modals allow-popups"

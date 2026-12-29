@@ -205,7 +205,7 @@ describe('PC 모델 허브 · Lana GGUF 양자화 변환 설정 및 클라이언
     // Legacy INT8 deprecation warnings must not exist anywhere in modified UI files
     const legacyInt8WarnRe = /(INT8\s*비권장|INT8\s*모델\s*주의|INT8\s*미지원)/;
     const forbiddenUiRe = /(무료|0크레딧|본체|내장|분리\s*모듈|OTA|카트리지|슬롯|훅)/;
-    const forbiddenQualityRe = /(공식|호환판|호환|완전판|최종|완전|완벽|초고도|원본\s*기준)/;
+    const forbiddenQualityRe = /(공식|호환판|호환|완전판|최종|완전(?!히\s*삭제)|완벽|초고도|원본\s*기준)/;
 
     const checkedFiles = [
       ['ModelHubPanel.tsx', hubPanelSrc],

@@ -2308,7 +2308,6 @@ export interface PcModelDownloadStartRequest {
   category?: string;
   authToken?: string;
   authProvider?: 'huggingface' | 'civitai' | '';
-  hfMirrorBaseUrl?: string;
   autoConvertGguf?: boolean;
   convertWeightType?: PcSdConvertWeightType | string;
   deleteSourceAfterConvert?: boolean;

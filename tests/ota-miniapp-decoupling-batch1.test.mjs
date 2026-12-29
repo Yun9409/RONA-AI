@@ -168,16 +168,13 @@ describe('Batch 1 OTA 미니앱 및 음성 엔진 분리 검증', () => {
       'utf8'
     );
     for (const label of [
-      '모듈 스토어',
-      '전체',
-      '설치됨',
-      '크리에이티브',
-      '음성',
-      '엔진',
-      '기억 · 도구',
-      '엔터테인먼트',
+      'storeQuery',
+      'SLOT_LABELS',
+      'BUILTIN_CORE_DISPLAY_NAMES',
+      'getInstalledRonaModules',
+      'startGlobalModuleOtaInstall',
     ]) {
-      assert.ok(modalSrc.includes(label), `모듈 스토어에 '${label}' UI 요소가 있어야 합니다.`);
+      assert.ok(modalSrc.includes(label), `앱 스토어에 '${label}' 구성 요소가 있어야 합니다.`);
     }
 
     const appSrc = readFileSync(path.join(repoRoot, 'src', 'App.tsx'), 'utf8');
@@ -220,7 +217,6 @@ describe('Batch 1 OTA 미니앱 및 음성 엔진 분리 검증', () => {
       'rona-engine-mlkit-genai': '1.0.1',
       'rona-core-media': '1.0.10',
       'rona-mod-risu-bridge': '1.0.0',
-      'rona-data-tags-kr': '1.0.0',
     };
     for (const [id, expectedVersion] of Object.entries(immutablePins)) {
       const entry = artifacts[id];

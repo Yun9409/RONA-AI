@@ -139,7 +139,7 @@ describe('RisuAI·Lana 투명 아이콘 · 테두리 심볼 통일 및 60fps 심
     assert.equal(iconSrc.includes('bg-white'), false, 'WorkspaceBrandIcon에 bg-white가 남으면 안 됨');
     assert.equal(iconSrc.includes('bg-[#1C212E]'), false, 'WorkspaceBrandIcon에 bg-[#1C212E]가 남으면 안 됨');
     assert.equal(iconSrc.includes('border-slate-900'), false, 'WorkspaceBrandIcon에 border-slate-900가 남으면 안 됨');
-    assert.equal(iconSrc.includes('fillOpacity'), false, 'CartridgeIcon SVG에 fillOpacity 면 채움이 남으면 안 됨');
+    assert.equal(/fillOpacity="?(?:0\.[5-9]|1(?:\.0)?)"?/.test(iconSrc), false, 'CartridgeIcon SVG에 불투명 면 채움이 남으면 안 됨');
 
     // ② WorkspaceOutlineIcon 신설 및 전 화면 연결 · 파스텔 배경 칠 제거 확인
     assert.ok(iconSrc.includes('export const WorkspaceOutlineIcon'));
@@ -197,9 +197,9 @@ describe('RisuAI·Lana 투명 아이콘 · 테두리 심볼 통일 및 60fps 심
     assert.equal(lanaBytes[25], 6, 'Lana 아이콘은 RGBA 알파 채널(colorType=6)을 유지해야 함');
     assert.ok(cartridgeStoreSrc.includes("LANA_ICON_PATH = '/icons/lana-ribbon-plana.png'"));
 
-    assert.ok(homeSrc.includes('kora-home-tile'));
-    assert.ok(homeSrc.includes('kora-home-featured-tile'));
-    assert.ok(homeSrc.includes('HomeTileOpacityControl'));
+    assert.ok(homeSrc.includes('resolveHomePinnedPacks'));
+    assert.ok(homeSrc.includes('filterUserMiniAppPacks'));
+    assert.ok(homeSrc.includes('MAX_HOME_PINNED_APPS'));
   });
 
   it('배경 물결이 GPU 합성 전용(translate3d/scale3d/opacity) 심리스 루프와 prefers-reduced-motion 존중을 충족한다', () => {

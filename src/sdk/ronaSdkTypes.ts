@@ -4,6 +4,7 @@ export const RONA_BRIDGE_VERSION = '1.5.1' as const;
 export type RonaPermission =
   | 'llm'
   | 'images'
+  | 'videos'
   | 'gallery'
   | 'memories'
   | 'memory'
@@ -2349,7 +2350,7 @@ export interface RonaSdk {
       message: string,
       opts?: { tone?: 'info' | 'success' | 'warning' | 'error'; durationMs?: number }
     ) => Promise<void>;
-    onThemeChange: (handler: (theme: RonaThemeMode) => void) => () => void;
+    onThemeChange: (handler: (theme: RonaThemeMode, palette?: 'arona' | 'plana') => void) => () => void;
     navigate: (target: RonaNavigationTarget) => Promise<void>;
     openMiniApp: (extensionId: string, launchPayload?: unknown) => Promise<boolean>;
     useBuiltinFallback: () => Promise<void>;

@@ -39,13 +39,12 @@ export function saveMiniAppAllowAllOrigins(allowAll: boolean): void {
 export function loadMiniAppAllowedOrigins(): string[] {
   try {
     const raw = localStorage.getItem(ALLOWED_ORIGINS_KEY);
-    if (!raw) return [...DEFAULT_ALLOWED_ORIGINS];
+    if (raw === null) return [...DEFAULT_ALLOWED_ORIGINS];
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      const cleaned = parsed
+      return parsed
         .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
         .map((x) => x.trim());
-      return cleaned.length > 0 ? cleaned : [...DEFAULT_ALLOWED_ORIGINS];
     }
   } catch {
     /* ignore storage error */

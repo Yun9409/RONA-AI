@@ -565,7 +565,6 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         const page = await searchHuggingFaceModelsPage({
           query: activeQuery,
           hfToken: effectiveToken,
-          hfMirrorBaseUrl: settings.hfMirrorBaseUrl,
           limit: 20,
           filter: activeFilter,
           sort: activeSort,
@@ -598,7 +597,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         }
       }
     },
-    [hfFilter, hfQuery, hfSort, settings.hfMirrorBaseUrl, settings.hfToken]
+    [hfFilter, hfQuery, hfSort, settings.hfToken]
   );
 
   const loadMoreHuggingFace = useCallback(async () => {
@@ -612,7 +611,6 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
       const page = await searchHuggingFaceModelsPage({
         query: hfQuery,
         hfToken: effectiveToken,
-        hfMirrorBaseUrl: settings.hfMirrorBaseUrl,
         limit: nextLimit,
         filter: hfFilter,
         sort: hfSort,
@@ -658,7 +656,6 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
     hfQuery,
     hfSearching,
     hfSort,
-    settings.hfMirrorBaseUrl,
     settings.hfToken,
   ]);
 
@@ -935,8 +932,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         const effectiveToken = (settings.hfToken || '').trim();
         const detail = await fetchHuggingFaceModelPageDetail(
           repo.repoId,
-          effectiveToken,
-          settings.hfMirrorBaseUrl
+          effectiveToken
         );
         setHfDetailsByRepo((prev) => ({ ...prev, [repo.repoId]: detail }));
       } catch (err) {
@@ -946,7 +942,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         setLoadingHfDetailRepo((prev) => ({ ...prev, [repo.repoId]: false }));
       }
     },
-    [expandedHfDetailRepo, hfDetailsByRepo, loadingHfDetailRepo, settings.hfMirrorBaseUrl, settings.hfToken]
+    [expandedHfDetailRepo, hfDetailsByRepo, loadingHfDetailRepo, settings.hfToken]
   );
 
   // Sync launch context whenever entering from SD Studio / LoRA / Local LLM / Home
@@ -1066,8 +1062,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         hfFilter,
         repo.tags,
         undefined,
-        undefined,
-        settings.hfMirrorBaseUrl
+        undefined
       );
       setHfFilesByRepo((prev) => ({ ...prev, [cacheKey]: files }));
     } catch (err) {

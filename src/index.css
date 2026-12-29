@@ -1141,23 +1141,35 @@
 }
 
 .kora-bubble-user-tinted {
-  background-color: rgba(41, 182, 246, 0.14);
-  border: 1px solid rgba(41, 182, 246, 0.42);
+  background-color: var(--kora-accent-soft);
+  border: 1px solid var(--kora-accent-border);
 }
 
 .dark .kora-bubble-user-tinted {
-  background-color: rgba(244, 114, 182, 0.15);
-  border: 1px solid rgba(244, 114, 182, 0.38);
+  background-color: var(--kora-accent-soft);
+  border: 1px solid var(--kora-accent-border);
 }
 
 .kora-bubble-user-solid {
-  background-color: #29B6F6;
+  background-color: #0369A1;
   color: #FFFFFF;
-  box-shadow: 0 6px 18px rgba(41, 182, 246, 0.28);
+  box-shadow: 0 6px 18px rgba(3, 105, 161, 0.28);
+}
+
+:root:not(.dark)[data-palette="plana"] .kora-bubble-user-solid {
+  background-color: #BE185D;
+  color: #FFFFFF;
+  box-shadow: 0 6px 18px rgba(190, 24, 93, 0.28);
 }
 
 .dark .kora-bubble-user-solid {
-  background-color: #DB2777;
+  background-color: #0369A1;
+  color: #FFFFFF;
+  box-shadow: 0 6px 18px rgba(56, 189, 248, 0.24);
+}
+
+.dark[data-palette="plana"] .kora-bubble-user-solid {
+  background-color: #BE185D;
   color: #FFFFFF;
   box-shadow: 0 6px 18px rgba(244, 114, 182, 0.26);
 }
@@ -1409,53 +1421,82 @@
 
 /* Tier 2 Lightweight User Chat Bubbles (no backdrop-filter during 50ms streaming) */
 :root[data-liquid-glass="on"] .kora-bubble-user-tinted {
-  background-color: rgba(41, 182, 246, 0.16);
+  background-color: var(--kora-accent-soft);
   background-image: linear-gradient(
     145deg var(--in-oklab),
     rgba(255, 255, 255, 0.28) 0%,
-    rgba(56, 189, 248, 0.05) 55%,
+    color-mix(in oklab, var(--kora-accent) 8%, transparent) 55%,
     transparent 100%
   );
-  border: 1px solid rgba(41, 182, 246, 0.38);
+  border: 1px solid var(--kora-accent-border);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.40),
     var(--lg-shadow-t2);
 }
 
 .dark[data-liquid-glass="on"] .kora-bubble-user-tinted {
-  background-color: rgba(244, 114, 182, 0.15);
+  background-color: var(--kora-accent-soft);
   background-image: linear-gradient(
     145deg var(--in-oklab),
     rgba(255, 255, 255, 0.10) 0%,
-    rgba(244, 114, 182, 0.05) 55%,
+    color-mix(in oklab, var(--kora-accent) 8%, transparent) 55%,
     transparent 100%
   );
-  border: 1px solid rgba(244, 114, 182, 0.32);
+  border: 1px solid var(--kora-accent-border);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.22),
     var(--lg-shadow-t2);
 }
 
 :root[data-liquid-glass="on"] .kora-bubble-user-solid {
-  background-color: rgba(2, 132, 199, 0.90);
+  background-color: rgba(3, 105, 161, 0.95);
   background-image: linear-gradient(
     160deg var(--in-oklab),
-    rgba(255, 255, 255, 0.26) 0%,
-    rgba(41, 182, 246, 0.08) 55%,
-    rgba(15, 23, 42, 0.08) 100%
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(2, 132, 199, 0.08) 55%,
+    rgba(15, 23, 42, 0.10) 100%
   );
   border: 1px solid rgba(255, 255, 255, 0.32);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.44),
-    0 8px 22px -8px rgba(41, 182, 246, 0.46);
+    0 8px 22px -8px rgba(3, 105, 161, 0.46);
+  color: #FFFFFF;
+}
+
+:root:not(.dark)[data-liquid-glass="on"][data-palette="plana"] .kora-bubble-user-solid {
+  background-color: rgba(190, 24, 93, 0.94);
+  background-image: linear-gradient(
+    160deg var(--in-oklab),
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(219, 39, 119, 0.08) 55%,
+    rgba(15, 23, 42, 0.10) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.44),
+    0 8px 22px -8px rgba(190, 24, 93, 0.46);
   color: #FFFFFF;
 }
 
 .dark[data-liquid-glass="on"] .kora-bubble-user-solid {
-  background-color: rgba(219, 39, 119, 0.86);
+  background-color: rgba(3, 105, 161, 0.92);
   background-image: linear-gradient(
     160deg var(--in-oklab),
-    rgba(255, 255, 255, 0.22) 0%,
+    rgba(255, 255, 255, 0.20) 0%,
+    rgba(56, 189, 248, 0.08) 55%,
+    rgba(15, 17, 23, 0.14) 100%
+  );
+  border: 1px solid rgba(125, 211, 252, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    0 8px 22px -8px rgba(56, 189, 248, 0.38);
+  color: #FFFFFF;
+}
+
+.dark[data-liquid-glass="on"][data-palette="plana"] .kora-bubble-user-solid {
+  background-color: rgba(190, 24, 93, 0.92);
+  background-image: linear-gradient(
+    160deg var(--in-oklab),
+    rgba(255, 255, 255, 0.20) 0%,
     rgba(244, 114, 182, 0.08) 55%,
     rgba(15, 17, 23, 0.14) 100%
   );

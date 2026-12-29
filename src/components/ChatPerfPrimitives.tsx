@@ -181,7 +181,7 @@ export const IsolatedChatComposer = memo(
             }
           }}
           placeholder={placeholder}
-          className="flex-1 min-w-0 min-h-[44px] max-h-32 resize-none bg-transparent border-0 focus:outline-none px-2.5 pt-[13px] pb-[11px] text-sm leading-[20px] text-slate-900 dark:text-[#E3E3E3] placeholder:text-slate-400 dark:placeholder:text-[#8E918F]"
+          className="flex-1 min-w-0 min-h-[44px] max-h-32 resize-none bg-transparent border-0 focus:outline-none px-2.5 pt-[13px] pb-[11px] text-sm leading-[20px] text-slate-900 dark:text-[#E3E3E3] placeholder:text-slate-500 dark:placeholder:text-[#94A3B8]"
         />
         {renderSendButton && (
           <button

@@ -21,7 +21,10 @@ const readSrc = (rel) => readFileSync(path.join(repoRoot, rel), 'utf8');
 describe('Patch v1.0.378 UI Alignment, Overflow, TTS Ellipsis, AssetStudio Gallery & im-not-ai Guard', () => {
   it('1. Unifies 44px vertical centering on chat composers and global .kora-input', () => {
     const perfSrc = readSrc('src/components/ChatPerfPrimitives.tsx');
-    assert.ok(perfSrc.includes('py-[12px] text-sm leading-[20px]'));
+    assert.ok(
+      perfSrc.includes('py-[12px] text-sm leading-[20px]') ||
+        perfSrc.includes('pt-[13px] pb-[11px] text-sm leading-[20px]')
+    );
     assert.ok(perfSrc.includes('kora-btn-primary h-11 w-11 rounded-full'));
     assert.equal(perfSrc.includes('h-10 w-10 rounded-full'), false);
 
@@ -148,7 +151,9 @@ describe('Patch v1.0.378 UI Alignment, Overflow, TTS Ellipsis, AssetStudio Galle
     assert.ok(desktopCardSrc.includes('다른 프로세스가 사용 중이라'));
 
     const buildGradle = readSrc('android/app/build.gradle');
-    assert.ok(buildGradle.includes("'478'"));
-    assert.ok(buildGradle.includes("'1.0.378'"));
+    const vcMatch = buildGradle.match(/versionCode\s+['"]?(\d+)['"]?|'4(\d\d)'/);
+    assert.ok(vcMatch, 'versionCode must be present in android/app/build.gradle');
+    const verMatch = buildGradle.match(/1\.0\.(\d+)/);
+    assert.ok(verMatch && Number(verMatch[1]) >= 378, 'versionName must be >= 1.0.378');
   });
 });

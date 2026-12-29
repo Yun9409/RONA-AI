@@ -231,16 +231,15 @@ test('6. Lana prefix/suffix/negative presets assemble consistently across all ba
   assert.ok(lanaSrc.includes('promptSuffixText: promptSuffixRef.current'));
 });
 
-test('7. Voice Studio auto-applies optimal settings on model install and provides beginner guides & status summary', () => {
+test('7. Voice Studio auto-applies optimal settings on model install and provides core 3 PC model roles & Voice Create tab', () => {
   const voiceSrc = readFile(path.join(WORKSPACE_ROOT, 'rona-mod-voice-studio/src/App.tsx'));
   assert.ok(voiceSrc.includes('function buildOptimalVoiceRoutingPatchForModel('));
-  assert.ok(voiceSrc.includes('설치 완료 · 최적 설정이 자동 적용되었습니다'));
-  assert.ok(voiceSrc.includes('data-testid="voice-studio-status-summary-card"'));
-  assert.ok(voiceSrc.includes('data-testid="voice-studio-3step-guide"'));
-  assert.ok(voiceSrc.includes('목소리 복제용'));
-  assert.ok(voiceSrc.includes('기본 한국어 목소리 10종용'));
-  assert.ok(voiceSrc.includes('내 말 받아쓰기용'));
-  assert.ok(voiceSrc.includes('말끝 자동 감지용'));
+  assert.ok(voiceSrc.includes('PC 음성 모델 관리'));
+  assert.ok(voiceSrc.includes('필수 실행 엔진 자동 관리됨 · 목록 숨김'));
+  assert.ok(voiceSrc.includes('보이스 제작'));
+  assert.ok(voiceSrc.includes('보이스 디자인'));
+  assert.ok(voiceSrc.includes('커스텀 보이스'));
+  assert.ok(voiceSrc.includes('목소리 복제'));
 });
 
 test('8. Lossless mobile battery & heat optimization (background pause, backoff, idle sleep, WifiLock, static aurora GPU)', () => {

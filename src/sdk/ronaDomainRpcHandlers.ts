@@ -1,6 +1,5 @@
 import {
   DEFAULT_KOREAN_VOICE_ROUTING,
-  type CharacterVoiceProfile,
 } from '@rona/core-ai';
 import { DEFAULT_MLKIT_GENAI_SETTINGS } from '../data/defaults';
 import {
@@ -16,6 +15,7 @@ import {
 } from '../data/koreanTagCsv';
 import type {
   CharacterCard,
+  CharacterVoiceProfile,
   EngineSettings,
   GroupWorldview,
   KoraCustomAgent,
@@ -126,8 +126,10 @@ import {
 import {
   cancelPcAudioInstall,
   deletePcVoiceBankEntry,
+  designVoiceViaPcServer,
   renamePcVoiceBankEntry,
   fetchPcAudioCatalog,
+  synthesizeCustomVoiceViaPcServer,
   fetchPcAudioInstallStatus,
   fetchPcAudioStatus,
   fetchPcVoiceBank,
@@ -901,6 +903,8 @@ export async function handleDomainExtensionRpc(
                 id: a.id,
                 name: a.name,
                 kind: a.category,
+                hiddenInUi: Boolean(a.hiddenInUi),
+                uiScope: a.uiScope,
                 description: a.description,
                 sizeHint: a.sizeHint,
                 sizeBytes: (a as unknown as { sizeBytes?: number }).sizeBytes,
@@ -1633,6 +1637,103 @@ export async function handleDomainExtensionRpc(
               : {}),
           },
         };
+      }
+
+      case 'voice.designVoice': {
+        if (!pcAllowed) {
+          return {
+            handled: true,
+            result: { ok: false, error: 'PC 서버가 연결되어 있지 않습니다.' },
+          };
+        }
+        const description = String(params.description || '').trim();
+        const text = String(params.text || '').trim();
+        if (!description) {
+          return { handled: true, result: { ok: false, error: '목소리 묘사를 입력해 주세요.' } };
+        }
+        if (!text) {
+          return { handled: true, result: { ok: false, error: '생성할 샘플 대사를 입력해 주세요.' } };
+        }
+        try {
+          const speed =
+            typeof params.speed === 'number' && Number.isFinite(params.speed)
+              ? Math.max(0.8, Math.min(1.2, params.speed))
+              : 1.0;
+          const res = await designVoiceViaPcServer(settings, {
+            description,
+            text,
+            speed,
+            language: typeof params.language === 'string' ? params.language : 'ko',
+          });
+          return {
+            handled: true,
+            result: {
+              ok: Boolean(res?.ok && res.audioBase64),
+              audioBase64: res?.audioBase64,
+              mimeType: res?.mimeType || 'audio/wav',
+              durationSec: res?.durationSec,
+              sampleRate: res?.sampleRate || 24000,
+              error: res?.error || res?.message,
+            },
+          };
+        } catch (err) {
+          return {
+            handled: true,
+            result: {
+              ok: false,
+              error: err instanceof Error ? err.message : '보이스 디자인 생성에 실패했습니다.',
+            },
+          };
+        }
+      }
+
+      case 'voice.synthesizeCustomVoice': {
+        if (!pcAllowed) {
+          return {
+            handled: true,
+            result: { ok: false, error: 'PC 서버가 연결되어 있지 않습니다.' },
+          };
+        }
+        const speaker = String(params.speaker || '').trim();
+        const text = String(params.text || '').trim();
+        if (!speaker) {
+          return { handled: true, result: { ok: false, error: '기본 화자를 선택해 주세요.' } };
+        }
+        if (!text) {
+          return { handled: true, result: { ok: false, error: '미리듣기 대사를 입력해 주세요.' } };
+        }
+        try {
+          const res = await synthesizeCustomVoiceViaPcServer(settings, {
+            speaker,
+            instruction:
+              typeof params.instruction === 'string' && params.instruction.trim()
+                ? params.instruction.trim()
+                : undefined,
+            text,
+            speed: typeof params.speed === 'number' && Number.isFinite(params.speed) ? params.speed : undefined,
+            language: typeof params.language === 'string' ? params.language : 'ko',
+          });
+          return {
+            handled: true,
+            result: {
+              ok: Boolean(res?.ok && res.audioBase64),
+              speaker: res?.speaker || speaker,
+              audioBase64: res?.audioBase64,
+              mimeType: res?.mimeType || 'audio/wav',
+              durationSec: res?.durationSec,
+              sampleRate: res?.sampleRate || 24000,
+              error: res?.error || res?.message,
+            },
+          };
+        } catch (err) {
+          return {
+            handled: true,
+            result: {
+              ok: false,
+              error: err instanceof Error ? err.message : '커스텀 보이스 합성에 실패했습니다.',
+            },
+          };
+        }
       }
 
       case 'voice.previewSpeak': {

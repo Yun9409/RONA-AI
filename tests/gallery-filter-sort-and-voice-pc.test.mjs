@@ -222,19 +222,20 @@ describe('갤러리 좌→우 행 우선 정렬 · 다중 필터 · 정렬 및 P
     );
   });
 
-  it('5) PC 보이스 스튜디오 2컬럼 데스크톱 레이아웃·PC 실행 환경 카드·세부 조정 및 금지 문구 미노출 검증', () => {
+  it('5) PC 보이스 스튜디오 2컬럼 데스크톱 레이아웃·PC 음성 모델 관리 카드·세부 조정 및 금지 문구 미노출 검증', () => {
     const voiceAppPath = path.join(workspaceRoot, 'rona-mod-voice-studio', 'src', 'App.tsx');
     const voiceManifestPath = path.join(workspaceRoot, 'rona-mod-voice-studio', 'manifest.json');
     const galleryViewPath = path.join(repoRoot, 'src', 'components', 'UnifiedGalleryView.tsx');
 
     const voiceSrc = readFileSync(voiceAppPath, 'utf8');
-    assert.ok(voiceSrc.includes('lg:max-w-6xl'), '데스크톱 와이드 컨테이너가 적용되어야 합니다.');
+    assert.ok(voiceSrc.includes('max-w-6xl'), '데스크톱 와이드 컨테이너가 적용되어야 합니다.');
     assert.ok(voiceSrc.includes('data-testid="voice-studio-desktop-grid"'));
-    assert.ok(voiceSrc.includes('data-testid="voice-studio-left-panel"'));
-    assert.ok(voiceSrc.includes('data-testid="voice-studio-right-panel"'));
+    assert.ok(voiceSrc.includes('items-stretch'));
     assert.ok(voiceSrc.includes('data-testid="voice-studio-character-panel"'));
     assert.ok(voiceSrc.includes('data-testid="voice-studio-bank-panel"'));
     assert.ok(voiceSrc.includes('data-testid="voice-studio-pc-env-card"'));
+    assert.ok(voiceSrc.includes('PC 음성 모델 관리'));
+    assert.ok(voiceSrc.includes('필수 실행 엔진 자동 관리됨 · 목록 숨김'));
     assert.ok(voiceSrc.includes('data-testid="voice-studio-preview-panel"'));
     assert.ok(voiceSrc.includes('data-testid="voice-studio-waveform"'));
     assert.ok(voiceSrc.includes('data-testid="voice-studio-tuning-panel"'));

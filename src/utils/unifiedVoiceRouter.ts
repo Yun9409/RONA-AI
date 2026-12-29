@@ -3,7 +3,6 @@ import {
   extractKoreanSpeakableText,
   sanitizeVoiceRoutingConfig,
   splitKoreanSpeakableChunks,
-  type CharacterVoiceProfile,
   type ElevenLabsModelChoice,
   type SpeechQuoteFilterChoice,
   type SttProviderChoice,
@@ -16,6 +15,7 @@ import {
 } from './elevenLabsV4';
 import type {
   CharacterCard,
+  CharacterVoiceProfile,
   ChatEmotionState,
   EngineSettings,
   LocalModel,
@@ -164,6 +164,8 @@ export interface ResolvedTtsRoute {
   voiceBankId?: string;
   localVoiceBlobId?: string;
   promptText?: string;
+  customVoiceSpeaker?: string;
+  customVoiceInstruction?: string;
   supertonicSpeakerId: number;
   supertonicSteps: number;
   elevenLabsVoiceId?: string;
@@ -183,6 +185,7 @@ const PC_STT_CHOICES = new Set<SttProviderChoice>([
 ]);
 
 const PC_KOREAN_NORMALIZED_ROUTES = new Set<string>([
+  'pc_qwen3_tts_clone',
   'pc_supertonic3_ko',
   'pc_zonos3_clone',
   'pc_external_clone',
@@ -193,6 +196,7 @@ export function shouldNormalizeKoreanTextForPcRoute(route: string): boolean {
 }
 
 const PC_TTS_CHOICES = new Set<TtsProviderChoice>([
+  'pc_qwen3_tts_clone',
   'pc_zonos3_clone',
   'pc_supertonic3_ko',
   'pc_external_clone',
@@ -205,7 +209,11 @@ export function getEffectiveVoiceRouting(settings: EngineSettings): VoiceRouting
   );
   const rawProvider = raw?.ttsProvider;
   const ttsProvider: TtsProviderChoice =
-    rawProvider === 'ondevice_zonos3_clone' ? 'ondevice_zonos3_clone' : sanitized.ttsProvider;
+    rawProvider === 'pc_qwen3_tts_clone'
+      ? 'pc_qwen3_tts_clone'
+      : rawProvider === 'ondevice_zonos3_clone'
+        ? 'ondevice_zonos3_clone'
+        : sanitized.ttsProvider;
   const minStreamCharsBeforeTts =
     typeof raw?.minStreamCharsBeforeTts === 'number' && Number.isFinite(raw.minStreamCharsBeforeTts)
       ? Math.max(0, Math.min(400, Math.round(raw.minStreamCharsBeforeTts)))
@@ -383,11 +391,27 @@ export function resolveEffectiveTtsRoute(
   const sherpa = nativeAndroid ? env.sherpaStatus : null;
   const zonos = nativeAndroid ? env.zonosStatus : null;
   const androidZonosReady = Boolean(nativeAndroid && (zonos?.ready || zonos?.installed));
+  const pcQwen3Available = Boolean(
+    allowPc &&
+      (!pcStatus ||
+        pcStatus.engines?.tts?.qwen3_tts_clone?.available ||
+        (pcStatus.tts?.provider === 'qwen3_tts_clone' && pcStatus.tts?.available))
+  );
   const pcZonosAvailable = Boolean(
     allowPc &&
       (!pcStatus ||
         pcStatus.engines?.tts?.zonos3_clone?.available ||
         (pcStatus.tts?.provider === 'zonos3_clone' && pcStatus.tts?.available))
+  );
+
+  const customVoiceSpeaker = profile?.customVoiceSpeaker?.trim() || undefined;
+  const customVoiceInstruction = profile?.customVoiceInstruction?.trim() || undefined;
+  const hasCustomVoice = Boolean(
+    customVoiceSpeaker &&
+      (profile?.mode === 'custom_voice' ||
+        (profile?.mode !== 'cloned_voice' &&
+          profile?.mode !== 'elevenlabs_direct' &&
+          profile?.mode !== 'preset_voice'))
   );
 
   const voiceBankId = profile?.voiceBankId?.trim() || undefined;
@@ -428,6 +452,8 @@ export function resolveEffectiveTtsRoute(
     voiceBankId,
     localVoiceBlobId,
     promptText: profile?.promptText,
+    customVoiceSpeaker: hasCustomVoice ? customVoiceSpeaker : undefined,
+    customVoiceInstruction: hasCustomVoice ? customVoiceInstruction : undefined,
     supertonicSpeakerId,
     supertonicSteps,
     elevenLabsVoiceId,
@@ -443,6 +469,19 @@ export function resolveEffectiveTtsRoute(
     cfg.elevenLabsVoiceName?.trim() ||
     character?.name?.trim() ||
     '';
+
+  // 캐릭터에 Qwen3-TTS 커스텀 보이스 화자·지시문이 지정된 경우 PC 서버 커스텀 보이스 경로로 최우선 라우팅
+  if (hasCustomVoice && customVoiceSpeaker) {
+    return {
+      ...baseMeta,
+      route: 'pc_qwen3_tts_clone',
+      usesPcServer: true,
+      pcProvider: 'qwen3_tts_clone',
+      customVoiceSpeaker,
+      customVoiceInstruction,
+      label: `PC Qwen3-TTS 커스텀 보이스 · ${customVoiceSpeaker}`,
+    };
+  }
 
   // 캐릭터 또는 전역에서 ElevenLabs 직접 합성이 선택된 경우 최우선 라우팅 (기본 시스템 TTS 추락 차단)
   const explicitElevenLabs =
@@ -487,7 +526,10 @@ export function resolveEffectiveTtsRoute(
   }
 
   // 명시적 모바일 온디바이스 ZONOS3-Mini 복제 선택 시 최우선 (캐릭터에 로컬 음성이 없고 PC 보이스만 연결된 경우 PC 우선)
-  if (choice === 'ondevice_zonos3_clone' && !(voiceBankId && !localVoiceBlobId && pcZonosAvailable)) {
+  if (
+    choice === 'ondevice_zonos3_clone' &&
+    !(voiceBankId && !localVoiceBlobId && (pcQwen3Available || pcZonosAvailable))
+  ) {
     return {
       ...baseMeta,
       route: 'ondevice_zonos3_clone',
@@ -496,8 +538,28 @@ export function resolveEffectiveTtsRoute(
     };
   }
 
-  // PC 서버가 연결되어 있고 사용자가 명시적으로 PC 보이스 클로닝을 선택한 경우 PC 합성을 최우선으로 라우팅
+  // PC 서버가 연결되어 있고 사용자가 명시적으로 PC Qwen3-TTS 1.7B 보이스 클로닝을 선택한 경우 최우선 라우팅
+  if (choice === 'pc_qwen3_tts_clone' && allowPc) {
+    return {
+      ...baseMeta,
+      route: 'pc_qwen3_tts_clone',
+      usesPcServer: true,
+      pcProvider: 'qwen3_tts_clone',
+      label: voiceLabelName ? `PC Qwen3-TTS 1.7B 복제 · ${voiceLabelName}` : 'PC Qwen3-TTS 1.7B 복제 음성',
+    };
+  }
+
+  // PC 서버가 연결되어 있고 사용자가 명시적으로 구 PC ZONOS3 복제를 선택한 경우 PC 합성을 최우선으로 라우팅
   if (choice === 'pc_zonos3_clone' && allowPc) {
+    if (pcStatus?.engines?.tts?.qwen3_tts_clone?.available && !pcStatus?.engines?.tts?.zonos3_clone?.available) {
+      return {
+        ...baseMeta,
+        route: 'pc_qwen3_tts_clone',
+        usesPcServer: true,
+        pcProvider: 'qwen3_tts_clone',
+        label: voiceLabelName ? `PC Qwen3-TTS 1.7B 복제 · ${voiceLabelName}` : 'PC Qwen3-TTS 1.7B 복제 음성',
+      };
+    }
     return {
       ...baseMeta,
       route: 'pc_zonos3_clone',
@@ -507,8 +569,17 @@ export function resolveEffectiveTtsRoute(
     };
   }
 
-  // 명시적 복제 보이스 선택 시: PC ZONOS3 가용 시 PC 우선 -> PC 미연결/꺼짐 + 안드로이드 ZONOS3 준비 시 휴대폰 단독 복제
-  if (choice === 'pc_zonos3_clone' || profile?.mode === 'cloned_voice') {
+  // 명시적 복제 보이스 선택 시: PC Qwen3-TTS 1.7B 최우선 -> 구 PC ZONOS3 -> 안드로이드 온디바이스 ZONOS3
+  if (choice === 'pc_qwen3_tts_clone' || choice === 'pc_zonos3_clone' || profile?.mode === 'cloned_voice') {
+    if (pcQwen3Available) {
+      return {
+        ...baseMeta,
+        route: 'pc_qwen3_tts_clone',
+        usesPcServer: true,
+        pcProvider: 'qwen3_tts_clone',
+        label: voiceLabelName ? `PC Qwen3-TTS 1.7B 복제 · ${voiceLabelName}` : 'PC Qwen3-TTS 1.7B 복제 음성',
+      };
+    }
     if (pcZonosAvailable) {
       return {
         ...baseMeta,
@@ -544,10 +615,17 @@ export function resolveEffectiveTtsRoute(
     }
     return {
       ...baseMeta,
-      route: 'pc_zonos3_clone',
+      route: choice === 'pc_zonos3_clone' ? 'pc_zonos3_clone' : 'pc_qwen3_tts_clone',
       usesPcServer: true,
-      pcProvider: 'zonos3_clone',
-      label: voiceLabelName ? `PC ZONOS3-Mini 복제 · ${voiceLabelName}` : 'PC ZONOS3-Mini 복제 음성',
+      pcProvider: choice === 'pc_zonos3_clone' ? 'zonos3_clone' : 'qwen3_tts_clone',
+      label:
+        choice === 'pc_zonos3_clone'
+          ? voiceLabelName
+            ? `PC ZONOS3-Mini 복제 · ${voiceLabelName}`
+            : 'PC ZONOS3-Mini 복제 음성'
+          : voiceLabelName
+            ? `PC Qwen3-TTS 1.7B 복제 · ${voiceLabelName}`
+            : 'PC Qwen3-TTS 1.7B 복제 음성',
     };
   }
   if (choice === 'pc_supertonic3_ko') {
@@ -597,7 +675,16 @@ export function resolveEffectiveTtsRoute(
   if (allowPc) {
     const pcEngines = pcStatus?.engines?.tts;
     if (hasClonedVoice) {
-      if (!pcStatus || pcEngines?.zonos3_clone?.available) {
+      if (!pcStatus || pcEngines?.qwen3_tts_clone?.available) {
+        return {
+          ...baseMeta,
+          route: 'pc_qwen3_tts_clone',
+          usesPcServer: true,
+          pcProvider: 'qwen3_tts_clone',
+          label: voiceLabelName ? `PC Qwen3-TTS 1.7B 복제 · ${voiceLabelName}` : 'PC Qwen3-TTS 1.7B 복제 음성',
+        };
+      }
+      if (pcEngines?.zonos3_clone?.available) {
         return {
           ...baseMeta,
           route: 'pc_zonos3_clone',
@@ -623,6 +710,15 @@ export function resolveEffectiveTtsRoute(
           label: voiceLabelName ? `일레븐랩스 · ${voiceLabelName}` : '일레븐랩스 실시간 합성',
         };
       }
+    }
+    if (pcEngines?.qwen3_tts_clone?.available) {
+      return {
+        ...baseMeta,
+        route: 'pc_qwen3_tts_clone',
+        usesPcServer: true,
+        pcProvider: 'qwen3_tts_clone',
+        label: voiceLabelName ? `PC Qwen3-TTS 1.7B 복제 · ${voiceLabelName}` : 'PC Qwen3-TTS 1.7B 복제 음성',
+      };
     }
     if (!pcStatus || pcEngines?.supertonic3_ko?.available) {
       return {
@@ -1268,9 +1364,12 @@ async function synthesizeAndPlaySingleText(
       (tagStrippedText ? inferEmotionFromTextFallback(tagStrippedText, showSensitive) : null)
     : null;
 
-  // Optional per-character emotion voice sample override (do NOT hijack explicit elevenlabs_direct mode)
+  // Optional per-character emotion voice sample override (do NOT hijack explicit elevenlabs_direct or custom_voice mode)
   const emotionSample =
-    activeEmotion && character?.voiceProfile?.mode !== 'elevenlabs_direct'
+    activeEmotion &&
+    character?.voiceProfile?.mode !== 'elevenlabs_direct' &&
+    character?.voiceProfile?.mode !== 'custom_voice' &&
+    !character?.voiceProfile?.customVoiceSpeaker
       ? resolveEmotionVoiceSample(character, activeEmotion.key, { showSensitiveContent: showSensitive })
       : null;
   const effectiveCharacter = emotionSample
@@ -1367,7 +1466,9 @@ async function synthesizeAndPlaySingleText(
   if (!speakable) return;
 
   const maxSingleChunkChars =
-    resolved.route === 'ondevice_zonos3_clone' || resolved.route === 'pc_zonos3_clone'
+    resolved.route === 'ondevice_zonos3_clone' ||
+    resolved.route === 'pc_qwen3_tts_clone' ||
+    resolved.route === 'pc_zonos3_clone'
       ? 160
       : 200;
   const prosodySegments = splitTextWithProsodyPauses(speakable, {
@@ -1391,6 +1492,9 @@ async function synthesizeAndPlaySingleText(
   const allowPcNow = canUsePcAudioServerForTts(settings, cfg.ttsProvider);
   const explicitCloned =
     effectiveCharacter?.voiceProfile?.mode === 'cloned_voice' ||
+    effectiveCharacter?.voiceProfile?.mode === 'custom_voice' ||
+    Boolean(resolved.customVoiceSpeaker) ||
+    cfg.ttsProvider === 'pc_qwen3_tts_clone' ||
     cfg.ttsProvider === 'pc_zonos3_clone' ||
     cfg.ttsProvider === 'ondevice_zonos3_clone' ||
     cfg.ttsProvider === 'pc_external_clone';
@@ -1513,9 +1617,15 @@ async function synthesizeAndPlaySingleText(
                   {
                     text: pcText,
                     provider: resolved.pcProvider,
-                    voiceId: effVoiceId,
-                    referenceAudioBase64: effRefBase64,
-                    promptText: pcVoiceState.promptText,
+                    voiceId: resolved.customVoiceSpeaker ? undefined : effVoiceId,
+                    referenceAudioBase64: resolved.customVoiceSpeaker ? undefined : effRefBase64,
+                    promptText: resolved.customVoiceSpeaker ? undefined : pcVoiceState.promptText,
+                    ...(resolved.customVoiceSpeaker
+                      ? {
+                          customSpeaker: resolved.customVoiceSpeaker,
+                          customInstruction: resolved.customVoiceInstruction,
+                        }
+                      : {}),
                     rate: resolved.speed,
                     speakerId: resolved.supertonicSpeakerId,
                     steps: resolved.supertonicSteps,
@@ -1597,7 +1707,7 @@ async function synthesizeAndPlaySingleText(
     if (explicitCloned) {
       if (pcFailureReason) {
         throw new Error(
-          `PC 목소리 합성에 실패했습니다. PC 연결과 ZONOS3-Mini 설치 상태를 확인해 주세요 · ${pcFailureReason}`
+          `PC 목소리 합성에 실패했습니다. PC 연결과 Qwen3-TTS 모델 설치 상태를 확인해 주세요 · ${pcFailureReason}`
         );
       }
       throw new Error(

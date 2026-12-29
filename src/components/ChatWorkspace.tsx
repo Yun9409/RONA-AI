@@ -2307,8 +2307,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         activeChar.voiceProfile?.quoteFilter && activeChar.voiceProfile.quoteFilter !== 'inherit'
           ? activeChar.voiceProfile.quoteFilter
           : voiceCfgForRun.quoteFilter;
+      const isCustomVoiceChar =
+        activeChar.voiceProfile?.mode === 'custom_voice' ||
+        Boolean(activeChar.voiceProfile?.customVoiceSpeaker?.trim());
       const isOnDeviceZonosLikely =
         isNativeAndroidApp() &&
+        !isCustomVoiceChar &&
+        voiceCfgForRun.ttsProvider !== 'pc_qwen3_tts_clone' &&
         (activeChar.voiceProfile?.mode === 'cloned_voice' ||
           Boolean(activeChar.voiceProfile?.localVoiceBlobId) ||
           voiceCfgForRun.ttsProvider === 'ondevice_zonos3_clone' ||

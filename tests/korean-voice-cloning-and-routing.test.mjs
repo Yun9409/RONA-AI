@@ -210,13 +210,13 @@ describe('Stage 3: ML Kit 독립형 한국어 통합 음성 라우터 · 클로�
     assert.equal(presetTtsDecision.route, 'pc_supertonic3_ko');
 
     // 명시적 cloned_voice 캐릭터(비-Android + PC 격리 + ElevenLabs 미설정):
-    // 무단 기본 기계음 폴백을 막기 위해 route는 pc_zonos3_clone을 유지하되 실행 시 오류를 던지고 PC fetch는 0건이어야 함
+    // 무단 기본 기계음 폴백을 막기 위해 route는 pc_qwen3_tts_clone을 유지하되 실행 시 오류를 던지고 PC fetch는 0건이어야 함
     const clonedTtsDecision = resolveEffectiveTtsRoute(
       cloudSettings,
       { id: 'c1', name: '아리아', voiceProfile: { mode: 'cloned_voice', voiceBankId: 'v_aria' } },
       { isNativeAndroid: false }
     );
-    assert.equal(clonedTtsDecision.route, 'pc_zonos3_clone');
+    assert.equal(clonedTtsDecision.route, 'pc_qwen3_tts_clone');
 
     await assert.rejects(
       () =>

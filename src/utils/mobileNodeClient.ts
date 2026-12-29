@@ -114,8 +114,11 @@ export interface PcAudioCatalogArtifact {
   name: string;
   category: 'runtime' | 'stt' | 'tts' | 'vad';
   recommended: boolean;
+  hiddenInUi?: boolean;
+  uiScope?: 'main' | 'voice_create' | 'runtime';
   description: string;
   sizeHint: string;
+  sizeBytes?: number;
   installed: boolean;
   targetPath: string;
 }
@@ -802,6 +805,7 @@ export function synthesizeSpeechViaPcServer(
     promptText?: string;
     provider?: string;
     rate?: number;
+    speed?: number;
     speakerId?: number;
     steps?: number;
     readNarration?: boolean;
@@ -809,6 +813,8 @@ export function synthesizeSpeechViaPcServer(
     emotion?: string;
     emotionIntensity?: number;
     prosodyPause?: boolean;
+    customSpeaker?: string;
+    customInstruction?: string;
   },
   signal?: AbortSignal
 ): Promise<{
@@ -825,6 +831,65 @@ export function synthesizeSpeechViaPcServer(
     method: 'POST',
     body: JSON.stringify(req),
     timeoutMs: 120_000,
+    ...(signal ? { signal } : {}),
+  });
+}
+
+export function designVoiceViaPcServer(
+  settings: PcConnSettings,
+  req: {
+    description: string;
+    text: string;
+    speed?: number;
+    language?: string;
+  },
+  signal?: AbortSignal
+): Promise<{
+  ok: boolean;
+  audioBase64?: string;
+  mimeType?: string;
+  durationSec?: number;
+  sampleRate?: number;
+  engine?: string;
+  error?: string;
+  message?: string;
+}> {
+  return serverJson(settings, '/api/audio/voice-design', {
+    method: 'POST',
+    body: JSON.stringify(req),
+    timeoutMs: 180_000,
+    ...(signal ? { signal } : {}),
+  });
+}
+
+export function synthesizeCustomVoiceViaPcServer(
+  settings: PcConnSettings,
+  req: {
+    speaker: string;
+    instruction?: string;
+    text: string;
+    speed?: number;
+    language?: string;
+    readNarration?: boolean;
+  },
+  signal?: AbortSignal
+): Promise<{
+  ok: boolean;
+  provider?: string;
+  engine?: string;
+  speaker?: string;
+  audioBase64?: string;
+  mimeType?: string;
+  durationSec?: number;
+  sampleRate?: number;
+  chunksSynthesized?: number;
+  error?: string;
+  message?: string;
+}> {
+  return serverJson(settings, '/api/audio/custom-voice', {
+    method: 'POST',
+    body: JSON.stringify(req),
+    timeoutMs: 180_000,
     ...(signal ? { signal } : {}),
   });
 }

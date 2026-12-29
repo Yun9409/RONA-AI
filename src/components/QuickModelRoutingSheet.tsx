@@ -254,7 +254,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
     const usePc = pcConfigured && !externalApiActive;
     flashNotice(
       usePc
-        ? 'PC 한국어 음성 최적 구성을 적용했습니다 · Qwen3-ASR · ZONOS3-Mini / Supertonic-3'
+        ? 'PC 한국어 음성 최적 구성을 적용했습니다 · Qwen3-TTS 1.7B · Qwen3-ASR'
         : '모바일 한국어 음성 최적 구성을 적용했습니다 · Zipformer 한국어 · Supertonic-3'
     );
   };
@@ -938,9 +938,11 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                   className="kora-input min-h-[40px] w-full px-3 rounded-xl text-xs font-medium text-slate-900 dark:text-[#E3E3E3]"
                 >
                   <option value="auto_korean_best">음성 합성 · 한국어 자동 최적</option>
+                  <option value="pc_qwen3_tts_clone">PC Qwen3-TTS 1.7B 보이스 클로닝</option>
                   <option value="pc_zonos3_clone">PC ZONOS3-Mini 보이스 클로닝</option>
                   <option value="pc_supertonic3_ko">PC Supertonic-3 한국어</option>
                   <option value="pc_external_clone">PC 외부 클로닝 서버</option>
+                  <option value="ondevice_zonos3_clone">모바일 ZONOS3-Mini 보이스 클로닝</option>
                   <option value="ondevice_supertonic3_ko">모바일 Supertonic-3 한국어</option>
                   <option value="elevenlabs_direct">ElevenLabs 직접 합성</option>
                   <option value="mlkit_system">시스템 음성 합성</option>

@@ -908,6 +908,8 @@ export function buildRonaBootstrapScript(options: {
       openVoicesFolder: function () { return sendRpc('voice.openVoicesFolder'); },
       getRouting: function () { return sendRpc('voice.getRouting'); },
       updateRouting: function (patch) { return sendRpc('voice.updateRouting', patch || {}); },
+      designVoice: function (payload) { return sendRpc('voice.designVoice', payload || {}); },
+      synthesizeCustomVoice: function (payload) { return sendRpc('voice.synthesizeCustomVoice', payload || {}); },
       previewSpeak: function (payload) { return sendRpc('voice.previewSpeak', payload || {}); },
       stopSpeak: function () { return sendRpc('voice.stopSpeak'); },
       listCharacters: function () { return sendRpc('voice.listCharacters'); },

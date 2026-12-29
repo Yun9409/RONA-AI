@@ -81,7 +81,7 @@ describe('모바일 홈 6칸 고정·스퀘어클 아이콘 통일·런처 직�
     assert.ok(launcherSrc.includes('업데이트 (${updateCount})'));
   });
 
-  it('4) 모바일 보이스 스튜디오는 실행 위치 선택·기기별 모델 분리·데스크톱 전용 경로·접이식 모델 관리·중복 제거를 충족한다', () => {
+  it('4) 모바일 보이스 스튜디오는 실행 위치 선택·기기별 모델 분리·PC 핵심 3종 모델 관리·중복 제거를 충족한다', () => {
     const voiceAppPath = path.join(workspaceRoot, 'rona-mod-voice-studio', 'src', 'App.tsx');
     const voiceSrc = readFileSync(voiceAppPath, 'utf8');
 
@@ -89,22 +89,14 @@ describe('모바일 홈 6칸 고정·스퀘어클 아이콘 통일·런처 직�
     assert.ok(voiceSrc.includes('data-testid="voice-studio-execution-target"'));
     assert.ok(voiceSrc.includes('목소리 생성 위치'));
     assert.ok(voiceSrc.includes('이 폰에서 생성'));
-    assert.ok(voiceSrc.includes('폰 자체 기능으로 오프라인에서도 바로 목소리를 만듭니다.'));
     assert.ok(voiceSrc.includes('연결된 PC에서 생성'));
-    assert.ok(voiceSrc.includes('연결된 PC의 성능으로 더 빠르게 목소리를 만듭니다.'));
 
-    // 모바일 온디바이스 전용 카드 및 접이식 모델 관리 + 1줄 역할 설명
+    // 모바일 온디바이스 전용 카드 및 PC 핵심 3종 모델 관리 + 1줄 역할 설명
     assert.ok(voiceSrc.includes('data-testid="voice-studio-device-env-card"'));
-    assert.ok(voiceSrc.includes('data-testid="voice-studio-engine-models-accordion"'));
-    assert.ok(voiceSrc.includes('음성 엔진 · 모델 관리'));
+    assert.ok(voiceSrc.includes('data-testid="voice-studio-pc-env-card"'));
+    assert.ok(voiceSrc.includes('PC 음성 모델 관리'));
+    assert.ok(voiceSrc.includes('필수 실행 엔진 자동 관리됨 · 목록 숨김'));
     assert.ok(voiceSrc.includes('describeVoiceModelRole'));
-    assert.ok(voiceSrc.includes('audio.cpp'));
-    assert.ok(voiceSrc.includes('sherpa'));
-    assert.ok(voiceSrc.includes('silero'));
-
-    // Windows 경로 및 폴더 열기 버튼은 PC 데스크톱 앱(isDesktopApp)에서만 노출
-    assert.ok(voiceSrc.includes('isDesktopApp && pcBankFolderPath'));
-    assert.ok(voiceSrc.includes('isDesktopApp && model.path'));
 
     // 중복 '문장 읽어보기' 카드 제거 확인 (버튼 UI에 1회만 존재)
     const speakBtnMatches = voiceSrc.match(/<span>문장 읽어보기<\/span>/g) || [];

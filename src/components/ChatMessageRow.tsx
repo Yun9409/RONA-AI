@@ -306,9 +306,14 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
           role="menu"
           aria-label="메시지 메뉴"
           data-testid="chat-message-action-bar"
-          style={menuPosStyle}
+          style={{
+            ...menuPosStyle,
+            backgroundColor: 'color-mix(in srgb, var(--kora-surface-modal) 68%, var(--kora-bg) 32%)',
+            backdropFilter: 'blur(28px) saturate(185%)',
+            WebkitBackdropFilter: 'blur(28px) saturate(185%)',
+          }}
           onClick={(e) => e.stopPropagation()}
-          className="kora-glass-modal z-[120] min-w-[188px] rounded-2xl p-1.5 flex flex-col gap-0.5 overflow-y-auto text-[var(--kora-text)]"
+          className="kora-glass-modal backdrop-blur-2xl border border-[var(--kora-border-strong)] shadow-2xl z-[120] min-w-[188px] rounded-2xl p-1.5 flex flex-col gap-0.5 overflow-y-auto text-[var(--kora-text)]"
         >
           {!isUser && idx === 0 && totalGreetingsCount > 1 && (
             <div className="flex items-center justify-between gap-1 pb-1 mb-1 border-b border-[var(--kora-border)]">

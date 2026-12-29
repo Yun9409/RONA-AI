@@ -1262,6 +1262,7 @@ export type RonaVoiceSttProvider =
 
 export type RonaVoiceTtsProvider =
   | 'auto_korean_best'
+  | 'pc_qwen3_tts_clone'
   | 'pc_zonos3_clone'
   | 'ondevice_zonos3_clone'
   | 'pc_supertonic3_ko'
@@ -1285,13 +1286,26 @@ export type RonaSpeechQuoteFilterChoice = 'none' | 'double' | 'single' | 'both';
 
 export type RonaExternalCloneApiFormat = 'openai_speech' | 'gpt_sovits_v2' | 'cosyvoice';
 
+export type RonaQwen3CustomVoiceSpeaker =
+  | 'Sohee'
+  | 'Serena'
+  | 'Vivian'
+  | 'Ryan'
+  | 'Aiden'
+  | 'Ono_Anna'
+  | 'Dylan'
+  | 'Eric'
+  | 'Uncle_Fu';
+
 export interface RonaCharacterVoiceProfile {
-  mode: 'inherit' | 'cloned_voice' | 'preset_voice' | 'elevenlabs_direct';
+  mode: 'inherit' | 'cloned_voice' | 'preset_voice' | 'custom_voice' | 'elevenlabs_direct';
   voiceBankId?: string;
   localVoiceBlobId?: string;
   sampleLabel?: string;
   promptText?: string;
   supertonicSpeakerId?: number;
+  customVoiceSpeaker?: RonaQwen3CustomVoiceSpeaker | string;
+  customVoiceInstruction?: string;
   elevenLabsVoiceId?: string;
   elevenLabsModelId?: RonaElevenLabsModelChoice;
   speed?: number;
@@ -1353,6 +1367,8 @@ export interface RonaVoiceModelArtifact {
   id: string;
   name: string;
   kind?: string;
+  hiddenInUi?: boolean;
+  uiScope?: 'main' | 'voice_create' | 'runtime';
   description?: string;
   sizeHint?: string;
   sizeBytes?: number;
@@ -2239,6 +2255,34 @@ export interface RonaSdk {
     openVoicesFolder: () => Promise<{ ok: boolean; folderPath?: string; error?: string }>;
     getRouting: () => Promise<RonaVoiceRoutingConfig>;
     updateRouting: (patch: Partial<RonaVoiceRoutingConfig>) => Promise<RonaVoiceRoutingConfig>;
+    designVoice?: (payload: {
+      description: string;
+      text: string;
+      speed?: number;
+      language?: string;
+    }) => Promise<{
+      ok: boolean;
+      audioBase64?: string;
+      mimeType?: string;
+      durationSec?: number;
+      sampleRate?: number;
+      error?: string;
+    }>;
+    synthesizeCustomVoice?: (payload: {
+      speaker: string;
+      instruction?: string;
+      text: string;
+      speed?: number;
+      language?: string;
+    }) => Promise<{
+      ok: boolean;
+      speaker?: string;
+      audioBase64?: string;
+      mimeType?: string;
+      durationSec?: number;
+      sampleRate?: number;
+      error?: string;
+    }>;
     previewSpeak: (payload: {
       text?: string;
       characterId?: string;

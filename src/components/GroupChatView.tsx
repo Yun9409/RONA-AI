@@ -1218,8 +1218,13 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       speaker.voiceProfile?.quoteFilter && speaker.voiceProfile.quoteFilter !== 'inherit'
         ? speaker.voiceProfile.quoteFilter
         : groupVoiceCfg.quoteFilter;
+    const isGroupCustomVoiceChar =
+      speaker.voiceProfile?.mode === 'custom_voice' ||
+      Boolean(speaker.voiceProfile?.customVoiceSpeaker?.trim());
     const isGroupOnDeviceZonosLikely =
       isNativeAndroidApp() &&
+      !isGroupCustomVoiceChar &&
+      groupVoiceCfg.ttsProvider !== 'pc_qwen3_tts_clone' &&
       (speaker.voiceProfile?.mode === 'cloned_voice' ||
         Boolean(speaker.voiceProfile?.localVoiceBlobId) ||
         groupVoiceCfg.ttsProvider === 'ondevice_zonos3_clone' ||

@@ -26,10 +26,10 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
   const canQueryPc = canAccessPcVoiceStudio(settings);
 
   const [statusBadges, setStatusBadges] = useState({
+    pcQwen3Ready: false,
     zonosInstalled: false,
     supertonicInstalled: false,
     asrInstalled: false,
-    pcZonosReady: false,
   });
 
   useEffect(() => {
@@ -38,9 +38,12 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
       void fetchPcAudioStatus(settings)
         .then((st) => {
           if (!alive) return;
+          const qwen3Meta = (st as unknown as { qwen3Tts?: { baseInstalled?: boolean } })?.qwen3Tts;
           setStatusBadges((prev) => ({
             ...prev,
-            pcZonosReady: Boolean(st?.engines?.tts?.zonos3_clone?.available),
+            pcQwen3Ready: Boolean(
+              st?.engines?.tts?.qwen3_tts_clone?.available || qwen3Meta?.baseInstalled
+            ),
             supertonicInstalled:
               prev.supertonicInstalled || Boolean(st?.engines?.tts?.supertonic3_ko?.available),
             asrInstalled:
@@ -134,13 +137,17 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
             <div className="flex flex-wrap gap-1.5">
               {[
                 {
-                  name: 'ZONOS3-Mini',
-                  ready: statusBadges.zonosInstalled || statusBadges.pcZonosReady,
+                  name: 'Qwen3-TTS 1.7B',
+                  ready: statusBadges.pcQwen3Ready,
                 },
-                {
-                  name: 'Supertonic-3',
-                  ready: statusBadges.supertonicInstalled,
-                },
+                ...(isNative
+                  ? [
+                      {
+                        name: 'ZONOS3-Mini',
+                        ready: statusBadges.zonosInstalled,
+                      },
+                    ]
+                  : []),
                 {
                   name: 'Qwen3-ASR',
                   ready: statusBadges.asrInstalled,

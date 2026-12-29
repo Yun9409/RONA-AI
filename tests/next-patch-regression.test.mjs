@@ -125,8 +125,8 @@ describe('RONA 차기 통합 패치 회귀 테스트', () => {
       '../../rona-mod-voice-studio/src/App.tsx'
     );
     const voiceAppSrc = fs.readFileSync(voiceAppPath, 'utf8');
-    assert.ok(voiceAppSrc.includes('voice-studio-engine-models-accordion'));
-    assert.ok(voiceAppSrc.includes('목록 다시 불러오기'));
+    assert.ok(voiceAppSrc.includes('voice-studio-pc-env-card'));
+    assert.ok(voiceAppSrc.includes('PC 음성 모델 관리'));
     assert.equal(
       /text-\[(?:8|9|10|11)(?:\.\d+)?px\]/.test(voiceAppSrc),
       false,

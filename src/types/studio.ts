@@ -1,5 +1,5 @@
 import type {
-  CharacterVoiceProfile,
+  CharacterVoiceProfile as CoreCharacterVoiceProfile,
   ElevenLabsAccountVoiceItem,
   ElevenLabsModelChoice,
   ExternalCloneApiFormatChoice,
@@ -9,7 +9,16 @@ import type {
   VoiceRoutingConfig as CoreVoiceRoutingConfig,
 } from '@rona/core-ai';
 
-export type TtsProviderChoice = CoreTtsProviderChoice | 'ondevice_zonos3_clone';
+export type TtsProviderChoice =
+  | CoreTtsProviderChoice
+  | 'pc_qwen3_tts_clone'
+  | 'ondevice_zonos3_clone';
+
+export interface CharacterVoiceProfile extends Omit<CoreCharacterVoiceProfile, 'mode'> {
+  mode: 'inherit' | 'cloned_voice' | 'preset_voice' | 'custom_voice' | 'elevenlabs_direct';
+  customVoiceSpeaker?: string;
+  customVoiceInstruction?: string;
+}
 
 export interface VoiceRoutingConfig extends Omit<CoreVoiceRoutingConfig, 'ttsProvider'> {
   ttsProvider: TtsProviderChoice;
@@ -32,7 +41,6 @@ export interface SavedEngineCombo {
 }
 
 export type {
-  CharacterVoiceProfile,
   ElevenLabsAccountVoiceItem,
   ElevenLabsModelChoice,
   ExternalCloneApiFormatChoice,

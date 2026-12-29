@@ -18,7 +18,6 @@ import {
 import {
   DEFAULT_KOREAN_VOICE_TEST_SAMPLE,
   KOREAN_VOICE_TEST_PRESETS,
-  type CharacterVoiceProfile,
   type ElevenLabsAccountVoiceItem,
   type ElevenLabsModelChoice,
   type SpeechQuoteFilterChoice,
@@ -32,6 +31,7 @@ import {
 import type {
   CharacterCard,
   CharacterEmotionVoiceSample,
+  CharacterVoiceProfile,
   EngineSettings,
 } from '../types/studio';
 import { getAvailableEmotionDefinitions } from '../utils/emotionEngine';

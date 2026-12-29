@@ -9,7 +9,10 @@ import {
 import type { GenerateImageParams, GenerateImageResult } from '@rona/core-image-hub';
 import type { EngineSettings } from '../types/studio';
 import { getDesktopLoopbackServerBinding, isDesktopApp } from './desktopEnv';
-import { resolvePcServerBase } from './pcServerClient.ts';
+import {
+  persistableImageDataUrlFromUrl,
+  resolvePcServerBase,
+} from './pcServerClient.ts';
 
 export interface MobileNodePingInfo {
   ok: boolean;
@@ -541,6 +544,19 @@ export async function upscaleImageViaDesktopTarget(
   settings: EngineSettings,
   req: { image: string; upscalerModel?: string; scale?: number; tileSize?: number; signal?: AbortSignal }
 ): Promise<{ ok: boolean; dataUrl: string; width?: number; height?: number; model?: string }> {
+  let imagePayload = typeof req.image === 'string' ? req.image.trim() : '';
+  if (imagePayload.startsWith('blob:')) {
+    imagePayload = (await persistableImageDataUrlFromUrl(imagePayload)).trim();
+  }
+  if (
+    !imagePayload ||
+    /^blob:/i.test(imagePayload) ||
+    /^https?:\/\//i.test(imagePayload)
+  ) {
+    throw new Error(
+      '업스케일할 이미지를 데이터 형식으로 변환하지 못했습니다. 원본 이미지를 다시 생성한 뒤 시도해 주세요.'
+    );
+  }
   const endpoint =
     settings.desktopImageTarget === 'mobile_node' ? '/api/mobile-node/sd/upscale' : '/api/sd/upscale';
   const res = await serverJson<{
@@ -553,7 +569,7 @@ export async function upscaleImageViaDesktopTarget(
   }>(settings, endpoint, {
     method: 'POST',
     body: JSON.stringify({
-      image: req.image,
+      image: imagePayload,
       upscaler_model: req.upscalerModel,
       upscale_factor: req.scale ?? 2,
       tile_size: req.tileSize ?? 128,

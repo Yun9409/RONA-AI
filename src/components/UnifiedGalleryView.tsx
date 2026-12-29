@@ -766,6 +766,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
   const [remixing, setRemixing] = useState(false);
   const [remixStatus, setRemixStatus] = useState<string | null>(null);
   const [remixProgress, setRemixProgress] = useState<ImageGenerationProgress | null>(null);
+  const [remixTargetDims, setRemixTargetDims] = useState<{ width: number; height: number } | null>(null);
   const [remixError, setRemixError] = useState<string | null>(null);
   const [remixEditorOpen, setRemixEditorOpen] = useState(false);
   const [remixPositiveDraft, setRemixPositiveDraft] = useState('');
@@ -1918,6 +1919,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
     setRemixing(true);
     setRemixError(null);
     setRemixProgress(null);
+    setRemixTargetDims({ width: targetDims.width, height: targetDims.height });
     setRemixStatus(`${activeBackendLabel}로 변형 이미지 생성 중 (${targetDims.width}×${targetDims.height})...`);
 
     const remixSettings: EngineSettings = {
@@ -1940,7 +1942,12 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
             signal: controller.signal,
             onProgress: (prog) => {
               if (!mountedRef.current || controller.signal.aborted) return;
-              setRemixProgress(prog);
+              setRemixProgress((prev) => ({
+                ...prev,
+                ...prog,
+                previewDataUrl: prog.previewDataUrl || prev?.previewDataUrl,
+                accelerator: prog.accelerator || prev?.accelerator,
+              }));
               if (prog.phase) {
                 setRemixStatus(prog.phase);
               }
@@ -3483,6 +3490,21 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                               style={{
                                 width: `${Math.min(100, Math.max(0, remixProgress.percent))}%`,
                               }}
+                            />
+                          </div>
+                        )}
+                        {remixProgress?.previewDataUrl && (
+                          <div
+                            className="w-full max-w-[320px] max-h-[360px] mx-auto rounded-xl overflow-hidden border border-slate-300/60 dark:border-white/15 bg-black/10 dark:bg-black/35 flex items-center justify-center"
+                            style={{
+                              aspectRatio: `${Math.max(256, remixTargetDims?.width || settings.imgWidth || 832)} / ${Math.max(256, remixTargetDims?.height || settings.imgHeight || 1216)}`,
+                            }}
+                          >
+                            <img
+                              src={remixProgress.previewDataUrl}
+                              alt="생성 실시간 미리보기"
+                              decoding="async"
+                              className="w-full h-full object-contain"
                             />
                           </div>
                         )}

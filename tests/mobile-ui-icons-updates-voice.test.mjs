@@ -95,7 +95,7 @@ describe('모바일 홈 6칸 고정·스퀘어클 아이콘 통일·런처 직�
     assert.ok(voiceSrc.includes('data-testid="voice-studio-device-env-card"'));
     assert.ok(voiceSrc.includes('data-testid="voice-studio-pc-env-card"'));
     assert.ok(voiceSrc.includes('PC 음성 모델 관리'));
-    assert.ok(voiceSrc.includes('필수 실행 엔진 자동 관리됨 · 목록 숨김'));
+    assert.equal(voiceSrc.includes('필수 실행 엔진 자동 관리됨 · 목록 숨김'), false);
     assert.ok(voiceSrc.includes('describeVoiceModelRole'));
 
     // 중복 '문장 읽어보기' 카드 제거 확인 (버튼 UI에 1회만 존재)

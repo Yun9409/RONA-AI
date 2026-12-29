@@ -228,12 +228,11 @@ describe('Patch 384 (Batch 9): Mobile-First On-Device Qwen3-TTS, Slim Mobile Lis
     assert.ok(mobileCardStart > 0 && pcCardStart > mobileCardStart);
     const mobileCardSrc = src.slice(mobileCardStart, pcCardStart);
 
-    // 핵심 2종만 표시 + 하단 상태 바 PC 통일
+    // 핵심 모델 필터링 + 하단 불필요한 숨김 안내 바 제거 확인
     assert.ok(src.includes("name: 'Qwen3-TTS 보이스 클로닝'"));
     assert.ok(src.includes("name: 'Qwen3-ASR 0.6B 한국어 음성 인식'"));
     assert.ok(mobileCardSrc.includes('mobileCoreModels.map'));
-    assert.ok(mobileCardSrc.includes('필수 실행 엔진 자동 관리됨 · 목록 숨김'));
-    assert.ok(mobileCardSrc.includes('준비됨'));
+    assert.equal(mobileCardSrc.includes('필수 실행 엔진 자동 관리됨 · 목록 숨김'), false);
     for (const hiddenLabel of ['ZONOS3-Mini', 'Supertonic-3', 'Zipformer', 'SenseVoice', 'Silero']) {
       assert.equal(mobileCardSrc.includes(hiddenLabel), false, `Mobile card must hide ${hiddenLabel}`);
     }

@@ -751,21 +751,25 @@ class KoraQwen3TtsEngine(context: Context) {
                 workDir.mkdirs()
                 progressListener?.onProgress(spec.id, "preparing", 0, "참조 음성을 준비하는 중입니다.")
                 val refWav = resolveReferenceWavFile(workDir, voiceId, referenceWavPath, referenceWavBase64)
-                if (!isVoxCpm2 && refWav == null) {
-                    throw IllegalStateException("참조 목소리 WAV 파일을 찾을 수 없습니다. 보이스 보관함에서 목소리를 먼저 등록해 주세요.")
-                }
+                    ?: throw IllegalStateException(
+                        if (isVoxCpm2) {
+                            "VoxCPM2 보이스 클로닝에 필요한 참조 목소리 WAV 파일을 찾을 수 없습니다. 보이스 보관함에서 목소리를 먼저 등록해 주세요."
+                        } else {
+                            "참조 목소리 WAV 파일을 찾을 수 없습니다. 보이스 보관함에서 목소리를 먼저 등록해 주세요."
+                        }
+                    )
 
                 val cleanRefText = normalizeSynthesisText(referenceText.orEmpty())
                 val supportsMaxTokens = supportsCliFlag(cli, "--max-tokens")
                 val tokenCap = computeSafeMaxTokens(cleanText.length, maxTokens, isDesign = false)
 
                 val argsPair: Pair<List<String>, List<String>> = if (isVoxCpm2) {
-                    val paddedRefPath = if (refWav != null) {
-                        val paddedFile = File(workDir, "ref_voice_padded.wav")
-                        appendTrailingSilenceToWavFile(refWav, paddedFile, VOXCPM2_REF_TRAILING_SILENCE_SEC).absolutePath
-                    } else {
-                        null
-                    }
+                    val paddedFile = File(workDir, "ref_voice_padded.wav")
+                    val paddedRefPath = appendTrailingSilenceToWavFile(
+                        refWav,
+                        paddedFile,
+                        VOXCPM2_REF_TRAILING_SILENCE_SEC
+                    ).absolutePath
                     buildVoxCpm2CliArgs(
                         cliPath = cli.absolutePath,
                         modelPath = modelFile.absolutePath,
@@ -787,7 +791,7 @@ class KoraQwen3TtsEngine(context: Context) {
                         "--threads", resolveThreadCount().toString(),
                         "--text", cleanText,
                         "--language", lang,
-                        "--voice-ref", refWav!!.absolutePath,
+                        "--voice-ref", refWav.absolutePath,
                         "--out-format", "pcm16",
                         "--out-dir", workDir.absolutePath
                     )
@@ -830,14 +834,10 @@ class KoraQwen3TtsEngine(context: Context) {
                     pitch,
                     expectedSampleRate = if (isVoxCpm2) VOXCPM2_SAMPLE_RATE else null
                 )
-                val persistentRefPath = if (refWav != null) {
-                    try {
-                        if (refWav.parentFile?.canonicalPath != workDir.canonicalPath) refWav.absolutePath else null
-                    } catch (_: Throwable) {
-                        if (refWav.parentFile?.absolutePath != workDir.absolutePath) refWav.absolutePath else null
-                    }
-                } else {
-                    null
+                val persistentRefPath = try {
+                    if (refWav.parentFile?.canonicalPath != workDir.canonicalPath) refWav.absolutePath else null
+                } catch (_: Throwable) {
+                    if (refWav.parentFile?.absolutePath != workDir.absolutePath) refWav.absolutePath else null
                 }
                 progressListener?.onProgress(spec.id, "completed", 0, "음성 합성이 완료되었습니다.")
                 return SynthesisResult(

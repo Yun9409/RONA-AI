@@ -82,6 +82,7 @@ import {
   resolveFullGalleryItem,
   saveGalleryImageToIdb,
 } from '../utils/imageGalleryIdb';
+import { generateLightweightThumbnail } from '../utils/galleryThumbnail';
 import {
   persistableImageDataUrlFromUrl,
   revokePcServerObjectUrl,
@@ -372,6 +373,26 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     completedCount: 0,
   });
   const [regeneratingKey, setRegeneratingKey] = useState<string | null>(null);
+  const [activeCutPreview, setActiveCutPreview] = useState<{
+    key: string;
+    dataUrl: string;
+    percent?: number;
+    phase?: string;
+  } | null>(null);
+  const [activeScenePreview, setActiveScenePreview] = useState<{
+    key: string;
+    dataUrl: string;
+    percent?: number;
+    phase?: string;
+  } | null>(null);
+  const [expressionThumbs, setExpressionThumbs] = useState<Record<string, string>>({});
+  const [sceneThumbs, setSceneThumbs] = useState<Record<string, string>>({});
+  const [imageAspectByKey, setImageAspectByKey] = useState<Record<string, string>>({});
+  const configuredAspectRatio = useMemo(
+    () =>
+      `${Math.max(256, settings.imgWidth || 832)} / ${Math.max(256, settings.imgHeight || 1216)}`,
+    [settings.imgWidth, settings.imgHeight]
+  );
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [bottomToast, setBottomToast] = useState<{ message: string; isError: boolean } | null>(null);
@@ -450,6 +471,11 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
 
   // Auto-fill appearance & outfit base prompt when switching characters
   useEffect(() => {
+    setExpressionThumbs({});
+    setSceneThumbs({});
+    setImageAspectByKey({});
+    setActiveCutPreview(null);
+    setActiveScenePreview(null);
     if (!selectedChar) {
       setAppearancePrompt('');
       setOutfitPrompt('');
@@ -540,7 +566,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
             enabled: true,
             ...(asset.dataUrl ? { dataUrl: asset.dataUrl } : {}),
           });
-        } else if (asset.dataUrl && existing.dataUrl !== asset.dataUrl) {
+        } else if (asset.dataUrl && !existing.thumbnailDataUrl && existing.dataUrl !== asset.dataUrl) {
           changed = true;
           const idx = next.findIndex((x) => x.key === k);
           if (idx >= 0) {
@@ -555,6 +581,53 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       return changed ? next : prev;
     });
   }, [selectedChar?.assets, selectedChar]);
+
+  // Lazily build lightweight thumbnails for existing high-res expression/scene images to limit GPU texture memory
+  useEffect(() => {
+    const exprMap = selectedChar?.expressionImages;
+    if (!exprMap) return;
+    let cancelled = false;
+    const targets = Object.entries(exprMap).filter(
+      ([k, v]) =>
+        Boolean(v?.dataUrl && v.dataUrl.startsWith('data:image/') && v.dataUrl.length > 48 * 1024) &&
+        !expressionThumbs[k]
+    );
+    if (targets.length === 0) return;
+    void (async () => {
+      for (const [k, v] of targets) {
+        if (cancelled) return;
+        const thumb = await generateLightweightThumbnail(v.dataUrl, 360, 0.78).catch(() => '');
+        if (cancelled || !thumb || thumb === v.dataUrl) continue;
+        setExpressionThumbs((prev) => (prev[k] ? prev : { ...prev, [k]: thumb }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedChar?.id, selectedChar?.expressionImages]);
+
+  useEffect(() => {
+    if (sceneItems.length === 0) return;
+    let cancelled = false;
+    const targets = sceneItems.filter(
+      (sc) =>
+        Boolean(sc.dataUrl && sc.dataUrl.startsWith('data:image/') && sc.dataUrl.length > 48 * 1024) &&
+        !sc.thumbnailDataUrl &&
+        !sceneThumbs[sc.key]
+    );
+    if (targets.length === 0) return;
+    void (async () => {
+      for (const sc of targets) {
+        if (cancelled || !sc.dataUrl) return;
+        const thumb = await generateLightweightThumbnail(sc.dataUrl, 480, 0.78).catch(() => '');
+        if (cancelled || !thumb || thumb === sc.dataUrl) continue;
+        setSceneThumbs((prev) => (prev[sc.key] ? prev : { ...prev, [sc.key]: thumb }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedChar?.id, sceneItems]);
 
   // If showSensitiveContent is turned OFF, strip sensitive keys from active selection and reset mood preset
   useEffect(() => {
@@ -752,7 +825,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   );
 
   const persistSingleSceneAsset = useCallback(
-    (scene: AssetStudioSceneTemplateItem, dataUrl: string) => {
+    (scene: AssetStudioSceneTemplateItem, dataUrl: string, thumbnailDataUrl?: string) => {
       const current = latestCharRef.current;
       if (!current) return;
       const nowIso = new Date().toISOString();
@@ -794,8 +867,20 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       }));
       void upsertCharAssetInIdb(current.id, nextAsset);
       onUpdateCharacter(updatedCard);
+      const cleanThumb =
+        thumbnailDataUrl && thumbnailDataUrl.startsWith('data:image/') ? thumbnailDataUrl : '';
+      if (cleanThumb) {
+        setSceneThumbs((prev) => ({ ...prev, [cleanKey]: cleanThumb }));
+      }
       setSceneItems((prev) =>
-        prev.map((item) => (item.key === cleanKey ? { ...item, dataUrl } : item))
+        prev.map((item) =>
+          item.key === cleanKey
+            ? {
+                ...item,
+                ...(cleanThumb ? { thumbnailDataUrl: cleanThumb, dataUrl: undefined } : { dataUrl }),
+              }
+            : item
+        )
       );
     },
     [onUpdateCharacter]
@@ -1001,7 +1086,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     async (
       emotionKey: string,
       signal: AbortSignal,
-      onCutProgress?: (percent: number, phase: string) => void
+      onCutProgress?: (percent: number, phase: string, previewDataUrl?: string) => void
     ): Promise<CharacterExpressionImage> => {
       const char = latestCharRef.current;
       if (!char) {
@@ -1071,7 +1156,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   : prog.step && prog.totalSteps
                     ? Math.round((prog.step / Math.max(1, prog.totalSteps)) * 100)
                     : 0;
-              onCutProgress?.(pct, prog.phase || 'Lana 이미지 생성 중...');
+              onCutProgress?.(pct, prog.phase || 'Lana 이미지 생성 중...', prog.previewDataUrl);
             },
           }),
         {
@@ -1092,15 +1177,45 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
 
       let independentDataUrl: string;
       try {
-        const persisted = await persistableImageDataUrlFromUrl(res.dataUrl);
-        independentDataUrl = await ensureIndependentImageDataUrl(persisted);
+        const rawUrl = typeof res.dataUrl === 'string' ? res.dataUrl.trim() : '';
+        if (rawUrl.startsWith('data:image/')) {
+          independentDataUrl = rawUrl;
+        } else {
+          const persisted = await persistableImageDataUrlFromUrl(rawUrl);
+          independentDataUrl = persisted.startsWith('data:image/')
+            ? persisted
+            : await ensureIndependentImageDataUrl(persisted);
+        }
       } finally {
         revokePcServerObjectUrl(res.dataUrl);
       }
       const nowIso = new Date().toISOString();
+      const thumbnailDataUrl = await generateLightweightThumbnail(
+        independentDataUrl,
+        360,
+        0.78
+      ).catch(() => '');
+      if (thumbnailDataUrl && thumbnailDataUrl.startsWith('data:image/')) {
+        setExpressionThumbs((prev) => ({ ...prev, [emotionKey]: thumbnailDataUrl }));
+      }
+      if (res.width && res.height) {
+        setImageAspectByKey((prev) => ({
+          ...prev,
+          [`expr:${emotionKey}`]: `${res.width} / ${res.height}`,
+        }));
+      }
 
       if (saveToGalleryOnGenerate) {
-        const dims = await probeImageDimensions(independentDataUrl);
+        const dims =
+          res.width && res.height
+            ? { width: res.width, height: res.height }
+            : await probeImageDimensions(independentDataUrl);
+        if (dims.width > 0 && dims.height > 0) {
+          setImageAspectByKey((prev) => ({
+            ...prev,
+            [`expr:${emotionKey}`]: `${dims.width} / ${dims.height}`,
+          }));
+        }
         const resolvedSource =
           res.backend === 'comfyui' || res.backend === 'forge' || res.backend === 'sd'
             ? ('webui' as const)
@@ -1108,6 +1223,9 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         const galleryItem: GeneratedImageItem = {
           id: `asset-studio-${char.id}-${emotionKey}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           dataUrl: independentDataUrl,
+          ...(thumbnailDataUrl && thumbnailDataUrl !== independentDataUrl
+            ? { thumbnailDataUrl }
+            : {}),
           mediaType: 'image',
           prompt: effectivePromptForRecord,
           negativePrompt: genSettings.imgNegativePrompt,
@@ -1201,14 +1319,22 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
           completedCount,
         });
 
-        await runLanaSingleCut(key, controller.signal, (pct, phase) => {
+        setActiveCutPreview({ key, dataUrl: '', percent: 0, phase: '생성 준비 중...' });
+        await runLanaSingleCut(key, controller.signal, (pct, phase, previewDataUrl) => {
           setQueueState((prev) => ({
             ...prev,
             percent: pct,
             statusText: `${i + 1}/${queueKeys.length} 생성 중 · ${label}${pct > 0 ? ` (${pct}%)` : phase ? ` · ${phase}` : ''}`,
           }));
+          setActiveCutPreview((prev) => ({
+            key,
+            dataUrl: previewDataUrl || (prev?.key === key ? prev.dataUrl : ''),
+            percent: pct,
+            phase,
+          }));
         });
         completedCount += 1;
+        setActiveCutPreview(null);
         setQueueState((prev) => ({ ...prev, completedCount, percent: 100 }));
       }
 
@@ -1244,6 +1370,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
       }
+      setActiveCutPreview(null);
       setQueueState((prev) => ({ ...prev, running: false }));
     }
   };
@@ -1268,8 +1395,16 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     setNotice(null);
 
     const label = emotionByKey.get(key)?.shortLabelKo || key;
+    setActiveCutPreview({ key, dataUrl: '', percent: 0, phase: '생성 준비 중...' });
     try {
-      await runLanaSingleCut(key, controller.signal);
+      await runLanaSingleCut(key, controller.signal, (pct, phase, previewDataUrl) => {
+        setActiveCutPreview((prev) => ({
+          key,
+          dataUrl: previewDataUrl || (prev?.key === key ? prev.dataUrl : ''),
+          percent: pct,
+          phase,
+        }));
+      });
       setNotice(
         saveToGalleryOnGenerate
           ? `'${label}' 컷을 새로 생성해 캐릭터 전용 에셋과 갤러리에 반영했습니다.`
@@ -1285,6 +1420,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
       }
+      setActiveCutPreview(null);
       setRegeneratingKey(null);
     }
   };
@@ -1347,7 +1483,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     async (
       scene: AssetStudioSceneTemplateItem,
       signal: AbortSignal,
-      onProgress?: (percent: number, phase: string) => void
+      onProgress?: (percent: number, phase: string, previewDataUrl?: string) => void
     ): Promise<string> => {
       const char = latestCharRef.current;
       if (!char) throw new Error('먼저 대상 캐릭터를 선택해 주세요.');
@@ -1402,7 +1538,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   : prog.step && prog.totalSteps
                     ? Math.round((prog.step / Math.max(1, prog.totalSteps)) * 100)
                     : 0;
-              onProgress?.(pct, prog.phase || '장면 에셋 생성 중');
+              onProgress?.(pct, prog.phase || '장면 에셋 생성 중', prog.previewDataUrl);
             },
           }),
         {
@@ -1421,15 +1557,42 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       }
       let independentDataUrl: string;
       try {
-        const persisted = await persistableImageDataUrlFromUrl(res.dataUrl);
-        independentDataUrl = await ensureIndependentImageDataUrl(persisted);
+        const rawUrl = typeof res.dataUrl === 'string' ? res.dataUrl.trim() : '';
+        if (rawUrl.startsWith('data:image/')) {
+          independentDataUrl = rawUrl;
+        } else {
+          const persisted = await persistableImageDataUrlFromUrl(rawUrl);
+          independentDataUrl = persisted.startsWith('data:image/')
+            ? persisted
+            : await ensureIndependentImageDataUrl(persisted);
+        }
       } finally {
         revokePcServerObjectUrl(res.dataUrl);
       }
+      const cleanSceneKey = normalizeAssetStudioSceneKey(scene.key || scene.name || scene.label);
+      const thumbnailDataUrl = await generateLightweightThumbnail(
+        independentDataUrl,
+        480,
+        0.78
+      ).catch(() => '');
+      if (res.width && res.height && cleanSceneKey) {
+        setImageAspectByKey((prev) => ({
+          ...prev,
+          [`scene:${cleanSceneKey}`]: `${res.width} / ${res.height}`,
+        }));
+      }
       if (saveToGalleryOnGenerate) {
         const nowIso = new Date().toISOString();
-        const cleanSceneKey = normalizeAssetStudioSceneKey(scene.key || scene.name || scene.label);
-        const dims = await probeImageDimensions(independentDataUrl);
+        const dims =
+          res.width && res.height
+            ? { width: res.width, height: res.height }
+            : await probeImageDimensions(independentDataUrl);
+        if (dims.width > 0 && dims.height > 0 && cleanSceneKey) {
+          setImageAspectByKey((prev) => ({
+            ...prev,
+            [`scene:${cleanSceneKey}`]: `${dims.width} / ${dims.height}`,
+          }));
+        }
         const resolvedSource =
           res.backend === 'comfyui' || res.backend === 'forge' || res.backend === 'sd'
             ? ('webui' as const)
@@ -1437,6 +1600,9 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         const galleryItem: GeneratedImageItem = {
           id: `asset-studio-scene-${char.id}-${cleanSceneKey}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           dataUrl: independentDataUrl,
+          ...(thumbnailDataUrl && thumbnailDataUrl !== independentDataUrl
+            ? { thumbnailDataUrl }
+            : {}),
           mediaType: 'image',
           prompt: fullPrompt,
           negativePrompt: genSettings.imgNegativePrompt,
@@ -1458,7 +1624,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
           );
         }
       }
-      persistSingleSceneAsset(scene, independentDataUrl);
+      persistSingleSceneAsset(scene, independentDataUrl, thumbnailDataUrl || undefined);
       return independentDataUrl;
     },
     [
@@ -1485,10 +1651,18 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     abortControllerRef.current = ctrl;
     abortedByUserRef.current = false;
     setGeneratingSceneKey(scene.key);
+    setActiveScenePreview({ key: scene.key, dataUrl: '', percent: 0, phase: '장면 생성 준비 중...' });
     setErrorMsg(null);
     setNotice(null);
     try {
-      await runLanaSingleScene(scene, ctrl.signal);
+      await runLanaSingleScene(scene, ctrl.signal, (pct, phase, previewDataUrl) => {
+        setActiveScenePreview((prev) => ({
+          key: scene.key,
+          dataUrl: previewDataUrl || (prev?.key === scene.key ? prev.dataUrl : ''),
+          percent: pct,
+          phase,
+        }));
+      });
       setNotice(
         saveToGalleryOnGenerate
           ? `${scene.label} 장면 에셋을 생성해 캐릭터 전용 에셋과 갤러리에 함께 저장했습니다.`
@@ -1502,6 +1676,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       }
     } finally {
       if (abortControllerRef.current === ctrl) abortControllerRef.current = null;
+      setActiveScenePreview(null);
       setGeneratingSceneKey(null);
     }
   };
@@ -1528,7 +1703,16 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         if (ctrl.signal.aborted || abortedByUserRef.current) break;
         const sc = targets[i];
         setGeneratingSceneKey(sc.key);
-        await runLanaSingleScene(sc, ctrl.signal);
+        setActiveScenePreview({ key: sc.key, dataUrl: '', percent: 0, phase: '장면 생성 준비 중...' });
+        await runLanaSingleScene(sc, ctrl.signal, (pct, phase, previewDataUrl) => {
+          setActiveScenePreview((prev) => ({
+            key: sc.key,
+            dataUrl: previewDataUrl || (prev?.key === sc.key ? prev.dataUrl : ''),
+            percent: pct,
+            phase,
+          }));
+        });
+        setActiveScenePreview(null);
         doneCount += 1;
       }
       setNotice(
@@ -1546,6 +1730,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       }
     } finally {
       if (abortControllerRef.current === ctrl) abortControllerRef.current = null;
+      setActiveScenePreview(null);
       setGeneratingSceneKey(null);
       setSceneQueueRunning(false);
     }
@@ -2777,18 +2962,49 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   const isActiveCut =
                     (queueState.running && queueState.currentKey === item.key) ||
                     regeneratingKey === item.key;
+                  const livePreviewUrl =
+                    isActiveCut && activeCutPreview?.key === item.key && activeCutPreview.dataUrl
+                      ? activeCutPreview.dataUrl
+                      : '';
+                  const displaySrc = expressionThumbs[item.key] || saved?.dataUrl || '';
+                  const cardAspect = isActiveCut
+                    ? configuredAspectRatio
+                    : imageAspectByKey[`expr:${item.key}`] || configuredAspectRatio;
 
                   return (
                     <div
                       key={item.key}
                       className="kora-glass-tile rounded-xl overflow-hidden flex flex-col border border-[var(--kora-border)]"
                     >
-                      <div className="relative aspect-square bg-black/[0.04] dark:bg-white/[0.04] flex items-center justify-center overflow-hidden">
-                        {saved?.dataUrl ? (
+                      <div
+                        className="relative w-full max-h-[380px] bg-black/[0.04] dark:bg-white/[0.04] flex items-center justify-center overflow-hidden"
+                        style={{ aspectRatio: cardAspect }}
+                      >
+                        {livePreviewUrl ? (
                           <img
-                            src={saved.dataUrl}
+                            src={livePreviewUrl}
+                            alt={`${selectedChar.name} - ${item.labelKo} 실시간 미리보기`}
+                            decoding="async"
+                            className="w-full h-full object-contain"
+                          />
+                        ) : displaySrc ? (
+                          <img
+                            src={displaySrc}
                             alt={`${selectedChar.name} - ${item.labelKo}`}
-                            className="w-full h-full object-cover"
+                            loading="lazy"
+                            decoding="async"
+                            onLoad={(e) => {
+                              const { naturalWidth, naturalHeight } = e.currentTarget;
+                              if (naturalWidth > 0 && naturalHeight > 0) {
+                                const ratio = `${naturalWidth} / ${naturalHeight}`;
+                                setImageAspectByKey((prev) =>
+                                  prev[`expr:${item.key}`] === ratio
+                                    ? prev
+                                    : { ...prev, [`expr:${item.key}`]: ratio }
+                                );
+                              }
+                            }}
+                            className="w-full h-full object-contain"
                           />
                         ) : (
                           <div className="text-center px-2 space-y-1">
@@ -2796,12 +3012,26 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                             <p className="text-[12px] text-[var(--kora-text-muted)]">미생성</p>
                           </div>
                         )}
-                        {isActiveCut && (
-                          <div className="absolute inset-0 bg-black/55 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1 text-white">
-                            <Loader2 className="w-5 h-5 animate-spin" />
-                            <span className="text-[12px] font-semibold">생성 중...</span>
-                          </div>
-                        )}
+                        {isActiveCut &&
+                          (livePreviewUrl ? (
+                            <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-black/65 text-white flex items-center justify-between gap-1.5 text-[12px]">
+                              <div className="flex items-center gap-1 min-w-0">
+                                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                                <span className="truncate font-medium">생성 중</span>
+                              </div>
+                              {typeof activeCutPreview?.percent === 'number' &&
+                                activeCutPreview.percent > 0 && (
+                                  <span className="font-mono font-semibold tabular-nums shrink-0">
+                                    {activeCutPreview.percent}%
+                                  </span>
+                                )}
+                            </div>
+                          ) : (
+                            <div className="absolute inset-0 bg-black/55 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1 text-white">
+                              <Loader2 className="w-5 h-5 animate-spin" />
+                              <span className="text-[12px] font-semibold">생성 중...</span>
+                            </div>
+                          ))}
                         {saved?.dataUrl && !isActiveCut && (
                           <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-emerald-600/85 text-white text-[12px] font-semibold inline-flex items-center gap-0.5">
                             <Check className="w-2.5 h-2.5" />
@@ -3022,17 +3252,49 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {sceneItems.map((sc) => {
                     const isGenThis = generatingSceneKey === sc.key;
+                    const liveScenePreviewUrl =
+                      isGenThis && activeScenePreview?.key === sc.key && activeScenePreview.dataUrl
+                        ? activeScenePreview.dataUrl
+                        : '';
+                    const sceneDisplaySrc =
+                      sc.thumbnailDataUrl || sceneThumbs[sc.key] || sc.dataUrl || '';
+                    const sceneAspect = isGenThis
+                      ? configuredAspectRatio
+                      : imageAspectByKey[`scene:${sc.key}`] || configuredAspectRatio;
                     return (
                       <div
                         key={sc.key}
                         className="kora-glass-tile rounded-xl overflow-hidden border border-[var(--kora-border)] flex flex-col"
                       >
-                        <div className="relative aspect-video bg-black/[0.04] dark:bg-white/[0.04] flex items-center justify-center overflow-hidden">
-                          {sc.dataUrl ? (
+                        <div
+                          className="relative w-full max-h-[420px] bg-black/[0.04] dark:bg-white/[0.04] flex items-center justify-center overflow-hidden"
+                          style={{ aspectRatio: sceneAspect }}
+                        >
+                          {liveScenePreviewUrl ? (
                             <img
-                              src={sc.dataUrl}
+                              src={liveScenePreviewUrl}
+                              alt={`${selectedChar.name} - ${sc.label} 실시간 미리보기`}
+                              decoding="async"
+                              className="w-full h-full object-contain"
+                            />
+                          ) : sceneDisplaySrc ? (
+                            <img
+                              src={sceneDisplaySrc}
                               alt={`${selectedChar.name} - ${sc.label}`}
-                              className="w-full h-full object-cover"
+                              loading="lazy"
+                              decoding="async"
+                              onLoad={(e) => {
+                                const { naturalWidth, naturalHeight } = e.currentTarget;
+                                if (naturalWidth > 0 && naturalHeight > 0) {
+                                  const ratio = `${naturalWidth} / ${naturalHeight}`;
+                                  setImageAspectByKey((prev) =>
+                                    prev[`scene:${sc.key}`] === ratio
+                                      ? prev
+                                      : { ...prev, [`scene:${sc.key}`]: ratio }
+                                  );
+                                }
+                              }}
+                              className="w-full h-full object-contain"
                             />
                           ) : (
                             <div className="text-center px-2 space-y-1">
@@ -3040,12 +3302,28 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                               <p className="text-xs text-[var(--kora-text-muted)]">장면 이미지 미생성</p>
                             </div>
                           )}
-                          {isGenThis && (
-                            <div className="absolute inset-0 bg-black/55 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1 text-[var(--kora-accent-ink)]">
-                              <Loader2 className="w-5 h-5 animate-spin" />
-                              <span className="text-xs font-semibold">장면 생성 중</span>
-                            </div>
-                          )}
+                          {isGenThis &&
+                            (liveScenePreviewUrl ? (
+                              <div className="absolute inset-x-0 bottom-0 px-2.5 py-1.5 bg-black/65 text-white flex items-center justify-between gap-2 text-[12px]">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                                  <span className="truncate font-medium">
+                                    {activeScenePreview?.phase || '장면 생성 중'}
+                                  </span>
+                                </div>
+                                {typeof activeScenePreview?.percent === 'number' &&
+                                  activeScenePreview.percent > 0 && (
+                                    <span className="font-mono font-semibold tabular-nums shrink-0">
+                                      {activeScenePreview.percent}%
+                                    </span>
+                                  )}
+                              </div>
+                            ) : (
+                              <div className="absolute inset-0 bg-black/55 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1 text-white">
+                                <Loader2 className="w-5 h-5 animate-spin" />
+                                <span className="text-xs font-semibold">장면 생성 중</span>
+                              </div>
+                            ))}
                         </div>
                         <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
                           <div className="space-y-1.5">

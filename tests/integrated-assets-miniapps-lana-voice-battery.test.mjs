@@ -235,7 +235,7 @@ test('7. Voice Studio auto-applies optimal settings on model install and provide
   const voiceSrc = readFile(path.join(WORKSPACE_ROOT, 'rona-mod-voice-studio/src/App.tsx'));
   assert.ok(voiceSrc.includes('function buildOptimalVoiceRoutingPatchForModel('));
   assert.ok(voiceSrc.includes('PC 음성 모델 관리'));
-  assert.ok(voiceSrc.includes('필수 실행 엔진 자동 관리됨 · 목록 숨김'));
+  assert.equal(voiceSrc.includes('필수 실행 엔진 자동 관리됨 · 목록 숨김'), false);
   assert.ok(voiceSrc.includes('보이스 제작'));
   assert.ok(voiceSrc.includes('보이스 디자인'));
   assert.ok(voiceSrc.includes('커스텀 보이스'));

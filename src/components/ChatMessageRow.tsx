@@ -11,6 +11,7 @@ import {
   EyeOff,
   FastForward,
   GitBranch,
+  Loader2,
   MoreVertical,
   RotateCcw,
   Sparkles,
@@ -27,6 +28,7 @@ import type {
   VisionReversePromptResult,
 } from '../types/studio';
 import type { ProcessedRisuMessage } from '../utils/risuRenderer';
+import type { ImageGenerationProgress } from '../utils/imageBackends';
 import type { ComfyPcWorkflowSchemaCache } from '../utils/modelHubAndComfy';
 import type { EmotionDefinition } from '../utils/emotionEngine';
 import { formatDisplayModelName } from '../utils/chatFormatting';
@@ -78,6 +80,9 @@ export interface ChatMessageRowProps {
   isCopied: boolean;
   isGeneratingThisScene: boolean;
   isAnyGeneratingScene: boolean;
+  activeSceneProgress?: ImageGenerationProgress | null;
+  activeSceneStatus?: string | null;
+  activeSceneDims?: { width: number; height: number } | null;
   isSending: boolean;
   effectiveUserName: string;
   effectiveCharName: string;
@@ -112,6 +117,9 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
     isCopied,
     isGeneratingThisScene,
     isAnyGeneratingScene,
+    activeSceneProgress,
+    activeSceneStatus,
+    activeSceneDims,
     isSending,
     effectiveUserName,
     effectiveCharName,
@@ -789,6 +797,49 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
                         onOpenModelSheet={() => actionsRef.current.onOpenModelSheet()}
                       />
                     )}
+                  </div>
+                )}
+
+                {isGeneratingThisScene && (
+                  <div
+                    data-testid="chat-message-live-scene-preview"
+                    className="mt-3 pt-2.5 border-t border-slate-200/60 dark:border-white/[0.08]"
+                  >
+                    <div
+                      className="relative w-full max-w-[420px] max-h-[420px] mx-auto overflow-hidden rounded-xl border border-[var(--kora-accent)]/40 bg-black/[0.06] dark:bg-black/35 flex items-center justify-center"
+                      style={{
+                        aspectRatio: `${Math.max(256, activeSceneDims?.width || settings.imgWidth || 832)} / ${Math.max(256, activeSceneDims?.height || settings.imgHeight || 1216)}`,
+                      }}
+                    >
+                      {activeSceneProgress?.previewDataUrl ? (
+                        <img
+                          src={activeSceneProgress.previewDataUrl}
+                          alt="대화 장면 실시간 미리보기"
+                          decoding="async"
+                          className="w-full h-full object-contain"
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center justify-center gap-2 px-4 py-6 text-center text-[var(--kora-text-secondary)]">
+                          <Loader2 className="w-6 h-6 text-[var(--kora-accent)] animate-spin" />
+                          <span className="text-xs font-medium">
+                            {activeSceneProgress?.phase || activeSceneStatus || '장면 이미지 생성 중...'}
+                          </span>
+                        </div>
+                      )}
+                      <div className="absolute inset-x-0 bottom-0 px-3 py-1.5 bg-black/65 text-white flex items-center justify-between gap-2 text-[12px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          <span className="truncate font-medium">
+                            {activeSceneProgress?.phase || activeSceneStatus || '장면 이미지 생성 중...'}
+                          </span>
+                        </div>
+                        {typeof activeSceneProgress?.percent === 'number' && (
+                          <span className="font-mono font-semibold tabular-nums shrink-0">
+                            {Math.min(100, Math.max(0, Math.round(activeSceneProgress.percent)))}%
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>

@@ -235,7 +235,7 @@ describe('갤러리 좌→우 행 우선 정렬 · 다중 필터 · 정렬 및 P
     assert.ok(voiceSrc.includes('data-testid="voice-studio-bank-panel"'));
     assert.ok(voiceSrc.includes('data-testid="voice-studio-pc-env-card"'));
     assert.ok(voiceSrc.includes('PC 음성 모델 관리'));
-    assert.ok(voiceSrc.includes('필수 실행 엔진 자동 관리됨 · 목록 숨김'));
+    assert.equal(voiceSrc.includes('필수 실행 엔진 자동 관리됨 · 목록 숨김'), false);
     assert.ok(voiceSrc.includes('data-testid="voice-studio-preview-panel"'));
     assert.ok(voiceSrc.includes('data-testid="voice-studio-waveform"'));
     assert.ok(voiceSrc.includes('data-testid="voice-studio-tuning-panel"'));

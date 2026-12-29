@@ -1903,6 +1903,9 @@ function startHostBridgeImageGeneration(input: {
               let usedEsrgan = false;
               if (isServerTarget && hasConfiguredUpscaler) {
                 try {
+                  const hiresUpscaleInput = stage1Result.dataUrl.startsWith('blob:')
+                    ? await persistableImageDataUrlFromUrl(stage1Result.dataUrl)
+                    : stage1Result.dataUrl;
                   const upRes = await upscaleImageViaDesktopTarget(
                     {
                       ...iterSettings,
@@ -1911,7 +1914,7 @@ function startHostBridgeImageGeneration(input: {
                         : 'pc_cuda',
                     },
                     {
-                      image: stage1Result.dataUrl,
+                      image: hiresUpscaleInput,
                       upscalerModel: configuredUpscaler,
                       scale: 2,
                       tileSize: iterStudio.hiresFix?.tileSize ?? 128,
@@ -2156,6 +2159,9 @@ function startHostBridgeImageGeneration(input: {
                 batchTotal: totalBatch,
               });
               try {
+                const autoUpscaleInput = stage1Result.dataUrl.startsWith('blob:')
+                  ? await persistableImageDataUrlFromUrl(stage1Result.dataUrl)
+                  : stage1Result.dataUrl;
                 const upRes = await upscaleImageViaDesktopTarget(
                   {
                     ...iterSettings,
@@ -2164,7 +2170,7 @@ function startHostBridgeImageGeneration(input: {
                       : 'pc_cuda',
                   },
                   {
-                    image: stage1Result.dataUrl,
+                    image: autoUpscaleInput,
                     upscalerModel: hasConfiguredUpscaler ? configuredUpscaler : undefined,
                     scale: targetScale,
                     tileSize: iterStudio.hiresFix?.tileSize ?? 128,
@@ -2219,6 +2225,7 @@ function startHostBridgeImageGeneration(input: {
                     batchIndex: currentBatchNumber,
                     batchTotal: totalBatch,
                   });
+                  const prevStage1Url = stage1Result.dataUrl;
                   result = {
                     ...stage1Result,
                     dataUrl: upRes.dataUrl,
@@ -2229,6 +2236,9 @@ function startHostBridgeImageGeneration(input: {
                     height: actualUpH > 0 ? actualUpH : upRes.height,
                     timingSummary: [stage1Result.timingSummary, upNote].filter(Boolean).join(' · '),
                   };
+                  if (prevStage1Url && prevStage1Url !== upRes.dataUrl) {
+                    revokePcServerObjectUrl(prevStage1Url);
+                  }
                 }
               } catch (upErr) {
                 if (

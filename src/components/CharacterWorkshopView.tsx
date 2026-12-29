@@ -3094,7 +3094,12 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
             signal: controller.signal,
             onProgress: (prog) => {
               if (controller.signal.aborted) return;
-              setWorkshopImgProgress(prog);
+              setWorkshopImgProgress((prev) => ({
+                ...prev,
+                ...prog,
+                previewDataUrl: prog.previewDataUrl || prev?.previewDataUrl,
+                accelerator: prog.accelerator || prev?.accelerator,
+              }));
               if (prog.phase) {
                 setWorkshopImgStatus(prog.phase);
               }
@@ -4346,10 +4351,17 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                 </div>
 
                 {generatingWorkshopImg && (
-                  <div className="rounded-xl border border-[#3B9EFF]/35 bg-[#3B9EFF]/10 p-2.5 space-y-1.5">
-                    <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#1A7FE8] dark:text-[#7CC4FF]">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                      <span className="truncate">{workshopImgStatus || '이미지 생성 중...'}</span>
+                  <div className="rounded-xl border border-[#3B9EFF]/35 bg-[#3B9EFF]/10 p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-[#1A7FE8] dark:text-[#7CC4FF]">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        <span className="truncate">{workshopImgStatus || '이미지 생성 중...'}</span>
+                      </div>
+                      {typeof workshopImgProgress?.percent === 'number' && (
+                        <span className="font-mono tabular-nums shrink-0">
+                          {Math.min(100, Math.max(0, Math.round(workshopImgProgress.percent)))}%
+                        </span>
+                      )}
                     </div>
                     {typeof workshopImgProgress?.percent === 'number' && (
                       <div className="w-full h-1.5 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
@@ -4358,6 +4370,21 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                           style={{
                             width: `${Math.min(100, Math.max(0, workshopImgProgress.percent))}%`,
                           }}
+                        />
+                      </div>
+                    )}
+                    {workshopImgProgress?.previewDataUrl && (
+                      <div
+                        className="w-full max-w-[320px] max-h-[360px] mx-auto rounded-xl overflow-hidden border border-slate-300/60 dark:border-white/15 bg-black/10 dark:bg-black/35 flex items-center justify-center"
+                        style={{
+                          aspectRatio: `${Math.max(256, settings.imgWidth || 832)} / ${Math.max(256, settings.imgHeight || 1216)}`,
+                        }}
+                      >
+                        <img
+                          src={workshopImgProgress.previewDataUrl}
+                          alt="생성 실시간 미리보기"
+                          decoding="async"
+                          className="w-full h-full object-contain"
                         />
                       </div>
                     )}

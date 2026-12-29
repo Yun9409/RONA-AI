@@ -403,6 +403,22 @@ export function resolveEffectiveSttRoute(
   return { route: 'browser_web_speech', usesPcServer: false, label: '브라우저 음성 인식' };
 }
 
+export function assertOnDeviceCloneReferenceAvailable(params: {
+  isVoxCpm2: boolean;
+  refBase64?: string | null;
+  cachedRefPath?: string | null;
+}): void {
+  const hasBase64 = Boolean((params.refBase64 || '').trim());
+  const hasPath = Boolean((params.cachedRefPath || '').trim());
+  if (!hasBase64 && !hasPath) {
+    throw new Error(
+      params.isVoxCpm2
+        ? 'VoxCPM2 목소리 복제에 필요한 참조 음성이 없습니다. 보이스 스튜디오에서 내 목소리를 먼저 추가하고 선택해 주세요.'
+        : '저장된 내 목소리 파일이 없습니다. 보이스 스튜디오에서 목소리를 먼저 추가해 주세요.'
+    );
+  }
+}
+
 export function resolveEffectiveTtsRoute(
   settings: EngineSettings,
   character?: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile'> | null,
@@ -2374,11 +2390,11 @@ async function synthesizeAndPlaySingleText(
       let cachedRefPath = verifiedVaultPath || inMemCachedPath || absSavedPath;
       let nativeRefCached = Boolean(cachedRefPath);
       let persistedVaultPath = verifiedVaultPath;
-      if (!isVoxCpm2 && !refBase64 && !cachedRefPath) {
-        throw new Error(
-          '저장된 내 목소리 파일이 없습니다. 보이스 스튜디오에서 목소리를 먼저 추가해 주세요.'
-        );
-      }
+      assertOnDeviceCloneReferenceAvailable({
+        isVoxCpm2,
+        refBase64,
+        cachedRefPath,
+      });
       emitTtsState({
         activeItemId: currentTtsState.activeItemId,
         speaking: true,

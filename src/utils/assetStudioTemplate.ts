@@ -24,6 +24,7 @@ export interface AssetStudioSceneTemplateItem {
   prompt: string;
   enabled: boolean;
   dataUrl?: string;
+  thumbnailDataUrl?: string;
 }
 
 export type AssetStudioImportScope = 'all' | 'normal' | 'extended' | 'scenes';

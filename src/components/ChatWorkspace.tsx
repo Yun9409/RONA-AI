@@ -712,6 +712,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [generatingSceneMsgId, setGeneratingSceneMsgId] = useState<string | null>(null);
   const [sceneGenStatus, setSceneGenStatus] = useState<string | null>(null);
   const [sceneProgress, setSceneProgress] = useState<ImageGenerationProgress | null>(null);
+  const [sceneGenDims, setSceneGenDims] = useState<{ width: number; height: number } | null>(null);
   const [sceneToolMenuOpen, setSceneToolMenuOpen] = useState(false);
   const [previewChatImage, setPreviewChatImage] = useState<{
     msgId: string;
@@ -3714,6 +3715,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     sceneAbortRef.current = controller;
     setGeneratingSceneMsgId(targetMsg.id);
     setSceneProgress(null);
+    setSceneGenDims({
+      width: Math.max(256, settings.imgWidth || 832),
+      height: Math.max(256, settings.imgHeight || 1216),
+    });
     setSceneGenStatus('현재 대화 장면 프롬프트 추출 중...');
     setChatError(null);
 
@@ -3879,6 +3884,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       setGeneratingSceneMsgId(null);
       setSceneGenStatus(null);
       setSceneProgress(null);
+      setSceneGenDims(null);
     }
   };
 
@@ -3899,6 +3905,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     sceneAbortRef.current = controller;
     setGeneratingSceneMsgId(activeRunKey);
     setSceneProgress(null);
+    setSceneGenDims({
+      width: Math.max(256, settings.imgWidth || 832),
+      height: Math.max(256, settings.imgHeight || 1216),
+    });
     setChatError(null);
 
     const handleDirectProgress = (p: ImageGenerationProgress) => {
@@ -4035,6 +4045,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       setGeneratingSceneMsgId(null);
       setSceneGenStatus(null);
       setSceneProgress(null);
+      setSceneGenDims(null);
     }
   };
 
@@ -4141,6 +4152,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const syntheticRunId = `gen-ref-${Date.now()}`;
     setGeneratingSceneMsgId(syntheticRunId);
     setSceneProgress(null);
+    setSceneGenDims({
+      width: Math.max(256, spec.width || settings.imgWidth || 832),
+      height: Math.max(256, spec.height || settings.imgHeight || 1216),
+    });
 
     const toolLabelMap: Record<EngineSettings['imageBackend'], string> = {
       sd: '온디바이스 이미지',
@@ -4310,6 +4325,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       setGeneratingSceneMsgId(null);
       setSceneGenStatus(null);
       setSceneProgress(null);
+      setSceneGenDims(null);
     }
   };
 
@@ -5047,6 +5063,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   isCopied={copiedMsgId === msg.id}
                   isGeneratingThisScene={generatingSceneMsgId === msg.id}
                   isAnyGeneratingScene={Boolean(generatingSceneMsgId)}
+                  activeSceneProgress={generatingSceneMsgId === msg.id ? sceneProgress : null}
+                  activeSceneStatus={generatingSceneMsgId === msg.id ? sceneGenStatus : null}
+                  activeSceneDims={generatingSceneMsgId === msg.id ? sceneGenDims : null}
                   isSending={isSending}
                   effectiveUserName={effectiveUserName}
                   effectiveCharName={effectiveCharName}
@@ -5105,6 +5124,56 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               />
               );
             })()}
+
+            {generatingSceneMsgId &&
+              !messages.some((m) => m.id === generatingSceneMsgId) && (
+                <div
+                  data-testid="chat-incoming-scene-preview"
+                  className={
+                    settings.chatViewMode === 'novel'
+                      ? 'relative py-4 space-y-2'
+                      : 'relative flex gap-3 justify-start'
+                  }
+                >
+                  <div className="kora-surface rounded-2xl p-3 w-full max-w-[440px] space-y-2">
+                    <div
+                      className="relative w-full max-h-[420px] mx-auto overflow-hidden rounded-xl border border-[var(--kora-accent)]/40 bg-black/[0.06] dark:bg-black/35 flex items-center justify-center"
+                      style={{
+                        aspectRatio: `${Math.max(256, sceneGenDims?.width || settings.imgWidth || 832)} / ${Math.max(256, sceneGenDims?.height || settings.imgHeight || 1216)}`,
+                      }}
+                    >
+                      {sceneProgress?.previewDataUrl ? (
+                        <img
+                          src={sceneProgress.previewDataUrl}
+                          alt="장면 이미지 실시간 미리보기"
+                          decoding="async"
+                          className="w-full h-full object-contain"
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center justify-center gap-2 px-4 py-6 text-center text-[var(--kora-text-secondary)]">
+                          <RefreshCw className="w-5 h-5 text-[var(--kora-accent)] animate-spin" />
+                          <span className="text-xs font-medium">
+                            {sceneProgress?.phase || sceneGenStatus || '장면 이미지 생성 중...'}
+                          </span>
+                        </div>
+                      )}
+                      <div className="absolute inset-x-0 bottom-0 px-3 py-1.5 bg-black/65 text-white flex items-center justify-between gap-2 text-[12px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          <span className="truncate font-medium">
+                            {sceneProgress?.phase || sceneGenStatus || '장면 이미지 생성 중...'}
+                          </span>
+                        </div>
+                        {typeof sceneProgress?.percent === 'number' && (
+                          <span className="font-mono font-semibold tabular-nums shrink-0">
+                            {Math.min(100, Math.max(0, Math.round(sceneProgress.percent)))}%
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
           </div>
         </div>
 
@@ -5608,15 +5677,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             {(isSending || generatingSceneMsgId) ? (
               <div className="flex-1 min-w-0 min-h-[44px] px-2.5 flex items-center justify-between gap-2 text-xs sm:text-sm text-slate-700 dark:text-[#E3E3E3]">
                 <div className="flex items-center gap-2 min-w-0">
-                  {generatingSceneMsgId && sceneProgress?.previewDataUrl ? (
-                    <img
-                      src={sceneProgress.previewDataUrl}
-                      alt="미리보기"
-                      className="w-6 h-6 rounded-lg object-cover shrink-0"
-                    />
-                  ) : (
-                    <RefreshCw className="w-4 h-4 text-[var(--kora-accent-text)] animate-spin shrink-0" />
-                  )}
+                  <RefreshCw className="w-4 h-4 text-[var(--kora-accent-text)] animate-spin shrink-0" />
                   <span className="truncate font-medium">
                     {generatingSceneMsgId
                       ? sceneProgress?.phase || sceneGenStatus || '장면 이미지 생성 중...'

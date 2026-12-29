@@ -122,4 +122,21 @@ public class SdPipelineStageMachineTest {
             assertEquals(0L, sm.getStageElapsedMs(true, 30_000L));
         }
     }
+
+    @Test
+    public void hexagonMemoryBudgetAndWeightPreparationFailuresFlipHexagonRuntimeFailed() {
+        String[] hexBudgetErrors = new String[] {
+            "[E] model_manager.cpp:2106 cannot make enough memory available on HTP0 (budget 2.82 GiB)",
+            "[E] failed during weight preparation for diffusion model"
+        };
+        for (String line : hexBudgetErrors) {
+            KoraOnDevicePlugin.SdPipelineStageMachine sm = new KoraOnDevicePlugin.SdPipelineStageMachine();
+            sm.onLogLine("[INFO] [KORA-STAGE] stage=sampling", 1_000L);
+            sm.onLogLine(line, 2_000L);
+            assertTrue("Expected hexagonRuntimeFailed=true for: " + line, sm.hexagonRuntimeFailed);
+            assertEquals("error", sm.currentStage);
+            assertFalse(sm.timingCycleOpen);
+            assertTrue(KoraOnDevicePlugin.isHexagonMemoryBudgetErrorText(line));
+        }
+    }
 }

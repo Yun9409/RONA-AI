@@ -1225,8 +1225,10 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       isNativeAndroidApp() &&
       !isGroupCustomVoiceChar &&
       groupVoiceCfg.ttsProvider !== 'pc_qwen3_tts_clone' &&
+      groupVoiceCfg.ttsProvider !== 'pc_voxcpm2_tts' &&
       (speaker.voiceProfile?.mode === 'cloned_voice' ||
         Boolean(speaker.voiceProfile?.localVoiceBlobId) ||
+        groupVoiceCfg.ttsProvider === 'ondevice_voxcpm2_tts' ||
         groupVoiceCfg.ttsProvider === 'ondevice_qwen3_tts_clone' ||
         groupVoiceCfg.ttsProvider === 'ondevice_zonos3_clone' ||
         groupVoiceCfg.ttsProvider === 'pc_zonos3_clone');

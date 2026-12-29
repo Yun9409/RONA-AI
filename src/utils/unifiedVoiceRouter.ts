@@ -196,6 +196,7 @@ const PC_STT_CHOICES = new Set<SttProviderChoice>([
 ]);
 
 const PC_KOREAN_NORMALIZED_ROUTES = new Set<string>([
+  'pc_voxcpm2_tts',
   'pc_qwen3_tts_clone',
   'pc_supertonic3_ko',
   'pc_zonos3_clone',
@@ -207,6 +208,7 @@ export function shouldNormalizeKoreanTextForPcRoute(route: string): boolean {
 }
 
 const PC_TTS_CHOICES = new Set<TtsProviderChoice>([
+  'pc_voxcpm2_tts',
   'pc_qwen3_tts_clone',
   'pc_zonos3_clone',
   'pc_supertonic3_ko',
@@ -220,13 +222,17 @@ export function getEffectiveVoiceRouting(settings: EngineSettings): VoiceRouting
   );
   const rawProvider = raw?.ttsProvider;
   const ttsProvider: TtsProviderChoice =
-    rawProvider === 'pc_qwen3_tts_clone'
-      ? 'pc_qwen3_tts_clone'
-      : rawProvider === 'ondevice_qwen3_tts_clone'
-        ? 'ondevice_qwen3_tts_clone'
-        : rawProvider === 'ondevice_zonos3_clone'
-          ? 'ondevice_zonos3_clone'
-          : sanitized.ttsProvider;
+    rawProvider === 'pc_voxcpm2_tts'
+      ? 'pc_voxcpm2_tts'
+      : rawProvider === 'ondevice_voxcpm2_tts'
+        ? 'ondevice_voxcpm2_tts'
+        : rawProvider === 'pc_qwen3_tts_clone'
+          ? 'pc_qwen3_tts_clone'
+          : rawProvider === 'ondevice_qwen3_tts_clone'
+            ? 'ondevice_qwen3_tts_clone'
+            : rawProvider === 'ondevice_zonos3_clone'
+              ? 'ondevice_zonos3_clone'
+              : sanitized.ttsProvider;
   const minStreamCharsBeforeTts =
     typeof raw?.minStreamCharsBeforeTts === 'number' && Number.isFinite(raw.minStreamCharsBeforeTts)
       ? Math.max(0, Math.min(400, Math.round(raw.minStreamCharsBeforeTts)))
@@ -273,6 +279,7 @@ export function canUsePcAudioServerForStt(
 }
 
 const ONDEVICE_ONLY_TTS_CHOICES = new Set<TtsProviderChoice>([
+  'ondevice_voxcpm2_tts',
   'ondevice_qwen3_tts_clone',
   'ondevice_zonos3_clone',
 ]);
@@ -412,6 +419,7 @@ export function resolveEffectiveTtsRoute(
   const sherpa = nativeAndroid ? env.sherpaStatus : null;
   const zonos = nativeAndroid ? env.zonosStatus : null;
   const qwen3 = nativeAndroid ? env.qwen3TtsStatus : null;
+  const androidVoxCpm2Ready = Boolean(nativeAndroid && qwen3?.voxcpm2Installed);
   const androidQwen3BaseReady = Boolean(
     nativeAndroid &&
       (qwen3?.baseInstalled || qwen3?.base06bInstalled || qwen3?.base17bInstalled)
@@ -422,6 +430,16 @@ export function resolveEffectiveTtsRoute(
       (zonos?.ready ||
         zonos?.installed ||
         Boolean((zonos as { modelReady?: boolean } | null)?.modelReady))
+  );
+  const pcVoxCpm2Available = Boolean(
+    allowPc &&
+      (pcStatus?.engines?.tts?.voxcpm2_tts?.available ||
+        (pcStatus?.tts?.provider === 'voxcpm2_tts' && pcStatus?.tts?.available))
+  );
+  const pcVoxCpm2FallbackAvailable = Boolean(
+    allowPcFallback &&
+      (pcStatusForFallback?.engines?.tts?.voxcpm2_tts?.available ||
+        (pcStatusForFallback?.tts?.provider === 'voxcpm2_tts' && pcStatusForFallback?.tts?.available))
   );
   const pcQwen3Available = Boolean(
     allowPc &&
@@ -613,6 +631,63 @@ export function resolveEffectiveTtsRoute(
     }
   }
 
+  // 명시적 모바일 온디바이스 VoxCPM2 한국어 자연 음성 선택 시 최우선 (로컬 사본 없이 PC 전용 voiceBankId만 있는 경우 PC 폴백)
+  if (choice === 'ondevice_voxcpm2_tts') {
+    if (voiceBankId && !localVoiceBlobId && pcVoxCpm2FallbackAvailable) {
+      return {
+        ...baseMeta,
+        route: 'pc_voxcpm2_tts',
+        usesPcServer: true,
+        pcProvider: 'voxcpm2_tts',
+        label: voiceLabelName ? `PC VoxCPM2 자연 음성 · ${voiceLabelName}` : 'PC VoxCPM2 한국어 자연 음성',
+      };
+    }
+    return {
+      ...baseMeta,
+      route: 'ondevice_voxcpm2_tts',
+      usesPcServer: false,
+      label: voiceLabelName ? `온디바이스 VoxCPM2 자연 음성 · ${voiceLabelName}` : '온디바이스 VoxCPM2 한국어 자연 음성',
+    };
+  }
+
+  // 명시적 PC VoxCPM2 한국어 자연 음성 선택 시 최우선 라우팅
+  if (choice === 'pc_voxcpm2_tts' && allowPc) {
+    return {
+      ...baseMeta,
+      route: 'pc_voxcpm2_tts',
+      usesPcServer: true,
+      pcProvider: 'voxcpm2_tts',
+      label: voiceLabelName ? `PC VoxCPM2 자연 음성 · ${voiceLabelName}` : 'PC VoxCPM2 한국어 자연 음성',
+    };
+  }
+
+  // PC 미연결 상태에서 pc_voxcpm2_tts 선택 시 온디바이스 VoxCPM2 -> Qwen3 폴백
+  if (choice === 'pc_voxcpm2_tts') {
+    if (androidVoxCpm2Ready) {
+      return {
+        ...baseMeta,
+        route: 'ondevice_voxcpm2_tts',
+        usesPcServer: false,
+        label: voiceLabelName ? `온디바이스 VoxCPM2 자연 음성 · ${voiceLabelName}` : '온디바이스 VoxCPM2 한국어 자연 음성',
+      };
+    }
+    if (androidQwen3BaseReady) {
+      return {
+        ...baseMeta,
+        route: 'ondevice_qwen3_tts_clone',
+        usesPcServer: false,
+        label: voiceLabelName ? `온디바이스 Qwen3-TTS 복제 · ${voiceLabelName}` : '온디바이스 Qwen3-TTS 복제 음성',
+      };
+    }
+    return {
+      ...baseMeta,
+      route: 'pc_voxcpm2_tts',
+      usesPcServer: true,
+      pcProvider: 'voxcpm2_tts',
+      label: voiceLabelName ? `PC VoxCPM2 자연 음성 · ${voiceLabelName}` : 'PC VoxCPM2 한국어 자연 음성',
+    };
+  }
+
   // 명시적 모바일 온디바이스 Qwen3-TTS 복제 선택 시 최우선 (로컬 사본 없이 PC 전용 voiceBankId만 있는 경우 PC 폴백)
   if (choice === 'ondevice_qwen3_tts_clone') {
     if (voiceBankId && !localVoiceBlobId && pcQwen3FallbackAvailable) {
@@ -691,8 +766,17 @@ export function resolveEffectiveTtsRoute(
     };
   }
 
-  // 명시적 복제 보이스 선택 시: PC Qwen3-TTS 1.7B 우선 가속 -> 구 PC ZONOS3 -> 안드로이드 온디바이스 Qwen3-TTS -> 레거시 ZONOS3
+  // 명시적 복제 보이스 선택 시: PC VoxCPM2(캐릭터 복제 자동) -> PC Qwen3-TTS 1.7B 우선 가속 -> 구 PC ZONOS3 -> 안드로이드 온디바이스 VoxCPM2 -> Qwen3-TTS -> 레거시 ZONOS3
   if (choice === 'pc_qwen3_tts_clone' || choice === 'pc_zonos3_clone' || profile?.mode === 'cloned_voice') {
+    if (choice !== 'pc_qwen3_tts_clone' && choice !== 'pc_zonos3_clone' && pcVoxCpm2Available) {
+      return {
+        ...baseMeta,
+        route: 'pc_voxcpm2_tts',
+        usesPcServer: true,
+        pcProvider: 'voxcpm2_tts',
+        label: voiceLabelName ? `PC VoxCPM2 자연 음성 · ${voiceLabelName}` : 'PC VoxCPM2 한국어 자연 음성',
+      };
+    }
     if (pcQwen3Available) {
       return {
         ...baseMeta,
@@ -709,6 +793,14 @@ export function resolveEffectiveTtsRoute(
         usesPcServer: true,
         pcProvider: 'zonos3_clone',
         label: voiceLabelName ? `PC ZONOS3-Mini 복제 · ${voiceLabelName}` : 'PC ZONOS3-Mini 복제 음성',
+      };
+    }
+    if (choice !== 'pc_qwen3_tts_clone' && choice !== 'pc_zonos3_clone' && androidVoxCpm2Ready) {
+      return {
+        ...baseMeta,
+        route: 'ondevice_voxcpm2_tts',
+        usesPcServer: false,
+        label: voiceLabelName ? `온디바이스 VoxCPM2 자연 음성 · ${voiceLabelName}` : '온디바이스 VoxCPM2 한국어 자연 음성',
       };
     }
     if (androidQwen3BaseReady) {
@@ -805,6 +897,15 @@ export function resolveEffectiveTtsRoute(
   if (allowPc) {
     const pcEngines = pcStatus?.engines?.tts;
     if (hasClonedVoice) {
+      if (pcEngines?.voxcpm2_tts?.available) {
+        return {
+          ...baseMeta,
+          route: 'pc_voxcpm2_tts',
+          usesPcServer: true,
+          pcProvider: 'voxcpm2_tts',
+          label: voiceLabelName ? `PC VoxCPM2 자연 음성 · ${voiceLabelName}` : 'PC VoxCPM2 한국어 자연 음성',
+        };
+      }
       if (!pcStatus || pcEngines?.qwen3_tts_clone?.available) {
         return {
           ...baseMeta,
@@ -841,6 +942,15 @@ export function resolveEffectiveTtsRoute(
         };
       }
     }
+    if (pcEngines?.voxcpm2_tts?.available) {
+      return {
+        ...baseMeta,
+        route: 'pc_voxcpm2_tts',
+        usesPcServer: true,
+        pcProvider: 'voxcpm2_tts',
+        label: voiceLabelName ? `PC VoxCPM2 자연 음성 · ${voiceLabelName}` : 'PC VoxCPM2 한국어 자연 음성',
+      };
+    }
     if (pcEngines?.qwen3_tts_clone?.available) {
       return {
         ...baseMeta,
@@ -870,6 +980,14 @@ export function resolveEffectiveTtsRoute(
     }
   }
 
+  if (hasClonedVoice && androidVoxCpm2Ready) {
+    return {
+      ...baseMeta,
+      route: 'ondevice_voxcpm2_tts',
+      usesPcServer: false,
+      label: voiceLabelName ? `온디바이스 VoxCPM2 자연 음성 · ${voiceLabelName}` : '온디바이스 VoxCPM2 한국어 자연 음성',
+    };
+  }
   if (hasClonedVoice && androidQwen3BaseReady) {
     return {
       ...baseMeta,
@@ -900,6 +1018,14 @@ export function resolveEffectiveTtsRoute(
       route: 'elevenlabs_direct',
       usesPcServer: false,
       label: voiceLabelName ? `일레븐랩스 · ${voiceLabelName}` : '일레븐랩스 실시간 합성',
+    };
+  }
+  if (nativeAndroid && androidVoxCpm2Ready && !sherpa?.ttsReady) {
+    return {
+      ...baseMeta,
+      route: 'ondevice_voxcpm2_tts',
+      usesPcServer: false,
+      label: voiceLabelName ? `온디바이스 VoxCPM2 자연 음성 · ${voiceLabelName}` : '온디바이스 VoxCPM2 한국어 자연 음성',
     };
   }
   if (nativeAndroid && (androidQwen3BaseReady || androidQwen3CustomReady) && !sherpa?.ttsReady) {
@@ -1758,7 +1884,8 @@ async function getCachedQwen3TtsStatus(): Promise<Qwen3TtsStatusResult | null> {
   const now = Date.now();
   if (
     cachedQwen3TtsStatus &&
-    (cachedQwen3TtsStatus.value?.baseInstalled ||
+    (cachedQwen3TtsStatus.value?.voxcpm2Installed ||
+      cachedQwen3TtsStatus.value?.baseInstalled ||
       cachedQwen3TtsStatus.value?.customVoiceInstalled ||
       cachedQwen3TtsStatus.value?.voiceDesignInstalled) &&
     now - cachedQwen3TtsStatus.ts < NATIVE_VOICE_STATUS_CACHE_TTL_MS
@@ -2013,6 +2140,7 @@ async function synthesizeAndPlaySingleText(
   const needSherpaStatus =
     nativeAndroid &&
     !explicitElevenLabs &&
+    cfg.ttsProvider !== 'ondevice_voxcpm2_tts' &&
     cfg.ttsProvider !== 'ondevice_qwen3_tts_clone' &&
     cfg.ttsProvider !== 'ondevice_zonos3_clone' &&
     cfg.ttsProvider !== 'mlkit_system' &&
@@ -2092,8 +2220,10 @@ async function synthesizeAndPlaySingleText(
   if (!speakable) return;
 
   const maxSingleChunkChars =
+    resolved.route === 'ondevice_voxcpm2_tts' ||
     resolved.route === 'ondevice_qwen3_tts_clone' ||
     resolved.route === 'ondevice_zonos3_clone' ||
+    resolved.route === 'pc_voxcpm2_tts' ||
     resolved.route === 'pc_qwen3_tts_clone' ||
     resolved.route === 'pc_zonos3_clone'
       ? 160
@@ -2123,14 +2253,18 @@ async function synthesizeAndPlaySingleText(
     effectiveCharacter?.voiceProfile?.mode === 'cloned_voice' ||
     effectiveCharacter?.voiceProfile?.mode === 'custom_voice' ||
     Boolean(resolved.customVoiceSpeaker) ||
+    cfg.ttsProvider === 'pc_voxcpm2_tts' ||
+    cfg.ttsProvider === 'ondevice_voxcpm2_tts' ||
     cfg.ttsProvider === 'pc_qwen3_tts_clone' ||
     cfg.ttsProvider === 'ondevice_qwen3_tts_clone' ||
     cfg.ttsProvider === 'pc_zonos3_clone' ||
     cfg.ttsProvider === 'ondevice_zonos3_clone' ||
     cfg.ttsProvider === 'pc_external_clone';
 
-  const runOnDeviceQwen3Tts = async (): Promise<boolean> => {
+  const runOnDeviceQwen3Tts = async (preferredModelId?: string): Promise<boolean> => {
     if (!nativeAndroid) return false;
+    const isVoxCpm2 =
+      preferredModelId === 'voxcpm2-q8' || resolved.route === 'ondevice_voxcpm2_tts';
 
     const clampRatePitch = (val: number) => Math.max(0.5, Math.min(2.0, Math.round(val * 1000) / 1000));
     const effectiveSpeed = emotionEnabled
@@ -2214,7 +2348,13 @@ async function synthesizeAndPlaySingleText(
       }
 
       if (typeof KoraQwen3Tts.synthesizeClone !== 'function') return false;
-      if (
+      if (isVoxCpm2) {
+        if (!qwen3TtsStatus?.voxcpm2Installed) {
+          throw new Error(
+            '온디바이스 VoxCPM2 한국어 자연 음성 모델이 아직 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 설치해 주세요.'
+          );
+        }
+      } else if (
         !qwen3TtsStatus?.baseInstalled &&
         !qwen3TtsStatus?.base06bInstalled &&
         !qwen3TtsStatus?.base17bInstalled
@@ -2234,7 +2374,7 @@ async function synthesizeAndPlaySingleText(
       let cachedRefPath = verifiedVaultPath || inMemCachedPath || absSavedPath;
       let nativeRefCached = Boolean(cachedRefPath);
       let persistedVaultPath = verifiedVaultPath;
-      if (!refBase64 && !cachedRefPath) {
+      if (!isVoxCpm2 && !refBase64 && !cachedRefPath) {
         throw new Error(
           '저장된 내 목소리 파일이 없습니다. 보이스 스튜디오에서 목소리를 먼저 추가해 주세요.'
         );
@@ -2242,9 +2382,13 @@ async function synthesizeAndPlaySingleText(
       emitTtsState({
         activeItemId: currentTtsState.activeItemId,
         speaking: true,
-        engineLabel: resolved.label.includes('Qwen3-TTS')
-          ? resolved.label
-          : '기기에서 바로 사용 · Qwen3-TTS',
+        engineLabel: isVoxCpm2
+          ? resolved.label.includes('VoxCPM2')
+            ? resolved.label
+            : '기기에서 바로 사용 · VoxCPM2'
+          : resolved.label.includes('Qwen3-TTS')
+            ? resolved.label
+            : '기기에서 바로 사용 · Qwen3-TTS',
       });
       const plannedChunks = planOnDeviceZonosChunks(
         normalizeMixedScriptForOnDeviceQwen3(speakable),
@@ -2276,6 +2420,7 @@ async function synthesizeAndPlaySingleText(
               speed: effectiveSpeed,
               pitch: effectivePitch,
               language: 'ko',
+              ...(isVoxCpm2 ? { modelId: 'voxcpm2-q8' } : {}),
               maxTokens,
             })
           );
@@ -2404,6 +2549,22 @@ async function synthesizeAndPlaySingleText(
       settings
     );
     return;
+  }
+
+  // 1.3) Android 기기 내 VoxCPM2 온디바이스 한국어 자연 음성 / 목소리 복제 합성
+  if (resolved.route === 'ondevice_voxcpm2_tts') {
+    try {
+      const ok = await runOnDeviceQwen3Tts('voxcpm2-q8');
+      if (ok) return;
+      throw new Error(
+        '온디바이스 VoxCPM2 합성은 Android 앱에서 지원됩니다. PC 연결 또는 일레븐랩스 목소리를 사용해 주세요.'
+      );
+    } catch (err) {
+      if (generation === activePlaybackGeneration) {
+        emitTtsState({ activeItemId: null, speaking: false, engineLabel: '' });
+      }
+      throw err;
+    }
   }
 
   // 1.4) Android 기기 내 Qwen3-TTS 온디바이스 목소리 복제 / 커스텀 보이스 합성
@@ -2539,6 +2700,20 @@ async function synthesizeAndPlaySingleText(
 
     if (generation !== activePlaybackGeneration) return;
     const hasLocalCloneVoice = Boolean(localBlob?.wavBase64 || localBlob?.vaultPath || localBlob?.savedFilePath);
+    const androidVoxCpm2CanHandle = Boolean(
+      nativeAndroid && !resolved.customVoiceSpeaker && qwen3TtsStatus?.voxcpm2Installed
+    );
+    if (explicitCloned && androidVoxCpm2CanHandle && (resolved.route === 'pc_voxcpm2_tts' || hasLocalCloneVoice)) {
+      try {
+        const ok = await runOnDeviceQwen3Tts('voxcpm2-q8');
+        if (ok) return;
+      } catch (fallbackErr) {
+        if (!pcFailureReason) {
+          pcFailureReason =
+            fallbackErr instanceof Error ? fallbackErr.message : '온디바이스 VoxCPM2 재생 실패';
+        }
+      }
+    }
     const androidQwen3CanHandle = Boolean(
       nativeAndroid &&
         (resolved.customVoiceSpeaker

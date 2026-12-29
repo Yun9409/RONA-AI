@@ -712,6 +712,127 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile boolean sdOpenClFastTuningActive = false;
     private volatile boolean sdHexagonTuningFallback = false;
     private volatile boolean sdHexagonTunedActive = false;
+    private volatile int sdActiveHtpSessionCount = 1;
+    private volatile SdHexagonLaunchSnapshot sdLastHexagonLaunch = null;
+    private static final double SD_HEXAGON_SPLIT_DIT_RATIO = 0.70;
+    private static final double SD_HEXAGON_SPLIT_WORK_BUFFER_GIB = 1.0;
+
+    private static final class SdHexagonLaunchSnapshot {
+        final File sdBin;
+        final int port;
+        final String displayName;
+        final String modelDir;
+        final String loraDir;
+        final String ckpt;
+        final String diff;
+        final String highNoise;
+        final String uncond;
+        final String vae;
+        final String audioVae;
+        final String tae;
+        final String taeDecodeMode;
+        final String clipL;
+        final String clipG;
+        final String t5;
+        final String llm;
+        final String llmVision;
+        final String embeddingsConnectors;
+        final String clipVision;
+        final String tokenizer;
+        final String controlNet;
+        final String weightType;
+        final String prediction;
+        final String vaeFormat;
+        final String rngType;
+        final String tensorTypeRules;
+        final String loraApplyMode;
+        final int threads;
+        final int vramBudgetMb;
+        final String autoFit;
+        final String flashAttn;
+        final String mmapMode;
+        final String offloadParamsToCpu;
+        final String keepClipOnCpu;
+        final String keepControlNetOnCpu;
+        final String keepVaeOnCpu;
+        final String diffusionFlashAttn;
+        final String vaeTiling;
+        final String extraArgs;
+        final boolean forceVaeOnCpu;
+        final boolean vulkanSafeMode;
+        final int vulkanCompatLevel;
+        final double cfgScale;
+        final String reqSignature;
+        final String rawFastReuseKey;
+        final String convertedModelPath;
+        final String convertedModelField;
+        volatile boolean recoveredOnce = false;
+
+        SdHexagonLaunchSnapshot(
+            File sdBin, int port, String displayName, String modelDir, String loraDir,
+            String ckpt, String diff, String highNoise, String uncond,
+            String vae, String audioVae, String tae, String taeDecodeMode,
+            String clipL, String clipG, String t5, String llm, String llmVision,
+            String embeddingsConnectors, String clipVision, String tokenizer, String controlNet,
+            String weightType, String prediction, String vaeFormat, String rngType,
+            String tensorTypeRules, String loraApplyMode, int threads, int vramBudgetMb,
+            String autoFit, String flashAttn, String mmapMode, String offloadParamsToCpu,
+            String keepClipOnCpu, String keepControlNetOnCpu, String keepVaeOnCpu,
+            String diffusionFlashAttn, String vaeTiling, String extraArgs,
+            boolean forceVaeOnCpu, boolean vulkanSafeMode, int vulkanCompatLevel,
+            double cfgScale, String reqSignature, String rawFastReuseKey,
+            String convertedModelPath, String convertedModelField
+        ) {
+            this.sdBin = sdBin;
+            this.port = port;
+            this.displayName = displayName;
+            this.modelDir = modelDir;
+            this.loraDir = loraDir;
+            this.ckpt = ckpt;
+            this.diff = diff;
+            this.highNoise = highNoise;
+            this.uncond = uncond;
+            this.vae = vae;
+            this.audioVae = audioVae;
+            this.tae = tae;
+            this.taeDecodeMode = taeDecodeMode;
+            this.clipL = clipL;
+            this.clipG = clipG;
+            this.t5 = t5;
+            this.llm = llm;
+            this.llmVision = llmVision;
+            this.embeddingsConnectors = embeddingsConnectors;
+            this.clipVision = clipVision;
+            this.tokenizer = tokenizer;
+            this.controlNet = controlNet;
+            this.weightType = weightType;
+            this.prediction = prediction;
+            this.vaeFormat = vaeFormat;
+            this.rngType = rngType;
+            this.tensorTypeRules = tensorTypeRules;
+            this.loraApplyMode = loraApplyMode;
+            this.threads = threads;
+            this.vramBudgetMb = vramBudgetMb;
+            this.autoFit = autoFit;
+            this.flashAttn = flashAttn;
+            this.mmapMode = mmapMode;
+            this.offloadParamsToCpu = offloadParamsToCpu;
+            this.keepClipOnCpu = keepClipOnCpu;
+            this.keepControlNetOnCpu = keepControlNetOnCpu;
+            this.keepVaeOnCpu = keepVaeOnCpu;
+            this.diffusionFlashAttn = diffusionFlashAttn;
+            this.vaeTiling = vaeTiling;
+            this.extraArgs = extraArgs;
+            this.forceVaeOnCpu = forceVaeOnCpu;
+            this.vulkanSafeMode = vulkanSafeMode;
+            this.vulkanCompatLevel = vulkanCompatLevel;
+            this.cfgScale = cfgScale;
+            this.reqSignature = reqSignature;
+            this.rawFastReuseKey = rawFastReuseKey;
+            this.convertedModelPath = convertedModelPath;
+            this.convertedModelField = convertedModelField;
+        }
+    }
     private volatile boolean sdCapsProbed = false;
     private volatile boolean sdSupportsConditioningCacheSizeFlag = true;
     private volatile String sdLastFastReuseRawKey = "";
@@ -8961,6 +9082,8 @@ public class KoraOnDevicePlugin extends Plugin {
         if (lower.contains("htp_status_") || lower.contains("htp_iface_stop failed") || lower.contains("ggml-hex: failed")
                 || lower.contains("failed to open session") || lower.contains("htp_alloc")
                 || lower.contains("backend 'htp") || lower.contains("failed to initialize backend 'htp")
+                || lower.contains("cannot make enough memory available on htp")
+                || lower.contains("failed during weight preparation")
                 || lower.contains("physical cdsp core") || lower.contains("remote_handle_control is not supported")) {
             return "Hexagon NPU 실행 오류";
         }
@@ -9454,9 +9577,30 @@ public class KoraOnDevicePlugin extends Plugin {
                         previewObj.put("unchanged", true);
                     }
                 }
+                boolean hexagonSingleHtpRecovered = false;
+                if ("failed".equals(status) && "hexagon".equals(sdBackendKind)) {
+                    JSONObject errObj = root.optJSONObject("error");
+                    String jobErrMsg = errObj != null ? errObj.optString("message", "") : "";
+                    if (sdStageMachine.hexagonRuntimeFailed
+                            || isHexagonMemoryBudgetErrorText(jobErrMsg)
+                            || isHexagonMemoryBudgetErrorText(getSdLogTail())) {
+                        sdHexagonRuntimeFailed = true;
+                        sdHexagonTuningFallback = true;
+                        sdLastFastReuseRawKey = "";
+                        sdLoadedSignature = "";
+                        hexagonSingleHtpRecovered = tryRecoverAliveHexagonToSingleHtp(jobErrMsg);
+                    }
+                }
                 JSObject pollRet = JSObject.fromJSONObject(root);
                 pollRet.put("httpStatus", code);
-                pollRet.put("nativeDiag", buildSdPollDiagObject(pollIncludeLogs));
+                if (hexagonSingleHtpRecovered) {
+                    pollRet.put("hexagonSingleHtpRecovered", true);
+                }
+                JSObject pollDiag = buildSdPollDiagObject(pollIncludeLogs);
+                if (hexagonSingleHtpRecovered) {
+                    pollDiag.put("hexagonSingleHtpRecovered", true);
+                }
+                pollRet.put("nativeDiag", pollDiag);
                 call.resolve(pollRet);
             } catch (Exception e) {
                 sdLastPollError = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
@@ -9544,8 +9688,12 @@ public class KoraOnDevicePlugin extends Plugin {
             synchronized (engineSwitchLock) {
                 try {
                     // MS-09: Fast-path server reuse check BEFORE 16+ path normalizations and LoRA re-staging
+                    final boolean needsHexagonSingleHtpRestart = "hexagon".equals(sdBackendKind)
+                        && (sdHexagonRuntimeFailed
+                            || (sdHexagonTuningFallback && (sdHexagonTunedActive || sdActiveHtpSessionCount > 1)));
                     if (sdProcess != null
                             && sdProcess.isAlive()
+                            && !needsHexagonSingleHtpRestart
                             && !sdLastFastReuseRawKey.isEmpty()
                             && rawFastReuseKey.equals(sdLastFastReuseRawKey)
                             && checkLocalSdHttpOk("http://127.0.0.1:" + port + "/sdcpp/v1/capabilities")) {
@@ -9774,7 +9922,10 @@ public class KoraOnDevicePlugin extends Plugin {
                         String.valueOf(vulkanSafeMode), String.valueOf(vulkanCompatLevel)
                     );
 
-                    if (sdProcess != null && sdProcess.isAlive() && reqSignature.equals(sdLoadedSignature)) {
+                    if (sdProcess != null
+                            && sdProcess.isAlive()
+                            && !needsHexagonSingleHtpRestart
+                            && reqSignature.equals(sdLoadedSignature)) {
                         if (checkLocalSdHttpOk("http://127.0.0.1:" + port + "/sdcpp/v1/capabilities")) {
                             recordSdLoadedPaths(
                                 stagedLoraPaths,
@@ -9964,13 +10115,17 @@ public class KoraOnDevicePlugin extends Plugin {
                                 candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale
                             );
                         }
-                        // MS-07: Hexagon tuning fallback (restore conservative reserve, single HTP, HOSTBUF=0) on any HTP/ION error
+                        // MS-07: Hexagon tuning fallback (restore conservative reserve, single HTP, HOSTBUF=0) on any HTP/ION/memory-budget error
                         if (launchErr != null && "hexagon".equals(candidateMode)
-                                && sdHexagonTunedActive && !sdHexagonTuningFallback) {
+                                && !sdHexagonTuningFallback
+                                && (sdHexagonTunedActive
+                                    || candidateHtp.size() > 1
+                                    || sdHexagonRuntimeFailed
+                                    || isHexagonMemoryBudgetErrorText(launchErr))) {
                             sdHexagonTuningFallback = true;
                             stopSdInternal();
                             List<String> safeSingleHtp = candidateHtp.isEmpty()
-                                ? Collections.emptyList()
+                                ? Collections.singletonList("HTP0")
                                 : Collections.singletonList(candidateHtp.get(0));
                             launchErr = launchSdServer(
                                 sdBin, port, effDisplayName, effModelDir, effLoraDir,
@@ -10122,6 +10277,25 @@ public class KoraOnDevicePlugin extends Plugin {
                                         + candidateMode.toUpperCase(Locale.ROOT)
                                         + " 폴백 | 사유: " + activeFallbackDetail);
                                 }
+                            }
+                            if ("hexagon".equals(candidateMode)) {
+                                sdLastHexagonLaunch = new SdHexagonLaunchSnapshot(
+                                    sdBin, port, effDisplayName, effModelDir, effLoraDir,
+                                    effCkpt, effDiff, resHighNoise, resUncond,
+                                    resVae, resAudioVae, resTae, taeDecodeMode,
+                                    resClipL, resClipG, resT5, resLlm, resLlmVision,
+                                    resEmbeddingsConnectors, resClipVision, resTokenizer, resControlNet,
+                                    effServerWeightType, prediction, vaeFormat, rngType,
+                                    tensorTypeRules, loraApplyMode, modeThreads, vramBudgetMb,
+                                    autoFit, flashAttn, mmapMode, offloadParamsToCpu,
+                                    keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
+                                    diffusionFlashAttn, vaeTiling, extraArgs,
+                                    forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel,
+                                    requestedCfgScale, reqSignature, rawFastReuseKey,
+                                    convertedModelPath, convertedModelField
+                                );
+                            } else {
+                                sdLastHexagonLaunch = null;
                             }
                             break;
                         }
@@ -10600,8 +10774,7 @@ public class KoraOnDevicePlugin extends Plugin {
             final List<String> requestedList = (selectedHtpDevices != null && !selectedHtpDevices.isEmpty())
                 ? selectedHtpDevices
                 : Collections.singletonList("HTP0");
-            // MS-07: Within FastRPC/ION guardrails, allow 2 HTP sessions on v81+ 12GB+ devices when params eviction
-            // keeps DiT resident (not full disk) and ION headroom is healthy; fall back to single HTP on any error.
+            final double archCapGiB = resolveSdHexagonArchCapGiB(sdDetectedHexagonArch, totalGiB);
             final List<String> effectiveHtpList = resolveEffectiveSdHtpDevices(
                 requestedList,
                 sdDetectedPhysicalCdspCount,
@@ -10611,8 +10784,12 @@ public class KoraOnDevicePlugin extends Plugin {
                 availGiB,
                 paramsBackendArg,
                 sdHexagonTuningFallback,
-                sdHexagonResidentAllocFailed
+                sdHexagonResidentAllocFailed,
+                primaryDitBytes,
+                vramBudgetMb,
+                archCapGiB
             );
+            sdActiveHtpSessionCount = Math.max(1, effectiveHtpList.size());
             final boolean hexUsedMultiHtpWithEviction = useParamsEviction && effectiveHtpList.size() > 1;
             final String primaryHtp = effectiveHtpList.get(0);
             final String diffusionHtp = effectiveHtpList.size() > 1 ? String.join("&", effectiveHtpList) : primaryHtp;
@@ -10642,21 +10819,18 @@ public class KoraOnDevicePlugin extends Plugin {
             final int sessionDiv = Math.max(1, effectiveHtpList.size());
             boolean hexUsedRelaxedReserve = false;
             if (vramBudgetMb > 0) {
-                double userVramGiB = Math.max(1.0, Math.min(12.0, (vramBudgetMb / 1024.0) / sessionDiv));
+                double userVramGiB = resolveSdHexagonMaxVramGiB(
+                    totalGiB, availGiB, archCapGiB, vramBudgetMb, sessionDiv, sdHexagonTuningFallback
+                );
                 cmd.add("--max-vram");
                 cmd.add(String.format(Locale.US, "%.2f", userVramGiB));
             } else {
-                double archCapGiB = resolveSdHexagonArchCapGiB(sdDetectedHexagonArch, totalGiB);
-                double hexReserveGiB;
                 if (!sdHexagonTuningFallback && totalGiB >= 11.5 && availGiB >= 4.0) {
-                    hexReserveGiB = availGiB >= 7.0 ? 1.00 : (availGiB >= 5.5 ? 1.15 : 1.45);
                     hexUsedRelaxedReserve = true;
-                } else {
-                    hexReserveGiB = availGiB >= 5.5 ? 1.30 : (availGiB >= 4.0 ? 1.55 : 1.90);
                 }
-                double hexAvailHeadroom = availGiB > 0.0 ? Math.max(1.0, availGiB - hexReserveGiB) : archCapGiB;
-                double perSessionHeadroom = Math.max(1.0, hexAvailHeadroom / sessionDiv);
-                double safeHexVramGiB = Math.max(1.0, Math.min(perSessionHeadroom, archCapGiB));
+                double safeHexVramGiB = resolveSdHexagonMaxVramGiB(
+                    totalGiB, availGiB, archCapGiB, 0, sessionDiv, sdHexagonTuningFallback
+                );
                 cmd.add("--max-vram");
                 cmd.add(String.format(Locale.US, "%.2f", safeHexVramGiB));
             }
@@ -10858,6 +11032,7 @@ public class KoraOnDevicePlugin extends Plugin {
         int maxHtpIdx = 0;
         final List<String> activeHtpDevices;
         if (useHexagon && selectedHtpDevices != null && !selectedHtpDevices.isEmpty()) {
+            final double envArchCapGiB = resolveSdHexagonArchCapGiB(sdDetectedHexagonArch, totalGiB);
             activeHtpDevices = resolveEffectiveSdHtpDevices(
                 selectedHtpDevices,
                 sdDetectedPhysicalCdspCount,
@@ -10867,7 +11042,10 @@ public class KoraOnDevicePlugin extends Plugin {
                 availGiB,
                 paramsBackendArg,
                 sdHexagonTuningFallback,
-                sdHexagonResidentAllocFailed
+                sdHexagonResidentAllocFailed,
+                primaryDitBytes,
+                vramBudgetMb,
+                envArchCapGiB
             );
             for (String dev : activeHtpDevices) {
                 if (dev != null && dev.length() == 4 && dev.startsWith("HTP")) {
@@ -11457,8 +11635,12 @@ public class KoraOnDevicePlugin extends Plugin {
                 if (sdOpenClFastTuningActive) sdOpenClTuningFallback = true;
                 if (sdOpenClGpuKeepActive) sdOpenClGpuKeepOomFallback = true;
             }
-            if (sdStageMachine.hexagonRuntimeFailed && sdHexagonTunedActive) {
-                sdHexagonTuningFallback = true;
+            if (sdStageMachine.hexagonRuntimeFailed) {
+                if ("hexagon".equals(sdBackendKind) || sdHexagonTunedActive) {
+                    sdHexagonTuningFallback = true;
+                    sdLastFastReuseRawKey = "";
+                    sdLoadedSignature = "";
+                }
             }
             syncSdStageFieldsFromMachine(true);
             KoraKeepAliveService.setTaskActive(
@@ -11802,7 +11984,9 @@ public class KoraOnDevicePlugin extends Plugin {
                         || lower.contains("ggml-hex: failed")
                         || lower.contains("failed to open session")
                         || lower.contains("htp_alloc")
-                        || lower.contains("backend 'htp")) {
+                        || lower.contains("backend 'htp")
+                        || lower.contains("cannot make enough memory available on htp")
+                        || lower.contains("failed during weight preparation")) {
                     hexagonRuntimeFailed = true;
                     failCycle("Hexagon NPU 실행 오류: " + truncate(line, 160), nowMs);
                     return;
@@ -12431,6 +12615,116 @@ public class KoraOnDevicePlugin extends Plugin {
         return totalGiB >= 11.0 && availAfterModelEstimateGiB >= 5.5;
     }
 
+    static boolean isHexagonMemoryBudgetErrorText(String raw) {
+        if (raw == null || raw.isEmpty()) return false;
+        String lower = raw.toLowerCase(Locale.ROOT);
+        return lower.contains("cannot make enough memory available on htp")
+            || lower.contains("failed during weight preparation");
+    }
+
+    private boolean tryRecoverAliveHexagonToSingleHtp(String errorDetail) {
+        final SdHexagonLaunchSnapshot snap = sdLastHexagonLaunch;
+        if (snap == null || snap.recoveredOnce) {
+            return false;
+        }
+        synchronized (engineSwitchLock) {
+            if (snap.recoveredOnce) {
+                return false;
+            }
+            if (sdProcess == null || !sdProcess.isAlive() || !"hexagon".equals(sdBackendKind)) {
+                return false;
+            }
+            snap.recoveredOnce = true;
+            sdHexagonTuningFallback = true;
+            sdLastFastReuseRawKey = "";
+            sdLoadedSignature = "";
+            try {
+                stopSdInternal();
+                sdHexagonRuntimeFailed = false;
+                String relaunchErr = launchSdServer(
+                    snap.sdBin, snap.port, snap.displayName, snap.modelDir, snap.loraDir,
+                    snap.ckpt, snap.diff, snap.highNoise, snap.uncond,
+                    snap.vae, snap.audioVae, snap.tae, snap.taeDecodeMode,
+                    snap.clipL, snap.clipG, snap.t5, snap.llm, snap.llmVision,
+                    snap.embeddingsConnectors, snap.clipVision, snap.tokenizer, snap.controlNet,
+                    snap.weightType, snap.prediction, snap.vaeFormat, snap.rngType,
+                    snap.tensorTypeRules, snap.loraApplyMode, snap.threads, snap.vramBudgetMb,
+                    snap.autoFit, snap.flashAttn, snap.mmapMode, snap.offloadParamsToCpu,
+                    snap.keepClipOnCpu, snap.keepControlNetOnCpu, snap.keepVaeOnCpu,
+                    snap.diffusionFlashAttn, snap.vaeTiling, snap.extraArgs,
+                    "hexagon", Collections.singletonList("HTP0"),
+                    snap.forceVaeOnCpu, snap.vulkanSafeMode, snap.vulkanCompatLevel, snap.cfgScale
+                );
+                if (relaunchErr == null) {
+                    sdLoadedSignature = snap.reqSignature;
+                    sdLastFastReuseRawKey = snap.rawFastReuseKey;
+                    sdLastFastReuseLoraDir = snap.loraDir;
+                    sdLastFastReuseConvertedPath = snap.convertedModelPath;
+                    sdLastFastReuseConvertedField = snap.convertedModelField;
+                    String brief = safeTrimStr(errorDetail);
+                    if (brief.length() > 140) brief = brief.substring(0, 140);
+                    String recoveryLine = "[KORA-SD-FALLBACK] Hexagon NPU 메모리 예산 오류 감지 → 단일 HTP0 세션으로 자동 재기동"
+                        + (brief.isEmpty() ? "" : (" (" + brief + ")"));
+                    sdFallbackReason = "단일 HTP0 안전 전환";
+                    enqueueSdLastRunLogLine(recoveryLine);
+                    synchronized (sdLogRing) {
+                        if (sdLogRing.size() >= SD_LOG_RING_MAX) sdLogRing.removeFirst();
+                        sdLogRing.addLast(recoveryLine);
+                    }
+                    return true;
+                }
+                sdHexagonRuntimeFailed = true;
+                stopSdInternal();
+                return false;
+            } catch (Throwable ignored) {
+                sdHexagonRuntimeFailed = true;
+                stopSdInternal();
+                return false;
+            }
+        }
+    }
+
+    static double resolveSdHexagonReserveGiB(double totalGiB, double availGiB, boolean hexagonTuningFallback) {
+        if (!hexagonTuningFallback && totalGiB >= 11.5 && availGiB >= 4.0) {
+            return availGiB >= 7.0 ? 1.00 : (availGiB >= 5.5 ? 1.15 : 1.45);
+        }
+        return availGiB >= 5.5 ? 1.30 : (availGiB >= 4.0 ? 1.55 : 1.90);
+    }
+
+    static double computeSdHexagonPerSessionHeadroomGiB(
+        double totalGiB,
+        double availGiB,
+        double archCapGiB,
+        int vramBudgetMb,
+        int sessionCount,
+        boolean hexagonTuningFallback
+    ) {
+        final int sessionDiv = Math.max(1, sessionCount);
+        if (vramBudgetMb > 0) {
+            return Math.max(1.0, Math.min(12.0, (vramBudgetMb / 1024.0) / sessionDiv));
+        }
+        double hexReserveGiB = resolveSdHexagonReserveGiB(totalGiB, availGiB, hexagonTuningFallback);
+        double hexAvailHeadroom = availGiB > 0.0 ? Math.max(1.0, availGiB - hexReserveGiB) : archCapGiB;
+        return Math.max(1.0, hexAvailHeadroom / sessionDiv);
+    }
+
+    static double resolveSdHexagonMaxVramGiB(
+        double totalGiB,
+        double availGiB,
+        double archCapGiB,
+        int vramBudgetMb,
+        int sessionCount,
+        boolean hexagonTuningFallback
+    ) {
+        double perSessionHeadroom = computeSdHexagonPerSessionHeadroomGiB(
+            totalGiB, availGiB, archCapGiB, vramBudgetMb, sessionCount, hexagonTuningFallback
+        );
+        if (vramBudgetMb > 0) {
+            return perSessionHeadroom;
+        }
+        return Math.max(1.0, Math.min(perSessionHeadroom, archCapGiB));
+    }
+
     static List<String> resolveEffectiveSdHtpDevices(
         List<String> requestedList,
         int physicalCdspCount,
@@ -12442,6 +12736,39 @@ public class KoraOnDevicePlugin extends Plugin {
         boolean hexagonTuningFallback,
         boolean hexagonResidentAllocFailed
     ) {
+        double defaultArchCapGiB = inferredHexArch >= 81
+            ? (totalGiB >= 11.5 ? 7.5 : 6.5)
+            : (inferredHexArch == 79 ? 3.0 : (inferredHexArch == 75 ? 2.8 : 2.5));
+        return resolveEffectiveSdHtpDevices(
+            requestedList,
+            physicalCdspCount,
+            useParamsEviction,
+            inferredHexArch,
+            totalGiB,
+            availGiB,
+            paramsBackendArg,
+            hexagonTuningFallback,
+            hexagonResidentAllocFailed,
+            0L,
+            0,
+            defaultArchCapGiB
+        );
+    }
+
+    static List<String> resolveEffectiveSdHtpDevices(
+        List<String> requestedList,
+        int physicalCdspCount,
+        boolean useParamsEviction,
+        int inferredHexArch,
+        double totalGiB,
+        double availGiB,
+        String paramsBackendArg,
+        boolean hexagonTuningFallback,
+        boolean hexagonResidentAllocFailed,
+        long primaryDitBytes,
+        int vramBudgetMb,
+        double archCapGiB
+    ) {
         if (requestedList == null || requestedList.isEmpty()) {
             return Collections.singletonList("HTP0");
         }
@@ -12451,21 +12778,26 @@ public class KoraOnDevicePlugin extends Plugin {
         if (hexagonTuningFallback || hexagonResidentAllocFailed) {
             return Collections.singletonList(requestedList.get(0));
         }
+        // stable-diffusion.cpp --split-mode layer disables single-device segmented execution and
+        // weight prefetch; never enable HTP0&HTP1 layer split when params eviction is active.
+        if (useParamsEviction) {
+            return Collections.singletonList(requestedList.get(0));
+        }
+        // Require 2-session perSessionHeadroom >= (DiT * 70% + 1.0 GiB working buffer) before splitting HTP.
+        if (primaryDitBytes > 0L) {
+            double ditGiB = primaryDitBytes / (1024.0 * 1024.0 * 1024.0);
+            double requiredPerSessionGiB = (ditGiB * SD_HEXAGON_SPLIT_DIT_RATIO) + SD_HEXAGON_SPLIT_WORK_BUFFER_GIB;
+            double twoSessionHeadroomGiB = computeSdHexagonPerSessionHeadroomGiB(
+                totalGiB, availGiB, archCapGiB, vramBudgetMb, 2, hexagonTuningFallback
+            );
+            if (twoSessionHeadroomGiB < requiredPerSessionGiB) {
+                return Collections.singletonList(requestedList.get(0));
+            }
+        }
         if (physicalCdspCount > 1) {
             return requestedList;
         }
-        if (!useParamsEviction) {
-            return requestedList.subList(0, Math.min(2, requestedList.size()));
-        }
-        // MS-07: Allow 2 HTP sessions under partial params eviction (e.g. te=disk where DiT stays resident)
-        // on v81+ 12GB+ devices with healthy ION headroom (>= 6.0 GiB).
-        if (inferredHexArch >= 81
-                && totalGiB >= 11.5
-                && availGiB >= 6.0
-                && !SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER.equals(paramsBackendArg)) {
-            return requestedList.subList(0, Math.min(2, requestedList.size()));
-        }
-        return Collections.singletonList(requestedList.get(0));
+        return requestedList.subList(0, Math.min(2, requestedList.size()));
     }
 
     static int resolveSdModeCpuThreads(
@@ -12815,6 +13147,8 @@ public class KoraOnDevicePlugin extends Plugin {
                 || bootLower.contains("unknown backend 'htp")
                 || bootLower.contains("ggml-hex: failed to load")
                 || bootLower.contains("failed to open session")
+                || bootLower.contains("cannot make enough memory available on htp")
+                || bootLower.contains("failed during weight preparation")
                 || bootLower.contains("physical cdsp core")
                 || bootLower.contains("remote_handle_control is not supported")
                 || bootLower.contains("using cpu backend")) {

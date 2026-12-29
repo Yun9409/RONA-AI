@@ -573,6 +573,7 @@ export interface Qwen3TtsStatusResult {
   binaryReady: boolean;
   binaryPath?: string;
   modelsDir?: string;
+  voxcpm2Installed?: boolean;
   baseInstalled: boolean;
   base06bInstalled?: boolean;
   base17bInstalled?: boolean;
@@ -639,6 +640,7 @@ export interface KoraQwen3TtsPlugin {
     speed?: number;
     pitch?: number;
     language?: string;
+    modelId?: string;
     maxTokens?: number;
   }): Promise<Qwen3TtsSynthesizeResult>;
   synthesizeCustomVoice(options: {
@@ -2205,6 +2207,7 @@ export async function designOnDeviceQwen3Voice(options: {
   speed?: number;
   pitch?: number;
   language?: string;
+  modelId?: string;
 }): Promise<Qwen3TtsSynthesizeResult> {
   if (!isNativeAndroidApp() || typeof KoraQwen3Tts.designVoice !== 'function') {
     throw new Error('안드로이드 기기에서만 온디바이스 보이스 디자인을 실행할 수 있습니다.');

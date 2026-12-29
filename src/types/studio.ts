@@ -11,6 +11,8 @@ import type {
 
 export type TtsProviderChoice =
   | CoreTtsProviderChoice
+  | 'pc_voxcpm2_tts'
+  | 'ondevice_voxcpm2_tts'
   | 'pc_qwen3_tts_clone'
   | 'ondevice_qwen3_tts_clone'
   | 'ondevice_zonos3_clone';

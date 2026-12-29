@@ -99,18 +99,35 @@ class KoraQwen3TtsEngine(context: Context) {
         private const val DOWNLOAD_FREE_SPACE_HEADROOM_BYTES = 256L * 1024L * 1024L
         private const val MIN_RAM_BYTES_06B = 1_400L * 1024L * 1024L
         private const val MIN_RAM_BYTES_17B = 1_850L * 1024L * 1024L
+        private const val MIN_RAM_BYTES_VOXCPM2 = 3_600L * 1024L * 1024L
+        private const val VOXCPM2_SAMPLE_RATE = 48000
+        private const val VOXCPM2_REF_TRAILING_SILENCE_SEC = 0.75
         private const val MIN_AUDIBLE_PEAK = 0.012f
         private const val MIN_AUDIBLE_RMS = 0.0015f
         private const val MIN_AUDIBLE_DURATION_SEC = 0.08
         private const val MAX_THERMAL_SAFE_THREADS = 6
         private const val ALL_BIG_CORE_MIN_FREQ_KHZ = 2_500_000L
 
+        const val MODEL_VOXCPM2_Q8 = "voxcpm2-q8"
         const val MODEL_BASE_06B = "qwen3-tts-0.6b-base"
         const val MODEL_BASE_17B = "qwen3-tts-1.7b-base"
         const val MODEL_VOICE_DESIGN_17B = "qwen3-tts-1.7b-voicedesign"
         const val MODEL_CUSTOM_VOICE_17B = "qwen3-tts-1.7b-customvoice"
 
         val MODEL_SPECS: List<ModelSpec> = listOf(
+            ModelSpec(
+                id = MODEL_VOXCPM2_Q8,
+                name = "VoxCPM2 한국어 자연 음성",
+                variant = "voxcpm2",
+                uiScope = "main",
+                fileName = "voxcpm2-q8_0.gguf",
+                url = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/VoxCPM2-GGUF/voxcpm2-q8_0.gguf",
+                sizeHint = "약 3.0 GB",
+                minBytes = 200L * 1024L * 1024L,
+                recommended = true,
+                description = "48kHz 자연스러운 한국어 목소리 복제 및 보이스 디자인",
+                expectedBytes = 3_000_000_000L
+            ),
             ModelSpec(
                 id = MODEL_BASE_06B,
                 name = "Qwen3-TTS 보이스 클로닝",
@@ -181,6 +198,8 @@ class KoraQwen3TtsEngine(context: Context) {
             val clean = rawId?.trim()?.lowercase(Locale.ROOT) ?: return null
             if (clean.isEmpty()) return null
             return when (clean) {
+                MODEL_VOXCPM2_Q8, "tts-voxcpm2-q8", "voxcpm2", "voxcpm2-q8_0", "ondevice_voxcpm2_tts" ->
+                    MODEL_SPECS.first { it.id == MODEL_VOXCPM2_Q8 }
                 MODEL_BASE_06B, "tts-qwen3-0.6b-base", "qwen3-tts-base", "qwen3-tts-clone", "qwen3-tts", "ondevice_qwen3_tts_clone" ->
                     MODEL_SPECS.first { it.id == MODEL_BASE_06B }
                 MODEL_BASE_17B, "tts-qwen3-1.7b-base" ->
@@ -322,13 +341,20 @@ class KoraQwen3TtsEngine(context: Context) {
 
     fun resolveInstalledCloneModel(preferredModelId: String? = null): Pair<ModelSpec, File>? {
         val requested = resolveModelSpec(preferredModelId)
-        if (requested != null && requested.variant == "base" && isModelInstalled(requested)) {
-            return requested to getModelFile(requested)
+        if (requested != null) {
+            if ((requested.variant == "base" || requested.variant == "voxcpm2") && isModelInstalled(requested)) {
+                return requested to getModelFile(requested)
+            }
+            if (requested.id == MODEL_VOXCPM2_Q8) {
+                return null
+            }
         }
         val base06 = MODEL_SPECS.first { it.id == MODEL_BASE_06B }
         if (isModelInstalled(base06)) return base06 to getModelFile(base06)
         val base17 = MODEL_SPECS.first { it.id == MODEL_BASE_17B }
         if (isModelInstalled(base17)) return base17 to getModelFile(base17)
+        val voxcpm2 = MODEL_SPECS.first { it.id == MODEL_VOXCPM2_Q8 }
+        if (isModelInstalled(voxcpm2)) return voxcpm2 to getModelFile(voxcpm2)
         return null
     }
 
@@ -342,11 +368,13 @@ class KoraQwen3TtsEngine(context: Context) {
     ): JSONObject {
         val cli = resolveCliBinary()
         val binaryReady = cli != null
+        val voxcpm2 = MODEL_SPECS.first { it.id == MODEL_VOXCPM2_Q8 }
         val base06 = MODEL_SPECS.first { it.id == MODEL_BASE_06B }
         val base17 = MODEL_SPECS.first { it.id == MODEL_BASE_17B }
         val voiceDesign = MODEL_SPECS.first { it.id == MODEL_VOICE_DESIGN_17B }
         val customVoice = MODEL_SPECS.first { it.id == MODEL_CUSTOM_VOICE_17B }
 
+        val voxcpm2Installed = isModelInstalled(voxcpm2)
         val base06Installed = isModelInstalled(base06)
         val base17Installed = isModelInstalled(base17)
         val baseInstalled = base06Installed || base17Installed
@@ -386,12 +414,13 @@ class KoraQwen3TtsEngine(context: Context) {
         out.put("binaryReady", binaryReady)
         out.put("binaryPath", cli?.absolutePath ?: "")
         out.put("modelsDir", getModelsDir().absolutePath)
+        out.put("voxcpm2Installed", voxcpm2Installed)
         out.put("baseInstalled", baseInstalled)
         out.put("base06bInstalled", base06Installed)
         out.put("base17bInstalled", base17Installed)
         out.put("voiceDesignInstalled", voiceDesignInstalled)
         out.put("customVoiceInstalled", customVoiceInstalled)
-        out.put("ready", binaryReady && (baseInstalled || voiceDesignInstalled || customVoiceInstalled))
+        out.put("ready", binaryReady && (voxcpm2Installed || baseInstalled || voiceDesignInstalled || customVoiceInstalled))
         out.put("activeModelId", activeModelId ?: JSONObject.NULL)
         out.put("models", modelsArr)
         out.put("activeDownload", dlObj)
@@ -695,9 +724,17 @@ class KoraQwen3TtsEngine(context: Context) {
             throw IllegalArgumentException("합성할 대사가 비어 있습니다.")
         }
         val cli = resolveCliBinary()
-            ?: throw IllegalStateException("온디바이스 Qwen3-TTS 실행 엔진이 패키징되어 있지 않습니다.")
+            ?: throw IllegalStateException("온디바이스 음성 실행 엔진이 패키징되어 있지 않습니다.")
+        val requestedSpec = resolveModelSpec(preferredModelId)
         val (spec, modelFile) = resolveInstalledCloneModel(preferredModelId)
-            ?: throw IllegalStateException("기기 Qwen3-TTS 보이스 클로닝 모델이 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 설치해 주세요.")
+            ?: throw IllegalStateException(
+                if (requestedSpec?.id == MODEL_VOXCPM2_Q8) {
+                    "기기 VoxCPM2 한국어 자연 음성 모델이 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 설치해 주세요."
+                } else {
+                    "기기 Qwen3-TTS 보이스 클로닝 모델이 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 설치해 주세요."
+                }
+            )
+        val isVoxCpm2 = spec.id == MODEL_VOXCPM2_Q8
 
         // Claim a new generation and stop any previously running process to protect mobile RAM.
         val myGen = activeGeneration.incrementAndGet()
@@ -709,58 +746,98 @@ class KoraQwen3TtsEngine(context: Context) {
             }
             prepareMemoryForSynthesis(spec, modelFile, progressListener)
             activeModelId = spec.id
-            val workDir = createWorkDir("qwen3_clone")
+            val workDir = createWorkDir(if (isVoxCpm2) "qwen3_voxcpm2" else "qwen3_clone")
             try {
                 workDir.mkdirs()
                 progressListener?.onProgress(spec.id, "preparing", 0, "참조 음성을 준비하는 중입니다.")
                 val refWav = resolveReferenceWavFile(workDir, voiceId, referenceWavPath, referenceWavBase64)
-                    ?: throw IllegalStateException("참조 목소리 WAV 파일을 찾을 수 없습니다. 보이스 보관함에서 목소리를 먼저 등록해 주세요.")
-
-                val lang = normalizeLanguage(language)
-                val baseArgs = mutableListOf(
-                    cli.absolutePath,
-                    "--task", "clon",
-                    "--family", "qwen3_tts",
-                    "--model", modelFile.absolutePath,
-                    "--backend", "cpu",
-                    "--threads", resolveThreadCount().toString(),
-                    "--text", cleanText,
-                    "--language", lang,
-                    "--voice-ref", refWav.absolutePath,
-                    "--out-format", "pcm16",
-                    "--out-dir", workDir.absolutePath
-                )
-                val cleanRefText = normalizeSynthesisText(referenceText.orEmpty())
-                val useIcl = isReliableReferenceText(cleanRefText)
-                if (useIcl) {
-                    baseArgs.add("--reference-text")
-                    baseArgs.add(cleanRefText)
-                } else {
-                    baseArgs.add("--request-option")
-                    baseArgs.add("x_vector_only_mode=true")
+                if (!isVoxCpm2 && refWav == null) {
+                    throw IllegalStateException("참조 목소리 WAV 파일을 찾을 수 없습니다. 보이스 보관함에서 목소리를 먼저 등록해 주세요.")
                 }
-                val tokenCap = computeSafeMaxTokens(cleanText.length, maxTokens, isDesign = false)
+
+                val cleanRefText = normalizeSynthesisText(referenceText.orEmpty())
                 val supportsMaxTokens = supportsCliFlag(cli, "--max-tokens")
-                val args = ArrayList(baseArgs).apply {
-                    if (!useIcl) {
-                        add("--request-option")
-                        add("text_conditioning_mode=incremental")
+                val tokenCap = computeSafeMaxTokens(cleanText.length, maxTokens, isDesign = false)
+
+                val argsPair: Pair<List<String>, List<String>> = if (isVoxCpm2) {
+                    val paddedRefPath = if (refWav != null) {
+                        val paddedFile = File(workDir, "ref_voice_padded.wav")
+                        appendTrailingSilenceToWavFile(refWav, paddedFile, VOXCPM2_REF_TRAILING_SILENCE_SEC).absolutePath
+                    } else {
+                        null
                     }
-                    if (supportsMaxTokens) {
-                        add("--max-tokens")
-                        add(tokenCap.toString())
+                    buildVoxCpm2CliArgs(
+                        cliPath = cli.absolutePath,
+                        modelPath = modelFile.absolutePath,
+                        threads = resolveThreadCount(),
+                        text = cleanText,
+                        outDir = workDir.absolutePath,
+                        voiceRefPath = paddedRefPath,
+                        referenceText = cleanRefText,
+                        maxTokens = if (supportsMaxTokens) tokenCap else null
+                    )
+                } else {
+                    val lang = normalizeLanguage(language)
+                    val baseArgs = mutableListOf(
+                        cli.absolutePath,
+                        "--task", "clon",
+                        "--family", "qwen3_tts",
+                        "--model", modelFile.absolutePath,
+                        "--backend", "cpu",
+                        "--threads", resolveThreadCount().toString(),
+                        "--text", cleanText,
+                        "--language", lang,
+                        "--voice-ref", refWav!!.absolutePath,
+                        "--out-format", "pcm16",
+                        "--out-dir", workDir.absolutePath
+                    )
+                    val useIcl = isReliableReferenceText(cleanRefText)
+                    if (useIcl) {
+                        baseArgs.add("--reference-text")
+                        baseArgs.add(cleanRefText)
+                    } else {
+                        baseArgs.add("--request-option")
+                        baseArgs.add("x_vector_only_mode=true")
                     }
+                    val primary = ArrayList(baseArgs).apply {
+                        if (!useIcl) {
+                            add("--request-option")
+                            add("text_conditioning_mode=incremental")
+                        }
+                        if (supportsMaxTokens) {
+                            add("--max-tokens")
+                            add(tokenCap.toString())
+                        }
+                    }
+                    primary to baseArgs
                 }
 
                 val chunkTimeoutMs = computeDynamicTimeoutMs(cleanText.length, isDesign = false)
-                val rawWav = runCliWithGuardrails(args, baseArgs, workDir, myGen, spec.id, progressListener, chunkTimeoutMs)
+                val rawWav = runCliWithGuardrails(
+                    argsPair.first,
+                    argsPair.second,
+                    workDir,
+                    myGen,
+                    spec.id,
+                    progressListener,
+                    chunkTimeoutMs
+                )
                 progressListener?.onProgress(spec.id, "postprocessing", 0, "음성을 마무리하는 중입니다.")
                 val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
-                val processed = postProcessWav(rawWav, clampedSpeed, pitch)
-                val persistentRefPath = try {
-                    if (refWav.parentFile?.canonicalPath != workDir.canonicalPath) refWav.absolutePath else null
-                } catch (_: Throwable) {
-                    if (refWav.parentFile?.absolutePath != workDir.absolutePath) refWav.absolutePath else null
+                val processed = postProcessWav(
+                    rawWav,
+                    clampedSpeed,
+                    pitch,
+                    expectedSampleRate = if (isVoxCpm2) VOXCPM2_SAMPLE_RATE else null
+                )
+                val persistentRefPath = if (refWav != null) {
+                    try {
+                        if (refWav.parentFile?.canonicalPath != workDir.canonicalPath) refWav.absolutePath else null
+                    } catch (_: Throwable) {
+                        if (refWav.parentFile?.absolutePath != workDir.absolutePath) refWav.absolutePath else null
+                    }
+                } else {
+                    null
                 }
                 progressListener?.onProgress(spec.id, "completed", 0, "음성 합성이 완료되었습니다.")
                 return SynthesisResult(
@@ -784,6 +861,7 @@ class KoraQwen3TtsEngine(context: Context) {
         text: String,
         speed: Float,
         language: String?,
+        preferredModelId: String? = null,
         maxTokens: Int? = null,
         progressListener: SynthesisProgressListener? = null,
         pitch: Float = 1.0f
@@ -797,10 +875,25 @@ class KoraQwen3TtsEngine(context: Context) {
             throw IllegalArgumentException("생성할 샘플 대사를 입력해 주세요.")
         }
         val cli = resolveCliBinary()
-            ?: throw IllegalStateException("온디바이스 Qwen3-TTS 실행 엔진이 패키징되어 있지 않습니다.")
-        val spec = MODEL_SPECS.first { it.id == MODEL_VOICE_DESIGN_17B }
+            ?: throw IllegalStateException("온디바이스 음성 실행 엔진이 패키징되어 있지 않습니다.")
+        val requestedSpec = resolveModelSpec(preferredModelId)
+        val voxSpec = MODEL_SPECS.first { it.id == MODEL_VOXCPM2_Q8 }
+        val qwenVdesSpec = MODEL_SPECS.first { it.id == MODEL_VOICE_DESIGN_17B }
+        val useVoxCpm2 = when {
+            requestedSpec?.id == MODEL_VOXCPM2_Q8 -> true
+            requestedSpec?.id == MODEL_VOICE_DESIGN_17B -> false
+            isModelInstalled(voxSpec) && !isModelInstalled(qwenVdesSpec) -> true
+            else -> false
+        }
+        val spec = if (useVoxCpm2) voxSpec else qwenVdesSpec
         if (!isModelInstalled(spec)) {
-            throw IllegalStateException("기기 Qwen3-TTS 1.7B 보이스 디자인 모델이 설치되지 않았습니다. 받기 버튼으로 먼저 설치해 주세요.")
+            throw IllegalStateException(
+                if (useVoxCpm2) {
+                    "기기 VoxCPM2 한국어 자연 음성 모델이 설치되지 않았습니다. 받기 버튼으로 먼저 설치해 주세요."
+                } else {
+                    "기기 Qwen3-TTS 1.7B 보이스 디자인 모델이 설치되지 않았습니다. 받기 버튼으로 먼저 설치해 주세요."
+                }
+            )
         }
         val modelFile = getModelFile(spec)
 
@@ -813,37 +906,65 @@ class KoraQwen3TtsEngine(context: Context) {
             }
             prepareMemoryForSynthesis(spec, modelFile, progressListener)
             activeModelId = spec.id
-            val workDir = createWorkDir("qwen3_vdes")
+            val workDir = createWorkDir(if (useVoxCpm2) "qwen3_voxcpm2_vdes" else "qwen3_vdes")
             try {
                 workDir.mkdirs()
                 progressListener?.onProgress(spec.id, "preparing", 0, "보이스 디자인을 준비하는 중입니다.")
-                val lang = normalizeLanguage(language)
-                val baseArgs = listOf(
-                    cli.absolutePath,
-                    "--task", "vdes",
-                    "--family", "qwen3_tts",
-                    "--model", modelFile.absolutePath,
-                    "--backend", "cpu",
-                    "--threads", resolveThreadCount().toString(),
-                    "--text", cleanText,
-                    "--language", lang,
-                    "--instruct", cleanDesc,
-                    "--out-format", "pcm16",
-                    "--out-dir", workDir.absolutePath
-                )
                 val tokenCap = computeSafeMaxTokens(cleanText.length, maxTokens, isDesign = true)
                 val supportsMaxTokens = supportsCliFlag(cli, "--max-tokens")
-                val args = if (supportsMaxTokens) {
-                    baseArgs + listOf("--max-tokens", tokenCap.toString())
+                val argsPair: Pair<List<String>, List<String>> = if (useVoxCpm2) {
+                    val voxText = formatVoxCpm2VoiceDesignText(cleanDesc, cleanText)
+                    buildVoxCpm2CliArgs(
+                        cliPath = cli.absolutePath,
+                        modelPath = modelFile.absolutePath,
+                        threads = resolveThreadCount(),
+                        text = voxText,
+                        outDir = workDir.absolutePath,
+                        voiceRefPath = null,
+                        referenceText = null,
+                        maxTokens = if (supportsMaxTokens) tokenCap else null
+                    )
                 } else {
-                    baseArgs
+                    val lang = normalizeLanguage(language)
+                    val baseArgs = listOf(
+                        cli.absolutePath,
+                        "--task", "vdes",
+                        "--family", "qwen3_tts",
+                        "--model", modelFile.absolutePath,
+                        "--backend", "cpu",
+                        "--threads", resolveThreadCount().toString(),
+                        "--text", cleanText,
+                        "--language", lang,
+                        "--instruct", cleanDesc,
+                        "--out-format", "pcm16",
+                        "--out-dir", workDir.absolutePath
+                    )
+                    val primary = if (supportsMaxTokens) {
+                        baseArgs + listOf("--max-tokens", tokenCap.toString())
+                    } else {
+                        baseArgs
+                    }
+                    primary to baseArgs
                 }
 
                 val chunkTimeoutMs = computeDynamicTimeoutMs(cleanText.length, isDesign = true)
-                val rawWav = runCliWithGuardrails(args, baseArgs, workDir, myGen, spec.id, progressListener, chunkTimeoutMs)
+                val rawWav = runCliWithGuardrails(
+                    argsPair.first,
+                    argsPair.second,
+                    workDir,
+                    myGen,
+                    spec.id,
+                    progressListener,
+                    chunkTimeoutMs
+                )
                 progressListener?.onProgress(spec.id, "postprocessing", 0, "음성을 마무리하는 중입니다.")
                 val clampedSpeed = speed.coerceIn(0.8f, 1.2f)
-                val processed = postProcessWav(rawWav, clampedSpeed, pitch)
+                val processed = postProcessWav(
+                    rawWav,
+                    clampedSpeed,
+                    pitch,
+                    expectedSampleRate = if (useVoxCpm2) VOXCPM2_SAMPLE_RATE else null
+                )
                 progressListener?.onProgress(spec.id, "completed", 0, "음성 합성이 완료되었습니다.")
                 return SynthesisResult(
                     wavBytes = processed.first,
@@ -1037,10 +1158,10 @@ class KoraQwen3TtsEngine(context: Context) {
         val memInfo = ActivityManager.MemoryInfo()
         am.getMemoryInfo(memInfo)
         val modelBytes = max(modelFile.length(), spec.expectedBytes)
-        val requiredAvailBytes = if (spec.id == MODEL_BASE_06B) {
-            max(MIN_RAM_BYTES_06B, (modelBytes * 65L) / 100L)
-        } else {
-            max(MIN_RAM_BYTES_17B, (modelBytes * 75L) / 100L)
+        val requiredAvailBytes = when (spec.id) {
+            MODEL_VOXCPM2_Q8 -> MIN_RAM_BYTES_VOXCPM2
+            MODEL_BASE_06B -> max(MIN_RAM_BYTES_06B, (modelBytes * 65L) / 100L)
+            else -> max(MIN_RAM_BYTES_17B, (modelBytes * 75L) / 100L)
         }
         if (memInfo.lowMemory || (memInfo.availMem > 0L && memInfo.availMem < requiredAvailBytes)) {
             val availMb = (memInfo.availMem / (1024L * 1024L)).coerceAtLeast(0L)
@@ -1078,6 +1199,103 @@ class KoraQwen3TtsEngine(context: Context) {
         s = s.replace(Regex("([A-Za-z0-9])([가-힣])"), "$1 $2")
         s = s.replace(Regex("\\s+"), " ").trim()
         return s
+    }
+
+    internal fun formatVoxCpm2VoiceDesignText(styleDescription: String, text: String): String {
+        val cleanText = text.trim()
+        val rawStyle = styleDescription.trim()
+        if (rawStyle.isEmpty()) return cleanText
+        val unwrapped = if (rawStyle.startsWith("(") && rawStyle.endsWith(")")) {
+            rawStyle.substring(1, rawStyle.length - 1).trim()
+        } else {
+            rawStyle
+        }
+        return if (unwrapped.isEmpty()) cleanText else "($unwrapped)$cleanText"
+    }
+
+    internal fun buildVoxCpm2CliArgs(
+        cliPath: String,
+        modelPath: String,
+        threads: Int,
+        text: String,
+        outDir: String,
+        voiceRefPath: String? = null,
+        referenceText: String? = null,
+        maxTokens: Int? = null
+    ): Pair<List<String>, List<String>> {
+        val baseArgs = mutableListOf(
+            cliPath,
+            "--task", "tts",
+            "--family", "voxcpm2",
+            "--model", modelPath,
+            "--backend", "cpu",
+            "--threads", threads.coerceIn(2, MAX_THERMAL_SAFE_THREADS).toString(),
+            "--session-option", "voxcpm2.mem_saver=true",
+            "--session-option", "voxcpm2.audiovae_tile_frames=128",
+            "--guidance-scale", "2.0",
+            "--num-inference-steps", "10",
+            "--request-option", "retry_badcase=true",
+            "--request-option", "retry_badcase_max_times=3",
+            "--request-option", "retry_badcase_ratio_threshold=6",
+            "--request-option", "chunk_strategy=continuation",
+            "--text", text,
+            "--out-format", "pcm16",
+            "--out-dir", outDir
+        )
+        if (!voiceRefPath.isNullOrBlank()) {
+            baseArgs.add("--voice-ref")
+            baseArgs.add(voiceRefPath)
+            val cleanRefText = normalizeSynthesisText(referenceText.orEmpty())
+            if (isReliableReferenceText(cleanRefText)) {
+                baseArgs.add("--request-option")
+                baseArgs.add("ultimate_clone=true")
+                baseArgs.add("--reference-text")
+                baseArgs.add(cleanRefText)
+            } else {
+                baseArgs.add("--request-option")
+                baseArgs.add("ultimate_clone=false")
+            }
+        }
+        val primary = if (maxTokens != null && maxTokens > 0) {
+            ArrayList(baseArgs).apply {
+                add("--max-tokens")
+                add(maxTokens.toString())
+            }
+        } else {
+            baseArgs
+        }
+        return primary to baseArgs
+    }
+
+    internal fun appendTrailingSilenceToWavBytes(
+        wavBytes: ByteArray,
+        silenceSec: Double = VOXCPM2_REF_TRAILING_SILENCE_SEC
+    ): ByteArray {
+        val parsed = parseWavToMonoFloat(wavBytes) ?: return wavBytes
+        if (silenceSec <= 0.0 || parsed.samples.isEmpty()) return wavBytes
+        val padSamples = max(1, (parsed.sampleRate * silenceSec).roundToInt())
+        val padded = FloatArray(parsed.samples.size + padSamples)
+        System.arraycopy(parsed.samples, 0, padded, 0, parsed.samples.size)
+        return encodeMonoPcm16Wav(padded, parsed.sampleRate)
+    }
+
+    private fun appendTrailingSilenceToWavFile(
+        src: File,
+        outFile: File,
+        silenceSec: Double = VOXCPM2_REF_TRAILING_SILENCE_SEC
+    ): File {
+        return try {
+            val raw = readAllBytes(src)
+            val padded = appendTrailingSilenceToWavBytes(raw, silenceSec)
+            FileOutputStream(outFile).use { fos ->
+                fos.write(padded)
+                fos.flush()
+            }
+            if (outFile.exists() && outFile.length() >= 44L) outFile else src
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to pad trailing silence on reference WAV: ${t.message}")
+            src
+        }
     }
 
     private fun isReliableReferenceText(cleanRefText: String): Boolean {
@@ -1260,6 +1478,8 @@ class KoraQwen3TtsEngine(context: Context) {
             env["LD_LIBRARY_PATH"] = if (!prevLd.isNullOrEmpty()) "$nativeLibDir:$prevLd" else nativeLibDir
         }
         appContext.cacheDir?.let { env["TMPDIR"] = it.absolutePath }
+        // Future Vulkan path guard against Adreno integer dot-product driver crashes (default execution remains CPU multithread).
+        env["GGML_VK_DISABLE_INTEGER_DOT_PRODUCT"] = "1"
         if (safeEnv) {
             env["GGML_OPENMP"] = "0"
             env["OMP_NUM_THREADS"] = "2"
@@ -1412,6 +1632,7 @@ class KoraQwen3TtsEngine(context: Context) {
                 it.isFile &&
                     it.name.lowercase(Locale.ROOT).endsWith(".wav") &&
                     !it.name.equals("ref_voice.wav", ignoreCase = true) &&
+                    !it.name.equals("ref_voice_padded.wav", ignoreCase = true) &&
                     it.length() >= 44L
             }
             .maxByOrNull { it.lastModified() }
@@ -1693,9 +1914,19 @@ class KoraQwen3TtsEngine(context: Context) {
         }
     }
 
-    private fun postProcessWav(rawWav: ByteArray, speed: Float, pitch: Float = 1.0f): Triple<ByteArray, Int, Double> {
+    private fun postProcessWav(
+        rawWav: ByteArray,
+        speed: Float,
+        pitch: Float = 1.0f,
+        expectedSampleRate: Int? = null
+    ): Triple<ByteArray, Int, Double> {
         val parsed = parseWavToMonoFloat(rawWav)
             ?: throw IllegalStateException("생성된 WAV 오디오 형식을 해석할 수 없습니다.")
+        if (expectedSampleRate != null && parsed.sampleRate != expectedSampleRate) {
+            throw IllegalStateException(
+                "생성된 음성 샘플레이트가 예상(${expectedSampleRate}Hz)과 다릅니다 (${parsed.sampleRate}Hz)."
+            )
+        }
         validateAudibleSamples(parsed.samples, parsed.sampleRate)
         val clampedPitch = pitch.coerceIn(0.5f, 1.5f)
         val needsPitch = abs(clampedPitch - 1.0f) > 0.02f

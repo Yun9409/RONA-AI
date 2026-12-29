@@ -938,6 +938,8 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                   className="kora-input min-h-[40px] w-full px-3 rounded-xl text-xs font-medium text-slate-900 dark:text-[#E3E3E3]"
                 >
                   <option value="auto_korean_best">음성 합성 · 한국어 자동 최적</option>
+                  <option value="pc_voxcpm2_tts">PC VoxCPM2 한국어 자연 음성</option>
+                  <option value="ondevice_voxcpm2_tts">모바일 VoxCPM2 한국어 자연 음성</option>
                   <option value="pc_qwen3_tts_clone">PC Qwen3-TTS 1.7B 보이스 클로닝</option>
                   <option value="ondevice_qwen3_tts_clone">모바일 Qwen3-TTS 보이스 클로닝</option>
                   <option value="pc_zonos3_clone">PC ZONOS3-Mini 보이스 클로닝</option>

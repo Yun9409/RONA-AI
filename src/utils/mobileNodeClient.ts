@@ -107,6 +107,12 @@ export interface PcAudioStatusResponse {
   recommendedTts?: string;
   voiceBankCount?: number;
   zonosServerRunning?: boolean;
+  voxcpm2?: {
+    installed?: boolean;
+    runtimeInstalled?: boolean;
+    sampleRate?: number;
+    active?: boolean;
+  };
 }
 
 export interface PcAudioCatalogArtifact {
@@ -883,6 +889,7 @@ export function designVoiceViaPcServer(
     speed?: number;
     pitch?: number;
     language?: string;
+    provider?: string;
   },
   signal?: AbortSignal
 ): Promise<{

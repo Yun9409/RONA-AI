@@ -2318,8 +2318,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         isNativeAndroidApp() &&
         !isCustomVoiceChar &&
         voiceCfgForRun.ttsProvider !== 'pc_qwen3_tts_clone' &&
+        voiceCfgForRun.ttsProvider !== 'pc_voxcpm2_tts' &&
         (activeChar.voiceProfile?.mode === 'cloned_voice' ||
           Boolean(activeChar.voiceProfile?.localVoiceBlobId) ||
+          voiceCfgForRun.ttsProvider === 'ondevice_voxcpm2_tts' ||
           voiceCfgForRun.ttsProvider === 'ondevice_qwen3_tts_clone' ||
           voiceCfgForRun.ttsProvider === 'ondevice_zonos3_clone' ||
           voiceCfgForRun.ttsProvider === 'pc_zonos3_clone');

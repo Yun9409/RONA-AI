@@ -254,6 +254,7 @@ export interface DomainRpcHostDeps extends DomainRpcV15Deps {
       speed?: number;
       pitch?: number;
       language?: string;
+      modelId?: string;
     }) => Promise<{
       ok: boolean;
       audioBase64?: string;
@@ -819,6 +820,9 @@ function startAndroidQwen3DownloadAsync(modelId: string): { started: boolean; mo
 function isAndroidQwen3ModelId(rawId: string): boolean {
   const clean = (rawId || '').trim().toLowerCase();
   return (
+    clean.startsWith('voxcpm2') ||
+    clean.startsWith('tts-voxcpm2') ||
+    clean === 'ondevice_voxcpm2_tts' ||
     clean.startsWith('qwen3-tts') ||
     clean.startsWith('tts-qwen3') ||
     clean === 'ondevice_qwen3_tts_clone' ||
@@ -848,6 +852,7 @@ function toRonaAndroidQwen3Status(raw: Qwen3TtsStatusResult | null): RonaAndroid
     available: Boolean(raw.available),
     binaryReady: Boolean(raw.binaryReady),
     modelsDir: raw.modelsDir,
+    voxcpm2Installed: Boolean(raw.voxcpm2Installed),
     baseInstalled: Boolean(raw.baseInstalled || raw.base06bInstalled || raw.base17bInstalled),
     base06bInstalled: Boolean(raw.base06bInstalled),
     base17bInstalled: Boolean(raw.base17bInstalled),
@@ -2473,8 +2478,10 @@ export async function handleDomainExtensionRpc(
             : undefined;
         const language = typeof params.language === 'string' ? params.language : 'ko';
         const preferDevice = params.preferDevice === true;
+        const provider = typeof params.provider === 'string' && params.provider.trim() ? params.provider.trim() : undefined;
+        const modelId = typeof params.modelId === 'string' && params.modelId.trim() ? params.modelId.trim() : undefined;
 
-        // preferDevice === true이고 안드로이드 기기면 PC 우선 분기를 건너뛰고 온디바이스 Qwen3-TTS를 직접 실행
+        // preferDevice === true이고 안드로이드 기기면 PC 우선 분기를 건너뛰고 온디바이스 엔진을 직접 실행
         const tryPcFirst = pcAllowed && !(preferDevice && isAndroid);
         let pcError = '';
         if (tryPcFirst) {
@@ -2487,6 +2494,7 @@ export async function handleDomainExtensionRpc(
                 speed,
                 ...(pitch !== undefined ? { pitch } : {}),
                 language,
+                ...(provider ? { provider } : {}),
               },
               signal
             );
@@ -2531,6 +2539,7 @@ export async function handleDomainExtensionRpc(
               speed,
               ...(pitch !== undefined ? { pitch } : {}),
               language,
+              ...(modelId ? { modelId } : {}),
             });
             if (signal?.aborted) {
               return {

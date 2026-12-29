@@ -518,6 +518,7 @@ class KoraQwen3TtsPlugin : Plugin() {
         val speed = call.getDouble("speed", 1.0)?.toFloat() ?: 1.0f
         val pitch = call.getDouble("pitch", 1.0)?.toFloat() ?: 1.0f
         val language = call.getString("language", "ko")
+        val preferredModelId = call.getString("modelId")
         val maxTokens = call.getInt("maxTokens")
 
         ioExecutor.execute {
@@ -527,6 +528,7 @@ class KoraQwen3TtsPlugin : Plugin() {
                     text = text,
                     speed = speed,
                     language = language,
+                    preferredModelId = preferredModelId,
                     maxTokens = maxTokens,
                     progressListener = createSynthesisProgressListener(),
                     pitch = pitch

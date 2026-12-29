@@ -101,7 +101,7 @@ configure_and_build_qwen3() {
     -DENGINE_BUILD_EXAMPLES=OFF \
     -DAUDIOCPP_DEPLOYMENT_BUILD=ON \
     -DAUDIOCPP_MODEL_SET=custom \
-    -DAUDIOCPP_MODELS=qwen3_tts \
+    -DAUDIOCPP_MODELS=qwen3_tts,voxcpm2 \
     -DAUDIOCPP_STATIC_ESPEAK=OFF \
     -DAUDIOCPP_BUILD_NATIVE_MODEL_MANAGER=OFF \
     -DAUDIOCPP_BUILD_C_API=OFF \
@@ -154,5 +154,6 @@ aligns = [
 bad = [hex(a) for a in aligns if a < 0x4000]
 assert aligns and not bad, f"{path} PT_LOAD align < 16KB: {bad}"
 assert b"qwen3_tts" in data, f"{path} missing qwen3_tts model symbols"
+assert b"voxcpm2" in data, f"{path} missing voxcpm2 model symbols"
 print(f"OK {path} ELF64 AArch64 PT_LOAD aligns={[hex(a) for a in aligns]}")
 PY_VERIFY

@@ -4,7 +4,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.Test;
 
@@ -202,5 +204,43 @@ public class KoraSdPerformancePolicyTest {
             2_000_000_000L, 1_500_000_000L, 300_000_000L, 8_000_000_000L,
             true, true, true, 79, true
         ));
+    }
+
+    @Test
+    public void batch11HexagonSelectsSingleHtp0AndPreservesFullMaxVramWhenEvictionOrDitBudgetIsTight() {
+        List<String> dualHtp = Arrays.asList("HTP0", "HTP1");
+        long dit310GiB = Math.round(3.10 * 1024.0 * 1024.0 * 1024.0);
+        double totalGiB = 12.0;
+        double availGiB = 6.80;
+        double archCapGiB = 7.5;
+
+        // 1) MemAvailable=6.80 GiB, DiT=3.10 GiB, params-backend=te=disk (useParamsEviction=true)
+        // Must select single HTP0 and NOT halve --max-vram (remains 5.65 GiB instead of 2.82 GiB).
+        List<String> resolvedEvict = KoraOnDevicePlugin.resolveEffectiveSdHtpDevices(
+            dualHtp, 1, true, 81, totalGiB, availGiB, "te=disk", false, false, dit310GiB, 0, archCapGiB
+        );
+        assertEquals(1, resolvedEvict.size());
+        assertEquals("HTP0", resolvedEvict.get(0));
+        double singleMaxVram = KoraOnDevicePlugin.resolveSdHexagonMaxVramGiB(
+            totalGiB, availGiB, archCapGiB, 0, resolvedEvict.size(), false
+        );
+        assertTrue("Expected full single-HTP --max-vram >= 5.50 GiB, got " + singleMaxVram, singleMaxVram >= 5.50);
+        assertEquals(5.65, singleMaxVram, 0.02);
+
+        // 2) Even in resident mode (useParamsEviction=false), 2-session perSessionHeadroom (2.825 GiB)
+        // is below DiT*0.70 + 1.0 GiB (3.17 GiB), so single HTP0 must still be selected.
+        List<String> resolvedTightResident = KoraOnDevicePlugin.resolveEffectiveSdHtpDevices(
+            dualHtp, 1, false, 81, totalGiB, availGiB, "resident", false, false, dit310GiB, 0, archCapGiB
+        );
+        assertEquals(1, resolvedTightResident.size());
+        assertEquals("HTP0", resolvedTightResident.get(0));
+
+        // 3) Resident mode with generous headroom (avail=9.0 GiB -> 2-session 4.0 GiB >= 3.17 GiB) permits 2 HTP sessions.
+        List<String> resolvedRoomyResident = KoraOnDevicePlugin.resolveEffectiveSdHtpDevices(
+            dualHtp, 1, false, 81, 16.0, 9.0, "resident", false, false, dit310GiB, 0, archCapGiB
+        );
+        assertEquals(2, resolvedRoomyResident.size());
+        assertEquals("HTP0", resolvedRoomyResident.get(0));
+        assertEquals("HTP1", resolvedRoomyResident.get(1));
     }
 }

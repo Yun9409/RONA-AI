@@ -154,6 +154,10 @@ import {
   saveGalleryImageToIdb,
 } from '../utils/imageGalleryIdb';
 import {
+  persistableImageDataUrlFromUrl,
+  revokePcServerObjectUrl,
+} from '../utils/pcServerClient';
+import {
   buildExtractedMetaFromGalleryItem,
   extractImageMetadata,
   extractImageMetadataFromDataUrl,
@@ -3809,21 +3813,32 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         }
       );
 
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        revokePcServerObjectUrl(res.dataUrl);
+        return;
+      }
+
+      let persistedDataUrl = res.dataUrl;
+      let dims = { width: 0, height: 0 };
+      try {
+        dims = await probeImageDimensions(res.dataUrl);
+        persistedDataUrl = await persistableImageDataUrlFromUrl(res.dataUrl);
+      } finally {
+        revokePcServerObjectUrl(res.dataUrl);
+      }
 
       patchTargetSession(targetCharId, targetSessionId, (sess) => ({
         ...sess,
         messages: sess.messages.map((m) =>
-          m.id === targetMsg.id ? { ...m, attachedImage: res.dataUrl, updatedAt: Date.now() } : m
+          m.id === targetMsg.id ? { ...m, attachedImage: persistedDataUrl, updatedAt: Date.now() } : m
         ),
         updatedAt: nowTimeStamp(),
       }));
 
-      const dims = await probeImageDimensions(res.dataUrl);
       await saveGalleryImageToIdb(
         {
           id: `chat-img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          dataUrl: res.dataUrl,
+          dataUrl: persistedDataUrl,
           mediaType: 'image',
           prompt: finalPrompt,
           negativePrompt: settings.imgNegativePrompt,
@@ -3934,13 +3949,25 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         }
       );
 
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        revokePcServerObjectUrl(res.dataUrl);
+        return;
+      }
+
+      let persistedDirectUrl = res.dataUrl;
+      let dims = { width: 0, height: 0 };
+      try {
+        dims = await probeImageDimensions(res.dataUrl);
+        persistedDirectUrl = await persistableImageDataUrlFromUrl(res.dataUrl);
+      } finally {
+        revokePcServerObjectUrl(res.dataUrl);
+      }
 
       if (targetMsgId && !options?.appendAssistantMessage) {
         patchTargetSession(targetCharId, targetSessionId, (sess) => ({
           ...sess,
           messages: sess.messages.map((m) =>
-            m.id === targetMsgId ? { ...m, attachedImage: res.dataUrl, updatedAt: Date.now() } : m
+            m.id === targetMsgId ? { ...m, attachedImage: persistedDirectUrl, updatedAt: Date.now() } : m
           ),
           updatedAt: nowTimeStamp(),
         }));
@@ -3950,7 +3977,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           id: `msg-${imgTs}-a-gen`,
           role: 'assistant',
           content: `프롬프트를 바탕으로 이미지를 생성했습니다.\n\n\`\`\`prompt\n${finalPrompt}\n\`\`\``,
-          attachedImage: res.dataUrl,
+          attachedImage: persistedDirectUrl,
           createdAt: new Date(imgTs).toLocaleTimeString('ko-KR', {
             hour: '2-digit',
             minute: '2-digit',
@@ -3964,11 +3991,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         }));
       }
 
-      const dims = await probeImageDimensions(res.dataUrl);
       await saveGalleryImageToIdb(
         {
           id: `chat-direct-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          dataUrl: res.dataUrl,
+          dataUrl: persistedDirectUrl,
           mediaType: 'image',
           prompt: finalPrompt,
           negativePrompt: settings.imgNegativePrompt,
@@ -4168,10 +4194,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         }
       );
 
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        revokePcServerObjectUrl(res.dataUrl);
+        return;
+      }
 
-      const dims = await probeImageDimensions(res.dataUrl);
-      const resultMetaRaw = extractImageMetadataFromDataUrl(res.dataUrl);
+      let persistedRefUrl = res.dataUrl;
+      let dims = { width: 0, height: 0 };
+      try {
+        dims = await probeImageDimensions(res.dataUrl);
+        persistedRefUrl = await persistableImageDataUrlFromUrl(res.dataUrl);
+      } finally {
+        revokePcServerObjectUrl(res.dataUrl);
+      }
+      const resultMetaRaw = extractImageMetadataFromDataUrl(persistedRefUrl);
       const fallbackResultMeta: ExtractedImageMeta =
         resultMetaRaw && resultMetaRaw.hasMetadata
           ? resultMetaRaw
@@ -4209,7 +4245,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         id: `msg-${genImgTs}-img`,
         role: 'assistant',
         content: spec.sourceLabel || `${activeToolLabel} 참조 설정으로 생성한 이미지입니다.`,
-        attachedImage: res.dataUrl,
+        attachedImage: persistedRefUrl,
         imageMeta: fallbackResultMeta,
         createdAt: new Date(genImgTs).toLocaleTimeString('ko-KR', {
           hour: '2-digit',
@@ -4233,7 +4269,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       await saveGalleryImageToIdb(
         {
           id: `chat-ref-img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          dataUrl: res.dataUrl,
+          dataUrl: persistedRefUrl,
           mediaType: 'image',
           prompt: spec.prompt,
           negativePrompt: spec.negativePrompt,

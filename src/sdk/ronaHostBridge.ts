@@ -37,6 +37,10 @@ import {
   saveGalleryImageToIdb,
 } from '../utils/imageGalleryIdb';
 import {
+  persistableImageDataUrlFromUrl,
+  revokePcServerObjectUrl,
+} from '../utils/pcServerClient';
+import {
   clampHiresFixDenoise,
   normalizeHiresFixScale,
   normalizeHiresFixStepsInput,
@@ -1833,7 +1837,10 @@ function startHostBridgeImageGeneration(input: {
               },
             });
 
-            if (controller.signal.aborted) break;
+            if (controller.signal.aborted) {
+              revokePcServerObjectUrl(stage1Result.dataUrl);
+              break;
+            }
 
             if (!clientTwoStageHiresActive && stage1Result.dataUrl) {
               iterHighWaterPercent = 100;
@@ -1920,7 +1927,10 @@ function startHostBridgeImageGeneration(input: {
                 }
               }
 
-              if (controller.signal.aborted) break;
+              if (controller.signal.aborted) {
+                revokePcServerObjectUrl(stage1Result.dataUrl);
+                break;
+              }
 
               const resizedDataUrl = await resizeImageDataUrlHighQuality(
                 enlargedDataUrl,
@@ -2094,7 +2104,14 @@ function startHostBridgeImageGeneration(input: {
                 },
               });
 
-              if (controller.signal.aborted) break;
+              if (controller.signal.aborted) {
+                revokePcServerObjectUrl(stage1Result.dataUrl);
+                revokePcServerObjectUrl(stage2Result.dataUrl);
+                break;
+              }
+              if (stage1Result.dataUrl !== stage2Result.dataUrl) {
+                revokePcServerObjectUrl(stage1Result.dataUrl);
+              }
 
               const upscaleNote = usedEsrgan ? 'ESRGAN' : '고품질 리사이즈';
               const hiresNote = `Hires.fix ×${targetDims.scale} · ${targetDims.width}×${targetDims.height} · ${upscaleNote} · Denoise ${hiresDenoise} · ${hiresSteps}스텝`;
@@ -2195,7 +2212,19 @@ function startHostBridgeImageGeneration(input: {
               }
             }
 
-            if (controller.signal.aborted) break;
+            if (controller.signal.aborted) {
+              revokePcServerObjectUrl(result.dataUrl);
+              break;
+            }
+
+            const transientResultUrl = result.dataUrl;
+            const persistableResultDataUrl = transientResultUrl.startsWith('blob:')
+              ? await persistableImageDataUrlFromUrl(transientResultUrl)
+              : transientResultUrl;
+            if (transientResultUrl.startsWith('blob:')) {
+              revokePcServerObjectUrl(transientResultUrl);
+              result = { ...result, dataUrl: persistableResultDataUrl };
+            }
 
             const actualSeed =
               typeof result.seed === 'number' && Number.isFinite(result.seed) && result.seed > 0

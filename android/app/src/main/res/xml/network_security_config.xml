@@ -2,6 +2,7 @@
 <network-security-config>
     <!-- OS-level cleartext is required because Android domain-config cannot express RFC1918/Tailscale IPv4 CIDRs;
          public-internet cleartext HTTP is blocked in WebUiBrowserActivity and localBackends/imageBackends. -->
+    <!-- capacitor:cleartext orig=true -->
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />

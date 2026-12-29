@@ -1436,6 +1436,72 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
+const MAX_TRACKED_PC_IMAGE_OBJECT_URLS = 64;
+const pcServerImageObjectUrls = new Map<string, { blob: Blob; mimeType: string }>();
+
+export function createTrackedPcServerObjectUrl(blob: Blob, mimeType = 'image/png'): string {
+  const safeMime = (mimeType || blob.type || 'image/png').trim() || 'image/png';
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+    return '';
+  }
+  const url = URL.createObjectURL(blob);
+  pcServerImageObjectUrls.set(url, { blob, mimeType: safeMime });
+  while (pcServerImageObjectUrls.size > MAX_TRACKED_PC_IMAGE_OBJECT_URLS) {
+    const oldest = pcServerImageObjectUrls.keys().next().value;
+    if (!oldest) break;
+    pcServerImageObjectUrls.delete(oldest);
+    try {
+      URL.revokeObjectURL(oldest);
+    } catch {
+      /* ignore revoke error */
+    }
+  }
+  return url;
+}
+
+export function isTrackedPcServerObjectUrl(url?: string | null): boolean {
+  return typeof url === 'string' && pcServerImageObjectUrls.has(url);
+}
+
+export function revokePcServerObjectUrl(url?: string | null): boolean {
+  if (typeof url !== 'string' || !url.startsWith('blob:')) return false;
+  const hadTracked = pcServerImageObjectUrls.delete(url);
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    try {
+      URL.revokeObjectURL(url);
+      return true;
+    } catch {
+      return hadTracked;
+    }
+  }
+  return hadTracked;
+}
+
+export function getTrackedPcServerObjectUrlCount(): number {
+  return pcServerImageObjectUrls.size;
+}
+
+export async function persistableImageDataUrlFromUrl(url: string): Promise<string> {
+  const trimmed = typeof url === 'string' ? url.trim() : '';
+  if (!trimmed || !trimmed.startsWith('blob:')) return trimmed;
+  const tracked = pcServerImageObjectUrls.get(trimmed);
+  if (tracked) {
+    const buf = await tracked.blob.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    return `data:${tracked.mimeType};base64,${bytesToBase64(bytes)}`;
+  }
+  if (typeof fetch === 'function') {
+    const res = await fetch(trimmed);
+    if (res.ok) {
+      const blob = await res.blob();
+      const mimeType = (blob.type || 'image/png').trim() || 'image/png';
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
+    }
+  }
+  return trimmed;
+}
+
 function joinPrompt(prefix: string, text: string): string {
   const seen = new Set<string>();
   const tokens: string[] = [];
@@ -1663,8 +1729,14 @@ export async function generatePcServerImage(
       if (dlTry < 3) await sleep(800 * dlTry);
     }
     if (!res || !res.ok) throw new Error(res ? await readError(res) : '결과 이미지를 내려받지 못했습니다.');
+    const rawCt = (res.headers?.get?.('content-type') || 'image/png').split(';')[0].trim();
+    const mimeType = rawCt.startsWith('image/') ? rawCt : 'image/png';
     const bytes = new Uint8Array(await res.arrayBuffer());
-    const dataUrl = `data:image/png;base64,${bytesToBase64(bytes)}`;
+    const objectUrl =
+      typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+        ? createTrackedPcServerObjectUrl(new Blob([bytes], { type: mimeType }), mimeType)
+        : '';
+    const dataUrl = objectUrl || `data:${mimeType};base64,${bytesToBase64(bytes)}`;
     const elapsed = job.elapsedMs || Date.now() - startedAt;
     const resolvedModel = job.model || settings.pcServerSdModelLabel || 'PC 서버';
     return {
@@ -1676,7 +1748,7 @@ export async function generatePcServerImage(
       width: job.width,
       height: job.height,
       fileSize: bytes.length,
-      mimeType: 'image/png',
+      mimeType,
       generationSnapshot: Object.freeze({
         ...entrySnapshot,
         seed: job.seed,

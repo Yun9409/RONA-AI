@@ -87,4 +87,120 @@ public class KoraSdPerformancePolicyTest {
         assertEquals(8, KoraOnDevicePlugin.resolveSdModeCpuThreads(0, 6, 8, "cpu"));
         assertEquals(8, KoraOnDevicePlugin.resolveSdModeCpuThreads(8, 8, 8, "hexagon"));
     }
+
+    @Test
+    public void opt03CpuSupportsArmI8mmRequiresAllCoresToReportFeature() {
+        String allSupport = "processor : 0\nFeatures : fp asimd evtstrm asimddp i8mm\nprocessor : 1\nFeatures : fp asimd i8mm bf16\n";
+        String heterogeneousMissing = "processor : 0\nFeatures : fp asimd asimddp\nprocessor : 1\nFeatures : fp asimd i8mm\n";
+        assertTrue(KoraOnDevicePlugin.cpuSupportsArmI8mm(allSupport));
+        assertFalse(KoraOnDevicePlugin.cpuSupportsArmI8mm(heterogeneousMissing));
+        assertFalse(KoraOnDevicePlugin.cpuSupportsArmI8mm(""));
+    }
+
+    @Test
+    public void opt04MobileKvAndFaDefaultsActivateQ8AndFaOnlyOnVerifiedAccelerators() {
+        assertTrue(KoraOnDevicePlugin.isVerifiedMobileLlamaAcceleratorDriver("auto", true, false, 34, "SM8750", 79));
+        assertTrue(KoraOnDevicePlugin.isVerifiedMobileLlamaAcceleratorDriver("vulkan", false, false, 34, "SM8650", 75));
+        assertFalse(KoraOnDevicePlugin.isVerifiedMobileLlamaAcceleratorDriver("cpu", true, true, 35, "SM8850", 81));
+        assertFalse(KoraOnDevicePlugin.isVerifiedMobileLlamaAcceleratorDriver("vulkan", false, false, 29, "SM8650", 0));
+
+        String[] fast = KoraOnDevicePlugin.resolveMobileLlamaKvAndFaDefaults("", "", "", "vulkan", "auto", true);
+        assertEquals("q8_0", fast[0]);
+        assertEquals("q8_0", fast[1]);
+        assertEquals("on", fast[2]);
+
+        String[] cpuSafe = KoraOnDevicePlugin.resolveMobileLlamaKvAndFaDefaults("", "", "", "cpu", "0", true);
+        assertEquals("f16", cpuSafe[0]);
+        assertEquals("f16", cpuSafe[1]);
+        assertEquals("off", cpuSafe[2]);
+
+        String[] legacyDriverSafe = KoraOnDevicePlugin.resolveMobileLlamaKvAndFaDefaults("", "", "", "vulkan", "auto", false);
+        assertEquals("f16", legacyDriverSafe[0]);
+        assertEquals("f16", legacyDriverSafe[1]);
+        assertEquals("off", legacyDriverSafe[2]);
+    }
+
+    @Test
+    public void opt05VulkanAdvancedMatrixAllowlistGatesCoopmatDot2AndStreamK() {
+        assertTrue(KoraOnDevicePlugin.isVulkanAdvancedMatrixAllowlisted("SM8750", "ADRENO 830", 35, 79));
+        assertTrue(KoraOnDevicePlugin.isVulkanAdvancedMatrixAllowlisted("MT6991", "IMMORTALIS-G925", 35, 0));
+        assertFalse(KoraOnDevicePlugin.isVulkanAdvancedMatrixAllowlisted("SM8750", "ADRENO 830", 33, 79));
+        assertFalse(KoraOnDevicePlugin.isVulkanAdvancedMatrixAllowlisted("SM7450", "ADRENO 710", 35, 0));
+
+        Map<String, String> allowlistedEnv = new HashMap<>();
+        allowlistedEnv.put("GGML_VK_DISABLE_COOPMAT", "1");
+        KoraOnDevicePlugin.applyBaselineMobileVulkanSafetyEnv(allowlistedEnv, false, true);
+        assertEquals("1", allowlistedEnv.get("GGML_VK_DISABLE_BFLOAT16"));
+        assertFalse(allowlistedEnv.containsKey("GGML_VK_DISABLE_COOPMAT"));
+        assertFalse(allowlistedEnv.containsKey("GGML_VK_DISABLE_COOPMAT2"));
+        assertFalse(allowlistedEnv.containsKey("GGML_VK_DISABLE_DOT2"));
+        assertFalse(allowlistedEnv.containsKey("GGML_VK_DISABLE_STREAM_K"));
+
+        Map<String, String> fallbackEnv = new HashMap<>();
+        KoraOnDevicePlugin.applyBaselineMobileVulkanSafetyEnv(fallbackEnv, false, false);
+        assertEquals("1", fallbackEnv.get("GGML_VK_DISABLE_COOPMAT"));
+        assertEquals("1", fallbackEnv.get("GGML_VK_DISABLE_COOPMAT2"));
+        assertEquals("1", fallbackEnv.get("GGML_VK_DISABLE_DOT2"));
+        assertEquals("1", fallbackEnv.get("GGML_VK_DISABLE_STREAM_K"));
+    }
+
+    @Test
+    public void opt06CpuMoeNoMmapGuardRequiresStrictlyMoreThanModelPlus25GiB() {
+        long modelBytes = 4_000_000_000L;
+        long exactBoundary = modelBytes + KoraOnDevicePlugin.CPU_MOE_NO_MMAP_HEADROOM_BYTES;
+        assertFalse(KoraOnDevicePlugin.shouldUseNoMmapForCpuMoe("all_cpu", 0, "vulkan", "auto", exactBoundary, modelBytes));
+        assertTrue(KoraOnDevicePlugin.shouldUseNoMmapForCpuMoe("all_cpu", 0, "vulkan", "auto", exactBoundary + 1L, modelBytes));
+        assertTrue(KoraOnDevicePlugin.shouldUseNoMmapForCpuMoe("partial_cpu", 8, "vulkan", "auto", exactBoundary + 1L, modelBytes));
+        assertFalse(KoraOnDevicePlugin.shouldUseNoMmapForCpuMoe("all_cpu", 0, "cpu", "0", exactBoundary + 5_000_000_000L, modelBytes));
+        assertFalse(KoraOnDevicePlugin.shouldUseNoMmapForCpuMoe("off", 0, "vulkan", "auto", exactBoundary + 5_000_000_000L, modelBytes));
+    }
+
+    @Test
+    public void opt08AndroidSdBatchedCfgRequiresCfgAboveOneAnd5GiBHeadroom() {
+        long fiveGiB = KoraOnDevicePlugin.ANDROID_SD_BATCHED_CFG_MIN_AVAIL_RAM_BYTES;
+        assertTrue(KoraOnDevicePlugin.shouldEnableAndroidSdBatchedCfg(7.0, fiveGiB, false, false, "te=disk", false));
+        assertFalse(KoraOnDevicePlugin.shouldEnableAndroidSdBatchedCfg(1.0, fiveGiB + 2_000_000_000L, false, false, "resident", false));
+        assertFalse(KoraOnDevicePlugin.shouldEnableAndroidSdBatchedCfg(7.0, fiveGiB - 1L, false, false, "resident", false));
+        assertFalse(KoraOnDevicePlugin.shouldEnableAndroidSdBatchedCfg(7.0, fiveGiB + 2_000_000_000L, false, false, "resident", true));
+        assertFalse(KoraOnDevicePlugin.shouldEnableAndroidSdBatchedCfg(7.0, fiveGiB + 2_000_000_000L, false, false, KoraOnDevicePlugin.SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER, false));
+    }
+
+    @Test
+    public void opt10HexagonV75AndV79EnforceConservativeResidencyCapsAndImmediateDiskFallback() {
+        // v79: <= 2.8GB total fits resident; 3.5GB DiT exceeds 3.1GB FastRPC cap -> falls back to disk
+        assertEquals("resident", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, true, false, false,
+            2_700_000_000L, 2_200_000_000L, 350_000_000L, 6_000_000_000L,
+            true, true, true, 79, false
+        ));
+        assertEquals("te=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, true, false, false,
+            5_500_000_000L, 3_000_000_000L, 350_000_000L, 6_000_000_000L,
+            false, true, true, 79, false
+        ));
+        assertEquals("diffusion=disk,te=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, true, false, false,
+            6_500_000_000L, 3_600_000_000L, 400_000_000L, 6_000_000_000L,
+            false, false, true, 79, false
+        ));
+
+        // v75: stricter <= 2.3GB resident, <= 2.6GB te=disk
+        assertEquals("resident", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, true, false, false,
+            2_200_000_000L, 1_900_000_000L, 300_000_000L, 6_000_000_000L,
+            true, true, true, 75, false
+        ));
+        assertEquals("diffusion=disk,te=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, true, false, false,
+            5_000_000_000L, 2_900_000_000L, 350_000_000L, 6_000_000_000L,
+            false, false, true, 75, false
+        ));
+
+        // Alloc failure immediately forces full disk mode even on v79/v81
+        assertEquals(KoraOnDevicePlugin.SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER, KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, true, false, true,
+            2_000_000_000L, 1_500_000_000L, 300_000_000L, 8_000_000_000L,
+            true, true, true, 79, true
+        ));
+    }
 }

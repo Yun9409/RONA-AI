@@ -69,6 +69,10 @@ import {
   probeImageDimensions,
   saveGalleryImageToIdb,
 } from '../utils/imageGalleryIdb';
+import {
+  persistableImageDataUrlFromUrl,
+  revokePcServerObjectUrl,
+} from '../utils/pcServerClient';
 import { sendLocalLlmChat } from '../utils/localBackends';
 import { MlKitImageDescribeButton, MlKitTextAssistBar } from './MlKitAssistWidgets';
 import { CharacterVoiceBankPanel } from './CharacterVoiceBankPanel';
@@ -693,7 +697,25 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
   const [workshopImgProgress, setWorkshopImgProgress] =
     useState<ImageGenerationProgress | null>(null);
   const [workshopImgPreview, setWorkshopImgPreview] = useState<string | null>(null);
+  const workshopImgPreviewUrlRef = useRef<string | null>(null);
   const workshopImgAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const prev = workshopImgPreviewUrlRef.current;
+    if (prev && prev !== workshopImgPreview) {
+      revokePcServerObjectUrl(prev);
+    }
+    workshopImgPreviewUrlRef.current = workshopImgPreview;
+  }, [workshopImgPreview]);
+
+  useEffect(() => {
+    return () => {
+      if (workshopImgPreviewUrlRef.current) {
+        revokePcServerObjectUrl(workshopImgPreviewUrlRef.current);
+        workshopImgPreviewUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const runScopedRag = (opts: Omit<WorkshopRagQueryOptions, 'enabled'>) => {
     syncUnifiedRagIndex(characters, worldviews, ltmMemories);
@@ -3087,10 +3109,16 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
         }
       );
 
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        revokePcServerObjectUrl(res.dataUrl);
+        return;
+      }
 
       const dims = await probeImageDimensions(res.dataUrl);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        revokePcServerObjectUrl(res.dataUrl);
+        return;
+      }
 
       const resolvedSource =
         res.backend === 'comfyui' || res.backend === 'forge' || res.backend === 'sd'
@@ -4408,8 +4436,9 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                       <div className="flex flex-wrap justify-center sm:justify-start gap-1.5">
                         <button
                           type="button"
-                          onClick={() => {
-                            updateCharField({ avatar: workshopImgPreview });
+                          onClick={async () => {
+                            const persisted = await persistableImageDataUrlFromUrl(workshopImgPreview);
+                            updateCharField({ avatar: persisted });
                             setNotice('생성한 이미지를 캐릭터 아바타로 적용했습니다.');
                           }}
                           className="h-8 px-2.5 rounded-lg bg-[#3B9EFF] text-white text-[12px] font-semibold flex items-center gap-1"
@@ -4419,13 +4448,14 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            const meta = inferImageMetaFromDataUrl(workshopImgPreview);
+                          onClick={async () => {
+                            const persisted = await persistableImageDataUrlFromUrl(workshopImgPreview);
+                            const meta = inferImageMetaFromDataUrl(persisted);
                             const newAsset: CharxAsset = {
                               name: `rag_${sheetPreset}_${activeChar.assets.length + 1}`,
                               type: meta.type,
                               ext: meta.ext,
-                              dataUrl: workshopImgPreview,
+                              dataUrl: persisted,
                             };
                             updateCharField({ assets: [...activeChar.assets, newAsset] });
                             setNotice('생성한 이미지를 캐릭터 에셋에 추가했습니다.');

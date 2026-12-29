@@ -8,7 +8,30 @@ import {
 } from '@rona/core-image-hub';
 import type { GeneratedImageItem } from '../types/studio';
 import { notifyGalleryDeleted, notifyGalleryMutated } from './gallerySyncBridge';
+import { persistableImageDataUrlFromUrl } from './pcServerClient';
 export * from '@rona/core-image-hub';
+
+async function normalizeGalleryItemForPersistence(
+  item: GeneratedImageItem
+): Promise<GeneratedImageItem> {
+  const needsDataConvert = typeof item.dataUrl === 'string' && item.dataUrl.startsWith('blob:');
+  const needsThumbConvert =
+    typeof item.thumbnailDataUrl === 'string' && item.thumbnailDataUrl.startsWith('blob:');
+  if (!needsDataConvert && !needsThumbConvert) {
+    return item;
+  }
+  const [dataUrl, thumbnailDataUrl] = await Promise.all([
+    needsDataConvert ? persistableImageDataUrlFromUrl(item.dataUrl) : Promise.resolve(item.dataUrl),
+    needsThumbConvert && item.thumbnailDataUrl
+      ? persistableImageDataUrlFromUrl(item.thumbnailDataUrl)
+      : Promise.resolve(item.thumbnailDataUrl),
+  ]);
+  return {
+    ...item,
+    dataUrl,
+    ...(thumbnailDataUrl !== undefined ? { thumbnailDataUrl } : {}),
+  };
+}
 
 function scheduleAutoSyncPush(): void {
   notifyGalleryMutated();
@@ -24,7 +47,8 @@ export async function saveGalleryImageToIdb(
   item: GeneratedImageItem,
   opts?: { force?: boolean; skipSyncTrigger?: boolean }
 ): Promise<GeneratedImageItem> {
-  const saved = await coreSaveGalleryImageToIdb(item, opts);
+  const persistable = await normalizeGalleryItemForPersistence(item);
+  const saved = await coreSaveGalleryImageToIdb(persistable, opts);
   if (!opts?.skipSyncTrigger && saved?.id) {
     scheduleAutoSyncPush();
   }
@@ -35,7 +59,10 @@ export async function saveGalleryImagesBatchToIdb(
   items: GeneratedImageItem[],
   opts?: { force?: boolean; concurrency?: number; skipSyncTrigger?: boolean }
 ): Promise<GeneratedImageItem[]> {
-  const saved = await coreSaveGalleryImagesBatchToIdb(items, opts);
+  const persistableItems = await Promise.all(
+    items.map((item) => normalizeGalleryItemForPersistence(item))
+  );
+  const saved = await coreSaveGalleryImagesBatchToIdb(persistableItems, opts);
   if (!opts?.skipSyncTrigger && saved.length > 0) {
     scheduleAutoSyncPush();
   }

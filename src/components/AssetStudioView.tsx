@@ -82,6 +82,10 @@ import {
   resolveFullGalleryItem,
   saveGalleryImageToIdb,
 } from '../utils/imageGalleryIdb';
+import {
+  persistableImageDataUrlFromUrl,
+  revokePcServerObjectUrl,
+} from '../utils/pcServerClient';
 import { downloadBlobCrossPlatform } from '../utils/nativeFileDownload';
 import {
   runWithImageBackendLifecycle,
@@ -1080,12 +1084,19 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       );
 
       if (signal.aborted) {
+        revokePcServerObjectUrl(res.dataUrl);
         const abortErr = new Error('생성이 중단되었습니다.');
         abortErr.name = 'AbortError';
         throw abortErr;
       }
 
-      const independentDataUrl = await ensureIndependentImageDataUrl(res.dataUrl);
+      let independentDataUrl: string;
+      try {
+        const persisted = await persistableImageDataUrlFromUrl(res.dataUrl);
+        independentDataUrl = await ensureIndependentImageDataUrl(persisted);
+      } finally {
+        revokePcServerObjectUrl(res.dataUrl);
+      }
       const nowIso = new Date().toISOString();
 
       if (saveToGalleryOnGenerate) {
@@ -1403,11 +1414,18 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         }
       );
       if (signal.aborted) {
+        revokePcServerObjectUrl(res.dataUrl);
         const abortErr = new Error('생성이 중단되었습니다.');
         abortErr.name = 'AbortError';
         throw abortErr;
       }
-      const independentDataUrl = await ensureIndependentImageDataUrl(res.dataUrl);
+      let independentDataUrl: string;
+      try {
+        const persisted = await persistableImageDataUrlFromUrl(res.dataUrl);
+        independentDataUrl = await ensureIndependentImageDataUrl(persisted);
+      } finally {
+        revokePcServerObjectUrl(res.dataUrl);
+      }
       if (saveToGalleryOnGenerate) {
         const nowIso = new Date().toISOString();
         const cleanSceneKey = normalizeAssetStudioSceneKey(scene.key || scene.name || scene.label);

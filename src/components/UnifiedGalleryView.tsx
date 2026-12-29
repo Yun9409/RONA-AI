@@ -40,6 +40,7 @@ import {
   generateStudioImage,
   type ImageGenerationProgress,
 } from '../utils/imageBackends';
+import { revokePcServerObjectUrl } from '../utils/pcServerClient';
 import { extractImageMetadataFromDataUrl } from '../utils/imageMetadataExtractor';
 import { PromptTagAutocompleteDropdown, useTagInputFocus } from './TagAutocompletePanel';
 import {
@@ -1954,10 +1955,10 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
         },
       );
 
-      if (controller.signal.aborted || !mountedRef.current) return;
-
-      const dims = await probeImageDimensions(res.dataUrl);
-      if (!mountedRef.current) return;
+      if (controller.signal.aborted || !mountedRef.current) {
+        revokePcServerObjectUrl(res.dataUrl);
+        return;
+      }
 
       const resolvedSource: GallerySourceType =
         res.backend === 'comfyui' || res.backend === 'forge' || res.backend === 'sd'
@@ -1973,26 +1974,36 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
       const remixLoras = (settings.activeLoras || [])
         .filter((l) => l && l.enabled !== false && l.name)
         .map((l) => l.name);
-      const newItem: GeneratedImageItem = {
-        id: `remix-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        dataUrl: res.dataUrl,
-        mediaType: 'image',
-        prompt: trimmedPrompt,
-        negativePrompt: options.negativePrompt.trim(),
-        width: dims.width || targetDims.width,
-        height: dims.height || targetDims.height,
-        steps: settings.imgSteps,
-        cfgScale: settings.imgCfgScale,
-        sampler: settings.imgSampler,
-        seed: resolvedSeed,
-        model: res.model,
-        ...(remixLoras.length > 0 ? { loras: remixLoras } : {}),
-        backend: res.backend,
-        source: resolvedSource,
-        createdAt: new Date().toISOString(),
-      };
 
-      const metaItem = await saveGalleryImageToIdb(newItem, { force: true });
+      let metaItem: GeneratedImageItem;
+      let newItem: GeneratedImageItem;
+      try {
+        const dims = await probeImageDimensions(res.dataUrl);
+        if (!mountedRef.current) return;
+
+        newItem = {
+          id: `remix-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          dataUrl: res.dataUrl,
+          mediaType: 'image',
+          prompt: trimmedPrompt,
+          negativePrompt: options.negativePrompt.trim(),
+          width: dims.width || targetDims.width,
+          height: dims.height || targetDims.height,
+          steps: settings.imgSteps,
+          cfgScale: settings.imgCfgScale,
+          sampler: settings.imgSampler,
+          seed: resolvedSeed,
+          model: res.model,
+          ...(remixLoras.length > 0 ? { loras: remixLoras } : {}),
+          backend: res.backend,
+          source: resolvedSource,
+          createdAt: new Date().toISOString(),
+        };
+
+        metaItem = await saveGalleryImageToIdb(newItem, { force: true });
+      } finally {
+        revokePcServerObjectUrl(res.dataUrl);
+      }
       if (!mountedRef.current) return;
 
       setItems((prev) => [metaItem, ...prev.filter((it) => it.id !== metaItem.id)]);

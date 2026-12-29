@@ -3391,7 +3391,8 @@ export async function applyPulledRecordsToLocal(
             markLocalSurvivor();
             continue;
           }
-          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
+          recordRemoteTombstone('ltm', rawRec.id, deletedTs);
+          recordRemoteTombstone('presets', rawRec.id, deletedTs);
           if (hypaPresetMap.delete(hid)) hypaPresetDirty = true;
         } else {
           const existing = ltmMap.get(rawRec.id);
@@ -3439,7 +3440,8 @@ export async function applyPulledRecordsToLocal(
             markLocalSurvivor();
             continue;
           }
-          recordRemoteTombstone(rawRec.namespace, rawRec.id, deletedTs);
+          recordRemoteTombstone('ltm', rawRec.id, deletedTs);
+          recordRemoteTombstone('presets', rawRec.id, deletedTs);
           if (hypaPresetMap.delete(hid)) hypaPresetDirty = true;
         } else if (rawRec.id.startsWith('sd-per-model:')) {
           const mk = rawRec.id.slice('sd-per-model:'.length);
@@ -3494,7 +3496,19 @@ export async function applyPulledRecordsToLocal(
 
     // 로컬에 삭제 툼스톤이 기록된 항목: deletedAt >= recUpdatedAt(또는 기본 플레이스홀더)이면 부활 차단,
     // recUpdatedAt > deletedAt인 정식 최신 수정본이면 구형 툼스톤을 자동 해제하고 반영합니다.
-    const localTomb = tombstones[recKey];
+    const isHypaPresetRec =
+      (rawRec.namespace === 'ltm' || rawRec.namespace === 'presets') &&
+      rawRec.id.startsWith('hypa-preset:');
+    const localTomb = isHypaPresetRec
+      ? (() => {
+          const tLtm = tombstones[`ltm:${rawRec.id}`];
+          const tPre = tombstones[`presets:${rawRec.id}`];
+          if (tLtm?.deleted && tPre?.deleted) {
+            return tLtm.deletedAt >= tPre.deletedAt ? tLtm : tPre;
+          }
+          return tLtm?.deleted ? tLtm : tPre?.deleted ? tPre : undefined;
+        })()
+      : tombstones[recKey];
     if (localTomb?.deleted) {
       const payloadObj = (rawRec.payload && typeof rawRec.payload === 'object' ? rawRec.payload : null) as
         | { kind?: string; data?: Record<string, unknown>; session?: Record<string, unknown>; messages?: ChatMessage[] }
@@ -3537,6 +3551,10 @@ export async function applyPulledRecordsToLocal(
       }
       // 더 최근에 수정·재생성된 정식 원격 레코드 승리 -> 구형 툼스톤 해제
       delete tombstones[recKey];
+      if (isHypaPresetRec) {
+        delete tombstones[`ltm:${rawRec.id}`];
+        delete tombstones[`presets:${rawRec.id}`];
+      }
       tombstonesMutated = true;
     }
 

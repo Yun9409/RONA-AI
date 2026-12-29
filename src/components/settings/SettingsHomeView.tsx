@@ -208,7 +208,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                       기기 성능 · 하드웨어 가속
                     </p>
                     <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
-                      Hexagon NPU · 기기 가속 설정
+                      {isDesktop ? 'PC GPU · 이미지 · LLM 엔진 가속 설정' : 'Hexagon NPU · 기기 가속 설정'}
                     </p>
                   </div>
                 </div>

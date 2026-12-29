@@ -615,6 +615,11 @@ export interface KoraQwen3TtsPlugin {
     status?: Qwen3TtsStatusResult;
   }>;
   stop(): Promise<{ ok: boolean }>;
+  playAudioBase64?(options: {
+    audioBase64: string;
+    mimeType?: string;
+  }): Promise<{ ok: boolean; durationMs?: number; cancelled?: boolean; error?: string }>;
+  stopAudio?(): Promise<{ ok: boolean }>;
   synthesizeClone(options: {
     text: string;
     referenceWavPath?: string;

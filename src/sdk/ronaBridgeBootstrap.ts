@@ -9,6 +9,8 @@ export function buildRonaBootstrapScript(options: {
   bundledPaths?: string[];
   initialTheme?: 'light' | 'dark';
   initialPalette?: 'arona' | 'plana';
+  initialGlassMode?: 'crystal' | 'balanced' | 'solid';
+  initialLiquidGlass?: 'on' | 'off';
   allowAllOrigins?: boolean;
   allowedOrigins?: string[];
 }): string {
@@ -18,6 +20,8 @@ export function buildRonaBootstrapScript(options: {
   const bundledPathsJson = JSON.stringify(options.bundledPaths || []);
   const initialThemeJson = JSON.stringify(options.initialTheme || 'dark');
   const initialPaletteJson = JSON.stringify(options.initialPalette || 'arona');
+  const initialGlassModeJson = JSON.stringify(options.initialGlassMode || 'crystal');
+  const initialLiquidGlassJson = JSON.stringify(options.initialLiquidGlass || 'on');
   const allowAllOriginsJson = JSON.stringify(options.allowAllOrigins ?? true);
   const allowedOriginsJson = JSON.stringify(
     (options.allowedOrigins || []).map((o) => String(o || '').trim().toLowerCase()).filter(Boolean)
@@ -32,6 +36,8 @@ export function buildRonaBootstrapScript(options: {
   var BRIDGE_VERSION = ${bridgeVersionJson};
   var INITIAL_THEME = ${initialThemeJson};
   var INITIAL_PALETTE = ${initialPaletteJson};
+  var INITIAL_GLASS_MODE = ${initialGlassModeJson};
+  var INITIAL_LIQUID_GLASS = ${initialLiquidGlassJson};
   var ALLOW_ALL_ORIGINS = ${allowAllOriginsJson};
   var ALLOWED_ORIGINS = new Set(${allowedOriginsJson});
   var BUNDLED_PATHS = new Set(${bundledPathsJson}.map(function (p) {
@@ -42,6 +48,8 @@ export function buildRonaBootstrapScript(options: {
     if (INITIAL_THEME === 'dark') document.documentElement.classList.add('dark');
     else document.documentElement.classList.remove('dark');
     document.documentElement.dataset.palette = INITIAL_PALETTE;
+    document.documentElement.dataset.glassMode = INITIAL_GLASS_MODE;
+    document.documentElement.dataset.liquidGlass = INITIAL_LIQUID_GLASS;
   } catch (_) {}
 
   var seq = 0;
@@ -538,6 +546,12 @@ export function buildRonaBootstrapScript(options: {
           else if (d.payload === 'light') document.documentElement.classList.remove('dark');
           if (d.palette === 'arona' || d.palette === 'plana') {
             document.documentElement.dataset.palette = d.palette;
+          }
+          if (d.glassMode === 'crystal' || d.glassMode === 'balanced' || d.glassMode === 'solid') {
+            document.documentElement.dataset.glassMode = d.glassMode;
+          }
+          if (d.liquidGlass === 'on' || d.liquidGlass === 'off') {
+            document.documentElement.dataset.liquidGlass = d.liquidGlass;
           }
         } catch (_) {}
         themeListeners.forEach(function (fn) {

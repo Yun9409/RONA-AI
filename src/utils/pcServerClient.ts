@@ -107,6 +107,8 @@ export interface PcServerSdPreset {
   tensor_type_rules?: string;
   conditioning_cache_size?: number;
   batched_cfg?: 'on' | 'off';
+  tae?: string;
+  tae_decode_mode?: 'preview_only' | 'fast_decode' | 'full' | 'draft_decode' | 'tae_only';
   threads: number;
   extra_args: string;
 }

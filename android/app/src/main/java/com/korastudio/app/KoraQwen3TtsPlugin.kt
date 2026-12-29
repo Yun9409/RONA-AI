@@ -1,14 +1,25 @@
 package com.korastudio.app
 
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.os.Build
 import android.util.Base64
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.UUID
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Independent Capacitor plugin exposing Android ARM64 on-device Qwen3-TTS
@@ -20,6 +31,20 @@ class KoraQwen3TtsPlugin : Plugin() {
     private val ioExecutor: ExecutorService = Executors.newCachedThreadPool()
     private val downloadActive = AtomicBoolean(false)
     private val downloadCancelFlag = AtomicBoolean(false)
+    private val playbackLock = Any()
+    private val playbackGen = AtomicLong(0L)
+
+    @Volatile
+    private var activePlayer: MediaPlayer? = null
+
+    @Volatile
+    private var activePlaybackFile: File? = null
+
+    @Volatile
+    private var activePlaybackCall: PluginCall? = null
+
+    @Volatile
+    private var activeFocusRequest: AudioFocusRequest? = null
 
     @Volatile
     private var engineInstance: KoraQwen3TtsEngine? = null
@@ -208,12 +233,222 @@ class KoraQwen3TtsPlugin : Plugin() {
     fun stop(call: PluginCall) {
         ioExecutor.execute {
             try {
+                stopNativeAudioInternal()
                 getEngine().stop()
                 val res = JSObject()
                 res.put("ok", true)
                 call.resolve(res)
             } catch (t: Throwable) {
                 call.reject(t.message ?: "Qwen3-TTS 중지에 실패했습니다.")
+            }
+        }
+    }
+
+    private fun releaseAudioFocusLocked() {
+        try {
+            val am = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activeFocusRequest?.let { req ->
+                    am.abandonAudioFocusRequest(req)
+                }
+                activeFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+        } catch (_: Throwable) {
+            // Ignore audio focus release errors
+        }
+    }
+
+    private fun stopNativeAudioInternal() {
+        playbackGen.incrementAndGet()
+        val pendingCall: PluginCall?
+        synchronized(playbackLock) {
+            try {
+                activePlayer?.let { mp ->
+                    try {
+                        if (mp.isPlaying) mp.stop()
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        mp.reset()
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        mp.release()
+                    } catch (_: Throwable) {
+                    }
+                }
+            } finally {
+                activePlayer = null
+                try {
+                    activePlaybackFile?.delete()
+                } catch (_: Throwable) {
+                }
+                activePlaybackFile = null
+                releaseAudioFocusLocked()
+                pendingCall = activePlaybackCall
+                activePlaybackCall = null
+            }
+        }
+        if (pendingCall != null) {
+            val res = JSObject()
+            res.put("ok", true)
+            res.put("cancelled", true)
+            try {
+                pendingCall.resolve(res)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    @PluginMethod
+    fun playAudioBase64(call: PluginCall) {
+        val rawBase64 = call.getString("audioBase64")?.trim().orEmpty()
+        if (rawBase64.isEmpty()) {
+            call.reject("재생할 오디오 데이터가 비어 있습니다.")
+            return
+        }
+        val mime = call.getString("mimeType")?.trim()?.lowercase().orEmpty()
+        val ext = when {
+            mime.contains("mpeg") || mime.contains("mp3") -> "mp3"
+            mime.contains("ogg") -> "ogg"
+            mime.contains("webm") -> "webm"
+            else -> "wav"
+        }
+
+        ioExecutor.execute {
+            stopNativeAudioInternal()
+            val myGen = playbackGen.incrementAndGet()
+            var tmpFile: File? = null
+            try {
+                val payload = if (rawBase64.contains(",")) rawBase64.substringAfter(",").trim() else rawBase64
+                val bytes = Base64.decode(payload, Base64.DEFAULT)
+                if (bytes == null || bytes.size < 44) {
+                    call.reject("재생할 오디오 데이터가 손상되었습니다.")
+                    return@execute
+                }
+                val cacheDir = context.cacheDir
+                tmpFile = File(cacheDir, "qwen3_play_${System.currentTimeMillis()}_${UUID.randomUUID().toString().substring(0, 8)}.$ext")
+                FileOutputStream(tmpFile).use { fos ->
+                    fos.write(bytes)
+                    fos.flush()
+                }
+
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+
+                val mp = MediaPlayer()
+                mp.setAudioAttributes(attrs)
+                FileInputStream(tmpFile).use { fis ->
+                    mp.setDataSource(fis.fd)
+                }
+                mp.prepare()
+                val durationMs = mp.duration
+
+                val settle = { ok: Boolean, errMsg: String? ->
+                    val targetCall: PluginCall?
+                    synchronized(playbackLock) {
+                        if (activePlayer === mp) {
+                            activePlayer = null
+                        }
+                        try {
+                            mp.release()
+                        } catch (_: Throwable) {
+                        }
+                        try {
+                            tmpFile?.delete()
+                        } catch (_: Throwable) {
+                        }
+                        if (activePlaybackFile === tmpFile) {
+                            activePlaybackFile = null
+                        }
+                        releaseAudioFocusLocked()
+                        targetCall = if (activePlaybackCall === call) {
+                            activePlaybackCall = null
+                            call
+                        } else {
+                            null
+                        }
+                    }
+                    if (targetCall != null) {
+                        if (ok) {
+                            val out = JSObject()
+                            out.put("ok", true)
+                            out.put("durationMs", durationMs)
+                            targetCall.resolve(out)
+                        } else {
+                            targetCall.reject(errMsg ?: "네이티브 오디오 재생 중 오류가 발생했습니다.")
+                        }
+                    }
+                }
+
+                mp.setOnCompletionListener { settle(true, null) }
+                mp.setOnErrorListener { _, what, extra ->
+                    settle(false, "네이티브 오디오 재생 오류 ($what/$extra)")
+                    true
+                }
+
+                synchronized(playbackLock) {
+                    if (playbackGen.get() != myGen) {
+                        try {
+                            mp.release()
+                        } catch (_: Throwable) {
+                        }
+                        try {
+                            tmpFile?.delete()
+                        } catch (_: Throwable) {
+                        }
+                        val out = JSObject()
+                        out.put("ok", true)
+                        out.put("cancelled", true)
+                        call.resolve(out)
+                        return@execute
+                    }
+                    val am = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    if (am != null) {
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                                    .setAudioAttributes(attrs)
+                                    .build()
+                                activeFocusRequest = req
+                                am.requestAudioFocus(req)
+                            } else {
+                                @Suppress("DEPRECATION")
+                                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                            }
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    activePlayer = mp
+                    activePlaybackFile = tmpFile
+                    activePlaybackCall = call
+                    mp.start()
+                }
+            } catch (t: Throwable) {
+                try {
+                    tmpFile?.delete()
+                } catch (_: Throwable) {
+                }
+                call.reject(t.message ?: "네이티브 오디오 재생을 시작하지 못했습니다.")
+            }
+        }
+    }
+
+    @PluginMethod
+    fun stopAudio(call: PluginCall) {
+        ioExecutor.execute {
+            try {
+                stopNativeAudioInternal()
+                val res = JSObject()
+                res.put("ok", true)
+                call.resolve(res)
+            } catch (t: Throwable) {
+                call.reject(t.message ?: "오디오 재생 중지에 실패했습니다.")
             }
         }
     }
@@ -349,6 +584,11 @@ class KoraQwen3TtsPlugin : Plugin() {
 
     override fun handleOnDestroy() {
         downloadCancelFlag.set(true)
+        try {
+            stopNativeAudioInternal()
+        } catch (_: Throwable) {
+            // Ignore cleanup failure
+        }
         try {
             engineInstance?.stop()
         } catch (_: Throwable) {

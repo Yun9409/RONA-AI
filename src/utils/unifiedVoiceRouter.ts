@@ -1154,6 +1154,10 @@ async function stopAllNativeTtsEngines(): Promise<void> {
   if (!isNativeAndroidApp()) return;
   const nativeStops: Promise<unknown>[] = [];
   try {
+    const p = KoraQwen3Tts.stopAudio?.();
+    if (p) nativeStops.push(p.catch(() => undefined));
+  } catch {}
+  try {
     const p = KoraQwen3Tts.stop?.();
     if (p) nativeStops.push(p.catch(() => undefined));
   } catch {}
@@ -1207,16 +1211,193 @@ function base64AudioToBlob(base64: string, mimeType: string): Blob | null {
   }
 }
 
+const MIN_WAV_AUDIBLE_PEAK = 0.012;
+const MIN_WAV_AUDIBLE_RMS = 0.0015;
+const MIN_WAV_AUDIBLE_DURATION_SEC = 0.08;
+const ONDEVICE_QWEN3_CHUNK_TIMEOUT_MS = 180_000;
+
+/**
+ * WAV base64의 RMS 및 Peak 진폭을 검사해 무음 출력 여부를 검증하고 예상 재생 시간(ms)을 반환합니다.
+ * WAV가 아닌 포맷(MP3 등)은 검증을 통과하고 expectedDurationMs=0을 반환합니다.
+ */
+export function inspectAndValidateWavBase64Audibility(
+  base64: string,
+  mimeType?: string
+): { isWav: boolean; durationMs: number; rms: number; peak: number } {
+  const mt = (mimeType || '').toLowerCase();
+  if (mt && !mt.includes('wav') && !mt.includes('wave') && !mt.includes('pcm')) {
+    return { isWav: false, durationMs: 0, rms: 1, peak: 1 };
+  }
+  const buf = base64ToArrayBuffer(base64);
+  const bytes = new Uint8Array(buf);
+  if (bytes.length < 44) {
+    throw new Error('생성된 음성 데이터가 너무 짧아 재생할 수 없습니다.');
+  }
+  const isRiff =
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x41 && bytes[10] === 0x56 && bytes[11] === 0x45;
+  if (!isRiff) {
+    return { isWav: false, durationMs: 0, rms: 1, peak: 1 };
+  }
+  const dv = new DataView(buf);
+  let offset = 12;
+  let audioFormat = 1;
+  let channels = 1;
+  let sampleRate = 24000;
+  let bitsPerSample = 16;
+  let dataOffset = -1;
+  let dataSize = 0;
+  while (offset + 8 <= bytes.length) {
+    const id = String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
+    const sz = dv.getUint32(offset + 4, true);
+    const body = offset + 8;
+    if (id === 'fmt ' && sz >= 16 && body + 16 <= bytes.length) {
+      audioFormat = dv.getUint16(body, true);
+      channels = Math.max(1, dv.getUint16(body + 2, true));
+      sampleRate = Math.max(8000, dv.getUint32(body + 4, true));
+      bitsPerSample = Math.max(8, dv.getUint16(body + 14, true));
+    } else if (id === 'data') {
+      dataOffset = body;
+      dataSize = Math.min(sz, bytes.length - body);
+      break;
+    }
+    offset = body + sz + (sz & 1);
+  }
+  if (dataOffset < 0 || dataSize <= 0) {
+    throw new Error('생성된 WAV 파일에 오디오 데이터가 없습니다.');
+  }
+  const bytesPerSample = Math.floor(bitsPerSample / 8);
+  const frameSize = bytesPerSample * channels;
+  const frameCount = frameSize > 0 ? Math.floor(dataSize / frameSize) : 0;
+  const durationSec = frameCount / sampleRate;
+  if (!Number.isFinite(durationSec) || durationSec < MIN_WAV_AUDIBLE_DURATION_SEC) {
+    throw new Error('생성된 음성 파일 길이가 너무 짧아 무음 오류로 중단했습니다.');
+  }
+  if (audioFormat === 1 && bitsPerSample === 16) {
+    let peak = 0;
+    let sumSq = 0;
+    let count = 0;
+    const step = Math.max(1, Math.floor(frameCount / 48000));
+    for (let i = 0; i < frameCount; i += step) {
+      const s = dv.getInt16(dataOffset + i * frameSize, true) / 32768;
+      const a = Math.abs(s);
+      if (a > peak) peak = a;
+      sumSq += s * s;
+      count += 1;
+    }
+    const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
+    if (peak < MIN_WAV_AUDIBLE_PEAK || rms < MIN_WAV_AUDIBLE_RMS) {
+      throw new Error(
+        '음성 합성 결과에 유효한 소리가 감지되지 않았습니다. 무음 출력으로 오류 처리했습니다.'
+      );
+    }
+    return { isWav: true, durationMs: Math.round(durationSec * 1000), rms, peak };
+  }
+  return { isWav: true, durationMs: Math.round(durationSec * 1000), rms: 1, peak: 1 };
+}
+
+export function normalizeMixedScriptForOnDeviceQwen3(raw: string): string {
+  if (!raw) return '';
+  let s = raw.normalize ? raw.normalize('NFC') : raw;
+  s = s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '');
+  s = s.replace(/\p{Extended_Pictographic}/gu, '');
+  s = s
+    .replace(/？/g, '?')
+    .replace(/！/g, '!')
+    .replace(/，/g, ',')
+    .replace(/。/g, '.')
+    .replace(/…/g, '.')
+    .replace(/([!?.])\1{2,}/g, '$1');
+  s = s.replace(/([가-힣])([A-Za-z0-9])/g, '$1 $2').replace(/([A-Za-z0-9])([가-힣])/g, '$1 $2');
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+async function withOnDeviceQwen3Timeout<T>(
+  work: Promise<T>,
+  timeoutMs = ONDEVICE_QWEN3_CHUNK_TIMEOUT_MS
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      try {
+        void KoraQwen3Tts.stop?.().catch(() => undefined);
+      } catch {}
+      reject(new Error('온디바이스 음성 생성 제한 시간을 초과해 안전하게 중단했습니다.'));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([work, timeoutPromise]);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+async function playViaAndroidNativeFallback(
+  base64: string,
+  mimeType: string,
+  generation: number
+): Promise<boolean> {
+  if (
+    !isNativeAndroidApp() ||
+    !base64 ||
+    typeof KoraQwen3Tts.playAudioBase64 !== 'function'
+  ) {
+    return false;
+  }
+  if (generation !== activePlaybackGeneration) return true;
+  const res = await KoraQwen3Tts.playAudioBase64({
+    audioBase64: base64,
+    mimeType: mimeType || 'audio/wav',
+  });
+  if (generation !== activePlaybackGeneration) return true;
+  if (!res?.ok && !res?.cancelled) {
+    throw new Error(res?.error || '안드로이드 네이티브 오디오 재생에 실패했습니다.');
+  }
+  return true;
+}
+
 function playAudioBlobOrBase64(
   input: { base64?: string; mimeType?: string; blob?: Blob },
-  generation: number
+  generation: number,
+  opts?: { preferNativeAndroid?: boolean }
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     if (generation !== activePlaybackGeneration) {
       resolve();
       return;
     }
+    let expectedDurationMs = 0;
+    if (input.base64) {
+      try {
+        const wavCheck = inspectAndValidateWavBase64Audibility(
+          input.base64,
+          input.mimeType || 'audio/wav'
+        );
+        expectedDurationMs = wavCheck.durationMs;
+      } catch (wavErr) {
+        reject(wavErr instanceof Error ? wavErr : new Error(String(wavErr)));
+        return;
+      }
+    }
+
     cleanupActiveAudioElement();
+
+    if (
+      opts?.preferNativeAndroid &&
+      input.base64 &&
+      isNativeAndroidApp() &&
+      typeof KoraQwen3Tts.playAudioBase64 === 'function'
+    ) {
+      void playViaAndroidNativeFallback(
+        input.base64,
+        input.mimeType || 'audio/wav',
+        generation
+      )
+        .then(() => resolve())
+        .catch((err) => reject(err instanceof Error ? err : new Error(String(err))));
+      return;
+    }
+
     const canUseBlobUrl =
       typeof URL !== 'undefined' &&
       typeof URL.createObjectURL === 'function' &&
@@ -1278,15 +1459,51 @@ function playAudioBlobOrBase64(
       reject(err);
     };
 
+    const tryNativeAndroidFallback = (origErr?: Error) => {
+      if (
+        !input.base64 ||
+        !isNativeAndroidApp() ||
+        typeof KoraQwen3Tts.playAudioBase64 !== 'function'
+      ) {
+        if (origErr) settleReject(origErr);
+        else settleResolve();
+        return;
+      }
+      void playViaAndroidNativeFallback(
+        input.base64,
+        input.mimeType || 'audio/wav',
+        generation
+      )
+        .then(() => settleResolve())
+        .catch((nativeErr) =>
+          settleReject(
+            nativeErr instanceof Error ? nativeErr : origErr || new Error(String(nativeErr))
+          )
+        );
+    };
+
     const audio = new Audio(src);
     activeAudioEl = audio;
     activeAudioCancelResolver = settleResolve;
     activeAudioRevokeCallback = revokeLocalUrl;
+    let playStartedAt = Date.now();
     const finish = () => {
+      const elapsedMs = Date.now() - playStartedAt;
+      const prematureSilentEnd =
+        generation === activePlaybackGeneration &&
+        Boolean(input.base64) &&
+        isNativeAndroidApp() &&
+        expectedDurationMs >= 300 &&
+        elapsedMs < 80 &&
+        audio.currentTime < 0.05;
       if (activeAudioEl === audio) {
         cleanupActiveAudioElement();
       } else {
         revokeLocalUrl();
+      }
+      if (prematureSilentEnd) {
+        tryNativeAndroidFallback();
+        return;
       }
       settleResolve();
     };
@@ -1295,15 +1512,22 @@ function playAudioBlobOrBase64(
       const wasCancelled = generation !== activePlaybackGeneration;
       if (activeAudioEl === audio) cleanupActiveAudioElement();
       else revokeLocalUrl();
-      if (wasCancelled) settleResolve();
-      else settleReject(new Error('오디오 재생에 실패했습니다.'));
+      if (wasCancelled) {
+        settleResolve();
+      } else {
+        tryNativeAndroidFallback(new Error('오디오 재생에 실패했습니다.'));
+      }
     };
+    playStartedAt = Date.now();
     audio.play().catch((err) => {
       const wasCancelled = generation !== activePlaybackGeneration;
       if (activeAudioEl === audio) cleanupActiveAudioElement();
       else revokeLocalUrl();
-      if (wasCancelled) settleResolve();
-      else settleReject(err instanceof Error ? err : new Error(String(err)));
+      if (wasCancelled) {
+        settleResolve();
+      } else {
+        tryNativeAndroidFallback(err instanceof Error ? err : new Error(String(err)));
+      }
     });
   });
 }
@@ -1941,29 +2165,34 @@ async function synthesizeAndPlaySingleText(
           activeEmotion,
           emotionEnabled
         );
-        const plannedChunks = planOnDeviceZonosChunks(speakable, {
-          softMaxChars: 42,
-          hardMaxChars: 55,
-          minTailChars: 14,
-          normalizeText: normalizeKoreanTextForLocalTts,
-        });
+        const plannedChunks = planOnDeviceZonosChunks(
+          normalizeMixedScriptForOnDeviceQwen3(speakable),
+          {
+            softMaxChars: 42,
+            hardMaxChars: 55,
+            minTailChars: 14,
+            normalizeText: normalizeKoreanTextForLocalTts,
+          }
+        );
         for (let idx = 0; idx < plannedChunks.length; idx += 1) {
           if (generation !== activePlaybackGeneration) {
             completed = true;
             return true;
           }
-          const normalizedChunk = plannedChunks[idx];
+          const normalizedChunk = normalizeMixedScriptForOnDeviceQwen3(plannedChunks[idx] || '');
           if (!normalizedChunk) continue;
           const maxTokens = Math.max(120, Math.min(360, Math.ceil(normalizedChunk.length * 5) + 72));
-          const res = await KoraQwen3Tts.synthesizeCustomVoice({
-            speaker: resolved.customVoiceSpeaker,
-            instruction: effectiveInstruction,
-            text: normalizedChunk,
-            speed: effectiveSpeed,
-            pitch: effectivePitch,
-            language: 'ko',
-            maxTokens,
-          });
+          const res = await withOnDeviceQwen3Timeout(
+            KoraQwen3Tts.synthesizeCustomVoice({
+              speaker: resolved.customVoiceSpeaker,
+              instruction: effectiveInstruction,
+              text: normalizedChunk,
+              speed: effectiveSpeed,
+              pitch: effectivePitch,
+              language: 'ko',
+              maxTokens,
+            })
+          );
           if (generation !== activePlaybackGeneration) {
             completed = true;
             return true;
@@ -1973,7 +2202,8 @@ async function synthesizeAndPlaySingleText(
           }
           await playAudioBlobOrBase64(
             { base64: res.audioBase64, mimeType: res.mimeType || 'audio/wav' },
-            generation
+            generation,
+            { preferNativeAndroid: true }
           );
           if (interChunkPauseMs > 0 && idx + 1 < plannedChunks.length) {
             await sleepInterruptible(interChunkPauseMs, generation);
@@ -2016,34 +2246,39 @@ async function synthesizeAndPlaySingleText(
           ? resolved.label
           : '기기에서 바로 사용 · Qwen3-TTS',
       });
-      const plannedChunks = planOnDeviceZonosChunks(speakable, {
-        softMaxChars: 42,
-        hardMaxChars: 55,
-        minTailChars: 14,
-        normalizeText: normalizeKoreanTextForLocalTts,
-      });
+      const plannedChunks = planOnDeviceZonosChunks(
+        normalizeMixedScriptForOnDeviceQwen3(speakable),
+        {
+          softMaxChars: 42,
+          hardMaxChars: 55,
+          minTailChars: 14,
+          normalizeText: normalizeKoreanTextForLocalTts,
+        }
+      );
       const referenceText = resolved.promptText || localBlob?.promptText || '';
       for (let idx = 0; idx < plannedChunks.length; idx += 1) {
         if (generation !== activePlaybackGeneration) {
           completed = true;
           return true;
         }
-        const normalizedChunk = plannedChunks[idx];
+        const normalizedChunk = normalizeMixedScriptForOnDeviceQwen3(plannedChunks[idx] || '');
         if (!normalizedChunk) continue;
         const maxTokens = Math.max(120, Math.min(360, Math.ceil(normalizedChunk.length * 5) + 72));
         const shouldSendBase64 = !nativeRefCached && Boolean(refBase64);
         const callNativeClone = (opts: { includeBase64: boolean; refPath: string }) =>
-          KoraQwen3Tts.synthesizeClone({
-            text: normalizedChunk,
-            voiceId: voiceKey,
-            ...(opts.includeBase64 ? { referenceWavBase64: refBase64 } : {}),
-            ...(opts.refPath ? { referenceWavPath: opts.refPath } : {}),
-            referenceText,
-            speed: effectiveSpeed,
-            pitch: effectivePitch,
-            language: 'ko',
-            maxTokens,
-          });
+          withOnDeviceQwen3Timeout(
+            KoraQwen3Tts.synthesizeClone({
+              text: normalizedChunk,
+              voiceId: voiceKey,
+              ...(opts.includeBase64 ? { referenceWavBase64: refBase64 } : {}),
+              ...(opts.refPath ? { referenceWavPath: opts.refPath } : {}),
+              referenceText,
+              speed: effectiveSpeed,
+              pitch: effectivePitch,
+              language: 'ko',
+              maxTokens,
+            })
+          );
 
         let res: Awaited<ReturnType<typeof KoraQwen3Tts.synthesizeClone>> | null = null;
         try {
@@ -2102,7 +2337,8 @@ async function synthesizeAndPlaySingleText(
         }
         await playAudioBlobOrBase64(
           { base64: res.audioBase64, mimeType: res.mimeType || 'audio/wav' },
-          generation
+          generation,
+          { preferNativeAndroid: true }
         );
         if (interChunkPauseMs > 0 && idx + 1 < plannedChunks.length) {
           await sleepInterruptible(interChunkPauseMs, generation);

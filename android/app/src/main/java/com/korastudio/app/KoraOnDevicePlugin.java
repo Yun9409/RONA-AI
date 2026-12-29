@@ -549,6 +549,23 @@ public class KoraOnDevicePlugin extends Plugin {
         call.resolve(ret);
     }
 
+    /** Unload resident LLM / SD / embedding engines before launching heavy on-device Qwen3-TTS CLI. */
+    public static List<String> unloadHeavyEnginesForVoiceStatic(String reason) {
+        WeakReference<KoraOnDevicePlugin> ref = sActivePlugin;
+        KoraOnDevicePlugin plugin = ref != null ? ref.get() : null;
+        if (plugin == null) return Collections.emptyList();
+        return plugin.ensureAllLocalEnginesUnloadedInternal(
+            reason != null ? reason : "qwen3_tts_preflight",
+            true,
+            false,
+            false,
+            false,
+            false,
+            null,
+            true
+        );
+    }
+
     public static void onSystemTrimMemory(int level) {
         WeakReference<KoraOnDevicePlugin> ref = sActivePlugin;
         KoraOnDevicePlugin plugin = ref != null ? ref.get() : null;

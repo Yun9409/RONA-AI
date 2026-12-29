@@ -1,5 +1,6 @@
 package com.korastudio.app
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.StatFs
 import android.util.Base64
@@ -18,6 +19,7 @@ import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
+import java.text.Normalizer
 import java.util.ArrayDeque
 import java.util.Locale
 import java.util.UUID
@@ -95,6 +97,11 @@ class KoraQwen3TtsEngine(context: Context) {
         private const val CLI_STALL_TIMEOUT_MS = 90_000L
         private const val ORPHAN_WORKDIR_MAX_AGE_MS = 3_600_000L
         private const val DOWNLOAD_FREE_SPACE_HEADROOM_BYTES = 256L * 1024L * 1024L
+        private const val MIN_RAM_BYTES_06B = 1_400L * 1024L * 1024L
+        private const val MIN_RAM_BYTES_17B = 1_850L * 1024L * 1024L
+        private const val MIN_AUDIBLE_PEAK = 0.012f
+        private const val MIN_AUDIBLE_RMS = 0.0015f
+        private const val MIN_AUDIBLE_DURATION_SEC = 0.08
         private const val MAX_THERMAL_SAFE_THREADS = 6
         private const val ALL_BIG_CORE_MIN_FREQ_KHZ = 2_500_000L
 
@@ -683,7 +690,7 @@ class KoraQwen3TtsEngine(context: Context) {
         progressListener: SynthesisProgressListener? = null,
         pitch: Float = 1.0f
     ): SynthesisResult {
-        val cleanText = text.trim()
+        val cleanText = normalizeSynthesisText(text)
         if (cleanText.isEmpty()) {
             throw IllegalArgumentException("합성할 대사가 비어 있습니다.")
         }
@@ -700,6 +707,7 @@ class KoraQwen3TtsEngine(context: Context) {
             if (activeGeneration.get() != myGen) {
                 throw IllegalStateException("음성 합성이 중지되었습니다.")
             }
+            prepareMemoryForSynthesis(spec, modelFile, progressListener)
             activeModelId = spec.id
             val workDir = createWorkDir("qwen3_clone")
             try {
@@ -722,8 +730,9 @@ class KoraQwen3TtsEngine(context: Context) {
                     "--out-format", "pcm16",
                     "--out-dir", workDir.absolutePath
                 )
-                val cleanRefText = referenceText?.trim().orEmpty()
-                if (cleanRefText.isNotEmpty()) {
+                val cleanRefText = normalizeSynthesisText(referenceText.orEmpty())
+                val useIcl = isReliableReferenceText(cleanRefText)
+                if (useIcl) {
                     baseArgs.add("--reference-text")
                     baseArgs.add(cleanRefText)
                 } else {
@@ -732,16 +741,19 @@ class KoraQwen3TtsEngine(context: Context) {
                 }
                 val tokenCap = computeSafeMaxTokens(cleanText.length, maxTokens, isDesign = false)
                 val supportsMaxTokens = supportsCliFlag(cli, "--max-tokens")
-                val args = if (supportsMaxTokens) {
-                    ArrayList(baseArgs).apply {
+                val args = ArrayList(baseArgs).apply {
+                    if (!useIcl) {
+                        add("--request-option")
+                        add("text_conditioning_mode=incremental")
+                    }
+                    if (supportsMaxTokens) {
                         add("--max-tokens")
                         add(tokenCap.toString())
                     }
-                } else {
-                    baseArgs
                 }
 
-                val rawWav = runCliWithGuardrails(args, baseArgs, workDir, myGen, spec.id, progressListener)
+                val chunkTimeoutMs = computeDynamicTimeoutMs(cleanText.length, isDesign = false)
+                val rawWav = runCliWithGuardrails(args, baseArgs, workDir, myGen, spec.id, progressListener, chunkTimeoutMs)
                 progressListener?.onProgress(spec.id, "postprocessing", 0, "음성을 마무리하는 중입니다.")
                 val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
                 val processed = postProcessWav(rawWav, clampedSpeed, pitch)
@@ -777,7 +789,7 @@ class KoraQwen3TtsEngine(context: Context) {
         pitch: Float = 1.0f
     ): SynthesisResult {
         val cleanDesc = description.trim()
-        val cleanText = text.trim()
+        val cleanText = normalizeSynthesisText(text)
         if (cleanDesc.isEmpty()) {
             throw IllegalArgumentException("목소리 묘사를 입력해 주세요.")
         }
@@ -799,6 +811,7 @@ class KoraQwen3TtsEngine(context: Context) {
             if (activeGeneration.get() != myGen) {
                 throw IllegalStateException("음성 합성이 중지되었습니다.")
             }
+            prepareMemoryForSynthesis(spec, modelFile, progressListener)
             activeModelId = spec.id
             val workDir = createWorkDir("qwen3_vdes")
             try {
@@ -826,7 +839,8 @@ class KoraQwen3TtsEngine(context: Context) {
                     baseArgs
                 }
 
-                val rawWav = runCliWithGuardrails(args, baseArgs, workDir, myGen, spec.id, progressListener)
+                val chunkTimeoutMs = computeDynamicTimeoutMs(cleanText.length, isDesign = true)
+                val rawWav = runCliWithGuardrails(args, baseArgs, workDir, myGen, spec.id, progressListener, chunkTimeoutMs)
                 progressListener?.onProgress(spec.id, "postprocessing", 0, "음성을 마무리하는 중입니다.")
                 val clampedSpeed = speed.coerceIn(0.8f, 1.2f)
                 val processed = postProcessWav(rawWav, clampedSpeed, pitch)
@@ -860,7 +874,7 @@ class KoraQwen3TtsEngine(context: Context) {
             ?: throw IllegalArgumentException(
                 "지원하는 기본 화자 9종 중 하나를 선택해 주세요: ${CUSTOM_SPEAKERS.joinToString(", ") { it.id }}"
             )
-        val cleanText = text.trim()
+        val cleanText = normalizeSynthesisText(text)
         if (cleanText.isEmpty()) {
             throw IllegalArgumentException("합성할 대사가 비어 있습니다.")
         }
@@ -879,6 +893,7 @@ class KoraQwen3TtsEngine(context: Context) {
             if (activeGeneration.get() != myGen) {
                 throw IllegalStateException("음성 합성이 중지되었습니다.")
             }
+            prepareMemoryForSynthesis(spec, modelFile, progressListener)
             activeModelId = spec.id
             val workDir = createWorkDir("qwen3_custom")
             try {
@@ -914,7 +929,8 @@ class KoraQwen3TtsEngine(context: Context) {
                     baseArgs
                 }
 
-                val rawWav = runCliWithGuardrails(args, baseArgs, workDir, myGen, spec.id, progressListener)
+                val chunkTimeoutMs = computeDynamicTimeoutMs(cleanText.length, isDesign = false)
+                val rawWav = runCliWithGuardrails(args, baseArgs, workDir, myGen, spec.id, progressListener, chunkTimeoutMs)
                 progressListener?.onProgress(spec.id, "postprocessing", 0, "음성을 마무리하는 중입니다.")
                 val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
                 val processed = postProcessWav(rawWav, clampedSpeed, pitch)
@@ -993,9 +1009,110 @@ class KoraQwen3TtsEngine(context: Context) {
         return resolved
     }
 
+    private fun prepareMemoryForSynthesis(
+        spec: ModelSpec,
+        modelFile: File,
+        progressListener: SynthesisProgressListener?
+    ) {
+        progressListener?.onProgress(spec.id, "preparing", 0, "기기 메모리를 확보하는 중입니다.")
+        var unloadedAny = false
+        try {
+            val unloaded = KoraOnDevicePlugin.unloadHeavyEnginesForVoiceStatic("qwen3_tts:${spec.id}")
+            if (unloaded != null && unloaded.isNotEmpty()) {
+                unloadedAny = true
+                Log.i(TAG, "Unloaded resident engines before Qwen3-TTS: ${unloaded.joinToString(", ")}")
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to unload resident engines before Qwen3-TTS: ${t.message}")
+        }
+        if (unloadedAny) {
+            try {
+                System.gc()
+                Thread.sleep(250L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+        val memInfo = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(memInfo)
+        val modelBytes = max(modelFile.length(), spec.expectedBytes)
+        val requiredAvailBytes = if (spec.id == MODEL_BASE_06B) {
+            max(MIN_RAM_BYTES_06B, (modelBytes * 65L) / 100L)
+        } else {
+            max(MIN_RAM_BYTES_17B, (modelBytes * 75L) / 100L)
+        }
+        if (memInfo.lowMemory || (memInfo.availMem > 0L && memInfo.availMem < requiredAvailBytes)) {
+            val availMb = (memInfo.availMem / (1024L * 1024L)).coerceAtLeast(0L)
+            val needMb = (requiredAvailBytes / (1024L * 1024L)).coerceAtLeast(1L)
+            Log.w(TAG, "Aborting Qwen3-TTS preflight due to low RAM: avail=${availMb}MB need=${needMb}MB lowMemory=${memInfo.lowMemory}")
+            throw IllegalStateException(
+                "기기 여유 메모리가 부족해 온디바이스 음성을 생성할 수 없습니다. 현재 여유 약 ${availMb} MB, 필요 약 ${needMb} MB입니다. 실행 중인 다른 앱을 정리하거나 PC 서버 음성을 사용해 주세요."
+            )
+        }
+    }
+
+    private fun normalizeSynthesisText(raw: String): String {
+        if (raw.isEmpty()) return ""
+        var s = try {
+            Normalizer.normalize(raw, Normalizer.Form.NFC)
+        } catch (_: Throwable) {
+            raw
+        }
+        // Strip zero-width / bidi / control chars and surrogate emoji pictographs that cause infinite decode hangs.
+        s = s.replace(Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F\\u200B-\\u200F\\u202A-\\u202E\\u2060\\uFEFF]"), "")
+        s = s.replace(Regex("[\\uD800-\\uDFFF]"), "")
+        s = s.replace(Regex("\\p{So}"), "")
+        // Normalize full-width punctuation and ellipsis
+        s = s
+            .replace('？', '?')
+            .replace('！', '!')
+            .replace('，', ',')
+            .replace('。', '.')
+            .replace('…', '.')
+            .replace('·', ' ')
+        // Collapse excessive repeated punctuation
+        s = s.replace(Regex("([!?.])\\1{2,}"), "$1")
+        // Separate mixed Hangul / Latin-digit script boundaries cleanly to avoid tokenizer stalls
+        s = s.replace(Regex("([가-힣])([A-Za-z0-9])"), "$1 $2")
+        s = s.replace(Regex("([A-Za-z0-9])([가-힣])"), "$1 $2")
+        s = s.replace(Regex("\\s+"), " ").trim()
+        return s
+    }
+
+    private fun isReliableReferenceText(cleanRefText: String): Boolean {
+        if (cleanRefText.isEmpty()) return false
+        if (Regex("\\.(wav|mp3|m4a|ogg|flac|aac|webm)$", RegexOption.IGNORE_CASE).containsMatchIn(cleanRefText)) {
+            return false
+        }
+        val meaningful = cleanRefText.replace(Regex("[\\s\\p{P}\\p{S}]+"), "")
+        return meaningful.length >= 4
+    }
+
+    private fun computeDynamicTimeoutMs(textLength: Int, isDesign: Boolean): Long {
+        val baseMs = if (isDesign) 60_000L else 45_000L
+        val perCharMs = if (isDesign) 2_200L else 1_800L
+        val computed = baseMs + textLength.coerceAtLeast(1).toLong() * perCharMs
+        return min(CLI_TIMEOUT_SECONDS * 1000L, max(60_000L, computed))
+    }
+
     private fun normalizeLanguage(raw: String?): String {
-        val clean = raw?.trim()?.lowercase(Locale.ROOT)?.split('-', '_')?.firstOrNull().orEmpty()
-        return if (clean.isEmpty()) "ko" else clean
+        val trimmed = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (trimmed.isEmpty()) return "korean"
+        val base = trimmed.split('-', '_', ' ').firstOrNull().orEmpty()
+        return when (base) {
+            "ko", "kor", "korean", "한국어", "한글" -> "korean"
+            "en", "eng", "english" -> "english"
+            "ja", "jp", "jpn", "japanese" -> "japanese"
+            "zh", "zho", "cn", "chinese" -> "chinese"
+            "de", "deu", "german" -> "german"
+            "fr", "fra", "french" -> "french"
+            "ru", "rus", "russian" -> "russian"
+            "pt", "por", "portuguese" -> "portuguese"
+            "es", "spa", "spanish" -> "spanish"
+            "it", "ita", "italian" -> "italian"
+            else -> "korean"
+        }
     }
 
     private fun resolveReferenceWavFile(
@@ -1092,17 +1209,22 @@ class KoraQwen3TtsEngine(context: Context) {
         outDir: File,
         expectedGen: Long,
         modelId: String,
-        progressListener: SynthesisProgressListener?
+        progressListener: SynthesisProgressListener?,
+        totalTimeoutMs: Long = CLI_TIMEOUT_SECONDS * 1000L
     ): ByteArray {
         return try {
-            runCliAndReadWav(primaryCmd, outDir, expectedGen, modelId, progressListener)
+            runCliAndReadWav(primaryCmd, outDir, expectedGen, modelId, progressListener, safeEnv = false, totalTimeoutMs = totalTimeoutMs)
         } catch (err: CliExitException) {
             if (activeGeneration.get() != expectedGen) {
                 throw IllegalStateException("음성 합성이 중지되었습니다.")
             }
             val lowerTail = err.logTail.lowercase(Locale.ROOT)
             val unknownFlag = primaryCmd.size != compatBaseCmd.size &&
-                (lowerTail.contains("unknown") || lowerTail.contains("unrecognized") || lowerTail.contains("max-tokens"))
+                (lowerTail.contains("unknown") ||
+                    lowerTail.contains("unrecognized") ||
+                    lowerTail.contains("max-tokens") ||
+                    lowerTail.contains("text_conditioning_mode") ||
+                    lowerTail.contains("invalid"))
             val crashFallback = err.exitCode == 132 || err.exitCode == 137 || err.exitCode == 139
             if (!unknownFlag && !crashFallback) {
                 throw err
@@ -1114,7 +1236,7 @@ class KoraQwen3TtsEngine(context: Context) {
             }
             Log.w(TAG, "Qwen3-TTS CLI fallback retry after exit=${err.exitCode} (unknownFlag=$unknownFlag crashFallback=$crashFallback)")
             progressListener?.onProgress(modelId, "retrying", 0, "안전 모드로 다시 시도하는 중입니다.")
-            runCliAndReadWav(fallbackCmd, outDir, expectedGen, modelId, progressListener, safeEnv = crashFallback)
+            runCliAndReadWav(fallbackCmd, outDir, expectedGen, modelId, progressListener, safeEnv = crashFallback, totalTimeoutMs = totalTimeoutMs)
         }
     }
 
@@ -1124,7 +1246,8 @@ class KoraQwen3TtsEngine(context: Context) {
         expectedGen: Long,
         modelId: String,
         progressListener: SynthesisProgressListener?,
-        safeEnv: Boolean = false
+        safeEnv: Boolean = false,
+        totalTimeoutMs: Long = CLI_TIMEOUT_SECONDS * 1000L
     ): ByteArray {
         val pb = ProcessBuilder(cmd)
         pb.directory(getModelsDir().takeIf { it.isDirectory } ?: outDir)
@@ -1178,7 +1301,7 @@ class KoraQwen3TtsEngine(context: Context) {
         var timedOut = false
         var cancelled = false
         var lastProgressEmitMs = startMs
-        val totalTimeoutMs = CLI_TIMEOUT_SECONDS * 1000L
+        val effectiveTimeoutMs = max(30_000L, min(CLI_TIMEOUT_SECONDS * 1000L, totalTimeoutMs))
 
         progressListener?.onProgress(modelId, "synthesizing", 0, "기기에서 음성을 생성하는 중입니다.")
 
@@ -1208,7 +1331,7 @@ class KoraQwen3TtsEngine(context: Context) {
                     stalled = true
                     break
                 }
-                if (elapsedMs >= totalTimeoutMs) {
+                if (elapsedMs >= effectiveTimeoutMs) {
                     timedOut = true
                     break
                 }
@@ -1545,9 +1668,35 @@ class KoraQwen3TtsEngine(context: Context) {
         return out
     }
 
+    private fun validateAudibleSamples(samples: FloatArray, sampleRate: Int) {
+        if (samples.isEmpty() || sampleRate <= 0) {
+            throw IllegalStateException("생성된 음성 파일이 비어 있습니다. 다시 시도해 주세요.")
+        }
+        val durationSec = samples.size.toDouble() / sampleRate.toDouble()
+        if (!durationSec.isFinite() || durationSec < MIN_AUDIBLE_DURATION_SEC) {
+            throw IllegalStateException("생성된 음성 길이가 너무 짧아 재생할 수 없습니다.")
+        }
+        var peak = 0f
+        var sumSq = 0.0
+        for (s in samples) {
+            if (!s.isFinite()) continue
+            val a = abs(s)
+            if (a > peak) peak = a
+            sumSq += (s * s).toDouble()
+        }
+        val rms = sqrt(sumSq / samples.size.toDouble()).toFloat()
+        if (peak < MIN_AUDIBLE_PEAK || rms < MIN_AUDIBLE_RMS) {
+            Log.w(TAG, "Rejected silent Qwen3-TTS output: duration=${String.format(Locale.US, "%.2f", durationSec)}s peak=$peak rms=$rms")
+            throw IllegalStateException(
+                "음성 합성 결과에 유효한 소리가 감지되지 않았습니다. 대사를 짧게 나누어 다시 시도해 주세요."
+            )
+        }
+    }
+
     private fun postProcessWav(rawWav: ByteArray, speed: Float, pitch: Float = 1.0f): Triple<ByteArray, Int, Double> {
         val parsed = parseWavToMonoFloat(rawWav)
-            ?: return Triple(rawWav, DEFAULT_SAMPLE_RATE, 0.0)
+            ?: throw IllegalStateException("생성된 WAV 오디오 형식을 해석할 수 없습니다.")
+        validateAudibleSamples(parsed.samples, parsed.sampleRate)
         val clampedPitch = pitch.coerceIn(0.5f, 1.5f)
         val needsPitch = abs(clampedPitch - 1.0f) > 0.02f
         val needsSpeed = abs(speed - 1.0f) > 0.02f
@@ -1558,6 +1707,7 @@ class KoraQwen3TtsEngine(context: Context) {
         val effectiveWsolaSpeed = if (needsPitch) (speed / clampedPitch) else speed
         val timeScaled = timeScalePreservingPitch(parsed.samples, parsed.sampleRate, effectiveWsolaSpeed)
         val finalSamples = if (needsPitch) resampleLinear(timeScaled, clampedPitch) else timeScaled
+        validateAudibleSamples(finalSamples, parsed.sampleRate)
         val finalWav = encodeMonoPcm16Wav(finalSamples, parsed.sampleRate)
         val durationSec = ((finalSamples.size.toDouble() / parsed.sampleRate.toDouble()) * 100.0).roundToInt() / 100.0
         return Triple(finalWav, parsed.sampleRate, durationSec)

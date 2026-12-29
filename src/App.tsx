@@ -688,7 +688,7 @@ const APP_TITLES: Record<Exclude<AppTab, 'pack'>, string> = {
   presets: '프리셋',
   agents: '에이전트',
   server_hub: '서버 · 기기 연동',
-  hw_accel: 'Hexagon NPU',
+  hw_accel: isDesktopApp() ? '기기 성능 · 하드웨어 가속' : 'Hexagon NPU',
   settings: '설정',
 };
 
@@ -4801,7 +4801,7 @@ export default function App() {
     presets: t('app.presets'),
     agents: '에이전트',
     server_hub: '서버 · 기기 연동',
-    hw_accel: 'Hexagon NPU',
+    hw_accel: isDesktopApp() ? '기기 성능 · 하드웨어 가속' : 'Hexagon NPU',
     settings: t('app.settings'),
   };
 
@@ -5354,7 +5354,21 @@ export default function App() {
                   if (typeof patch.activeHypaPresetId === 'string') {
                     touchActiveHypaPresetUpdatedAt();
                   }
-                  setLtmSettings((prev) => ({ ...prev, ...patch }));
+                  setLtmSettings((prev) => {
+                    const next = { ...prev, ...patch };
+                    if (Array.isArray(prev.hypaPresets) && Array.isArray(patch.hypaPresets)) {
+                      const nextIds = new Set(patch.hypaPresets.map((p) => p?.id).filter(Boolean));
+                      const removed = prev.hypaPresets
+                        .map((p) => p?.id)
+                        .filter((id): id is string => Boolean(id && !nextIds.has(id)));
+                      if (removed.length > 0) {
+                        recordSyncDeletions(
+                          removed.map((id) => ({ namespace: 'ltm' as const, id: `hypa-preset:${id}` }))
+                        );
+                      }
+                    }
+                    return next;
+                  });
                 }}
                 onAddMemory={(node) =>
                   setLtmMemories((prev) => [
@@ -6378,7 +6392,21 @@ export default function App() {
                   if (typeof patch.activeHypaPresetId === 'string') {
                     touchActiveHypaPresetUpdatedAt();
                   }
-                  setLtmSettings((prev) => ({ ...prev, ...patch }));
+                  setLtmSettings((prev) => {
+                    const next = { ...prev, ...patch };
+                    if (Array.isArray(prev.hypaPresets) && Array.isArray(patch.hypaPresets)) {
+                      const nextIds = new Set(patch.hypaPresets.map((p) => p?.id).filter(Boolean));
+                      const removed = prev.hypaPresets
+                        .map((p) => p?.id)
+                        .filter((id): id is string => Boolean(id && !nextIds.has(id)));
+                      if (removed.length > 0) {
+                        recordSyncDeletions(
+                          removed.map((id) => ({ namespace: 'ltm' as const, id: `hypa-preset:${id}` }))
+                        );
+                      }
+                    }
+                    return next;
+                  });
                 }}
                 onOpenLtmView={() => navigateToTab('ltm')}
                 messageCount={totalMessages}
@@ -6715,6 +6743,17 @@ export default function App() {
                   typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
                 if (next.activeHypaPresetId !== prev.activeHypaPresetId) {
                   touchActiveHypaPresetUpdatedAt();
+                }
+                if (Array.isArray(prev.hypaPresets) && Array.isArray(next.hypaPresets)) {
+                  const nextIds = new Set(next.hypaPresets.map((p) => p?.id).filter(Boolean));
+                  const removed = prev.hypaPresets
+                    .map((p) => p?.id)
+                    .filter((id): id is string => Boolean(id && !nextIds.has(id)));
+                  if (removed.length > 0) {
+                    recordSyncDeletions(
+                      removed.map((id) => ({ namespace: 'ltm' as const, id: `hypa-preset:${id}` }))
+                    );
+                  }
                 }
                 return next;
               });

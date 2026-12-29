@@ -308,7 +308,11 @@ export interface RonaHostBridgeOptions {
 
 export interface RonaHostBridgeController {
   handleMessage: (event: MessageEvent) => void;
-  notifyThemeChanged: (theme: 'light' | 'dark', palette?: 'arona' | 'plana') => void;
+  notifyThemeChanged: (
+    theme: 'light' | 'dark',
+    palette?: 'arona' | 'plana',
+    glassOpts?: { glassMode?: 'crystal' | 'balanced' | 'solid'; liquidGlass?: 'on' | 'off' }
+  ) => void;
   notifyNetworkPolicyChanged: (allowAllOrigins: boolean, allowedOrigins: string[]) => void;
   syncManifestProviders?: () => void;
   emitGameEvent: (payload: unknown) => void;
@@ -1415,6 +1419,7 @@ function startHostBridgeImageGeneration(input: {
   backend: ImageBackendMode | 'server';
   modelName: string;
   onChunk?: (chunk: Record<string, unknown>) => void;
+  onToast?: RonaHostBridgeOptions['onToast'];
 }): Promise<{
   dataUrl: string;
   seed: number;
@@ -2166,7 +2171,34 @@ function startHostBridgeImageGeneration(input: {
                     signal: controller.signal,
                   }
                 );
-                if (upRes?.dataUrl && !controller.signal.aborted) {
+                if (!upRes?.dataUrl) {
+                  throw new Error('업스케일 결과 이미지를 받지 못했습니다.');
+                }
+                if (!controller.signal.aborted) {
+                  const stage1Dims =
+                    stage1Result.width && stage1Result.height
+                      ? { width: stage1Result.width, height: stage1Result.height }
+                      : await probeImageDimensions(stage1Result.dataUrl);
+                  const probedUpDims = await probeImageDimensions(upRes.dataUrl);
+                  const actualUpW =
+                    probedUpDims.width > 0 ? probedUpDims.width : upRes.width ?? 0;
+                  const actualUpH =
+                    probedUpDims.height > 0 ? probedUpDims.height : upRes.height ?? 0;
+                  if (stage1Dims.width > 0 && stage1Dims.height > 0) {
+                    const minExpectedW = Math.max(
+                      stage1Dims.width + 1,
+                      Math.round(stage1Dims.width * targetScale * 0.95)
+                    );
+                    const minExpectedH = Math.max(
+                      stage1Dims.height + 1,
+                      Math.round(stage1Dims.height * targetScale * 0.95)
+                    );
+                    if (actualUpW < minExpectedW || actualUpH < minExpectedH) {
+                      throw new Error(
+                        `업스케일 결과 해상도(${actualUpW}×${actualUpH})가 요청 배율 ×${targetScale}에 미달합니다.`
+                      );
+                    }
+                  }
                   const upscaleMs = Math.max(1, Date.now() - autoUpscaleStartedAt);
                   const upModelLabel = (upRes.model || configuredUpscaler || 'ESRGAN').replace(
                     /\.(pth|safetensors|gguf)$/i,
@@ -2193,12 +2225,8 @@ function startHostBridgeImageGeneration(input: {
                     nativePath: undefined,
                     thumbnailDataUrl: undefined,
                     fileSize: undefined,
-                    width:
-                      upRes.width ??
-                      (stage1Result.width ? stage1Result.width * targetScale : undefined),
-                    height:
-                      upRes.height ??
-                      (stage1Result.height ? stage1Result.height * targetScale : undefined),
+                    width: actualUpW > 0 ? actualUpW : upRes.width,
+                    height: actualUpH > 0 ? actualUpH : upRes.height,
                     timingSummary: [stage1Result.timingSummary, upNote].filter(Boolean).join(' · '),
                   };
                 }
@@ -2209,7 +2237,21 @@ function startHostBridgeImageGeneration(input: {
                 ) {
                   throw upErr;
                 }
-                // Keep stage 1 image if server upscaler is unavailable or request fails
+                const errDetail =
+                  upErr instanceof Error ? upErr.message : String(upErr || '알 수 없는 오류');
+                const upscaleErrMsg = `자동 업스케일 ×${targetScale}에 실패했습니다: ${errDetail}`;
+                emitProgressChunk({
+                  phase: upscaleErrMsg,
+                  percent: iterHighWaterPercent,
+                  elapsedMs: Date.now() - iterStartedAt,
+                  alive: false,
+                  stage: 'upscale',
+                  error: upscaleErrMsg,
+                  batchIndex: currentBatchNumber,
+                  batchTotal: totalBatch,
+                });
+                input.onToast?.(upscaleErrMsg, { tone: 'error', durationMs: 7000 });
+                throw new Error(upscaleErrMsg);
               }
             }
 
@@ -3451,17 +3493,21 @@ export function createRonaHostBridge(
           const serverWillBeActive = serverRequested || (params.imageBackend === undefined && isPcServerImage(base));
           if (serverWillBeActive) {
             // Server 모드의 가속·메모리 토글은 PC 서버의 이미지 프리셋에 반영합니다.
-            const sdMap: Record<string, string> = {
-              vaeTiling: 'vae_tiling',
-              flashAttn: 'flash_attn',
-              offloadParamsToCpu: 'offload_to_cpu',
-              keepClipOnCpu: 'clip_on_cpu',
-              keepVaeOnCpu: 'vae_on_cpu',
+            const sdMap: Record<string, { serverKey: string; defaultVal: boolean }> = {
+              vaeTiling: { serverKey: 'vae_tiling', defaultVal: false },
+              flashAttn: { serverKey: 'flash_attn', defaultVal: true },
+              offloadParamsToCpu: { serverKey: 'offload_to_cpu', defaultVal: false },
+              keepClipOnCpu: { serverKey: 'clip_on_cpu', defaultVal: false },
+              keepVaeOnCpu: { serverKey: 'vae_on_cpu', defaultVal: false },
             };
-            const sdBody: Record<string, boolean | number> = {};
-            for (const [k, v] of Object.entries(sdMap)) {
-              if (params[k] === 'on') sdBody[v] = true;
-              else if (params[k] === 'off') sdBody[v] = false;
+            const sdBody: Record<string, boolean | number | string> = {};
+            for (const [k, spec] of Object.entries(sdMap)) {
+              if (params[k] === 'on') sdBody[spec.serverKey] = true;
+              else if (params[k] === 'off') sdBody[spec.serverKey] = false;
+              else if (params[k] === 'default') sdBody[spec.serverKey] = spec.defaultVal;
+            }
+            if (typeof params.taeDecodeMode === 'string') {
+              sdBody.tae_decode_mode = normalizeSdTaeDecodeMode(params.taeDecodeMode);
             }
             if (typeof params.vaeTileSize === 'number' && params.vaeTileSize >= 64) sdBody.vae_tile_size = Math.round(params.vaeTileSize);
             if (Object.keys(sdBody).length > 0) {
@@ -3718,6 +3764,7 @@ export function createRonaHostBridge(
             effSettings,
             backend: serverRequestedGen ? 'server' : requestedBackend,
             modelName: resolvedModelLabel,
+            onToast: options.onToast,
             onChunk: (chunk) => {
               const transfers: Transferable[] = [];
               let outChunk: Record<string, unknown> = chunk;
@@ -6806,8 +6853,19 @@ export function createRonaHostBridge(
         void executeRpc(data as unknown as RonaWireRpcRequest);
       }
     },
-    notifyThemeChanged: (theme: 'light' | 'dark', palette?: 'arona' | 'plana') => {
-      postToIframe({ __ronaEvent: true, kind: 'theme', payload: theme, palette });
+    notifyThemeChanged: (
+      theme: 'light' | 'dark',
+      palette?: 'arona' | 'plana',
+      glassOpts?: { glassMode?: 'crystal' | 'balanced' | 'solid'; liquidGlass?: 'on' | 'off' }
+    ) => {
+      postToIframe({
+        __ronaEvent: true,
+        kind: 'theme',
+        payload: theme,
+        palette,
+        ...(glassOpts?.glassMode ? { glassMode: glassOpts.glassMode } : {}),
+        ...(glassOpts?.liquidGlass ? { liquidGlass: glassOpts.liquidGlass } : {}),
+      });
     },
     notifyNetworkPolicyChanged: (allowAllOrigins: boolean, allowedOrigins: string[]) => {
       postToIframe({

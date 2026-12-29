@@ -36,6 +36,7 @@ import {
   PC_SERVER_SD_ATTN_OPTIONS,
   updatePcServerEngineSettings,
   type PcServerEngineSettingsResponse,
+  type PcServerLlmPreset,
   type PcServerSdAttnMode,
 } from '../utils/pcServerClient';
 
@@ -48,12 +49,49 @@ interface HwAccelHubViewProps {
 }
 
 const KV_OPTIONS: ReadonlyArray<KvCacheQuantType> = ['f16', 'bf16', 'q8_0', 'q4_0', 'iq4_nl'];
+const KV_OPTION_SET = new Set<string>(KV_OPTIONS);
 const MOE_OPTIONS: ReadonlyArray<{ id: LlamaMoeMode; label: string }> = [
   { id: 'auto', label: '자동' },
   { id: 'all_cpu', label: '전체 CPU' },
   { id: 'partial_cpu', label: '부분 CPU' },
   { id: 'off', label: '끔' },
 ];
+
+function normalizePcTaeMode(raw?: string): SdTaeDecodeMode {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (clean === 'fast_decode' || clean === 'draft_decode' || clean === 'tae_only') {
+    return 'fast_decode';
+  }
+  return 'preview_only';
+}
+
+function derivePcMoeMode(llm?: PcServerLlmPreset | null): LlamaMoeMode {
+  if (!llm) return 'auto';
+  if (llm.cpu_moe === true) return 'all_cpu';
+  if (typeof llm.n_cpu_moe === 'number' && llm.n_cpu_moe > 0) return 'partial_cpu';
+  if (llm.bmoe_auto_plan === false && llm.fit === 'off') return 'off';
+  return 'auto';
+}
+
+function buildPcMoePresetPatch(
+  mode: LlamaMoeMode,
+  existingPartialLayers?: number
+): Partial<PcServerLlmPreset> {
+  if (mode === 'all_cpu') {
+    return { cpu_moe: true, n_cpu_moe: 0, bmoe_auto_plan: true };
+  }
+  if (mode === 'partial_cpu') {
+    const layers =
+      typeof existingPartialLayers === 'number' && existingPartialLayers > 0
+        ? Math.round(existingPartialLayers)
+        : 12;
+    return { cpu_moe: false, n_cpu_moe: layers, bmoe_auto_plan: true };
+  }
+  if (mode === 'off') {
+    return { cpu_moe: false, n_cpu_moe: 0, fit: 'off', bmoe_auto_plan: false };
+  }
+  return { cpu_moe: false, n_cpu_moe: 0, fit: 'on', bmoe_auto_plan: true };
+}
 
 export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
   settings,
@@ -70,8 +108,15 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
   const [engineStatus, setEngineStatus] = useState<OnDeviceEngineStatus | null>(null);
   const [pcEngineData, setPcEngineData] = useState<PcServerEngineSettingsResponse | null>(null);
   const [attnMode, setAttnMode] = useState<PcServerSdAttnMode>('sage');
+  const [pcTaeMode, setPcTaeMode] = useState<SdTaeDecodeMode>('preview_only');
+  const [pcKvType, setPcKvType] = useState<KvCacheQuantType | null>(null);
+  const [pcMoeMode, setPcMoeMode] = useState<LlamaMoeMode | null>(null);
   const [sageBusy, setSageBusy] = useState<boolean>(false);
+  const [pcSyncBusy, setPcSyncBusy] = useState<boolean>(false);
   const [sageStatusMsg, setSageStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+  const [llmSyncStatusMsg, setLlmSyncStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
     null
   );
 
@@ -92,11 +137,38 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
     [pcSdModelId]
   );
 
+  const applyPcEngineSnapshot = useCallback(
+    (data: PcServerEngineSettingsResponse) => {
+      setPcEngineData(data);
+      const effSd = resolveEffectiveSd(data);
+      setAttnMode(normalizePcServerAttnMode(effSd));
+      setPcTaeMode(normalizePcTaeMode(effSd?.tae_decode_mode));
+      const llmDef = data.llm_default;
+      if (llmDef) {
+        const kvK = String(llmDef.cache_type_k || '').toLowerCase();
+        const kvV = String(llmDef.cache_type_v || '').toLowerCase();
+        if (KV_OPTION_SET.has(kvK) && kvK === kvV) {
+          setPcKvType(kvK as KvCacheQuantType);
+        } else if (KV_OPTION_SET.has(kvK)) {
+          setPcKvType(kvK as KvCacheQuantType);
+        } else {
+          setPcKvType(null);
+        }
+        setPcMoeMode(derivePcMoeMode(llmDef));
+      }
+    },
+    [resolveEffectiveSd]
+  );
+
   useEffect(() => {
     if (!pcConfigured) {
       setPcEngineData(null);
       setAttnMode('sage');
+      setPcTaeMode('preview_only');
+      setPcKvType(null);
+      setPcMoeMode(null);
       setSageStatusMsg(null);
+      setLlmSyncStatusMsg(null);
       return;
     }
     let cancelled = false;
@@ -110,27 +182,25 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
     )
       .then((data) => {
         if (cancelled) return;
-        setPcEngineData(data);
-        setAttnMode(normalizePcServerAttnMode(resolveEffectiveSd(data)));
+        applyPcEngineSnapshot(data);
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [pcConfigured, pcBaseUrl, pcToken, pcEnabled, pcSdModelId, resolveEffectiveSd]);
+  }, [pcConfigured, pcBaseUrl, pcToken, pcEnabled, pcSdModelId, applyPcEngineSnapshot]);
 
   useEffect(() => {
     const onUpdated = (ev: Event) => {
       const detail = (ev as CustomEvent<PcServerEngineSettingsResponse>).detail;
       if (!detail || !detail.sd_default) return;
-      setPcEngineData(detail);
-      setAttnMode(normalizePcServerAttnMode(resolveEffectiveSd(detail)));
+      applyPcEngineSnapshot(detail);
     };
     window.addEventListener(PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT, onUpdated);
     return () => {
       window.removeEventListener(PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT, onUpdated);
     };
-  }, [resolveEffectiveSd]);
+  }, [applyPcEngineSnapshot]);
 
   const activeAttnLabel = attnMode === 'off' ? 'OFF' : `ON · ${attnMode}`;
 
@@ -153,8 +223,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
           sd: buildPcServerAttnModePatch(nextMode),
         }
       );
-      setPcEngineData(out);
-      setAttnMode(normalizePcServerAttnMode(resolveEffectiveSd(out)));
+      applyPcEngineSnapshot(out);
     } catch (err) {
       setAttnMode(prevMode);
       setSageStatusMsg({
@@ -163,6 +232,99 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
       });
     } finally {
       setSageBusy(false);
+    }
+  };
+
+  const handleSelectTaeMode = async (nextMode: SdTaeDecodeMode) => {
+    if (selectedSdModel) {
+      patchSdModel({ taeDecodeMode: nextMode });
+    }
+    if (!pcConfigured) return;
+    const prevMode = pcTaeMode;
+    setPcTaeMode(nextMode);
+    setPcSyncBusy(true);
+    try {
+      const hasModelOverride = Boolean(pcSdModelId && pcEngineData?.sd_models?.[pcSdModelId]);
+      const out = await updatePcServerEngineSettings(
+        {
+          pcServerBaseUrl: pcBaseUrl,
+          pcServerAccessToken: pcToken,
+          pcServerEnabled: pcEnabled,
+        },
+        {
+          sdModelId: hasModelOverride ? pcSdModelId : undefined,
+          sd: { tae_decode_mode: nextMode },
+        }
+      );
+      applyPcEngineSnapshot(out);
+    } catch (err) {
+      setPcTaeMode(prevMode);
+      setSageStatusMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setPcSyncBusy(false);
+    }
+  };
+
+  const handleSelectKvCache = async (q: KvCacheQuantType) => {
+    onUpdateSettings({ kvCacheTypeK: q, kvCacheTypeV: q });
+    if (!pcConfigured) return;
+    const prevKv = pcKvType;
+    setPcKvType(q);
+    setPcSyncBusy(true);
+    setLlmSyncStatusMsg(null);
+    try {
+      const out = await updatePcServerEngineSettings(
+        {
+          pcServerBaseUrl: pcBaseUrl,
+          pcServerAccessToken: pcToken,
+          pcServerEnabled: pcEnabled,
+        },
+        {
+          llm: { cache_type_k: q, cache_type_v: q },
+        }
+      );
+      applyPcEngineSnapshot(out);
+    } catch (err) {
+      setPcKvType(prevKv);
+      setLlmSyncStatusMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setPcSyncBusy(false);
+    }
+  };
+
+  const handleSelectMoeMode = async (mode: LlamaMoeMode) => {
+    onUpdateSettings({ llamaMoeMode: mode });
+    if (!pcConfigured) return;
+    const prevMode = pcMoeMode;
+    setPcMoeMode(mode);
+    setPcSyncBusy(true);
+    setLlmSyncStatusMsg(null);
+    try {
+      const out = await updatePcServerEngineSettings(
+        {
+          pcServerBaseUrl: pcBaseUrl,
+          pcServerAccessToken: pcToken,
+          pcServerEnabled: pcEnabled,
+        },
+        {
+          llm: buildPcMoePresetPatch(mode, pcEngineData?.llm_default?.n_cpu_moe),
+        }
+      );
+      applyPcEngineSnapshot(out);
+    } catch (err) {
+      setPcMoeMode(prevMode);
+      setLlmSyncStatusMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setPcSyncBusy(false);
     }
   };
 
@@ -213,7 +375,9 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
               기기 성능 · 하드웨어 가속
             </h1>
             <p className="text-xs text-[var(--kora-text-muted)] leading-snug">
-              Hexagon v81 NPU · TAE · 업스케일러 · Hires.fix · KV/MoE 캐시
+              {isDesktop
+                ? 'PC GPU · 어텐션 · TAE · 업스케일러 · Hires.fix · KV/MoE 캐시'
+                : 'Hexagon v81 NPU · TAE · 업스케일러 · Hires.fix · KV/MoE 캐시'}
             </p>
           </div>
         </div>
@@ -346,48 +510,70 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
             <span>이미지 가속 · TAE · 업스케일러 · Hires.fix</span>
           </h2>
           <div className="rona-glass-card rounded-xl divide-y divide-[var(--kora-border)] overflow-hidden">
-            {selectedSdModel && (
-              <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-[13px] font-medium text-[var(--kora-text)]">
-                    TAE 디코드 모드 ({selectedSdModel.name})
-                  </p>
-                  <p className="text-[12px] text-[var(--kora-text-muted)] leading-snug">
-                    {selectedSdModel.taePath ? 'TAE 파일 연결됨' : 'TAE 미연결 · 고급 설정에서 연결'}
-                  </p>
+            {(selectedSdModel || isDesktop || pcConfigured) && (() => {
+              const effSd = pcEngineData ? resolveEffectiveSd(pcEngineData) : null;
+              const usePcTae = isDesktop || (pcConfigured && !selectedSdModel);
+              const activeTaeMode: SdTaeDecodeMode = usePcTae
+                ? pcTaeMode
+                : selectedSdModel?.taeDecodeMode || 'preview_only';
+              const taeSubtitle = usePcTae
+                ? effSd?.tae
+                  ? 'PC 서버 TAE 파일 연결됨'
+                  : pcConfigured
+                    ? 'PC 서버 이미지 가속과 양방향 연동'
+                    : 'PC 서버 연결 후 적용됩니다'
+                : selectedSdModel?.taePath
+                  ? 'TAE 파일 연결됨'
+                  : 'TAE 미연결 · 고급 설정에서 연결';
+              return (
+                <div
+                  className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                  data-testid="hw-accel-tae-row"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-medium text-[var(--kora-text)]">
+                      {selectedSdModel && !isDesktop
+                        ? `TAE 디코드 모드 · ${selectedSdModel.name}`
+                        : 'TAE 디코드 모드'}
+                    </p>
+                    <p className="text-[12px] text-[var(--kora-text-muted)] leading-snug">
+                      {taeSubtitle}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'preview_only', label: '프리뷰 전용' },
+                        { id: 'fast_decode', label: '고속 TAE 출력' },
+                      ] as Array<{ id: SdTaeDecodeMode; label: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={pcSyncBusy || (usePcTae && !pcConfigured && !selectedSdModel)}
+                        onClick={() => void handleSelectTaeMode(opt.id)}
+                        className={`min-h-[42px] px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap disabled:opacity-50 ${
+                          activeTaeMode === opt.id
+                            ? 'kora-btn-primary'
+                            : 'kora-btn-glass text-[var(--kora-text-secondary)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="flex items-center gap-1">
-                  {(
-                    [
-                      { id: 'preview_only', label: '프리뷰 전용' },
-                      { id: 'fast_decode', label: '고속 TAE 출력' },
-                    ] as Array<{ id: SdTaeDecodeMode; label: string }>
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => patchSdModel({ taeDecodeMode: opt.id })}
-                      className={`min-h-[38px] px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap ${
-                        (selectedSdModel.taeDecodeMode || 'preview_only') === opt.id
-                          ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
-                          : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-[13px] font-medium text-[var(--kora-text)]">자동 업스케일</p>
                 <p className="text-[12px] text-[var(--kora-text-muted)] leading-snug">
-                  생성 완료 이미지 자동 고해상도 업스케일
+                  생성 완료 이미지 자동 고해상도 업스케일 · Hires.fix와 상호 배타 적용
                 </p>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 {(
                   [
                     { on: false, scale: 2, label: '끔' },
@@ -408,13 +594,21 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
                             ...sdStudio,
                             autoUpscale: opt.on,
                             autoUpscaleScale: opt.scale,
+                            ...(opt.on
+                              ? {
+                                  hiresFix: {
+                                    ...hiresFix,
+                                    enabled: 'off',
+                                  },
+                                }
+                              : {}),
                           },
                         })
                       }
-                      className={`min-h-[38px] px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap ${
+                      className={`min-h-[42px] px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap ${
                         active
-                          ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
-                          : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
+                          ? 'kora-btn-primary'
+                          : 'kora-btn-glass text-[var(--kora-text-secondary)]'
                       }`}
                     >
                       {opt.label}
@@ -428,10 +622,10 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
               <div className="min-w-0">
                 <p className="text-[13px] font-medium text-[var(--kora-text)]">Hires.fix 2차 보정</p>
                 <p className="text-[12px] text-[var(--kora-text-muted)] leading-snug">
-                  잠재 보간 또는 업스케일러 기반 2단계 디노이즈
+                  잠재 보간 또는 업스케일러 기반 2단계 디노이즈 · 자동 업스케일과 상호 배타 적용
                 </p>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 {(
                   [
                     { enabled: 'off', upscaler: 'latent', label: '끔' },
@@ -453,6 +647,7 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
                         onUpdateSettings({
                           sdStudio: {
                             ...sdStudio,
+                            ...(opt.enabled === 'on' ? { autoUpscale: false } : {}),
                             hiresFix: {
                               ...hiresFix,
                               enabled: opt.enabled,
@@ -461,10 +656,10 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
                           },
                         })
                       }
-                      className={`min-h-[38px] px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap ${
+                      className={`min-h-[42px] px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap ${
                         active
-                          ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
-                          : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
+                          ? 'kora-btn-primary'
+                          : 'kora-btn-glass text-[var(--kora-text-secondary)]'
                       }`}
                     >
                       {opt.label}
@@ -484,49 +679,82 @@ export const HwAccelHubView: React.FC<HwAccelHubViewProps> = ({
           </h2>
           <div className="rona-glass-card rounded-xl divide-y divide-[var(--kora-border)] overflow-hidden">
             <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[13px] font-medium text-[var(--kora-text)]">
-                KV 캐시 양자화 (K/V)
-              </span>
+              <div className="min-w-0">
+                <span className="text-[13px] font-medium text-[var(--kora-text)] block">
+                  KV 캐시 양자화
+                </span>
+                {pcConfigured && (
+                  <span className="text-[12px] text-[var(--kora-text-muted)] block">
+                    PC 서버 LLM 기본 설정과 양방향 동기화됩니다
+                  </span>
+                )}
+              </div>
               <div className="grid grid-cols-6 sm:grid-cols-5 gap-1.5 w-full" data-testid="hw-accel-kv-grid">
-                {KV_OPTIONS.map((q, idx) => (
-                  <button
-                    key={q}
-                    type="button"
-                    onClick={() => onUpdateSettings({ kvCacheTypeK: q, kvCacheTypeV: q })}
-                    className={`${
-                      idx < 3 ? 'col-span-2' : 'col-span-3'
-                    } sm:col-span-1 min-h-[38px] min-w-0 overflow-hidden px-2 rounded-lg text-[12px] font-semibold font-mono whitespace-nowrap ${
-                      settings.kvCacheTypeK === q && settings.kvCacheTypeV === q
-                        ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
-                        : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
-                    }`}
-                  >
-                    {q.toUpperCase()}
-                  </button>
-                ))}
+                {KV_OPTIONS.map((q, idx) => {
+                  const activeKv =
+                    pcConfigured && pcKvType
+                      ? pcKvType === q
+                      : settings.kvCacheTypeK === q && settings.kvCacheTypeV === q;
+                  return (
+                    <button
+                      key={q}
+                      type="button"
+                      disabled={pcSyncBusy}
+                      onClick={() => void handleSelectKvCache(q)}
+                      className={`${
+                        idx < 3 ? 'col-span-2' : 'col-span-3'
+                      } sm:col-span-1 min-h-[42px] min-w-0 overflow-hidden px-2 rounded-lg text-[12px] font-semibold font-mono whitespace-nowrap disabled:opacity-50 ${
+                        activeKv
+                          ? 'kora-btn-primary'
+                          : 'kora-btn-glass text-[var(--kora-text-secondary)]'
+                      }`}
+                    >
+                      {q.toUpperCase()}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
             <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[13px] font-medium text-[var(--kora-text)]">
-                MoE 오프로딩 모드
-              </span>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 w-full">
-                {MOE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onUpdateSettings({ llamaMoeMode: opt.id })}
-                    className={`min-h-[38px] min-w-0 overflow-hidden px-2.5 rounded-lg text-[12px] font-semibold whitespace-nowrap ${
-                      (settings.llamaMoeMode || 'auto') === opt.id
-                        ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
-                        : 'bg-black/[0.04] dark:bg-white/[0.06] text-[var(--kora-text-secondary)]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+              <div className="min-w-0">
+                <span className="text-[13px] font-medium text-[var(--kora-text)] block">
+                  MoE 오프로딩 모드
+                </span>
+                {pcConfigured && (
+                  <span className="text-[12px] text-[var(--kora-text-muted)] block">
+                    PC 서버 LLM · BigMoeOnEdge 설정에 즉시 반영됩니다
+                  </span>
+                )}
               </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 w-full" data-testid="hw-accel-moe-grid">
+                {MOE_OPTIONS.map((opt) => {
+                  const activeMoe =
+                    pcConfigured && pcMoeMode
+                      ? pcMoeMode === opt.id
+                      : (settings.llamaMoeMode || 'auto') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={pcSyncBusy}
+                      onClick={() => void handleSelectMoeMode(opt.id)}
+                      className={`min-h-[42px] min-w-0 overflow-hidden px-2.5 rounded-lg text-[12px] font-semibold whitespace-nowrap disabled:opacity-50 ${
+                        activeMoe
+                          ? 'kora-btn-primary'
+                          : 'kora-btn-glass text-[var(--kora-text-secondary)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {llmSyncStatusMsg?.kind === 'err' && (
+                <p className="text-[12px] text-[var(--kora-danger)] leading-snug break-words w-full">
+                  {llmSyncStatusMsg.text}
+                </p>
+              )}
             </div>
           </div>
         </section>

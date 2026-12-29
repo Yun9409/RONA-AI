@@ -21,6 +21,34 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="theme-color" content="#0b0e17" />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('kora_studio_settings_fast_v1');
+          var parsed = raw ? JSON.parse(raw) : null;
+          var s = parsed && parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : parsed;
+          var theme = s && typeof s.theme === 'string' ? s.theme : 'dark';
+          var palette = s && s.themePalette === 'plana' ? 'plana' : 'arona';
+          var isDark = theme === 'dark' || (theme === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          root.classList.toggle('dark', isDark);
+          root.dataset.palette = palette;
+          if (s && (s.uiGlassOpacity === 'crystal' || s.uiGlassOpacity === 'balanced' || s.uiGlassOpacity === 'solid')) {
+            root.dataset.glassMode = s.uiGlassOpacity;
+          }
+          if (s && typeof s.liquidGlassEnabled === 'boolean') {
+            root.dataset.liquidGlass = s.liquidGlassEnabled ? 'on' : 'off';
+          }
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) {
+            meta.setAttribute(
+              'content',
+              isDark ? (palette === 'plana' ? '#0d0a14' : '#0b0e17') : (palette === 'plana' ? '#fdf4f8' : '#eff7fd')
+            );
+          }
+        } catch (_) {}
+      })();
+    </script>
     <style>
       #kora-boot-splash {
         position: fixed;
@@ -39,6 +67,24 @@
           opacity 260ms cubic-bezier(0.22, 1, 0.36, 1),
           transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
       }
+      .dark[data-palette="plana"] #kora-boot-splash {
+        background-color: #0d0a14;
+        background-image:
+          radial-gradient(ellipse 85% 55% at 50% 18%, rgba(236, 72, 153, 0.22), transparent 70%),
+          radial-gradient(ellipse 70% 50% at 85% 75%, rgba(139, 92, 246, 0.20), transparent 68%);
+      }
+      :root:not(.dark) #kora-boot-splash {
+        background-color: #eff7fd;
+        background-image:
+          radial-gradient(ellipse 85% 55% at 50% 18%, rgba(56, 189, 248, 0.28), transparent 70%),
+          radial-gradient(ellipse 70% 50% at 85% 75%, rgba(99, 102, 241, 0.18), transparent 68%);
+      }
+      :root:not(.dark)[data-palette="plana"] #kora-boot-splash {
+        background-color: #fdf4f8;
+        background-image:
+          radial-gradient(ellipse 85% 55% at 50% 18%, rgba(236, 72, 153, 0.22), transparent 70%),
+          radial-gradient(ellipse 70% 50% at 85% 75%, rgba(139, 92, 246, 0.18), transparent 68%);
+      }
       #kora-boot-splash.kora-splash-out {
         opacity: 0;
         transform: scale(1.025);
@@ -55,12 +101,18 @@
         letter-spacing: 0.10em;
         color: #F1F5F9;
       }
+      :root:not(.dark) #kora-boot-splash .kora-splash-title {
+        color: #0F172A;
+      }
       #kora-boot-splash .kora-splash-track {
         width: 72px;
         height: 2px;
         border-radius: 9999px;
         background: rgba(255, 255, 255, 0.08);
         overflow: hidden;
+      }
+      :root:not(.dark) #kora-boot-splash .kora-splash-track {
+        background: rgba(15, 23, 42, 0.1);
       }
       #kora-boot-splash .kora-splash-bar {
         width: 46%;

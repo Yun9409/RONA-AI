@@ -295,6 +295,12 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
 
   const effectiveTheme = resolveEffectiveTheme(settings.theme);
   const effectivePalette = settings.themePalette === 'plana' ? 'plana' : 'arona';
+  const effectiveGlassMode: 'crystal' | 'balanced' | 'solid' =
+    settings.uiGlassOpacity === 'balanced' || settings.uiGlassOpacity === 'solid'
+      ? settings.uiGlassOpacity
+      : 'crystal';
+  const effectiveLiquidGlass: 'on' | 'off' =
+    settings.liquidGlassEnabled === false ? 'off' : 'on';
   const packMetaRef = useRef(pack);
   packMetaRef.current = pack;
 
@@ -346,6 +352,12 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
         bundledPaths: extBundle.bundledPaths || Object.keys(extBundle.files || {}),
         initialTheme: resolveEffectiveTheme(settingsRef.current.theme),
         initialPalette: settingsRef.current.themePalette === 'plana' ? 'plana' : 'arona',
+        initialGlassMode:
+          settingsRef.current.uiGlassOpacity === 'balanced' ||
+          settingsRef.current.uiGlassOpacity === 'solid'
+            ? settingsRef.current.uiGlassOpacity
+            : 'crystal',
+        initialLiquidGlass: settingsRef.current.liquidGlassEnabled === false ? 'off' : 'on',
         allowAllOrigins: loadMiniAppAllowAllOrigins(),
         allowedOrigins: loadMiniAppAllowedOrigins(),
       });
@@ -785,8 +797,11 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
   }, [pack.id, pack.kind, pack.version, reloadNonce, cleanupGameStage]);
 
   useEffect(() => {
-    bridgeRef.current?.notifyThemeChanged(effectiveTheme, effectivePalette);
-  }, [effectiveTheme, effectivePalette]);
+    bridgeRef.current?.notifyThemeChanged(effectiveTheme, effectivePalette, {
+      glassMode: effectiveGlassMode,
+      liquidGlass: effectiveLiquidGlass,
+    });
+  }, [effectiveTheme, effectivePalette, effectiveGlassMode, effectiveLiquidGlass]);
 
   useEffect(() => {
     const onPolicyChanged = () => {
@@ -1279,6 +1294,12 @@ const SingleBackgroundModuleFrame: React.FC<{
           bundledPaths: bundle.bundledPaths || Object.keys(bundle.files || {}),
           initialTheme: resolveEffectiveTheme(settingsRef.current.theme),
           initialPalette: settingsRef.current.themePalette === 'plana' ? 'plana' : 'arona',
+          initialGlassMode:
+            settingsRef.current.uiGlassOpacity === 'balanced' ||
+            settingsRef.current.uiGlassOpacity === 'solid'
+              ? settingsRef.current.uiGlassOpacity
+              : 'crystal',
+          initialLiquidGlass: settingsRef.current.liquidGlassEnabled === false ? 'off' : 'on',
           allowAllOrigins: loadMiniAppAllowAllOrigins(),
           allowedOrigins: loadMiniAppAllowedOrigins(),
         });

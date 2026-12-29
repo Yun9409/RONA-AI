@@ -3462,6 +3462,7 @@ export async function handleDomainExtensionRpc(
         const existingTokens = (await loadTokensFromDevice().catch(() => null)) || {};
         await saveTokensToDevice({
           ...existingTokens,
+          pcServerAccessToken: existingTokens.pcServerAccessToken || settings.pcServerAccessToken || '',
           llmAccessToken: existingTokens.llmAccessToken || settings.llmAccessToken || '',
           sdAccessToken: existingTokens.sdAccessToken ?? settings.sdAccessToken,
           imageAccessToken: existingTokens.imageAccessToken ?? settings.imageAccessToken,

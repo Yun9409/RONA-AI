@@ -708,6 +708,8 @@ export interface PcServerConfigPayload {
   port: number;
   auth_enabled: boolean;
   auth_token: string;
+  auth_token_custom?: boolean;
+  server_password?: string;
   allow_localhost_without_auth: boolean;
   llm_idle_timeout_sec: number;
   sd_unload_grace_sec: number;

@@ -1304,7 +1304,29 @@ function sanitizeInlineStatusStyle(rawStyle: string): string {
     .replace(/expression\s*\([^)]*\)/gi, '')
     .replace(/-moz-binding\s*:[^;]*/gi, '')
     .replace(/behavior\s*:[^;]*/gi, '')
-    .replace(/url\s*\(\s*(['"]?)\s*(?!https?:|data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,)[^)]*\)/gi, 'none')
+    .replace(/url\s*\(([^)]*)\)/gi, (fullMatch, rawInner: string) => {
+      const inner = rawInner.trim().replace(/^(['"])([\s\S]*)\1$/, '$2').trim();
+      const compact = inner.replace(/[\u0000-\u0020\u007f-\u009f]+/g, '');
+      const lower = compact.toLowerCase();
+      if (!compact) return 'none';
+      if (lower.startsWith('https://') || lower.startsWith('http://')) {
+        return fullMatch;
+      }
+      if (/^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,[a-z0-9+/=]+$/i.test(compact)) {
+        return fullMatch;
+      }
+      // Allow safe local relative paths such as '/assets/...' or './assets/...'
+      // while blocking protocol-relative '//', '/\\', backslashes, and '..' traversal.
+      if (
+        ((compact.startsWith('/') && !compact.startsWith('//') && !compact.startsWith('/\\')) ||
+          compact.startsWith('./')) &&
+        !compact.includes('\\') &&
+        !/(?:^|\/)\.\.(?:\/|$)/.test(compact)
+      ) {
+        return fullMatch;
+      }
+      return 'none';
+    })
     .replace(/(?:javascript|vbscript)\s*:[^;]*/gi, '')
     .replace(/position\s*:\s*fixed\b/gi, 'position: relative')
     .replace(/min-height\s*:\s*\d+(?:\.\d+)?(?:d|s|l)?vh\b/gi, 'min-height: 0')
@@ -1545,6 +1567,14 @@ function isStructuralHtmlOpenLine(line: string): boolean {
   return /^\s*(?:<style\b|<div\b|<section\b|<article\b|<table\b|<aside\b|<header\b)/i.test(line);
 }
 
+function hasOnlyStyleMarkup(raw: string): boolean {
+  const stripped = raw
+    .replace(/<\s*style(?:[\s/][^>]*)?>[\s\S]*?<\s*\/\s*style\s*>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .trim();
+  return stripped.length === 0;
+}
+
 export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
   const normalized = (input || '').replace(/\r\n/g, '\n');
   const lines = normalized.split('\n');
@@ -1616,18 +1646,41 @@ export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
         htmlLines.push(cur);
         i += 1;
         if (closes > 0) sawClose = true;
-        if (depth <= 0 && (sawClose || selfCloses > 0)) break;
+        if (depth <= 0 && (sawClose || selfCloses > 0)) {
+          // Keep consecutive <style>...</style> blocks merged with the immediately following
+          // HTML status block (<div>, <section>, <table>, etc.) so styles apply in one card.
+          if (hasOnlyStyleMarkup(htmlLines.join('\n'))) {
+            let look = i;
+            while (look < lines.length && !lines[look].trim()) look += 1;
+            if (look < lines.length && isStructuralHtmlOpenLine(lines[look])) {
+              i = look;
+              depth = 0;
+              sawClose = false;
+              continue;
+            }
+          }
+          break;
+        }
         if (!cur.trim() && depth <= 0) break;
       }
       const rawHtml = htmlLines.join('\n');
       const sanitized = sanitizeLightweightStatusHtml(rawHtml);
       if (sanitized.html || sanitized.styleCss) {
-        blocks.push({
-          kind: 'statusHtml',
-          html: sanitized.html,
-          styleCss: sanitized.styleCss || undefined,
-          title: sanitized.title,
-        });
+        const prevBlock = blocks[blocks.length - 1];
+        if (prevBlock && prevBlock.kind === 'statusHtml' && !prevBlock.html && prevBlock.styleCss) {
+          prevBlock.html = sanitized.html;
+          prevBlock.styleCss = [prevBlock.styleCss, sanitized.styleCss].filter(Boolean).join('\n') || undefined;
+          prevBlock.title = sanitized.title || prevBlock.title;
+        } else if (prevBlock && prevBlock.kind === 'statusHtml' && !sanitized.html && sanitized.styleCss) {
+          prevBlock.styleCss = [prevBlock.styleCss, sanitized.styleCss].filter(Boolean).join('\n') || undefined;
+        } else {
+          blocks.push({
+            kind: 'statusHtml',
+            html: sanitized.html,
+            styleCss: sanitized.styleCss || undefined,
+            title: sanitized.title,
+          });
+        }
         continue;
       }
       i = startLine + 1;

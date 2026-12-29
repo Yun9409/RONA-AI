@@ -5077,8 +5077,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 compact
               />
               {linkedWorldview && (
-                <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-teal-500/12 text-teal-600 dark:text-teal-300 text-[12px] font-medium truncate max-w-[120px] shrink-0">
-                  {linkedWorldview.name}
+                <span
+                  title={linkedWorldview.name}
+                  className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-teal-500/12 text-teal-600 dark:text-teal-300 text-[12px] font-medium min-w-0 max-w-[180px] md:max-w-[280px] lg:max-w-[360px] shrink"
+                >
+                  <span className="block truncate">{linkedWorldview.name}</span>
                 </span>
               )}
               <MlKitTextAssistBar

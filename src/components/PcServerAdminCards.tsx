@@ -21,7 +21,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { EngineSettings } from '../types/studio';
-import { getDesktopBridge, isDesktopApp } from '../utils/desktopBridgeAdapter';
+import {
+  getDesktopBridge,
+  getDesktopLoopbackServerBinding,
+  isDesktopApp,
+  setDesktopLoopbackServerBinding,
+} from '../utils/desktopBridgeAdapter';
 import {
   ensurePcServerRuntime,
   fetchPcServerConfig,
@@ -1018,6 +1023,7 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
   const [host, setHost] = useState('0.0.0.0');
   const [port, setPort] = useState('8787');
   const [authToken, setAuthToken] = useState('');
+  const [authTokenCustom, setAuthTokenCustom] = useState(false);
   const [authEnabled, setAuthEnabled] = useState(true);
   const [allowLocalhost, setAllowLocalhost] = useState(true);
   const [showToken, setShowToken] = useState(false);
@@ -1035,6 +1041,7 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
       setHost(cfg.host || '0.0.0.0');
       setPort(String(cfg.port || 8787));
       setAuthToken(cfg.auth_token || '');
+      setAuthTokenCustom(Boolean(cfg.auth_token_custom));
       setAuthEnabled(cfg.auth_enabled !== false);
       setAllowLocalhost(cfg.allow_localhost_without_auth !== false);
       setLoaded(true);
@@ -1073,10 +1080,23 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
     setAuthToken(`rona_${hex}`);
+    setAuthTokenCustom(false);
   };
 
   const handleSave = async () => {
     if (!configured) return;
+    const trimmedToken = authToken.trim();
+    if (trimmedToken.length < 4) {
+      setNotice({ kind: 'err', text: '서버 비밀번호는 4자 이상 입력해 주세요.' });
+      return;
+    }
+    if (/[^\x21-\x7E]/.test(trimmedToken)) {
+      setNotice({
+        kind: 'err',
+        text: '서버 비밀번호는 공백·줄바꿈 없는 영문, 숫자, 기호만 사용할 수 있습니다.',
+      });
+      return;
+    }
     const portNum = Math.max(1024, Math.min(65535, Math.round(Number(port) || 8787)));
     setBusy('save');
     setNotice(null);
@@ -1085,14 +1105,21 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
         host: host.trim() || '0.0.0.0',
         port: portNum,
         auth_enabled: authEnabled,
-        auth_token: authToken.trim(),
+        auth_token: trimmedToken,
+        auth_token_custom: authTokenCustom,
         allow_localhost_without_auth: allowLocalhost,
       });
       setHost(res.config.host);
       setPort(String(res.config.port));
       setAuthToken(res.config.auth_token);
+      setAuthTokenCustom(Boolean(res.config.auth_token_custom));
       setAuthEnabled(res.config.auth_enabled);
       setAllowLocalhost(res.config.allow_localhost_without_auth);
+      if (isDesktopApp() && res.config.auth_token) {
+        const curBinding = getDesktopLoopbackServerBinding();
+        const baseUrl = curBinding?.baseUrl || settings.pcServerBaseUrl || `http://127.0.0.1:${res.config.port}`;
+        setDesktopLoopbackServerBinding(baseUrl, res.config.auth_token);
+      }
       if (onUpdateSettings && res.config.auth_token && res.config.auth_token !== settings.pcServerAccessToken) {
         onUpdateSettings({ pcServerAccessToken: res.config.auth_token });
       }
@@ -1100,7 +1127,9 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
         kind: 'ok',
         text: res.restartRequired
           ? '저장 완료 · 포트 또는 바인드 주소 변경은 서버 재시작 후 적용됩니다.'
-          : '네트워크 · 보안 토큰 설정을 저장했습니다.',
+          : res.config.auth_token_custom
+            ? '네트워크 설정과 사용자 지정 서버 비밀번호를 영구 저장했습니다.'
+            : '네트워크 · 서버 비밀번호 설정을 저장했습니다.',
       });
     } catch (err) {
       setNotice({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
@@ -1170,46 +1199,64 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
               </div>
             </div>
 
-            <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
-                  API 보안 토큰
-                </label>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 min-w-0">
+                  <label className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                    고정 서버 비밀번호 (접속 토큰)
+                  </label>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[12px] font-semibold whitespace-nowrap ${
+                      authTokenCustom
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-slate-500/12 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {authTokenCustom ? '사용자 고정' : '자동 토큰'}
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={handleGenerateToken}
-                  className="text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1"
+                  className="text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1 whitespace-nowrap"
                 >
-                  <KeyRound className="w-3 h-3" />
-                  새 토큰 생성
+                  <KeyRound className="w-3.5 h-3.5" />
+                  랜덤 생성
                 </button>
               </div>
               <div className="flex items-center gap-1.5">
                 <input
                   type={showToken ? 'text' : 'password'}
                   value={authToken}
-                  onChange={(e) => setAuthToken(e.target.value)}
-                  placeholder="Bearer API 토큰"
+                  onChange={(e) => {
+                    setAuthToken(e.target.value);
+                    setAuthTokenCustom(true);
+                  }}
+                  placeholder="원하는 서버 비밀번호 입력 (영문·숫자·기호 4~128자)"
+                  autoComplete="off"
                   spellCheck={false}
                   className={`${inputCls} min-w-0 flex-1`}
                 />
                 <button
                   type="button"
                   onClick={() => setShowToken((v) => !v)}
-                  className="kora-btn-glass h-9 w-9 rounded-xl flex items-center justify-center shrink-0 text-slate-600 dark:text-slate-300"
-                  aria-label="토큰 표시 전환"
+                  className="kora-btn-glass min-h-[44px] w-11 rounded-xl flex items-center justify-center shrink-0 text-slate-600 dark:text-slate-300"
+                  aria-label="서버 비밀번호 표시 전환"
                 >
-                  {showToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleCopyToken()}
-                  className={btnCls}
+                  className={`${btnCls} min-h-[44px] whitespace-nowrap`}
                 >
                   {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
                   {copied ? '복사됨' : '복사'}
                 </button>
               </div>
+              <p className="text-[12px] text-slate-500 dark:text-slate-400">
+                원하는 고정 비밀번호를 저장하면 PC 서버 재시작·업데이트 후에도 변경되지 않으며, 이 기기의 암호화 키볼트에도 함께 보관됩니다.
+              </p>
             </div>
 
             <div className="space-y-2">

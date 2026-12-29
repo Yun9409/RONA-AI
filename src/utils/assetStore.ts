@@ -120,6 +120,21 @@ export function sanitizeDeletionTombstones(
   return out;
 }
 
+export function pruneDeletionTombstonesForPresentKeys(
+  tombstones?: Record<string, number> | null,
+  presentKeys?: Iterable<string> | null
+): Record<string, number> {
+  const out = sanitizeDeletionTombstones(tombstones);
+  if (!presentKeys) return out;
+  for (const rawKey of presentKeys) {
+    const cleanKey = (rawKey || '').trim().toLowerCase();
+    if (cleanKey && cleanKey in out) {
+      delete out[cleanKey];
+    }
+  }
+  return out;
+}
+
 export function mergeDeletionTombstones(
   base?: Record<string, number> | null,
   incoming?: Record<string, number> | null
@@ -419,9 +434,14 @@ export async function saveCharAssetsToIdb(
       const getReq = assetStore.get(charId);
       getReq.onsuccess = () => {
         const existing = getReq.result as StoredCharMedia | undefined;
-        const mergedAssetTombs = mergeDeletionTombstones(
-          existing?.deletedAssetTombstones,
-          tombstones?.deletedAssetTombstones
+        const mergedAssetTombs = pruneDeletionTombstonesForPresentKeys(
+          mergeDeletionTombstones(
+            existing?.deletedAssetTombstones,
+            tombstones?.deletedAssetTombstones
+          ),
+          assets
+            .filter((a) => Boolean(a && typeof a.dataUrl === 'string' && a.dataUrl.trim()))
+            .map((a) => normalizeSceneAssetKey(a))
         );
         const record: StoredCharMedia = {
           charId,
@@ -437,14 +457,18 @@ export async function saveCharAssetsToIdb(
           const exprGetReq = exprStore.get(charId);
           exprGetReq.onsuccess = () => {
             const existingExpr = exprGetReq.result as StoredCharExpressions | undefined;
-            const mergedExprTombs = mergeDeletionTombstones(
-              existingExpr?.deletedExpressionTombstones,
-              tombstones?.deletedExpressionTombstones
-            );
             const cleanMap =
               expressionImages !== undefined
                 ? sanitizeExpressionMap(expressionImages)
                 : sanitizeExpressionMap(existingExpr?.expressionImages);
+            const rawMergedExprTombs = mergeDeletionTombstones(
+              existingExpr?.deletedExpressionTombstones,
+              tombstones?.deletedExpressionTombstones
+            );
+            const mergedExprTombs =
+              expressionImages !== undefined
+                ? pruneDeletionTombstonesForPresentKeys(rawMergedExprTombs, Object.keys(cleanMap))
+                : rawMergedExprTombs;
             if (Object.keys(cleanMap).length > 0 || Object.keys(mergedExprTombs).length > 0) {
               exprStore.put({
                 charId,
@@ -508,9 +532,12 @@ export async function saveCharExpressionImagesToIdb(
       const exprGetReq = exprStore.get(charId);
       exprGetReq.onsuccess = () => {
         const existingExpr = exprGetReq.result as StoredCharExpressions | undefined;
-        const mergedTombs = mergeDeletionTombstones(
-          existingExpr?.deletedExpressionTombstones,
-          deletedExpressionTombstones
+        const mergedTombs = pruneDeletionTombstonesForPresentKeys(
+          mergeDeletionTombstones(
+            existingExpr?.deletedExpressionTombstones,
+            deletedExpressionTombstones
+          ),
+          Object.keys(cleanMap)
         );
         if (Object.keys(cleanMap).length === 0 && Object.keys(mergedTombs).length === 0) {
           exprStore.delete(charId);
@@ -584,7 +611,7 @@ export async function upsertCharExpressionImageInIdb(
         if (!exprDone || !legacyDone) return;
         const tombs = sanitizeDeletionTombstones(exprRec?.deletedExpressionTombstones);
         const normKey = emotionKey.trim().toLowerCase();
-        if (tombs[normKey] && parseTimestampMs(cleanEntry.updatedAt) > tombs[normKey]) {
+        if (normKey && normKey in tombs) {
           delete tombs[normKey];
         }
         const base = mergeExpressionImageMaps(legacyRec?.expressionImages, exprRec?.expressionImages, tombs);
@@ -658,7 +685,7 @@ export async function mergeCharExpressionImagesInIdb(
         const tombs = sanitizeDeletionTombstones(exprRec?.deletedExpressionTombstones);
         for (const [k, entry] of Object.entries(partialMap || {})) {
           const nk = k.trim().toLowerCase();
-          if (tombs[nk] && parseTimestampMs(entry?.updatedAt) > tombs[nk]) {
+          if (nk && entry?.dataUrl?.trim() && nk in tombs) {
             delete tombs[nk];
           }
         }
@@ -869,7 +896,7 @@ export async function upsertCharAssetInIdb(
         };
         const targetKey = normalizeSceneAssetKey(stampedAsset);
         const tombs = sanitizeDeletionTombstones(existing?.deletedAssetTombstones);
-        if (tombs[targetKey] && parseTimestampMs(stampedAsset.updatedAt) > tombs[targetKey]) {
+        if (targetKey && stampedAsset.dataUrl?.trim() && targetKey in tombs) {
           delete tombs[targetKey];
         }
         const nextAssets = [

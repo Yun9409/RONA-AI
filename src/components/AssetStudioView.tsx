@@ -67,13 +67,16 @@ import {
   deleteCharAssetFromIdb,
   deleteCharExpressionImageFromIdb,
   ensureIndependentImageDataUrl,
+  loadSingleCharAssetsFromIdb,
   mergeDeletionTombstones,
   normalizeSceneAssetKey,
+  resolveCharacterHydratedMedia,
   sanitizeExpressionEntry,
   syncAndMigrateCharacterExpressions,
   upsertCharAssetInIdb,
   upsertCharExpressionImageInIdb,
 } from '../utils/assetStore';
+import { getBundledDefaultCharMedia } from '../data/defaults';
 import {
   loadGalleryImagesFromIdb,
   resolveFullGalleryItem,
@@ -95,8 +98,19 @@ import { CharacterAvatar } from './CharacterAvatar';
 export interface AssetStudioViewProps {
   characters: CharacterCard[];
   activeCharId: string;
+  isActive?: boolean;
   onSelectChar: (id: string) => void;
   onUpdateCharacter: (card: CharacterCard) => void;
+  onHydrateCharacterMedia?: (
+    charId: string,
+    media: {
+      avatar?: string;
+      assets: CharxAsset[];
+      expressionImages?: Record<string, CharacterExpressionImage>;
+      deletedExpressionTombstones?: Record<string, number>;
+      deletedAssetTombstones?: Record<string, number>;
+    }
+  ) => void;
   expressionCountsByChar?: Record<string, number>;
   models?: LocalModel[];
   settings: EngineSettings;
@@ -104,6 +118,35 @@ export interface AssetStudioViewProps {
   onOpenStore: () => void;
   onOpenLana?: () => void;
   onBack?: () => void;
+}
+
+type HydratedCharIdbMedia = {
+  avatar: string;
+  assets: CharxAsset[];
+  expressionImages?: Record<string, CharacterExpressionImage>;
+  deletedExpressionTombstones?: Record<string, number>;
+  deletedAssetTombstones?: Record<string, number>;
+};
+
+function hasCustomCharacterMedia(
+  media?: {
+    assets?: CharxAsset[];
+    expressionImages?: Record<string, CharacterExpressionImage>;
+    deletedExpressionTombstones?: Record<string, number>;
+    deletedAssetTombstones?: Record<string, number>;
+  } | null
+): boolean {
+  if (!media) return false;
+  const hasCustomAssets = (media.assets || []).some(
+    (a) => Boolean(a?.dataUrl && (a.dataUrl.startsWith('data:') || !a.dataUrl.startsWith('/assets/defaults/')))
+  );
+  const hasCustomExprs = Object.values(media.expressionImages || {}).some(
+    (e) => Boolean(e?.dataUrl && (e.dataUrl.startsWith('data:') || !e.dataUrl.startsWith('/assets/defaults/')))
+  );
+  const hasTombs =
+    Boolean(media.deletedExpressionTombstones && Object.keys(media.deletedExpressionTombstones).length > 0) ||
+    Boolean(media.deletedAssetTombstones && Object.keys(media.deletedAssetTombstones).length > 0);
+  return hasCustomAssets || hasCustomExprs || hasTombs;
 }
 
 const SAVE_TO_GALLERY_PREF_KEY = 'rona_asset_studio_save_gallery_v1';
@@ -190,8 +233,10 @@ const IMPORT_SCOPE_OPTIONS: ReadonlyArray<{ value: AssetStudioImportScope; label
 export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   characters,
   activeCharId,
+  isActive = true,
   onSelectChar,
   onUpdateCharacter,
+  onHydrateCharacterMedia,
   expressionCountsByChar,
   models = [],
   settings,
@@ -201,14 +246,67 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   onBack,
 }) => {
   const showSensitive = Boolean(settings.showSensitiveContent);
-  const selectedChar = useMemo(
+  const baseSelectedChar = useMemo(
     () => characters.find((c) => c.id === activeCharId) || characters[0] || null,
     [characters, activeCharId]
   );
+  const selectedCharId = baseSelectedChar?.id || '';
+  const [idbMediaByChar, setIdbMediaByChar] = useState<Record<string, HydratedCharIdbMedia>>({});
+
+  const selectedChar = useMemo(() => {
+    if (!baseSelectedChar) return null;
+    const idbMedia = idbMediaByChar[baseSelectedChar.id];
+    if (!idbMedia) return baseSelectedChar;
+    const useBundled =
+      hasCustomCharacterMedia(idbMedia) || hasCustomCharacterMedia(baseSelectedChar)
+        ? null
+        : getBundledDefaultCharMedia(baseSelectedChar.id);
+    const resolved = resolveCharacterHydratedMedia(baseSelectedChar, idbMedia, useBundled);
+    if (!resolved.changed) return baseSelectedChar;
+    return {
+      ...baseSelectedChar,
+      avatar: resolved.avatar,
+      assets: resolved.assets,
+      expressionImages: resolved.expressionImages,
+      ...(resolved.deletedExpressionTombstones
+        ? { deletedExpressionTombstones: resolved.deletedExpressionTombstones }
+        : { deletedExpressionTombstones: undefined }),
+      ...(resolved.deletedAssetTombstones
+        ? { deletedAssetTombstones: resolved.deletedAssetTombstones }
+        : { deletedAssetTombstones: undefined }),
+    };
+  }, [baseSelectedChar, idbMediaByChar]);
 
   // Keep latest selected character ref so sequential queue updates never overwrite earlier cuts
   const latestCharRef = useRef<CharacterCard | null>(selectedChar);
   latestCharRef.current = selectedChar;
+
+  // Directly hydrate the selected character's 20-cut expression & scene assets from IndexedDB
+  // whenever entering Asset Studio or switching selectedCharId (independent of chat activeCharId).
+  useEffect(() => {
+    if (!isActive || !selectedCharId) return;
+    let cancelled = false;
+    void loadSingleCharAssetsFromIdb(selectedCharId).then((idbMedia) => {
+      if (cancelled || !idbMedia) return;
+      setIdbMediaByChar((prev) => ({ ...prev, [selectedCharId]: idbMedia }));
+      const current = latestCharRef.current?.id === selectedCharId ? latestCharRef.current : null;
+      const useBundled =
+        hasCustomCharacterMedia(idbMedia) || hasCustomCharacterMedia(current)
+          ? null
+          : getBundledDefaultCharMedia(selectedCharId);
+      const resolved = resolveCharacterHydratedMedia(current || {}, idbMedia, useBundled);
+      onHydrateCharacterMedia?.(selectedCharId, {
+        avatar: resolved.avatar,
+        assets: resolved.assets,
+        expressionImages: resolved.expressionImages,
+        deletedExpressionTombstones: resolved.deletedExpressionTombstones,
+        deletedAssetTombstones: resolved.deletedAssetTombstones,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isActive, selectedCharId, onHydrateCharacterMedia]);
 
   const [appearancePrompt, setAppearancePrompt] = useState('');
   const [outfitPrompt, setOutfitPrompt] = useState('');
@@ -391,6 +489,29 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     }
     setSceneItems(initialScenes);
   }, [selectedChar?.id]);
+
+  // Keep custom emotions synced when selectedChar.expressionImages hydrates asynchronously from IDB
+  useEffect(() => {
+    if (!selectedChar) return;
+    const savedMap = selectedChar.expressionImages || {};
+    const builtinSet = new Set<string>([...BASE_13_EMOTION_KEYS, ...SENSITIVE_7_EMOTION_KEYS]);
+    const discovered: CustomEmotionEntry[] = [];
+    for (const [k, item] of Object.entries(savedMap)) {
+      const norm = normalizeEmotionKey(k);
+      if (!norm || builtinSet.has(norm)) continue;
+      discovered.push({
+        key: norm,
+        labelKo: item.label || norm,
+        tags: item.expressionTags || `${norm} expression`,
+      });
+    }
+    if (discovered.length === 0) return;
+    setCustomEmotions((prev) => {
+      const existingKeys = new Set(prev.map((e) => e.key));
+      const additions = discovered.filter((d) => !existingKeys.has(d.key));
+      return additions.length > 0 ? [...prev, ...additions] : prev;
+    });
+  }, [selectedChar?.id, selectedChar?.expressionImages]);
 
   // Keep scene image dataUrls synced when selectedChar.assets hydrates from IDB
   useEffect(() => {
@@ -603,6 +724,16 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         updatedAt: new Date().toISOString(),
       };
       latestCharRef.current = updatedCard;
+      setIdbMediaByChar((prev) => ({
+        ...prev,
+        [current.id]: {
+          avatar: updatedCard.avatar || prev[current.id]?.avatar || '',
+          assets: updatedCard.assets || prev[current.id]?.assets || [],
+          expressionImages: nextMap,
+          deletedExpressionTombstones: updatedCard.deletedExpressionTombstones,
+          deletedAssetTombstones: updatedCard.deletedAssetTombstones,
+        },
+      }));
       void upsertCharExpressionImageInIdb(current.id, key, cleanEntry);
       onUpdateCharacter(updatedCard);
       if (typeof window !== 'undefined') {
@@ -647,6 +778,16 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         updatedAt: nowIso,
       };
       latestCharRef.current = updatedCard;
+      setIdbMediaByChar((prev) => ({
+        ...prev,
+        [current.id]: {
+          avatar: updatedCard.avatar || prev[current.id]?.avatar || '',
+          assets: nextAssets,
+          expressionImages: updatedCard.expressionImages || prev[current.id]?.expressionImages,
+          deletedExpressionTombstones: updatedCard.deletedExpressionTombstones,
+          deletedAssetTombstones: updatedCard.deletedAssetTombstones,
+        },
+      }));
       void upsertCharAssetInIdb(current.id, nextAsset);
       onUpdateCharacter(updatedCard);
       setSceneItems((prev) =>
@@ -672,6 +813,16 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       updatedAt: new Date(deletedAtMs).toISOString(),
     };
     latestCharRef.current = updatedCard;
+    setIdbMediaByChar((prev) => ({
+      ...prev,
+      [current.id]: {
+        avatar: updatedCard.avatar || prev[current.id]?.avatar || '',
+        assets: updatedCard.assets || prev[current.id]?.assets || [],
+        expressionImages: nextMap,
+        deletedExpressionTombstones: nextTombs,
+        deletedAssetTombstones: updatedCard.deletedAssetTombstones,
+      },
+    }));
     void deleteCharExpressionImageFromIdb(current.id, key, deletedAtMs);
     onUpdateCharacter(updatedCard);
     if (typeof window !== 'undefined') {
@@ -705,6 +856,16 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         updatedAt: new Date(deletedAtMs).toISOString(),
       };
       latestCharRef.current = updatedCard;
+      setIdbMediaByChar((prev) => ({
+        ...prev,
+        [current.id]: {
+          avatar: updatedCard.avatar || prev[current.id]?.avatar || '',
+          assets: nextAssets,
+          expressionImages: updatedCard.expressionImages || prev[current.id]?.expressionImages,
+          deletedExpressionTombstones: updatedCard.deletedExpressionTombstones,
+          deletedAssetTombstones: nextTombs,
+        },
+      }));
       void deleteCharAssetFromIdb(current.id, scene?.name || sceneKey, deletedAtMs);
       onUpdateCharacter(updatedCard);
     }
@@ -774,6 +935,16 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
           if (latestCharRef.current?.id === char.id) {
             latestCharRef.current = updatedCard;
           }
+          setIdbMediaByChar((prev) => ({
+            ...prev,
+            [char.id]: {
+              avatar: updatedCard.avatar || prev[char.id]?.avatar || '',
+              assets: updatedCard.assets || prev[char.id]?.assets || [],
+              expressionImages: result.expressionImages,
+              deletedExpressionTombstones: updatedCard.deletedExpressionTombstones,
+              deletedAssetTombstones: updatedCard.deletedAssetTombstones,
+            },
+          }));
           onUpdateCharacter(updatedCard);
           if (typeof window !== 'undefined') {
             window.dispatchEvent(

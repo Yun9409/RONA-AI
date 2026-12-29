@@ -304,12 +304,36 @@ function hasHeavyInlineMedia(card: CharacterCard): boolean {
   return hasInlineAsset || hasInlineExpr;
 }
 
-function migrateLegacyCharacterDefaults(list: CharacterCard[]): CharacterCard[] {
+function hasCustomStoredCharMedia(
+  media?: {
+    assets?: CharacterCard['assets'];
+    expressionImages?: CharacterCard['expressionImages'];
+    deletedExpressionTombstones?: Record<string, number>;
+    deletedAssetTombstones?: Record<string, number>;
+  } | null
+): boolean {
+  if (!media) return false;
+  const hasCustomAssets = (media.assets || []).some(
+    (a) => Boolean(a?.dataUrl && (a.dataUrl.startsWith('data:') || !a.dataUrl.startsWith('/assets/defaults/')))
+  );
+  const hasCustomExprs = Object.values(media.expressionImages || {}).some(
+    (e) => Boolean(e?.dataUrl && (e.dataUrl.startsWith('data:') || !e.dataUrl.startsWith('/assets/defaults/')))
+  );
+  const hasTombs =
+    Boolean(media.deletedExpressionTombstones && Object.keys(media.deletedExpressionTombstones).length > 0) ||
+    Boolean(media.deletedAssetTombstones && Object.keys(media.deletedAssetTombstones).length > 0);
+  return hasCustomAssets || hasCustomExprs || hasTombs;
+}
+
+function migrateLegacyCharacterDefaults(
+  list: CharacterCard[],
+  protectedCustomCharIds?: ReadonlySet<string>
+): CharacterCard[] {
   let changed = false;
   const next = list.map((c) => {
     let migrated = migrateLegacyAriaCharacter(c);
     const bundled = getBundledDefaultCharMedia(migrated.id);
-    if (bundled) {
+    if (bundled && !protectedCustomCharIds?.has(migrated.id)) {
       const hasAssetTombs = Boolean(
         migrated.deletedAssetTombstones && Object.keys(migrated.deletedAssetTombstones).length > 0
       );
@@ -1686,7 +1710,7 @@ export default function App() {
       ? { ...savedBase, ...fastMirror.settings }
       : savedBase;
     const remember = saved.rememberTokens ?? DEFAULT_ENGINE_SETTINGS.rememberTokens;
-    const syncTokens = remember ? loadTokensSyncFallback() : null;
+    const syncTokens = loadTokensSyncFallback();
 
     let llmModelName = saved.llmModelName ?? DEFAULT_ENGINE_SETTINGS.llmModelName;
     let llmBaseUrl = saved.llmBaseUrl ?? DEFAULT_ENGINE_SETTINGS.llmBaseUrl;
@@ -1717,15 +1741,17 @@ export default function App() {
         llmBaseUrl,
         llmModelName,
         rememberTokens: remember,
-        llmAccessToken: syncTokens?.llmAccessToken || '',
-        sdAccessToken: syncTokens?.sdAccessToken || '',
-        imageAccessToken: syncTokens?.imageAccessToken || '',
-        novelAiAccessToken: syncTokens?.novelAiAccessToken || '',
-        forgeAccessToken: syncTokens?.forgeAccessToken || '',
-        comfyAccessToken: syncTokens?.comfyAccessToken || '',
-        customImageAccessToken: syncTokens?.customImageAccessToken || '',
-        hfToken: syncTokens?.hfToken || '',
-        civitaiToken: syncTokens?.civitaiToken || '',
+        pcServerAccessToken:
+          saved.pcServerAccessToken || syncTokens?.pcServerAccessToken || '',
+        llmAccessToken: remember ? syncTokens?.llmAccessToken || '' : '',
+        sdAccessToken: remember ? syncTokens?.sdAccessToken || '' : '',
+        imageAccessToken: remember ? syncTokens?.imageAccessToken || '' : '',
+        novelAiAccessToken: remember ? syncTokens?.novelAiAccessToken || '' : '',
+        forgeAccessToken: remember ? syncTokens?.forgeAccessToken || '' : '',
+        comfyAccessToken: remember ? syncTokens?.comfyAccessToken || '' : '',
+        customImageAccessToken: remember ? syncTokens?.customImageAccessToken || '' : '',
+        hfToken: remember ? syncTokens?.hfToken || '' : '',
+        civitaiToken: remember ? syncTokens?.civitaiToken || '' : '',
       },
       models
     );
@@ -1920,6 +1946,8 @@ export default function App() {
                     ...(baseSettings.chatTextColors || {}),
                   },
                   risuOtaManifestUrl: normalizeRisuOtaManifestUrl(baseSettings.risuOtaManifestUrl),
+                  pcServerAccessToken:
+                    prev.pcServerAccessToken || savedSettings.pcServerAccessToken || '',
                   llmAccessToken: prev.llmAccessToken,
                   sdAccessToken: prev.sdAccessToken,
                   imageAccessToken: prev.imageAccessToken,
@@ -2028,11 +2056,18 @@ export default function App() {
     if (!storageHydrated) return;
     let active = true;
     (async () => {
-      if (settings.rememberTokens) {
-        const stored = await loadTokensFromDevice();
-        if (active && stored) {
-          setSettings((prev) => ({
+      const stored = await loadTokensFromDevice();
+      if (active && stored) {
+        setSettings((prev) => {
+          const restoredPcToken = prev.pcServerAccessToken || stored.pcServerAccessToken || '';
+          if (!prev.rememberTokens) {
+            return restoredPcToken === prev.pcServerAccessToken
+              ? prev
+              : { ...prev, pcServerAccessToken: restoredPcToken };
+          }
+          return {
             ...prev,
+            pcServerAccessToken: restoredPcToken,
             llmAccessToken: prev.llmAccessToken || stored.llmAccessToken || '',
             providerApiKeys: {
               ...(stored.providerApiKeys || {}),
@@ -2068,8 +2103,8 @@ export default function App() {
                     ),
                   }
                 : prev.sdStudio,
-          }));
-        }
+          };
+        });
       }
       if (active) setVaultReady(true);
     })();
@@ -2106,8 +2141,22 @@ export default function App() {
         window.clearTimeout(pendingTokenTimerRef.current);
         pendingTokenTimerRef.current = null;
       }
-      pendingTokenSaveRef.current = null;
-      void clearTokensFromDevice();
+      const pcOnlyToken = (settings.pcServerAccessToken || '').trim();
+      if (pcOnlyToken) {
+        const pcOnlyPayload: StoredTokens = {
+          pcServerAccessToken: pcOnlyToken,
+          llmAccessToken: '',
+          forgeAccessToken: '',
+          comfyAccessToken: '',
+          hfToken: '',
+          civitaiToken: '',
+        };
+        pendingTokenSaveRef.current = null;
+        void saveTokensToDevice(pcOnlyPayload);
+      } else {
+        pendingTokenSaveRef.current = null;
+        void clearTokensFromDevice();
+      }
       return;
     }
     const sdModelApiKeys: Record<string, string> = {};
@@ -2115,6 +2164,7 @@ export default function App() {
       if (m.id && m.apiKey?.trim()) sdModelApiKeys[m.id] = m.apiKey.trim();
     }
     const payload: StoredTokens = {
+      pcServerAccessToken: settings.pcServerAccessToken || '',
       llmAccessToken: settings.llmAccessToken,
       providerApiKeys: settings.providerApiKeys || {},
       elevenLabsApiKey: settings.voiceRouting?.elevenLabsApiKey || '',
@@ -2199,6 +2249,7 @@ export default function App() {
     storageHydrated,
     vaultReady,
     settings.rememberTokens,
+    settings.pcServerAccessToken,
     settings.llmAccessToken,
     settings.providerApiKeys,
     settings.voiceRouting?.elevenLabsApiKey,
@@ -2277,11 +2328,11 @@ export default function App() {
         }
         return prev.map((c) => {
           if (hasHeavyInlineMedia(c)) {
-            const bundled = getBundledDefaultCharMedia(c.id);
+            // Release heavy RAM buffers cleanly without reverting custom characters to bundled defaults.
             return {
               ...c,
-              assets: bundled ? bundled.assets : [],
-              expressionImages: bundled ? bundled.expressionImages : undefined,
+              assets: [],
+              expressionImages: undefined,
             };
           }
           return c;
@@ -2301,7 +2352,8 @@ export default function App() {
         let changed = false;
         const next = prev.map((c) => {
           if (c.id === activeCharId) {
-            const bundled = getBundledDefaultCharMedia(c.id);
+            const hasCustom = hasHeavyInlineMedia(c) || hasCustomStoredCharMedia(media);
+            const bundled = hasCustom ? null : getBundledDefaultCharMedia(c.id);
             const resolved = resolveCharacterHydratedMedia(c, media, bundled);
             const mergedExprKeys = Object.keys(resolved.expressionImages || {}).length;
             if (mergedExprKeys > 0) {
@@ -2327,12 +2379,12 @@ export default function App() {
             return c;
           }
           if (hasHeavyInlineMedia(c)) {
-            const bundled = getBundledDefaultCharMedia(c.id);
+            // Release inactive character's heavy inline media from RAM without reverting to bundled defaults.
             changed = true;
             return {
               ...c,
-              assets: bundled ? bundled.assets : [],
-              expressionImages: bundled ? bundled.expressionImages : undefined,
+              assets: [],
+              expressionImages: undefined,
             };
           }
           return c;
@@ -2660,7 +2712,7 @@ export default function App() {
   }, [storageHydrated, settings.pcServerEnabled]);
 
   useEffect(() => {
-    if (!storageHydrated || !settings.pcServerBaseUrl || !isPcServerFeatureEnabled(settings)) {
+    if (!storageHydrated || !vaultReady || !settings.pcServerBaseUrl || !isPcServerFeatureEnabled(settings)) {
       if (storageHydrated && !isPcServerFeatureEnabled(settings)) {
         stopRonaSyncRuntime();
       }
@@ -2696,28 +2748,79 @@ export default function App() {
       }),
       onApplyPulled: (patch) => {
         if (patch.characters) {
-          const migratedPulled = migrateLegacyCharacterDefaults(patch.characters);
-          setCharacters(migratedPulled);
-          for (const card of migratedPulled) {
-            const exprCount = Object.keys(card.expressionImages || {}).length;
-            setExpressionCountsByChar((prev) =>
-              prev[card.id] === exprCount ? prev : { ...prev, [card.id]: exprCount }
-            );
-            void saveCharAssetsToIdb(
-              card.id,
-              Array.isArray(card.assets) ? card.assets : [],
-              card.avatar || '',
-              card.expressionImages || {},
-              {
-                deletedExpressionTombstones: card.deletedExpressionTombstones,
-                deletedAssetTombstones: card.deletedAssetTombstones,
+          const pulledChars = patch.characters;
+          void loadAllCharAssetsFromIdb()
+            .catch(() => ({} as Awaited<ReturnType<typeof loadAllCharAssetsFromIdb>>))
+            .then((existingIdbMap) => {
+              const protectedCustomIds = new Set<string>();
+              const mergedCards = pulledChars.map((card) => {
+                const stored = existingIdbMap[card.id];
+                const storedHasCustom = hasCustomStoredCharMedia(stored);
+                const cardHasCustom = hasCustomStoredCharMedia(card);
+                if (storedHasCustom || cardHasCustom) {
+                  protectedCustomIds.add(card.id);
+                }
+                if (!stored || !storedHasCustom) return card;
+                const mergedExprTombs = mergeDeletionTombstones(
+                  stored.deletedExpressionTombstones,
+                  card.deletedExpressionTombstones
+                );
+                const mergedAssetTombs = mergeDeletionTombstones(
+                  stored.deletedAssetTombstones,
+                  card.deletedAssetTombstones
+                );
+                const mergedExpr = mergeExpressionImageMaps(
+                  stored.expressionImages,
+                  cardHasCustom ? card.expressionImages : undefined,
+                  mergedExprTombs
+                );
+                const mergedAssets = mergeCharAssetsWithTombstones(
+                  stored.assets,
+                  cardHasCustom ? card.assets : undefined,
+                  mergedAssetTombs
+                );
+                return {
+                  ...card,
+                  avatar: card.avatar || stored.avatar || '',
+                  assets: mergedAssets,
+                  expressionImages: Object.keys(mergedExpr).length > 0 ? mergedExpr : undefined,
+                  ...(Object.keys(mergedExprTombs).length > 0
+                    ? { deletedExpressionTombstones: mergedExprTombs }
+                    : {}),
+                  ...(Object.keys(mergedAssetTombs).length > 0
+                    ? { deletedAssetTombstones: mergedAssetTombs }
+                    : {}),
+                };
+              });
+              const migratedPulled = migrateLegacyCharacterDefaults(mergedCards, protectedCustomIds);
+              setCharacters(migratedPulled);
+              for (const card of migratedPulled) {
+                const exprCount = Object.keys(card.expressionImages || {}).length;
+                setExpressionCountsByChar((prev) =>
+                  prev[card.id] === exprCount ? prev : { ...prev, [card.id]: exprCount }
+                );
+                const hasAnyMedia =
+                  (Array.isArray(card.assets) && card.assets.length > 0) ||
+                  Boolean(card.avatar) ||
+                  exprCount > 0 ||
+                  Object.keys(card.deletedExpressionTombstones || {}).length > 0 ||
+                  Object.keys(card.deletedAssetTombstones || {}).length > 0;
+                if (hasAnyMedia) {
+                  void saveCharAssetsToIdb(
+                    card.id,
+                    Array.isArray(card.assets) ? card.assets : [],
+                    card.avatar || '',
+                    card.expressionImages,
+                    {
+                      deletedExpressionTombstones: card.deletedExpressionTombstones,
+                      deletedAssetTombstones: card.deletedAssetTombstones,
+                    }
+                  );
+                }
               }
-            );
-          }
+            });
           setActiveCharId((prevId) =>
-            patch.characters!.some((c) => c.id === prevId)
-              ? prevId
-              : patch.characters![0]?.id || ''
+            pulledChars.some((c) => c.id === prevId) ? prevId : pulledChars[0]?.id || ''
           );
         }
         if (patch.personas) {
@@ -2880,6 +2983,7 @@ export default function App() {
             lastTrackedSecretValuesRef.current = nextTracked;
             if (next.rememberTokens) {
               void saveTokensToDevice({
+                pcServerAccessToken: next.pcServerAccessToken || '',
                 llmAccessToken: next.llmAccessToken,
                 providerApiKeys: next.providerApiKeys || {},
                 elevenLabsApiKey: next.voiceRouting?.elevenLabsApiKey || '',
@@ -2919,7 +3023,7 @@ export default function App() {
       unsubAgentHub();
       detachSync();
     };
-  }, [storageHydrated, settings.pcServerEnabled, settings.pcServerBaseUrl, settings.pcServerAccessToken]);
+  }, [storageHydrated, vaultReady, settings.pcServerEnabled, settings.pcServerBaseUrl, settings.pcServerAccessToken]);
 
   useEffect(() => {
     if (!storageHydrated || !settings.pcServerBaseUrl || !isPcServerFeatureEnabled(settings)) return;
@@ -4309,6 +4413,55 @@ export default function App() {
     [characters, activeCharId, scheduleImmediateDeleteFlush]
   );
 
+  const handleHydrateCharacterMedia = useCallback(
+    (
+      charId: string,
+      media: {
+        avatar?: string;
+        assets: CharacterCard['assets'];
+        expressionImages?: CharacterCard['expressionImages'];
+        deletedExpressionTombstones?: Record<string, number>;
+        deletedAssetTombstones?: Record<string, number>;
+      }
+    ) => {
+      if (!charId) return;
+      hydratedAssetCharIdRef.current = charId;
+      const exprCount = Object.keys(media.expressionImages || {}).length;
+      if (exprCount > 0) {
+        setExpressionCountsByChar((prev) =>
+          prev[charId] === exprCount ? prev : { ...prev, [charId]: exprCount }
+        );
+      }
+      setCharacters((prev) => {
+        let changed = false;
+        const next = prev.map((c) => {
+          if (c.id !== charId) return c;
+          const useBundled =
+            hasHeavyInlineMedia(c) || hasCustomStoredCharMedia(media)
+              ? null
+              : getBundledDefaultCharMedia(c.id);
+          const resolved = resolveCharacterHydratedMedia(c, media, useBundled);
+          if (!resolved.changed) return c;
+          changed = true;
+          return {
+            ...c,
+            avatar: resolved.avatar,
+            assets: resolved.assets,
+            expressionImages: resolved.expressionImages,
+            ...(resolved.deletedExpressionTombstones
+              ? { deletedExpressionTombstones: resolved.deletedExpressionTombstones }
+              : {}),
+            ...(resolved.deletedAssetTombstones
+              ? { deletedAssetTombstones: resolved.deletedAssetTombstones }
+              : {}),
+          };
+        });
+        return changed ? next : prev;
+      });
+    },
+    []
+  );
+
   const persistCharacterUpdate = useCallback((rawCard: CharacterCard) => {
     const card: CharacterCard = { ...rawCard, updatedAt: new Date().toISOString() };
     const isHydrated = hydratedAssetCharIdRef.current === card.id;
@@ -5392,8 +5545,10 @@ export default function App() {
               <AssetStudioView
                 characters={characters}
                 activeCharId={activeCharId}
+                isActive={activeTab === 'asset_studio'}
                 onSelectChar={setActiveCharId}
                 onUpdateCharacter={persistCharacterUpdate}
+                onHydrateCharacterMedia={handleHydrateCharacterMedia}
                 expressionCountsByChar={expressionCountsByChar}
                 models={models}
                 settings={settings}

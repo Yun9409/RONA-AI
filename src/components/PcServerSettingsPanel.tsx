@@ -1018,13 +1018,13 @@ export const PcServerConnectionCard: React.FC<PcServerConnectionCardProps> = ({
             />
           </div>
           <div className="min-w-0 space-y-1">
-            <label className={labelCls}>API 토큰</label>
+            <label className={labelCls}>서버 비밀번호 (접속 토큰)</label>
             <div className="flex items-center gap-1.5">
               <input
                 type={showToken ? 'text' : 'password'}
                 value={settings.pcServerAccessToken || ''}
                 onChange={(e) => onUpdateSettings({ pcServerAccessToken: e.target.value })}
-                placeholder="서버 콘솔에 표시된 토큰"
+                placeholder="PC 서버 비밀번호 또는 접속 토큰"
                 autoComplete="off"
                 spellCheck={false}
                 className={`${numCls} min-w-0 flex-1`}
@@ -1032,12 +1032,15 @@ export const PcServerConnectionCard: React.FC<PcServerConnectionCardProps> = ({
               <button
                 type="button"
                 onClick={() => setShowToken((v) => !v)}
-                className={`${btnCls} w-10 px-0`}
-                aria-label="토큰 표시 전환"
+                className={`${btnCls} min-h-[44px] w-11 px-0`}
+                aria-label="서버 비밀번호 표시 전환"
               >
-                {showToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
+            <p className="text-[12px] text-slate-500 dark:text-slate-400">
+              입력한 비밀번호는 기기 암호화 키볼트에 안전하게 저장됩니다.
+            </p>
           </div>
         </div>
         <div className="grid grid-cols-3 gap-1.5">
@@ -1541,21 +1544,29 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
               />
             </div>
             <div className="min-w-0 space-y-1">
-              <label className={labelCls}>API 토큰</label>
+              <label className={labelCls}>서버 비밀번호 (접속 토큰)</label>
               <div className="flex items-center gap-1.5">
                 <input
                   type={showToken ? 'text' : 'password'}
                   value={settings.pcServerAccessToken || ''}
                   onChange={(e) => onUpdateSettings({ pcServerAccessToken: e.target.value })}
-                  placeholder="서버 콘솔에 표시된 토큰"
+                  placeholder="PC 서버 비밀번호 또는 접속 토큰"
                   autoComplete="off"
                   spellCheck={false}
                   className={`${numCls} min-w-0 flex-1`}
                 />
-                <button type="button" onClick={() => setShowToken((v) => !v)} className={`${btnCls} w-10 px-0`} aria-label="토큰 표시 전환">
-                  {showToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <button
+                  type="button"
+                  onClick={() => setShowToken((v) => !v)}
+                  className={`${btnCls} min-h-[44px] w-11 px-0`}
+                  aria-label="서버 비밀번호 표시 전환"
+                >
+                  {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
+              <p className="text-[12px] text-slate-500 dark:text-slate-400">
+                기기 암호화 키볼트에 자동 보관됩니다.
+              </p>
             </div>
           </div>
           <div className="grid grid-cols-3 gap-1.5">

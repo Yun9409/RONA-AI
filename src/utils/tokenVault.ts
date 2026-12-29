@@ -7,6 +7,7 @@
  */
 
 export interface StoredTokens {
+  pcServerAccessToken?: string;
   llmAccessToken: string;
   providerApiKeys?: Record<string, string>;
   elevenLabsApiKey?: string;
@@ -34,6 +35,7 @@ export function redactSecretsInText(
       if (trimmed.length >= 8) values.push(trimmed);
     }
   };
+  pushVal(tokens.pcServerAccessToken);
   pushVal(tokens.llmAccessToken);
   pushVal(tokens.elevenLabsApiKey);
   pushVal(tokens.embeddingCustomApiKey);
@@ -239,6 +241,7 @@ function sanitizeLoadedTokenRecord(
   record: Partial<StoredTokens> | null
 ): Partial<StoredTokens> {
   const keys: Array<Exclude<keyof StoredTokens, 'providerApiKeys' | 'sdStudioModelApiKeys'>> = [
+    'pcServerAccessToken',
     'llmAccessToken',
     'elevenLabsApiKey',
     'embeddingCustomApiKey',

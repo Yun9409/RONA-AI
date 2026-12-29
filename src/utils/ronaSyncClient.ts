@@ -3227,6 +3227,62 @@ export async function applyPulledRecordsToLocal(
     }
   }
 
+  const hasIncomingCharacterRecs = records.some(
+    (r) => r.namespace === 'characters' && !r.deleted && !(typeof r.deletedAt === 'number' && r.deletedAt > 0)
+  );
+  if (hasIncomingCharacterRecs && charMap.size > 0 && typeof indexedDB !== 'undefined') {
+    const storedForPull = await loadAllCharAssetsFromIdb().catch(() => null);
+    if (storedForPull && Object.keys(storedForPull).length > 0) {
+      for (const [cid, localCard] of Array.from(charMap.entries())) {
+        const stored = storedForPull[cid];
+        if (!stored) continue;
+        const storedHasCustom =
+          (stored.assets || []).some(
+            (a) => Boolean(a?.dataUrl && (a.dataUrl.startsWith('data:') || !a.dataUrl.startsWith('/assets/defaults/')))
+          ) ||
+          Object.values(stored.expressionImages || {}).some(
+            (e) => Boolean(e?.dataUrl && (e.dataUrl.startsWith('data:') || !e.dataUrl.startsWith('/assets/defaults/')))
+          ) ||
+          Object.keys(stored.deletedExpressionTombstones || {}).length > 0 ||
+          Object.keys(stored.deletedAssetTombstones || {}).length > 0;
+        if (!storedHasCustom) continue;
+        const localHasCustom =
+          (localCard.assets || []).some((a) => Boolean(a?.dataUrl?.startsWith('data:'))) ||
+          Object.values(localCard.expressionImages || {}).some((e) => Boolean(e?.dataUrl?.startsWith('data:')));
+        const mergedExprTombs = mergeDeletionTombstones(
+          stored.deletedExpressionTombstones,
+          localCard.deletedExpressionTombstones
+        );
+        const mergedAssetTombs = mergeDeletionTombstones(
+          stored.deletedAssetTombstones,
+          localCard.deletedAssetTombstones
+        );
+        const mergedExpr = mergeExpressionImageMaps(
+          stored.expressionImages,
+          localHasCustom ? localCard.expressionImages : undefined,
+          mergedExprTombs
+        );
+        const mergedAssets = mergeCharAssetsWithTombstones(
+          stored.assets,
+          localHasCustom ? localCard.assets : undefined,
+          mergedAssetTombs
+        );
+        charMap.set(cid, {
+          ...localCard,
+          avatar: localCard.avatar || stored.avatar || '',
+          assets: mergedAssets,
+          expressionImages: Object.keys(mergedExpr).length > 0 ? mergedExpr : undefined,
+          ...(Object.keys(mergedExprTombs).length > 0
+            ? { deletedExpressionTombstones: mergedExprTombs }
+            : {}),
+          ...(Object.keys(mergedAssetTombs).length > 0
+            ? { deletedAssetTombstones: mergedAssetTombs }
+            : {}),
+        });
+      }
+    }
+  }
+
   for (const rawRec of records) {
     const isDeleted = rawRec.deleted === true || (typeof rawRec.deletedAt === 'number' && rawRec.deletedAt > 0);
     const deletedTs =
@@ -3546,14 +3602,35 @@ export async function applyPulledRecordsToLocal(
           delete syncedHashes[recKey];
           continue;
         }
+        const existingHasCustomMedia = Boolean(
+          existing &&
+            ((existing.assets || []).some(
+              (a) => Boolean(a?.dataUrl && (a.dataUrl.startsWith('data:') || !a.dataUrl.startsWith('/assets/defaults/')))
+            ) ||
+              Object.values(existing.expressionImages || {}).some(
+                (e) => Boolean(e?.dataUrl && (e.dataUrl.startsWith('data:') || !e.dataUrl.startsWith('/assets/defaults/')))
+              ))
+        );
+        const incomingAssetsForMerge = existingHasCustomMedia
+          ? (Array.isArray(incoming.assets) ? incoming.assets : []).filter(
+              (a) => Boolean(a?.dataUrl && (a.dataUrl.startsWith('data:') || !a.dataUrl.startsWith('/assets/defaults/')))
+            )
+          : incoming.assets;
+        const incomingExprsForMerge = existingHasCustomMedia
+          ? Object.fromEntries(
+              Object.entries(incoming.expressionImages || {}).filter(([, e]) =>
+                Boolean(e?.dataUrl && (e.dataUrl.startsWith('data:') || !e.dataUrl.startsWith('/assets/defaults/')))
+              )
+            )
+          : incoming.expressionImages;
         const mergedAssets = mergeCharAssetsWithTombstones(
           existing?.assets,
-          incoming.assets,
+          incomingAssetsForMerge,
           mergedAssetTombs
         );
         const mergedExpressions = mergeExpressionImageMaps(
           existing?.expressionImages,
-          incoming.expressionImages,
+          incomingExprsForMerge,
           mergedExprTombs
         );
         charMap.set(incoming.id, {
@@ -4727,14 +4804,35 @@ export async function runRonaSyncNow(
                 stored.deletedAssetTombstones,
                 c.deletedAssetTombstones
               );
+              const storedHasCustom =
+                (stored.assets || []).some(
+                  (a) => Boolean(a?.dataUrl && (a.dataUrl.startsWith('data:') || !a.dataUrl.startsWith('/assets/defaults/')))
+                ) ||
+                Object.values(stored.expressionImages || {}).some(
+                  (e) => Boolean(e?.dataUrl && (e.dataUrl.startsWith('data:') || !e.dataUrl.startsWith('/assets/defaults/')))
+                ) ||
+                Object.keys(stored.deletedExpressionTombstones || {}).length > 0 ||
+                Object.keys(stored.deletedAssetTombstones || {}).length > 0;
+              const cardExprsForPush = storedHasCustom
+                ? Object.fromEntries(
+                    Object.entries(c.expressionImages || {}).filter(([, e]) =>
+                      Boolean(e?.dataUrl && (e.dataUrl.startsWith('data:') || !e.dataUrl.startsWith('/assets/defaults/')))
+                    )
+                  )
+                : c.expressionImages;
+              const cardAssetsForPush = storedHasCustom
+                ? (Array.isArray(c.assets) ? c.assets : []).filter(
+                    (a) => Boolean(a?.dataUrl && (a.dataUrl.startsWith('data:') || !a.dataUrl.startsWith('/assets/defaults/')))
+                  )
+                : c.assets;
               const mergedExpr = mergeExpressionImageMaps(
                 stored.expressionImages,
-                c.expressionImages,
+                cardExprsForPush,
                 mergedExprTombs
               );
               const mergedAssets = mergeCharAssetsWithTombstones(
                 stored.assets,
-                c.assets,
+                cardAssetsForPush,
                 mergedAssetTombs
               );
               return {

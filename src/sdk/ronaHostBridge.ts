@@ -688,6 +688,279 @@ export function invalidateSdStudioSnapshotCache(): void {
   sdRemoteUpscalersCache = null;
 }
 
+export function buildIsolatedLocalModelSwitchPatch(
+  base: EngineSettings,
+  targetModel: SdModelConfig,
+  opts?: { nextModels?: SdModelConfig[] }
+): Partial<EngineSettings> {
+  const studio = resolveSdStudioSettings(base.sdStudio);
+  const nextModels = opts?.nextModels || studio.models;
+  const sharedPrompt = base.imgPositivePrompt || '';
+  const prevIsServer = isPcServerImage(base);
+  const prevRawId = prevIsServer
+    ? base.pcServerSdModelId || ''
+    : studio.selectedModelId || getSelectedSdModelConfig(base)?.id || '';
+  const prevKey = prevRawId ? normalizeSdPerModelKey(prevIsServer, prevRawId) : '';
+  const targetKey = normalizeSdPerModelKey(false, targetModel.id);
+
+  const nextPerModel: Record<string, SdModelWorkState> = {
+    ...(studio.sdPerModelSettings || {}),
+  };
+  if (prevKey && prevKey !== targetKey) {
+    const prevExisting =
+      nextPerModel[prevKey] ?? (!prevIsServer && prevRawId ? nextPerModel[prevRawId] : undefined);
+    const prevExtracted = extractSdModelWorkStateFromSettings(base);
+    nextPerModel[prevKey] = {
+      ...prevExtracted,
+      promptPrefixId: prevExtracted.promptPrefixText.trim()
+        ? prevExtracted.promptPrefixId || prevExisting?.promptPrefixId || ''
+        : '',
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  const savedTarget = nextPerModel[targetKey] ?? nextPerModel[targetModel.id];
+  // Use core helper to compute clean architecture defaults for brand-new models (never previous model's values)
+  const cleanBaseForArchDefaults: EngineSettings = {
+    ...base,
+    sdStudio: {
+      ...studio,
+      models: nextModels,
+      selectedModelId: '',
+      sdPerModelSettings: {},
+    },
+  };
+  const archDefaultPatch = buildSettingsPatchForSdModelSwitch(cleanBaseForArchDefaults, targetModel, {
+    nextModels,
+  });
+  const archDefaultStudio = resolveSdStudioSettings(archDefaultPatch.sdStudio);
+  const archWork = archDefaultStudio.sdPerModelSettings?.[targetModel.id];
+
+  if (savedTarget) {
+    const resolvedPrefixText =
+      typeof savedTarget.promptPrefixText === 'string' ? savedTarget.promptPrefixText : '';
+    const resolvedPrefixId =
+      typeof savedTarget.promptPrefixId === 'string' ? savedTarget.promptPrefixId : '';
+    const resolvedHires = savedTarget.hiresFix
+      ? {
+          ...studio.hiresFix,
+          ...savedTarget.hiresFix,
+          steps: normalizeHiresFixStepsInput(savedTarget.hiresFix.steps),
+        }
+      : { ...studio.hiresFix, enabled: 'off' as const, steps: 0 };
+    const restoredWork: SdModelWorkState = {
+      ...savedTarget,
+      prompt: sharedPrompt,
+      promptPrefixId: resolvedPrefixId,
+      promptPrefixText: resolvedPrefixText,
+      hiresFix: resolvedHires,
+      loras: Array.isArray(savedTarget.loras) ? savedTarget.loras.map((l) => ({ ...l })) : [],
+      updatedAt: savedTarget.updatedAt || new Date().toISOString(),
+    };
+    nextPerModel[targetKey] = restoredWork;
+    return {
+      ...archDefaultPatch,
+      imgPositivePrompt: sharedPrompt,
+      imgPromptPrefix: resolvedPrefixText,
+      imgNegativePrompt:
+        typeof savedTarget.negativePrompt === 'string' ? savedTarget.negativePrompt : '',
+      imgWidth: savedTarget.width,
+      imgHeight: savedTarget.height,
+      imgSteps: savedTarget.steps,
+      imgCfgScale: savedTarget.cfgScale,
+      imgDistilledCfg: savedTarget.distilledCfg,
+      imgSampler: savedTarget.sampler,
+      imgScheduler: savedTarget.scheduler,
+      imgDenoisingStrength: savedTarget.denoisingStrength,
+      activeLoras: restoredWork.loras.map((l) => ({ ...l })),
+      sdStudio: {
+        ...archDefaultStudio,
+        models: nextModels,
+        selectedModelId: targetModel.id,
+        autoUpscale: savedTarget.autoUpscale,
+        autoUpscaleScale: savedTarget.autoUpscaleScale,
+        hiresFix: resolvedHires,
+        generationOptions: { ...studio.generationOptions, ...(savedTarget.generationOptions || {}) },
+        advancedSampling: { ...studio.advancedSampling, ...(savedTarget.advancedSampling || {}) },
+        slg: { ...studio.slg, ...(savedTarget.slg || {}) },
+        controlNet: { ...studio.controlNet, ...(savedTarget.controlNet || {}) },
+        photoMaker: { ...studio.photoMaker, ...(savedTarget.photoMaker || {}) },
+        pulid: { ...studio.pulid, ...(savedTarget.pulid || {}) },
+        vaeTiling: { ...studio.vaeTiling, ...(savedTarget.vaeTiling || {}) },
+        stepCache: { ...studio.stepCache, ...(savedTarget.stepCache || {}) },
+        sdPerModelSettings: nextPerModel,
+      },
+    };
+  }
+
+  // Brand-new local model with no saved history: preserve shared main prompt, clear prefix & LoRAs,
+  // and use only the model's clean architecture default negative prompt (never previous model's).
+  const cleanNewHires = {
+    ...(archDefaultStudio.hiresFix || studio.hiresFix),
+    enabled: 'off' as const,
+    steps: 0,
+  };
+  const cleanNegative =
+    typeof archDefaultPatch.imgNegativePrompt === 'string' ? archDefaultPatch.imgNegativePrompt : '';
+  const initialWork: SdModelWorkState = {
+    ...(archWork || extractSdModelWorkStateFromSettings(base)),
+    prompt: sharedPrompt,
+    promptPrefixId: '',
+    promptPrefixText: '',
+    negativePrompt: cleanNegative,
+    loras: [],
+    hiresFix: cleanNewHires,
+    updatedAt: new Date().toISOString(),
+  };
+  nextPerModel[targetKey] = initialWork;
+  return {
+    ...archDefaultPatch,
+    imgPositivePrompt: sharedPrompt,
+    imgPromptPrefix: '',
+    imgNegativePrompt: cleanNegative,
+    activeLoras: [],
+    sdStudio: {
+      ...archDefaultStudio,
+      models: nextModels,
+      selectedModelId: targetModel.id,
+      hiresFix: cleanNewHires,
+      sdPerModelSettings: nextPerModel,
+    },
+  };
+}
+
+export function buildIsolatedModeOrServerSwitchPatch(
+  base: EngineSettings,
+  opts: {
+    prevServerActive: boolean;
+    serverWillBeActive: boolean;
+    prevServerModelId: string;
+    nextServerModelId: string;
+    prevLocalModelId: string;
+    params: Record<string, unknown>;
+    patch: Partial<EngineSettings>;
+    promptPrefixIdOverride?: string;
+  }
+): {
+  patch: Partial<EngineSettings>;
+  effectivePrefixIdOverride?: string;
+} {
+  const {
+    prevServerActive,
+    serverWillBeActive,
+    prevServerModelId,
+    nextServerModelId,
+    prevLocalModelId,
+    params,
+  } = opts;
+  const patch: Partial<EngineSettings> = { ...opts.patch };
+  let effectivePrefixIdOverride = opts.promptPrefixIdOverride;
+  const baseStudio = resolveSdStudioSettings(base.sdStudio);
+  const sharedPrompt =
+    typeof params.prompt === 'string' ? params.prompt : base.imgPositivePrompt || '';
+
+  const isModeToggle =
+    params.imageBackend !== undefined && prevServerActive !== serverWillBeActive;
+  const isServerModelSwitch =
+    !isModeToggle &&
+    serverWillBeActive &&
+    typeof params.serverSelectedModelId === 'string' &&
+    prevServerModelId !== nextServerModelId;
+
+  if (!isModeToggle && !isServerModelSwitch) {
+    return { patch, effectivePrefixIdOverride };
+  }
+
+  const curStudio = patch.sdStudio ? resolveSdStudioSettings(patch.sdStudio) : baseStudio;
+  const nextPerModel: Record<string, SdModelWorkState> = {
+    ...(curStudio.sdPerModelSettings || {}),
+  };
+
+  const prevRawId = prevServerActive ? prevServerModelId : prevLocalModelId;
+  const targetRawId = serverWillBeActive ? nextServerModelId : prevLocalModelId;
+  const prevKey = prevRawId ? normalizeSdPerModelKey(prevServerActive, prevRawId) : '';
+  const targetKey = normalizeSdPerModelKey(serverWillBeActive, targetRawId);
+
+  if (prevKey && prevKey !== targetKey) {
+    const prevExisting = nextPerModel[prevKey];
+    const prevExtracted = extractSdModelWorkStateFromSettings(base);
+    nextPerModel[prevKey] = {
+      ...prevExtracted,
+      promptPrefixId: prevExtracted.promptPrefixText.trim()
+        ? prevExtracted.promptPrefixId || prevExisting?.promptPrefixId || ''
+        : '',
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  const targetState =
+    nextPerModel[targetKey] ??
+    (!serverWillBeActive && prevLocalModelId ? nextPerModel[prevLocalModelId] : undefined);
+
+  // Main body prompt is ALWAYS shared across models/modes (never overwritten by targetState.prompt)
+  if (params.prompt === undefined) {
+    patch.imgPositivePrompt = sharedPrompt;
+  }
+
+  if (targetState) {
+    if (params.promptPrefixText === undefined) {
+      patch.imgPromptPrefix =
+        typeof targetState.promptPrefixText === 'string' ? targetState.promptPrefixText : '';
+    }
+    if (effectivePrefixIdOverride === undefined) {
+      effectivePrefixIdOverride =
+        typeof targetState.promptPrefixId === 'string' ? targetState.promptPrefixId : '';
+    }
+    if (params.negativePrompt === undefined) {
+      patch.imgNegativePrompt =
+        typeof targetState.negativePrompt === 'string' ? targetState.negativePrompt : '';
+    }
+    if (params.width === undefined) patch.imgWidth = targetState.width;
+    if (params.height === undefined) patch.imgHeight = targetState.height;
+    if (params.steps === undefined) patch.imgSteps = targetState.steps;
+    if (params.cfgScale === undefined) patch.imgCfgScale = targetState.cfgScale;
+    if (params.sampler === undefined) patch.imgSampler = targetState.sampler;
+    if (params.scheduler === undefined) patch.imgScheduler = targetState.scheduler;
+    if (params.activeLoras === undefined) {
+      patch.activeLoras = Array.isArray(targetState.loras)
+        ? targetState.loras.map((l) => ({ ...l }))
+        : [];
+    }
+  } else {
+    // Brand-new model/mode with no saved history: never inherit previous model's prefix/negative/LoRAs.
+    if (params.promptPrefixText === undefined) patch.imgPromptPrefix = '';
+    if (effectivePrefixIdOverride === undefined) effectivePrefixIdOverride = '';
+    if (params.negativePrompt === undefined) patch.imgNegativePrompt = '';
+    if (params.activeLoras === undefined) patch.activeLoras = [];
+  }
+
+  patch.sdStudio = {
+    ...curStudio,
+    ...(params.hiresFixEnabled === undefined && params.hiresFix === undefined
+      ? targetState?.hiresFix
+        ? {
+            hiresFix: {
+              ...curStudio.hiresFix,
+              ...targetState.hiresFix,
+              ...(params.hiresFixSteps === undefined
+                ? { steps: normalizeHiresFixStepsInput(targetState.hiresFix.steps) }
+                : {}),
+            },
+          }
+        : {
+            hiresFix: {
+              ...curStudio.hiresFix,
+              enabled: 'off' as const,
+              ...(params.hiresFixSteps === undefined ? { steps: 0 } : {}),
+            },
+          }
+      : {}),
+    sdPerModelSettings: nextPerModel,
+  };
+
+  return { patch, effectivePrefixIdOverride };
+}
+
 export async function buildSdStudioSnapshot(
   settings: EngineSettings,
   opts?: { forceRefresh?: boolean }
@@ -922,12 +1195,16 @@ export async function buildSdStudioSnapshot(
     imageBackend: effectiveBackend,
     selectedModelId: studio.selectedModelId || selected?.id || '',
     sdModelName: selected ? resolveSdModelDisplayName(selected, assetNameMap) : settings.sdModelName || '',
-    prompt: activeWork ? activeWork.prompt : settings.imgPositivePrompt || '',
-    promptPrefixId: activeWork?.promptPrefixId || '',
-    promptPrefixText:
-      activeWork && activeWork.promptPrefixText
+    prompt:
+      typeof settings.imgPositivePrompt === 'string'
+        ? settings.imgPositivePrompt
+        : activeWork?.prompt || '',
+    promptPrefixId: activeWork ? activeWork.promptPrefixId || '' : '',
+    promptPrefixText: activeWork
+      ? typeof activeWork.promptPrefixText === 'string'
         ? activeWork.promptPrefixText
-        : settings.imgPromptPrefix || '',
+        : ''
+      : settings.imgPromptPrefix || '',
     promptSuffixText: settings.imgPromptSuffix || '',
     promptPrefixPresets: effectivePrefixPresets.map((p) => ({
       id: p.id,
@@ -2644,7 +2921,9 @@ export function createRonaHostBridge(
     const resolvedPrefixId =
       promptPrefixIdOverride !== undefined
         ? promptPrefixIdOverride
-        : extracted.promptPrefixId || existingEntry?.promptPrefixId || '';
+        : extracted.promptPrefixText.trim()
+          ? extracted.promptPrefixId || existingEntry?.promptPrefixId || ''
+          : '';
     const nextPerModelMap: Record<string, SdModelWorkState> = {
       ...(mergedStudio.sdPerModelSettings || {}),
       [activeId]: {
@@ -3061,8 +3340,14 @@ export function createRonaHostBridge(
                       ...(typeof l.path === 'string' && l.path ? { filePath: l.path } : {}),
                     }))
                     .filter((l) => Boolean(l.id))
-                : existing?.loras || fallbackWork.loras;
-              const baseWork = existing || fallbackWork;
+                : existing?.loras || [];
+              const baseWork = existing || {
+                ...fallbackWork,
+                promptPrefixId: '',
+                promptPrefixText: '',
+                negativePrompt: '',
+                loras: [],
+              };
               mergedPerModel[normKey] = {
                 ...baseWork,
                 ...(typeof v.prompt === 'string' ? { prompt: v.prompt } : {}),
@@ -3220,135 +3505,21 @@ export function createRonaHostBridge(
               : prevServerModelId;
           const prevLocalModelId = studio.selectedModelId || getSelectedSdModelConfig(base)?.id || '';
 
-          let effectivePrefixIdOverride = promptPrefixIdOverride;
-
-          // Persist previous mode's work state & restore target mode's work state when toggling 로컬 <-> 서버
-          if (params.imageBackend !== undefined && prevServerActive !== serverWillBeActive) {
-            const curStudio = patch.sdStudio ? resolveSdStudioSettings(patch.sdStudio) : studio;
-            const nextPerModel = { ...(curStudio.sdPerModelSettings || {}) };
-            const prevModeKey = normalizeSdPerModelKey(
-              prevServerActive,
-              prevServerActive ? prevServerModelId : prevLocalModelId
-            );
-            const targetModeKey = normalizeSdPerModelKey(
-              serverWillBeActive,
-              serverWillBeActive ? nextServerModelId : prevLocalModelId
-            );
-            const prevExisting = nextPerModel[prevModeKey];
-            const prevExtracted = extractSdModelWorkStateFromSettings(base);
-            nextPerModel[prevModeKey] = {
-              ...prevExtracted,
-              promptPrefixId: prevExtracted.promptPrefixId || prevExisting?.promptPrefixId || '',
-              updatedAt: new Date().toISOString(),
-            };
-            const targetState =
-              nextPerModel[targetModeKey] ??
-              (!serverWillBeActive && prevLocalModelId ? nextPerModel[prevLocalModelId] : undefined);
-            if (targetState) {
-              if (params.prompt === undefined) patch.imgPositivePrompt = targetState.prompt;
-              if (params.promptPrefixText === undefined) patch.imgPromptPrefix = targetState.promptPrefixText;
-              if (effectivePrefixIdOverride === undefined && typeof targetState.promptPrefixId === 'string') {
-                effectivePrefixIdOverride = targetState.promptPrefixId;
-              }
-              if (params.negativePrompt === undefined) patch.imgNegativePrompt = targetState.negativePrompt;
-              if (params.width === undefined) patch.imgWidth = targetState.width;
-              if (params.height === undefined) patch.imgHeight = targetState.height;
-              if (params.steps === undefined) patch.imgSteps = targetState.steps;
-              if (params.cfgScale === undefined) patch.imgCfgScale = targetState.cfgScale;
-              if (params.sampler === undefined) patch.imgSampler = targetState.sampler;
-              if (params.scheduler === undefined) patch.imgScheduler = targetState.scheduler;
-              if (params.activeLoras === undefined) {
-                patch.activeLoras = targetState.loras.map((l) => ({ ...l }));
-              }
-            } else if (params.activeLoras === undefined) {
-              patch.activeLoras = [];
-            }
-            patch.sdStudio = {
-              ...curStudio,
-              ...(params.hiresFixEnabled === undefined && params.hiresFix === undefined
-                ? targetState?.hiresFix
-                  ? {
-                      hiresFix: {
-                        ...curStudio.hiresFix,
-                        ...targetState.hiresFix,
-                        ...(params.hiresFixSteps === undefined
-                          ? { steps: normalizeHiresFixStepsInput(targetState.hiresFix.steps) }
-                          : {}),
-                      },
-                    }
-                  : params.hiresFixSteps === undefined
-                    ? {
-                        hiresFix: {
-                          ...curStudio.hiresFix,
-                          steps: 0,
-                        },
-                      }
-                    : {}
-                : {}),
-              sdPerModelSettings: nextPerModel,
-            };
-          } else if (
-            serverWillBeActive &&
-            typeof params.serverSelectedModelId === 'string' &&
-            prevServerModelId &&
-            prevServerModelId !== nextServerModelId
-          ) {
-            const curStudio = patch.sdStudio ? resolveSdStudioSettings(patch.sdStudio) : studio;
-            const nextPerModel = { ...(curStudio.sdPerModelSettings || {}) };
-            const prevKey = normalizeSdPerModelKey(true, prevServerModelId);
-            const prevExisting = nextPerModel[prevKey];
-            const prevExtracted = extractSdModelWorkStateFromSettings(base);
-            nextPerModel[prevKey] = {
-              ...prevExtracted,
-              promptPrefixId: prevExtracted.promptPrefixId || prevExisting?.promptPrefixId || '',
-              updatedAt: new Date().toISOString(),
-            };
-            const targetServerState = nextServerModelId
-              ? nextPerModel[normalizeSdPerModelKey(true, nextServerModelId)]
-              : undefined;
-            if (targetServerState) {
-              if (params.prompt === undefined) patch.imgPositivePrompt = targetServerState.prompt;
-              if (params.promptPrefixText === undefined) patch.imgPromptPrefix = targetServerState.promptPrefixText;
-              if (effectivePrefixIdOverride === undefined && typeof targetServerState.promptPrefixId === 'string') {
-                effectivePrefixIdOverride = targetServerState.promptPrefixId;
-              }
-              if (params.negativePrompt === undefined) patch.imgNegativePrompt = targetServerState.negativePrompt;
-              if (params.width === undefined) patch.imgWidth = targetServerState.width;
-              if (params.height === undefined) patch.imgHeight = targetServerState.height;
-              if (params.steps === undefined) patch.imgSteps = targetServerState.steps;
-              if (params.cfgScale === undefined) patch.imgCfgScale = targetServerState.cfgScale;
-              if (params.sampler === undefined) patch.imgSampler = targetServerState.sampler;
-              if (params.scheduler === undefined) patch.imgScheduler = targetServerState.scheduler;
-              if (params.activeLoras === undefined) {
-                patch.activeLoras = targetServerState.loras.map((l) => ({ ...l }));
-              }
-            }
-            patch.sdStudio = {
-              ...curStudio,
-              ...(params.hiresFixEnabled === undefined && params.hiresFix === undefined
-                ? targetServerState?.hiresFix
-                  ? {
-                      hiresFix: {
-                        ...curStudio.hiresFix,
-                        ...targetServerState.hiresFix,
-                        ...(params.hiresFixSteps === undefined
-                          ? { steps: normalizeHiresFixStepsInput(targetServerState.hiresFix.steps) }
-                          : {}),
-                      },
-                    }
-                  : params.hiresFixSteps === undefined
-                    ? {
-                        hiresFix: {
-                          ...curStudio.hiresFix,
-                          steps: 0,
-                        },
-                      }
-                    : {}
-                : {}),
-              sdPerModelSettings: nextPerModel,
-            };
-          }
-          const finalPatch = syncActivePerModelWorkState(base, patch, effectivePrefixIdOverride);
+          const switchedResult = buildIsolatedModeOrServerSwitchPatch(base, {
+            prevServerActive,
+            serverWillBeActive,
+            prevServerModelId,
+            nextServerModelId,
+            prevLocalModelId,
+            params,
+            patch,
+            promptPrefixIdOverride,
+          });
+          const finalPatch = syncActivePerModelWorkState(
+            base,
+            switchedResult.patch,
+            switchedResult.effectivePrefixIdOverride
+          );
           const updated = applySettingsPatch(finalPatch);
           const backendSwitched =
             (params.imageBackend !== undefined && prevServerActive !== serverWillBeActive) ||
@@ -3399,7 +3570,7 @@ export function createRonaHostBridge(
             const studio = resolveSdStudioSettings(base.sdStudio);
             const targetModel = studio.models.find((m) => m.id === params.modelId);
             if (targetModel && studio.selectedModelId !== targetModel.id) {
-              const switchPatch = buildSettingsPatchForSdModelSwitch(base, targetModel);
+              const switchPatch = buildIsolatedLocalModelSwitchPatch(base, targetModel);
               base = applySettingsPatch(switchPatch);
             }
           }
@@ -4575,7 +4746,7 @@ export function createRonaHostBridge(
               }
             }
           }
-          const patch = buildSettingsPatchForSdModelSwitch(base, effectiveTarget, { nextModels });
+          const patch = buildIsolatedLocalModelSwitchPatch(base, effectiveTarget, { nextModels });
           const switchedFromServer = isPcServerImage(base);
           if (switchedFromServer) {
             invalidateSdStudioSnapshotCache();
@@ -4644,7 +4815,7 @@ export function createRonaHostBridge(
             const hubPath = (mergedModel.diffusionModelPath || mergedModel.checkpointPath || '').trim();
             if (hubPath && mergedModel.name.trim()) setVaultAssetDisplayName(hubPath, mergedModel.name.trim());
           }
-          const switchPatch = buildSettingsPatchForSdModelSwitch(base, mergedModel, { nextModels });
+          const switchPatch = buildIsolatedLocalModelSwitchPatch(base, mergedModel, { nextModels });
           syncSdModelsRegistry(nextModels, switchPatch.activeLoras || base.activeLoras || []);
           const updated = applySettingsPatch({
             ...switchPatch,
@@ -4683,7 +4854,7 @@ export function createRonaHostBridge(
                 sdPerModelSettings: nextPerModel,
               },
             };
-            deletePatch = buildSettingsPatchForSdModelSwitch(baseWithoutDeleted, nextModels[0], {
+            deletePatch = buildIsolatedLocalModelSwitchPatch(baseWithoutDeleted, nextModels[0], {
               nextModels,
             });
           } else {

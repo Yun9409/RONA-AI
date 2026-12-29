@@ -614,7 +614,8 @@ export type PcAudioArtifactItem = PcAudioCatalogArtifact;
 
 export async function uninstallPcAudioArtifact(
   settings: PcConnSettings,
-  artifactId: string
+  artifactId: string,
+  signal?: AbortSignal
 ): Promise<{
   ok: boolean;
   id?: string;
@@ -627,18 +628,47 @@ export async function uninstallPcAudioArtifact(
   status?: PcAudioStatusResponse;
   catalog?: { ok: boolean; artifacts: PcAudioCatalogArtifact[]; installStatus: PcAudioInstallStatus };
 }> {
-  try {
-    return await serverJson(settings, `/api/audio/models/${encodeURIComponent(artifactId)}`, {
-      method: 'DELETE',
-      timeoutMs: 20_000,
-    });
-  } catch {
-    return serverJson(settings, '/api/audio/uninstall', {
-      method: 'POST',
-      body: JSON.stringify({ id: artifactId }),
-      timeoutMs: 20_000,
-    });
+  const deletePath = `/api/audio/models/${encodeURIComponent(artifactId)}`;
+  const isAbortErr = (e: unknown): boolean =>
+    (e instanceof DOMException && e.name === 'AbortError') ||
+    (typeof e === 'object' && e !== null && (e as { name?: string }).name === 'AbortError');
+  const getHttpStatus = (e: unknown): number | undefined => {
+    const s = (e as { status?: unknown } | null)?.status;
+    return typeof s === 'number' && Number.isFinite(s) ? s : undefined;
+  };
+  const isRetryableTransientStatus = (status: number | undefined): boolean =>
+    status === 409 || status === 423 || (typeof status === 'number' && status >= 500 && status <= 504);
+
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await serverJson(settings, deletePath, {
+        method: 'DELETE',
+        timeoutMs: 15_000,
+        ...(signal ? { signal } : {}),
+      });
+    } catch (err) {
+      if (isAbortErr(err) || signal?.aborted) {
+        throw err;
+      }
+      const status = getHttpStatus(err);
+      // Only fall back to legacy POST endpoint when DELETE itself is disallowed (HTTP 405).
+      if (status === 405) {
+        return serverJson(settings, '/api/audio/uninstall', {
+          method: 'POST',
+          body: JSON.stringify({ id: artifactId }),
+          timeoutMs: 15_000,
+          ...(signal ? { signal } : {}),
+        });
+      }
+      // Never blindly retry auth/client errors (400/401/403/404) or network/connection-refused failures.
+      if (!isRetryableTransientStatus(status) || attempt >= maxAttempts) {
+        throw err;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 400));
+    }
   }
+  throw new Error('PC 음성 모델 삭제에 실패했습니다.');
 }
 
 export function updatePcAudioConfig(
@@ -674,12 +704,14 @@ export function importPcVoiceBankEntry(
     language?: string;
     elevenLabsVoiceId?: string;
     elevenLabsHistoryItemId?: string;
-  }
+  },
+  signal?: AbortSignal
 ): Promise<{ ok: boolean; voice: PcVoiceBankEntry }> {
   return serverJson(settings, '/api/audio/voices/import', {
     method: 'POST',
     body: JSON.stringify(payload),
     timeoutMs: 90_000,
+    ...(signal ? { signal } : {}),
   });
 }
 
@@ -725,41 +757,46 @@ export function getPcVoiceBankAudioUrl(settings: PcConnSettings, id: string): st
 
 export async function fetchPcVoiceBankAudioBase64(
   settings: PcConnSettings,
-  id: string
+  id: string,
+  signal?: AbortSignal
 ): Promise<{ base64: string; mimeType: string } | null> {
   const base = resolvePcServerBase(settings);
   if (!base) return null;
   const res = await serverFetch(settings, `/api/audio/voices/${encodeURIComponent(id)}/audio`, {
     method: 'GET',
     timeoutMs: 30_000,
+    ...(signal ? { signal } : {}),
   });
   if (!res.ok) return null;
   const bytes = new Uint8Array(await res.arrayBuffer());
-  let bin = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  let base64: string;
+  if (typeof Buffer !== 'undefined') {
+    base64 = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  } else {
+    const chunks: string[] = [];
+    const chunkSize = 8192;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+      let part = '';
+      for (let j = 0; j < slice.length; j += 1) {
+        part += String.fromCharCode(slice[j]);
+      }
+      chunks.push(part);
+    }
+    base64 = btoa(chunks.join(''));
   }
   const mimeType = (res.headers.get('content-type') || 'audio/wav').split(';')[0].trim() || 'audio/wav';
-  return { base64: btoa(bin), mimeType };
+  return { base64, mimeType };
 }
 
-export async function openPcVoicesFolder(
+export function openPcVoicesFolder(
   settings: PcConnSettings
 ): Promise<{ ok: boolean; folderPath?: string; error?: string }> {
-  try {
-    return await serverJson<{ ok: boolean; folderPath?: string; error?: string }>(
-      settings,
-      '/v1/audio/voices/open-folder',
-      { method: 'POST', body: JSON.stringify({}), timeoutMs: 10_000 }
-    );
-  } catch {
-    return serverJson<{ ok: boolean; folderPath?: string; error?: string }>(
-      settings,
-      '/api/audio/voices/open-folder',
-      { method: 'POST', body: JSON.stringify({}), timeoutMs: 10_000 }
-    );
-  }
+  return serverJson<{ ok: boolean; folderPath?: string; error?: string }>(
+    settings,
+    '/api/audio/voices/open-folder',
+    { method: 'POST', body: JSON.stringify({}), timeoutMs: 10_000 }
+  );
 }
 
 export function pullElevenLabsVoiceToPcServer(
@@ -775,12 +812,14 @@ export function pullElevenLabsVoiceToPcServer(
     trimStartSec?: number;
     trimEndSec?: number;
     language?: string;
-  }
+  },
+  signal?: AbortSignal
 ): Promise<{ ok: boolean; voice: PcVoiceBankEntry }> {
   return serverJson(settings, '/api/audio/elevenlabs/pull', {
     method: 'POST',
     body: JSON.stringify(payload),
     timeoutMs: 90_000,
+    ...(signal ? { signal } : {}),
   });
 }
 
@@ -806,6 +845,7 @@ export function synthesizeSpeechViaPcServer(
     provider?: string;
     rate?: number;
     speed?: number;
+    pitch?: number;
     speakerId?: number;
     steps?: number;
     readNarration?: boolean;
@@ -830,7 +870,7 @@ export function synthesizeSpeechViaPcServer(
   return serverJson(settings, '/api/audio/tts', {
     method: 'POST',
     body: JSON.stringify(req),
-    timeoutMs: 120_000,
+    timeoutMs: 180_000,
     ...(signal ? { signal } : {}),
   });
 }
@@ -841,6 +881,7 @@ export function designVoiceViaPcServer(
     description: string;
     text: string;
     speed?: number;
+    pitch?: number;
     language?: string;
   },
   signal?: AbortSignal
@@ -869,6 +910,7 @@ export function synthesizeCustomVoiceViaPcServer(
     instruction?: string;
     text: string;
     speed?: number;
+    pitch?: number;
     language?: string;
     readNarration?: boolean;
   },

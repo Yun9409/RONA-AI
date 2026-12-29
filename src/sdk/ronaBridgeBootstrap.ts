@@ -74,9 +74,14 @@ export function buildRonaBootstrapScript(options: {
   function arrayBufferToBase64(buf) {
     var bytes = new Uint8Array(buf);
     var chunks = [];
-    var step = 0x8000;
+    var step = 0x2000;
     for (var i = 0; i < bytes.length; i += step) {
-      chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + step)));
+      var slice = bytes.subarray(i, Math.min(i + step, bytes.length));
+      var part = '';
+      for (var j = 0; j < slice.length; j++) {
+        part += String.fromCharCode(slice[j]);
+      }
+      chunks.push(part);
     }
     return btoa(chunks.join(''));
   }
@@ -131,6 +136,38 @@ export function buildRonaBootstrapScript(options: {
       delete copy.__ronaDataMime;
       return copy;
     }
+    if (res.__ronaAudioBuffer instanceof ArrayBuffer) {
+      var audioCopy = Object.assign({}, res);
+      var audioMime = res.__ronaAudioMime || res.mimeType || 'audio/wav';
+      var audioField = res.__ronaAudioField || 'audioBase64';
+      var rawBuf = res.__ronaAudioBuffer;
+      var audioObjUrl = registerGeneratedObjectUrl(rawBuf, audioMime);
+      delete audioCopy.__ronaAudioBuffer;
+      delete audioCopy.__ronaAudioMime;
+      delete audioCopy.__ronaAudioField;
+      audioCopy.audioBlobUrl = audioObjUrl;
+      if (audioField === 'audioDataUrl') {
+        audioCopy.audioDataUrl = audioObjUrl;
+      } else {
+        var cachedAudioB64 = null;
+        Object.defineProperty(audioCopy, audioField, {
+          enumerable: true,
+          configurable: true,
+          get: function () {
+            if (cachedAudioB64 === null) {
+              cachedAudioB64 = rawBuf ? arrayBufferToBase64(rawBuf) : '';
+              rawBuf = null;
+            }
+            return cachedAudioB64;
+          },
+          set: function (nextVal) {
+            cachedAudioB64 = typeof nextVal === 'string' ? nextVal : '';
+            rawBuf = null;
+          }
+        });
+      }
+      return audioCopy;
+    }
     if (res.__ronaBlobBuffer instanceof ArrayBuffer) {
       return {
         dataBase64: arrayBufferToBase64(res.__ronaBlobBuffer),
@@ -178,30 +215,119 @@ export function buildRonaBootstrapScript(options: {
     }
   }
 
-  function sendRpc(method, params, signal) {
+  var LONG_VOICE_RPC_METHODS = new Set([
+    'voice.designVoice',
+    'voice.synthesizeCustomVoice',
+    'voice.speak',
+    'voice.previewSpeak',
+    'voice.importVoice',
+    'voice.pullElevenLabs',
+    'voice.exportVoiceToDownloads',
+    'voice.installModel',
+    'voice.downloadAndroidQwen3Model'
+  ]);
+
+  var LONG_HOST_RPC_METHODS = new Set([
+    'llm.chat',
+    'llm.vision',
+    'models.convertSdModel',
+    'models.downloadUpscaler',
+    'models.pickSdFile',
+    'modelHub.startDownload',
+    'modelHub.importExternalModelFile',
+    'modelHub.verifyModelIntegrity',
+    'aicore.downloadFeature',
+    'aicore.runPlayground',
+    'videos.installModelBundle',
+    'games.importZip',
+    'games.installPcRuntime',
+    'games.pickFolder',
+    'games.scanDevice',
+    'fs.pickAndPreviewMojibake',
+    'fs.repairMojibakeFolder',
+    'media.importZip',
+    'media.pickFiles',
+    'media.extractNestedZip',
+    'gallery.pick',
+    'groupChat.runTurn',
+    'memoryDocs.consolidateNow',
+    'memoryDocs.importDocument',
+    'workshop.consultCopilot',
+    'workshop.runCopilot',
+    'workshop.importCharacterFile',
+    'audio.listen',
+    'audio.speak',
+    'deviceSync.runManualSync',
+    'deviceSync.triggerPcRemoteUpdate'
+  ]);
+
+  function resolveRpcTimeoutMs(method, params, opts) {
+    var explicit = typeof opts === 'number'
+      ? opts
+      : (opts && typeof opts.timeoutMs === 'number' ? opts.timeoutMs : 0);
+    if (explicit > 0 && isFinite(explicit)) return Math.max(1000, explicit);
+    if (
+      params &&
+      typeof params === 'object' &&
+      typeof params.timeoutMs === 'number' &&
+      isFinite(params.timeoutMs) &&
+      params.timeoutMs > 0
+    ) {
+      return Math.max(5000, params.timeoutMs + 5000);
+    }
+    if (LONG_VOICE_RPC_METHODS.has(method)) return 240000;
+    if (LONG_HOST_RPC_METHODS.has(method)) return 300000;
+    return 30000;
+  }
+
+  function sendRpc(method, params, signal, opts) {
     if (signal && signal.aborted) {
       return Promise.reject(new DOMException('Aborted', 'AbortError'));
     }
     var requestId = nextId('rpc');
+    var timeoutMs = resolveRpcTimeoutMs(method, params, opts);
+    var transfer = opts && typeof opts === 'object' && Array.isArray(opts.transfer) ? opts.transfer : null;
     return new Promise(function (resolve, reject) {
-      var onAbort = function () {
+      var settled = false;
+      var timer = null;
+      var cleanup = function () {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (signal) signal.removeEventListener('abort', onAbort);
         pendingRpc.delete(requestId);
         activeProgressHandlers.delete(requestId);
+        cleanupPreviewObjectUrl(requestId);
+      };
+      var onAbort = function () {
+        if (settled) return;
+        settled = true;
+        cleanup();
         postToHost({ __ronaAbort: true, requestId: requestId });
         reject(new DOMException('Aborted', 'AbortError'));
       };
       if (signal) {
         signal.addEventListener('abort', onAbort, { once: true });
       }
+      timer = setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        postToHost({ __ronaAbort: true, requestId: requestId });
+        reject(new Error('요청 시간이 초과되었습니다: ' + method));
+      }, timeoutMs);
       pendingRpc.set(requestId, {
         resolve: function (val) {
-          if (signal) signal.removeEventListener('abort', onAbort);
-          activeProgressHandlers.delete(requestId);
+          if (settled) return;
+          settled = true;
+          cleanup();
           resolve(val);
         },
         reject: function (err) {
-          if (signal) signal.removeEventListener('abort', onAbort);
-          activeProgressHandlers.delete(requestId);
+          if (settled) return;
+          settled = true;
+          cleanup();
           reject(err);
         }
       });
@@ -210,8 +336,30 @@ export function buildRonaBootstrapScript(options: {
         requestId: requestId,
         method: method,
         params: params === undefined ? null : params
-      });
+      }, transfer);
     });
+  }
+
+  function sendVoiceRpc(method, payload) {
+    var clean = Object.assign({}, payload || {});
+    var sig = clean.signal;
+    var timeoutMs = typeof clean.timeoutMs === 'number' ? clean.timeoutMs : undefined;
+    delete clean.signal;
+    var transfer = null;
+    if (clean.wavBuffer instanceof ArrayBuffer) {
+      transfer = [clean.wavBuffer];
+    } else if (typeof clean.wavBase64 === 'string' && clean.wavBase64.length > 65536) {
+      var rawWavB64 = clean.wavBase64.startsWith('data:') && clean.wavBase64.indexOf(',') !== -1
+        ? clean.wavBase64.slice(clean.wavBase64.indexOf(',') + 1)
+        : clean.wavBase64;
+      var wavBuf = base64ToArrayBuffer(rawWavB64);
+      if (wavBuf) {
+        delete clean.wavBase64;
+        clean.wavBuffer = wavBuf;
+        transfer = [wavBuf];
+      }
+    }
+    return sendRpc(method, clean, sig, { timeoutMs: timeoutMs, transfer: transfer });
   }
 
   function createLlmStream(req) {
@@ -891,11 +1039,11 @@ export function buildRonaBootstrapScript(options: {
     voice: {
       getStatus: function () { return sendRpc('voice.getStatus'); },
       getCatalog: function () { return sendRpc('voice.getCatalog'); },
-      installModel: function (payload) { return sendRpc('voice.installModel', payload || {}); },
+      installModel: function (payload) { return sendVoiceRpc('voice.installModel', payload); },
       deleteModel: function (payload) { return sendRpc('voice.deleteModel', payload || {}); },
       cancelInstall: function (payload) { return sendRpc('voice.cancelInstall', payload || {}); },
       listVoiceBank: function () { return sendRpc('voice.listVoiceBank'); },
-      importVoice: function (payload) { return sendRpc('voice.importVoice', payload || {}); },
+      importVoice: function (payload) { return sendVoiceRpc('voice.importVoice', payload); },
       deleteVoice: function (voiceId) {
         var params = typeof voiceId === 'string' ? { voiceId: voiceId } : (voiceId || {});
         return sendRpc('voice.deleteVoice', params);
@@ -903,17 +1051,18 @@ export function buildRonaBootstrapScript(options: {
       renameVoice: function (payload) { return sendRpc('voice.renameVoice', payload || {}); },
       listElevenLabsVoices: function (params) { return sendRpc('voice.listElevenLabsVoices', params || {}); },
       listElevenLabsModels: function (params) { return sendRpc('voice.listElevenLabsModels', params || {}); },
-      pullElevenLabs: function (payload) { return sendRpc('voice.pullElevenLabs', payload || {}); },
-      exportVoiceToDownloads: function (params) { return sendRpc('voice.exportVoiceToDownloads', params || {}); },
+      pullElevenLabs: function (payload) { return sendVoiceRpc('voice.pullElevenLabs', payload); },
+      exportVoiceToDownloads: function (params) { return sendVoiceRpc('voice.exportVoiceToDownloads', params); },
       openVoicesFolder: function () { return sendRpc('voice.openVoicesFolder'); },
       getRouting: function () { return sendRpc('voice.getRouting'); },
       updateRouting: function (patch) { return sendRpc('voice.updateRouting', patch || {}); },
       getAndroidQwen3Status: function () { return sendRpc('voice.getAndroidQwen3Status'); },
-      downloadAndroidQwen3Model: function (payload) { return sendRpc('voice.downloadAndroidQwen3Model', payload || {}); },
+      downloadAndroidQwen3Model: function (payload) { return sendVoiceRpc('voice.downloadAndroidQwen3Model', payload); },
       deleteAndroidQwen3Model: function (payload) { return sendRpc('voice.deleteAndroidQwen3Model', payload || {}); },
-      designVoice: function (payload) { return sendRpc('voice.designVoice', payload || {}); },
-      synthesizeCustomVoice: function (payload) { return sendRpc('voice.synthesizeCustomVoice', payload || {}); },
-      previewSpeak: function (payload) { return sendRpc('voice.previewSpeak', payload || {}); },
+      designVoice: function (payload) { return sendVoiceRpc('voice.designVoice', payload); },
+      synthesizeCustomVoice: function (payload) { return sendVoiceRpc('voice.synthesizeCustomVoice', payload); },
+      previewSpeak: function (payload) { return sendVoiceRpc('voice.previewSpeak', payload); },
+      speak: function (payload) { return sendVoiceRpc('voice.speak', payload); },
       stopSpeak: function () { return sendRpc('voice.stopSpeak'); },
       listCharacters: function () { return sendRpc('voice.listCharacters'); },
       updateCharacterVoice: function (characterId, voiceProfile) {

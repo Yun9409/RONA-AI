@@ -255,7 +255,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
     flashNotice(
       usePc
         ? 'PC 한국어 음성 최적 구성을 적용했습니다 · Qwen3-TTS 1.7B · Qwen3-ASR'
-        : '모바일 한국어 음성 최적 구성을 적용했습니다 · Zipformer 한국어 · Supertonic-3'
+        : '모바일 한국어 음성 최적 구성을 적용했습니다 · Zipformer 한국어 · Qwen3-TTS'
     );
   };
 

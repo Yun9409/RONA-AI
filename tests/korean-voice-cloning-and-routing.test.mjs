@@ -166,7 +166,7 @@ describe('Stage 3: ML Kit 독립형 한국어 통합 음성 라우터 · 클로�
     assert.equal(optPc.voiceRouting?.sttProvider, 'pc_qwen3_asr');
     const optMob = buildKoreanOptimalVoicePatch(mlKitOffMobileSettings);
     assert.equal(optMob.voiceRouting?.sttProvider, 'ondevice_sherpa_zipformer_ko');
-    assert.equal(optMob.voiceRouting?.ttsProvider, 'ondevice_supertonic3_ko');
+    assert.equal(optMob.voiceRouting?.ttsProvider, 'ondevice_qwen3_tts_clone');
   });
 
   it('2) 외부 클라우드 API(isExternalCloudApiLlm === true) 활성 시 auto_korean_best가 127.0.0.1:48720으로 단 1건의 요청도 보내지 않는다', async () => {

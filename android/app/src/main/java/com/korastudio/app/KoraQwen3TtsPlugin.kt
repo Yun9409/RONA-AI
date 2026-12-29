@@ -93,6 +93,8 @@ class KoraQwen3TtsPlugin : Plugin() {
         totalMb = 0.0
 
         ioExecutor.execute {
+            var resolvedPayload: JSObject? = null
+            var rejectedMessage: String? = null
             try {
                 val engine = getEngine()
                 val spec = engine.downloadModel(
@@ -124,7 +126,6 @@ class KoraQwen3TtsPlugin : Plugin() {
                         }
                     }
                 )
-                downloadActive.set(false)
                 downloadModelId = spec.id
                 downloadPercent = 100
                 downloadPhase = "설치 완료"
@@ -134,10 +135,9 @@ class KoraQwen3TtsPlugin : Plugin() {
                     downloadPercent = 100,
                     downloadPhase = ""
                 )
-                call.resolve(toJsObject(statusJson))
+                resolvedPayload = toJsObject(statusJson)
             } catch (t: Throwable) {
                 val cancelled = downloadCancelFlag.get()
-                downloadActive.set(false)
                 downloadPhase = if (cancelled) "취소됨" else "오류"
                 val ev = JSObject()
                 ev.put("modelId", downloadModelId)
@@ -146,7 +146,14 @@ class KoraQwen3TtsPlugin : Plugin() {
                 ev.put("downloadedMB", downloadedMb)
                 ev.put("totalMB", totalMb)
                 notifyListeners("qwen3TtsDownloadProgress", ev)
-                call.reject(t.message ?: "Qwen3-TTS 모델 다운로드에 실패했습니다.")
+                rejectedMessage = t.message ?: "Qwen3-TTS 모델 다운로드에 실패했습니다."
+            } finally {
+                downloadActive.set(false)
+            }
+            if (resolvedPayload != null) {
+                call.resolve(resolvedPayload)
+            } else {
+                call.reject(rejectedMessage ?: "Qwen3-TTS 모델 다운로드에 실패했습니다.")
             }
         }
     }
@@ -154,7 +161,6 @@ class KoraQwen3TtsPlugin : Plugin() {
     @PluginMethod
     fun cancelDownload(call: PluginCall) {
         downloadCancelFlag.set(true)
-        downloadActive.set(false)
         downloadPhase = "취소 중"
         val res = JSObject()
         res.put("ok", true)
@@ -212,6 +218,19 @@ class KoraQwen3TtsPlugin : Plugin() {
         }
     }
 
+    private fun createSynthesisProgressListener(): KoraQwen3TtsEngine.SynthesisProgressListener {
+        return object : KoraQwen3TtsEngine.SynthesisProgressListener {
+            override fun onProgress(modelId: String, phase: String, elapsedSec: Int, detail: String) {
+                val ev = JSObject()
+                ev.put("modelId", modelId)
+                ev.put("phase", phase)
+                ev.put("elapsedSec", elapsedSec)
+                ev.put("detail", detail)
+                notifyListeners("qwen3TtsSynthesisProgress", ev)
+            }
+        }
+    }
+
     @PluginMethod
     fun synthesizeClone(call: PluginCall) {
         val text = call.getString("text")?.trim().orEmpty()
@@ -220,8 +239,10 @@ class KoraQwen3TtsPlugin : Plugin() {
         val voiceId = call.getString("voiceId")
         val referenceText = call.getString("referenceText") ?: call.getString("promptText")
         val speed = call.getDouble("speed", 1.0)?.toFloat() ?: 1.0f
+        val pitch = call.getDouble("pitch", 1.0)?.toFloat() ?: 1.0f
         val language = call.getString("language", "ko")
         val preferredModelId = call.getString("modelId")
+        val maxTokens = call.getInt("maxTokens")
 
         ioExecutor.execute {
             try {
@@ -233,7 +254,10 @@ class KoraQwen3TtsPlugin : Plugin() {
                     referenceText = referenceText,
                     speed = speed,
                     language = language,
-                    preferredModelId = preferredModelId
+                    preferredModelId = preferredModelId,
+                    maxTokens = maxTokens,
+                    progressListener = createSynthesisProgressListener(),
+                    pitch = pitch
                 )
                 val res = JSObject()
                 res.put("ok", true)
@@ -242,6 +266,9 @@ class KoraQwen3TtsPlugin : Plugin() {
                 res.put("sampleRate", out.sampleRate)
                 res.put("durationSec", out.durationSec)
                 res.put("modelId", out.modelId)
+                if (!out.resolvedRefPath.isNullOrBlank()) {
+                    res.put("referenceWavPath", out.resolvedRefPath)
+                }
                 call.resolve(res)
             } catch (t: Throwable) {
                 call.reject(t.message ?: "온디바이스 Qwen3-TTS 목소리 복제에 실패했습니다.")
@@ -254,7 +281,9 @@ class KoraQwen3TtsPlugin : Plugin() {
         val description = call.getString("description")?.trim().orEmpty()
         val text = call.getString("text")?.trim().orEmpty()
         val speed = call.getDouble("speed", 1.0)?.toFloat() ?: 1.0f
+        val pitch = call.getDouble("pitch", 1.0)?.toFloat() ?: 1.0f
         val language = call.getString("language", "ko")
+        val maxTokens = call.getInt("maxTokens")
 
         ioExecutor.execute {
             try {
@@ -262,7 +291,10 @@ class KoraQwen3TtsPlugin : Plugin() {
                     description = description,
                     text = text,
                     speed = speed,
-                    language = language
+                    language = language,
+                    maxTokens = maxTokens,
+                    progressListener = createSynthesisProgressListener(),
+                    pitch = pitch
                 )
                 val res = JSObject()
                 res.put("ok", true)
@@ -284,7 +316,9 @@ class KoraQwen3TtsPlugin : Plugin() {
         val instruction = call.getString("instruction")
         val text = call.getString("text")?.trim().orEmpty()
         val speed = call.getDouble("speed", 1.0)?.toFloat() ?: 1.0f
+        val pitch = call.getDouble("pitch", 1.0)?.toFloat() ?: 1.0f
         val language = call.getString("language", "ko")
+        val maxTokens = call.getInt("maxTokens")
 
         ioExecutor.execute {
             try {
@@ -293,7 +327,10 @@ class KoraQwen3TtsPlugin : Plugin() {
                     instruction = instruction,
                     text = text,
                     speed = speed,
-                    language = language
+                    language = language,
+                    maxTokens = maxTokens,
+                    progressListener = createSynthesisProgressListener(),
+                    pitch = pitch
                 )
                 val res = JSObject()
                 res.put("ok", true)

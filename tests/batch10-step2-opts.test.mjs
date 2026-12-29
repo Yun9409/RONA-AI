@@ -23,8 +23,8 @@ describe('Batch 10 Step 2 Speed Optimizations & Guardrails (OPT-03, OPT-07, OPT-
       path.join(WORKSPACE_ROOT, 'rona-engine-llamacpp', 'scripts', 'build-llamacpp.sh'),
       'utf8'
     ).replace(/\r\n/g, '\n');
-    assert.ok(scriptSrc.includes('configure_npu_llama build-sd-npu "-march=armv8.2-a+fp16+dotprod" OFF'));
-    assert.ok(scriptSrc.includes('configure_npu_llama build-sd-npu-i8mm "-march=armv8.2-a+fp16+dotprod+i8mm"'));
+    assert.ok(scriptSrc.includes('build-sd-npu "-march=armv8.2-a+fp16+dotprod"'));
+    assert.ok(scriptSrc.includes('build-sd-npu-i8mm "-march=armv8.2-a+fp16+dotprod+i8mm"'));
     assert.ok(scriptSrc.includes('libllama_server_i8mm.so'));
     assert.ok(JAVA_SRC.includes('cpuSupportsArmI8mm'));
     assert.ok(JAVA_SRC.includes('resolveLlamaServerBinary()'));

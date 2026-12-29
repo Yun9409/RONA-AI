@@ -8,6 +8,9 @@ import type {
   AuxiliaryEngineChoice,
   EngineSettings,
   LocalModel,
+  SttProviderChoice,
+  TtsProviderChoice,
+  VoiceRoutingConfig,
 } from '../types/studio';
 import { hasPcServerConfigured } from './pcServerClient';
 import { isExternalCloudApiLlm } from './pcServerRouting';
@@ -111,6 +114,23 @@ export function buildMobileOnlySettingsPatch(
     localLlms[0] ||
     null;
 
+  const prevVoice = settings.voiceRouting ?? DEFAULT_KOREAN_VOICE_ROUTING;
+  const mobileTtsProvider: TtsProviderChoice =
+    prevVoice.ttsProvider === 'elevenlabs_direct'
+      ? 'elevenlabs_direct'
+      : 'ondevice_qwen3_tts_clone';
+  const mobileSttProvider: SttProviderChoice =
+    !prevVoice.sttProvider ||
+    prevVoice.sttProvider === 'auto_korean_best' ||
+    prevVoice.sttProvider.startsWith('pc_')
+      ? 'ondevice_sherpa_zipformer_ko'
+      : prevVoice.sttProvider;
+  const mobileVoiceRouting: VoiceRoutingConfig = {
+    ...prevVoice,
+    ttsProvider: mobileTtsProvider,
+    sttProvider: mobileSttProvider,
+  };
+
   if (picked) {
     return {
       pcServerLlmActive: false,
@@ -118,6 +138,7 @@ export function buildMobileOnlySettingsPatch(
       activeLlmRuntime: isLiteRtLocalModel(picked) ? 'litert_native' : 'llama_native',
       activeLocalModelId: picked.id,
       imageBackend: 'sd',
+      voiceRouting: mobileVoiceRouting,
     };
   }
 
@@ -126,6 +147,7 @@ export function buildMobileOnlySettingsPatch(
     pcServerImageActive: false,
     activeLlmRuntime: 'aicore',
     imageBackend: 'sd',
+    voiceRouting: mobileVoiceRouting,
   };
 }
 
@@ -165,7 +187,7 @@ export function buildKoreanOptimalVoicePatch(settings: EngineSettings): Partial<
       enabled: true,
       koreanLanguageLock: true,
       sttProvider: usePc ? 'pc_qwen3_asr' : 'ondevice_sherpa_zipformer_ko',
-      ttsProvider: usePc ? 'auto_korean_best' : 'ondevice_supertonic3_ko',
+      ttsProvider: usePc ? 'pc_qwen3_tts_clone' : 'ondevice_qwen3_tts_clone',
       supertonicSteps: Math.max(4, Math.min(12, prevVoice.supertonicSteps || 6)),
     },
   };

@@ -623,25 +623,40 @@ export interface KoraQwen3TtsPlugin {
     referenceText?: string;
     promptText?: string;
     speed?: number;
+    pitch?: number;
     language?: string;
     modelId?: string;
+    maxTokens?: number;
   }): Promise<Qwen3TtsSynthesizeResult>;
   designVoice(options: {
     description: string;
     text: string;
     speed?: number;
+    pitch?: number;
     language?: string;
+    maxTokens?: number;
   }): Promise<Qwen3TtsSynthesizeResult>;
   synthesizeCustomVoice(options: {
     speaker: string;
     instruction?: string;
     text: string;
     speed?: number;
+    pitch?: number;
     language?: string;
+    maxTokens?: number;
   }): Promise<Qwen3TtsSynthesizeResult>;
   addListener?(
     eventName: 'qwen3TtsDownloadProgress',
     listenerFunc: (event: Qwen3TtsDownloadProgressEvent) => void
+  ): Promise<{ remove: () => Promise<void> }>;
+  addListener?(
+    eventName: 'qwen3TtsSynthesisProgress',
+    listenerFunc: (event: {
+      modelId?: string;
+      phase: string;
+      elapsedSec: number;
+      detail?: string;
+    }) => void
   ): Promise<{ remove: () => Promise<void> }>;
 }
 
@@ -1269,6 +1284,7 @@ export interface KoraOnDevicePlugin {
   saveVoiceWavToVisibleStorage?(options: {
     wavBase64: string;
     fileName: string;
+    voiceId?: string;
   }): Promise<{
     ok: boolean;
     fileName?: string;
@@ -2182,6 +2198,7 @@ export async function designOnDeviceQwen3Voice(options: {
   description: string;
   text: string;
   speed?: number;
+  pitch?: number;
   language?: string;
 }): Promise<Qwen3TtsSynthesizeResult> {
   if (!isNativeAndroidApp() || typeof KoraQwen3Tts.designVoice !== 'function') {
@@ -2195,6 +2212,7 @@ export async function synthesizeOnDeviceQwen3CustomVoice(options: {
   instruction?: string;
   text: string;
   speed?: number;
+  pitch?: number;
   language?: string;
 }): Promise<Qwen3TtsSynthesizeResult> {
   if (!isNativeAndroidApp() || typeof KoraQwen3Tts.synthesizeCustomVoice !== 'function') {

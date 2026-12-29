@@ -46,8 +46,8 @@ interface EngineSettingsViewProps {
   onDeletePersona: (id: string) => void;
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
   onExportBackup: () => void | Promise<void>;
-  onImportBackup: (jsonText: string) => { ok: boolean; error?: string } | void;
-  onClearHistory: (targets?: { solo?: boolean; group?: boolean; ltm?: boolean }) => void;
+  onImportBackup: (jsonText: string) => { ok: boolean; error?: string } | void | Promise<{ ok: boolean; error?: string } | void>;
+  onClearHistory: (targets?: { solo?: boolean; group?: boolean; ltm?: boolean }) => void | Promise<void>;
   onClearSavedTokens: () => void;
   onOpenChat: () => void;
   onOpenImageStudio: () => void;

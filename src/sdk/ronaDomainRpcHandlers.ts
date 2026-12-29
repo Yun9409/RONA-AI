@@ -72,14 +72,18 @@ import {
 } from '../utils/agentHubStore';
 import {
   base64ToArrayBuffer,
+  clearVoiceBankDeletion,
   conditionAudioArrayBuffer,
   deleteLocalVoiceBlob,
   getLocalVoiceBlob,
   listLocalVoiceBlobs,
   reconcileVoiceBankWithPcServer,
+  recordVoiceBankDeletion,
   registerConditionedVoice,
   renameLocalVoiceBlob,
+  saveLocalVoiceBlob,
   syncLocalVoiceBlobToPcServer,
+  type ConditionedReferenceAudio,
 } from '../utils/elevenLabsAudioConditioner';
 import { fetchElevenLabsAccountVoices } from '../utils/elevenLabsVoicesClient';
 import {
@@ -178,6 +182,7 @@ import {
   isNativeAndroidApp,
   KoraOnDevice,
   KoraQwen3Tts,
+  stopQwen3Tts,
   synthesizeOnDeviceQwen3CustomVoice,
   type PickedSdVaultFile,
   type Qwen3TtsStatusResult,
@@ -240,12 +245,14 @@ export interface DomainRpcHostDeps extends DomainRpcV15Deps {
   onDeleteModel?: (id: string) => void;
   onNavigate?: (target: RonaNavigationTarget) => void;
   onOpenMiniApp?: (extensionId: string) => boolean;
+  signal?: AbortSignal;
   isNativeAndroidOverride?: boolean;
   onDeviceQwen3VoiceOverride?: {
     designVoice?: (options: {
       description: string;
       text: string;
       speed?: number;
+      pitch?: number;
       language?: string;
     }) => Promise<{
       ok: boolean;
@@ -260,6 +267,7 @@ export interface DomainRpcHostDeps extends DomainRpcV15Deps {
       instruction?: string;
       text: string;
       speed?: number;
+      pitch?: number;
       language?: string;
     }) => Promise<{
       ok: boolean;
@@ -600,6 +608,214 @@ const androidQwen3DownloadState = {
   totalMB: 0,
 };
 
+const CANCEL_GRACE_WINDOW_MS = 3000;
+let sherpaCancelledAt = 0;
+let sherpaDownloadStartedAt = 0;
+let zonosCancelledAt = 0;
+let zonosDownloadStartedAt = 0;
+let qwen3CancelledAt = 0;
+let qwen3DownloadStartedAt = 0;
+let androidQwen3DownloadGen = 0;
+let androidQwen3DownloadInFlight: Promise<void> | null = null;
+
+function isStaleProgressAfterCancel(cancelledAt: number, startedAt: number, currentlyActive: boolean): boolean {
+  if (cancelledAt <= 0 || startedAt > cancelledAt) return false;
+  if (!currentlyActive && Date.now() - cancelledAt < CANCEL_GRACE_WINDOW_MS) return true;
+  return false;
+}
+
+function arrayBufferToBase64Chunked(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  }
+  const chunks: string[] = [];
+  const chunkSize = 8192;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    let part = '';
+    for (let j = 0; j < slice.length; j += 1) {
+      part += String.fromCharCode(slice[j]);
+    }
+    chunks.push(part);
+  }
+  return btoa(chunks.join(''));
+}
+
+function toSafeIsoTimestamp(raw: unknown): string {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0) return new Date(0).toISOString();
+    const d = new Date(raw);
+    return Number.isFinite(d.getTime()) ? d.toISOString() : new Date(0).toISOString();
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const asNum = Number(raw);
+    const d = Number.isFinite(asNum) ? new Date(asNum) : new Date(raw);
+    return Number.isFinite(d.getTime()) ? d.toISOString() : new Date(0).toISOString();
+  }
+  if (raw instanceof Date) {
+    return Number.isFinite(raw.getTime()) ? raw.toISOString() : new Date(0).toISOString();
+  }
+  return new Date(0).toISOString();
+}
+
+function buildPreconditionedReferenceFromWav(
+  wavBuf: ArrayBuffer,
+  wavBase64: string,
+  hint: { durationSec?: number; sampleRate?: number; waveformPeaks?: number[] }
+): ConditionedReferenceAudio | null {
+  if (wavBuf.byteLength < 44) return null;
+  const view = new DataView(wavBuf);
+  const tag = (off: number) =>
+    String.fromCharCode(
+      view.getUint8(off),
+      view.getUint8(off + 1),
+      view.getUint8(off + 2),
+      view.getUint8(off + 3)
+    );
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return null;
+
+  let audioFormat = 0;
+  let numChannels = 0;
+  let sampleRate = 0;
+  let bitsPerSample = 0;
+  let dataOffset = -1;
+  let dataSize = 0;
+
+  let offset = 12;
+  while (offset + 8 <= wavBuf.byteLength) {
+    const id = tag(offset);
+    const size = view.getUint32(offset + 4, true);
+    const start = offset + 8;
+    const end = Math.min(wavBuf.byteLength, start + size);
+    if (id === 'fmt ' && size >= 16 && start + 16 <= wavBuf.byteLength) {
+      audioFormat = view.getUint16(start, true);
+      numChannels = view.getUint16(start + 2, true);
+      sampleRate = view.getUint32(start + 4, true);
+      bitsPerSample = view.getUint16(start + 14, true);
+      if (audioFormat === 0xfffe && size >= 40 && start + 40 <= wavBuf.byteLength) {
+        audioFormat = view.getUint16(start + 24, true);
+      }
+    } else if (id === 'data') {
+      dataOffset = start;
+      dataSize = end - start;
+      break;
+    }
+    offset = start + size + (size % 2);
+  }
+
+  if (dataOffset < 0 || dataSize <= 0 || numChannels <= 0 || sampleRate <= 0 || bitsPerSample <= 0) {
+    return null;
+  }
+
+  const bytesPerSample = Math.max(1, Math.floor(bitsPerSample / 8));
+  const frameStride = bytesPerSample * numChannels;
+  const totalFrames = Math.floor(dataSize / frameStride);
+  const parsedDurationSec = totalFrames / sampleRate;
+  const resolvedDurationSec =
+    typeof hint.durationSec === 'number' && Number.isFinite(hint.durationSec) && hint.durationSec > 0
+      ? Number(hint.durationSec.toFixed(3))
+      : Number(parsedDurationSec.toFixed(3));
+  const resolvedSampleRate =
+    sampleRate || (typeof hint.sampleRate === 'number' && Number.isFinite(hint.sampleRate) ? hint.sampleRate : 24000);
+
+  let waveformPeaks: number[] =
+    Array.isArray(hint.waveformPeaks) && hint.waveformPeaks.length > 0
+      ? hint.waveformPeaks.filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+      : [];
+
+  if (waveformPeaks.length === 0 && audioFormat === 1 && bitsPerSample === 16 && totalFrames > 0) {
+    const bins = Math.min(64, totalFrames);
+    const step = totalFrames / bins;
+    waveformPeaks = [];
+    for (let i = 0; i < bins; i += 1) {
+      const s = Math.floor(i * step);
+      const e = Math.min(totalFrames, Math.max(s + 1, Math.floor((i + 1) * step)));
+      let maxAbs = 0;
+      const sampleStride = Math.max(1, Math.floor((e - s) / 128));
+      for (let j = s; j < e; j += sampleStride) {
+        const pos = dataOffset + j * frameStride;
+        if (pos + 2 <= wavBuf.byteLength) {
+          const v = Math.abs(view.getInt16(pos, true) / 32768);
+          if (v > maxAbs) maxAbs = v;
+        }
+      }
+      waveformPeaks.push(Number(maxAbs.toFixed(4)));
+    }
+  }
+
+  return {
+    wavBuffer: wavBuf,
+    wavBase64,
+    wav16kBase64: '',
+    blobUrl: '',
+    sampleRate: resolvedSampleRate,
+    durationSec: resolvedDurationSec,
+    originalDurationSec: resolvedDurationSec,
+    trimmedLeadingSec: 0,
+    trimmedTrailingSec: 0,
+    gainDb: 0,
+    peakLinear: 0.7,
+    waveformPeaks,
+  };
+}
+
+function bindAndroidQwen3Abort(signal: AbortSignal | undefined, isAndroid: boolean): () => void {
+  if (!signal || !isAndroid) return () => undefined;
+  const onAbort = () => {
+    void stopQwen3Tts();
+  };
+  if (signal.aborted) {
+    onAbort();
+    return () => undefined;
+  }
+  signal.addEventListener('abort', onAbort, { once: true });
+  return () => {
+    signal.removeEventListener('abort', onAbort);
+  };
+}
+
+function startAndroidQwen3DownloadAsync(modelId: string): { started: boolean; modelId: string } {
+  if (androidQwen3DownloadInFlight && androidQwen3DownloadState.active) {
+    return {
+      started: false,
+      modelId: androidQwen3DownloadState.modelId || modelId,
+    };
+  }
+  const gen = ++androidQwen3DownloadGen;
+  qwen3DownloadStartedAt = Date.now();
+  qwen3CancelledAt = 0;
+  androidQwen3DownloadState.active = true;
+  androidQwen3DownloadState.modelId = modelId;
+  androidQwen3DownloadState.percent = 0;
+  androidQwen3DownloadState.downloadedMB = 0;
+  androidQwen3DownloadState.totalMB = 0;
+  androidQwen3DownloadState.phase = 'Qwen3-TTS 모델 다운로드 준비 중';
+
+  const task = Promise.resolve()
+    .then(() => downloadQwen3TtsModel(modelId))
+    .then(() => {
+      if (gen !== androidQwen3DownloadGen) return;
+      androidQwen3DownloadState.active = false;
+      androidQwen3DownloadState.percent = 100;
+      androidQwen3DownloadState.phase = '';
+    })
+    .catch((err) => {
+      if (gen !== androidQwen3DownloadGen) return;
+      androidQwen3DownloadState.active = false;
+      const msg =
+        err instanceof Error ? err.message : '온디바이스 Qwen3-TTS 모델 설치에 실패했습니다.';
+      androidQwen3DownloadState.phase = msg;
+    })
+    .finally(() => {
+      if (androidQwen3DownloadInFlight === task) {
+        androidQwen3DownloadInFlight = null;
+      }
+    });
+  androidQwen3DownloadInFlight = task;
+  return { started: true, modelId };
+}
+
 function isAndroidQwen3ModelId(rawId: string): boolean {
   const clean = (rawId || '').trim().toLowerCase();
   return (
@@ -613,16 +829,21 @@ function isAndroidQwen3ModelId(rawId: string): boolean {
 
 function toRonaAndroidQwen3Status(raw: Qwen3TtsStatusResult | null): RonaAndroidQwen3TtsStatus | null {
   if (!raw) return null;
-  const activeDl = raw.activeDownload?.active
-    ? {
-        active: true,
-        modelId: raw.activeDownload.modelId || androidQwen3DownloadState.modelId,
-        percent: Number(raw.activeDownload.percent) || 0,
-        phase: raw.activeDownload.phase || '',
-        downloadedMB: Number(raw.activeDownload.downloadedMB) || 0,
-        totalMB: Number(raw.activeDownload.totalMB) || 0,
-      }
-    : { ...androidQwen3DownloadState };
+  const suppressNativeGhost =
+    qwen3CancelledAt > 0 &&
+    qwen3DownloadStartedAt <= qwen3CancelledAt &&
+    Date.now() - qwen3CancelledAt < CANCEL_GRACE_WINDOW_MS;
+  const activeDl =
+    raw.activeDownload?.active && !suppressNativeGhost
+      ? {
+          active: true,
+          modelId: raw.activeDownload.modelId || androidQwen3DownloadState.modelId,
+          percent: Number(raw.activeDownload.percent) || 0,
+          phase: raw.activeDownload.phase || '',
+          downloadedMB: Number(raw.activeDownload.downloadedMB) || 0,
+          totalMB: Number(raw.activeDownload.totalMB) || 0,
+        }
+      : { ...androidQwen3DownloadState };
   return {
     available: Boolean(raw.available),
     binaryReady: Boolean(raw.binaryReady),
@@ -655,39 +876,107 @@ function toRonaAndroidQwen3Status(raw: Qwen3TtsStatusResult | null): RonaAndroid
   };
 }
 
-let sherpaProgressListenerAttached = false;
+let sherpaListenerState: 'idle' | 'attaching' | 'attached' = 'idle';
+let zonosListenerState: 'idle' | 'attaching' | 'attached' = 'idle';
+let qwen3ListenerState: 'idle' | 'attaching' | 'attached' = 'idle';
+
 function ensureSherpaProgressListener(): void {
-  if (sherpaProgressListenerAttached) return;
-  if (!isNativeAndroidApp() || typeof KoraOnDevice.addListener !== 'function') return;
-  sherpaProgressListenerAttached = true;
-  void KoraOnDevice.addListener('sherpaVoiceDownloadProgress', (ev) => {
-    androidVoiceDownloadState.modelId = ev.modelId || null;
-    androidVoiceDownloadState.percent = Number(ev.percent) || 0;
-    androidVoiceDownloadState.phase = ev.phase || '';
-    androidVoiceDownloadState.active = ev.phase !== 'completed' && ev.phase !== 'cancelled' && ev.phase !== 'error';
-  }).catch(() => {
-    sherpaProgressListenerAttached = false;
-  });
-  void KoraOnDevice.addListener('zonosVoiceDownloadProgress', (ev) => {
-    androidZonosDownloadState.percent = Number(ev.percent) || 0;
-    androidZonosDownloadState.phase = ev.phase || '';
-    androidZonosDownloadState.active =
-      ev.percent < 100 && ev.phase !== 'completed' && ev.phase !== 'cancelled' && ev.phase !== 'error' && !String(ev.phase || '').includes('완료');
-  }).catch(() => undefined);
-  if (typeof KoraQwen3Tts.addListener === 'function') {
-    void KoraQwen3Tts.addListener('qwen3TtsDownloadProgress', (ev) => {
-      androidQwen3DownloadState.modelId = ev.modelId || '';
-      androidQwen3DownloadState.percent = Number(ev.percent) || 0;
-      androidQwen3DownloadState.phase = ev.phase || '';
-      androidQwen3DownloadState.downloadedMB = Number(ev.downloadedMB) || 0;
-      androidQwen3DownloadState.totalMB = Number(ev.totalMB) || 0;
-      androidQwen3DownloadState.active =
-        ev.percent < 100 &&
-        ev.phase !== 'completed' &&
-        ev.phase !== 'cancelled' &&
-        ev.phase !== 'error' &&
-        !String(ev.phase || '').includes('완료');
-    }).catch(() => undefined);
+  if (!isNativeAndroidApp()) return;
+
+  if (typeof KoraOnDevice.addListener === 'function') {
+    if (sherpaListenerState === 'idle') {
+      sherpaListenerState = 'attaching';
+      try {
+        void Promise.resolve(
+          KoraOnDevice.addListener('sherpaVoiceDownloadProgress', (ev) => {
+            if (isStaleProgressAfterCancel(sherpaCancelledAt, sherpaDownloadStartedAt, androidVoiceDownloadState.active)) {
+              return;
+            }
+            const phase = ev.phase || '';
+            const isTerminal = phase === 'completed' || phase === 'cancelled' || phase === 'error';
+            androidVoiceDownloadState.modelId = ev.modelId || null;
+            androidVoiceDownloadState.percent = Number(ev.percent) || 0;
+            androidVoiceDownloadState.phase = phase;
+            androidVoiceDownloadState.active = !isTerminal;
+          })
+        )
+          .then(() => {
+            sherpaListenerState = 'attached';
+          })
+          .catch(() => {
+            sherpaListenerState = 'idle';
+          });
+      } catch {
+        sherpaListenerState = 'idle';
+      }
+    }
+
+    if (zonosListenerState === 'idle') {
+      zonosListenerState = 'attaching';
+      try {
+        void Promise.resolve(
+          KoraOnDevice.addListener('zonosVoiceDownloadProgress', (ev) => {
+            if (isStaleProgressAfterCancel(zonosCancelledAt, zonosDownloadStartedAt, androidZonosDownloadState.active)) {
+              return;
+            }
+            const phase = ev.phase || '';
+            const pct = Number(ev.percent) || 0;
+            const isTerminal =
+              pct >= 100 ||
+              phase === 'completed' ||
+              phase === 'cancelled' ||
+              phase === 'error' ||
+              String(phase).includes('완료');
+            androidZonosDownloadState.percent = pct;
+            androidZonosDownloadState.phase = phase;
+            androidZonosDownloadState.active = !isTerminal;
+          })
+        )
+          .then(() => {
+            zonosListenerState = 'attached';
+          })
+          .catch(() => {
+            zonosListenerState = 'idle';
+          });
+      } catch {
+        zonosListenerState = 'idle';
+      }
+    }
+  }
+
+  if (typeof KoraQwen3Tts.addListener === 'function' && qwen3ListenerState === 'idle') {
+    qwen3ListenerState = 'attaching';
+    try {
+      void Promise.resolve(
+        KoraQwen3Tts.addListener('qwen3TtsDownloadProgress', (ev) => {
+          if (isStaleProgressAfterCancel(qwen3CancelledAt, qwen3DownloadStartedAt, androidQwen3DownloadState.active)) {
+            return;
+          }
+          const phase = ev.phase || '';
+          const pct = Number(ev.percent) || 0;
+          const isTerminal =
+            pct >= 100 ||
+            phase === 'completed' ||
+            phase === 'cancelled' ||
+            phase === 'error' ||
+            String(phase).includes('완료');
+          androidQwen3DownloadState.modelId = ev.modelId || '';
+          androidQwen3DownloadState.percent = pct;
+          androidQwen3DownloadState.phase = phase;
+          androidQwen3DownloadState.downloadedMB = Number(ev.downloadedMB) || 0;
+          androidQwen3DownloadState.totalMB = Number(ev.totalMB) || 0;
+          androidQwen3DownloadState.active = !isTerminal;
+        })
+      )
+        .then(() => {
+          qwen3ListenerState = 'attached';
+        })
+        .catch(() => {
+          qwen3ListenerState = 'idle';
+        });
+    } catch {
+      qwen3ListenerState = 'idle';
+    }
   }
 }
 
@@ -886,6 +1175,7 @@ export async function handleDomainExtensionRpc(
   // ==================== VOICE STUDIO RPCs ====================
   if (method.startsWith('voice.')) {
     ensureSherpaProgressListener();
+    const signal = deps.signal;
     const settings = deps.getSettings();
     const isAndroid = deps.isNativeAndroidOverride ?? isNativeAndroidApp();
     const pcConfigured = hasPcServerConfigured(settings);
@@ -1086,26 +1376,25 @@ export async function handleDomainExtensionRpc(
             result: { ok: false, error: '안드로이드 앱에서만 온디바이스 Qwen3-TTS 모델을 설치할 수 있습니다.' },
           };
         }
-        const modelId = String(params.modelId || 'qwen3-tts-0.6b-base').trim();
-        androidQwen3DownloadState.active = true;
-        androidQwen3DownloadState.modelId = modelId;
-        androidQwen3DownloadState.percent = 0;
-        androidQwen3DownloadState.phase = 'Qwen3-TTS 모델 다운로드 준비 중';
-        try {
-          const st = await downloadQwen3TtsModel(modelId);
-          return { handled: true, result: { ok: true, status: toRonaAndroidQwen3Status(st) } };
-        } catch (err) {
+        if (typeof KoraQwen3Tts.downloadModel !== 'function') {
           return {
             handled: true,
-            result: {
-              ok: false,
-              error: err instanceof Error ? err.message : '온디바이스 Qwen3-TTS 모델 설치에 실패했습니다.',
-            },
+            result: { ok: false, error: '안드로이드 기기에서만 온디바이스 Qwen3-TTS 모델을 설치할 수 있습니다.' },
           };
-        } finally {
-          androidQwen3DownloadState.active = false;
-          androidQwen3DownloadState.phase = '';
         }
+        const modelId = String(params.modelId || 'qwen3-tts-0.6b-base').trim();
+        const { started, modelId: activeModelId } = startAndroidQwen3DownloadAsync(modelId);
+        const qwen3Snap = toRonaAndroidQwen3Status(await getQwen3TtsStatus().catch(() => null));
+        return {
+          handled: true,
+          result: {
+            ok: true,
+            accepted: true,
+            started,
+            modelId: activeModelId,
+            status: qwen3Snap,
+          },
+        };
       }
 
       case 'voice.deleteAndroidQwen3Model': {
@@ -1175,33 +1464,29 @@ export async function handleDomainExtensionRpc(
           return { handled: true, result: { ok: false, error: '설치할 모델 ID가 필요합니다.' } };
         }
         if (isAndroidQwen3ModelId(modelId)) {
-          androidQwen3DownloadState.active = true;
-          androidQwen3DownloadState.modelId = modelId;
-          androidQwen3DownloadState.percent = 0;
-          androidQwen3DownloadState.phase = 'Qwen3-TTS 모델 다운로드 준비 중';
-          try {
-            const qSt = await downloadQwen3TtsModel(modelId);
+          if (typeof KoraQwen3Tts.downloadModel !== 'function') {
             return {
               handled: true,
-              result: {
-                ok: true,
-                androidQwen3Tts: toRonaAndroidQwen3Status(qSt),
-              },
+              result: { ok: false, error: '안드로이드 기기에서만 온디바이스 Qwen3-TTS 모델을 설치할 수 있습니다.' },
             };
-          } catch (err) {
-            return {
-              handled: true,
-              result: {
-                ok: false,
-                error: err instanceof Error ? err.message : '온디바이스 Qwen3-TTS 모델 설치에 실패했습니다.',
-              },
-            };
-          } finally {
-            androidQwen3DownloadState.active = false;
-            androidQwen3DownloadState.phase = '';
           }
+          const { started, modelId: activeModelId } = startAndroidQwen3DownloadAsync(modelId);
+          const qwen3Snap = toRonaAndroidQwen3Status(await getQwen3TtsStatus().catch(() => null));
+          return {
+            handled: true,
+            result: {
+              ok: true,
+              accepted: true,
+              started,
+              modelId: activeModelId,
+              androidQwen3Tts: qwen3Snap,
+              status: qwen3Snap,
+            },
+          };
         }
         if (modelId === 'zonos3-mini' || modelId === 'tts-zonos3-mini') {
+          zonosDownloadStartedAt = Date.now();
+          zonosCancelledAt = 0;
           androidZonosDownloadState.active = true;
           androidZonosDownloadState.percent = 0;
           androidZonosDownloadState.phase = 'ZONOS3-Mini 모델 다운로드 준비 중...';
@@ -1221,6 +1506,8 @@ export async function handleDomainExtensionRpc(
             androidZonosDownloadState.phase = '';
           }
         }
+        sherpaDownloadStartedAt = Date.now();
+        sherpaCancelledAt = 0;
         androidVoiceDownloadState.active = true;
         androidVoiceDownloadState.modelId = modelId;
         androidVoiceDownloadState.percent = 0;
@@ -1311,13 +1598,36 @@ export async function handleDomainExtensionRpc(
           return { handled: true, result: { ok: true, status: st } };
         }
         if (isAndroid) {
+          androidQwen3DownloadGen += 1;
+          const cancelledAt = Date.now();
+          sherpaCancelledAt = cancelledAt;
+          zonosCancelledAt = cancelledAt;
+          qwen3CancelledAt = cancelledAt;
+          androidVoiceDownloadState.active = false;
+          androidVoiceDownloadState.modelId = null;
+          androidVoiceDownloadState.percent = 0;
+          androidVoiceDownloadState.phase = '';
+          androidZonosDownloadState.active = false;
+          androidZonosDownloadState.percent = 0;
+          androidZonosDownloadState.phase = '';
+          androidQwen3DownloadState.active = false;
+          androidQwen3DownloadState.modelId = '';
+          androidQwen3DownloadState.percent = 0;
+          androidQwen3DownloadState.downloadedMB = 0;
+          androidQwen3DownloadState.totalMB = 0;
+          androidQwen3DownloadState.phase = '';
           await Promise.all([
             cancelSherpaVoiceDownload().catch(() => undefined),
             cancelZonosVoiceDownload().catch(() => undefined),
             cancelQwen3TtsDownload().catch(() => undefined),
           ]);
+          const postCancelledAt = Date.now();
+          sherpaCancelledAt = postCancelledAt;
+          zonosCancelledAt = postCancelledAt;
+          qwen3CancelledAt = postCancelledAt;
           androidVoiceDownloadState.active = false;
           androidVoiceDownloadState.modelId = null;
+          androidVoiceDownloadState.phase = '';
           androidZonosDownloadState.active = false;
           androidZonosDownloadState.phase = '';
           androidQwen3DownloadState.active = false;
@@ -1359,7 +1669,7 @@ export async function handleDomainExtensionRpc(
           sampleRate: lv.sampleRate,
           sourceFileName: lv.fileName,
           savedFilePath: lv.savedFilePath,
-          createdAt: new Date(lv.createdAt).toISOString(),
+          createdAt: toSafeIsoTimestamp(lv.createdAt),
           syncedToPc: Boolean(lv.pcVoiceBankId),
           pcVoiceId: lv.pcVoiceBankId,
           elevenLabsVoiceId: lv.elevenLabsVoiceId,
@@ -1393,6 +1703,9 @@ export async function handleDomainExtensionRpc(
       }
 
       case 'voice.importVoice': {
+        if (signal?.aborted) {
+          return { handled: true, result: { ok: false, cancelled: true, error: '보이스 등록이 취소되었습니다.' } };
+        }
         if (typeof params.localVoiceId === 'string' && params.localVoiceId && params.syncToPc) {
           if (!pcAllowed) {
             return { handled: true, result: { ok: false, error: 'PC 서버에 연결되어 있지 않습니다.' } };
@@ -1417,37 +1730,74 @@ export async function handleDomainExtensionRpc(
           };
         }
 
-        const wavBase64 = typeof params.wavBase64 === 'string' ? params.wavBase64 : '';
-        if (!wavBase64) {
+        const incomingBuffer = params.wavBuffer instanceof ArrayBuffer ? params.wavBuffer : null;
+        const incomingBase64 = typeof params.wavBase64 === 'string' ? params.wavBase64 : '';
+        if (!incomingBuffer && !incomingBase64) {
           return { handled: true, result: { ok: false, error: '등록할 WAV 오디오 데이터가 없습니다.' } };
         }
-        const wavBuf = base64ToArrayBuffer(wavBase64);
+        const wavBuf = incomingBuffer ?? base64ToArrayBuffer(incomingBase64);
+        const cleanInputBase64 = incomingBase64
+          ? (incomingBase64.includes(',') ? incomingBase64.slice(incomingBase64.indexOf(',') + 1) : incomingBase64)
+          : '';
         const rawSourceName = String(params.sourceFileName || params.name || 'voice.wav');
-        const conditioned = await conditionAudioArrayBuffer(wavBuf, {
-          fileName: rawSourceName,
-          mimeType: 'audio/wav',
-        });
+        const alreadyConditioned =
+          params.alreadyConditioned === true || params.skipConditioning === true;
+        let conditioned: ConditionedReferenceAudio | null = null;
+        if (alreadyConditioned) {
+          const b64ForPreconditioned = cleanInputBase64 || arrayBufferToBase64Chunked(wavBuf);
+          conditioned = buildPreconditionedReferenceFromWav(wavBuf, b64ForPreconditioned, {
+            durationSec: typeof params.durationSec === 'number' ? params.durationSec : undefined,
+            sampleRate: typeof params.sampleRate === 'number' ? params.sampleRate : undefined,
+            waveformPeaks: Array.isArray(params.waveformPeaks)
+              ? (params.waveformPeaks as number[])
+              : undefined,
+          });
+        }
+        if (!conditioned) {
+          conditioned = await conditionAudioArrayBuffer(wavBuf, {
+            fileName: rawSourceName,
+            mimeType: 'audio/wav',
+          });
+        }
+        if (signal?.aborted) {
+          if (conditioned.blobUrl) {
+            try {
+              URL.revokeObjectURL(conditioned.blobUrl);
+            } catch {}
+          }
+          return { handled: true, result: { ok: false, cancelled: true, error: '보이스 등록이 취소되었습니다.' } };
+        }
         const safeWavName = `${rawSourceName.replace(/\.[^.]+$/, '').replace(/[^\w\uAC00-\uD7A3.-]+/g, '_') || 'voice'}.wav`;
-        let savedFilePath: string | undefined;
+        const preassignedVoiceId =
+          typeof params.voiceId === 'string' && params.voiceId.trim()
+            ? params.voiceId.trim()
+            : `lv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+        let visibleSavedPath: string | undefined;
+        let vaultPath: string | undefined;
         let registered: Awaited<ReturnType<typeof registerConditionedVoice>>;
         try {
           if (isAndroid && typeof KoraOnDevice.saveVoiceWavToVisibleStorage === 'function') {
             const savedRes = await KoraOnDevice.saveVoiceWavToVisibleStorage({
               wavBase64: conditioned.wavBase64,
               fileName: safeWavName,
+              voiceId: preassignedVoiceId,
             }).catch(() => null);
-            if (savedRes?.ok && savedRes.savedFilePath) {
-              savedFilePath = savedRes.savedFilePath;
+            if (savedRes?.ok) {
+              if (savedRes.vaultPath) vaultPath = savedRes.vaultPath;
+              if (savedRes.savedFilePath) visibleSavedPath = savedRes.savedFilePath;
             }
           }
+          const effectiveLocalPath = vaultPath || visibleSavedPath;
           registered = await registerConditionedVoice({
             settings,
             conditioned,
             name: String(params.name || '새 보이스'),
             fileName: safeWavName,
             promptText: typeof params.promptText === 'string' ? params.promptText : '',
-            savedFilePath,
-            syncToPcIfConnected: params.syncToPc !== false,
+            savedFilePath: effectiveLocalPath,
+            ...(vaultPath ? { vaultPath } : {}),
+            ...(alreadyConditioned ? { alreadyConditioned: true } : {}),
+            syncToPcIfConnected: typeof params.syncToPc === 'boolean' ? params.syncToPc : undefined,
           });
         } finally {
           if (conditioned.blobUrl) {
@@ -1457,7 +1807,11 @@ export async function handleDomainExtensionRpc(
           }
         }
         const resolvedSavedPath =
-          registered.pcEntry?.savedFilePath || registered.pcEntry?.wavFile || savedFilePath || registered.localRecord.savedFilePath;
+          registered.pcEntry?.savedFilePath ||
+          registered.pcEntry?.wavFile ||
+          vaultPath ||
+          visibleSavedPath ||
+          registered.localRecord.savedFilePath;
         return {
           handled: true,
           result: {
@@ -1465,6 +1819,7 @@ export async function handleDomainExtensionRpc(
             localId: registered.localRecord.id,
             pcVoiceId: registered.pcEntry?.id,
             savedFilePath: resolvedSavedPath,
+            ...(vaultPath ? { vaultPath } : {}),
             entry: {
               id: registered.pcEntry?.id || registered.localRecord.id,
               name: registered.pcEntry?.name || registered.localRecord.name,
@@ -1484,6 +1839,11 @@ export async function handleDomainExtensionRpc(
         const localsBefore = await listLocalVoiceBlobs().catch(() => []);
         const matchedLocal = localsBefore.find((lv) => lv.id === voiceId || lv.pcVoiceBankId === voiceId);
         const effectivePcVoiceId = matchedLocal?.pcVoiceBankId || voiceId;
+        let pcDeleted = false;
+        let pcDeleteError = '';
+        let localDeleted = false;
+        const deletedLocalIds = new Set<string>();
+
         if (target === 'pc' || target === 'both') {
           if (!pcAllowed || !hasPcServerConfigured(settings)) {
             if (target === 'pc') {
@@ -1492,37 +1852,54 @@ export async function handleDomainExtensionRpc(
                 result: { ok: false, error: 'PC 서버에 연결되어 있지 않아 삭제할 수 없습니다.' },
               };
             }
+            pcDeleteError = 'PC 서버에 연결되어 있지 않아 기기 사본만 삭제했습니다.';
           } else {
             try {
               const delRes = await deletePcVoiceBankEntry(settings, effectivePcVoiceId);
-              if (!delRes?.ok && target === 'pc') {
+              if (delRes?.ok) {
+                pcDeleted = true;
+              } else if (target === 'pc') {
                 return {
                   handled: true,
                   result: { ok: false, error: 'PC 서버에서 목소리를 삭제하지 못했습니다.' },
                 };
+              } else {
+                pcDeleteError = 'PC 서버에서 목소리를 삭제하지 못했습니다.';
               }
             } catch (err) {
               const raw = err instanceof Error ? err.message : String(err);
               const isNotFound = /404|not\s*found|찾을 수 없|존재하지/i.test(raw);
-              if (!isNotFound || target === 'pc') {
-                const isConnErr =
-                  /연결|초과|timeout|fetch|network|abort|failed to fetch|econn/i.test(raw);
+              const isConnErr =
+                /연결|초과|timeout|fetch|network|abort|failed to fetch|econn/i.test(raw);
+              const friendlyErr = isConnErr
+                ? 'PC 서버에 연결되어 있지 않아 삭제할 수 없습니다.'
+                : raw || 'PC 서버 목소리 삭제에 실패했습니다.';
+              if (isNotFound && target === 'both') {
+                pcDeleted = true;
+              } else if (target === 'pc') {
                 return {
                   handled: true,
-                  result: {
-                    ok: false,
-                    error: isConnErr
-                      ? 'PC 서버에 연결되어 있지 않아 삭제할 수 없습니다.'
-                      : raw || 'PC 서버 목소리 삭제에 실패했습니다.',
-                  },
+                  result: { ok: false, error: friendlyErr },
                 };
+              } else {
+                // target === 'both': do NOT abort before deleting the local device copy
+                pcDeleteError = friendlyErr;
               }
             }
           }
         }
+
         if (target === 'local' || target === 'both') {
           try {
-            await deleteLocalVoiceBlob(matchedLocal?.id || voiceId);
+            if (matchedLocal) {
+              await deleteLocalVoiceBlob(matchedLocal.id);
+              deletedLocalIds.add(matchedLocal.id);
+              localDeleted = true;
+            } else if (target === 'local') {
+              await deleteLocalVoiceBlob(voiceId);
+              deletedLocalIds.add(voiceId);
+              localDeleted = true;
+            }
           } catch (err) {
             return {
               handled: true,
@@ -1536,6 +1913,7 @@ export async function handleDomainExtensionRpc(
             };
           }
         }
+
         // PC 보이스 삭제 시 동일 PC ID에 연결된 로컬 복사본도 함께 정리해 reconcile 시 좀비 부활 방지
         if (target === 'pc' || target === 'both') {
           try {
@@ -1547,13 +1925,113 @@ export async function handleDomainExtensionRpc(
                 lv.pcVoiceBankId === effectivePcVoiceId
               ) {
                 await deleteLocalVoiceBlob(lv.id).catch(() => undefined);
+                deletedLocalIds.add(lv.id);
+                localDeleted = true;
               }
             }
           } catch {
             // ignore secondary local cleanup errors
           }
         }
-        return { handled: true, result: { ok: true } };
+
+        // If target === 'both' had NO local copy at all and PC deletion failed, report explicit failure.
+        if (target === 'both' && !pcDeleted && !localDeleted && pcDeleteError) {
+          return {
+            handled: true,
+            result: {
+              ok: false,
+              localDeleted: false,
+              pcDeleted: false,
+              error: pcDeleteError,
+            },
+          };
+        }
+
+        // Record tombstones so deleted voices cannot revive during PC/device reconciliation
+        const tombstoneIds = new Set<string>([voiceId]);
+        if (matchedLocal?.id) tombstoneIds.add(matchedLocal.id);
+        if (effectivePcVoiceId && (target === 'pc' || target === 'both')) {
+          tombstoneIds.add(effectivePcVoiceId);
+        }
+        for (const id of deletedLocalIds) tombstoneIds.add(id);
+        for (const id of tombstoneIds) {
+          if (id) {
+            try {
+              recordVoiceBankDeletion(id);
+            } catch {
+              // Ignore tombstone persistence errors
+            }
+          }
+        }
+
+        // Clear dangling voice references across ALL characters (not just the currently selected character)
+        if (deps.onUpdateCharacter) {
+          for (const ch of deps.getCharacters()) {
+            const vp = ch.voiceProfile;
+            if (!vp) continue;
+            const matchesPc =
+              Boolean(vp.voiceBankId) &&
+              (vp.voiceBankId === voiceId ||
+                vp.voiceBankId === effectivePcVoiceId ||
+                (matchedLocal?.pcVoiceBankId ? vp.voiceBankId === matchedLocal.pcVoiceBankId : false));
+            const localBlobId = vp.localVoiceBlobId;
+            const matchesLocal =
+              typeof localBlobId === 'string' &&
+              localBlobId.length > 0 &&
+              (localBlobId === voiceId ||
+                (matchedLocal?.id ? localBlobId === matchedLocal.id : false) ||
+                deletedLocalIds.has(localBlobId));
+            if (!matchesPc && !matchesLocal) continue;
+
+            const nextVp: CharacterVoiceProfile = { ...vp };
+            let changed = false;
+            if (target === 'both') {
+              if (nextVp.voiceBankId !== undefined) {
+                nextVp.voiceBankId = undefined;
+                changed = true;
+              }
+              if (nextVp.localVoiceBlobId !== undefined) {
+                nextVp.localVoiceBlobId = undefined;
+                changed = true;
+              }
+            } else if (target === 'local') {
+              if (matchesLocal && nextVp.localVoiceBlobId !== undefined) {
+                nextVp.localVoiceBlobId = undefined;
+                changed = true;
+              }
+            } else if (target === 'pc') {
+              if (matchesPc && nextVp.voiceBankId !== undefined) {
+                nextVp.voiceBankId = undefined;
+                changed = true;
+              }
+            }
+            if (changed) {
+              if (!nextVp.voiceBankId && !nextVp.localVoiceBlobId && nextVp.mode === 'cloned_voice') {
+                nextVp.sampleLabel = undefined;
+              }
+              deps.onUpdateCharacter({
+                ...ch,
+                voiceProfile: nextVp,
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          }
+        }
+
+        if (target === 'both' && pcDeleteError && localDeleted) {
+          return {
+            handled: true,
+            result: {
+              ok: true,
+              partial: true,
+              localDeleted: true,
+              pcDeleted: false,
+              pcError: pcDeleteError,
+              message: '기기 저장 목소리를 삭제했습니다. PC 서버 연결 시 동기화됩니다.',
+            },
+          };
+        }
+        return { handled: true, result: { ok: true, localDeleted, pcDeleted } };
       }
 
       case 'voice.renameVoice': {
@@ -1601,6 +2079,9 @@ export async function handleDomainExtensionRpc(
       }
 
       case 'voice.pullElevenLabs': {
+        if (signal?.aborted) {
+          return { handled: true, result: { ok: false, cancelled: true, error: '보이스 가져오기가 취소되었습니다.' } };
+        }
         const routing = getEffectiveVoiceRouting(settings);
         const apiKey = String(params.apiKey || routing.elevenLabsApiKey || '').trim();
         const historyItemId = typeof params.historyItemId === 'string' ? params.historyItemId.trim() : '';
@@ -1615,33 +2096,91 @@ export async function handleDomainExtensionRpc(
         }
         if (pcAllowed) {
           try {
-            const res = await pullElevenLabsVoiceToPcServer(settings, {
-              apiKey,
-              historyItemId: historyItemId || undefined,
-              voiceId: voiceId || undefined,
-              sampleId: requestedSampleId || undefined,
-              name,
-              promptText: typeof params.promptText === 'string' && params.promptText.trim() ? params.promptText.trim() : undefined,
-              language: 'ko',
-            });
+            const res = await pullElevenLabsVoiceToPcServer(
+              settings,
+              {
+                apiKey,
+                historyItemId: historyItemId || undefined,
+                voiceId: voiceId || undefined,
+                sampleId: requestedSampleId || undefined,
+                name,
+                promptText: typeof params.promptText === 'string' && params.promptText.trim() ? params.promptText.trim() : undefined,
+                language: 'ko',
+              },
+              signal
+            );
             if (res.ok && res.voice) {
-              const savedPath = res.voice.savedFilePath || res.voice.wavFile || undefined;
+              const pcVoice = res.voice;
+              const pcSavedPath = pcVoice.savedFilePath || pcVoice.wavFile || undefined;
+              let localId: string | undefined;
+              let localVaultPath: string | undefined;
+              let localVisiblePath: string | undefined;
+              try {
+                const fetched = await fetchPcVoiceBankAudioBase64(settings, pcVoice.id, signal).catch(() => null);
+                if (fetched?.base64 && !signal?.aborted) {
+                  const safePullName = `${(pcVoice.name || pcVoice.id).replace(/[^\w\uAC00-\uD7A3.-]+/g, '_') || 'voice'}.wav`;
+                  const localRecordId = `pc_${pcVoice.id}`;
+                  if (isAndroid && typeof KoraOnDevice.saveVoiceWavToVisibleStorage === 'function') {
+                    const savedRes = await KoraOnDevice.saveVoiceWavToVisibleStorage({
+                      wavBase64: fetched.base64,
+                      fileName: safePullName,
+                      voiceId: localRecordId,
+                    }).catch(() => null);
+                    if (savedRes?.ok) {
+                      if (savedRes.vaultPath) localVaultPath = savedRes.vaultPath;
+                      if (savedRes.savedFilePath) localVisiblePath = savedRes.savedFilePath;
+                    }
+                  }
+                  const now = Date.now();
+                  clearVoiceBankDeletion(pcVoice.id);
+                  clearVoiceBankDeletion(localRecordId);
+                  const savedLocal = await saveLocalVoiceBlob({
+                    id: localRecordId,
+                    name: pcVoice.name || name,
+                    characterId: pcVoice.characterId,
+                    fileName: pcVoice.sourceFileName || safePullName,
+                    promptText:
+                      pcVoice.promptText ||
+                      (typeof params.promptText === 'string' ? params.promptText.trim() : ''),
+                    language: pcVoice.language || 'ko',
+                    durationSec: Number(pcVoice.durationSec) || 0,
+                    sampleRate: Number(pcVoice.sampleRate) || 24000,
+                    wavBase64: fetched.base64,
+                    waveformPeaks: Array.isArray(pcVoice.peaks) ? pcVoice.peaks : [],
+                    pcVoiceBankId: pcVoice.id,
+                    savedFilePath: localVaultPath || localVisiblePath || pcSavedPath,
+                    ...(localVaultPath ? { vaultPath: localVaultPath } : {}),
+                    elevenLabsVoiceId: pcVoice.elevenLabsVoiceId || voiceId || undefined,
+                    elevenLabsHistoryItemId: pcVoice.elevenLabsHistoryItemId || historyItemId || undefined,
+                    createdAt: Number.isFinite(pcVoice.createdAt) ? pcVoice.createdAt : now,
+                    updatedAt: Number.isFinite(pcVoice.updatedAt) ? pcVoice.updatedAt : now,
+                  });
+                  localId = savedLocal.id;
+                }
+              } catch {
+                /* PC pull succeeded; local offline copy failure must not fail the pull */
+              }
               return {
                 handled: true,
                 result: {
                   ok: true,
-                  voiceId: res.voice.id,
-                  pcVoiceId: res.voice.id,
-                  elevenLabsVoiceId: res.voice.elevenLabsVoiceId || voiceId || undefined,
-                  savedFilePath: savedPath,
-                  name: res.voice.name,
-                  message: savedPath
-                    ? `샘플을 PC 보이스 보관함에 저장했습니다. (${savedPath})`
+                  voiceId: pcVoice.id,
+                  localId,
+                  pcVoiceId: pcVoice.id,
+                  elevenLabsVoiceId: pcVoice.elevenLabsVoiceId || voiceId || undefined,
+                  savedFilePath: pcSavedPath || localVaultPath || localVisiblePath,
+                  ...(localVaultPath ? { vaultPath: localVaultPath } : {}),
+                  name: pcVoice.name,
+                  message: localId
+                    ? '샘플을 PC와 기기 보이스 보관함에 저장했습니다.'
                     : '샘플을 PC 보이스 보관함에 저장했습니다.',
                 },
               };
             }
           } catch {
+            if (signal?.aborted) {
+              return { handled: true, result: { ok: false, cancelled: true, error: '보이스 가져오기가 취소되었습니다.' } };
+            }
             /* PC 서버 404 또는 미연결 시 절대 멈추지 않고 즉시 클라이언트 직접 다운로드로 폴백 */
           }
         }
@@ -1653,6 +2192,7 @@ export async function handleDomainExtensionRpc(
           const safeId = encodeURIComponent(historyItemId);
           const metaRes = await fetch(`https://api.elevenlabs.io/v1/history/${safeId}`, {
             headers: { 'xi-api-key': apiKey },
+            ...(signal ? { signal } : {}),
           });
           if (!metaRes.ok) throw new Error('일레븐랩스 기록 정보를 불러오지 못했습니다.');
           const meta = (await metaRes.json()) as { text?: string; voice_name?: string; voice_id?: string };
@@ -1663,6 +2203,7 @@ export async function handleDomainExtensionRpc(
           }
           const audioRes = await fetch(`https://api.elevenlabs.io/v1/history/${safeId}/audio`, {
             headers: { 'xi-api-key': apiKey },
+            ...(signal ? { signal } : {}),
           });
           if (!audioRes.ok) throw new Error('일레븐랩스 기록 오디오를 불러오지 못했습니다.');
           audioBuf = await audioRes.arrayBuffer();
@@ -1670,6 +2211,7 @@ export async function handleDomainExtensionRpc(
           const safeId = encodeURIComponent(voiceId);
           const metaRes = await fetch(`https://api.elevenlabs.io/v1/voices/${safeId}`, {
             headers: { 'xi-api-key': apiKey },
+            ...(signal ? { signal } : {}),
           });
           if (!metaRes.ok) throw new Error('일레븐랩스 보이스 정보를 불러오지 못했습니다.');
           const meta = (await metaRes.json()) as {
@@ -1688,13 +2230,16 @@ export async function handleDomainExtensionRpc(
             try {
               const sampleRes = await fetch(
                 `https://api.elevenlabs.io/v1/voices/${safeId}/samples/${encodeURIComponent(candidateSampleId)}/audio`,
-                { headers: { 'xi-api-key': apiKey } }
+                { headers: { 'xi-api-key': apiKey }, ...(signal ? { signal } : {}) }
               );
               if (sampleRes.ok) {
                 const buf = await sampleRes.arrayBuffer();
                 if (buf.byteLength > 0) sampleBuf = buf;
               }
             } catch {
+              if (signal?.aborted) {
+                return { handled: true, result: { ok: false, cancelled: true, error: '보이스 가져오기가 취소되었습니다.' } };
+              }
               /* 클론 원본 샘플 실패 시 preview_url 폴백 */
             }
           }
@@ -1702,7 +2247,7 @@ export async function handleDomainExtensionRpc(
             audioBuf = sampleBuf;
           } else {
             if (!meta.preview_url) throw new Error('해당 보이스에 원본 샘플 또는 미리듣기 오디오가 없습니다.');
-            const audioRes = await fetch(meta.preview_url);
+            const audioRes = await fetch(meta.preview_url, signal ? { signal } : undefined);
             if (!audioRes.ok) throw new Error('미리듣기 오디오를 불러오지 못했습니다.');
             audioBuf = await audioRes.arrayBuffer();
           }
@@ -1712,25 +2257,31 @@ export async function handleDomainExtensionRpc(
           fileName: `${historyItemId || voiceId}.mp3`,
           mimeType: 'audio/mpeg',
         });
-        let savedFilePath: string | undefined;
+        const preassignedVoiceId = `el_${(resolvedElevenLabsVoiceId || historyItemId || Date.now().toString(36)).replace(/[^\w-]+/g, '_')}`;
+        let visibleSavedPath: string | undefined;
+        let vaultPath: string | undefined;
         let reg: Awaited<ReturnType<typeof registerConditionedVoice>>;
         try {
           if (isAndroid && typeof KoraOnDevice.saveVoiceWavToVisibleStorage === 'function') {
             const savedRes = await KoraOnDevice.saveVoiceWavToVisibleStorage({
               wavBase64: conditioned.wavBase64,
               fileName: safeWavName,
+              voiceId: preassignedVoiceId,
             }).catch(() => null);
-            if (savedRes?.ok && savedRes.savedFilePath) {
-              savedFilePath = savedRes.savedFilePath;
+            if (savedRes?.ok) {
+              if (savedRes.vaultPath) vaultPath = savedRes.vaultPath;
+              if (savedRes.savedFilePath) visibleSavedPath = savedRes.savedFilePath;
             }
           }
+          const effectiveLocalPath = vaultPath || visibleSavedPath;
           reg = await registerConditionedVoice({
             settings,
             conditioned,
             name: fetchedName,
             fileName: safeWavName,
             promptText,
-            savedFilePath,
+            savedFilePath: effectiveLocalPath,
+            ...(vaultPath ? { vaultPath } : {}),
             elevenLabsVoiceId: resolvedElevenLabsVoiceId || undefined,
             elevenLabsHistoryItemId: historyItemId || undefined,
             syncToPcIfConnected: false,
@@ -1742,6 +2293,7 @@ export async function handleDomainExtensionRpc(
             } catch {}
           }
         }
+        const resolvedSavedPath = vaultPath || visibleSavedPath || reg.localRecord.savedFilePath;
         return {
           handled: true,
           result: {
@@ -1750,11 +2302,10 @@ export async function handleDomainExtensionRpc(
             localId: reg.localRecord.id,
             pcVoiceId: reg.pcEntry?.id,
             elevenLabsVoiceId: resolvedElevenLabsVoiceId || undefined,
-            savedFilePath,
+            savedFilePath: resolvedSavedPath,
+            ...(vaultPath ? { vaultPath } : {}),
             name: reg.localRecord.name,
-            message: savedFilePath
-              ? `샘플을 기기 보이스 보관함에 저장했습니다. (${savedFilePath})`
-              : '샘플을 기기 보이스 보관함에 저장했습니다.',
+            message: '샘플을 기기 보이스 보관함에 저장했습니다.',
           },
         };
       }
@@ -1776,7 +2327,7 @@ export async function handleDomainExtensionRpc(
           const clean = (rec.name || rec.fileName || voiceId).replace(/\.[^.]+$/, '').replace(/[^\w\uAC00-\uD7A3.-]+/g, '_');
           fileName = `${clean || voiceId}.wav`;
         } else {
-          const fetched = await fetchPcVoiceBankAudioBase64(settings, voiceId).catch(() => null);
+          const fetched = await fetchPcVoiceBankAudioBase64(settings, voiceId, signal).catch(() => null);
           if (!fetched?.base64) {
             return { handled: true, result: { ok: false, error: 'PC 서버에서 WAV 파일을 내려받지 못했습니다.' } };
           }
@@ -1785,10 +2336,18 @@ export async function handleDomainExtensionRpc(
         }
 
         if (isAndroid && typeof KoraOnDevice.saveVoiceWavToVisibleStorage === 'function') {
-          const savedRes = await KoraOnDevice.saveVoiceWavToVisibleStorage({ wavBase64, fileName });
+          const savedRes = await KoraOnDevice.saveVoiceWavToVisibleStorage({
+            wavBase64,
+            fileName,
+            voiceId,
+          });
           return {
             handled: true,
-            result: { ok: Boolean(savedRes.ok), savedFilePath: savedRes.savedFilePath },
+            result: {
+              ok: Boolean(savedRes.ok),
+              savedFilePath: savedRes.savedFilePath,
+              ...(savedRes.vaultPath ? { vaultPath: savedRes.vaultPath } : {}),
+            },
           };
         }
         const wavBytes = new Uint8Array(base64ToArrayBuffer(wavBase64));
@@ -1893,6 +2452,9 @@ export async function handleDomainExtensionRpc(
       }
 
       case 'voice.designVoice': {
+        if (signal?.aborted) {
+          return { handled: true, result: { ok: false, cancelled: true, error: '보이스 디자인 생성이 취소되었습니다.' } };
+        }
         const description = String(params.description || '').trim();
         const text = String(params.text || '').trim();
         if (!description) {
@@ -1905,18 +2467,29 @@ export async function handleDomainExtensionRpc(
           typeof params.speed === 'number' && Number.isFinite(params.speed)
             ? Math.max(0.8, Math.min(1.2, params.speed))
             : 1.0;
+        const pitch =
+          typeof params.pitch === 'number' && Number.isFinite(params.pitch)
+            ? Math.max(0.5, Math.min(2.0, params.pitch))
+            : undefined;
         const language = typeof params.language === 'string' ? params.language : 'ko';
+        const preferDevice = params.preferDevice === true;
 
-        // PC 연결 시 PC 서버 우선 가속, PC 미연결·오프라인 시 안드로이드 온디바이스 Qwen3-TTS로 자동 실행
+        // preferDevice === true이고 안드로이드 기기면 PC 우선 분기를 건너뛰고 온디바이스 Qwen3-TTS를 직접 실행
+        const tryPcFirst = pcAllowed && !(preferDevice && isAndroid);
         let pcError = '';
-        if (pcAllowed) {
+        if (tryPcFirst) {
           try {
-            const res = await designVoiceViaPcServer(settings, {
-              description,
-              text,
-              speed,
-              language,
-            });
+            const res = await designVoiceViaPcServer(
+              settings,
+              {
+                description,
+                text,
+                speed,
+                ...(pitch !== undefined ? { pitch } : {}),
+                language,
+              },
+              signal
+            );
             if (res?.ok && res.audioBase64) {
               return {
                 handled: true,
@@ -1931,19 +2504,40 @@ export async function handleDomainExtensionRpc(
             }
             pcError = res?.error || res?.message || '';
           } catch (err) {
+            if (signal?.aborted) {
+              return {
+                handled: true,
+                result: { ok: false, cancelled: true, error: '보이스 디자인 생성이 취소되었습니다.' },
+              };
+            }
             pcError = err instanceof Error ? err.message : '보이스 디자인 생성에 실패했습니다.';
           }
         }
 
+        if (signal?.aborted) {
+          return {
+            handled: true,
+            result: { ok: false, cancelled: true, error: '보이스 디자인 생성이 취소되었습니다.' },
+          };
+        }
+
         if (isAndroid) {
+          const unbindAbort = bindAndroidQwen3Abort(signal, isAndroid);
           try {
             const runOnDeviceDesign = deps.onDeviceQwen3VoiceOverride?.designVoice ?? designOnDeviceQwen3Voice;
             const onDeviceRes = await runOnDeviceDesign({
               description,
               text,
               speed,
+              ...(pitch !== undefined ? { pitch } : {}),
               language,
             });
+            if (signal?.aborted) {
+              return {
+                handled: true,
+                result: { ok: false, cancelled: true, error: '보이스 디자인 생성이 취소되었습니다.' },
+              };
+            }
             return {
               handled: true,
               result: {
@@ -1956,6 +2550,12 @@ export async function handleDomainExtensionRpc(
               },
             };
           } catch (err) {
+            if (signal?.aborted) {
+              return {
+                handled: true,
+                result: { ok: false, cancelled: true, error: '보이스 디자인 생성이 취소되었습니다.' },
+              };
+            }
             return {
               handled: true,
               result: {
@@ -1966,6 +2566,8 @@ export async function handleDomainExtensionRpc(
                     : pcError || '온디바이스 보이스 디자인 생성에 실패했습니다.',
               },
             };
+          } finally {
+            unbindAbort();
           }
         }
 
@@ -1979,6 +2581,9 @@ export async function handleDomainExtensionRpc(
       }
 
       case 'voice.synthesizeCustomVoice': {
+        if (signal?.aborted) {
+          return { handled: true, result: { ok: false, cancelled: true, error: '커스텀 보이스 합성이 취소되었습니다.' } };
+        }
         const speaker = String(params.speaker || '').trim();
         const text = String(params.text || '').trim();
         if (!speaker) {
@@ -1993,19 +2598,30 @@ export async function handleDomainExtensionRpc(
             : undefined;
         const speed =
           typeof params.speed === 'number' && Number.isFinite(params.speed) ? params.speed : undefined;
+        const pitch =
+          typeof params.pitch === 'number' && Number.isFinite(params.pitch)
+            ? Math.max(0.5, Math.min(2.0, params.pitch))
+            : undefined;
         const language = typeof params.language === 'string' ? params.language : 'ko';
+        const preferDevice = params.preferDevice === true;
 
-        // PC 연결 시 PC 서버 우선 가속, PC 미연결·오프라인 시 안드로이드 온디바이스 Qwen3-TTS로 자동 실행
+        // preferDevice === true이고 안드로이드 기기면 PC 우선 분기를 건너뛰고 온디바이스 Qwen3-TTS를 직접 실행
+        const tryPcFirst = pcAllowed && !(preferDevice && isAndroid);
         let pcError = '';
-        if (pcAllowed) {
+        if (tryPcFirst) {
           try {
-            const res = await synthesizeCustomVoiceViaPcServer(settings, {
-              speaker,
-              instruction,
-              text,
-              speed,
-              language,
-            });
+            const res = await synthesizeCustomVoiceViaPcServer(
+              settings,
+              {
+                speaker,
+                instruction,
+                text,
+                speed,
+                ...(pitch !== undefined ? { pitch } : {}),
+                language,
+              },
+              signal
+            );
             if (res?.ok && res.audioBase64) {
               return {
                 handled: true,
@@ -2021,11 +2637,25 @@ export async function handleDomainExtensionRpc(
             }
             pcError = res?.error || res?.message || '';
           } catch (err) {
+            if (signal?.aborted) {
+              return {
+                handled: true,
+                result: { ok: false, cancelled: true, error: '커스텀 보이스 합성이 취소되었습니다.' },
+              };
+            }
             pcError = err instanceof Error ? err.message : '커스텀 보이스 합성에 실패했습니다.';
           }
         }
 
+        if (signal?.aborted) {
+          return {
+            handled: true,
+            result: { ok: false, cancelled: true, error: '커스텀 보이스 합성이 취소되었습니다.' },
+          };
+        }
+
         if (isAndroid) {
+          const unbindAbort = bindAndroidQwen3Abort(signal, isAndroid);
           try {
             const runOnDeviceCustom =
               deps.onDeviceQwen3VoiceOverride?.synthesizeCustomVoice ?? synthesizeOnDeviceQwen3CustomVoice;
@@ -2034,8 +2664,15 @@ export async function handleDomainExtensionRpc(
               instruction,
               text,
               speed,
+              ...(pitch !== undefined ? { pitch } : {}),
               language,
             });
+            if (signal?.aborted) {
+              return {
+                handled: true,
+                result: { ok: false, cancelled: true, error: '커스텀 보이스 합성이 취소되었습니다.' },
+              };
+            }
             return {
               handled: true,
               result: {
@@ -2049,6 +2686,12 @@ export async function handleDomainExtensionRpc(
               },
             };
           } catch (err) {
+            if (signal?.aborted) {
+              return {
+                handled: true,
+                result: { ok: false, cancelled: true, error: '커스텀 보이스 합성이 취소되었습니다.' },
+              };
+            }
             return {
               handled: true,
               result: {
@@ -2059,6 +2702,8 @@ export async function handleDomainExtensionRpc(
                     : pcError || '온디바이스 커스텀 보이스 합성에 실패했습니다.',
               },
             };
+          } finally {
+            unbindAbort();
           }
         }
 
@@ -2071,7 +2716,11 @@ export async function handleDomainExtensionRpc(
         };
       }
 
+      case 'voice.speak':
       case 'voice.previewSpeak': {
+        if (signal?.aborted) {
+          return { handled: true, result: { ok: false, cancelled: true, error: '음성 재생이 취소되었습니다.' } };
+        }
         if (!params.text && (typeof params.localVoiceBlobId === 'string' || typeof params.voiceBankId === 'string')) {
           const localId = typeof params.localVoiceBlobId === 'string' ? params.localVoiceBlobId.trim() : '';
           const pcVoiceId = typeof params.voiceBankId === 'string' ? params.voiceBankId.trim() : '';
@@ -2094,7 +2743,7 @@ export async function handleDomainExtensionRpc(
               };
             }
             try {
-              const fetched = await fetchPcVoiceBankAudioBase64(settings, pcVoiceId);
+              const fetched = await fetchPcVoiceBankAudioBase64(settings, pcVoiceId, signal);
               if (fetched?.base64) {
                 return {
                   handled: true,
@@ -2102,6 +2751,9 @@ export async function handleDomainExtensionRpc(
                 };
               }
             } catch {
+              if (signal?.aborted) {
+                return { handled: true, result: { ok: false, cancelled: true, error: '음성 재생이 취소되었습니다.' } };
+              }
               // Fall through to error below
             }
           }
@@ -2132,26 +2784,43 @@ export async function handleDomainExtensionRpc(
           typeof params.emotionIntensity === 'number' && Number.isFinite(params.emotionIntensity)
             ? Math.max(0.1, Math.min(1.0, params.emotionIntensity))
             : 0.85;
-        await speakWithUnifiedTts({
-          itemId: String(params.itemId || 'voice-studio-preview'),
-          text,
-          settings,
-          character: effectiveChar,
-          emotion: rawEmotionKey
-            ? {
-                key: rawEmotionKey,
-                intensity: rawEmotionIntensity,
-                source: 'tag',
-                updatedAt: Date.now(),
-              }
-            : undefined,
-          isPreviewSample: true,
-        });
+        const onSpeakAbort = () => {
+          void stopUnifiedTts();
+          if (isAndroid) void stopQwen3Tts();
+        };
+        if (signal) {
+          signal.addEventListener('abort', onSpeakAbort, { once: true });
+        }
+        try {
+          await speakWithUnifiedTts({
+            itemId: String(params.itemId || 'voice-studio-preview'),
+            text,
+            settings,
+            character: effectiveChar,
+            emotion: rawEmotionKey
+              ? {
+                  key: rawEmotionKey,
+                  intensity: rawEmotionIntensity,
+                  source: 'tag',
+                  updatedAt: Date.now(),
+                }
+              : undefined,
+            isPreviewSample: method === 'voice.previewSpeak',
+          });
+        } finally {
+          if (signal) signal.removeEventListener('abort', onSpeakAbort);
+        }
+        if (signal?.aborted) {
+          return { handled: true, result: { ok: false, cancelled: true, error: '음성 재생이 취소되었습니다.' } };
+        }
         return { handled: true, result: { ok: true, engineLabel: getUnifiedTtsState().engineLabel } };
       }
 
       case 'voice.stopSpeak': {
         await stopUnifiedTts();
+        if (isAndroid) {
+          await stopQwen3Tts().catch(() => undefined);
+        }
         return { handled: true, result: { ok: true } };
       }
 

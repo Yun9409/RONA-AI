@@ -51,6 +51,7 @@ export interface LocalVoiceBankRecord {
   wavBase64: string;
   waveformPeaks: number[];
   savedFilePath?: string;
+  vaultPath?: string;
   pcVoiceBankId?: string;
   elevenLabsVoiceId?: string;
   elevenLabsHistoryItemId?: string;
@@ -58,7 +59,129 @@ export interface LocalVoiceBankRecord {
   updatedAt: number;
 }
 
+export type LocalVoiceBlob = LocalVoiceBankRecord;
+
+const MAX_MEMORY_VOICE_ENTRIES = 12;
+const MAX_MEMORY_VOICE_BYTES = 30 * 1024 * 1024;
 const memoryVoiceFallback = new Map<string, LocalVoiceBankRecord>();
+
+const VOICE_BANK_TOMBSTONE_KEY = 'rona_voice_bank_deleted_ids_v1';
+const VOICE_BANK_TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const memoryVoiceBankTombstones = new Map<string, number>();
+
+function estimateVoiceRecordBytes(record: LocalVoiceBankRecord): number {
+  return (record.wavBase64?.length || 0) * 2 + 1024;
+}
+
+function setMemoryVoiceCache(record: LocalVoiceBankRecord): void {
+  memoryVoiceFallback.delete(record.id);
+  memoryVoiceFallback.set(record.id, record);
+  let totalBytes = 0;
+  for (const item of memoryVoiceFallback.values()) {
+    totalBytes += estimateVoiceRecordBytes(item);
+  }
+  while (
+    memoryVoiceFallback.size > MAX_MEMORY_VOICE_ENTRIES ||
+    (totalBytes > MAX_MEMORY_VOICE_BYTES && memoryVoiceFallback.size > 1)
+  ) {
+    const oldestKey = memoryVoiceFallback.keys().next().value as string | undefined;
+    if (!oldestKey) break;
+    const oldest = memoryVoiceFallback.get(oldestKey);
+    memoryVoiceFallback.delete(oldestKey);
+    if (oldest) {
+      totalBytes -= estimateVoiceRecordBytes(oldest);
+    }
+  }
+}
+
+function getMemoryVoiceCache(id: string): LocalVoiceBankRecord | null {
+  const hit = memoryVoiceFallback.get(id);
+  if (!hit) return null;
+  memoryVoiceFallback.delete(id);
+  memoryVoiceFallback.set(id, hit);
+  return hit;
+}
+
+function readVoiceBankTombstones(): Record<string, number> {
+  const now = Date.now();
+  const cutoff = now - VOICE_BANK_TOMBSTONE_TTL_MS;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(VOICE_BANK_TOMBSTONE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      const cleaned: Record<string, number> = {};
+      let pruned = false;
+      for (const [key, val] of Object.entries(parsed)) {
+        const ts = typeof val === 'number' && Number.isFinite(val) ? val : 0;
+        if (key && ts >= cutoff) {
+          cleaned[key] = ts;
+        } else {
+          pruned = true;
+        }
+      }
+      if (pruned) {
+        try {
+          localStorage.setItem(VOICE_BANK_TOMBSTONE_KEY, JSON.stringify(cleaned));
+        } catch {
+          /* ignore storage write error on prune */
+        }
+      }
+      return cleaned;
+    } catch {
+      /* fall through to memory tombstones */
+    }
+  }
+  const out: Record<string, number> = {};
+  for (const [key, ts] of Array.from(memoryVoiceBankTombstones.entries())) {
+    if (ts >= cutoff) {
+      out[key] = ts;
+    } else {
+      memoryVoiceBankTombstones.delete(key);
+    }
+  }
+  return out;
+}
+
+function writeVoiceBankTombstones(map: Record<string, number>): void {
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(VOICE_BANK_TOMBSTONE_KEY, JSON.stringify(map));
+      return;
+    } catch {
+      /* fall through to memory tombstones */
+    }
+  }
+  memoryVoiceBankTombstones.clear();
+  for (const [key, ts] of Object.entries(map)) {
+    memoryVoiceBankTombstones.set(key, ts);
+  }
+}
+
+export function recordVoiceBankDeletion(id: string): void {
+  const cleanId = (id || '').trim();
+  if (!cleanId) return;
+  const map = readVoiceBankTombstones();
+  map[cleanId] = Date.now();
+  writeVoiceBankTombstones(map);
+}
+
+export function clearVoiceBankDeletion(id: string): void {
+  const cleanId = (id || '').trim();
+  if (!cleanId) return;
+  const map = readVoiceBankTombstones();
+  if (!(cleanId in map)) return;
+  delete map[cleanId];
+  writeVoiceBankTombstones(map);
+}
+
+export function isVoiceBankDeleted(id: string): boolean {
+  const cleanId = (id || '').trim();
+  if (!cleanId) return false;
+  const map = readVoiceBankTombstones();
+  return typeof map[cleanId] === 'number' && map[cleanId] > 0;
+}
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -338,17 +461,60 @@ async function decodeTo44kMonoFloat32(
 export function conditionMono44kSamples(
   rawSamples: Float32Array,
   originalDurationSec: number,
-  opts: { trimStartSec?: number; trimEndSec?: number } = {}
+  opts: {
+    trimStartSec?: number;
+    trimEndSec?: number;
+    alreadyConditioned?: boolean;
+    skipConditioning?: boolean;
+  } = {}
 ): ConditionedReferenceAudio {
   const sr = TARGET_SAMPLE_RATE;
   let samples = rawSamples;
 
   const hasStart = typeof opts.trimStartSec === 'number' && Number.isFinite(opts.trimStartSec) && opts.trimStartSec > 0;
   const hasEnd = typeof opts.trimEndSec === 'number' && Number.isFinite(opts.trimEndSec) && opts.trimEndSec > 0;
-  if (hasStart || hasEnd) {
+  const manuallyTrimmed = hasStart || hasEnd;
+  if (manuallyTrimmed) {
     const sIdx = hasStart ? Math.max(0, Math.min(samples.length, Math.round(opts.trimStartSec! * sr))) : 0;
     const eIdx = hasEnd ? Math.max(sIdx, Math.min(samples.length, Math.round(opts.trimEndSec! * sr))) : samples.length;
     samples = samples.subarray(sIdx, eIdx);
+  }
+
+  const skipRedundantConditioning = opts.alreadyConditioned === true || opts.skipConditioning === true;
+  if (skipRedundantConditioning) {
+    if (samples.length / sr < 0.55) {
+      throw new Error('레퍼런스 음성이 너무 짧습니다. 0.8초 이상의 깨끗한 한국어 발화를 선택해 주세요.');
+    }
+    const passthrough = new Float32Array(samples.length);
+    let peakAfter = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const v = Math.max(-1, Math.min(1, samples[i]));
+      passthrough[i] = v;
+      const a = Math.abs(v);
+      if (a > peakAfter) peakAfter = a;
+    }
+    const wavBuffer = encodeFloat32ToWav16BitMono(passthrough, sr);
+    const wavBase64 = arrayBufferToBase64(wavBuffer);
+    const wav16kBuf = encodeFloat32ToWav16BitMono(resampleLinear(passthrough, sr, STT_SAMPLE_RATE), STT_SAMPLE_RATE);
+    const wav16kBase64 = arrayBufferToBase64(wav16kBuf);
+    const blobUrl =
+      typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof Blob !== 'undefined'
+        ? URL.createObjectURL(new Blob([wavBuffer], { type: 'audio/wav' }))
+        : '';
+    return {
+      wavBuffer,
+      wavBase64,
+      wav16kBase64,
+      blobUrl,
+      sampleRate: sr,
+      durationSec: Number((passthrough.length / sr).toFixed(3)),
+      originalDurationSec: Number(originalDurationSec.toFixed(3)),
+      trimmedLeadingSec: 0,
+      trimmedTrailingSec: 0,
+      gainDb: 0,
+      peakLinear: Number(peakAfter.toFixed(4)),
+      waveformPeaks: computeWaveformPeaks(passthrough, 64),
+    };
   }
 
   const frameLen = Math.round((sr * FRAME_MS) / 1000);
@@ -375,8 +541,8 @@ export function conditionMono44kSamples(
     active = new Float32Array(samples);
   }
 
-  const leadPad = Math.round((sr * LEADING_PAD_MS) / 1000);
-  const trailPad = Math.round((sr * TRAILING_PAD_MS) / 1000);
+  let leadPad = Math.round((sr * LEADING_PAD_MS) / 1000);
+  let trailPad = Math.round((sr * TRAILING_PAD_MS) / 1000);
   const maxTotalSamples = Math.round(MAX_DURATION_SEC * sr);
   const maxActiveSamples = maxTotalSamples - leadPad - trailPad;
 
@@ -385,7 +551,15 @@ export function conditionMono44kSamples(
     throw new Error('레퍼런스 음성이 너무 짧습니다. 0.8초 이상의 깨끗한 한국어 발화를 선택해 주세요.');
   }
 
-  if (active.length > maxActiveSamples) {
+  let appliedTailFade = false;
+  if (manuallyTrimmed && samples.length <= maxTotalSamples) {
+    // 사용자가 15초 이내로 직접 트림한 구간은 2차 자동 크롭하지 않고 여백만 15초 한도에 맞춰 조정한다.
+    const remainingPad = Math.max(0, maxTotalSamples - active.length);
+    if (leadPad + trailPad > remainingPad) {
+      leadPad = Math.min(leadPad, Math.floor(remainingPad / 3));
+      trailPad = Math.max(0, remainingPad - leadPad);
+    }
+  } else if (active.length > maxActiveSamples) {
     const searchStart = Math.min(Math.max(0, Math.round(CROP_SEARCH_START_SEC * sr) - leadPad), maxActiveSamples);
     let bestCut = maxActiveSamples;
     let minRms = Number.POSITIVE_INFINITY;
@@ -401,13 +575,16 @@ export function conditionMono44kSamples(
     for (let i = 0; i < fadeLen; i++) {
       active[active.length - fadeLen + i] *= (fadeLen - 1 - i) / Math.max(1, fadeLen);
     }
+    appliedTailFade = true;
   }
 
   const edgeFade = Math.min(Math.floor(active.length / 4), Math.round(sr * 0.005));
   for (let i = 0; i < edgeFade; i++) {
     const f = i / Math.max(1, edgeFade);
     active[i] *= f;
-    active[active.length - 1 - i] *= f;
+    if (!appliedTailFade) {
+      active[active.length - 1 - i] *= f;
+    }
   }
 
   const padded = new Float32Array(leadPad + active.length + trailPad);
@@ -477,6 +654,8 @@ export async function conditionAudioFileInBrowser(
     pcmSampleRate?: number;
     trimStartSec?: number;
     trimEndSec?: number;
+    alreadyConditioned?: boolean;
+    skipConditioning?: boolean;
   } = {}
 ): Promise<ConditionedReferenceAudio> {
   const arr = await file.arrayBuffer();
@@ -490,6 +669,8 @@ export async function conditionAudioFileInBrowser(
   return conditionMono44kSamples(decoded.samples, decoded.originalDurationSec, {
     trimStartSec: opts.trimStartSec,
     trimEndSec: opts.trimEndSec,
+    alreadyConditioned: opts.alreadyConditioned,
+    skipConditioning: opts.skipConditioning,
   });
 }
 
@@ -501,20 +682,27 @@ export async function conditionAudioArrayBuffer(
     pcmSampleRate?: number;
     trimStartSec?: number;
     trimEndSec?: number;
+    alreadyConditioned?: boolean;
+    skipConditioning?: boolean;
   } = {}
 ): Promise<ConditionedReferenceAudio> {
   const decoded = await decodeTo44kMonoFloat32(buffer, opts);
   return conditionMono44kSamples(decoded.samples, decoded.originalDurationSec, {
     trimStartSec: opts.trimStartSec,
     trimEndSec: opts.trimEndSec,
+    alreadyConditioned: opts.alreadyConditioned,
+    skipConditioning: opts.skipConditioning,
   });
 }
 
 // ───────────────────── IndexedDB 로컬 보이스 뱅크 (rona_voice_bank_v1) ─────────────────────
 
+let sharedVoiceBankDbPromise: Promise<IDBDatabase | null> | null = null;
+
 function openVoiceBankDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
+  if (sharedVoiceBankDbPromise) return sharedVoiceBankDbPromise;
+  const openPromise = new Promise<IDBDatabase | null>((resolve) => {
     try {
       const req = indexedDB.open(VOICE_DB_NAME, 1);
       req.onupgradeneeded = () => {
@@ -523,43 +711,114 @@ function openVoiceBankDb(): Promise<IDBDatabase | null> {
           db.createObjectStore(VOICE_STORE_NAME, { keyPath: 'id' });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        const db = req.result;
+        const resetShared = () => {
+          if (sharedVoiceBankDbPromise === openPromise) {
+            sharedVoiceBankDbPromise = null;
+          }
+        };
+        db.onclose = resetShared;
+        db.onversionchange = () => {
+          resetShared();
+          try {
+            db.close();
+          } catch {
+            /* ignore close error */
+          }
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        if (sharedVoiceBankDbPromise === openPromise) {
+          sharedVoiceBankDbPromise = null;
+        }
+        resolve(null);
+      };
+      req.onblocked = () => {
+        if (sharedVoiceBankDbPromise === openPromise) {
+          sharedVoiceBankDbPromise = null;
+        }
+        resolve(null);
+      };
     } catch {
+      if (sharedVoiceBankDbPromise === openPromise) {
+        sharedVoiceBankDbPromise = null;
+      }
       resolve(null);
     }
   });
+  sharedVoiceBankDbPromise = openPromise;
+  return openPromise;
+}
+
+function isQuotaExceededError(err: unknown): boolean {
+  if (!err) return false;
+  const name = typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name || '') : '';
+  return name === 'QuotaExceededError' || /quota/i.test(String(err));
 }
 
 export async function saveLocalVoiceBlob(record: LocalVoiceBankRecord): Promise<LocalVoiceBankRecord> {
-  memoryVoiceFallback.set(record.id, record);
   const db = await openVoiceBankDb();
-  if (!db) return record;
-  await new Promise<void>((resolve) => {
+  if (!db) {
+    setMemoryVoiceCache(record);
+    return record;
+  }
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const finishErr = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      if (isQuotaExceededError(err)) {
+        reject(
+          new Error(
+            '기기 저장 공간이 부족해 목소리 파일을 저장할 수 없습니다. 사용하지 않는 보이스나 임시 데이터를 정리한 뒤 다시 시도해 주세요.'
+          )
+        );
+        return;
+      }
+      reject(err instanceof Error ? err : new Error('로컬 보이스 저장에 실패했습니다.'));
+    };
     try {
       const tx = db.transaction(VOICE_STORE_NAME, 'readwrite');
-      tx.objectStore(VOICE_STORE_NAME).put(record);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
-      resolve();
+      const req = tx.objectStore(VOICE_STORE_NAME).put(record);
+      req.onerror = () => finishErr(req.error);
+      tx.onabort = () => finishErr(tx.error);
+      tx.onerror = () => finishErr(tx.error);
+      tx.oncomplete = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+    } catch (err) {
+      if (err && typeof err === 'object' && (err as { name?: unknown }).name === 'InvalidStateError') {
+        sharedVoiceBankDbPromise = null;
+      }
+      finishErr(err);
     }
   });
+  setMemoryVoiceCache(record);
   return record;
 }
 
 export async function getLocalVoiceBlob(id: string): Promise<LocalVoiceBankRecord | null> {
   if (!id) return null;
   const db = await openVoiceBankDb();
-  if (!db) return memoryVoiceFallback.get(id) ?? null;
+  if (!db) return getMemoryVoiceCache(id);
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(VOICE_STORE_NAME, 'readonly');
       const req = tx.objectStore(VOICE_STORE_NAME).get(id);
-      req.onsuccess = () => resolve((req.result as LocalVoiceBankRecord | undefined) ?? memoryVoiceFallback.get(id) ?? null);
-      req.onerror = () => resolve(memoryVoiceFallback.get(id) ?? null);
-    } catch {
-      resolve(memoryVoiceFallback.get(id) ?? null);
+      req.onsuccess = () => {
+        const hit = (req.result as LocalVoiceBankRecord | undefined) ?? getMemoryVoiceCache(id);
+        resolve(hit ?? null);
+      };
+      req.onerror = () => resolve(getMemoryVoiceCache(id));
+    } catch (err) {
+      if (err && typeof err === 'object' && (err as { name?: unknown }).name === 'InvalidStateError') {
+        sharedVoiceBankDbPromise = null;
+      }
+      resolve(getMemoryVoiceCache(id));
     }
   });
 }
@@ -579,7 +838,10 @@ export async function listLocalVoiceBlobs(): Promise<LocalVoiceBankRecord[]> {
       };
       req.onerror = () =>
         resolve(Array.from(memoryVoiceFallback.values()).sort((a, b) => b.updatedAt - a.updatedAt));
-    } catch {
+    } catch (err) {
+      if (err && typeof err === 'object' && (err as { name?: unknown }).name === 'InvalidStateError') {
+        sharedVoiceBankDbPromise = null;
+      }
       resolve(Array.from(memoryVoiceFallback.values()).sort((a, b) => b.updatedAt - a.updatedAt));
     }
   });
@@ -598,6 +860,11 @@ export async function renameLocalVoiceBlob(id: string, newName: string): Promise
 }
 
 export async function deleteLocalVoiceBlob(id: string): Promise<void> {
+  const existing = await getLocalVoiceBlob(id).catch(() => null);
+  recordVoiceBankDeletion(id);
+  if (existing?.pcVoiceBankId) {
+    recordVoiceBankDeletion(existing.pcVoiceBankId);
+  }
   memoryVoiceFallback.delete(id);
   const db = await openVoiceBankDb();
   if (!db) return;
@@ -623,6 +890,9 @@ export async function registerConditionedVoice(params: {
   elevenLabsVoiceId?: string;
   elevenLabsHistoryItemId?: string;
   savedFilePath?: string;
+  vaultPath?: string;
+  alreadyConditioned?: boolean;
+  skipConditioning?: boolean;
   syncToPcIfConnected?: boolean;
 }): Promise<{
   localRecord: LocalVoiceBankRecord;
@@ -630,10 +900,11 @@ export async function registerConditionedVoice(params: {
 }> {
   const now = Date.now();
   const localId = `lv_${now.toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  clearVoiceBankDeletion(localId);
   let pcEntry: PcVoiceBankEntry | null = null;
 
   const canUploadToPc =
-    params.syncToPcIfConnected !== false &&
+    params.syncToPcIfConnected === true &&
     hasPcServerConfigured(params.settings) &&
     !isExternalCloudApiLlm(params.settings);
 
@@ -652,6 +923,8 @@ export async function registerConditionedVoice(params: {
       });
       if (res.ok && res.voice) {
         pcEntry = res.voice;
+        clearVoiceBankDeletion(res.voice.id);
+        clearVoiceBankDeletion(`pc_${res.voice.id}`);
       }
     } catch {
       /* PC 서버 미연결 시 로컬 보관함에 안전 저장 */
@@ -671,6 +944,7 @@ export async function registerConditionedVoice(params: {
     waveformPeaks: params.conditioned.waveformPeaks,
     ...(pcEntry?.id ? { pcVoiceBankId: pcEntry.id } : {}),
     ...(params.savedFilePath ? { savedFilePath: params.savedFilePath } : {}),
+    ...(params.vaultPath ? { vaultPath: params.vaultPath } : {}),
     ...(params.elevenLabsVoiceId ? { elevenLabsVoiceId: params.elevenLabsVoiceId } : {}),
     ...(params.elevenLabsHistoryItemId ? { elevenLabsHistoryItemId: params.elevenLabsHistoryItemId } : {}),
     createdAt: now,
@@ -688,6 +962,10 @@ export async function syncLocalVoiceBlobToPcServer(
   if (!rec) {
     throw new Error('동기화할 로컬 보이스 파일을 찾을 수 없습니다.');
   }
+  clearVoiceBankDeletion(localVoiceId);
+  if (rec.pcVoiceBankId) {
+    clearVoiceBankDeletion(rec.pcVoiceBankId);
+  }
   const res = await importPcVoiceBankEntry(settings, {
     name: rec.name,
     audioBase64: rec.wavBase64,
@@ -702,6 +980,8 @@ export async function syncLocalVoiceBlobToPcServer(
   if (!res.ok || !res.voice) {
     throw new Error('PC 서버 보이스 뱅크 동기화에 실패했습니다.');
   }
+  clearVoiceBankDeletion(res.voice.id);
+  clearVoiceBankDeletion(`pc_${res.voice.id}`);
   const updated = await saveLocalVoiceBlob({
     ...rec,
     pcVoiceBankId: res.voice.id,
@@ -709,6 +989,33 @@ export async function syncLocalVoiceBlobToPcServer(
     updatedAt: Date.now(),
   });
   return { localRecord: updated, pcEntry: res.voice };
+}
+
+function shouldAllowAutoUploadToPc(
+  settings: EngineSettings,
+  opts?: { allowUploadToPc?: boolean }
+): boolean {
+  if (opts?.allowUploadToPc === false) return false;
+  if (isExternalCloudApiLlm(settings)) return false;
+  if (opts?.allowUploadToPc === true) return true;
+  if (settings.pcServerEnabled === false) return false;
+  const ttsProvider = settings.voiceRouting?.ttsProvider;
+  if (typeof ttsProvider === 'string' && ttsProvider.startsWith('ondevice_')) {
+    return false;
+  }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const studioTarget =
+        localStorage.getItem('rona_voice_execution_target_v1') ||
+        localStorage.getItem('rona_voice_studio_target');
+      if (studioTarget === 'phone') return false;
+      const autoUploadPref = localStorage.getItem('rona_voice_auto_pc_upload');
+      if (autoUploadPref === 'false' || autoUploadPref === '0') return false;
+    } catch {
+      /* ignore localStorage access errors */
+    }
+  }
+  return true;
 }
 
 let voiceBankReconcileInFlight: Promise<{
@@ -721,10 +1028,11 @@ let voiceBankReconcileLastTs = 0;
 /**
  * Bidirectional reconciliation between IndexedDB local voice bank and PC server `/api/audio/voices`.
  * Deduplicates by `pcVoiceBankId`, `id`, or `(name + elevenLabsVoiceId)`.
+ * Respects phone-only execution mode (no silent PC uploads) and deletion tombstones.
  */
 export async function reconcileVoiceBankWithPcServer(
   settings: EngineSettings,
-  opts?: { force?: boolean }
+  opts?: { force?: boolean; allowUploadToPc?: boolean }
 ): Promise<{
   locals: LocalVoiceBankRecord[];
   pcVoices: PcVoiceBankEntry[];
@@ -749,6 +1057,8 @@ export async function reconcileVoiceBankWithPcServer(
     };
   }
 
+  const allowUploadToPc = shouldAllowAutoUploadToPc(settings, opts);
+
   voiceBankReconcileInFlight = (async () => {
     try {
       const [initialLocals, pcRes] = await Promise.all([
@@ -767,6 +1077,12 @@ export async function reconcileVoiceBankWithPcServer(
 
       for (let i = 0; i < locals.length; i++) {
         const rec = locals[i];
+        const tombstoned =
+          isVoiceBankDeleted(rec.id) ||
+          Boolean(rec.pcVoiceBankId && isVoiceBankDeleted(rec.pcVoiceBankId));
+        if (tombstoned) {
+          continue;
+        }
         if (rec.pcVoiceBankId) {
           const hit = pcVoices.find((pv) => pv.id === rec.pcVoiceBankId);
           if (hit) {
@@ -781,6 +1097,9 @@ export async function reconcileVoiceBankWithPcServer(
               (!rec.elevenLabsVoiceId || pv.elevenLabsVoiceId === rec.elevenLabsVoiceId))
         );
         if (byMatch) {
+          if (isVoiceBankDeleted(byMatch.id) || isVoiceBankDeleted(`pc_${byMatch.id}`)) {
+            continue;
+          }
           matchedPcIds.add(byMatch.id);
           const linked = await saveLocalVoiceBlob({
             ...rec,
@@ -790,7 +1109,7 @@ export async function reconcileVoiceBankWithPcServer(
             updatedAt: Date.now(),
           }).catch(() => rec);
           locals[i] = linked;
-        } else {
+        } else if (allowUploadToPc) {
           const uploaded = await syncLocalVoiceBlobToPcServer(settings, rec.id).catch(() => null);
           if (uploaded) {
             locals[i] = uploaded.localRecord;
@@ -803,6 +1122,7 @@ export async function reconcileVoiceBankWithPcServer(
       const token = (settings.pcServerAccessToken || '').trim();
       for (const pv of pcVoices) {
         if (matchedPcIds.has(pv.id)) continue;
+        if (isVoiceBankDeleted(pv.id) || isVoiceBankDeleted(`pc_${pv.id}`)) continue;
         if (locals.some((lv) => lv.pcVoiceBankId === pv.id || lv.id === pv.id)) continue;
         const audioUrl = getPcVoiceBankAudioUrl(settings, pv.id);
         if (!audioUrl) continue;

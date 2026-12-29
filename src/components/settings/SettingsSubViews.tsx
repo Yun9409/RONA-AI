@@ -765,8 +765,8 @@ export const DataBackupUpdateSettingsView: React.FC<{
   settings: EngineSettings;
   messageCount?: number;
   onExportBackup: () => void | Promise<void>;
-  onImportBackup: (jsonText: string) => { ok: boolean; error?: string } | void;
-  onClearHistory?: (targets?: { solo?: boolean; group?: boolean; ltm?: boolean }) => void;
+  onImportBackup: (jsonText: string) => { ok: boolean; error?: string } | void | Promise<{ ok: boolean; error?: string } | void>;
+  onClearHistory?: (targets?: { solo?: boolean; group?: boolean; ltm?: boolean }) => void | Promise<void>;
   onBack: () => void;
   embeddedInSplitLayout?: boolean;
 }> = ({
@@ -787,6 +787,8 @@ export const DataBackupUpdateSettingsView: React.FC<{
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
   const [clearingWebCache, setClearingWebCache] = useState(false);
+  const [exportingBackup, setExportingBackup] = useState(false);
+  const [clearingHistory, setClearingHistory] = useState(false);
   const [cacheBytes, setCacheBytes] = useState<number | null>(null);
   const [webCacheBytes, setWebCacheBytes] = useState<number | null>(null);
   const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateCheckResult | null>(null);
@@ -855,9 +857,8 @@ export const DataBackupUpdateSettingsView: React.FC<{
           /* ignore CacheStorage estimation error */
         }
       }
-      const total = nativeBytes + browserCacheBytes;
-      setCacheBytes(total);
-      setWebCacheBytes(total);
+      setCacheBytes(nativeBytes);
+      setWebCacheBytes(browserCacheBytes);
     } catch {
       setCacheBytes(0);
       setWebCacheBytes(0);
@@ -1036,14 +1037,12 @@ export const DataBackupUpdateSettingsView: React.FC<{
           freedBytes += Math.max(0, nativeRes.freedBytes);
         }
       }
-      clearRuntimeHttpCache();
-      if (typeof caches !== 'undefined') {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((k) => caches.delete(k)));
-      }
       await measureTempFilesSize();
-      const freedLabel = freedBytes > 0 ? ` (${formatBytesLabel(freedBytes)} 확보)` : '';
-      showToast(`임시 파일을 삭제했습니다${freedLabel}. 대화와 캐릭터는 그대로 유지됩니다.`);
+      showToast(
+        freedBytes > 0
+          ? `임시 파일 ${formatBytesLabel(freedBytes)}를 삭제했습니다. 대화와 캐릭터는 그대로 유지됩니다.`
+          : '임시 파일을 삭제했습니다. 대화와 캐릭터는 그대로 유지됩니다.'
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : '임시 파일 삭제에 실패했습니다.', true);
     } finally {
@@ -1065,22 +1064,29 @@ export const DataBackupUpdateSettingsView: React.FC<{
       }
       if (typeof window !== 'undefined' && window.sessionStorage) {
         try {
-          window.sessionStorage.clear();
+          const cacheKeys: string[] = [];
+          for (let i = 0; i < window.sessionStorage.length; i += 1) {
+            const key = window.sessionStorage.key(i);
+            if (key && /(?:^|[:_-])cache(?:$|[:_-])/i.test(key)) {
+              cacheKeys.push(key);
+            }
+          }
+          for (const key of cacheKeys) {
+            window.sessionStorage.removeItem(key);
+          }
         } catch {
-          /* ignore sessionStorage clear error */
+          /* ignore sessionStorage cache key cleanup error */
         }
       }
-      if (isNative && typeof KoraOnDevice.clearAppCache === 'function') {
-        const nativeRes = await KoraOnDevice.clearAppCache();
-        if (nativeRes && typeof nativeRes.freedBytes === 'number') {
-          freedBytes += Math.max(0, nativeRes.freedBytes);
-        }
-      } else if (beforeBytes > 0) {
+      if (beforeBytes > 0) {
         freedBytes = beforeBytes;
       }
       await measureTempFilesSize();
-      const freedLabel = freedBytes > 0 ? ` (${formatBytesLabel(freedBytes)} 정리)` : '';
-      showToast(`앱 · 웹뷰 캐시를 삭제했습니다${freedLabel}. 대화와 캐릭터, 모델은 그대로 유지됩니다.`);
+      showToast(
+        freedBytes > 0
+          ? `앱 · 웹뷰 캐시를 삭제했습니다. ${formatBytesLabel(freedBytes)} 정리 완료. 대화와 캐릭터, 모델은 그대로 유지됩니다.`
+          : '앱 · 웹뷰 캐시를 삭제했습니다. 대화와 캐릭터, 모델은 그대로 유지됩니다.'
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : '캐시 삭제에 실패했습니다.', true);
     } finally {
@@ -1088,19 +1094,28 @@ export const DataBackupUpdateSettingsView: React.FC<{
     }
   };
 
-  const handleConfirmClearAllHistory = () => {
-    if (!onClearHistory) return;
+  const handleConfirmClearAllHistory = async () => {
+    if (!onClearHistory || clearingHistory) return;
     if (!clearSoloChecked && !clearGroupChecked && !clearLtmChecked) {
       showToast('삭제할 항목을 하나 이상 선택해 주세요.', true);
       return;
     }
-    onClearHistory({
-      solo: clearSoloChecked,
-      group: clearGroupChecked,
-      ltm: clearLtmChecked,
-    });
-    setClearHistoryConfirmOpen(false);
-    showToast('선택한 대화 내용을 모두 삭제했습니다.');
+    setClearingHistory(true);
+    try {
+      await Promise.resolve(
+        onClearHistory({
+          solo: clearSoloChecked,
+          group: clearGroupChecked,
+          ltm: clearLtmChecked,
+        })
+      );
+      setClearHistoryConfirmOpen(false);
+      showToast('선택한 대화 내용을 모두 삭제했습니다.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '대화 내용 삭제에 실패했습니다.', true);
+    } finally {
+      setClearingHistory(false);
+    }
   };
 
   const hasDirectUpdate = Boolean(
@@ -1141,7 +1156,10 @@ export const DataBackupUpdateSettingsView: React.FC<{
           <section className="rona-glass-card rounded-xl divide-y divide-[var(--kora-border)] overflow-hidden">
             <button
               type="button"
+              disabled={exportingBackup}
               onClick={async () => {
+                if (exportingBackup) return;
+                setExportingBackup(true);
                 try {
                   await onExportBackup();
                   showToast('백업 파일을 내보냈습니다.');
@@ -1150,13 +1168,15 @@ export const DataBackupUpdateSettingsView: React.FC<{
                     err instanceof Error ? err.message : '데이터 백업에 실패했습니다.',
                     true
                   );
+                } finally {
+                  setExportingBackup(false);
                 }
               }}
-              className="w-full min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
+              className="w-full min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-black/[0.025] dark:hover:bg-white/[0.035] disabled:opacity-60"
             >
               <span className="flex items-center gap-2.5 text-[13.5px] font-medium text-[var(--kora-text)]">
                 <Download className="w-4 h-4 text-[var(--kora-text-secondary)] shrink-0" />
-                데이터 백업
+                {exportingBackup ? '백업 파일 생성 중...' : '데이터 백업'}
               </span>
               <ChevronRight className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
             </button>
@@ -1177,18 +1197,24 @@ export const DataBackupUpdateSettingsView: React.FC<{
               type="file"
               accept=".json,application/json"
               className="hidden"
-              onChange={(e) => {
+              onChange={async (e) => {
                 const file = e.target.files?.[0];
                 e.target.value = '';
                 if (!file) return;
-                void file.text().then((text) => {
-                  const res = onImportBackup(text);
+                try {
+                  const text = await file.text();
+                  const res = await Promise.resolve(onImportBackup(text));
                   if (res && !res.ok) {
                     showToast(res.error || '백업 복원에 실패했습니다.', true);
                   } else {
                     showToast('백업 데이터를 복원했습니다.');
                   }
-                });
+                } catch (err) {
+                  showToast(
+                    err instanceof Error ? err.message : '백업 파일을 읽지 못했습니다.',
+                    true
+                  );
+                }
               }}
             />
 
@@ -1506,11 +1532,11 @@ export const DataBackupUpdateSettingsView: React.FC<{
               <button
                 type="button"
                 data-testid="confirm-delete-all-history"
-                disabled={!clearSoloChecked && !clearGroupChecked && !clearLtmChecked}
-                onClick={handleConfirmClearAllHistory}
+                disabled={clearingHistory || (!clearSoloChecked && !clearGroupChecked && !clearLtmChecked)}
+                onClick={() => void handleConfirmClearAllHistory()}
                 className="h-8 px-3.5 rounded-lg bg-rose-500 text-white text-xs font-semibold disabled:opacity-45"
               >
-                전체 삭제
+                {clearingHistory ? '삭제 중...' : '전체 삭제'}
               </button>
             </div>
           </div>

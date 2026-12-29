@@ -1,6 +1,7 @@
 package com.korastudio.app
 
 import android.content.Context
+import android.os.StatFs
 import android.util.Base64
 import android.util.Log
 import org.json.JSONArray
@@ -19,14 +20,17 @@ import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Independent Android ARM64 on-device Qwen3-TTS engine powered by audio.cpp v0.9.9 CLI
@@ -48,7 +52,8 @@ class KoraQwen3TtsEngine(context: Context) {
         val sizeHint: String,
         val minBytes: Long,
         val recommended: Boolean,
-        val description: String
+        val description: String,
+        val expectedBytes: Long = minBytes
     )
 
     data class CustomSpeakerSpec(
@@ -61,7 +66,8 @@ class KoraQwen3TtsEngine(context: Context) {
         val sampleRate: Int,
         val durationSec: Double,
         val modelId: String,
-        val speaker: String? = null
+        val speaker: String? = null,
+        val resolvedRefPath: String? = null
     )
 
     interface DownloadProgressListener {
@@ -75,6 +81,10 @@ class KoraQwen3TtsEngine(context: Context) {
         )
     }
 
+    interface SynthesisProgressListener {
+        fun onProgress(modelId: String, phase: String, elapsedSec: Int, detail: String)
+    }
+
     companion object {
         private const val TAG = "KoraQwen3Tts"
         private const val NATIVE_CLI_SO = "libaudiocpp_cli.so"
@@ -82,6 +92,11 @@ class KoraQwen3TtsEngine(context: Context) {
         private const val DEFAULT_SAMPLE_RATE = 24000
         private const val LOG_TAIL_MAX_LINES = 50
         private const val CLI_TIMEOUT_SECONDS = 240L
+        private const val CLI_STALL_TIMEOUT_MS = 90_000L
+        private const val ORPHAN_WORKDIR_MAX_AGE_MS = 3_600_000L
+        private const val DOWNLOAD_FREE_SPACE_HEADROOM_BYTES = 256L * 1024L * 1024L
+        private const val MAX_THERMAL_SAFE_THREADS = 6
+        private const val ALL_BIG_CORE_MIN_FREQ_KHZ = 2_500_000L
 
         const val MODEL_BASE_06B = "qwen3-tts-0.6b-base"
         const val MODEL_BASE_17B = "qwen3-tts-1.7b-base"
@@ -96,10 +111,11 @@ class KoraQwen3TtsEngine(context: Context) {
                 uiScope = "main",
                 fileName = "qwen3-tts-12hz-0.6b-base-q8_0.gguf",
                 url = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/Qwen3-TTS-12Hz-0.6B-Base-GGUF/qwen3-tts-12hz-0.6b-base-q8_0.gguf",
-                sizeHint = "약 1.0 GB",
+                sizeHint = "약 2.0 GB",
                 minBytes = 50L * 1024L * 1024L,
                 recommended = true,
-                description = "기기 오프라인 목소리 복제"
+                description = "기기 오프라인 목소리 복제",
+                expectedBytes = 2_000_000_000L
             ),
             ModelSpec(
                 id = MODEL_BASE_17B,
@@ -108,10 +124,11 @@ class KoraQwen3TtsEngine(context: Context) {
                 uiScope = "main",
                 fileName = "qwen3-tts-12hz-1.7b-base-q8_0_v2.gguf",
                 url = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/Qwen3-TTS-12Hz-1.7B-Base-GGUF/qwen3-tts-12hz-1.7b-base-q8_0_v2.gguf",
-                sizeHint = "약 2.4 GB",
+                sizeHint = "약 2.7 GB",
                 minBytes = 100L * 1024L * 1024L,
                 recommended = false,
-                description = "고정밀 1.7B 오프라인 목소리 복제"
+                description = "고정밀 1.7B 오프라인 목소리 복제",
+                expectedBytes = 2_700_000_000L
             ),
             ModelSpec(
                 id = MODEL_VOICE_DESIGN_17B,
@@ -123,7 +140,8 @@ class KoraQwen3TtsEngine(context: Context) {
                 sizeHint = "약 2.4 GB",
                 minBytes = 100L * 1024L * 1024L,
                 recommended = false,
-                description = "글 묘사로 새 캐릭터 목소리 생성"
+                description = "글 묘사로 새 캐릭터 목소리 생성",
+                expectedBytes = 2_400_000_000L
             ),
             ModelSpec(
                 id = MODEL_CUSTOM_VOICE_17B,
@@ -135,7 +153,8 @@ class KoraQwen3TtsEngine(context: Context) {
                 sizeHint = "약 2.4 GB",
                 minBytes = 100L * 1024L * 1024L,
                 recommended = false,
-                description = "기본 화자 9종과 감정 지시로 바로 합성"
+                description = "기본 화자 9종과 감정 지시로 바로 합성",
+                expectedBytes = 2_400_000_000L
             )
         )
 
@@ -178,13 +197,103 @@ class KoraQwen3TtsEngine(context: Context) {
 
     private val appContext: Context = context.applicationContext ?: context
     private val synthLock = Any()
-    private val stopRequested = AtomicBoolean(false)
+    private val activeGeneration = AtomicLong(0L)
+    private val workDirSeq = AtomicLong(0L)
+
+    @Volatile
+    private var cachedCliHelpKey: String? = null
+
+    @Volatile
+    private var cachedCliHelpText: String? = null
 
     @Volatile
     private var activeProcess: Process? = null
 
     @Volatile
     private var activeModelId: String? = null
+
+    @Volatile
+    private var cachedThreadCount: Int? = null
+
+    init {
+        cleanupOrphanWorkDirs()
+    }
+
+    private fun cleanupOrphanWorkDirs() {
+        try {
+            val cacheDir = appContext.cacheDir ?: return
+            val now = System.currentTimeMillis()
+            val entries = cacheDir.listFiles() ?: return
+            for (entry in entries) {
+                if (entry.isDirectory && entry.name.startsWith("qwen3_")) {
+                    val ageMs = now - entry.lastModified()
+                    if (ageMs >= ORPHAN_WORKDIR_MAX_AGE_MS) {
+                        deleteRecursively(entry)
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            // Ignore orphan work dir cleanup failures during initialization
+        }
+    }
+
+    private fun createWorkDir(prefix: String): File {
+        val seq = workDirSeq.incrementAndGet()
+        val shortUuid = UUID.randomUUID().toString().substring(0, 8)
+        return File(appContext.cacheDir, "${prefix}_${System.currentTimeMillis()}_${seq}_$shortUuid")
+    }
+
+    private fun supportsCliFlag(cli: File, flag: String): Boolean {
+        val key = "${cli.absolutePath}:${cli.length()}:${cli.lastModified()}"
+        var helpText = if (cachedCliHelpKey == key) cachedCliHelpText else null
+        if (helpText == null) {
+            helpText = try {
+                val pb = ProcessBuilder(listOf(cli.absolutePath, "--help"))
+                pb.redirectErrorStream(true)
+                val env = pb.environment()
+                val nativeLibDir = appContext.applicationInfo.nativeLibraryDir
+                if (!nativeLibDir.isNullOrEmpty()) {
+                    val prevLd = env["LD_LIBRARY_PATH"]
+                    env["LD_LIBRARY_PATH"] =
+                        if (!prevLd.isNullOrEmpty()) "$nativeLibDir:$prevLd" else nativeLibDir
+                }
+                val p = pb.start()
+                val sb = StringBuilder()
+                val reader = Thread({
+                    try {
+                        BufferedReader(InputStreamReader(p.inputStream, StandardCharsets.UTF_8)).use { br ->
+                            while (true) {
+                                val line = br.readLine() ?: break
+                                sb.append(line).append('\n')
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }, "qwen3-tts-help-probe").apply {
+                    isDaemon = true
+                    start()
+                }
+                if (!p.waitFor(3L, TimeUnit.SECONDS)) {
+                    terminateProcessQuietly(p)
+                }
+                joinQuietly(reader, 500L)
+                sb.toString()
+            } catch (_: Throwable) {
+                ""
+            }
+            cachedCliHelpKey = key
+            cachedCliHelpText = helpText
+        }
+        return helpText.contains(flag)
+    }
+
+    private fun computeSafeMaxTokens(textLength: Int, requestedMaxTokens: Int?, isDesign: Boolean): Int {
+        val upper = if (isDesign) 900 else 600
+        if (requestedMaxTokens != null && requestedMaxTokens > 0) {
+            return requestedMaxTokens.coerceIn(64, upper)
+        }
+        return max(120, min(if (isDesign) 640 else 420, textLength * 5 + 96))
+    }
 
     fun getModelsDir(): File = File(appContext.filesDir, MODELS_SUBDIR)
 
@@ -282,6 +391,43 @@ class KoraQwen3TtsEngine(context: Context) {
         return out
     }
 
+    private fun ensureSufficientStorage(dir: File, neededBytes: Long, modelName: String) {
+        val required = max(0L, neededBytes) + DOWNLOAD_FREE_SPACE_HEADROOM_BYTES
+        val available = try {
+            StatFs(dir.absolutePath).availableBytes
+        } catch (_: Throwable) {
+            return
+        }
+        if (available < required) {
+            val needGb = String.format(Locale.US, "%.2f", required / (1024.0 * 1024.0 * 1024.0))
+            val availGb = String.format(Locale.US, "%.2f", available / (1024.0 * 1024.0 * 1024.0))
+            throw IllegalStateException(
+                "기기 저장 공간이 부족해 $modelName 모델을 설치할 수 없습니다. 필요 공간 약 ${needGb} GB, 현재 남은 공간 약 ${availGb} GB"
+            )
+        }
+    }
+
+    private fun parseContentRange(header: String?): Pair<Long, Long> {
+        val raw = header?.trim() ?: return -1L to -1L
+        val slashIdx = raw.lastIndexOf('/')
+        val total = if (slashIdx >= 0 && slashIdx + 1 < raw.length) {
+            val t = raw.substring(slashIdx + 1).trim()
+            if (t == "*") -1L else (t.toLongOrNull() ?: -1L)
+        } else {
+            -1L
+        }
+        val rangePart = (if (slashIdx >= 0) raw.substring(0, slashIdx) else raw)
+            .removePrefix("bytes")
+            .trim()
+        val dashIdx = rangePart.indexOf('-')
+        val start = if (dashIdx > 0) {
+            rangePart.substring(0, dashIdx).trim().toLongOrNull() ?: -1L
+        } else {
+            -1L
+        }
+        return start to total
+    }
+
     fun downloadModel(
         rawModelId: String,
         cancelFlag: AtomicBoolean,
@@ -303,46 +449,122 @@ class KoraQwen3TtsEngine(context: Context) {
         }
 
         val partFile = File(dir, "${spec.fileName}.part")
+        val initialExisting = if (partFile.exists() && partFile.isFile) partFile.length() else 0L
+        val estimatedTotal = max(spec.expectedBytes, spec.minBytes)
+        ensureSufficientStorage(dir, max(0L, estimatedTotal - initialExisting), spec.name)
+
         var conn: HttpURLConnection? = null
         try {
-            var currentUrl = spec.url
             var status = -1
-            for (hop in 0 until 8) {
-                if (cancelFlag.get()) {
-                    throw IllegalStateException("모델 다운로드가 취소되었습니다.")
-                }
-                val u = URL(currentUrl)
-                conn = (u.openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = false
-                    connectTimeout = 20_000
-                    readTimeout = 60_000
-                    requestMethod = "GET"
-                    setRequestProperty("User-Agent", "RONA-Android-Qwen3Tts/1.0")
-                }
-                status = conn.responseCode
-                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
-                    val loc = conn.getHeaderField("Location")?.trim()
-                    conn.disconnect()
-                    conn = null
-                    if (loc.isNullOrEmpty()) {
-                        throw IllegalStateException("리다이렉트 위치 헤더가 비어 있습니다: ${spec.fileName}")
+            var existingBytes = 0L
+
+            for (attempt in 0 until 2) {
+                existingBytes = if (attempt == 0 && partFile.exists() && partFile.isFile) partFile.length() else 0L
+                var currentUrl = spec.url
+                status = -1
+                for (hop in 0 until 8) {
+                    if (cancelFlag.get()) {
+                        throw IllegalStateException("모델 다운로드가 취소되었습니다.")
                     }
-                    currentUrl = URL(u, loc).toString()
+                    val u = URL(currentUrl)
+                    conn = (u.openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 20_000
+                        readTimeout = 60_000
+                        requestMethod = "GET"
+                        setRequestProperty("User-Agent", "RONA-Android-Qwen3Tts/1.0")
+                        if (existingBytes > 0L) {
+                            setRequestProperty("Range", "bytes=$existingBytes-")
+                        }
+                    }
+                    status = conn.responseCode
+                    if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                        val loc = conn.getHeaderField("Location")?.trim()
+                        conn.disconnect()
+                        conn = null
+                        if (loc.isNullOrEmpty()) {
+                            throw IllegalStateException("리다이렉트 위치 헤더가 비어 있습니다: ${spec.fileName}")
+                        }
+                        currentUrl = URL(u, loc).toString()
+                        continue
+                    }
+                    break
+                }
+
+                if (status == 416 && existingBytes > 0L && attempt == 0) {
+                    conn?.disconnect()
+                    conn = null
+                    if (partFile.exists()) {
+                        partFile.delete()
+                    }
+                    ensureSufficientStorage(dir, estimatedTotal, spec.name)
                     continue
                 }
                 break
             }
 
-            if (conn == null || status !in 200..299) {
-                throw IllegalStateException("${spec.name} 다운로드 실패 (HTTP $status)")
+            val activeConn = conn
+            if (activeConn == null || (status != 200 && status != 206)) {
+                throw IllegalStateException("${spec.name} 다운로드 실패: HTTP $status")
             }
 
-            val totalLen = conn.getHeaderField("Content-Length")?.trim()?.toLongOrNull() ?: -1L
-            var received = 0L
-            var lastEmit = 0L
+            val contentLength = activeConn.getHeaderField("Content-Length")?.trim()?.toLongOrNull() ?: -1L
+            val appendMode: Boolean
+            var received: Long
+            val totalLen: Long
 
-            BufferedInputStream(conn.inputStream, 65536).use { input ->
-                FileOutputStream(partFile).use { fos ->
+            if (status == 206 && existingBytes > 0L) {
+                val (rangeStart, rangeTotal) = parseContentRange(activeConn.getHeaderField("Content-Range"))
+                if (rangeStart < 0L || rangeStart == existingBytes) {
+                    appendMode = true
+                    received = existingBytes
+                    totalLen = when {
+                        rangeTotal > 0L -> rangeTotal
+                        contentLength > 0L -> existingBytes + contentLength
+                        else -> -1L
+                    }
+                } else if (rangeStart == 0L) {
+                    appendMode = false
+                    received = 0L
+                    totalLen = if (rangeTotal > 0L) rangeTotal else contentLength
+                } else {
+                    if (partFile.exists()) {
+                        partFile.delete()
+                    }
+                    throw IllegalStateException("${spec.fileName} 이어받기 범위가 일치하지 않아 다시 다운로드가 필요합니다.")
+                }
+            } else {
+                appendMode = false
+                received = 0L
+                totalLen = contentLength
+            }
+
+            val remainingNeeded = when {
+                appendMode && totalLen > received -> totalLen - received
+                appendMode && contentLength > 0L -> contentLength
+                !appendMode && totalLen > 0L -> max(0L, totalLen - existingBytes)
+                else -> 0L
+            }
+            if (remainingNeeded > 0L) {
+                ensureSufficientStorage(dir, remainingNeeded, spec.name)
+            }
+
+            var lastEmit = 0L
+            if (appendMode && received > 0L && totalLen > 0L) {
+                val resumePct = min(99, ((received.toDouble() / totalLen.toDouble()) * 100.0).roundToInt())
+                listener?.onProgress(
+                    spec.id,
+                    "${spec.name} 이어받는 중",
+                    resumePct,
+                    received / (1024.0 * 1024.0),
+                    totalLen / (1024.0 * 1024.0),
+                    spec.fileName
+                )
+                lastEmit = System.currentTimeMillis()
+            }
+
+            BufferedInputStream(activeConn.inputStream, 65536).use { input ->
+                FileOutputStream(partFile, appendMode).use { fos ->
                     val buf = ByteArray(65536)
                     while (true) {
                         if (cancelFlag.get()) {
@@ -354,9 +576,9 @@ class KoraQwen3TtsEngine(context: Context) {
                         fos.write(buf, 0, n)
                         received += n.toLong()
                         val now = System.currentTimeMillis()
-                        if (now - lastEmit >= 250L || (totalLen > 0 && received >= totalLen)) {
+                        if (now - lastEmit >= 250L || (totalLen > 0L && received >= totalLen)) {
                             lastEmit = now
-                            val pct = if (totalLen > 0) {
+                            val pct = if (totalLen > 0L) {
                                 min(99, ((received.toDouble() / totalLen.toDouble()) * 100.0).roundToInt())
                             } else {
                                 10
@@ -366,7 +588,7 @@ class KoraQwen3TtsEngine(context: Context) {
                                 "${spec.name} 내려받는 중",
                                 pct,
                                 received / (1024.0 * 1024.0),
-                                if (totalLen > 0) totalLen / (1024.0 * 1024.0) else 0.0,
+                                if (totalLen > 0L) totalLen / (1024.0 * 1024.0) else 0.0,
                                 spec.fileName
                             )
                         }
@@ -375,11 +597,17 @@ class KoraQwen3TtsEngine(context: Context) {
                 }
             }
 
-            if (totalLen > 0 && received != totalLen) {
-                throw IllegalStateException("${spec.fileName} 파일 크기가 일치하지 않습니다 ($received/$totalLen)")
+            if (totalLen > 0L && received != totalLen) {
+                if (partFile.exists()) {
+                    partFile.delete()
+                }
+                throw IllegalStateException("${spec.fileName} 파일 크기가 일치하지 않습니다: $received / $totalLen")
             }
             if (received < spec.minBytes) {
-                throw IllegalStateException("${spec.fileName} 다운로드 파일이 손상되었습니다 ($received bytes)")
+                if (partFile.exists()) {
+                    partFile.delete()
+                }
+                throw IllegalStateException("${spec.fileName} 다운로드 파일이 손상되었습니다: $received bytes")
             }
             if (dest.exists()) {
                 dest.delete()
@@ -391,11 +619,6 @@ class KoraQwen3TtsEngine(context: Context) {
             val finalMb = received / (1024.0 * 1024.0)
             listener?.onProgress(spec.id, "설치 완료", 100, finalMb, finalMb, spec.fileName)
             return spec
-        } catch (e: Exception) {
-            if (partFile.exists()) {
-                partFile.delete()
-            }
-            throw e
         } finally {
             conn?.disconnect()
         }
@@ -403,17 +626,15 @@ class KoraQwen3TtsEngine(context: Context) {
 
     fun deleteModel(rawModelId: String): Pair<Boolean, Long> {
         val clean = rawModelId.trim().lowercase(Locale.ROOT)
-        val targets: List<ModelSpec> = when (clean) {
-            MODEL_BASE_06B, "tts-qwen3-0.6b-base", "qwen3-tts-base", "qwen3-tts-clone", "qwen3-tts", "ondevice_qwen3_tts_clone" ->
-                listOf(
-                    MODEL_SPECS.first { it.id == MODEL_BASE_06B },
-                    MODEL_SPECS.first { it.id == MODEL_BASE_17B }
-                )
-            else -> {
-                val spec = resolveModelSpec(rawModelId)
-                    ?: throw IllegalArgumentException("삭제할 수 없는 Qwen3-TTS 모델입니다: $rawModelId")
-                listOf(spec)
-            }
+        val targets: List<ModelSpec> = if (clean == "qwen3-tts-all-base") {
+            listOf(
+                MODEL_SPECS.first { it.id == MODEL_BASE_06B },
+                MODEL_SPECS.first { it.id == MODEL_BASE_17B }
+            )
+        } else {
+            val spec = resolveModelSpec(rawModelId)
+                ?: throw IllegalArgumentException("삭제할 수 없는 Qwen3-TTS 모델입니다: $rawModelId")
+            listOf(spec)
         }
 
         // Stop any running process before deleting files so file descriptors are released cleanly.
@@ -443,7 +664,7 @@ class KoraQwen3TtsEngine(context: Context) {
     }
 
     fun stop() {
-        stopRequested.set(true)
+        activeGeneration.incrementAndGet()
         terminateProcessQuietly(activeProcess)
         activeProcess = null
         activeModelId = null
@@ -457,7 +678,10 @@ class KoraQwen3TtsEngine(context: Context) {
         referenceText: String?,
         speed: Float,
         language: String?,
-        preferredModelId: String? = null
+        preferredModelId: String? = null,
+        maxTokens: Int? = null,
+        progressListener: SynthesisProgressListener? = null,
+        pitch: Float = 1.0f
     ): SynthesisResult {
         val cleanText = text.trim()
         if (cleanText.isEmpty()) {
@@ -468,20 +692,24 @@ class KoraQwen3TtsEngine(context: Context) {
         val (spec, modelFile) = resolveInstalledCloneModel(preferredModelId)
             ?: throw IllegalStateException("기기 Qwen3-TTS 보이스 클로닝 모델이 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 설치해 주세요.")
 
-        // Terminate any previously running model process before acquiring synthLock to protect mobile RAM.
-        stop()
+        // Claim a new generation and stop any previously running process to protect mobile RAM.
+        val myGen = activeGeneration.incrementAndGet()
+        terminateProcessQuietly(activeProcess)
 
         synchronized(synthLock) {
-            stopRequested.set(false)
+            if (activeGeneration.get() != myGen) {
+                throw IllegalStateException("음성 합성이 중지되었습니다.")
+            }
             activeModelId = spec.id
-            val workDir = File(appContext.cacheDir, "qwen3_clone_${System.currentTimeMillis()}")
+            val workDir = createWorkDir("qwen3_clone")
             try {
                 workDir.mkdirs()
+                progressListener?.onProgress(spec.id, "preparing", 0, "참조 음성을 준비하는 중입니다.")
                 val refWav = resolveReferenceWavFile(workDir, voiceId, referenceWavPath, referenceWavBase64)
                     ?: throw IllegalStateException("참조 목소리 WAV 파일을 찾을 수 없습니다. 보이스 보관함에서 목소리를 먼저 등록해 주세요.")
 
                 val lang = normalizeLanguage(language)
-                val args = mutableListOf(
+                val baseArgs = mutableListOf(
                     cli.absolutePath,
                     "--task", "clon",
                     "--family", "qwen3_tts",
@@ -496,21 +724,39 @@ class KoraQwen3TtsEngine(context: Context) {
                 )
                 val cleanRefText = referenceText?.trim().orEmpty()
                 if (cleanRefText.isNotEmpty()) {
-                    args.add("--reference-text")
-                    args.add(cleanRefText)
+                    baseArgs.add("--reference-text")
+                    baseArgs.add(cleanRefText)
                 } else {
-                    args.add("--request-option")
-                    args.add("x_vector_only_mode=true")
+                    baseArgs.add("--request-option")
+                    baseArgs.add("x_vector_only_mode=true")
+                }
+                val tokenCap = computeSafeMaxTokens(cleanText.length, maxTokens, isDesign = false)
+                val supportsMaxTokens = supportsCliFlag(cli, "--max-tokens")
+                val args = if (supportsMaxTokens) {
+                    ArrayList(baseArgs).apply {
+                        add("--max-tokens")
+                        add(tokenCap.toString())
+                    }
+                } else {
+                    baseArgs
                 }
 
-                val rawWav = runCliAndReadWav(args, workDir)
+                val rawWav = runCliWithGuardrails(args, baseArgs, workDir, myGen, spec.id, progressListener)
+                progressListener?.onProgress(spec.id, "postprocessing", 0, "음성을 마무리하는 중입니다.")
                 val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
-                val processed = postProcessWav(rawWav, clampedSpeed)
+                val processed = postProcessWav(rawWav, clampedSpeed, pitch)
+                val persistentRefPath = try {
+                    if (refWav.parentFile?.canonicalPath != workDir.canonicalPath) refWav.absolutePath else null
+                } catch (_: Throwable) {
+                    if (refWav.parentFile?.absolutePath != workDir.absolutePath) refWav.absolutePath else null
+                }
+                progressListener?.onProgress(spec.id, "completed", 0, "음성 합성이 완료되었습니다.")
                 return SynthesisResult(
                     wavBytes = processed.first,
                     sampleRate = processed.second,
                     durationSec = processed.third,
-                    modelId = spec.id
+                    modelId = spec.id,
+                    resolvedRefPath = persistentRefPath
                 )
             } finally {
                 terminateProcessQuietly(activeProcess)
@@ -525,7 +771,10 @@ class KoraQwen3TtsEngine(context: Context) {
         description: String,
         text: String,
         speed: Float,
-        language: String?
+        language: String?,
+        maxTokens: Int? = null,
+        progressListener: SynthesisProgressListener? = null,
+        pitch: Float = 1.0f
     ): SynthesisResult {
         val cleanDesc = description.trim()
         val cleanText = text.trim()
@@ -543,17 +792,20 @@ class KoraQwen3TtsEngine(context: Context) {
         }
         val modelFile = getModelFile(spec)
 
-        // Ensure previous model process is fully released before launching 1.7B VoiceDesign.
-        stop()
+        val myGen = activeGeneration.incrementAndGet()
+        terminateProcessQuietly(activeProcess)
 
         synchronized(synthLock) {
-            stopRequested.set(false)
+            if (activeGeneration.get() != myGen) {
+                throw IllegalStateException("음성 합성이 중지되었습니다.")
+            }
             activeModelId = spec.id
-            val workDir = File(appContext.cacheDir, "qwen3_vdes_${System.currentTimeMillis()}")
+            val workDir = createWorkDir("qwen3_vdes")
             try {
                 workDir.mkdirs()
+                progressListener?.onProgress(spec.id, "preparing", 0, "보이스 디자인을 준비하는 중입니다.")
                 val lang = normalizeLanguage(language)
-                val args = listOf(
+                val baseArgs = listOf(
                     cli.absolutePath,
                     "--task", "vdes",
                     "--family", "qwen3_tts",
@@ -566,10 +818,19 @@ class KoraQwen3TtsEngine(context: Context) {
                     "--out-format", "pcm16",
                     "--out-dir", workDir.absolutePath
                 )
+                val tokenCap = computeSafeMaxTokens(cleanText.length, maxTokens, isDesign = true)
+                val supportsMaxTokens = supportsCliFlag(cli, "--max-tokens")
+                val args = if (supportsMaxTokens) {
+                    baseArgs + listOf("--max-tokens", tokenCap.toString())
+                } else {
+                    baseArgs
+                }
 
-                val rawWav = runCliAndReadWav(args, workDir)
+                val rawWav = runCliWithGuardrails(args, baseArgs, workDir, myGen, spec.id, progressListener)
+                progressListener?.onProgress(spec.id, "postprocessing", 0, "음성을 마무리하는 중입니다.")
                 val clampedSpeed = speed.coerceIn(0.8f, 1.2f)
-                val processed = postProcessWav(rawWav, clampedSpeed)
+                val processed = postProcessWav(rawWav, clampedSpeed, pitch)
+                progressListener?.onProgress(spec.id, "completed", 0, "음성 합성이 완료되었습니다.")
                 return SynthesisResult(
                     wavBytes = processed.first,
                     sampleRate = processed.second,
@@ -590,7 +851,10 @@ class KoraQwen3TtsEngine(context: Context) {
         instruction: String?,
         text: String,
         speed: Float,
-        language: String?
+        language: String?,
+        maxTokens: Int? = null,
+        progressListener: SynthesisProgressListener? = null,
+        pitch: Float = 1.0f
     ): SynthesisResult {
         val speakerSpec = resolveCustomSpeaker(speaker)
             ?: throw IllegalArgumentException(
@@ -608,17 +872,20 @@ class KoraQwen3TtsEngine(context: Context) {
         }
         val modelFile = getModelFile(spec)
 
-        // Ensure previous model process is fully released before launching 1.7B CustomVoice.
-        stop()
+        val myGen = activeGeneration.incrementAndGet()
+        terminateProcessQuietly(activeProcess)
 
         synchronized(synthLock) {
-            stopRequested.set(false)
+            if (activeGeneration.get() != myGen) {
+                throw IllegalStateException("음성 합성이 중지되었습니다.")
+            }
             activeModelId = spec.id
-            val workDir = File(appContext.cacheDir, "qwen3_custom_${System.currentTimeMillis()}")
+            val workDir = createWorkDir("qwen3_custom")
             try {
                 workDir.mkdirs()
+                progressListener?.onProgress(spec.id, "preparing", 0, "커스텀 보이스를 준비하는 중입니다.")
                 val lang = normalizeLanguage(language)
-                val args = mutableListOf(
+                val baseArgs = mutableListOf(
                     cli.absolutePath,
                     "--task", "tts",
                     "--family", "qwen3_tts",
@@ -633,13 +900,25 @@ class KoraQwen3TtsEngine(context: Context) {
                 )
                 val cleanInstruct = instruction?.trim().orEmpty()
                 if (cleanInstruct.isNotEmpty()) {
-                    args.add("--instruct")
-                    args.add(cleanInstruct)
+                    baseArgs.add("--instruct")
+                    baseArgs.add(cleanInstruct)
+                }
+                val tokenCap = computeSafeMaxTokens(cleanText.length, maxTokens, isDesign = false)
+                val supportsMaxTokens = supportsCliFlag(cli, "--max-tokens")
+                val args = if (supportsMaxTokens) {
+                    ArrayList(baseArgs).apply {
+                        add("--max-tokens")
+                        add(tokenCap.toString())
+                    }
+                } else {
+                    baseArgs
                 }
 
-                val rawWav = runCliAndReadWav(args, workDir)
+                val rawWav = runCliWithGuardrails(args, baseArgs, workDir, myGen, spec.id, progressListener)
+                progressListener?.onProgress(spec.id, "postprocessing", 0, "음성을 마무리하는 중입니다.")
                 val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
-                val processed = postProcessWav(rawWav, clampedSpeed)
+                val processed = postProcessWav(rawWav, clampedSpeed, pitch)
+                progressListener?.onProgress(spec.id, "completed", 0, "음성 합성이 완료되었습니다.")
                 return SynthesisResult(
                     wavBytes = processed.first,
                     sampleRate = processed.second,
@@ -656,9 +935,62 @@ class KoraQwen3TtsEngine(context: Context) {
         }
     }
 
+    private fun readCpuMaxFreqsKhz(expectedCores: Int): List<Long> {
+        val limit = expectedCores.coerceIn(1, 32)
+        val freqs = ArrayList<Long>(limit)
+        for (i in 0 until limit) {
+            val freqFile = File("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq")
+            try {
+                if (freqFile.exists() && freqFile.isFile && freqFile.canRead()) {
+                    val value = BufferedReader(
+                        InputStreamReader(FileInputStream(freqFile), StandardCharsets.US_ASCII)
+                    ).use { br ->
+                        br.readLine()?.trim()?.toLongOrNull()
+                    }
+                    if (value != null && value > 0L) {
+                        freqs.add(value)
+                    }
+                }
+            } catch (_: Throwable) {
+                // SELinux or OEM kernel restricted cpufreq sysfs; ignore and fall back cleanly.
+            }
+        }
+        return freqs
+    }
+
+    internal fun computeThreadCount(totalCores: Int, cpuMaxFreqsKhz: List<Long>): Int {
+        val cores = max(1, totalCores)
+        if (cores < 8) {
+            return min(4, max(2, cores / 2))
+        }
+        val minReadable = max(2, cores / 2)
+        if (cpuMaxFreqsKhz.size >= minReadable) {
+            val minFreq = cpuMaxFreqsKhz.minOrNull() ?: 0L
+            val maxFreq = cpuMaxFreqsKhz.maxOrNull() ?: 0L
+            if (maxFreq > 0L) {
+                val perfCores = if (maxFreq > minFreq) {
+                    if (minFreq >= ALL_BIG_CORE_MIN_FREQ_KHZ) {
+                        cpuMaxFreqsKhz.size
+                    } else {
+                        cpuMaxFreqsKhz.count { it > minFreq }
+                    }
+                } else {
+                    cores - 2
+                }
+                return perfCores.coerceIn(4, MAX_THERMAL_SAFE_THREADS)
+            }
+        }
+        return min(MAX_THERMAL_SAFE_THREADS, max(4, cores - 2))
+    }
+
     private fun resolveThreadCount(): Int {
-        val cores = Runtime.getRuntime().availableProcessors()
-        return max(2, min(4, cores / 2))
+        cachedThreadCount?.let { return it }
+        val cores = max(1, Runtime.getRuntime().availableProcessors())
+        val freqs = if (cores >= 8) readCpuMaxFreqsKhz(cores) else emptyList()
+        val resolved = computeThreadCount(cores, freqs).coerceIn(2, MAX_THERMAL_SAFE_THREADS)
+        cachedThreadCount = resolved
+        Log.d(TAG, "Resolved Qwen3-TTS thread count=$resolved (cores=$cores, readableFreqs=${freqs.size})")
+        return resolved
     }
 
     private fun normalizeLanguage(raw: String?): String {
@@ -678,11 +1010,41 @@ class KoraQwen3TtsEngine(context: Context) {
                 return existing
             }
         }
+        val safeId = sanitizeVoiceKey(voiceId)
         if (!referenceWavBase64.isNullOrBlank()) {
             val trimmed = referenceWavBase64.trim()
             val b64 = if (trimmed.contains(",")) trimmed.substringAfter(",").trim() else trimmed
             val bytes = Base64.decode(b64, Base64.DEFAULT)
             if (bytes != null && bytes.size >= 44) {
+                if (safeId != "default_voice") {
+                    try {
+                        val voicesDir = File(appContext.filesDir, "voices")
+                        if (!voicesDir.exists()) {
+                            voicesDir.mkdirs()
+                        }
+                        if (voicesDir.exists() && voicesDir.isDirectory) {
+                            val cachedFile = File(voicesDir, "$safeId.wav")
+                            val tmpFile = File(voicesDir, "$safeId.${UUID.randomUUID().toString().substring(0, 8)}.tmp")
+                            FileOutputStream(tmpFile).use { fos ->
+                                fos.write(bytes)
+                                fos.flush()
+                            }
+                            var renamed = tmpFile.renameTo(cachedFile)
+                            if (!renamed) {
+                                if (cachedFile.exists()) {
+                                    cachedFile.delete()
+                                }
+                                renamed = tmpFile.renameTo(cachedFile)
+                            }
+                            if (renamed && cachedFile.exists() && cachedFile.length() >= 44L) {
+                                return cachedFile
+                            }
+                            tmpFile.delete()
+                        }
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "Failed to persist cached reference WAV for $safeId: ${e.message}")
+                    }
+                }
                 val tempRef = File(workDir, "ref_voice.wav")
                 FileOutputStream(tempRef).use { fos ->
                     fos.write(bytes)
@@ -691,7 +1053,6 @@ class KoraQwen3TtsEngine(context: Context) {
                 return tempRef
             }
         }
-        val safeId = sanitizeVoiceKey(voiceId)
         val candidates = mutableListOf<File>()
         candidates.add(File(File(appContext.filesDir, "voices"), "$safeId.wav"))
         appContext.getExternalFilesDir(null)?.let { extDir ->
@@ -710,7 +1071,61 @@ class KoraQwen3TtsEngine(context: Context) {
         return if (base.isEmpty()) "default_voice" else base.take(48)
     }
 
-    private fun runCliAndReadWav(cmd: List<String>, outDir: File): ByteArray {
+    private class CliExitException(
+        val exitCode: Int,
+        val logTail: String,
+        message: String
+    ) : IllegalStateException(message)
+
+    private fun replaceThreadsArg(cmd: List<String>, newThreads: Int): List<String> {
+        val out = ArrayList(cmd)
+        val idx = out.indexOf("--threads")
+        if (idx >= 0 && idx + 1 < out.size) {
+            out[idx + 1] = newThreads.toString()
+        }
+        return out
+    }
+
+    private fun runCliWithGuardrails(
+        primaryCmd: List<String>,
+        compatBaseCmd: List<String>,
+        outDir: File,
+        expectedGen: Long,
+        modelId: String,
+        progressListener: SynthesisProgressListener?
+    ): ByteArray {
+        return try {
+            runCliAndReadWav(primaryCmd, outDir, expectedGen, modelId, progressListener)
+        } catch (err: CliExitException) {
+            if (activeGeneration.get() != expectedGen) {
+                throw IllegalStateException("음성 합성이 중지되었습니다.")
+            }
+            val lowerTail = err.logTail.lowercase(Locale.ROOT)
+            val unknownFlag = primaryCmd.size != compatBaseCmd.size &&
+                (lowerTail.contains("unknown") || lowerTail.contains("unrecognized") || lowerTail.contains("max-tokens"))
+            val crashFallback = err.exitCode == 132 || err.exitCode == 137 || err.exitCode == 139
+            if (!unknownFlag && !crashFallback) {
+                throw err
+            }
+            val fallbackCmd = if (crashFallback) {
+                replaceThreadsArg(compatBaseCmd, 2)
+            } else {
+                compatBaseCmd
+            }
+            Log.w(TAG, "Qwen3-TTS CLI fallback retry after exit=${err.exitCode} (unknownFlag=$unknownFlag crashFallback=$crashFallback)")
+            progressListener?.onProgress(modelId, "retrying", 0, "안전 모드로 다시 시도하는 중입니다.")
+            runCliAndReadWav(fallbackCmd, outDir, expectedGen, modelId, progressListener, safeEnv = crashFallback)
+        }
+    }
+
+    private fun runCliAndReadWav(
+        cmd: List<String>,
+        outDir: File,
+        expectedGen: Long,
+        modelId: String,
+        progressListener: SynthesisProgressListener?,
+        safeEnv: Boolean = false
+    ): ByteArray {
         val pb = ProcessBuilder(cmd)
         pb.directory(getModelsDir().takeIf { it.isDirectory } ?: outDir)
         pb.redirectErrorStream(true)
@@ -722,7 +1137,13 @@ class KoraQwen3TtsEngine(context: Context) {
             env["LD_LIBRARY_PATH"] = if (!prevLd.isNullOrEmpty()) "$nativeLibDir:$prevLd" else nativeLibDir
         }
         appContext.cacheDir?.let { env["TMPDIR"] = it.absolutePath }
+        if (safeEnv) {
+            env["GGML_OPENMP"] = "0"
+            env["OMP_NUM_THREADS"] = "2"
+        }
 
+        val startMs = System.currentTimeMillis()
+        val lastOutputAt = AtomicLong(startMs)
         val proc = pb.start()
         activeProcess = proc
 
@@ -734,6 +1155,7 @@ class KoraQwen3TtsEngine(context: Context) {
                         val line = br.readLine() ?: break
                         val trimmed = line.trim()
                         if (trimmed.isEmpty()) continue
+                        lastOutputAt.set(System.currentTimeMillis())
                         Log.d(TAG, trimmed)
                         synchronized(logRing) {
                             if (logRing.size >= LOG_TAIL_MAX_LINES) {
@@ -751,11 +1173,49 @@ class KoraQwen3TtsEngine(context: Context) {
             start()
         }
 
-        val finished = try {
-            proc.waitFor(CLI_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        var finished = false
+        var stalled = false
+        var timedOut = false
+        var cancelled = false
+        var lastProgressEmitMs = startMs
+        val totalTimeoutMs = CLI_TIMEOUT_SECONDS * 1000L
+
+        progressListener?.onProgress(modelId, "synthesizing", 0, "기기에서 음성을 생성하는 중입니다.")
+
+        try {
+            while (true) {
+                if (activeGeneration.get() != expectedGen) {
+                    cancelled = true
+                    break
+                }
+                if (proc.waitFor(500L, TimeUnit.MILLISECONDS)) {
+                    finished = true
+                    break
+                }
+                val now = System.currentTimeMillis()
+                val elapsedMs = now - startMs
+                val silentMs = now - lastOutputAt.get()
+                if (now - lastProgressEmitMs >= 2000L) {
+                    lastProgressEmitMs = now
+                    progressListener?.onProgress(
+                        modelId,
+                        "synthesizing",
+                        (elapsedMs / 1000L).toInt(),
+                        "기기에서 음성을 생성하는 중입니다."
+                    )
+                }
+                if (silentMs >= CLI_STALL_TIMEOUT_MS) {
+                    stalled = true
+                    break
+                }
+                if (elapsedMs >= totalTimeoutMs) {
+                    timedOut = true
+                    break
+                }
+            }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            false
+            cancelled = true
         } finally {
             if (activeProcess === proc) {
                 activeProcess = null
@@ -765,32 +1225,54 @@ class KoraQwen3TtsEngine(context: Context) {
         if (!finished) {
             terminateProcessQuietly(proc)
             joinQuietly(logThread, 1500L)
-            if (stopRequested.get()) {
+            val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
+            if (cancelled || activeGeneration.get() != expectedGen) {
+                progressListener?.onProgress(modelId, "cancelled", elapsedSec, "음성 합성이 중지되었습니다.")
                 throw IllegalStateException("음성 합성이 중지되었습니다.")
             }
             val tail = formatLogTail(logRing)
+            if (stalled) {
+                progressListener?.onProgress(modelId, "stalled", elapsedSec, "90초 동안 엔진 응답이 없어 합성을 중단했습니다.")
+                throw IllegalStateException(
+                    "Qwen3-TTS 엔진이 90초 동안 응답하지 않아 합성을 중단했습니다." +
+                        if (tail.isNotEmpty()) "\n$tail" else ""
+                )
+            }
+            if (timedOut) {
+                progressListener?.onProgress(modelId, "error", elapsedSec, "음성 생성 시간이 초과되었습니다.")
+                throw IllegalStateException(
+                    "Qwen3-TTS 음성 생성 제한 시간 ${CLI_TIMEOUT_SECONDS}초를 초과했습니다." +
+                        if (tail.isNotEmpty()) "\n$tail" else ""
+                )
+            }
+            progressListener?.onProgress(modelId, "error", elapsedSec, "음성 생성이 완료되지 못했습니다.")
             throw IllegalStateException(
-                "Qwen3-TTS 음성 생성 시간이 초과되었습니다." + if (tail.isNotEmpty()) "\n$tail" else ""
+                "Qwen3-TTS 음성 생성이 완료되지 못했습니다." + if (tail.isNotEmpty()) "\n$tail" else ""
             )
         }
 
         joinQuietly(logThread, 2000L)
         val exitCode = proc.exitValue()
         val tail = formatLogTail(logRing)
+        val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
 
-        if (stopRequested.get()) {
+        if (activeGeneration.get() != expectedGen) {
+            progressListener?.onProgress(modelId, "cancelled", elapsedSec, "음성 합성이 중지되었습니다.")
             throw IllegalStateException("음성 합성이 중지되었습니다.")
         }
 
         if (exitCode != 0) {
             val reason = when {
                 tail.isNotEmpty() -> tail
-                exitCode == 137 -> "기기 메모리 부족으로 음성 생성이 종료되었습니다 (SIGKILL · 코드 137)"
-                exitCode == 143 -> "외부 종료 신호로 중단되었습니다 (SIGTERM · 코드 143)"
-                else -> "엔진 오류 (종료 코드 $exitCode)"
+                exitCode == 132 -> "기기 CPU 명령어 호환 오류로 음성 생성이 중단되었습니다. 종료 코드 132"
+                exitCode == 137 -> "기기 메모리 부족으로 음성 생성이 종료되었습니다. 종료 코드 137"
+                exitCode == 139 -> "음성 엔진 메모리 접근 오류로 중단되었습니다. 종료 코드 139"
+                exitCode == 143 -> "외부 종료 신호로 중단되었습니다. 종료 코드 143"
+                else -> "엔진 오류 종료 코드 $exitCode"
             }
             Log.e(TAG, "libaudiocpp_cli.so failed rc=$exitCode\n$reason")
-            throw IllegalStateException("Qwen3-TTS 온디바이스 합성 실패: $reason")
+            progressListener?.onProgress(modelId, "error", elapsedSec, reason)
+            throw CliExitException(exitCode, tail, "Qwen3-TTS 온디바이스 합성 실패: $reason")
         }
 
         val wavFile = findGeneratedWav(outDir)
@@ -996,17 +1478,29 @@ class KoraQwen3TtsEngine(context: Context) {
         while (inPos + winLen <= input.size && outPos + winLen <= estOutLen) {
             var bestInPos = inPos
             if (outPos > 0 && prevEndInPos + synHop <= input.size) {
+                var energyA = 0f
+                var k0 = 0
+                while (k0 < synHop) {
+                    val a = input[prevEndInPos + k0]
+                    energyA += a * a
+                    k0 += 4
+                }
                 var bestCorr = Float.NEGATIVE_INFINITY
                 val searchMin = max(0, inPos - searchRadius)
                 val searchMax = min(input.size - winLen, inPos + searchRadius)
                 var cand = searchMin
                 while (cand <= searchMax) {
-                    var corr = 0f
+                    var dot = 0f
+                    var energyB = 0f
                     var k = 0
                     while (k < synHop) {
-                        corr += input[prevEndInPos + k] * input[cand + k]
+                        val a = input[prevEndInPos + k]
+                        val b = input[cand + k]
+                        dot += a * b
+                        energyB += b * b
                         k += 4
                     }
+                    val corr = dot / sqrt(energyA * energyB + 1e-12f)
                     if (corr > bestCorr) {
                         bestCorr = corr
                         bestInPos = cand
@@ -1034,12 +1528,38 @@ class KoraQwen3TtsEngine(context: Context) {
         return trimmed
     }
 
-    private fun postProcessWav(rawWav: ByteArray, speed: Float): Triple<ByteArray, Int, Double> {
+    private fun resampleLinear(input: FloatArray, ratio: Float): FloatArray {
+        if (input.isEmpty() || abs(ratio - 1.0f) <= 0.001f) {
+            return input
+        }
+        val outLen = max(1, (input.size.toDouble() / ratio.toDouble()).roundToInt())
+        val out = FloatArray(outLen)
+        val lastIdx = input.size - 1
+        for (i in 0 until outLen) {
+            val srcPos = i.toDouble() * ratio.toDouble()
+            val idx = srcPos.toInt().coerceIn(0, lastIdx)
+            val nextIdx = min(lastIdx, idx + 1)
+            val frac = (srcPos - idx.toDouble()).toFloat().coerceIn(0f, 1f)
+            out[i] = (input[idx] + (input[nextIdx] - input[idx]) * frac).coerceIn(-1f, 1f)
+        }
+        return out
+    }
+
+    private fun postProcessWav(rawWav: ByteArray, speed: Float, pitch: Float = 1.0f): Triple<ByteArray, Int, Double> {
         val parsed = parseWavToMonoFloat(rawWav)
             ?: return Triple(rawWav, DEFAULT_SAMPLE_RATE, 0.0)
-        val scaled = timeScalePreservingPitch(parsed.samples, parsed.sampleRate, speed)
-        val finalWav = if (abs(speed - 1.0f) <= 0.02f) rawWav else encodeMonoPcm16Wav(scaled, parsed.sampleRate)
-        val durationSec = ((scaled.size.toDouble() / parsed.sampleRate.toDouble()) * 100.0).roundToInt() / 100.0
+        val clampedPitch = pitch.coerceIn(0.5f, 1.5f)
+        val needsPitch = abs(clampedPitch - 1.0f) > 0.02f
+        val needsSpeed = abs(speed - 1.0f) > 0.02f
+        if (!needsPitch && !needsSpeed) {
+            val durationSec = ((parsed.samples.size.toDouble() / parsed.sampleRate.toDouble()) * 100.0).roundToInt() / 100.0
+            return Triple(rawWav, parsed.sampleRate, durationSec)
+        }
+        val effectiveWsolaSpeed = if (needsPitch) (speed / clampedPitch) else speed
+        val timeScaled = timeScalePreservingPitch(parsed.samples, parsed.sampleRate, effectiveWsolaSpeed)
+        val finalSamples = if (needsPitch) resampleLinear(timeScaled, clampedPitch) else timeScaled
+        val finalWav = encodeMonoPcm16Wav(finalSamples, parsed.sampleRate)
+        val durationSec = ((finalSamples.size.toDouble() / parsed.sampleRate.toDouble()) * 100.0).roundToInt() / 100.0
         return Triple(finalWav, parsed.sampleRate, durationSec)
     }
 }

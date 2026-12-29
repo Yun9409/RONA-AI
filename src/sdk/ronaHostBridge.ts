@@ -91,6 +91,7 @@ import {
   isDesktopApp,
   isNativeAndroidApp,
   KoraOnDevice,
+  stopQwen3Tts,
   type RpgMakerNativeGame,
   type SdVaultCategory,
 } from '../utils/nativeBridge';
@@ -2461,7 +2462,17 @@ export function createRonaHostBridge(
   let disposed = false;
   let backSeq = 0;
   const activeControllers = new Map<string, { controller: AbortController; label: string }>();
+  const voiceControllerIds = new Set<string>();
   const pendingBackReqs = new Map<string, { resolve: (handled: boolean) => void; timer: number }>();
+  const VOICE_ABORTABLE_METHODS = new Set([
+    'voice.designVoice',
+    'voice.synthesizeCustomVoice',
+    'voice.previewSpeak',
+    'voice.speak',
+    'voice.importVoice',
+    'voice.pullElevenLabs',
+    'voice.exportVoiceToDownloads',
+  ]);
 
   const postToIframe = (payload: unknown, transfer?: Transferable[]) => {
     if (disposed) return;
@@ -6611,40 +6622,105 @@ export function createRonaHostBridge(
             req.method.startsWith('presets.') ||
             req.method.startsWith('deviceSync.')
           ) {
-            const domainRes = await handleDomainExtensionRpc(req.method, params, {
-              getSettings: options.getSettings,
-              getModels: options.getModels,
-              getCharacters: options.getCharacters,
-              getPresets: options.getPresets,
-              getActivePresetId: options.getActivePresetId,
-              onSelectPreset: options.onSelectPreset,
-              onAddPreset: options.onAddPreset,
-              onUpdatePreset: options.onUpdatePreset,
-              onDeletePreset: options.onDeletePreset,
-              getGroupSessions: options.getGroupSessions,
-              onSaveGroupSession: options.onSaveGroupSession,
-              onDeleteGroupSession: options.onDeleteGroupSession,
-              getWorldviews: options.getWorldviews,
-              onSaveWorldview: options.onSaveWorldview,
-              onDeleteWorldview: options.onDeleteWorldview,
-              getLtmMemories: options.getLtmMemories,
-              onUpsertLtmMemories: options.onUpsertLtmMemories,
-              onDeleteLtmMemories: options.onDeleteLtmMemories,
-              getLtmSettings: options.getLtmSettings,
-              onUpdateLtmSettings: options.onUpdateLtmSettings,
-              getModelHubLaunchContext: options.getModelHubLaunchContext,
-              onUpdateSettings: options.onUpdateSettings,
-              onAddCharacter: options.onAddCharacter,
-              onUpdateCharacter: options.onUpdateCharacter,
-              onDeleteCharacter: options.onDeleteCharacter,
-              onAddModel: options.onAddModel,
-              onDeleteModel: options.onDeleteModel,
-              onNavigate: options.onNavigate,
-              onOpenMiniApp: options.onOpenMiniApp,
-            });
-            if (domainRes.handled) {
-              sendOk(domainRes.result);
-              return;
+            if (req.method === 'voice.stopSpeak' && voiceControllerIds.size > 0) {
+              for (const vid of Array.from(voiceControllerIds)) {
+                activeControllers.get(vid)?.controller.abort();
+                activeControllers.delete(vid);
+                voiceControllerIds.delete(vid);
+              }
+              updateActivity();
+            }
+            const voiceController = VOICE_ABORTABLE_METHODS.has(req.method)
+              ? new AbortController()
+              : null;
+            if (voiceController) {
+              activeControllers.set(req.requestId, {
+                controller: voiceController,
+                label: '보이스 작업 진행 중…',
+              });
+              voiceControllerIds.add(req.requestId);
+              updateActivity();
+            }
+            try {
+              const domainRes = await handleDomainExtensionRpc(req.method, params, {
+                getSettings: options.getSettings,
+                getModels: options.getModels,
+                getCharacters: options.getCharacters,
+                getPresets: options.getPresets,
+                getActivePresetId: options.getActivePresetId,
+                onSelectPreset: options.onSelectPreset,
+                onAddPreset: options.onAddPreset,
+                onUpdatePreset: options.onUpdatePreset,
+                onDeletePreset: options.onDeletePreset,
+                getGroupSessions: options.getGroupSessions,
+                onSaveGroupSession: options.onSaveGroupSession,
+                onDeleteGroupSession: options.onDeleteGroupSession,
+                getWorldviews: options.getWorldviews,
+                onSaveWorldview: options.onSaveWorldview,
+                onDeleteWorldview: options.onDeleteWorldview,
+                getLtmMemories: options.getLtmMemories,
+                onUpsertLtmMemories: options.onUpsertLtmMemories,
+                onDeleteLtmMemories: options.onDeleteLtmMemories,
+                getLtmSettings: options.getLtmSettings,
+                onUpdateLtmSettings: options.onUpdateLtmSettings,
+                getModelHubLaunchContext: options.getModelHubLaunchContext,
+                onUpdateSettings: options.onUpdateSettings,
+                onAddCharacter: options.onAddCharacter,
+                onUpdateCharacter: options.onUpdateCharacter,
+                onDeleteCharacter: options.onDeleteCharacter,
+                onAddModel: options.onAddModel,
+                onDeleteModel: options.onDeleteModel,
+                onNavigate: options.onNavigate,
+                onOpenMiniApp: options.onOpenMiniApp,
+                ...(voiceController ? { signal: voiceController.signal } : {}),
+              });
+              if (domainRes.handled) {
+                if (
+                  req.method.startsWith('voice.') &&
+                  domainRes.result &&
+                  typeof domainRes.result === 'object'
+                ) {
+                  const voiceObj = domainRes.result as Record<string, unknown>;
+                  if (typeof voiceObj.audioDataUrl === 'string' && voiceObj.audioDataUrl.startsWith('data:audio/')) {
+                    const decoded = decodeDataUrlToTransferBuffer(voiceObj.audioDataUrl);
+                    if (decoded) {
+                      const transferPayload: Record<string, unknown> = { ...voiceObj };
+                      delete transferPayload.audioDataUrl;
+                      transferPayload.__ronaAudioBuffer = decoded.buffer;
+                      transferPayload.__ronaAudioMime = decoded.mime;
+                      transferPayload.__ronaAudioField = 'audioDataUrl';
+                      postToIframe(
+                        { __ronaRpcRes: true, requestId: req.requestId, ok: true, result: transferPayload },
+                        [decoded.buffer]
+                      );
+                      return;
+                    }
+                  } else if (typeof voiceObj.audioBase64 === 'string' && voiceObj.audioBase64.length > 65536) {
+                    const buf = decodeBase64ToArrayBuffer(voiceObj.audioBase64);
+                    if (buf) {
+                      const transferPayload: Record<string, unknown> = { ...voiceObj };
+                      delete transferPayload.audioBase64;
+                      transferPayload.__ronaAudioBuffer = buf;
+                      transferPayload.__ronaAudioMime =
+                        typeof voiceObj.mimeType === 'string' ? voiceObj.mimeType : 'audio/wav';
+                      transferPayload.__ronaAudioField = 'audioBase64';
+                      postToIframe(
+                        { __ronaRpcRes: true, requestId: req.requestId, ok: true, result: transferPayload },
+                        [buf]
+                      );
+                      return;
+                    }
+                  }
+                }
+                sendOk(domainRes.result);
+                return;
+              }
+            } finally {
+              if (voiceController) {
+                activeControllers.delete(req.requestId);
+                voiceControllerIds.delete(req.requestId);
+                updateActivity();
+              }
             }
           }
           throw new Error(`Unsupported RONA SDK method: ${req.method}`);
@@ -6671,14 +6747,23 @@ export function createRonaHostBridge(
       if (data.__ronaAbort === true) {
         const reqId = typeof data.requestId === 'string' ? data.requestId : '';
         if (reqId && activeControllers.has(reqId)) {
+          const wasVoice = voiceControllerIds.delete(reqId);
           activeControllers.get(reqId)?.controller.abort();
           activeControllers.delete(reqId);
+          if (wasVoice && isNativeAndroidApp()) {
+            void stopQwen3Tts();
+          }
         } else if (reqId && hostBridgeImageJob?.active && hostBridgeImageJob.requestId === reqId) {
           cancelHostBridgeImageGeneration(options.packId);
         } else if (!reqId) {
+          const hadVoice = voiceControllerIds.size > 0;
+          voiceControllerIds.clear();
           for (const entry of activeControllers.values()) entry.controller.abort();
           activeControllers.clear();
           cancelHostBridgeImageGeneration(options.packId);
+          if (hadVoice && isNativeAndroidApp()) {
+            void stopQwen3Tts();
+          }
         }
         updateActivity();
         return;
@@ -6756,22 +6841,32 @@ export function createRonaHostBridge(
       });
     },
     abortAll: () => {
+      const hadVoice = voiceControllerIds.size > 0;
+      voiceControllerIds.clear();
       cancelSdStudioGeneration();
       cancelHostBridgeImageGeneration(options.packId);
       for (const entry of activeControllers.values()) {
         entry.controller.abort();
       }
       activeControllers.clear();
+      if (hadVoice && isNativeAndroidApp()) {
+        void stopQwen3Tts();
+      }
       updateActivity();
     },
     dispose: () => {
       // Detach iframe bridge without aborting host-global detached image generations.
       disposed = true;
       unsubscribeImageGen();
+      const hadVoice = voiceControllerIds.size > 0;
+      voiceControllerIds.clear();
       for (const entry of activeControllers.values()) {
         entry.controller.abort();
       }
       activeControllers.clear();
+      if (hadVoice && isNativeAndroidApp()) {
+        void stopQwen3Tts();
+      }
       for (const pending of pendingBackReqs.values()) {
         window.clearTimeout(pending.timer);
         pending.resolve(false);

@@ -20,6 +20,10 @@ export interface EmotionVoiceModulation {
   speed: number;
   /** Safe pitch adjusted within ±5~10% of basePitch (clamped 0.5..2.0) */
   pitch: number;
+  /** Multiplicative speed scale (1 + speedDeltaRatio) */
+  speedScale: number;
+  /** Multiplicative pitch scale (1 + pitchDeltaRatio) */
+  pitchScale: number;
   /** Percentage delta applied to speed (-0.10..+0.10) */
   speedDeltaRatio: number;
   /** Percentage delta applied to pitch (-0.10..+0.10) */
@@ -86,6 +90,9 @@ export function resolveEmotionVoiceModulation(params: {
   intensity?: number | null;
   baseSpeed?: number | null;
   basePitch?: number | null;
+  elevenLabsModelId?: string | null;
+  similarityBoost?: number | null;
+  baseSimilarityBoost?: number | null;
 }): EmotionVoiceModulation {
   const normKey = normalizeEmotionKey(params.emotionKey);
   const intensity = clampEmotionIntensity(params.intensity, 0.72);
@@ -109,18 +116,31 @@ export function resolveEmotionVoiceModulation(params: {
   const scale = normKey === 'neutral' ? 0 : 0.55 + 0.45 * intensity;
   const speedDeltaRatio = clamp(profile.speedDelta * scale, -0.1, 0.1);
   const pitchDeltaRatio = clamp(profile.pitchDelta * scale, -0.1, 0.1);
+  const speedScale = round3(1 + speedDeltaRatio);
+  const pitchScale = round3(1 + pitchDeltaRatio);
 
-  const speed = round3(clamp(baseSpeed * (1 + speedDeltaRatio), 0.5, 2.0));
-  const pitch = round3(clamp(basePitch * (1 + pitchDeltaRatio), 0.5, 2.0));
+  const speed = round3(clamp(baseSpeed * speedScale, 0.5, 2.0));
+  const pitch = round3(clamp(basePitch * pitchScale, 0.5, 2.0));
 
   const neutralStab = VOICE_PROFILES.neutral.stability;
   const neutralStyle = VOICE_PROFILES.neutral.style;
-  const stability = round3(
+  const rawStability = round3(
     clamp(neutralStab + (profile.stability - neutralStab) * scale, 0.28, 0.82)
   );
+  const normalizedElModel = String(params.elevenLabsModelId || '').trim().toLowerCase();
+  const isElevenLabsV3 = normalizedElModel.startsWith('eleven_v3');
+  const stability = isElevenLabsV3
+    ? Math.round(clamp(rawStability, 0, 1) * 2) / 2
+    : rawStability;
   const style = round3(
     clamp(neutralStyle + (profile.style - neutralStyle) * scale, 0.05, 0.72)
   );
+  const configuredSimilarity =
+    typeof params.similarityBoost === 'number' && Number.isFinite(params.similarityBoost)
+      ? round3(clamp(params.similarityBoost, 0, 1))
+      : typeof params.baseSimilarityBoost === 'number' && Number.isFinite(params.baseSimilarityBoost)
+        ? round3(clamp(params.baseSimilarityBoost, 0, 1))
+        : 0.78;
 
   // ElevenLabs API accepts speed in [0.7, 1.2]
   const elevenLabsSpeed = round3(clamp(speed, 0.7, 1.2));
@@ -130,12 +150,14 @@ export function resolveEmotionVoiceModulation(params: {
     intensity,
     speed,
     pitch,
+    speedScale,
+    pitchScale,
     speedDeltaRatio: round3(speedDeltaRatio),
     pitchDeltaRatio: round3(pitchDeltaRatio),
     elevenLabs: {
       stability,
       style,
-      similarityBoost: 0.78,
+      similarityBoost: configuredSimilarity,
       speed: elevenLabsSpeed,
     },
     pauseScale: profile.pauseScale,
@@ -356,16 +378,20 @@ export function buildOnDeviceDirectTtsSegments(
       const trimmed = chunkText.trim();
       if (!trimmed || !hasRealSpeechChars(trimmed)) return;
       const isLastSub = idx === subChunks.length - 1;
+      const nextPause = isLastSub ? seg.pauseAfterMs : 0;
+      const nextBoundary = isLastSub ? seg.boundaryKind : 'none';
       const prev = packed[packed.length - 1];
       if (prev && prev.text.length + 1 + trimmed.length <= limit) {
         prev.text = `${prev.text} ${trimmed}`;
-        prev.pauseAfterMs = isLastSub ? seg.pauseAfterMs : 0;
-        prev.boundaryKind = isLastSub ? seg.boundaryKind : 'none';
+        prev.pauseAfterMs = Math.max(prev.pauseAfterMs, nextPause);
+        if (nextBoundary !== 'none') {
+          prev.boundaryKind = nextBoundary;
+        }
       } else {
         packed.push({
           text: trimmed,
-          pauseAfterMs: isLastSub ? seg.pauseAfterMs : 0,
-          boundaryKind: isLastSub ? seg.boundaryKind : 'none',
+          pauseAfterMs: nextPause,
+          boundaryKind: nextBoundary,
         });
       }
     });
@@ -400,8 +426,8 @@ export function planOnDeviceZonosChunks(
   const stripped = stripEmotionTags(rawSpeakable || '').trim();
   if (!stripped || !hasRealSpeechChars(stripped)) return [];
 
-  const hardMax = Math.max(60, Math.round(options.hardMaxChars ?? 160));
-  const softMax = Math.max(40, Math.min(hardMax, Math.round(options.softMaxChars ?? 135)));
+  const hardMax = Math.max(40, Math.round(options.hardMaxChars ?? 160));
+  const softMax = Math.max(30, Math.min(hardMax, Math.round(options.softMaxChars ?? 135)));
   const minTail = Math.max(12, Math.min(Math.floor(softMax / 2), Math.round(options.minTailChars ?? 30)));
   const normalizer = options.normalizeText ?? normalizeKoreanTextForLocalTts;
 
@@ -429,16 +455,20 @@ export function planOnDeviceZonosChunks(
     const len = para.length;
     for (let i = 0; i < len; i += 1) {
       const ch = para[i];
-      if (ch !== '.' && ch !== '!' && ch !== '?') continue;
+      const isAsciiTerm = ch === '.' || ch === '!' || ch === '?';
+      const isCjkOrEllipsisTerm = ch === '…' || ch === '。' || ch === '！' || ch === '？';
+      if (!isAsciiTerm && !isCjkOrEllipsisTerm) continue;
       // Do not split decimal numbers (e.g. 3.5, 1.0)
       if (ch === '.' && i > 0 && i + 1 < len && /\d/.test(para[i - 1]) && /\d/.test(para[i + 1])) {
         continue;
       }
-      // Consume repeated terminal punctuation (?! / !!) and closing quotes/brackets
+      const isAsciiEllipsis = ch === '.' && i + 1 < len && para[i + 1] === '.';
+      // Consume repeated terminal punctuation (?! / !! / ... / … / 。！？) and closing quotes/brackets
       let end = i + 1;
-      while (end < len && /[.!?]/.test(para[end])) end += 1;
-      while (end < len && /["'”’)\]]/.test(para[end])) end += 1;
-      if (end >= len || /\s/.test(para[end])) {
+      while (end < len && /[.!?…。！？]/.test(para[end])) end += 1;
+      while (end < len && /["'”’」』)\]]/.test(para[end])) end += 1;
+      const allowNoSpaceBreak = isCjkOrEllipsisTerm || isAsciiEllipsis;
+      if (end >= len || allowNoSpaceBreak || /\s/.test(para[end])) {
         const sentence = para.slice(start, end).trim();
         if (sentence && hasRealSpeechChars(sentence)) {
           out.push(sentence);

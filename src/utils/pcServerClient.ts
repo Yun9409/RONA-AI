@@ -1553,6 +1553,218 @@ export function buildPcServerLoraPayload(
     });
 }
 
+const SSE_IDLE_READ_TIMEOUT_MS = 20000;
+
+function computeAdaptiveSdPollMs(job: PcSdJob | null, pollIter: number): number {
+  if (
+    job &&
+    (job.percent >= 85 ||
+      (job.totalSteps > 0 && job.step >= job.totalSteps - 1) ||
+      job.stage === 'vae' ||
+      job.stage === 'saving' ||
+      job.stage === 'upscale' ||
+      job.stage === 'postprocess')
+  ) {
+    return 250;
+  }
+  if (!job || pollIter < 4 || job.status === 'queued' || job.percent < 15) {
+    return 250;
+  }
+  return 400;
+}
+
+async function consumePcSdJobSse(
+  settings: PcSettings,
+  jobId: string,
+  signal: AbortSignal,
+  onJobUpdate: (nextJob: PcSdJob) => void
+): Promise<PcSdJob | null> {
+  if (signal.aborted) throw createAbortError();
+  let res: Response;
+  try {
+    res = await pcFetch(settings, `/api/sd/jobs/${encodeURIComponent(jobId)}/events`, {
+      method: 'GET',
+      headers: { Accept: 'text/event-stream' },
+      timeoutMs: 12000,
+      signal,
+    });
+  } catch (err) {
+    if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      throw createAbortError();
+    }
+    return null;
+  }
+
+  if (!res.ok) {
+    try {
+      await res.body?.cancel?.();
+    } catch {
+      /* ignore cancel error */
+    }
+    return null;
+  }
+
+  const ct = (res.headers?.get?.('content-type') || '').toLowerCase();
+  if (ct && (ct.includes('text/html') || ct.includes('application/json'))) {
+    try {
+      await res.body?.cancel?.();
+    } catch {
+      /* ignore cancel error */
+    }
+    return null;
+  }
+
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    return null;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let readerClosed = false;
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  if (signal.aborted) {
+    void reader.cancel().catch(() => undefined);
+    throw createAbortError();
+  }
+  signal.addEventListener('abort', onAbort, { once: true });
+
+  let lineBuffer = '';
+  let currentEvent = '';
+  let dataLines: string[] = [];
+  let terminalJob: PcSdJob | null = null;
+
+  const dispatchBufferedEvent = (): PcSdJob | null => {
+    if (dataLines.length === 0) {
+      currentEvent = '';
+      return null;
+    }
+    const evName = currentEvent;
+    const payload = dataLines.join('\n').trim();
+    currentEvent = '';
+    dataLines = [];
+    if (!payload) return null;
+    if (evName && evName !== 'job' && evName !== 'message') return null;
+    try {
+      const parsed = JSON.parse(payload) as PcSdJob | null;
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.status !== 'string') {
+        return null;
+      }
+      onJobUpdate(parsed);
+      if (parsed.status === 'done' || parsed.status === 'error' || parsed.status === 'cancelled') {
+        return parsed;
+      }
+    } catch {
+      /* ignore malformed SSE JSON frame */
+    }
+    return null;
+  };
+
+  const processLine = (rawLine: string): PcSdJob | null => {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (line === '') {
+      return dispatchBufferedEvent();
+    }
+    if (line.startsWith(':')) {
+      return null;
+    }
+    if (line.startsWith('event:')) {
+      currentEvent = line.slice(6).trim();
+      return null;
+    }
+    if (line.startsWith('data:')) {
+      const rawVal = line.slice(5);
+      dataLines.push(rawVal.startsWith(' ') ? rawVal.slice(1) : rawVal);
+    }
+    return null;
+  };
+
+  const readChunkWithIdleTimeout = async (): Promise<ReadableStreamReadResult<Uint8Array> | null> => {
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    let timedOut = false;
+    try {
+      const readPromise = reader.read();
+      const timeoutPromise = new Promise<null>((resolve) => {
+        idleTimer = setTimeout(() => {
+          timedOut = true;
+          void reader.cancel().catch(() => undefined);
+          resolve(null);
+        }, SSE_IDLE_READ_TIMEOUT_MS);
+      });
+      const out = await Promise.race([readPromise, timeoutPromise]);
+      if (timedOut) {
+        readPromise.catch(() => undefined);
+        return null;
+      }
+      return out;
+    } finally {
+      if (idleTimer !== null) clearTimeout(idleTimer);
+    }
+  };
+
+  try {
+    for (;;) {
+      if (signal.aborted) throw createAbortError();
+      const chunk = await readChunkWithIdleTimeout();
+      if (!chunk) {
+        // Stream stalled silently; fall back to adaptive HTTP polling
+        return null;
+      }
+      if (chunk.done) {
+        readerClosed = true;
+        break;
+      }
+      if (chunk.value && chunk.value.byteLength > 0) {
+        lineBuffer += decoder.decode(chunk.value, { stream: true });
+        let nlIdx = lineBuffer.indexOf('\n');
+        while (nlIdx !== -1) {
+          const line = lineBuffer.slice(0, nlIdx);
+          lineBuffer = lineBuffer.slice(nlIdx + 1);
+          const doneJob = processLine(line);
+          if (doneJob) {
+            terminalJob = doneJob;
+            return terminalJob;
+          }
+          nlIdx = lineBuffer.indexOf('\n');
+        }
+      }
+    }
+
+    lineBuffer += decoder.decode();
+    if (lineBuffer.length > 0) {
+      for (const tailLine of lineBuffer.split('\n')) {
+        const doneJob = processLine(tailLine);
+        if (doneJob) {
+          terminalJob = doneJob;
+          return terminalJob;
+        }
+      }
+    }
+    const flushed = dispatchBufferedEvent();
+    if (flushed) {
+      terminalJob = flushed;
+      return terminalJob;
+    }
+    return null;
+  } catch (err) {
+    if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      throw createAbortError();
+    }
+    return null;
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+    if (!readerClosed) {
+      void reader.cancel().catch(() => undefined);
+    }
+    try {
+      reader.releaseLock();
+    } catch {
+      /* ignore lock release error */
+    }
+  }
+}
+
 export async function generatePcServerImage(
   settings: EngineSettings,
   params: GenerateImageParams
@@ -1643,77 +1855,106 @@ export async function generatePcServerImage(
       signal: ctrl.signal,
     });
     jobId = started.id;
-    let job: PcSdJob;
+    let job: PcSdJob | null = null;
     let lastPreviewStep = -1;
     let lastPreviewDataUrl: string | undefined;
-    const MAX_POLL_RETRIES = 7;
-    let pollRetryCount = 0;
-    for (;;) {
-      if (ctrl.signal.aborted) throw createAbortError();
-      const qs = lastPreviewStep >= 0 ? `?lastPreviewStep=${lastPreviewStep}` : '';
-      try {
-        job = await pcJson<PcSdJob>(settings, `/api/sd/jobs/${encodeURIComponent(jobId)}${qs}`, {
-          timeoutMs: 12000,
-          signal: ctrl.signal,
-        });
-        pollRetryCount = 0;
-      } catch (pollErr) {
-        if (ctrl.signal.aborted || (pollErr instanceof Error && pollErr.name === 'AbortError')) {
-          throw createAbortError();
-        }
-        const msg = pollErr instanceof Error ? pollErr.message : String(pollErr);
-        const nonRetryable = /인증에 실패|API 토큰|404|지원하지 않|찾을 수 없/i.test(msg);
-        pollRetryCount += 1;
-        if (nonRetryable || pollRetryCount > MAX_POLL_RETRIES) {
-          throw pollErr;
-        }
-        const backoffMs = Math.min(8000, Math.round(600 * Math.pow(1.8, pollRetryCount - 1)));
-        params.onProgress?.({
-          phase: `연결 지연 · 재시도 ${pollRetryCount}/${MAX_POLL_RETRIES}`,
-          percent: 0,
-          ...(lastPreviewDataUrl ? { previewDataUrl: lastPreviewDataUrl } : {}),
-          alive: true,
-          accelerator: 'PC GPU 서버',
-        } as Parameters<NonNullable<GenerateImageParams['onProgress']>>[0]);
-        await sleep(backoffMs);
-        continue;
-      }
-      if (job.previewDataUrl && typeof job.previewStep === 'number' && job.previewStep >= 0) {
-        lastPreviewStep = job.previewStep;
-        lastPreviewDataUrl = job.previewDataUrl;
-      } else if (job.previewDataUrl) {
-        lastPreviewDataUrl = job.previewDataUrl;
+
+    const applyJobUpdate = (nextJob: PcSdJob) => {
+      job = nextJob;
+      if (nextJob.previewDataUrl && typeof nextJob.previewStep === 'number' && nextJob.previewStep >= 0) {
+        lastPreviewStep = nextJob.previewStep;
+        lastPreviewDataUrl = nextJob.previewDataUrl;
+      } else if (nextJob.previewDataUrl) {
+        lastPreviewDataUrl = nextJob.previewDataUrl;
       }
       params.onProgress?.({
-        phase: job.phase || job.stageLabel,
-        step: job.step,
-        totalSteps: job.totalSteps,
-        percent: job.percent,
+        phase: nextJob.phase || nextJob.stageLabel,
+        step: nextJob.step,
+        totalSteps: nextJob.totalSteps,
+        percent: nextJob.percent,
         ...(lastPreviewDataUrl ? { previewDataUrl: lastPreviewDataUrl } : {}),
-        stage: job.stage,
-        stageElapsedMs: typeof job.stageElapsedMs === 'number' ? job.stageElapsedMs : undefined,
-        ...(typeof job.stageTeMs === 'number' ? { stageTeMs: job.stageTeMs } : {}),
-        ...(typeof job.stageDitMs === 'number' ? { stageDitMs: job.stageDitMs } : {}),
-        ...(typeof job.stageHiresMs === 'number' ? { stageHiresMs: job.stageHiresMs } : {}),
-        ...(typeof job.stageVaeMs === 'number' ? { stageVaeMs: job.stageVaeMs } : {}),
-        ...(typeof job.stageUpscaleMs === 'number' ? { stageUpscaleMs: job.stageUpscaleMs } : {}),
-        alive: job.status === 'running',
+        stage: nextJob.stage,
+        stageElapsedMs: typeof nextJob.stageElapsedMs === 'number' ? nextJob.stageElapsedMs : undefined,
+        ...(typeof nextJob.stageTeMs === 'number' ? { stageTeMs: nextJob.stageTeMs } : {}),
+        ...(typeof nextJob.stageDitMs === 'number' ? { stageDitMs: nextJob.stageDitMs } : {}),
+        ...(typeof nextJob.stageHiresMs === 'number' ? { stageHiresMs: nextJob.stageHiresMs } : {}),
+        ...(typeof nextJob.stageVaeMs === 'number' ? { stageVaeMs: nextJob.stageVaeMs } : {}),
+        ...(typeof nextJob.stageUpscaleMs === 'number' ? { stageUpscaleMs: nextJob.stageUpscaleMs } : {}),
+        alive: nextJob.status === 'running',
         accelerator: 'PC GPU 서버',
-        ...(Array.isArray(job.warnings) && job.warnings.length > 0
-          ? { fallbackReason: job.warnings.join(' / ') }
+        ...(Array.isArray(nextJob.warnings) && nextJob.warnings.length > 0
+          ? { fallbackReason: nextJob.warnings.join(' / ') }
           : {}),
       } as Parameters<NonNullable<GenerateImageParams['onProgress']>>[0]);
-      if (job.status === 'done') {
-        if (Array.isArray(job.warnings) && job.warnings.length > 0) {
-          console.warn('[RONA PC Server] 이미지 생성 경고:', job.warnings);
-          emitPcServerWarningToast(job.warnings);
+    };
+
+    const handleTerminalJob = (doneJob: PcSdJob): boolean => {
+      if (doneJob.status === 'done') {
+        if (Array.isArray(doneJob.warnings) && doneJob.warnings.length > 0) {
+          console.warn('[RONA PC Server] 이미지 생성 경고:', doneJob.warnings);
+          emitPcServerWarningToast(doneJob.warnings);
         }
-        break;
+        return true;
       }
-      if (job.status === 'cancelled') throw createAbortError();
-      if (job.status === 'error') throw new Error(job.error || '이미지 생성에 실패했습니다.');
-      await sleep(380);
+      if (doneJob.status === 'cancelled') throw createAbortError();
+      if (doneJob.status === 'error') throw new Error(doneJob.error || '이미지 생성에 실패했습니다.');
+      return false;
+    };
+
+    let finished = false;
+    const sseTerminal = await consumePcSdJobSse(settings, jobId, ctrl.signal, applyJobUpdate);
+    if (sseTerminal) {
+      finished = handleTerminalJob(sseTerminal);
     }
+
+    if (!finished) {
+      const MAX_POLL_RETRIES = 7;
+      let pollRetryCount = 0;
+      let pollIter = 0;
+      for (;;) {
+        if (ctrl.signal.aborted) throw createAbortError();
+        const qs = lastPreviewStep >= 0 ? `?lastPreviewStep=${lastPreviewStep}` : '';
+        let polledJob: PcSdJob;
+        try {
+          polledJob = await pcJson<PcSdJob>(settings, `/api/sd/jobs/${encodeURIComponent(jobId)}${qs}`, {
+            timeoutMs: 12000,
+            signal: ctrl.signal,
+          });
+          pollRetryCount = 0;
+        } catch (pollErr) {
+          if (ctrl.signal.aborted || (pollErr instanceof Error && pollErr.name === 'AbortError')) {
+            throw createAbortError();
+          }
+          const msg = pollErr instanceof Error ? pollErr.message : String(pollErr);
+          const nonRetryable = /인증에 실패|API 토큰|404|지원하지 않|찾을 수 없/i.test(msg);
+          pollRetryCount += 1;
+          if (nonRetryable || pollRetryCount > MAX_POLL_RETRIES) {
+            throw pollErr;
+          }
+          const backoffMs = Math.min(8000, Math.round(600 * Math.pow(1.8, pollRetryCount - 1)));
+          params.onProgress?.({
+            phase: `연결 지연 · 재시도 ${pollRetryCount}/${MAX_POLL_RETRIES}`,
+            percent: 0,
+            ...(lastPreviewDataUrl ? { previewDataUrl: lastPreviewDataUrl } : {}),
+            alive: true,
+            accelerator: 'PC GPU 서버',
+          } as Parameters<NonNullable<GenerateImageParams['onProgress']>>[0]);
+          await sleep(backoffMs);
+          continue;
+        }
+        applyJobUpdate(polledJob);
+        if (handleTerminalJob(polledJob)) {
+          break;
+        }
+        const waitMs = computeAdaptiveSdPollMs(polledJob, pollIter);
+        pollIter += 1;
+        await sleep(waitMs);
+      }
+    }
+    if (!job) {
+      throw new Error('이미지 생성 상태를 확인할 수 없습니다.');
+    }
+    const finalJob: PcSdJob = job;
     let res: Response | null = null;
     for (let dlTry = 1; dlTry <= 3; dlTry += 1) {
       if (ctrl.signal.aborted) throw createAbortError();
@@ -1737,25 +1978,25 @@ export async function generatePcServerImage(
         ? createTrackedPcServerObjectUrl(new Blob([bytes], { type: mimeType }), mimeType)
         : '';
     const dataUrl = objectUrl || `data:${mimeType};base64,${bytesToBase64(bytes)}`;
-    const elapsed = job.elapsedMs || Date.now() - startedAt;
-    const resolvedModel = job.model || settings.pcServerSdModelLabel || 'PC 서버';
+    const elapsed = finalJob.elapsedMs || Date.now() - startedAt;
+    const resolvedModel = finalJob.model || settings.pcServerSdModelLabel || 'PC 서버';
     return {
       dataUrl,
-      seed: job.seed,
+      seed: finalJob.seed,
       model: resolvedModel,
       backend: 'custom_api',
       timingSummary: `총 ${(elapsed / 1000).toFixed(1)}초 · PC 서버`,
-      width: job.width,
-      height: job.height,
+      width: finalJob.width,
+      height: finalJob.height,
       fileSize: bytes.length,
       mimeType,
       generationSnapshot: Object.freeze({
         ...entrySnapshot,
-        seed: job.seed,
+        seed: finalJob.seed,
         model: resolvedModel,
         backend: 'custom_api',
-        width: job.width || entrySnapshot.width,
-        height: job.height || entrySnapshot.height,
+        width: finalJob.width || entrySnapshot.width,
+        height: finalJob.height || entrySnapshot.height,
       }),
     };
   } catch (err) {

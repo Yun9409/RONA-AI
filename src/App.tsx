@@ -220,6 +220,7 @@ import {
   type SecretSyncEntry,
 } from './utils/ronaSyncClient';
 import { applyApiSecretsToSettings } from './utils/secretSyncMerge';
+import { clearElevenLabsModelsCache } from './utils/elevenLabsV4';
 import { isRisuRemoteDbPendingReload } from './utils/risuSyncStorage';
 import {
   loadActiveChatAgentId,
@@ -652,11 +653,12 @@ function createInitialSessionForChar(
 
 function buildInitialSessionsMap(
   chars: CharacterCard[],
-  legacyMessages?: Record<string, ChatMessage[]>
+  legacyMessages?: Record<string, ChatMessage[]>,
+  opts?: { forceUniqueId?: boolean }
 ): Record<string, ChatSession[]> {
   const map: Record<string, ChatSession[]> = {};
   for (const c of chars) {
-    map[c.id] = [createInitialSessionForChar(c, legacyMessages?.[c.id])];
+    map[c.id] = [createInitialSessionForChar(c, legacyMessages?.[c.id], opts)];
   }
   return map;
 }
@@ -4052,16 +4054,22 @@ export default function App() {
       recordSyncDeletion('characters', `persona:${id}`);
       const remaining = personas.filter((x) => x.id !== id);
       if (remaining.length === 0) {
+        const fallbackId =
+          id === 'persona-default'
+            ? `persona-default-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+            : 'persona-default';
+        clearSyncTombstone('characters', `persona:${fallbackId}`);
         const fallback: UserPersona = {
-          id: 'persona-default',
+          id: fallbackId,
           name: '사용자',
           memo: '기본 프로필',
           description: '',
-          updatedAt: '기본값',
+          updatedAt: new Date().toISOString(),
         };
         setPersonas([fallback]);
         setActivePersonaId(fallback.id);
         updateSettings({ userPersonaName: fallback.name });
+        touchUserProfileUpdatedAt();
         scheduleImmediateDeleteFlush();
         return;
       }
@@ -4202,12 +4210,25 @@ export default function App() {
         ? data.groupSessions.filter((g): g is GroupChatSession => Boolean(g && typeof g === 'object' && typeof g.id === 'string'))
         : null;
 
+      const validSessionsByChar =
+        data.sessionsByChar &&
+        typeof data.sessionsByChar === 'object' &&
+        !Array.isArray(data.sessionsByChar)
+          ? data.sessionsByChar
+          : null;
+      const validMessagesByChar =
+        data.messagesByChar &&
+        typeof data.messagesByChar === 'object' &&
+        !Array.isArray(data.messagesByChar)
+          ? data.messagesByChar
+          : null;
+
       const hasKnownSection = Boolean(
         normalizedCharacters ||
           normalizedPresets ||
           normalizedPersonas ||
-          data.sessionsByChar ||
-          data.messagesByChar ||
+          validSessionsByChar ||
+          validMessagesByChar ||
           normalizedWorldviews ||
           normalizedGroupSessions ||
           Array.isArray(data.ltmMemories) ||
@@ -4220,16 +4241,30 @@ export default function App() {
         return { ok: false, error: '복원할 수 있는 백업 항목이 없습니다.' };
       }
 
+      const importDeletions: Array<{
+        namespace: 'characters' | 'chats' | 'ltm' | 'presets';
+        id: string;
+      }> = [];
+      const nextSyncSnapshot = { ...syncSnapshotRef.current };
+
       if (normalizedCharacters && normalizedCharacters.length > 0) {
         const nextIds = new Set(normalizedCharacters.map((c) => c.id));
-        const prevIds = characters.map((c) => c.id);
+        const prevIds = new Set<string>([
+          ...characters.map((c) => c.id),
+          ...syncSnapshotRef.current.characters.map((c) => c.id),
+        ]);
         for (const oldId of prevIds) {
           if (!nextIds.has(oldId)) {
             void deleteCharAssetsFromIdb(oldId);
+            importDeletions.push({ namespace: 'characters', id: `char:${oldId}` });
           }
+        }
+        for (const card of normalizedCharacters) {
+          clearSyncTombstone('characters', `char:${card.id}`);
         }
         hydratedAssetCharIdRef.current = null;
         setCharacters(normalizedCharacters);
+        nextSyncSnapshot.characters = normalizedCharacters;
         setActiveCharId(normalizedCharacters[0].id);
         for (const card of normalizedCharacters) {
           const hasExpr = Boolean(
@@ -4243,31 +4278,133 @@ export default function App() {
         }
       }
       if (normalizedPresets && normalizedPresets.length > 0) {
+        const nextPresetIds = new Set(normalizedPresets.map((p) => p.id));
+        const prevPresetIds = new Set<string>([
+          ...presets.map((p) => p.id),
+          ...syncSnapshotRef.current.presets.map((p) => p.id),
+        ]);
+        for (const oldId of prevPresetIds) {
+          if (!nextPresetIds.has(oldId)) {
+            importDeletions.push({ namespace: 'presets', id: oldId });
+          }
+        }
+        for (const p of normalizedPresets) {
+          clearSyncTombstone('presets', p.id);
+        }
         setPresets(normalizedPresets);
+        nextSyncSnapshot.presets = normalizedPresets;
         setActivePresetId(
-          typeof data.activePresetId === 'string'
+          typeof data.activePresetId === 'string' &&
+            normalizedPresets.some((p) => p.id === data.activePresetId)
             ? data.activePresetId
             : normalizedPresets[0].id
         );
       }
       if (normalizedPersonas && normalizedPersonas.length > 0) {
+        const nextPersonaIds = new Set(normalizedPersonas.map((p) => p.id));
+        const prevPersonaIds = new Set<string>([
+          ...personas.map((p) => p.id),
+          ...syncSnapshotRef.current.personas.map((p) => p.id),
+        ]);
+        for (const oldId of prevPersonaIds) {
+          if (!nextPersonaIds.has(oldId)) {
+            importDeletions.push({ namespace: 'characters', id: `persona:${oldId}` });
+          }
+        }
+        for (const p of normalizedPersonas) {
+          clearSyncTombstone('characters', `persona:${p.id}`);
+        }
         setPersonas(normalizedPersonas);
-        setActivePersonaId(data.activePersonaId || normalizedPersonas[0].id);
+        nextSyncSnapshot.personas = normalizedPersonas;
+        const resolvedPersonaId =
+          typeof data.activePersonaId === 'string' &&
+          normalizedPersonas.some((p) => p.id === data.activePersonaId)
+            ? data.activePersonaId
+            : normalizedPersonas[0].id;
+        setActivePersonaId(resolvedPersonaId);
+        nextSyncSnapshot.activePersonaId = resolvedPersonaId;
       }
-      if (data.sessionsByChar && typeof data.sessionsByChar === 'object') {
-        setSessionsByChar(data.sessionsByChar);
-        if (data.activeSessionByChar && typeof data.activeSessionByChar === 'object') {
+      let nextSoloSessions: Record<string, ChatSession[]> | null = null;
+      if (validSessionsByChar) {
+        nextSoloSessions = validSessionsByChar;
+        setSessionsByChar(validSessionsByChar);
+        if (
+          data.activeSessionByChar &&
+          typeof data.activeSessionByChar === 'object' &&
+          !Array.isArray(data.activeSessionByChar)
+        ) {
           setActiveSessionByChar(data.activeSessionByChar);
         }
-      } else if (data.messagesByChar && normalizedCharacters) {
-        setSessionsByChar(buildInitialSessionsMap(normalizedCharacters, data.messagesByChar));
+      } else if (validMessagesByChar && normalizedCharacters) {
+        nextSoloSessions = buildInitialSessionsMap(normalizedCharacters, validMessagesByChar);
+        setSessionsByChar(nextSoloSessions);
+      }
+      if (nextSoloSessions) {
+        const restoredSoloKeys = new Set<string>();
+        for (const [cid, list] of Object.entries(nextSoloSessions)) {
+          if (!Array.isArray(list)) continue;
+          for (const s of list) {
+            if (!s?.id) continue;
+            const key = `solo:${cid}:${s.id}`;
+            restoredSoloKeys.add(key);
+            clearSyncTombstone('chats', key);
+          }
+        }
+        const prevSoloKeys = new Set<string>();
+        for (const sourceMap of [sessionsByChar, syncSnapshotRef.current.sessionsByChar]) {
+          for (const [cid, list] of Object.entries(sourceMap || {})) {
+            if (!Array.isArray(list)) continue;
+            for (const s of list) {
+              if (s?.id) prevSoloKeys.add(`solo:${cid}:${s.id}`);
+            }
+          }
+        }
+        for (const oldKey of prevSoloKeys) {
+          if (!restoredSoloKeys.has(oldKey)) {
+            importDeletions.push({ namespace: 'chats', id: oldKey });
+          }
+        }
+        nextSyncSnapshot.sessionsByChar = nextSoloSessions;
       }
       if (normalizedWorldviews && normalizedWorldviews.length > 0) {
+        const nextWvIds = new Set(normalizedWorldviews.map((w) => w.id));
+        const prevWvIds = new Set<string>([
+          ...groupWorldviews.map((w) => w.id),
+          ...syncSnapshotRef.current.groupWorldviews.map((w) => w.id),
+        ]);
+        for (const oldId of prevWvIds) {
+          if (!nextWvIds.has(oldId)) {
+            importDeletions.push({ namespace: 'characters', id: `worldview:${oldId}` });
+          }
+        }
+        for (const w of normalizedWorldviews) {
+          clearSyncTombstone('characters', `worldview:${w.id}`);
+        }
         setGroupWorldviews(normalizedWorldviews);
-        setActiveWorldviewId(data.activeWorldviewId || normalizedWorldviews[0].id);
+        nextSyncSnapshot.groupWorldviews = normalizedWorldviews;
+        setActiveWorldviewId(
+          typeof data.activeWorldviewId === 'string' &&
+            normalizedWorldviews.some((w) => w.id === data.activeWorldviewId)
+            ? data.activeWorldviewId
+            : normalizedWorldviews[0].id
+        );
       }
       if (normalizedGroupSessions) {
+        const nextGroupIds = new Set(normalizedGroupSessions.map((g) => g.id));
+        const prevGroupIds = new Set<string>([
+          ...groupSessions.map((g) => g.id),
+          ...syncSnapshotRef.current.groupSessions.map((g) => g.id),
+        ]);
+        for (const oldId of prevGroupIds) {
+          if (!nextGroupIds.has(oldId)) {
+            importDeletions.push({ namespace: 'chats', id: `group:${oldId}` });
+          }
+        }
+        for (const g of normalizedGroupSessions) {
+          clearSyncTombstone('chats', `group:${g.id}`);
+        }
         setGroupSessions(normalizedGroupSessions);
+        nextSyncSnapshot.groupSessions = normalizedGroupSessions;
         if (normalizedGroupSessions.length === 0) {
           setActiveGroupId('');
         } else if (data.activeGroupId && normalizedGroupSessions.some((g) => g.id === data.activeGroupId)) {
@@ -4277,7 +4414,30 @@ export default function App() {
         }
       }
       if (Array.isArray(data.ltmMemories)) {
+        const nextLtmIds = new Set(
+          data.ltmMemories
+            .filter((m): m is LtmMemoryNode => Boolean(m && typeof m === 'object' && typeof m.id === 'string' && m.id))
+            .map((m) => m.id)
+        );
+        const prevLtmIds = new Set<string>([
+          ...ltmMemories.map((m) => m.id),
+          ...syncSnapshotRef.current.ltmMemories.map((m) => m.id),
+        ]);
+        for (const oldId of prevLtmIds) {
+          if (!nextLtmIds.has(oldId)) {
+            importDeletions.push({ namespace: 'ltm', id: oldId });
+          }
+        }
+        for (const id of nextLtmIds) {
+          clearSyncTombstone('ltm', id);
+        }
         setLtmMemories(data.ltmMemories);
+        nextSyncSnapshot.ltmMemories = data.ltmMemories;
+      }
+      syncSnapshotRef.current = nextSyncSnapshot;
+      if (importDeletions.length > 0) {
+        recordSyncDeletions(importDeletions);
+        scheduleImmediateDeleteFlush();
       }
       if (data.ltmSettings && typeof data.ltmSettings === 'object') {
         setLtmSettings((prev) => ({ ...prev, ...data.ltmSettings }));
@@ -6079,9 +6239,35 @@ export default function App() {
                   const clearSolo = targets ? Boolean(targets.solo) : true;
                   const clearGroup = Boolean(targets?.group);
                   const clearLtm = Boolean(targets?.ltm);
+                  const nextSyncSnapshot = { ...syncSnapshotRef.current };
+                  let shouldFlushDeletions = false;
                   if (clearSolo) {
-                    const reset = buildInitialSessionsMap(characters);
+                    const soloDeleteIds = new Set<string>();
+                    for (const sourceMap of [sessionsByChar, syncSnapshotRef.current.sessionsByChar]) {
+                      for (const [cid, list] of Object.entries(sourceMap || {})) {
+                        if (!Array.isArray(list)) continue;
+                        for (const s of list) {
+                          if (s?.id) soloDeleteIds.add(`solo:${cid}:${s.id}`);
+                        }
+                      }
+                    }
+                    for (const c of [...characters, ...syncSnapshotRef.current.characters]) {
+                      if (c?.id) soloDeleteIds.add(`solo:${c.id}:session-${c.id}-1`);
+                    }
+                    if (soloDeleteIds.size > 0) {
+                      recordSyncDeletions(
+                        Array.from(soloDeleteIds).map((id) => ({
+                          namespace: 'chats' as const,
+                          id,
+                        }))
+                      );
+                      shouldFlushDeletions = true;
+                    }
+                    const reset = buildInitialSessionsMap(characters, undefined, {
+                      forceUniqueId: true,
+                    });
                     setSessionsByChar(reset);
+                    nextSyncSnapshot.sessionsByChar = reset;
                     const nextActive: Record<string, string> = {};
                     for (const [cid, list] of Object.entries(reset)) {
                       if (list[0]) nextActive[cid] = list[0].id;
@@ -6089,20 +6275,49 @@ export default function App() {
                     setActiveSessionByChar(nextActive);
                   }
                   if (clearGroup) {
+                    const groupDeleteIds = new Set<string>();
+                    for (const g of [...groupSessions, ...syncSnapshotRef.current.groupSessions]) {
+                      if (g?.id) groupDeleteIds.add(`group:${g.id}`);
+                    }
+                    if (groupDeleteIds.size > 0) {
+                      recordSyncDeletions(
+                        Array.from(groupDeleteIds).map((id) => ({
+                          namespace: 'chats' as const,
+                          id,
+                        }))
+                      );
+                      shouldFlushDeletions = true;
+                    }
                     setGroupSessions([]);
+                    nextSyncSnapshot.groupSessions = [];
                     setActiveGroupId('');
                   }
                   if (clearLtm) {
-                    if (ltmMemories.length > 0) {
-                      recordSyncDeletions(ltmMemories.map((m) => ({ namespace: 'ltm' as const, id: m.id })));
-                      scheduleImmediateDeleteFlush();
+                    const ltmDeleteIds = new Set<string>();
+                    for (const m of [...ltmMemories, ...syncSnapshotRef.current.ltmMemories]) {
+                      if (m?.id) ltmDeleteIds.add(m.id);
+                    }
+                    if (ltmDeleteIds.size > 0) {
+                      recordSyncDeletions(
+                        Array.from(ltmDeleteIds).map((id) => ({
+                          namespace: 'ltm' as const,
+                          id,
+                        }))
+                      );
+                      shouldFlushDeletions = true;
                     }
                     setLtmMemories([]);
+                    nextSyncSnapshot.ltmMemories = [];
                     void clearPersistentEmbeddingCache().catch(() => undefined);
+                  }
+                  syncSnapshotRef.current = nextSyncSnapshot;
+                  if (shouldFlushDeletions) {
+                    scheduleImmediateDeleteFlush();
                   }
                 }}
                 onClearSavedTokens={() => {
                   void clearTokensFromDevice();
+                  clearElevenLabsModelsCache();
                   updateSettings({
                     llmAccessToken: '',
                     providerApiKeys: {},
@@ -6120,6 +6335,14 @@ export default function App() {
                     embeddingRouting: settings.embeddingRouting
                       ? { ...settings.embeddingRouting, customApiKey: '' }
                       : settings.embeddingRouting,
+                    sdStudio: settings.sdStudio
+                      ? {
+                          ...settings.sdStudio,
+                          models: (settings.sdStudio.models || []).map((m) =>
+                            m?.apiKey ? { ...m, apiKey: '' } : m
+                          ),
+                        }
+                      : settings.sdStudio,
                   });
                 }}
                 onOpenChat={() => navigateToTab('chat')}

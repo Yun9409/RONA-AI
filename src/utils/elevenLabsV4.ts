@@ -277,8 +277,10 @@ const EMOTION_TO_AUDIO_TAG: Record<string, string> = {
   contempt: '[scoffs]',
 };
 
-const KNOWN_AUDIO_TAG_PREFIX_RE =
-  /^\s*(?:\[(?:whispers?|whispering|laughs?|laughing|sighs?(?:\s+softly)?|warmly|angrily|nervously|gasps?|playfully|softly|scoffs?|excited|sadly|curious|calmly|quietly|crying|chuckling|giggles?|giggling|shouting|hesitantly)\]\s*)+/i;
+const KNOWN_AUDIO_TAG_PATTERN =
+  '\\[(?:whispers?|whispering|laughs?|laughing|sighs?(?:\\s+softly)?|warmly|angrily|nervously|gasps?|playfully|softly|scoffs?|excited|sadly|curious|calmly|quietly|crying|chuckling|giggles?|giggling|shouting|hesitantly)\\]';
+const KNOWN_AUDIO_TAG_ANY_RE = new RegExp(KNOWN_AUDIO_TAG_PATTERN, 'i');
+const KNOWN_AUDIO_TAG_GLOBAL_RE = new RegExp(KNOWN_AUDIO_TAG_PATTERN, 'gi');
 
 export function mapEmotionToElevenLabsAudioTag(
   emotionKey?: string | null,
@@ -292,7 +294,16 @@ export function mapEmotionToElevenLabsAudioTag(
 }
 
 export function stripLeadingElevenLabsAudioTags(text: string): string {
-  return (text || '').replace(KNOWN_AUDIO_TAG_PREFIX_RE, '').trimStart();
+  const raw = text || '';
+  if (!KNOWN_AUDIO_TAG_ANY_RE.test(raw)) {
+    return raw.trimStart();
+  }
+  return raw
+    .replace(KNOWN_AUDIO_TAG_GLOBAL_RE, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+([,.!?…])/g, '$1')
+    .replace(/^[ \t]+|[ \t]+$/gm, '')
+    .trim();
 }
 
 export function applyElevenLabsEmotionAudioTags(
@@ -324,7 +335,34 @@ interface ModelsCacheEntry {
 }
 
 const MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
+const MODELS_CACHE_MAX_ENTRIES = 8;
 const modelsCache = new Map<string, ModelsCacheEntry>();
+
+function hashElevenLabsCacheKey(rawKey: string): string {
+  // Non-reversible 64-bit FNV-1a/mix digest so raw plaintext API keys are never stored in memory as Map keys
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < rawKey.length; i += 1) {
+    const code = rawKey.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= code + (i + 1) * 31;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  h1 ^= h2 >>> 16;
+  h2 ^= h1 >>> 13;
+  return `el_${(h1 >>> 0).toString(16).padStart(8, '0')}_${(h2 >>> 0).toString(16).padStart(8, '0')}_${rawKey.length}`;
+}
+
+function setModelsCacheEntry(cacheKey: string, entry: ModelsCacheEntry): void {
+  modelsCache.delete(cacheKey);
+  modelsCache.set(cacheKey, entry);
+  while (modelsCache.size > MODELS_CACHE_MAX_ENTRIES) {
+    const oldest = modelsCache.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    modelsCache.delete(oldest);
+  }
+}
 
 export function clearElevenLabsModelsCache(): void {
   modelsCache.clear();
@@ -349,13 +387,18 @@ export async function fetchElevenLabsModels(
       source: 'static',
     };
   }
-  const cached = modelsCache.get(key);
-  if (!options.forceRefresh && cached && Date.now() - cached.fetchedAt < MODELS_CACHE_TTL_MS) {
-    return {
-      ok: true,
-      models: cached.models,
-      source: 'cache',
-    };
+  const cacheKey = hashElevenLabsCacheKey(key);
+  const cached = modelsCache.get(cacheKey);
+  if (!options.forceRefresh && cached) {
+    if (Date.now() - cached.fetchedAt < MODELS_CACHE_TTL_MS) {
+      setModelsCacheEntry(cacheKey, cached);
+      return {
+        ok: true,
+        models: cached.models,
+        source: 'cache',
+      };
+    }
+    modelsCache.delete(cacheKey);
   }
 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -407,7 +450,7 @@ export async function fetchElevenLabsModels(
       });
     }
     const merged = Array.from(mergedMap.values());
-    modelsCache.set(key, { models: merged, fetchedAt: Date.now() });
+    setModelsCacheEntry(cacheKey, { models: merged, fetchedAt: Date.now() });
     return {
       ok: true,
       models: merged,

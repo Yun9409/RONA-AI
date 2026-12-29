@@ -52,58 +52,71 @@ if cli_main.is_file():
             if sig in s:
                 s = "#include <cstdio>\n" + s.replace(
                     sig,
-                    sig + "\n    std::setvbuf(stdout, nullptr, _IONBF, 0);\n    std::setvbuf(stderr, nullptr, _IONBF, 0);",
+                    sig + "\n    std::setvbuf(stdout, nullptr, _IOLBF, 0);\n    std::setvbuf(stderr, nullptr, _IOLBF, 0);",
                     1,
                 )
                 cli_main.write_text(s, encoding="utf-8")
-                print("Patched app/cli/main.cpp with unbuffered stdio")
+                print("Patched app/cli/main.cpp with line-buffered stdio")
                 break
 PY_PATCH
 
 BUILD_DIR="$SRC_DIR/build-android-arm64-qwen3"
-rm -rf "$BUILD_DIR"
+ENABLE_LLAMAFILE="${QWEN3_ENABLE_LLAMAFILE:-ON}"
 
-cmake -S "$SRC_DIR" -B "$BUILD_DIR" -G Ninja \
-  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-  -DANDROID_ABI=arm64-v8a \
-  -DANDROID_PLATFORM=android-31 \
-  -DANDROID_STL=c++_static \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_FLAGS="-O3 -march=armv8.2-a+fp16+dotprod -D_GNU_SOURCE" \
-  -DCMAKE_CXX_FLAGS="-O3 -march=armv8.2-a+fp16+dotprod -D_GNU_SOURCE" \
-  -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" \
-  -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" \
-  -DBUILD_SHARED_LIBS=OFF \
-  -DGGML_STATIC=ON \
-  -DGGML_BACKEND_DL=OFF \
-  -DGGML_NATIVE=OFF \
-  -DGGML_OPENMP=OFF \
-  -DGGML_LLAMAFILE=OFF \
-  -DENGINE_ENABLE_NATIVE_CPU=OFF \
-  -DENGINE_ENABLE_OPENMP=OFF \
-  -DENGINE_ENABLE_LLAMAFILE=OFF \
-  -DENGINE_ENABLE_NEON=ON \
-  -DENGINE_ENABLE_CUDA=OFF \
-  -DENGINE_ENABLE_HIP=OFF \
-  -DENGINE_ENABLE_VULKAN=OFF \
-  -DENGINE_ENABLE_WEBGPU=OFF \
-  -DENGINE_ENABLE_SYCL=OFF \
-  -DENGINE_ENABLE_METAL=OFF \
-  -DENGINE_ENABLE_RKNN=OFF \
-  -DENGINE_ENABLE_CPU_ALL_VARIANTS=OFF \
-  -DENGINE_BUILD_TESTS=OFF \
-  -DENGINE_BUILD_EXTENDED_TESTS=OFF \
-  -DENGINE_BUILD_MODEL_TESTS=OFF \
-  -DENGINE_BUILD_EXAMPLES=OFF \
-  -DAUDIOCPP_DEPLOYMENT_BUILD=ON \
-  -DAUDIOCPP_MODEL_SET=custom \
-  -DAUDIOCPP_MODELS=qwen3_tts \
-  -DAUDIOCPP_STATIC_ESPEAK=OFF \
-  -DAUDIOCPP_BUILD_NATIVE_MODEL_MANAGER=OFF \
-  -DAUDIOCPP_BUILD_C_API=OFF \
-  -DAUDIOCPP_VERSION="${AUDIO_REF}"
+configure_and_build_qwen3() {
+  local llamafile_flag="$1"
+  rm -rf "$BUILD_DIR"
+  echo "Configuring audio.cpp Qwen3-TTS ARM64 (GGML_LLAMAFILE=${llamafile_flag})..."
+  cmake -S "$SRC_DIR" -B "$BUILD_DIR" -G Ninja \
+    -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI=arm64-v8a \
+    -DANDROID_PLATFORM=android-31 \
+    -DANDROID_STL=c++_static \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_FLAGS="-O3 -march=armv8.2-a+fp16+dotprod -D_GNU_SOURCE" \
+    -DCMAKE_CXX_FLAGS="-O3 -march=armv8.2-a+fp16+dotprod -D_GNU_SOURCE" \
+    -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" \
+    -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DGGML_STATIC=ON \
+    -DGGML_BACKEND_DL=OFF \
+    -DGGML_NATIVE=OFF \
+    -DGGML_OPENMP=OFF \
+    -DGGML_LLAMAFILE="${llamafile_flag}" \
+    -DENGINE_ENABLE_NATIVE_CPU=OFF \
+    -DENGINE_ENABLE_OPENMP=OFF \
+    -DENGINE_ENABLE_LLAMAFILE="${llamafile_flag}" \
+    -DENGINE_ENABLE_NEON=ON \
+    -DENGINE_ENABLE_CUDA=OFF \
+    -DENGINE_ENABLE_HIP=OFF \
+    -DENGINE_ENABLE_VULKAN=OFF \
+    -DENGINE_ENABLE_WEBGPU=OFF \
+    -DENGINE_ENABLE_SYCL=OFF \
+    -DENGINE_ENABLE_METAL=OFF \
+    -DENGINE_ENABLE_RKNN=OFF \
+    -DENGINE_ENABLE_CPU_ALL_VARIANTS=OFF \
+    -DENGINE_BUILD_TESTS=OFF \
+    -DENGINE_BUILD_EXTENDED_TESTS=OFF \
+    -DENGINE_BUILD_MODEL_TESTS=OFF \
+    -DENGINE_BUILD_EXAMPLES=OFF \
+    -DAUDIOCPP_DEPLOYMENT_BUILD=ON \
+    -DAUDIOCPP_MODEL_SET=custom \
+    -DAUDIOCPP_MODELS=qwen3_tts \
+    -DAUDIOCPP_STATIC_ESPEAK=OFF \
+    -DAUDIOCPP_BUILD_NATIVE_MODEL_MANAGER=OFF \
+    -DAUDIOCPP_BUILD_C_API=OFF \
+    -DAUDIOCPP_VERSION="${AUDIO_REF}" && \
+  cmake --build "$BUILD_DIR" --target audiocpp_cli -j"$(nproc)"
+}
 
-cmake --build "$BUILD_DIR" --target audiocpp_cli -j"$(nproc)"
+if ! configure_and_build_qwen3 "$ENABLE_LLAMAFILE"; then
+  if [ "$ENABLE_LLAMAFILE" = "ON" ]; then
+    echo "WARN: Build with GGML_LLAMAFILE=ON failed; falling back to GGML_LLAMAFILE=OFF" >&2
+    configure_and_build_qwen3 "OFF"
+  else
+    exit 1
+  fi
+fi
 
 CLI_BIN="$(find "$BUILD_DIR/bin" -maxdepth 2 -type f -name "audiocpp_cli" | head -n 1 || true)"
 if [ -z "$CLI_BIN" ] || [ ! -f "$CLI_BIN" ]; then

@@ -36,8 +36,11 @@ import {
   type EmotionVoiceModulation,
 } from './voiceEmotionProsody';
 import {
+  base64ToArrayBuffer,
   encodeFloat32ToWav16BitMono,
   getLocalVoiceBlob,
+  isVoiceBankDeleted,
+  saveLocalVoiceBlob,
 } from './elevenLabsAudioConditioner';
 import {
   fetchPcAudioStatus,
@@ -133,6 +136,10 @@ export async function synthesizePcTtsSegmentWithVoiceFallback<TRes extends { ok:
       !state.referenceAudioBase64 &&
       isPcVoiceReferenceMissingError(err)
     ) {
+      // 사용자가 삭제한 보이스는 PC 404 응답 시 몰래 재등록하지 않는다.
+      if (isVoiceBankDeleted(state.voiceId) || isVoiceBankDeleted(`pc_${state.voiceId}`)) {
+        throw err;
+      }
       if (!state.autoRegisterAttempted && registerVoice) {
         state.autoRegisterAttempted = true;
         try {
@@ -265,11 +272,17 @@ export function canUsePcAudioServerForStt(
   return isExplicitPc || isPcServerLlm(settings) || settings.pcServerEnabled !== false;
 }
 
+const ONDEVICE_ONLY_TTS_CHOICES = new Set<TtsProviderChoice>([
+  'ondevice_qwen3_tts_clone',
+  'ondevice_zonos3_clone',
+]);
+
 export function canUsePcAudioServerForTts(
   settings: EngineSettings,
   choice: TtsProviderChoice
 ): boolean {
   if (!hasPcServerConfigured(settings)) return false;
+  if (ONDEVICE_ONLY_TTS_CHOICES.has(choice)) return false;
   const isExplicitPc = PC_TTS_CHOICES.has(choice);
   if (isExternalCloudApiLlm(settings)) {
     return isExplicitPc;
@@ -393,7 +406,9 @@ export function resolveEffectiveTtsRoute(
   const nativeAndroid = env.isNativeAndroid ?? isNativeAndroidApp();
   const choice = cfg.ttsProvider;
   const allowPc = canUsePcAudioServerForTts(settings, choice);
+  const allowPcFallback = canUsePcAudioServerForTts(settings, 'auto_korean_best');
   const pcStatus = allowPc ? env.pcAudioStatus : null;
+  const pcStatusForFallback = allowPcFallback ? env.pcAudioStatus : null;
   const sherpa = nativeAndroid ? env.sherpaStatus : null;
   const zonos = nativeAndroid ? env.zonosStatus : null;
   const qwen3 = nativeAndroid ? env.qwen3TtsStatus : null;
@@ -414,17 +429,36 @@ export function resolveEffectiveTtsRoute(
         pcStatus.engines?.tts?.qwen3_tts_clone?.available ||
         (pcStatus.tts?.provider === 'qwen3_tts_clone' && pcStatus.tts?.available))
   );
+  const pcQwen3Meta = (
+    pcStatus as { qwen3Tts?: { customVoiceInstalled?: boolean; runtimeInstalled?: boolean } } | null
+  )?.qwen3Tts;
   const pcQwen3CustomAvailable = Boolean(
     allowPc &&
-      (!pcStatus ||
-        pcStatus.engines?.tts?.qwen3_tts_clone?.available ||
-        Boolean((pcStatus as { qwen3Tts?: { customVoiceInstalled?: boolean } } | null)?.qwen3Tts?.customVoiceInstalled))
+      pcStatus?.ok &&
+      (pcQwen3Meta
+        ? pcQwen3Meta.customVoiceInstalled === true && pcQwen3Meta.runtimeInstalled !== false
+        : Boolean(
+            (pcStatus.engines?.tts as Record<string, { available?: boolean }> | undefined)
+              ?.qwen3_tts_custom?.available
+          ))
   );
   const pcZonosAvailable = Boolean(
     allowPc &&
       (!pcStatus ||
         pcStatus.engines?.tts?.zonos3_clone?.available ||
         (pcStatus.tts?.provider === 'zonos3_clone' && pcStatus.tts?.available))
+  );
+  const pcQwen3FallbackAvailable = Boolean(
+    allowPcFallback &&
+      (!pcStatusForFallback ||
+        pcStatusForFallback.engines?.tts?.qwen3_tts_clone?.available ||
+        (pcStatusForFallback.tts?.provider === 'qwen3_tts_clone' && pcStatusForFallback.tts?.available))
+  );
+  const pcZonosFallbackAvailable = Boolean(
+    allowPcFallback &&
+      (!pcStatusForFallback ||
+        pcStatusForFallback.engines?.tts?.zonos3_clone?.available ||
+        (pcStatusForFallback.tts?.provider === 'zonos3_clone' && pcStatusForFallback.tts?.available))
   );
 
   const customVoiceSpeaker = profile?.customVoiceSpeaker?.trim() || undefined;
@@ -493,8 +527,18 @@ export function resolveEffectiveTtsRoute(
     character?.name?.trim() ||
     '';
 
-  // 캐릭터에 Qwen3-TTS 커스텀 보이스 화자·지시문이 지정된 경우: PC 연결 시 PC 가속 우선, 미연결 시 안드로이드 온디바이스 자동 실행
+  // 캐릭터에 Qwen3-TTS 커스텀 보이스 화자·지시문이 지정된 경우: 폰 생성 선택 시 온디바이스 고정, 그 외 PC 커스텀 준비 시 PC 가속 우선
   if (hasCustomVoice && customVoiceSpeaker) {
+    if (choice === 'ondevice_qwen3_tts_clone') {
+      return {
+        ...baseMeta,
+        route: 'ondevice_qwen3_tts_clone',
+        usesPcServer: false,
+        customVoiceSpeaker,
+        customVoiceInstruction,
+        label: `온디바이스 Qwen3-TTS 커스텀 보이스 · ${customVoiceSpeaker}`,
+      };
+    }
     if (pcQwen3CustomAvailable) {
       return {
         ...baseMeta,
@@ -542,7 +586,7 @@ export function resolveEffectiveTtsRoute(
 
   // 캐릭터가 명시적으로 기본 한국어 화자(preset_voice)를 지정한 경우 전역 복제 모드에 납치되지 않도록 우선 존중
   if (profile?.mode === 'preset_voice') {
-    if (choice === 'ondevice_supertonic3_ko' || (nativeAndroid && !allowPc)) {
+    if (choice === 'ondevice_supertonic3_ko' || (nativeAndroid && !allowPcFallback)) {
       return {
         ...baseMeta,
         route: 'ondevice_supertonic3_ko',
@@ -550,7 +594,7 @@ export function resolveEffectiveTtsRoute(
         label: `온디바이스 Supertonic-3 · 한국어 화자 ${supertonicSpeakerId + 1}`,
       };
     }
-    if (allowPc) {
+    if (allowPcFallback) {
       return {
         ...baseMeta,
         route: 'pc_supertonic3_ko',
@@ -569,11 +613,17 @@ export function resolveEffectiveTtsRoute(
     }
   }
 
-  // 명시적 모바일 온디바이스 Qwen3-TTS 복제 선택 시 최우선 (PC 전용 voiceBankId만 있는 경우 PC 우선)
-  if (
-    choice === 'ondevice_qwen3_tts_clone' &&
-    !(voiceBankId && !localVoiceBlobId && pcQwen3Available)
-  ) {
+  // 명시적 모바일 온디바이스 Qwen3-TTS 복제 선택 시 최우선 (로컬 사본 없이 PC 전용 voiceBankId만 있는 경우 PC 폴백)
+  if (choice === 'ondevice_qwen3_tts_clone') {
+    if (voiceBankId && !localVoiceBlobId && pcQwen3FallbackAvailable) {
+      return {
+        ...baseMeta,
+        route: 'pc_qwen3_tts_clone',
+        usesPcServer: true,
+        pcProvider: 'qwen3_tts_clone',
+        label: voiceLabelName ? `PC Qwen3-TTS 1.7B 복제 · ${voiceLabelName}` : 'PC Qwen3-TTS 1.7B 복제 음성',
+      };
+    }
     return {
       ...baseMeta,
       route: 'ondevice_qwen3_tts_clone',
@@ -582,11 +632,26 @@ export function resolveEffectiveTtsRoute(
     };
   }
 
-  // 명시적 모바일 온디바이스 ZONOS3-Mini 복제 선택 시 최우선 (캐릭터에 로컬 음성이 없고 PC 보이스만 연결된 경우 PC 우선)
-  if (
-    choice === 'ondevice_zonos3_clone' &&
-    !(voiceBankId && !localVoiceBlobId && (pcQwen3Available || pcZonosAvailable))
-  ) {
+  // 명시적 모바일 온디바이스 ZONOS3-Mini 복제 선택 시 최우선 (캐릭터에 로컬 음성이 없고 PC 보이스만 연결된 경우 PC 폴백)
+  if (choice === 'ondevice_zonos3_clone') {
+    if (voiceBankId && !localVoiceBlobId && (pcQwen3FallbackAvailable || pcZonosFallbackAvailable)) {
+      if (pcQwen3FallbackAvailable) {
+        return {
+          ...baseMeta,
+          route: 'pc_qwen3_tts_clone',
+          usesPcServer: true,
+          pcProvider: 'qwen3_tts_clone',
+          label: voiceLabelName ? `PC Qwen3-TTS 1.7B 복제 · ${voiceLabelName}` : 'PC Qwen3-TTS 1.7B 복제 음성',
+        };
+      }
+      return {
+        ...baseMeta,
+        route: 'pc_zonos3_clone',
+        usesPcServer: true,
+        pcProvider: 'zonos3_clone',
+        label: voiceLabelName ? `PC ZONOS3-Mini 복제 · ${voiceLabelName}` : 'PC ZONOS3-Mini 복제 음성',
+      };
+    }
     return {
       ...baseMeta,
       route: 'ondevice_zonos3_clone',
@@ -967,6 +1032,18 @@ interface QueuedTtsJob {
   character?: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile' | 'emotionVoiceSamples'> | null;
   models?: LocalModel[];
   emotion?: ChatEmotionState | null;
+  onError?: (err: Error, itemId: string) => void;
+}
+
+const activeSleepCancelCallbacks = new Set<() => void>();
+
+function cancelActiveInterruptibleSleeps(): void {
+  for (const cancel of Array.from(activeSleepCancelCallbacks)) {
+    try {
+      cancel();
+    } catch {}
+  }
+  activeSleepCancelCallbacks.clear();
 }
 
 function sleepInterruptible(ms: number, generation: number): Promise<void> {
@@ -975,15 +1052,24 @@ function sleepInterruptible(ms: number, generation: number): Promise<void> {
   }
   return new Promise((resolve) => {
     const clamped = Math.max(0, Math.min(800, Math.round(ms)));
-    const timer = setTimeout(() => resolve(), clamped);
-    const check = setInterval(() => {
-      if (generation !== activePlaybackGeneration) {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) {
         clearTimeout(timer);
-        clearInterval(check);
-        resolve();
+        timer = null;
       }
-    }, 50);
-    setTimeout(() => clearInterval(check), clamped + 20);
+      activeSleepCancelCallbacks.delete(done);
+      resolve();
+    };
+    activeSleepCancelCallbacks.add(done);
+    if (generation !== activePlaybackGeneration) {
+      done();
+      return;
+    }
+    timer = setTimeout(done, clamped);
   });
 }
 
@@ -1014,11 +1100,30 @@ export function subscribeUnifiedTtsState(listener: (st: UnifiedTtsState) => void
 }
 
 let activeAudioCancelResolver: (() => void) | null = null;
+let activeAudioRevokeCallback: (() => void) | null = null;
 let activeMlKitCancelResolver: (() => void) | null = null;
+let activeWebSpeechCancelResolver: (() => void) | null = null;
+
+function cancelActiveWebSpeech(): void {
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {}
+  }
+  const resolveWebSpeech = activeWebSpeechCancelResolver;
+  activeWebSpeechCancelResolver = null;
+  if (resolveWebSpeech) {
+    try {
+      resolveWebSpeech();
+    } catch {}
+  }
+}
 
 function cleanupActiveAudioElement(): void {
   const resolveAudio = activeAudioCancelResolver;
   activeAudioCancelResolver = null;
+  const revokeAudioUrl = activeAudioRevokeCallback;
+  activeAudioRevokeCallback = null;
   if (activeAudioEl) {
     try {
       activeAudioEl.onended = null;
@@ -1028,7 +1133,11 @@ function cleanupActiveAudioElement(): void {
     } catch {}
     activeAudioEl = null;
   }
-  if (activeAudioObjectUrl) {
+  if (revokeAudioUrl) {
+    try {
+      revokeAudioUrl();
+    } catch {}
+  } else if (activeAudioObjectUrl) {
     try {
       URL.revokeObjectURL(activeAudioObjectUrl);
     } catch {}
@@ -1041,9 +1150,34 @@ function cleanupActiveAudioElement(): void {
   }
 }
 
+async function stopAllNativeTtsEngines(): Promise<void> {
+  if (!isNativeAndroidApp()) return;
+  const nativeStops: Promise<unknown>[] = [];
+  try {
+    const p = KoraQwen3Tts.stop?.();
+    if (p) nativeStops.push(p.catch(() => undefined));
+  } catch {}
+  try {
+    const p = KoraOnDevice.stopZonosClone?.();
+    if (p) nativeStops.push(p.catch(() => undefined));
+  } catch {}
+  try {
+    const p = KoraOnDevice.stopSherpaTts?.();
+    if (p) nativeStops.push(p.catch(() => undefined));
+  } catch {}
+  try {
+    const p = KoraOnDevice.stopMlKitTts?.();
+    if (p) nativeStops.push(p.catch(() => undefined));
+  } catch {}
+  if (nativeStops.length > 0) {
+    await Promise.allSettled(nativeStops);
+  }
+}
+
 export async function stopUnifiedTts(): Promise<void> {
   activePlaybackGeneration += 1;
   streamingQueue.length = 0;
+  cancelActiveInterruptibleSleeps();
   for (const ctrl of Array.from(activeTtsAbortControllers)) {
     try {
       ctrl.abort();
@@ -1058,27 +1192,19 @@ export async function stopUnifiedTts(): Promise<void> {
       resolveMlKit();
     } catch {}
   }
-
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    try {
-      window.speechSynthesis.cancel();
-    } catch {}
-  }
-  if (isNativeAndroidApp()) {
-    try {
-      await KoraQwen3Tts.stop?.();
-    } catch {}
-    try {
-      await KoraOnDevice.stopZonosClone?.();
-    } catch {}
-    try {
-      await KoraOnDevice.stopSherpaTts?.();
-    } catch {}
-    try {
-      await KoraOnDevice.stopMlKitTts?.();
-    } catch {}
-  }
+  cancelActiveWebSpeech();
+  await stopAllNativeTtsEngines();
   emitTtsState({ activeItemId: null, speaking: false, engineLabel: '' });
+}
+
+function base64AudioToBlob(base64: string, mimeType: string): Blob | null {
+  if (typeof Blob === 'undefined') return null;
+  try {
+    const arrayBuf = base64ToArrayBuffer(base64);
+    return new Blob([arrayBuf], { type: mimeType || 'audio/wav' });
+  } catch {
+    return null;
+  }
 }
 
 function playAudioBlobOrBase64(
@@ -1091,16 +1217,46 @@ function playAudioBlobOrBase64(
       return;
     }
     cleanupActiveAudioElement();
+    const canUseBlobUrl =
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function' &&
+      typeof Blob !== 'undefined';
     let src = '';
-    if (input.blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-      activeAudioObjectUrl = URL.createObjectURL(input.blob);
-      src = activeAudioObjectUrl;
+    let localObjectUrl: string | null = null;
+    if (input.blob && canUseBlobUrl) {
+      localObjectUrl = URL.createObjectURL(input.blob);
+      activeAudioObjectUrl = localObjectUrl;
+      src = localObjectUrl;
     } else if (input.base64) {
-      src = `data:${input.mimeType || 'audio/wav'};base64,${input.base64}`;
+      const convertedBlob = canUseBlobUrl
+        ? base64AudioToBlob(input.base64, input.mimeType || 'audio/wav')
+        : null;
+      if (convertedBlob && canUseBlobUrl) {
+        localObjectUrl = URL.createObjectURL(convertedBlob);
+        activeAudioObjectUrl = localObjectUrl;
+        src = localObjectUrl;
+      } else {
+        src = `data:${input.mimeType || 'audio/wav'};base64,${input.base64}`;
+      }
     } else {
       resolve();
       return;
     }
+
+    const revokeLocalUrl = () => {
+      if (!localObjectUrl) return;
+      const toRevoke = localObjectUrl;
+      localObjectUrl = null;
+      if (activeAudioObjectUrl === toRevoke) {
+        activeAudioObjectUrl = null;
+      }
+      if (activeAudioRevokeCallback === revokeLocalUrl) {
+        activeAudioRevokeCallback = null;
+      }
+      try {
+        URL.revokeObjectURL(toRevoke);
+      } catch {}
+    };
 
     let settled = false;
     const settleResolve = () => {
@@ -1109,6 +1265,7 @@ function playAudioBlobOrBase64(
       if (activeAudioCancelResolver === settleResolve) {
         activeAudioCancelResolver = null;
       }
+      revokeLocalUrl();
       resolve();
     };
     const settleReject = (err: Error) => {
@@ -1117,15 +1274,19 @@ function playAudioBlobOrBase64(
       if (activeAudioCancelResolver === settleResolve) {
         activeAudioCancelResolver = null;
       }
+      revokeLocalUrl();
       reject(err);
     };
 
     const audio = new Audio(src);
     activeAudioEl = audio;
     activeAudioCancelResolver = settleResolve;
+    activeAudioRevokeCallback = revokeLocalUrl;
     const finish = () => {
       if (activeAudioEl === audio) {
         cleanupActiveAudioElement();
+      } else {
+        revokeLocalUrl();
       }
       settleResolve();
     };
@@ -1133,12 +1294,14 @@ function playAudioBlobOrBase64(
     audio.onerror = () => {
       const wasCancelled = generation !== activePlaybackGeneration;
       if (activeAudioEl === audio) cleanupActiveAudioElement();
+      else revokeLocalUrl();
       if (wasCancelled) settleResolve();
       else settleReject(new Error('오디오 재생에 실패했습니다.'));
     };
     audio.play().catch((err) => {
       const wasCancelled = generation !== activePlaybackGeneration;
       if (activeAudioEl === audio) cleanupActiveAudioElement();
+      else revokeLocalUrl();
       if (wasCancelled) settleResolve();
       else settleReject(err instanceof Error ? err : new Error(String(err)));
     });
@@ -1155,8 +1318,18 @@ function playBrowserSpeechSynthesis(text: string, rate: number, pitch: number, g
       reject(new Error('브라우저 음성 합성을 지원하지 않는 환경입니다.'));
       return;
     }
+    let settled = false;
+    const settleResolve = () => {
+      if (settled) return;
+      settled = true;
+      if (activeWebSpeechCancelResolver === settleResolve) {
+        activeWebSpeechCancelResolver = null;
+      }
+      resolve();
+    };
     try {
-      window.speechSynthesis.cancel();
+      cancelActiveWebSpeech();
+      activeWebSpeechCancelResolver = settleResolve;
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = 'ko-KR';
       utter.rate = Math.max(0.5, Math.min(2.0, rate));
@@ -1164,11 +1337,17 @@ function playBrowserSpeechSynthesis(text: string, rate: number, pitch: number, g
       const voices = window.speechSynthesis.getVoices?.() || [];
       const koVoice = voices.find((v) => v.lang.toLowerCase().startsWith('ko'));
       if (koVoice) utter.voice = koVoice;
-      utter.onend = () => resolve();
-      utter.onerror = () => resolve();
+      utter.onend = settleResolve;
+      utter.onerror = settleResolve;
       window.speechSynthesis.speak(utter);
     } catch (err) {
-      reject(err);
+      if (!settled) {
+        settled = true;
+        if (activeWebSpeechCancelResolver === settleResolve) {
+          activeWebSpeechCancelResolver = null;
+        }
+        reject(err);
+      }
     }
   });
 }
@@ -1451,6 +1630,102 @@ export async function runOnDeviceZonosCloneSegments(params: {
   return true;
 }
 
+const QWEN3_EMOTION_VOICE_DIRECTIVES: Record<string, string> = {
+  happy: '밝고 기쁜 어조로 따뜻하게',
+  laugh: '신나고 환하게 웃음이 묻어나는 어조로',
+  shy: '수줍고 조심스럽고 부드러운 어조로',
+  love: '다정하고 애정이 담긴 포근한 어조로',
+  teasing: '장난스럽고 경쾌하게 놀리는 어조로',
+  sad: '슬프고 차분하게 가라앉은 어조로',
+  angry: '화나고 단호하며 힘이 실린 어조로',
+  contempt: '차갑고 도도하며 냉소적인 어조로',
+  surprised: '놀라고 생동감 있는 어조로',
+  serious: '진지하고 차분하며 무게감 있는 어조로',
+  fear: '긴장하고 떨리며 조심스러운 어조로',
+  sleepy: '졸리고 나른하며 느긋한 어조로',
+  seductive: '매혹적이고 나지막한 어조로',
+  flirty: '설레고 다정하게 이끄는 어조로',
+  flustered: '당황하고 수줍은 어조로',
+  mesmerized: '황홀하고 몽환적인 어조로',
+  pleading: '애절하고 간절하게 부탁하는 어조로',
+  intimate: '가까이에서 속삭이듯 친밀하고 나지막한 어조로',
+  afterglow: '여운이 남는 나른하고 부드러운 어조로',
+};
+
+const MAX_NATIVE_QWEN3_REF_CACHE_ENTRIES = 32;
+const nativeQwen3CachedRefPaths = new Map<
+  string,
+  { path: string; updatedAt: number; wavLen: number }
+>();
+
+function isVerifiedAbsoluteNativePath(p: unknown): p is string {
+  return typeof p === 'string' && p.length > 1 && p.startsWith('/') && !p.startsWith('//');
+}
+
+function getCachedNativeQwen3RefPath(voiceKey: string, updatedAt: number, wavLen: number): string {
+  if (!voiceKey || voiceKey === 'default_voice') return '';
+  const hit = nativeQwen3CachedRefPaths.get(voiceKey);
+  if (!hit) return '';
+  if ((updatedAt > 0 && hit.updatedAt !== updatedAt) || (wavLen > 0 && hit.wavLen > 0 && hit.wavLen !== wavLen)) {
+    nativeQwen3CachedRefPaths.delete(voiceKey);
+    return '';
+  }
+  nativeQwen3CachedRefPaths.delete(voiceKey);
+  nativeQwen3CachedRefPaths.set(voiceKey, hit);
+  return hit.path;
+}
+
+function setCachedNativeQwen3RefPath(
+  voiceKey: string,
+  path: string,
+  updatedAt: number,
+  wavLen: number
+): void {
+  if (!voiceKey || voiceKey === 'default_voice' || !isVerifiedAbsoluteNativePath(path)) return;
+  nativeQwen3CachedRefPaths.delete(voiceKey);
+  nativeQwen3CachedRefPaths.set(voiceKey, { path, updatedAt, wavLen });
+  while (nativeQwen3CachedRefPaths.size > MAX_NATIVE_QWEN3_REF_CACHE_ENTRIES) {
+    const oldest = nativeQwen3CachedRefPaths.keys().next().value as string | undefined;
+    if (!oldest) break;
+    nativeQwen3CachedRefPaths.delete(oldest);
+  }
+}
+
+function isMissingNativeRefWavError(errOrMsg: unknown): boolean {
+  const msg =
+    typeof errOrMsg === 'string'
+      ? errOrMsg
+      : errOrMsg instanceof Error
+        ? errOrMsg.message
+        : errOrMsg && typeof errOrMsg === 'object' && 'message' in errOrMsg
+          ? String((errOrMsg as { message?: unknown }).message || '')
+          : String(errOrMsg || '');
+  if (!msg) return false;
+  if (/중지되었|cancel|abort/i.test(msg)) return false;
+  return /참조\s*목소리\s*WAV\s*파일을\s*찾을\s*수\s*없|참조.*찾을\s*수\s*없|reference.*wav.*not\s*found|voice[-_ ]?ref.*not\s*found|ENOENT|No such file/i.test(
+    msg
+  );
+}
+
+function buildOnDeviceQwen3EmotionInstruction(
+  baseInstruction: string | undefined,
+  emotion: ChatEmotionState | null | undefined,
+  enabled: boolean
+): string | undefined {
+  const cleanBase = baseInstruction?.trim() || '';
+  if (!enabled || !emotion) return cleanBase || undefined;
+  const key = emotion.key.trim().toLowerCase();
+  const intensity = Number.isFinite(emotion.intensity) ? emotion.intensity : 0.7;
+  if (!key || key === 'neutral' || intensity < 0.25) return cleanBase || undefined;
+  const directive = QWEN3_EMOTION_VOICE_DIRECTIVES[key];
+  if (!directive) return cleanBase || undefined;
+  const prefix = intensity >= 0.8 ? '강한 감정으로 ' : intensity < 0.45 ? '은은하게 ' : '';
+  const emotionClause = `${prefix}${directive}`;
+  if (!cleanBase) return `${emotionClause} 말해 주세요`;
+  if (cleanBase.includes(directive)) return cleanBase;
+  return `${cleanBase}, ${emotionClause}`;
+}
+
 async function synthesizeAndPlaySingleText(
   text: string,
   settings: EngineSettings,
@@ -1503,7 +1778,14 @@ async function synthesizeAndPlaySingleText(
   const explicitElevenLabs =
     effectiveCharacter?.voiceProfile?.mode === 'elevenlabs_direct' ||
     cfg.ttsProvider === 'elevenlabs_direct';
-  const needPcStatus = !explicitElevenLabs && canUsePcAudioServerForTts(settings, cfg.ttsProvider);
+  const needPcStatus =
+    !explicitElevenLabs &&
+    (canUsePcAudioServerForTts(settings, cfg.ttsProvider) ||
+      Boolean(
+        effectiveCharacter?.voiceProfile?.voiceBankId &&
+          !localBlobId &&
+          canUsePcAudioServerForTts(settings, 'auto_korean_best')
+      ));
   const needSherpaStatus =
     nativeAndroid &&
     !explicitElevenLabs &&
@@ -1547,6 +1829,8 @@ async function synthesizeAndPlaySingleText(
     intensity: activeEmotion?.intensity ?? 0.7,
     baseSpeed: baseResolved.speed,
     basePitch: baseResolved.pitch,
+    elevenLabsModelId: baseResolved.elevenLabsModelId,
+    similarityBoost: settings.elevenLabsSimilarityBoost,
   });
   const resolved: ResolvedTtsRoute = emotionEnabled
     ? {
@@ -1608,7 +1892,9 @@ async function synthesizeAndPlaySingleText(
     engineLabel: resolved.label,
   });
 
-  const allowPcNow = canUsePcAudioServerForTts(settings, cfg.ttsProvider);
+  const allowPcNow =
+    canUsePcAudioServerForTts(settings, cfg.ttsProvider) ||
+    (resolved.usesPcServer && canUsePcAudioServerForTts(settings, 'auto_korean_best'));
   const explicitCloned =
     effectiveCharacter?.voiceProfile?.mode === 'cloned_voice' ||
     effectiveCharacter?.voiceProfile?.mode === 'custom_voice' ||
@@ -1622,101 +1908,213 @@ async function synthesizeAndPlaySingleText(
   const runOnDeviceQwen3Tts = async (): Promise<boolean> => {
     if (!nativeAndroid) return false;
 
-    if (resolved.customVoiceSpeaker) {
-      if (typeof KoraQwen3Tts.synthesizeCustomVoice !== 'function') return false;
-      if (!qwen3TtsStatus?.customVoiceInstalled) {
+    const clampRatePitch = (val: number) => Math.max(0.5, Math.min(2.0, Math.round(val * 1000) / 1000));
+    const effectiveSpeed = emotionEnabled
+      ? clampRatePitch(baseResolved.speed * modulation.speedScale)
+      : clampRatePitch(baseResolved.speed);
+    const effectivePitch = emotionEnabled
+      ? clampRatePitch(baseResolved.pitch * modulation.pitchScale)
+      : clampRatePitch(baseResolved.pitch);
+    const hasActiveNonNeutralEmotion = Boolean(
+      emotionEnabled && activeEmotion && activeEmotion.key && activeEmotion.key !== 'neutral'
+    );
+    const interChunkPauseMs = hasActiveNonNeutralEmotion
+      ? Math.round(Math.max(120, Math.min(450, 220 * modulation.pauseScale)))
+      : 0;
+
+    let completed = false;
+    try {
+      if (resolved.customVoiceSpeaker) {
+        if (typeof KoraQwen3Tts.synthesizeCustomVoice !== 'function') return false;
+        if (!qwen3TtsStatus?.customVoiceInstalled) {
+          throw new Error(
+            '온디바이스 Qwen3-TTS 커스텀 보이스 모델이 아직 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 설치해 주세요.'
+          );
+        }
+        emitTtsState({
+          activeItemId: currentTtsState.activeItemId,
+          speaking: true,
+          engineLabel: `온디바이스 Qwen3-TTS 커스텀 보이스 · ${resolved.customVoiceSpeaker}`,
+        });
+        const effectiveInstruction = buildOnDeviceQwen3EmotionInstruction(
+          resolved.customVoiceInstruction,
+          activeEmotion,
+          emotionEnabled
+        );
+        const plannedChunks = planOnDeviceZonosChunks(speakable, {
+          softMaxChars: 42,
+          hardMaxChars: 55,
+          minTailChars: 14,
+          normalizeText: normalizeKoreanTextForLocalTts,
+        });
+        for (let idx = 0; idx < plannedChunks.length; idx += 1) {
+          if (generation !== activePlaybackGeneration) {
+            completed = true;
+            return true;
+          }
+          const normalizedChunk = plannedChunks[idx];
+          if (!normalizedChunk) continue;
+          const maxTokens = Math.max(120, Math.min(360, Math.ceil(normalizedChunk.length * 5) + 72));
+          const res = await KoraQwen3Tts.synthesizeCustomVoice({
+            speaker: resolved.customVoiceSpeaker,
+            instruction: effectiveInstruction,
+            text: normalizedChunk,
+            speed: effectiveSpeed,
+            pitch: effectivePitch,
+            language: 'ko',
+            maxTokens,
+          });
+          if (generation !== activePlaybackGeneration) {
+            completed = true;
+            return true;
+          }
+          if (!res?.ok || !res.audioBase64) {
+            throw new Error(res?.error || '온디바이스 커스텀 보이스 합성에 실패했습니다.');
+          }
+          await playAudioBlobOrBase64(
+            { base64: res.audioBase64, mimeType: res.mimeType || 'audio/wav' },
+            generation
+          );
+          if (interChunkPauseMs > 0 && idx + 1 < plannedChunks.length) {
+            await sleepInterruptible(interChunkPauseMs, generation);
+          }
+        }
+        completed = true;
+        return true;
+      }
+
+      if (typeof KoraQwen3Tts.synthesizeClone !== 'function') return false;
+      if (
+        !qwen3TtsStatus?.baseInstalled &&
+        !qwen3TtsStatus?.base06bInstalled &&
+        !qwen3TtsStatus?.base17bInstalled
+      ) {
         throw new Error(
-          '온디바이스 Qwen3-TTS 커스텀 보이스 모델이 아직 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 설치해 주세요.'
+          '온디바이스 Qwen3-TTS 보이스 클로닝 모델이 아직 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 설치해 주세요.'
+        );
+      }
+      const voiceKey = resolved.localVoiceBlobId || resolved.voiceBankId || character?.id || 'default_voice';
+      const refBase64 = localBlob?.wavBase64 || '';
+      const refUpdatedAt = localBlob?.updatedAt ?? 0;
+      const verifiedVaultPath = isVerifiedAbsoluteNativePath(localBlob?.vaultPath) ? localBlob.vaultPath : '';
+      const inMemCachedPath = getCachedNativeQwen3RefPath(voiceKey, refUpdatedAt, refBase64.length);
+      const absSavedPath = isVerifiedAbsoluteNativePath(localBlob?.savedFilePath)
+        ? localBlob.savedFilePath
+        : '';
+      let cachedRefPath = verifiedVaultPath || inMemCachedPath || absSavedPath;
+      let nativeRefCached = Boolean(cachedRefPath);
+      let persistedVaultPath = verifiedVaultPath;
+      if (!refBase64 && !cachedRefPath) {
+        throw new Error(
+          '저장된 내 목소리 파일이 없습니다. 보이스 스튜디오에서 목소리를 먼저 추가해 주세요.'
         );
       }
       emitTtsState({
         activeItemId: currentTtsState.activeItemId,
         speaking: true,
-        engineLabel: `온디바이스 Qwen3-TTS 커스텀 보이스 · ${resolved.customVoiceSpeaker}`,
+        engineLabel: resolved.label.includes('Qwen3-TTS')
+          ? resolved.label
+          : '기기에서 바로 사용 · Qwen3-TTS',
       });
       const plannedChunks = planOnDeviceZonosChunks(speakable, {
-        softMaxChars: 135,
-        hardMaxChars: 160,
-        minTailChars: 30,
+        softMaxChars: 42,
+        hardMaxChars: 55,
+        minTailChars: 14,
         normalizeText: normalizeKoreanTextForLocalTts,
       });
+      const referenceText = resolved.promptText || localBlob?.promptText || '';
       for (let idx = 0; idx < plannedChunks.length; idx += 1) {
-        if (generation !== activePlaybackGeneration) return true;
+        if (generation !== activePlaybackGeneration) {
+          completed = true;
+          return true;
+        }
         const normalizedChunk = plannedChunks[idx];
         if (!normalizedChunk) continue;
-        const res = await KoraQwen3Tts.synthesizeCustomVoice({
-          speaker: resolved.customVoiceSpeaker,
-          instruction: resolved.customVoiceInstruction,
-          text: normalizedChunk,
-          speed: resolved.speed,
-          language: 'ko',
-        });
-        if (generation !== activePlaybackGeneration) return true;
+        const maxTokens = Math.max(120, Math.min(360, Math.ceil(normalizedChunk.length * 5) + 72));
+        const shouldSendBase64 = !nativeRefCached && Boolean(refBase64);
+        const callNativeClone = (opts: { includeBase64: boolean; refPath: string }) =>
+          KoraQwen3Tts.synthesizeClone({
+            text: normalizedChunk,
+            voiceId: voiceKey,
+            ...(opts.includeBase64 ? { referenceWavBase64: refBase64 } : {}),
+            ...(opts.refPath ? { referenceWavPath: opts.refPath } : {}),
+            referenceText,
+            speed: effectiveSpeed,
+            pitch: effectivePitch,
+            language: 'ko',
+            maxTokens,
+          });
+
+        let res: Awaited<ReturnType<typeof KoraQwen3Tts.synthesizeClone>> | null = null;
+        try {
+          res = await callNativeClone({ includeBase64: shouldSendBase64, refPath: cachedRefPath });
+        } catch (err) {
+          if (generation !== activePlaybackGeneration) {
+            completed = true;
+            return true;
+          }
+          if (!shouldSendBase64 && Boolean(refBase64) && isMissingNativeRefWavError(err)) {
+            cachedRefPath = '';
+            nativeRefCached = false;
+            nativeQwen3CachedRefPaths.delete(voiceKey);
+            res = await callNativeClone({ includeBase64: true, refPath: '' });
+          } else {
+            throw err;
+          }
+        }
+        if (
+          !shouldSendBase64 &&
+          Boolean(refBase64) &&
+          (!res?.ok || !res.audioBase64) &&
+          isMissingNativeRefWavError(res?.error)
+        ) {
+          cachedRefPath = '';
+          nativeRefCached = false;
+          nativeQwen3CachedRefPaths.delete(voiceKey);
+          res = await callNativeClone({ includeBase64: true, refPath: '' });
+        }
+        if (generation !== activePlaybackGeneration) {
+          completed = true;
+          return true;
+        }
         if (!res?.ok || !res.audioBase64) {
-          throw new Error(res?.error || '온디바이스 커스텀 보이스 합성에 실패했습니다.');
+          throw new Error(res?.error || '온디바이스 Qwen3-TTS 목소리 복제에 실패했습니다.');
+        }
+        const returnedRefPath = (res as { referenceWavPath?: string } | null)?.referenceWavPath;
+        if (isVerifiedAbsoluteNativePath(returnedRefPath)) {
+          cachedRefPath = returnedRefPath;
+          nativeRefCached = true;
+          setCachedNativeQwen3RefPath(voiceKey, returnedRefPath, refUpdatedAt, refBase64.length);
+          if (localBlob?.id && persistedVaultPath !== returnedRefPath) {
+            persistedVaultPath = returnedRefPath;
+            const targetBlobId = localBlob.id;
+            const fallbackBlob = localBlob;
+            void getLocalVoiceBlob(targetBlobId)
+              .then((latest) => {
+                const record = latest || fallbackBlob;
+                if (record.vaultPath === returnedRefPath) return;
+                return saveLocalVoiceBlob({ ...record, vaultPath: returnedRefPath });
+              })
+              .catch(() => undefined);
+          }
+        } else if (cachedRefPath || voiceKey !== 'default_voice') {
+          nativeRefCached = true;
         }
         await playAudioBlobOrBase64(
           { base64: res.audioBase64, mimeType: res.mimeType || 'audio/wav' },
           generation
         );
+        if (interChunkPauseMs > 0 && idx + 1 < plannedChunks.length) {
+          await sleepInterruptible(interChunkPauseMs, generation);
+        }
       }
+      completed = true;
       return true;
-    }
-
-    if (typeof KoraQwen3Tts.synthesizeClone !== 'function') return false;
-    if (
-      !qwen3TtsStatus?.baseInstalled &&
-      !qwen3TtsStatus?.base06bInstalled &&
-      !qwen3TtsStatus?.base17bInstalled
-    ) {
-      throw new Error(
-        '온디바이스 Qwen3-TTS 보이스 클로닝 모델이 아직 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 설치해 주세요.'
-      );
-    }
-    const voiceKey = resolved.localVoiceBlobId || resolved.voiceBankId || character?.id || 'default_voice';
-    const refBase64 = localBlob?.wavBase64 || '';
-    const refPath = localBlob?.savedFilePath || '';
-    if (!refBase64 && !refPath) {
-      throw new Error(
-        '저장된 내 목소리 파일이 없습니다. 보이스 스튜디오에서 목소리를 먼저 추가해 주세요.'
-      );
-    }
-    emitTtsState({
-      activeItemId: currentTtsState.activeItemId,
-      speaking: true,
-      engineLabel: resolved.label.includes('Qwen3-TTS')
-        ? resolved.label
-        : '기기에서 바로 사용 · Qwen3-TTS',
-    });
-    const plannedChunks = planOnDeviceZonosChunks(speakable, {
-      softMaxChars: 135,
-      hardMaxChars: 160,
-      minTailChars: 30,
-      normalizeText: normalizeKoreanTextForLocalTts,
-    });
-    for (let idx = 0; idx < plannedChunks.length; idx += 1) {
-      if (generation !== activePlaybackGeneration) return true;
-      const normalizedChunk = plannedChunks[idx];
-      if (!normalizedChunk) continue;
-      const res = await KoraQwen3Tts.synthesizeClone({
-        text: normalizedChunk,
-        voiceId: voiceKey,
-        referenceWavBase64: refBase64,
-        referenceWavPath: refPath,
-        referenceText: resolved.promptText || localBlob?.promptText || '',
-        speed: resolved.speed,
-        language: 'ko',
-      });
-      if (generation !== activePlaybackGeneration) return true;
-      if (!res?.ok || !res.audioBase64) {
-        throw new Error(res?.error || '온디바이스 Qwen3-TTS 목소리 복제에 실패했습니다.');
+    } finally {
+      if (!completed && generation === activePlaybackGeneration) {
+        emitTtsState({ activeItemId: null, speaking: false, engineLabel: '' });
       }
-      await playAudioBlobOrBase64(
-        { base64: res.audioBase64, mimeType: res.mimeType || 'audio/wav' },
-        generation
-      );
     }
-    return true;
   };
 
   const runOndeviceZonosClone = async (): Promise<boolean> => {
@@ -1774,11 +2172,18 @@ async function synthesizeAndPlaySingleText(
 
   // 1.4) Android 기기 내 Qwen3-TTS 온디바이스 목소리 복제 / 커스텀 보이스 합성
   if (resolved.route === 'ondevice_qwen3_tts_clone') {
-    const ok = await runOnDeviceQwen3Tts();
-    if (ok) return;
-    throw new Error(
-      '온디바이스 Qwen3-TTS 합성은 Android 앱에서 지원됩니다. PC 연결 또는 일레븐랩스 목소리를 사용해 주세요.'
-    );
+    try {
+      const ok = await runOnDeviceQwen3Tts();
+      if (ok) return;
+      throw new Error(
+        '온디바이스 Qwen3-TTS 합성은 Android 앱에서 지원됩니다. PC 연결 또는 일레븐랩스 목소리를 사용해 주세요.'
+      );
+    } catch (err) {
+      if (generation === activePlaybackGeneration) {
+        emitTtsState({ activeItemId: null, speaking: false, engineLabel: '' });
+      }
+      throw err;
+    }
   }
 
   // 1.5) Android 기기 내 ZONOS3-Mini 온디바이스 목소리 합성
@@ -1840,36 +2245,35 @@ async function synthesizeAndPlaySingleText(
               localVoiceName: localBlob?.name || effectiveCharacter?.name || '내 목소리',
               localVoiceMimeType: 'audio/wav',
               characterId: effectiveCharacter?.id,
-              callTts: (effVoiceId, effRefBase64) =>
-                synthesizeSpeechViaPcServer(
-                  settings,
-                  {
-                    text: pcText,
-                    provider: resolved.pcProvider,
-                    voiceId: resolved.customVoiceSpeaker ? undefined : effVoiceId,
-                    referenceAudioBase64: resolved.customVoiceSpeaker ? undefined : effRefBase64,
-                    promptText: resolved.customVoiceSpeaker ? undefined : pcVoiceState.promptText,
-                    ...(resolved.customVoiceSpeaker
-                      ? {
-                          customSpeaker: resolved.customVoiceSpeaker,
-                          customInstruction: resolved.customVoiceInstruction,
-                        }
-                      : {}),
-                    rate: resolved.speed,
-                    speakerId: resolved.supertonicSpeakerId,
-                    steps: resolved.supertonicSteps,
-                    readNarration: resolved.readNarration,
-                    language: 'ko',
-                    ...(emotionEnabled && activeEmotion
-                      ? {
-                          emotion: activeEmotion.key,
-                          emotionIntensity: activeEmotion.intensity,
-                          prosodyPause: true,
-                        }
-                      : { prosodyPause: true }),
-                  },
-                  signal
-                ),
+              callTts: (effVoiceId, effRefBase64) => {
+                const pcTtsReq: Parameters<typeof synthesizeSpeechViaPcServer>[1] & { pitch?: number } = {
+                  text: pcText,
+                  provider: resolved.pcProvider,
+                  voiceId: resolved.customVoiceSpeaker ? undefined : effVoiceId,
+                  referenceAudioBase64: resolved.customVoiceSpeaker ? undefined : effRefBase64,
+                  promptText: resolved.customVoiceSpeaker ? undefined : pcVoiceState.promptText,
+                  ...(resolved.customVoiceSpeaker
+                    ? {
+                        customSpeaker: resolved.customVoiceSpeaker,
+                        customInstruction: resolved.customVoiceInstruction,
+                      }
+                    : {}),
+                  rate: resolved.speed,
+                  pitch: Number.isFinite(resolved.pitch) ? resolved.pitch : 1.0,
+                  speakerId: resolved.supertonicSpeakerId,
+                  steps: resolved.supertonicSteps,
+                  readNarration: resolved.readNarration,
+                  language: 'ko',
+                  ...(emotionEnabled && activeEmotion
+                    ? {
+                        emotion: activeEmotion.key,
+                        emotionIntensity: activeEmotion.intensity,
+                        prosodyPause: true,
+                      }
+                    : { prosodyPause: true }),
+                };
+                return synthesizeSpeechViaPcServer(settings, pcTtsReq, signal);
+              },
               registerVoice: (payload) => importPcVoiceBankEntry(settings, payload),
             });
           },
@@ -1898,7 +2302,7 @@ async function synthesizeAndPlaySingleText(
     }
 
     if (generation !== activePlaybackGeneration) return;
-    const hasLocalCloneVoice = Boolean(localBlob?.wavBase64 || localBlob?.savedFilePath);
+    const hasLocalCloneVoice = Boolean(localBlob?.wavBase64 || localBlob?.vaultPath || localBlob?.savedFilePath);
     const androidQwen3CanHandle = Boolean(
       nativeAndroid &&
         (resolved.customVoiceSpeaker
@@ -2127,6 +2531,7 @@ export async function speakWithUnifiedTts(params: {
   // Synchronously claim the next generation BEFORE awaiting async native stops so rapid double-clicks never share a generation
   const myGeneration = ++activePlaybackGeneration;
   streamingQueue.length = 0;
+  cancelActiveInterruptibleSleeps();
   for (const ctrl of Array.from(activeTtsAbortControllers)) {
     try {
       ctrl.abort();
@@ -2141,25 +2546,8 @@ export async function speakWithUnifiedTts(params: {
       resolveMlKit();
     } catch {}
   }
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    try {
-      window.speechSynthesis.cancel();
-    } catch {}
-  }
-  if (isNativeAndroidApp()) {
-    try {
-      await KoraQwen3Tts.stop?.();
-    } catch {}
-    try {
-      await KoraOnDevice.stopZonosClone?.();
-    } catch {}
-    try {
-      await KoraOnDevice.stopSherpaTts?.();
-    } catch {}
-    try {
-      await KoraOnDevice.stopMlKitTts?.();
-    } catch {}
-  }
+  cancelActiveWebSpeech();
+  await stopAllNativeTtsEngines();
   if (myGeneration !== activePlaybackGeneration) return;
   emitTtsState({ activeItemId: params.itemId, speaking: true, engineLabel: '' });
   try {
@@ -2191,8 +2579,19 @@ async function drainStreamingTtsQueue(): Promise<void> {
           alreadyExtracted: true,
           emotion: job.emotion ?? null,
         });
-      } catch {
-        /* 스트리밍 자동 낭독 중 단일 청크 오류는 다음 문장으로 계속 진행 */
+      } catch (err) {
+        if (job.generation !== activePlaybackGeneration) continue;
+        const normalizedErr =
+          err instanceof Error ? err : new Error(String(err || '음성 합성에 실패했습니다.'));
+        console.warn(
+          '[UnifiedVoiceRouter] 스트리밍 자동 낭독 청크 합성 실패:',
+          normalizedErr.message
+        );
+        try {
+          job.onError?.(normalizedErr, job.itemId);
+        } catch {
+          /* 오류 콜백 예외 격리 */
+        }
       }
     }
   } finally {
@@ -2213,6 +2612,7 @@ export function enqueueStreamingTtsSentence(params: {
   settings: EngineSettings;
   character?: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile' | 'emotionVoiceSamples'> | null;
   emotion?: ChatEmotionState | null;
+  onError?: (err: Error, itemId: string) => void;
 }): void {
   const clean = stripEmotionTags(params.sentence).trim();
   if (!clean) return;
@@ -2224,6 +2624,7 @@ export function enqueueStreamingTtsSentence(params: {
     settings: params.settings,
     character: params.character,
     emotion: params.emotion ?? null,
+    onError: params.onError,
   });
   void drainStreamingTtsQueue();
 }

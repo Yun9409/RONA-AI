@@ -3,6 +3,7 @@ import { ArrowLeft, ChevronRight, Mic } from 'lucide-react';
 import type { EngineSettings } from '../../types/studio';
 import { fetchPcAudioStatus } from '../../utils/mobileNodeClient';
 import {
+  getQwen3TtsStatus,
   getSherpaVoiceStatus,
   getZonosVoiceStatus,
   isNativeAndroidApp,
@@ -27,6 +28,7 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
 
   const [statusBadges, setStatusBadges] = useState({
     pcQwen3Ready: false,
+    androidQwen3Ready: false,
     zonosInstalled: false,
     supertonicInstalled: false,
     asrInstalled: false,
@@ -53,6 +55,18 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
         .catch(() => undefined);
     }
     if (isNative) {
+      void getQwen3TtsStatus()
+        .then((st) => {
+          if (alive) {
+            setStatusBadges((prev) => ({
+              ...prev,
+              androidQwen3Ready: Boolean(
+                st?.baseInstalled || st?.voiceDesignInstalled || st?.customVoiceInstalled || st?.ready
+              ),
+            }));
+          }
+        })
+        .catch(() => undefined);
       void getZonosVoiceStatus()
         .then((st) => {
           if (alive) {
@@ -138,16 +152,8 @@ export const VoiceSimpleSettingsView: React.FC<VoiceSimpleSettingsViewProps> = (
               {[
                 {
                   name: 'Qwen3-TTS 1.7B',
-                  ready: statusBadges.pcQwen3Ready,
+                  ready: statusBadges.pcQwen3Ready || statusBadges.androidQwen3Ready,
                 },
-                ...(isNative
-                  ? [
-                      {
-                        name: 'ZONOS3-Mini',
-                        ready: statusBadges.zonosInstalled,
-                      },
-                    ]
-                  : []),
                 {
                   name: 'Qwen3-ASR',
                   ready: statusBadges.asrInstalled,

@@ -544,6 +544,107 @@ export interface ZonosVoiceStatusResult {
   };
 }
 
+export interface Qwen3TtsModelInfo {
+  id: string;
+  name: string;
+  kind?: string;
+  variant?: 'base' | 'voicedesign' | 'customvoice' | string;
+  uiScope?: 'main' | 'voice_create' | 'runtime' | string;
+  description?: string;
+  sizeHint?: string;
+  recommended?: boolean;
+  installed: boolean;
+  sizeBytes?: number;
+  path?: string;
+}
+
+export interface Qwen3TtsDownloadProgressEvent {
+  modelId: string;
+  phase: string;
+  percent: number;
+  downloadedMB: number;
+  totalMB: number;
+  fileName?: string;
+}
+
+export interface Qwen3TtsStatusResult {
+  ok?: boolean;
+  available: boolean;
+  binaryReady: boolean;
+  binaryPath?: string;
+  modelsDir?: string;
+  baseInstalled: boolean;
+  base06bInstalled?: boolean;
+  base17bInstalled?: boolean;
+  voiceDesignInstalled: boolean;
+  customVoiceInstalled: boolean;
+  ready: boolean;
+  activeModelId?: string | null;
+  models?: Qwen3TtsModelInfo[];
+  activeDownload?: {
+    active: boolean;
+    modelId?: string;
+    percent: number;
+    phase: string;
+    downloadedMB?: number;
+    totalMB?: number;
+  };
+}
+
+export interface Qwen3TtsSynthesizeResult {
+  ok: boolean;
+  audioBase64?: string;
+  mimeType?: string;
+  sampleRate?: number;
+  durationSec?: number;
+  modelId?: string;
+  speaker?: string;
+  error?: string;
+}
+
+export interface KoraQwen3TtsPlugin {
+  getStatus(): Promise<Qwen3TtsStatusResult>;
+  downloadModel(options: { modelId: string }): Promise<Qwen3TtsStatusResult>;
+  cancelDownload(): Promise<{ ok: boolean }>;
+  deleteModel(options: { modelId: string }): Promise<{
+    ok: boolean;
+    modelId?: string;
+    deleted?: boolean;
+    freedBytes?: number;
+    freedMB?: number;
+    status?: Qwen3TtsStatusResult;
+  }>;
+  stop(): Promise<{ ok: boolean }>;
+  synthesizeClone(options: {
+    text: string;
+    referenceWavPath?: string;
+    referenceWavBase64?: string;
+    voiceId?: string;
+    referenceText?: string;
+    promptText?: string;
+    speed?: number;
+    language?: string;
+    modelId?: string;
+  }): Promise<Qwen3TtsSynthesizeResult>;
+  designVoice(options: {
+    description: string;
+    text: string;
+    speed?: number;
+    language?: string;
+  }): Promise<Qwen3TtsSynthesizeResult>;
+  synthesizeCustomVoice(options: {
+    speaker: string;
+    instruction?: string;
+    text: string;
+    speed?: number;
+    language?: string;
+  }): Promise<Qwen3TtsSynthesizeResult>;
+  addListener?(
+    eventName: 'qwen3TtsDownloadProgress',
+    listenerFunc: (event: Qwen3TtsDownloadProgressEvent) => void
+  ): Promise<{ remove: () => Promise<void> }>;
+}
+
 export interface SherpaSpeechEvent {
   requestId?: string;
   type: 'partial' | 'final' | 'audio_level' | 'completed' | 'error';
@@ -1833,6 +1934,7 @@ export interface KoraOnDevicePlugin {
 }
 
 const RawKoraOnDevice = registerPlugin<KoraOnDevicePlugin>('KoraOnDevice');
+export const KoraQwen3Tts = registerPlugin<KoraQwen3TtsPlugin>('KoraQwen3Tts');
 
 const NATIVE_ENGINE_SLOT_GUARDS: Record<string, { slot: string; label: string }> = {
   startSdServer: { slot: 'lana', label: 'Lana' },
@@ -2003,6 +2105,102 @@ export async function cancelZonosVoiceDownload(): Promise<void> {
     return;
   }
   await KoraOnDevice.cancelZonosVoiceDownload().catch(() => undefined);
+}
+
+export async function getQwen3TtsStatus(): Promise<Qwen3TtsStatusResult | null> {
+  if (!isNativeAndroidApp() || typeof KoraQwen3Tts.getStatus !== 'function') {
+    return null;
+  }
+  try {
+    return await KoraQwen3Tts.getStatus();
+  } catch {
+    return null;
+  }
+}
+
+export async function downloadQwen3TtsModel(modelId: string): Promise<Qwen3TtsStatusResult> {
+  if (!isNativeAndroidApp() || typeof KoraQwen3Tts.downloadModel !== 'function') {
+    throw new Error('안드로이드 기기에서만 온디바이스 Qwen3-TTS 모델을 설치할 수 있습니다.');
+  }
+  return KoraQwen3Tts.downloadModel({ modelId });
+}
+
+export async function cancelQwen3TtsDownload(): Promise<void> {
+  if (!isNativeAndroidApp() || typeof KoraQwen3Tts.cancelDownload !== 'function') {
+    return;
+  }
+  await KoraQwen3Tts.cancelDownload().catch(() => undefined);
+}
+
+export async function deleteQwen3TtsModel(modelId: string): Promise<{
+  ok: boolean;
+  modelId: string;
+  deleted: boolean;
+  freedBytes: number;
+  freedMB: number;
+  status?: Qwen3TtsStatusResult;
+}> {
+  if (!isNativeAndroidApp() || typeof KoraQwen3Tts.deleteModel !== 'function') {
+    throw new Error('안드로이드 기기에서만 온디바이스 Qwen3-TTS 모델을 삭제할 수 있습니다.');
+  }
+  const res = await KoraQwen3Tts.deleteModel({ modelId });
+  return {
+    ok: Boolean(res?.ok),
+    modelId: res?.modelId || modelId,
+    deleted: Boolean(res?.deleted),
+    freedBytes: Number(res?.freedBytes) || 0,
+    freedMB: Number(res?.freedMB) || 0,
+    status: res?.status,
+  };
+}
+
+export async function stopQwen3Tts(): Promise<void> {
+  if (!isNativeAndroidApp() || typeof KoraQwen3Tts.stop !== 'function') {
+    return;
+  }
+  await KoraQwen3Tts.stop().catch(() => undefined);
+}
+
+export async function synthesizeOnDeviceQwen3Clone(options: {
+  text: string;
+  referenceWavPath?: string;
+  referenceWavBase64?: string;
+  voiceId?: string;
+  referenceText?: string;
+  promptText?: string;
+  speed?: number;
+  language?: string;
+  modelId?: string;
+}): Promise<Qwen3TtsSynthesizeResult> {
+  if (!isNativeAndroidApp() || typeof KoraQwen3Tts.synthesizeClone !== 'function') {
+    throw new Error('안드로이드 기기에서만 온디바이스 Qwen3-TTS 보이스 클로닝을 실행할 수 있습니다.');
+  }
+  return KoraQwen3Tts.synthesizeClone(options);
+}
+
+export async function designOnDeviceQwen3Voice(options: {
+  description: string;
+  text: string;
+  speed?: number;
+  language?: string;
+}): Promise<Qwen3TtsSynthesizeResult> {
+  if (!isNativeAndroidApp() || typeof KoraQwen3Tts.designVoice !== 'function') {
+    throw new Error('안드로이드 기기에서만 온디바이스 보이스 디자인을 실행할 수 있습니다.');
+  }
+  return KoraQwen3Tts.designVoice(options);
+}
+
+export async function synthesizeOnDeviceQwen3CustomVoice(options: {
+  speaker: string;
+  instruction?: string;
+  text: string;
+  speed?: number;
+  language?: string;
+}): Promise<Qwen3TtsSynthesizeResult> {
+  if (!isNativeAndroidApp() || typeof KoraQwen3Tts.synthesizeCustomVoice !== 'function') {
+    throw new Error('안드로이드 기기에서만 온디바이스 커스텀 보이스를 실행할 수 있습니다.');
+  }
+  return KoraQwen3Tts.synthesizeCustomVoice(options);
 }
 
 export async function deleteNativeVoiceModel(modelId: string): Promise<{

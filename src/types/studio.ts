@@ -12,6 +12,7 @@ import type {
 export type TtsProviderChoice =
   | CoreTtsProviderChoice
   | 'pc_qwen3_tts_clone'
+  | 'ondevice_qwen3_tts_clone'
   | 'ondevice_zonos3_clone';
 
 export interface CharacterVoiceProfile extends Omit<CoreCharacterVoiceProfile, 'mode'> {

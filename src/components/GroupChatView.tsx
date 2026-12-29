@@ -1227,6 +1227,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       groupVoiceCfg.ttsProvider !== 'pc_qwen3_tts_clone' &&
       (speaker.voiceProfile?.mode === 'cloned_voice' ||
         Boolean(speaker.voiceProfile?.localVoiceBlobId) ||
+        groupVoiceCfg.ttsProvider === 'ondevice_qwen3_tts_clone' ||
         groupVoiceCfg.ttsProvider === 'ondevice_zonos3_clone' ||
         groupVoiceCfg.ttsProvider === 'pc_zonos3_clone');
     const groupTtsSplitter = groupAutoReadTurn

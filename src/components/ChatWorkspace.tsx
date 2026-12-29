@@ -2316,6 +2316,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         voiceCfgForRun.ttsProvider !== 'pc_qwen3_tts_clone' &&
         (activeChar.voiceProfile?.mode === 'cloned_voice' ||
           Boolean(activeChar.voiceProfile?.localVoiceBlobId) ||
+          voiceCfgForRun.ttsProvider === 'ondevice_qwen3_tts_clone' ||
           voiceCfgForRun.ttsProvider === 'ondevice_zonos3_clone' ||
           voiceCfgForRun.ttsProvider === 'pc_zonos3_clone');
       const streamTtsSplitter = autoReadTurn

@@ -163,16 +163,24 @@ import {
 } from '../utils/modelHubDownloader';
 import { setPendingMiniAppLaunchPayload } from './ronaEventBus';
 import {
+  cancelQwen3TtsDownload,
   cancelSherpaVoiceDownload,
   cancelZonosVoiceDownload,
   deleteNativeVoiceModel,
+  deleteQwen3TtsModel,
+  designOnDeviceQwen3Voice,
+  downloadQwen3TtsModel,
   downloadSherpaVoiceModel,
   downloadZonosVoiceModel,
+  getQwen3TtsStatus,
   getSherpaVoiceStatus,
   getZonosVoiceStatus,
   isNativeAndroidApp,
   KoraOnDevice,
+  KoraQwen3Tts,
+  synthesizeOnDeviceQwen3CustomVoice,
   type PickedSdVaultFile,
+  type Qwen3TtsStatusResult,
   type SdVaultFileEntry,
 } from '../utils/nativeBridge';
 import {
@@ -200,6 +208,7 @@ import {
 import type {
   RonaAiCoreStateSnapshot,
   RonaAgentsStateSnapshot,
+  RonaAndroidQwen3TtsStatus,
   RonaGalleryItem,
   RonaGalleryListResult,
   RonaModelHubDownloadItem,
@@ -231,6 +240,37 @@ export interface DomainRpcHostDeps extends DomainRpcV15Deps {
   onDeleteModel?: (id: string) => void;
   onNavigate?: (target: RonaNavigationTarget) => void;
   onOpenMiniApp?: (extensionId: string) => boolean;
+  isNativeAndroidOverride?: boolean;
+  onDeviceQwen3VoiceOverride?: {
+    designVoice?: (options: {
+      description: string;
+      text: string;
+      speed?: number;
+      language?: string;
+    }) => Promise<{
+      ok: boolean;
+      audioBase64?: string;
+      mimeType?: string;
+      durationSec?: number;
+      sampleRate?: number;
+      error?: string;
+    }>;
+    synthesizeCustomVoice?: (options: {
+      speaker: string;
+      instruction?: string;
+      text: string;
+      speed?: number;
+      language?: string;
+    }) => Promise<{
+      ok: boolean;
+      speaker?: string;
+      audioBase64?: string;
+      mimeType?: string;
+      durationSec?: number;
+      sampleRate?: number;
+      error?: string;
+    }>;
+  };
 }
 
 const GALLERY_FAVORITES_LS_KEY = 'rona_gallery_favorites_v1';
@@ -551,6 +591,70 @@ const androidZonosDownloadState = {
   phase: '',
 };
 
+const androidQwen3DownloadState = {
+  active: false,
+  modelId: '' as string,
+  percent: 0,
+  phase: '',
+  downloadedMB: 0,
+  totalMB: 0,
+};
+
+function isAndroidQwen3ModelId(rawId: string): boolean {
+  const clean = (rawId || '').trim().toLowerCase();
+  return (
+    clean.startsWith('qwen3-tts') ||
+    clean.startsWith('tts-qwen3') ||
+    clean === 'ondevice_qwen3_tts_clone' ||
+    clean === 'voicedesign' ||
+    clean === 'customvoice'
+  );
+}
+
+function toRonaAndroidQwen3Status(raw: Qwen3TtsStatusResult | null): RonaAndroidQwen3TtsStatus | null {
+  if (!raw) return null;
+  const activeDl = raw.activeDownload?.active
+    ? {
+        active: true,
+        modelId: raw.activeDownload.modelId || androidQwen3DownloadState.modelId,
+        percent: Number(raw.activeDownload.percent) || 0,
+        phase: raw.activeDownload.phase || '',
+        downloadedMB: Number(raw.activeDownload.downloadedMB) || 0,
+        totalMB: Number(raw.activeDownload.totalMB) || 0,
+      }
+    : { ...androidQwen3DownloadState };
+  return {
+    available: Boolean(raw.available),
+    binaryReady: Boolean(raw.binaryReady),
+    modelsDir: raw.modelsDir,
+    baseInstalled: Boolean(raw.baseInstalled || raw.base06bInstalled || raw.base17bInstalled),
+    base06bInstalled: Boolean(raw.base06bInstalled),
+    base17bInstalled: Boolean(raw.base17bInstalled),
+    voiceDesignInstalled: Boolean(raw.voiceDesignInstalled),
+    customVoiceInstalled: Boolean(raw.customVoiceInstalled),
+    ready: Boolean(raw.ready),
+    activeModelId: raw.activeModelId ?? null,
+    models: Array.isArray(raw.models)
+      ? raw.models.map((m) => ({
+          id: m.id,
+          name: m.name,
+          kind: m.kind || 'tts',
+          uiScope: (m.uiScope === 'voice_create' || m.uiScope === 'runtime' ? m.uiScope : 'main') as
+            | 'main'
+            | 'voice_create'
+            | 'runtime',
+          description: m.description,
+          sizeHint: m.sizeHint,
+          sizeBytes: m.sizeBytes,
+          recommended: m.recommended,
+          installed: Boolean(m.installed),
+          path: m.path,
+        }))
+      : [],
+    activeDownload: activeDl,
+  };
+}
+
 let sherpaProgressListenerAttached = false;
 function ensureSherpaProgressListener(): void {
   if (sherpaProgressListenerAttached) return;
@@ -570,6 +674,21 @@ function ensureSherpaProgressListener(): void {
     androidZonosDownloadState.active =
       ev.percent < 100 && ev.phase !== 'completed' && ev.phase !== 'cancelled' && ev.phase !== 'error' && !String(ev.phase || '').includes('완료');
   }).catch(() => undefined);
+  if (typeof KoraQwen3Tts.addListener === 'function') {
+    void KoraQwen3Tts.addListener('qwen3TtsDownloadProgress', (ev) => {
+      androidQwen3DownloadState.modelId = ev.modelId || '';
+      androidQwen3DownloadState.percent = Number(ev.percent) || 0;
+      androidQwen3DownloadState.phase = ev.phase || '';
+      androidQwen3DownloadState.downloadedMB = Number(ev.downloadedMB) || 0;
+      androidQwen3DownloadState.totalMB = Number(ev.totalMB) || 0;
+      androidQwen3DownloadState.active =
+        ev.percent < 100 &&
+        ev.phase !== 'completed' &&
+        ev.phase !== 'cancelled' &&
+        ev.phase !== 'error' &&
+        !String(ev.phase || '').includes('완료');
+    }).catch(() => undefined);
+  }
 }
 
 const WEBUI_BOOKMARKS_LS_KEY = 'kora_webui_bookmarks_v1';
@@ -768,7 +887,7 @@ export async function handleDomainExtensionRpc(
   if (method.startsWith('voice.')) {
     ensureSherpaProgressListener();
     const settings = deps.getSettings();
-    const isAndroid = isNativeAndroidApp();
+    const isAndroid = deps.isNativeAndroidOverride ?? isNativeAndroidApp();
     const pcConfigured = hasPcServerConfigured(settings);
     const externalIsolated = isExternalCloudApiLlm(settings);
     const pcAllowed = canAccessPcVoiceStudio(settings);
@@ -777,7 +896,7 @@ export async function handleDomainExtensionRpc(
       case 'voice.getStatus': {
         const desktopEnv = isDesktopApp();
         const desktopBridge = desktopEnv ? getDesktopBridge() : null;
-        const [pcAudioStatus, pcInstallStatus, pcServerRaw, desktopServerInfo, sherpaStatus, zonosStatus] =
+        const [pcAudioStatus, pcInstallStatus, pcServerRaw, desktopServerInfo, sherpaStatus, zonosStatus, qwen3Raw] =
           await Promise.all([
             pcAllowed ? fetchPcAudioStatus(settings).catch(() => null) : Promise.resolve(null),
             pcAllowed ? fetchPcAudioInstallStatus(settings).catch(() => null) : Promise.resolve(null),
@@ -787,7 +906,9 @@ export async function handleDomainExtensionRpc(
               : Promise.resolve(null),
             isAndroid ? getSherpaVoiceStatus().catch(() => null) : Promise.resolve(null),
             isAndroid ? getZonosVoiceStatus().catch(() => null) : Promise.resolve(null),
+            isAndroid ? getQwen3TtsStatus().catch(() => null) : Promise.resolve(null),
           ]);
+        const androidQwen3Tts = toRonaAndroidQwen3Status(qwen3Raw);
         const zonosDl = zonosStatus?.activeDownload?.active
           ? zonosStatus.activeDownload
           : { ...androidZonosDownloadState };
@@ -866,6 +987,7 @@ export async function handleDomainExtensionRpc(
           androidZonosReady: Boolean(zonosStatus?.ready),
           androidZonosInstalled: Boolean(zonosStatus?.installed),
           androidZonosDownload: zonosDl,
+          androidQwen3Tts,
           sherpaStatus: sherpaStatus
             ? {
                 available: true,
@@ -892,10 +1014,12 @@ export async function handleDomainExtensionRpc(
       }
 
       case 'voice.getCatalog': {
-        const [pcCat, sherpaStatus] = await Promise.all([
+        const [pcCat, sherpaStatus, qwen3Raw] = await Promise.all([
           pcAllowed ? fetchPcAudioCatalog(settings).catch(() => null) : Promise.resolve(null),
           isAndroid ? getSherpaVoiceStatus().catch(() => null) : Promise.resolve(null),
+          isAndroid ? getQwen3TtsStatus().catch(() => null) : Promise.resolve(null),
         ]);
+        const androidQwen3Tts = toRonaAndroidQwen3Status(qwen3Raw);
         const catalog: RonaVoiceCatalogSnapshot = {
           pcAllowed,
           pcArtifacts: pcCat?.ok
@@ -929,18 +1053,93 @@ export async function handleDomainExtensionRpc(
               }
             : null,
           androidAllowed: isAndroid,
-          androidModels: (sherpaStatus?.models || []).map((m) => ({
-            id: m.id,
-            name: m.name,
-            kind: m.kind,
-            description: m.description,
-            sizeHint: m.sizeHint,
-            sizeBytes: m.sizeBytes,
-            recommended: m.recommended,
-            installed: Boolean(m.installed),
-          })),
+          androidQwen3Tts,
+          androidModels: [
+            ...(androidQwen3Tts?.models || []),
+            ...(sherpaStatus?.models || []).map((m) => ({
+              id: m.id,
+              name: m.name,
+              kind: m.kind,
+              description: m.description,
+              sizeHint: m.sizeHint,
+              sizeBytes: m.sizeBytes,
+              recommended: m.recommended,
+              installed: Boolean(m.installed),
+            })),
+          ],
         };
         return { handled: true, result: catalog };
+      }
+
+      case 'voice.getAndroidQwen3Status': {
+        if (!isAndroid) {
+          return { handled: true, result: null };
+        }
+        const qwen3Raw = await getQwen3TtsStatus().catch(() => null);
+        return { handled: true, result: toRonaAndroidQwen3Status(qwen3Raw) };
+      }
+
+      case 'voice.downloadAndroidQwen3Model': {
+        if (!isAndroid) {
+          return {
+            handled: true,
+            result: { ok: false, error: '안드로이드 앱에서만 온디바이스 Qwen3-TTS 모델을 설치할 수 있습니다.' },
+          };
+        }
+        const modelId = String(params.modelId || 'qwen3-tts-0.6b-base').trim();
+        androidQwen3DownloadState.active = true;
+        androidQwen3DownloadState.modelId = modelId;
+        androidQwen3DownloadState.percent = 0;
+        androidQwen3DownloadState.phase = 'Qwen3-TTS 모델 다운로드 준비 중';
+        try {
+          const st = await downloadQwen3TtsModel(modelId);
+          return { handled: true, result: { ok: true, status: toRonaAndroidQwen3Status(st) } };
+        } catch (err) {
+          return {
+            handled: true,
+            result: {
+              ok: false,
+              error: err instanceof Error ? err.message : '온디바이스 Qwen3-TTS 모델 설치에 실패했습니다.',
+            },
+          };
+        } finally {
+          androidQwen3DownloadState.active = false;
+          androidQwen3DownloadState.phase = '';
+        }
+      }
+
+      case 'voice.deleteAndroidQwen3Model': {
+        if (!isAndroid) {
+          return {
+            handled: true,
+            result: { ok: false, error: '안드로이드 앱에서만 온디바이스 Qwen3-TTS 모델을 삭제할 수 있습니다.' },
+          };
+        }
+        const modelId = String(params.modelId || '').trim();
+        if (!modelId) {
+          return { handled: true, result: { ok: false, error: '삭제할 모델 ID가 필요합니다.' } };
+        }
+        try {
+          const del = await deleteQwen3TtsModel(modelId);
+          return {
+            handled: true,
+            result: {
+              ok: Boolean(del.ok),
+              id: del.modelId || modelId,
+              deleted: Boolean(del.deleted),
+              freedBytes: Number(del.freedBytes) || 0,
+              status: toRonaAndroidQwen3Status(del.status ?? null),
+            },
+          };
+        } catch (err) {
+          return {
+            handled: true,
+            result: {
+              ok: false,
+              error: err instanceof Error ? err.message : '온디바이스 Qwen3-TTS 모델 삭제에 실패했습니다.',
+            },
+          };
+        }
       }
 
       case 'voice.installModel': {
@@ -974,6 +1173,33 @@ export async function handleDomainExtensionRpc(
         const modelId = String(params.modelId || '');
         if (!modelId) {
           return { handled: true, result: { ok: false, error: '설치할 모델 ID가 필요합니다.' } };
+        }
+        if (isAndroidQwen3ModelId(modelId)) {
+          androidQwen3DownloadState.active = true;
+          androidQwen3DownloadState.modelId = modelId;
+          androidQwen3DownloadState.percent = 0;
+          androidQwen3DownloadState.phase = 'Qwen3-TTS 모델 다운로드 준비 중';
+          try {
+            const qSt = await downloadQwen3TtsModel(modelId);
+            return {
+              handled: true,
+              result: {
+                ok: true,
+                androidQwen3Tts: toRonaAndroidQwen3Status(qSt),
+              },
+            };
+          } catch (err) {
+            return {
+              handled: true,
+              result: {
+                ok: false,
+                error: err instanceof Error ? err.message : '온디바이스 Qwen3-TTS 모델 설치에 실패했습니다.',
+              },
+            };
+          } finally {
+            androidQwen3DownloadState.active = false;
+            androidQwen3DownloadState.phase = '';
+          }
         }
         if (modelId === 'zonos3-mini' || modelId === 'tts-zonos3-mini') {
           androidZonosDownloadState.active = true;
@@ -1040,6 +1266,29 @@ export async function handleDomainExtensionRpc(
             result: { ok: false, error: '안드로이드 앱에서만 기기 음성 모델을 삭제할 수 있습니다.' },
           };
         }
+        if (isAndroidQwen3ModelId(modelId)) {
+          try {
+            const qDel = await deleteQwen3TtsModel(modelId);
+            return {
+              handled: true,
+              result: {
+                ok: Boolean(qDel.ok),
+                id: qDel.modelId || modelId,
+                deleted: Boolean(qDel.deleted),
+                freedBytes: Number(qDel.freedBytes) || 0,
+                androidQwen3Tts: toRonaAndroidQwen3Status(qDel.status ?? null),
+              },
+            };
+          } catch (err) {
+            return {
+              handled: true,
+              result: {
+                ok: false,
+                error: err instanceof Error ? err.message : '온디바이스 Qwen3-TTS 모델 삭제에 실패했습니다.',
+              },
+            };
+          }
+        }
         const delRes = await deleteNativeVoiceModel(modelId);
         return {
           handled: true,
@@ -1065,11 +1314,15 @@ export async function handleDomainExtensionRpc(
           await Promise.all([
             cancelSherpaVoiceDownload().catch(() => undefined),
             cancelZonosVoiceDownload().catch(() => undefined),
+            cancelQwen3TtsDownload().catch(() => undefined),
           ]);
           androidVoiceDownloadState.active = false;
           androidVoiceDownloadState.modelId = null;
           androidZonosDownloadState.active = false;
           androidZonosDownloadState.phase = '';
+          androidQwen3DownloadState.active = false;
+          androidQwen3DownloadState.modelId = '';
+          androidQwen3DownloadState.phase = '';
         }
         return { handled: true, result: { ok: true } };
       }
@@ -1640,12 +1893,6 @@ export async function handleDomainExtensionRpc(
       }
 
       case 'voice.designVoice': {
-        if (!pcAllowed) {
-          return {
-            handled: true,
-            result: { ok: false, error: 'PC 서버가 연결되어 있지 않습니다.' },
-          };
-        }
         const description = String(params.description || '').trim();
         const text = String(params.text || '').trim();
         if (!description) {
@@ -1654,46 +1901,84 @@ export async function handleDomainExtensionRpc(
         if (!text) {
           return { handled: true, result: { ok: false, error: '생성할 샘플 대사를 입력해 주세요.' } };
         }
-        try {
-          const speed =
-            typeof params.speed === 'number' && Number.isFinite(params.speed)
-              ? Math.max(0.8, Math.min(1.2, params.speed))
-              : 1.0;
-          const res = await designVoiceViaPcServer(settings, {
-            description,
-            text,
-            speed,
-            language: typeof params.language === 'string' ? params.language : 'ko',
-          });
-          return {
-            handled: true,
-            result: {
-              ok: Boolean(res?.ok && res.audioBase64),
-              audioBase64: res?.audioBase64,
-              mimeType: res?.mimeType || 'audio/wav',
-              durationSec: res?.durationSec,
-              sampleRate: res?.sampleRate || 24000,
-              error: res?.error || res?.message,
-            },
-          };
-        } catch (err) {
-          return {
-            handled: true,
-            result: {
-              ok: false,
-              error: err instanceof Error ? err.message : '보이스 디자인 생성에 실패했습니다.',
-            },
-          };
+        const speed =
+          typeof params.speed === 'number' && Number.isFinite(params.speed)
+            ? Math.max(0.8, Math.min(1.2, params.speed))
+            : 1.0;
+        const language = typeof params.language === 'string' ? params.language : 'ko';
+
+        // PC 연결 시 PC 서버 우선 가속, PC 미연결·오프라인 시 안드로이드 온디바이스 Qwen3-TTS로 자동 실행
+        let pcError = '';
+        if (pcAllowed) {
+          try {
+            const res = await designVoiceViaPcServer(settings, {
+              description,
+              text,
+              speed,
+              language,
+            });
+            if (res?.ok && res.audioBase64) {
+              return {
+                handled: true,
+                result: {
+                  ok: true,
+                  audioBase64: res.audioBase64,
+                  mimeType: res.mimeType || 'audio/wav',
+                  durationSec: res.durationSec,
+                  sampleRate: res.sampleRate || 24000,
+                },
+              };
+            }
+            pcError = res?.error || res?.message || '';
+          } catch (err) {
+            pcError = err instanceof Error ? err.message : '보이스 디자인 생성에 실패했습니다.';
+          }
         }
+
+        if (isAndroid) {
+          try {
+            const runOnDeviceDesign = deps.onDeviceQwen3VoiceOverride?.designVoice ?? designOnDeviceQwen3Voice;
+            const onDeviceRes = await runOnDeviceDesign({
+              description,
+              text,
+              speed,
+              language,
+            });
+            return {
+              handled: true,
+              result: {
+                ok: Boolean(onDeviceRes?.ok && onDeviceRes.audioBase64),
+                audioBase64: onDeviceRes?.audioBase64,
+                mimeType: onDeviceRes?.mimeType || 'audio/wav',
+                durationSec: onDeviceRes?.durationSec,
+                sampleRate: onDeviceRes?.sampleRate || 24000,
+                error: onDeviceRes?.error,
+              },
+            };
+          } catch (err) {
+            return {
+              handled: true,
+              result: {
+                ok: false,
+                error:
+                  err instanceof Error
+                    ? err.message
+                    : pcError || '온디바이스 보이스 디자인 생성에 실패했습니다.',
+              },
+            };
+          }
+        }
+
+        return {
+          handled: true,
+          result: {
+            ok: false,
+            error: pcError || 'PC 서버가 연결되어 있지 않습니다.',
+          },
+        };
       }
 
       case 'voice.synthesizeCustomVoice': {
-        if (!pcAllowed) {
-          return {
-            handled: true,
-            result: { ok: false, error: 'PC 서버가 연결되어 있지 않습니다.' },
-          };
-        }
         const speaker = String(params.speaker || '').trim();
         const text = String(params.text || '').trim();
         if (!speaker) {
@@ -1702,38 +1987,88 @@ export async function handleDomainExtensionRpc(
         if (!text) {
           return { handled: true, result: { ok: false, error: '미리듣기 대사를 입력해 주세요.' } };
         }
-        try {
-          const res = await synthesizeCustomVoiceViaPcServer(settings, {
-            speaker,
-            instruction:
-              typeof params.instruction === 'string' && params.instruction.trim()
-                ? params.instruction.trim()
-                : undefined,
-            text,
-            speed: typeof params.speed === 'number' && Number.isFinite(params.speed) ? params.speed : undefined,
-            language: typeof params.language === 'string' ? params.language : 'ko',
-          });
-          return {
-            handled: true,
-            result: {
-              ok: Boolean(res?.ok && res.audioBase64),
-              speaker: res?.speaker || speaker,
-              audioBase64: res?.audioBase64,
-              mimeType: res?.mimeType || 'audio/wav',
-              durationSec: res?.durationSec,
-              sampleRate: res?.sampleRate || 24000,
-              error: res?.error || res?.message,
-            },
-          };
-        } catch (err) {
-          return {
-            handled: true,
-            result: {
-              ok: false,
-              error: err instanceof Error ? err.message : '커스텀 보이스 합성에 실패했습니다.',
-            },
-          };
+        const instruction =
+          typeof params.instruction === 'string' && params.instruction.trim()
+            ? params.instruction.trim()
+            : undefined;
+        const speed =
+          typeof params.speed === 'number' && Number.isFinite(params.speed) ? params.speed : undefined;
+        const language = typeof params.language === 'string' ? params.language : 'ko';
+
+        // PC 연결 시 PC 서버 우선 가속, PC 미연결·오프라인 시 안드로이드 온디바이스 Qwen3-TTS로 자동 실행
+        let pcError = '';
+        if (pcAllowed) {
+          try {
+            const res = await synthesizeCustomVoiceViaPcServer(settings, {
+              speaker,
+              instruction,
+              text,
+              speed,
+              language,
+            });
+            if (res?.ok && res.audioBase64) {
+              return {
+                handled: true,
+                result: {
+                  ok: true,
+                  speaker: res.speaker || speaker,
+                  audioBase64: res.audioBase64,
+                  mimeType: res.mimeType || 'audio/wav',
+                  durationSec: res.durationSec,
+                  sampleRate: res.sampleRate || 24000,
+                },
+              };
+            }
+            pcError = res?.error || res?.message || '';
+          } catch (err) {
+            pcError = err instanceof Error ? err.message : '커스텀 보이스 합성에 실패했습니다.';
+          }
         }
+
+        if (isAndroid) {
+          try {
+            const runOnDeviceCustom =
+              deps.onDeviceQwen3VoiceOverride?.synthesizeCustomVoice ?? synthesizeOnDeviceQwen3CustomVoice;
+            const onDeviceRes = await runOnDeviceCustom({
+              speaker,
+              instruction,
+              text,
+              speed,
+              language,
+            });
+            return {
+              handled: true,
+              result: {
+                ok: Boolean(onDeviceRes?.ok && onDeviceRes.audioBase64),
+                speaker: onDeviceRes?.speaker || speaker,
+                audioBase64: onDeviceRes?.audioBase64,
+                mimeType: onDeviceRes?.mimeType || 'audio/wav',
+                durationSec: onDeviceRes?.durationSec,
+                sampleRate: onDeviceRes?.sampleRate || 24000,
+                error: onDeviceRes?.error,
+              },
+            };
+          } catch (err) {
+            return {
+              handled: true,
+              result: {
+                ok: false,
+                error:
+                  err instanceof Error
+                    ? err.message
+                    : pcError || '온디바이스 커스텀 보이스 합성에 실패했습니다.',
+              },
+            };
+          }
+        }
+
+        return {
+          handled: true,
+          result: {
+            ok: false,
+            error: pcError || 'PC 서버가 연결되어 있지 않습니다.',
+          },
+        };
       }
 
       case 'voice.previewSpeak': {
@@ -3380,6 +3715,33 @@ export async function handleDomainExtensionRpc(
         }
         if (!modelId) {
           return { handled: true, result: { ok: false, error: '설치할 음성 모델 ID가 필요합니다.' } };
+        }
+        if (isAndroidQwen3ModelId(modelId)) {
+          androidQwen3DownloadState.active = true;
+          androidQwen3DownloadState.modelId = modelId;
+          androidQwen3DownloadState.percent = 0;
+          androidQwen3DownloadState.phase = 'Qwen3-TTS 모델 다운로드 준비 중';
+          try {
+            const qSt = await downloadQwen3TtsModel(modelId);
+            return {
+              handled: true,
+              result: {
+                ok: true,
+                androidQwen3Tts: toRonaAndroidQwen3Status(qSt),
+              },
+            };
+          } catch (err) {
+            return {
+              handled: true,
+              result: {
+                ok: false,
+                error: err instanceof Error ? err.message : '온디바이스 Qwen3-TTS 모델 설치에 실패했습니다.',
+              },
+            };
+          } finally {
+            androidQwen3DownloadState.active = false;
+            androidQwen3DownloadState.phase = '';
+          }
         }
         if (modelId === 'zonos3-mini' || modelId === 'tts-zonos3-mini') {
           const zSt = await downloadZonosVoiceModel();

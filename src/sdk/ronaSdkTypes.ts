@@ -1263,6 +1263,7 @@ export type RonaVoiceSttProvider =
 export type RonaVoiceTtsProvider =
   | 'auto_korean_best'
   | 'pc_qwen3_tts_clone'
+  | 'ondevice_qwen3_tts_clone'
   | 'pc_zonos3_clone'
   | 'ondevice_zonos3_clone'
   | 'pc_supertonic3_ko'
@@ -1391,6 +1392,30 @@ export interface RonaVoiceInstallStatus {
   finishedAt?: number | null;
 }
 
+export interface RonaAndroidQwen3TtsDownloadState {
+  active: boolean;
+  modelId?: string;
+  percent: number;
+  phase: string;
+  downloadedMB?: number;
+  totalMB?: number;
+}
+
+export interface RonaAndroidQwen3TtsStatus {
+  available: boolean;
+  binaryReady: boolean;
+  modelsDir?: string;
+  baseInstalled: boolean;
+  base06bInstalled?: boolean;
+  base17bInstalled?: boolean;
+  voiceDesignInstalled: boolean;
+  customVoiceInstalled: boolean;
+  ready: boolean;
+  activeModelId?: string | null;
+  models?: RonaVoiceModelArtifact[];
+  activeDownload?: RonaAndroidQwen3TtsDownloadState;
+}
+
 export interface RonaVoiceStatusSnapshot {
   isNativeAndroid: boolean;
   isDesktopApp?: boolean;
@@ -1437,6 +1462,7 @@ export interface RonaVoiceStatusSnapshot {
     percent: number;
     phase: string;
   };
+  androidQwen3Tts?: RonaAndroidQwen3TtsStatus | null;
   sherpaStatus?: {
     available: boolean;
     ready?: boolean;
@@ -1458,6 +1484,7 @@ export interface RonaVoiceCatalogSnapshot {
   pcInstallStatus?: RonaVoiceInstallStatus | null;
   androidAllowed: boolean;
   androidModels: RonaVoiceModelArtifact[];
+  androidQwen3Tts?: RonaAndroidQwen3TtsStatus | null;
 }
 
 export interface RonaVoiceBankEntry {
@@ -2255,6 +2282,24 @@ export interface RonaSdk {
     openVoicesFolder: () => Promise<{ ok: boolean; folderPath?: string; error?: string }>;
     getRouting: () => Promise<RonaVoiceRoutingConfig>;
     updateRouting: (patch: Partial<RonaVoiceRoutingConfig>) => Promise<RonaVoiceRoutingConfig>;
+    getAndroidQwen3Status?: () => Promise<RonaAndroidQwen3TtsStatus | null>;
+    downloadAndroidQwen3Model?: (payload: {
+      modelId: string;
+    }) => Promise<{
+      ok: boolean;
+      status?: RonaAndroidQwen3TtsStatus | null;
+      error?: string;
+    }>;
+    deleteAndroidQwen3Model?: (payload: {
+      modelId: string;
+    }) => Promise<{
+      ok: boolean;
+      id?: string;
+      deleted?: boolean;
+      freedBytes?: number;
+      status?: RonaAndroidQwen3TtsStatus | null;
+      error?: string;
+    }>;
     designVoice?: (payload: {
       description: string;
       text: string;

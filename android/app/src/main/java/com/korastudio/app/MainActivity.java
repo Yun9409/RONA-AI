@@ -98,6 +98,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         boolean purgedStaleWebOta = invalidateStaleWebOtaIfApkUpgraded();
         registerPlugin(KoraOnDevicePlugin.class);
+        registerPlugin(KoraQwen3TtsPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Edge-to-Edge inset handling paired with android:windowSoftInputMode="adjustResize":

@@ -939,6 +939,7 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
                 >
                   <option value="auto_korean_best">음성 합성 · 한국어 자동 최적</option>
                   <option value="pc_qwen3_tts_clone">PC Qwen3-TTS 1.7B 보이스 클로닝</option>
+                  <option value="ondevice_qwen3_tts_clone">모바일 Qwen3-TTS 보이스 클로닝</option>
                   <option value="pc_zonos3_clone">PC ZONOS3-Mini 보이스 클로닝</option>
                   <option value="pc_supertonic3_ko">PC Supertonic-3 한국어</option>
                   <option value="pc_external_clone">PC 외부 클로닝 서버</option>

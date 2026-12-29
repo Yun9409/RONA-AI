@@ -60,6 +60,32 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/fetch-lockfile-artifacts.mjs
 
+      - name: Cache ARM64 audio.cpp v0.9.9 (Qwen3-TTS) binary
+        uses: actions/cache@v4
+        with:
+          path: .rona-cache/audiocpp-qwen3
+          key: audiocpp-qwen3-v0.9.9-arm64-${{ hashFiles('scripts/build-audiocpp-qwen3-android.sh') }}
+
+      - name: Build or stage ARM64 audio.cpp v0.9.9 (Qwen3-TTS) libaudiocpp_cli.so
+        run: |
+          set -euo pipefail
+          CACHE_DIR=".rona-cache/audiocpp-qwen3/arm64-v8a"
+          CACHE_SO="${CACHE_DIR}/libaudiocpp_cli.so"
+          if [ ! -f "$CACHE_SO" ]; then
+            SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+            NDK_DIR=$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
+            echo "Building libaudiocpp_cli.so (audio.cpp v0.9.9 qwen3_tts) with Android NDK: $NDK_DIR"
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ninja-build
+            ANDROID_NDK_HOME="$NDK_DIR" AUDIO_REF="v0.9.9" bash scripts/build-audiocpp-qwen3-android.sh "$CACHE_DIR"
+          else
+            echo "Using cached ARM64 libaudiocpp_cli.so from ${CACHE_SO}"
+          fi
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp -f "$CACHE_SO" android/app/src/main/jniLibs/arm64-v8a/libaudiocpp_cli.so
+          chmod 755 android/app/src/main/jniLibs/arm64-v8a/libaudiocpp_cli.so
+          ls -lh android/app/src/main/jniLibs/arm64-v8a/libaudiocpp_cli.so
+
       - name: Install dependencies (with verified local @rona/* packages)
         run: npm ci --legacy-peer-deps --no-audit --no-fund
 
@@ -164,13 +190,14 @@ jobs:
         run: |
           APK="android/app/build/outputs/apk/release/app-release.apk"
           APK_ENTRIES="$(unzip -l "$APK")"
-          printf '%s\n' "$APK_ENTRIES" | grep -E "libllama_server\.so|libsd_server\.so|libsd_cli\.so|libaudio_cli\.so|libaudio_server\.so|libggml.*\.so|libllama.*\.so|libmtmd\.so|assets/kora_ime_bridge(64)?\.exe|litert|assets/public/kora-risu-bridge\.js|assets/public/icons/risuai-logo\.png"
+          printf '%s\n' "$APK_ENTRIES" | grep -E "libllama_server\.so|libsd_server\.so|libsd_cli\.so|libaudio_cli\.so|libaudio_server\.so|libaudiocpp_cli\.so|libggml.*\.so|libllama.*\.so|libmtmd\.so|assets/kora_ime_bridge(64)?\.exe|litert|assets/public/kora-risu-bridge\.js|assets/public/icons/risuai-logo\.png"
           for REQUIRED_ENTRY in \
             "libllama_server.so" \
             "libsd_server.so" \
             "libsd_cli.so" \
             "libaudio_cli.so" \
             "libaudio_server.so" \
+            "libaudiocpp_cli.so" \
             "libggml-htp-sd-v81.so" \
             "assets/kora_ime_bridge64.exe" \
             "assets/kora_ime_bridge.exe" \
@@ -208,6 +235,7 @@ jobs:
                   "lib/arm64-v8a/libsd_cli.so",
                   "lib/arm64-v8a/libaudio_cli.so",
                   "lib/arm64-v8a/libaudio_server.so",
+                  "lib/arm64-v8a/libaudiocpp_cli.so",
               ]
               engine_deps = sorted(
                   n for n in z.namelist()

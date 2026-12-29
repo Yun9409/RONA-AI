@@ -557,7 +557,8 @@ interface MlKitTtsButtonProps {
   emotion?: ChatEmotionState | null;
   locale?: string;
   compact?: boolean;
-  variant?: 'pill' | 'ghost';
+  variant?: 'pill' | 'ghost' | 'menu';
+  onAfterToggle?: () => void;
   onNotice?: (msg: string) => void;
   className?: string;
 }
@@ -571,6 +572,7 @@ export const MlKitTtsButton: React.FC<MlKitTtsButtonProps> = ({
   emotion,
   compact = false,
   variant = 'pill',
+  onAfterToggle,
   onNotice,
   className = '',
 }) => {
@@ -590,13 +592,17 @@ export const MlKitTtsButton: React.FC<MlKitTtsButtonProps> = ({
   }
 
   const isPlayingThis = ttsState.speaking && ttsState.activeItemId === itemId;
+  const isMenu = variant === 'menu';
+  const iconCls = isMenu ? 'w-4 h-4 shrink-0' : 'w-3.5 h-3.5 shrink-0';
 
   const handleToggle = async () => {
     if (isPlayingThis) {
+      onAfterToggle?.();
       await stopUnifiedTts();
       return;
     }
     setStarting(true);
+    onAfterToggle?.();
     try {
       await speakWithUnifiedTts({
         itemId,
@@ -616,33 +622,42 @@ export const MlKitTtsButton: React.FC<MlKitTtsButtonProps> = ({
   return (
     <button
       type="button"
+      role={isMenu ? 'menuitem' : undefined}
       onClick={() => void handleToggle()}
       disabled={starting}
-      className={`inline-flex items-center justify-center gap-1 leading-none whitespace-nowrap shrink-0 font-medium transition ${
-        variant === 'ghost'
-          ? `min-h-[36px] px-2 rounded-lg text-[12px] ${
+      className={
+        isMenu
+          ? `w-full min-h-[42px] px-3 py-2 rounded-xl text-[13px] font-medium leading-none whitespace-nowrap transition-colors inline-flex items-center justify-start gap-2.5 disabled:opacity-40 ${
               isPlayingThis
                 ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
-                : 'text-slate-500 dark:text-slate-400 hover:text-[var(--kora-accent-text)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
-            }`
-          : `${
-              compact ? 'min-h-[32px] px-2 text-[12px] rounded-lg' : 'min-h-[36px] px-2.5 text-[12px] rounded-lg'
-            } border ${
-              isPlayingThis
-                ? 'bg-sky-500/20 border-sky-500/40 text-sky-600 dark:text-sky-300'
-                : 'bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] text-zinc-600 dark:text-zinc-300 border-black/[0.05] dark:border-white/[0.08]'
-            }`
-      } ${className}`}
+                : 'text-[var(--kora-text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] active:bg-black/[0.08] dark:active:bg-white/[0.12]'
+            } ${className}`
+          : `inline-flex items-center justify-center gap-1 leading-none whitespace-nowrap shrink-0 font-medium transition ${
+              variant === 'ghost'
+                ? `min-h-[36px] px-2 rounded-lg text-[12px] ${
+                    isPlayingThis
+                      ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-[var(--kora-accent-text)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                  }`
+                : `${
+                    compact ? 'min-h-[32px] px-2 text-[12px] rounded-lg' : 'min-h-[36px] px-2.5 text-[12px] rounded-lg'
+                  } border ${
+                    isPlayingThis
+                      ? 'bg-sky-500/20 border-sky-500/40 text-sky-600 dark:text-sky-300'
+                      : 'bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] text-zinc-600 dark:text-zinc-300 border-black/[0.05] dark:border-white/[0.08]'
+                  }`
+            } ${className}`
+      }
       title={isPlayingThis ? '음성 읽기 중지' : '음성으로 듣기'}
     >
       {starting ? (
-        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+        <Loader2 className={`${iconCls} animate-spin`} />
       ) : isPlayingThis ? (
-        <Square className="w-3.5 h-3.5 fill-current shrink-0" />
+        <Square className={`${iconCls} fill-current`} />
       ) : (
-        <Volume2 className="w-3.5 h-3.5 shrink-0" />
+        <Volume2 className={iconCls} />
       )}
-      <span>{isPlayingThis ? '중지' : '읽기'}</span>
+      <span>{isPlayingThis ? '중지' : isMenu ? '음성 읽기' : '읽기'}</span>
     </button>
   );
 };

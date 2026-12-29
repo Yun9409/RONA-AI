@@ -1788,3 +1788,31 @@ export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
 
   return blocks;
 }
+
+/**
+ * Formats a raw model identifier for compact message header display.
+ * Strips directory paths (Windows or POSIX) and trailing `.gguf` extension
+ * while preserving ordinary API model IDs (including `provider/model` IDs).
+ */
+export function formatDisplayModelName(rawModel?: string): string {
+  const trimmed = (rawModel ?? '').trim();
+  if (!trimmed) return '';
+
+  const isWindowsPath = trimmed.includes('\\') || /^[A-Za-z]:\//.test(trimmed);
+  const isPosixPath = /^(?:\/|\.\.?\/|~\/)/.test(trimmed);
+  const hasGgufExt = /\.gguf$/i.test(trimmed);
+
+  let display = trimmed;
+  if (isWindowsPath || isPosixPath || (hasGgufExt && trimmed.includes('/'))) {
+    const normalized = trimmed.replace(/[\\/]+$/, '');
+    const segments = normalized.split(/[\\/]/).filter(Boolean);
+    display = segments.length > 0 ? segments[segments.length - 1] : trimmed;
+  }
+
+  if (/\.gguf$/i.test(display)) {
+    const stripped = display.replace(/\.gguf$/i, '').trim();
+    if (stripped) display = stripped;
+  }
+
+  return display;
+}

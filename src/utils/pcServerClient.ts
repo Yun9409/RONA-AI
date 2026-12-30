@@ -1506,24 +1506,120 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
-const MAX_TRACKED_PC_IMAGE_OBJECT_URLS = 64;
+export const MAX_TRACKED_PC_IMAGE_OBJECT_URLS_MOBILE = 16;
+export const MAX_TRACKED_PC_IMAGE_OBJECT_URLS_DESKTOP = 32;
 const pcServerImageObjectUrls = new Map<string, { blob: Blob; mimeType: string }>();
+const boundPcImageCleanupWindows = new WeakSet<object>();
+
+export function isMobilePcImageCacheEnv(): boolean {
+  if (isDesktopApp()) return false;
+  if (typeof window !== 'undefined') {
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    if (typeof cap?.isNativePlatform === 'function' && cap.isNativePlatform()) {
+      return true;
+    }
+  }
+  if (typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string') {
+    if (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function getMaxTrackedPcImageObjectUrls(): number {
+  return isMobilePcImageCacheEnv()
+    ? MAX_TRACKED_PC_IMAGE_OBJECT_URLS_MOBILE
+    : MAX_TRACKED_PC_IMAGE_OBJECT_URLS_DESKTOP;
+}
+
+function collectActiveDomBlobUrls(): Set<string> {
+  const active = new Set<string>();
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
+    return active;
+  }
+  try {
+    const nodes = document.querySelectorAll(
+      'img[src^="blob:"], video[src^="blob:"], source[src^="blob:"]'
+    );
+    for (let i = 0; i < nodes.length; i += 1) {
+      const el = nodes[i] as unknown as {
+        getAttribute?: (name: string) => string | null;
+        src?: string;
+        currentSrc?: string;
+      } | null;
+      if (!el) continue;
+      const attrSrc = typeof el.getAttribute === 'function' ? el.getAttribute('src') : '';
+      if (typeof attrSrc === 'string' && attrSrc.startsWith('blob:')) active.add(attrSrc);
+      if (typeof el.src === 'string' && el.src.startsWith('blob:')) active.add(el.src);
+      if (typeof el.currentSrc === 'string' && el.currentSrc.startsWith('blob:')) active.add(el.currentSrc);
+    }
+  } catch {
+    /* ignore DOM query error */
+  }
+  return active;
+}
+
+export function cleanupUnreferencedPcServerObjectUrls(): number {
+  if (pcServerImageObjectUrls.size === 0) return 0;
+  const activeDomUrls = collectActiveDomBlobUrls();
+  let revokedCount = 0;
+  for (const url of Array.from(pcServerImageObjectUrls.keys())) {
+    if (activeDomUrls.has(url)) continue;
+    pcServerImageObjectUrls.delete(url);
+    revokedCount += 1;
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        /* ignore revoke error */
+      }
+    }
+  }
+  return revokedCount;
+}
+
+export function ensurePcServerImageMemoryCleanupListener(): void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  if (boundPcImageCleanupWindows.has(window)) return;
+  boundPcImageCleanupWindows.add(window);
+  window.addEventListener('kora:memory-cleanup', () => {
+    cleanupUnreferencedPcServerObjectUrls();
+  });
+}
+
+ensurePcServerImageMemoryCleanupListener();
 
 export function createTrackedPcServerObjectUrl(blob: Blob, mimeType = 'image/png'): string {
   const safeMime = (mimeType || blob.type || 'image/png').trim() || 'image/png';
   if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
     return '';
   }
+  ensurePcServerImageMemoryCleanupListener();
   const url = URL.createObjectURL(blob);
   pcServerImageObjectUrls.set(url, { blob, mimeType: safeMime });
-  while (pcServerImageObjectUrls.size > MAX_TRACKED_PC_IMAGE_OBJECT_URLS) {
-    const oldest = pcServerImageObjectUrls.keys().next().value;
-    if (!oldest) break;
-    pcServerImageObjectUrls.delete(oldest);
-    try {
-      URL.revokeObjectURL(oldest);
-    } catch {
-      /* ignore revoke error */
+  const maxTracked = getMaxTrackedPcImageObjectUrls();
+  if (pcServerImageObjectUrls.size > maxTracked) {
+    const activeDomUrls = collectActiveDomBlobUrls();
+    for (const candidate of Array.from(pcServerImageObjectUrls.keys())) {
+      if (pcServerImageObjectUrls.size <= maxTracked) break;
+      if (candidate === url || activeDomUrls.has(candidate)) continue;
+      pcServerImageObjectUrls.delete(candidate);
+      try {
+        URL.revokeObjectURL(candidate);
+      } catch {
+        /* ignore revoke error */
+      }
+    }
+    while (pcServerImageObjectUrls.size > maxTracked) {
+      const oldest = pcServerImageObjectUrls.keys().next().value;
+      if (!oldest) break;
+      pcServerImageObjectUrls.delete(oldest);
+      try {
+        URL.revokeObjectURL(oldest);
+      } catch {
+        /* ignore revoke error */
+      }
     }
   }
   return url;

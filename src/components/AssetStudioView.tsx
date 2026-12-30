@@ -238,6 +238,42 @@ function buildCombinedScenePrompt(input: {
     .join(', ');
 }
 
+export const ASSET_STUDIO_INTER_CUT_YIELD_MS = 80;
+
+export function pruneInactiveCharIdbMediaCache<T>(
+  cache: Record<string, T>,
+  activeCharId: string
+): Record<string, T> {
+  const keys = Object.keys(cache);
+  if (keys.length === 0) return cache;
+  if (!activeCharId) return {};
+  if (keys.length === 1 && keys[0] === activeCharId) return cache;
+  if (!(activeCharId in cache)) return {};
+  return { [activeCharId]: cache[activeCharId] };
+}
+
+export function yieldForWebViewGc(
+  ms = ASSET_STUDIO_INTER_CUT_YIELD_MS,
+  signal?: AbortSignal
+): Promise<void> {
+  if (!Number.isFinite(ms) || ms <= 0 || signal?.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    };
+    const onAbort = () => finish();
+    const timer = setTimeout(finish, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 const IMPORT_SCOPE_OPTIONS: ReadonlyArray<{ value: AssetStudioImportScope; label: string }> = [
   { value: 'all', label: '전체 반영' },
   { value: 'normal', label: '일반 표정만' },
@@ -322,6 +358,18 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       cancelled = true;
     };
   }, [isActive, selectedCharId, onHydrateCharacterMedia]);
+
+  // Evict inactive character IDB media caches on global memory cleanup signal
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onMemoryCleanup = () => {
+      setIdbMediaByChar((prev) => pruneInactiveCharIdbMediaCache(prev, selectedCharId));
+    };
+    window.addEventListener('kora:memory-cleanup', onMemoryCleanup);
+    return () => {
+      window.removeEventListener('kora:memory-cleanup', onMemoryCleanup);
+    };
+  }, [selectedCharId]);
 
   const [initialSharedPrompts] = useState(() => loadSharedAssetStudioPrompts());
 
@@ -847,7 +895,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   };
 
   const persistSingleExpressionCut = useCallback(
-    (key: string, entry: CharacterExpressionImage) => {
+    async (key: string, entry: CharacterExpressionImage): Promise<void> => {
       const current = latestCharRef.current;
       if (!current) return;
       const cleanEntry = sanitizeExpressionEntry(key, entry);
@@ -875,7 +923,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
           deletedAssetTombstones: updatedCard.deletedAssetTombstones,
         },
       }));
-      void upsertCharExpressionImageInIdb(current.id, key, cleanEntry);
+      await upsertCharExpressionImageInIdb(current.id, key, cleanEntry);
       onUpdateCharacter(updatedCard);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
@@ -889,7 +937,11 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   );
 
   const persistSingleSceneAsset = useCallback(
-    (scene: AssetStudioSceneTemplateItem, dataUrl: string, thumbnailDataUrl?: string) => {
+    async (
+      scene: AssetStudioSceneTemplateItem,
+      dataUrl: string,
+      thumbnailDataUrl?: string
+    ): Promise<void> => {
       const current = latestCharRef.current;
       if (!current) return;
       const nowIso = new Date().toISOString();
@@ -929,7 +981,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
           deletedAssetTombstones: updatedCard.deletedAssetTombstones,
         },
       }));
-      void upsertCharAssetInIdb(current.id, nextAsset);
+      await upsertCharAssetInIdb(current.id, nextAsset);
       onUpdateCharacter(updatedCard);
       const cleanThumb =
         thumbnailDataUrl && thumbnailDataUrl.startsWith('data:image/') ? thumbnailDataUrl : '';
@@ -1324,7 +1376,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         updatedAt: nowIso,
       });
 
-      persistSingleExpressionCut(emotionKey, entry);
+      await persistSingleExpressionCut(emotionKey, entry);
       return entry;
     },
     [
@@ -1382,6 +1434,14 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         retryDelayMs: 1500,
         maxRetries: 1,
         runItem: async (item, i, attempt) => {
+          if (i > 0 && attempt === 0) {
+            await yieldForWebViewGc(ASSET_STUDIO_INTER_CUT_YIELD_MS, controller.signal);
+            if (controller.signal.aborted || abortedByUserRef.current) {
+              const abortErr = new Error('생성이 중단되었습니다.');
+              abortErr.name = 'AbortError';
+              throw abortErr;
+            }
+          }
           const retryPrefix = attempt > 0 ? '재시도 중 · ' : '생성 중 · ';
           setQueueState({
             running: true,
@@ -1399,19 +1459,24 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
             percent: 0,
             phase: attempt > 0 ? '일시 오류로 재시도 중...' : '생성 준비 중...',
           });
-          await runLanaSingleCut(item.key, controller.signal, (pct, phase, previewDataUrl) => {
-            setQueueState((prev) => ({
-              ...prev,
-              percent: pct,
-              statusText: `${i + 1}/${batchTargets.length} ${retryPrefix}${item.label}${pct > 0 ? ` (${pct}%)` : phase ? ` · ${phase}` : ''}`,
-            }));
-            setActiveCutPreview((prev) => ({
-              key: item.key,
-              dataUrl: previewDataUrl || (prev?.key === item.key ? prev.dataUrl : ''),
-              percent: pct,
-              phase,
-            }));
-          });
+          try {
+            await runLanaSingleCut(item.key, controller.signal, (pct, phase, previewDataUrl) => {
+              setQueueState((prev) => ({
+                ...prev,
+                percent: pct,
+                statusText: `${i + 1}/${batchTargets.length} ${retryPrefix}${item.label}${pct > 0 ? ` (${pct}%)` : phase ? ` · ${phase}` : ''}`,
+              }));
+              setActiveCutPreview((prev) => ({
+                key: item.key,
+                dataUrl: previewDataUrl || (prev?.key === item.key ? prev.dataUrl : ''),
+                percent: pct,
+                phase,
+              }));
+            });
+          } finally {
+            setActiveCutPreview((prev) => (prev && prev.dataUrl ? { ...prev, dataUrl: '' } : prev));
+            setActiveCutPreview(null);
+          }
         },
         onRetry: (item, i) => {
           setQueueState((prev) => ({
@@ -1428,10 +1493,12 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         },
         onItemSuccess: () => {
           completedCount += 1;
+          setActiveCutPreview((prev) => (prev && prev.dataUrl ? { ...prev, dataUrl: '' } : prev));
           setActiveCutPreview(null);
           setQueueState((prev) => ({ ...prev, completedCount, percent: 100 }));
         },
         onItemFailure: () => {
+          setActiveCutPreview((prev) => (prev && prev.dataUrl ? { ...prev, dataUrl: '' } : prev));
           setActiveCutPreview(null);
         },
       });
@@ -1524,7 +1591,17 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     try {
       const dataUrl = await readFileAsDataUrl(file);
       const labelKo = emotionByKey.get(key)?.labelKo || key;
-      persistSingleExpressionCut(key, {
+      const thumb = await generateLightweightThumbnail(dataUrl, 360, 0.78).catch(() => '');
+      setExpressionThumbs((prev) => {
+        if (thumb && thumb.startsWith('data:image/')) {
+          return { ...prev, [key]: thumb };
+        }
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      await persistSingleExpressionCut(key, {
         emotionKey: key,
         label: labelKo,
         dataUrl,
@@ -1561,7 +1638,8 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     if (!targetScene) return;
     try {
       const dataUrl = await readFileAsDataUrl(file);
-      persistSingleSceneAsset(targetScene, dataUrl);
+      const thumb = await generateLightweightThumbnail(dataUrl, 480, 0.78).catch(() => '');
+      await persistSingleSceneAsset(targetScene, dataUrl, thumb || undefined);
       setNotice(`${targetScene.label} 장면 에셋 이미지를 업로드해 반영했습니다.`);
       setErrorMsg(null);
     } catch (err) {
@@ -1714,7 +1792,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
           );
         }
       }
-      persistSingleSceneAsset(scene, independentDataUrl, thumbnailDataUrl || undefined);
+      await persistSingleSceneAsset(scene, independentDataUrl, thumbnailDataUrl || undefined);
       return independentDataUrl;
     },
     [
@@ -1799,7 +1877,15 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
         isUserAborted: () => abortedByUserRef.current,
         retryDelayMs: 1500,
         maxRetries: 1,
-        runItem: async (item, _idx, attempt) => {
+        runItem: async (item, idx, attempt) => {
+          if (idx > 0 && attempt === 0) {
+            await yieldForWebViewGc(ASSET_STUDIO_INTER_CUT_YIELD_MS, ctrl.signal);
+            if (ctrl.signal.aborted || abortedByUserRef.current) {
+              const abortErr = new Error('생성이 중단되었습니다.');
+              abortErr.name = 'AbortError';
+              throw abortErr;
+            }
+          }
           setGeneratingSceneKey(item.key);
           setActiveScenePreview({
             key: item.key,
@@ -1807,14 +1893,19 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
             percent: 0,
             phase: attempt > 0 ? '일시 오류로 재시도 중...' : '장면 생성 준비 중...',
           });
-          await runLanaSingleScene(item.scene, ctrl.signal, (pct, phase, previewDataUrl) => {
-            setActiveScenePreview((prev) => ({
-              key: item.key,
-              dataUrl: previewDataUrl || (prev?.key === item.key ? prev.dataUrl : ''),
-              percent: pct,
-              phase,
-            }));
-          });
+          try {
+            await runLanaSingleScene(item.scene, ctrl.signal, (pct, phase, previewDataUrl) => {
+              setActiveScenePreview((prev) => ({
+                key: item.key,
+                dataUrl: previewDataUrl || (prev?.key === item.key ? prev.dataUrl : ''),
+                percent: pct,
+                phase,
+              }));
+            });
+          } finally {
+            setActiveScenePreview((prev) => (prev && prev.dataUrl ? { ...prev, dataUrl: '' } : prev));
+            setActiveScenePreview(null);
+          }
         },
         onRetry: (item) => {
           setActiveScenePreview({
@@ -1825,9 +1916,11 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
           });
         },
         onItemSuccess: () => {
+          setActiveScenePreview((prev) => (prev && prev.dataUrl ? { ...prev, dataUrl: '' } : prev));
           setActiveScenePreview(null);
         },
         onItemFailure: () => {
+          setActiveScenePreview((prev) => (prev && prev.dataUrl ? { ...prev, dataUrl: '' } : prev));
           setActiveScenePreview(null);
         },
       });
@@ -3130,6 +3223,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                           <img
                             src={livePreviewUrl}
                             alt={`${selectedChar.name} - ${item.labelKo} 실시간 미리보기`}
+                            loading="lazy"
                             decoding="async"
                             className="w-full h-full object-contain"
                           />
@@ -3419,7 +3513,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                         ? activeScenePreview.dataUrl
                         : '';
                     const sceneDisplaySrc =
-                      sc.thumbnailDataUrl || sceneThumbs[sc.key] || sc.dataUrl || '';
+                      sceneThumbs[sc.key] || sc.thumbnailDataUrl || sc.dataUrl || '';
                     const sceneAspect = isGenThis
                       ? configuredAspectRatio
                       : imageAspectByKey[`scene:${sc.key}`] || configuredAspectRatio;
@@ -3436,6 +3530,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                             <img
                               src={liveScenePreviewUrl}
                               alt={`${selectedChar.name} - ${sc.label} 실시간 미리보기`}
+                              loading="lazy"
                               decoding="async"
                               className="w-full h-full object-contain"
                             />

@@ -459,6 +459,60 @@ async function decodeTo44kMonoFloat32(
   }
 }
 
+const conditionedAudioBlobUrls = new Set<string>();
+
+export function createConditionedAudioBlobUrl(
+  audio: Pick<ConditionedReferenceAudio, 'wavBuffer'>
+): string {
+  if (
+    !audio?.wavBuffer ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function' ||
+    typeof Blob === 'undefined'
+  ) {
+    return '';
+  }
+  const url = URL.createObjectURL(new Blob([audio.wavBuffer], { type: 'audio/wav' }));
+  conditionedAudioBlobUrls.add(url);
+  return url;
+}
+
+export function revokeConditionedAudioBlobUrl(
+  target?: string | Pick<ConditionedReferenceAudio, 'blobUrl'> | null
+): boolean {
+  const url = typeof target === 'string' ? target : target?.blobUrl;
+  if (typeof target === 'object' && target !== null && 'blobUrl' in target) {
+    target.blobUrl = '';
+  }
+  if (typeof url !== 'string' || !url.startsWith('blob:')) return false;
+  const hadTracked = conditionedAudioBlobUrls.delete(url);
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    try {
+      URL.revokeObjectURL(url);
+      return true;
+    } catch {
+      return hadTracked;
+    }
+  }
+  return hadTracked;
+}
+
+export function revokeAllConditionedAudioBlobUrls(): number {
+  let count = 0;
+  for (const url of Array.from(conditionedAudioBlobUrls)) {
+    conditionedAudioBlobUrls.delete(url);
+    count += 1;
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        /* ignore revoke error */
+      }
+    }
+  }
+  return count;
+}
+
 export function conditionMono44kSamples(
   rawSamples: Float32Array,
   originalDurationSec: number,
@@ -467,6 +521,7 @@ export function conditionMono44kSamples(
     trimEndSec?: number;
     alreadyConditioned?: boolean;
     skipConditioning?: boolean;
+    createBlobUrl?: boolean;
   } = {}
 ): ConditionedReferenceAudio {
   const sr = TARGET_SAMPLE_RATE;
@@ -498,10 +553,7 @@ export function conditionMono44kSamples(
     const wavBase64 = arrayBufferToBase64(wavBuffer);
     const wav16kBuf = encodeFloat32ToWav16BitMono(resampleLinear(passthrough, sr, STT_SAMPLE_RATE), STT_SAMPLE_RATE);
     const wav16kBase64 = arrayBufferToBase64(wav16kBuf);
-    const blobUrl =
-      typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof Blob !== 'undefined'
-        ? URL.createObjectURL(new Blob([wavBuffer], { type: 'audio/wav' }))
-        : '';
+    const blobUrl = opts.createBlobUrl === true ? createConditionedAudioBlobUrl({ wavBuffer }) : '';
     return {
       wavBuffer,
       wavBase64,
@@ -626,10 +678,7 @@ export function conditionMono44kSamples(
   const wavBase64 = arrayBufferToBase64(wavBuffer);
   const wav16kBuf = encodeFloat32ToWav16BitMono(resampleLinear(padded, sr, STT_SAMPLE_RATE), STT_SAMPLE_RATE);
   const wav16kBase64 = arrayBufferToBase64(wav16kBuf);
-  const blobUrl =
-    typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof Blob !== 'undefined'
-      ? URL.createObjectURL(new Blob([wavBuffer], { type: 'audio/wav' }))
-      : '';
+  const blobUrl = opts.createBlobUrl === true ? createConditionedAudioBlobUrl({ wavBuffer }) : '';
 
   return {
     wavBuffer,

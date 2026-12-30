@@ -192,7 +192,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
             aria-label="최근 대화 기록"
             title="최근 대화 기록"
             onClick={() => setHistoryOpen(true)}
-            className="w-10 h-10 rounded-full rona-glass-interactive flex items-center justify-center text-[var(--kora-text)]"
+            className="touch-target w-11 h-11 min-w-[44px] min-h-[44px] rounded-full rona-glass-interactive flex items-center justify-center text-[var(--kora-text)]"
           >
             <Clock className="w-4.5 h-4.5" strokeWidth={1.85} />
           </button>

@@ -54,6 +54,7 @@ import {
   type PcSdConvertJob,
   type PcSdConvertWeightType,
 } from './pcServerClient';
+import { createVisibilityAwareInterval } from './visibilityPolling';
 
 export * from '@rona/core-image-hub';
 export {
@@ -100,7 +101,8 @@ let pcConvertWeightType: PcSdConvertWeightType = loadPcHubGgufGradePreference();
 let pcDeleteSourceAfterConvert = loadPcHubDeleteSourcePreference();
 let pcDownloadState: PcModelDownloadJob | null = null;
 let pcConvertState: PcSdConvertJob | null = null;
-let pcPollTimer: ReturnType<typeof setInterval> | null = null;
+const PC_POLL_INTERVAL_MS = 1200;
+let stopPcPollInterval: (() => void) | null = null;
 let pcPollInFlight = false;
 const handledPcDownloadIds = new Set<string>();
 const handledPcConvertIds = new Set<string>();
@@ -181,9 +183,9 @@ function isPcConvertActive(job: PcSdConvertJob | null): boolean {
 }
 
 function stopPcPollTimer(): void {
-  if (pcPollTimer) {
-    clearInterval(pcPollTimer);
-    pcPollTimer = null;
+  if (stopPcPollInterval) {
+    stopPcPollInterval();
+    stopPcPollInterval = null;
   }
 }
 
@@ -417,11 +419,15 @@ async function pollPcJobsOnce(): Promise<void> {
 }
 
 function ensurePcPollTimerRunning(): void {
-  if (pcPollTimer || isNativeAndroidApp()) return;
+  if (stopPcPollInterval || isNativeAndroidApp()) return;
   pcPollConsecutiveFailures = 0;
-  pcPollTimer = setInterval(() => {
-    void pollPcJobsOnce();
-  }, 550);
+  stopPcPollInterval = createVisibilityAwareInterval(
+    () => {
+      void pollPcJobsOnce();
+    },
+    PC_POLL_INTERVAL_MS,
+    { runOnResume: true }
+  );
 }
 
 export async function startPcServerManualSdConversion(opts: {

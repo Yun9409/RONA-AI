@@ -886,7 +886,7 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile boolean sdOpenClGpuKeepActive = false;
     private volatile boolean sdOpenClTuningFallback = false;
     private volatile boolean sdOpenClFastTuningActive = false;
-    private volatile boolean sdHexagonTuningFallback = false;
+    volatile boolean sdHexagonTuningFallback = false;
     private volatile boolean sdHexagonTunedActive = false;
     private volatile int sdActiveHtpSessionCount = 1;
     private volatile SdHexagonLaunchSnapshot sdLastHexagonLaunch = null;
@@ -1024,9 +1024,11 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile String sdLastFastReuseConvertedField = "";
     private volatile boolean sdBatchedCfgOomFallback = false;
     private volatile boolean sdBatchedCfgActive = false;
-    private volatile boolean sdHexagonResidentAllocFailed = false;
+    volatile boolean sdHexagonResidentAllocFailed = false;
     private volatile boolean sdHexagonUsedResidentMode = false;
-    private volatile boolean sdHexagonTeOnCpuFallback = false;
+    volatile boolean sdHexagonTeOnCpuFallback = false;
+    volatile String sdLastAppliedOffloadParamsToCpu = "";
+    volatile String sdLastAppliedKeepClipOnCpu = "";
     private volatile String sdLastHexagonTeTarget = "";
     private volatile String sdLastHexagonRecoveryGuidance = "";
     private volatile boolean llamaI8mmBinaryFailed = false;
@@ -10059,10 +10061,31 @@ public class KoraOnDevicePlugin extends Plugin {
         IO_EXECUTOR.execute(() -> {
             synchronized (engineSwitchLock) {
                 try {
+                    final boolean sdHexagonToggleChanged = resetHexagonSessionFallbacksIfToggleChanged(
+                        offloadParamsToCpu,
+                        keepClipOnCpu
+                    );
+                    if (sdHexagonToggleChanged) {
+                        String resetLine = "[KORA-SD-DIAG] SD 토글 변경 감지(offloadParamsToCpu="
+                            + sdLastAppliedOffloadParamsToCpu
+                            + ", keepClipOnCpu="
+                            + sdLastAppliedKeepClipOnCpu
+                            + ") → Hexagon 세션 폴백 플래그 초기화";
+                        synchronized (sdLogRing) {
+                            if (sdLogRing.size() >= SD_LOG_RING_MAX) sdLogRing.removeFirst();
+                            sdLogRing.addLast(resetLine);
+                        }
+                        try {
+                            android.util.Log.i("KoraOnDevicePlugin", resetLine);
+                        } catch (Throwable ignored) {
+                            // Non-Android JVM test fallback
+                        }
+                    }
                     // MS-09: Fast-path server reuse check BEFORE 16+ path normalizations and LoRA re-staging
-                    final boolean needsHexagonSingleHtpRestart = "hexagon".equals(sdBackendKind)
-                        && (sdHexagonRuntimeFailed
-                            || (sdHexagonTuningFallback && (sdHexagonTunedActive || sdActiveHtpSessionCount > 1)));
+                    final boolean needsHexagonSingleHtpRestart = sdHexagonToggleChanged
+                        || ("hexagon".equals(sdBackendKind)
+                            && (sdHexagonRuntimeFailed
+                                || (sdHexagonTuningFallback && (sdHexagonTunedActive || sdActiveHtpSessionCount > 1))));
                     if (sdProcess != null
                             && sdProcess.isAlive()
                             && !needsHexagonSingleHtpRestart
@@ -10545,10 +10568,11 @@ public class KoraOnDevicePlugin extends Plugin {
                                 needsHiresUpscalersDir, requestedUpscalerModel
                             );
                         }
-                        // OPT-10: Hexagon FastRPC/ION alloc/SIGSEGV -> immediate full disk mode fallback
+                        // OPT-10: Hexagon FastRPC/ION alloc/SIGSEGV or memory-budget failure -> immediate disk fallback
                         if (launchErr != null && "hexagon".equals(candidateMode)
                                 && sdHexagonUsedResidentMode && !sdHexagonResidentAllocFailed
-                                && looksLikeSdOomOrAllocError(launchErr, sdLastAttemptRawExit)) {
+                                && (looksLikeSdOomOrAllocError(launchErr, sdLastAttemptRawExit)
+                                    || isHexagonMemoryBudgetErrorText(launchErr))) {
                             sdHexagonResidentAllocFailed = true;
                             stopSdInternal();
                             launchErr = launchSdServer(
@@ -11138,6 +11162,13 @@ public class KoraOnDevicePlugin extends Plugin {
             htpAutoBudgetBytes
         );
         final boolean useParamsEviction = !"resident".equals(paramsBackendArg);
+        final boolean hexResidentOverrideToDisk = explicitDisableOffload
+            && useHexagon
+            && sdHexagonResidentAllocFailed
+            && "diffusion=disk,te=disk".equals(paramsBackendArg);
+        final String hexResidentFallbackLine = hexResidentOverrideToDisk
+            ? "[KORA-SD-FALLBACK] Hexagon HTP0 resident 할당 실패 감지 → offloadParamsToCpu=off 고정 해제 후 diffusion=disk,te=disk 스트리밍으로 안전 전환"
+            : "";
         sdHexagonUsedResidentMode = useHexagon && !SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER.equals(paramsBackendArg);
         sdHexagonTunedActive = false;
         sdOpenClGpuKeepActive = false;
@@ -11252,7 +11283,10 @@ public class KoraOnDevicePlugin extends Plugin {
                 keepClipOnCpu,
                 textEncoderWeightBytes,
                 singleHtpHeadroomGiB,
-                sdHexagonTeOnCpuFallback
+                sdHexagonTeOnCpuFallback,
+                inferredHexArch,
+                sdActiveHtpSessionCount,
+                paramsBackendArg
             );
             final boolean offloadVaeToCpuHex = forceVaeOnCpu || "on".equalsIgnoreCase(keepVaeOnCpu);
             final boolean offloadCnToCpuHex = !controlNetPath.isEmpty() && "on".equalsIgnoreCase(keepControlNetOnCpu);
@@ -11771,9 +11805,15 @@ public class KoraOnDevicePlugin extends Plugin {
             diagCfgScale
         );
         final String hexDiagLine = (useHexagon && lastSdHexagonDiagLine != null) ? lastSdHexagonDiagLine : "";
-        sdDiagnosticSummary = hexDiagLine.isEmpty()
-            ? (diagLine1 + "\n" + diagLine2 + "\n" + runDiagLine)
-            : (diagLine1 + "\n" + diagLine2 + "\n" + runDiagLine + "\n" + hexDiagLine);
+        StringBuilder diagSummarySb = new StringBuilder();
+        diagSummarySb.append(diagLine1).append('\n').append(diagLine2).append('\n').append(runDiagLine);
+        if (!hexResidentFallbackLine.isEmpty()) {
+            diagSummarySb.append('\n').append(hexResidentFallbackLine);
+        }
+        if (!hexDiagLine.isEmpty()) {
+            diagSummarySb.append('\n').append(hexDiagLine);
+        }
+        sdDiagnosticSummary = diagSummarySb.toString();
         // Final CLI args summary for the log viewer (never include --api-key)
         {
             StringBuilder cliSum = new StringBuilder();
@@ -11802,11 +11842,17 @@ public class KoraOnDevicePlugin extends Plugin {
         sdLastLogAtMs = System.currentTimeMillis();
         try {
             android.util.Log.i("KoraOnDevicePlugin", diagLine1 + " || " + runDiagLine);
+            if (!hexResidentFallbackLine.isEmpty()) {
+                android.util.Log.i("KoraOnDevicePlugin", hexResidentFallbackLine);
+            }
         } catch (Throwable ignored) {}
         synchronized (sdLogRing) {
             sdLogRing.addLast(diagLine1);
             sdLogRing.addLast(diagLine2);
             sdLogRing.addLast(runDiagLine);
+            if (!hexResidentFallbackLine.isEmpty()) {
+                sdLogRing.addLast(hexResidentFallbackLine);
+            }
             if (!hexDiagLine.isEmpty()) {
                 sdLogRing.addLast(hexDiagLine);
             }
@@ -13037,6 +13083,9 @@ public class KoraOnDevicePlugin extends Plugin {
         long htpEffectiveBudgetBytes
     ) {
         if (explicitDisableOffload) {
+            if (useHexagon && hexagonResidentAllocFailed) {
+                return "diffusion=disk,te=disk";
+            }
             return "resident";
         }
         final long primaryDitBytes = Math.max(0L, ditPlusVaeBytes - Math.max(0L, vaeWeightBytes));
@@ -13515,16 +13564,93 @@ public class KoraOnDevicePlugin extends Plugin {
         FALLBACK_NON_HEXAGON
     }
 
+    static String normalizeSdTriStateToggle(String raw) {
+        if (raw == null) return "default";
+        String trimmed = raw.trim().toLowerCase(Locale.ROOT);
+        if ("on".equals(trimmed) || "true".equals(trimmed) || "1".equals(trimmed)) {
+            return "on";
+        }
+        if ("off".equals(trimmed) || "false".equals(trimmed) || "0".equals(trimmed)) {
+            return "off";
+        }
+        return "default";
+    }
+
+    static boolean shouldResetHexagonSessionFallbacksOnToggleChange(
+        String prevOffloadParamsToCpu,
+        String prevKeepClipOnCpu,
+        String nextOffloadParamsToCpu,
+        String nextKeepClipOnCpu
+    ) {
+        final boolean hasPrev = (prevOffloadParamsToCpu != null && !prevOffloadParamsToCpu.trim().isEmpty())
+            || (prevKeepClipOnCpu != null && !prevKeepClipOnCpu.trim().isEmpty());
+        if (!hasPrev) {
+            return false;
+        }
+        return !normalizeSdTriStateToggle(prevOffloadParamsToCpu).equals(normalizeSdTriStateToggle(nextOffloadParamsToCpu))
+            || !normalizeSdTriStateToggle(prevKeepClipOnCpu).equals(normalizeSdTriStateToggle(nextKeepClipOnCpu));
+    }
+
+    boolean resetHexagonSessionFallbacksIfToggleChanged(
+        String offloadParamsToCpu,
+        String keepClipOnCpu
+    ) {
+        final String normOffload = normalizeSdTriStateToggle(offloadParamsToCpu);
+        final String normKeepClip = normalizeSdTriStateToggle(keepClipOnCpu);
+        final boolean changed = shouldResetHexagonSessionFallbacksOnToggleChange(
+            sdLastAppliedOffloadParamsToCpu,
+            sdLastAppliedKeepClipOnCpu,
+            normOffload,
+            normKeepClip
+        );
+        if (changed) {
+            sdHexagonTuningFallback = false;
+            sdHexagonTeOnCpuFallback = false;
+            sdHexagonResidentAllocFailed = false;
+            sdLastFastReuseRawKey = "";
+            sdLoadedSignature = "";
+        }
+        sdLastAppliedOffloadParamsToCpu = normOffload;
+        sdLastAppliedKeepClipOnCpu = normKeepClip;
+        return changed;
+    }
+
     static boolean shouldOffloadHexagonTextEncoderToCpu(
         String keepClipOnCpu,
         long textEncoderWeightBytes,
         double singleHtpHeadroomGiB,
         boolean hexagonTeOnCpuFallback
     ) {
+        return shouldOffloadHexagonTextEncoderToCpu(
+            keepClipOnCpu,
+            textEncoderWeightBytes,
+            singleHtpHeadroomGiB,
+            hexagonTeOnCpuFallback,
+            0,
+            1,
+            ""
+        );
+    }
+
+    static boolean shouldOffloadHexagonTextEncoderToCpu(
+        String keepClipOnCpu,
+        long textEncoderWeightBytes,
+        double singleHtpHeadroomGiB,
+        boolean hexagonTeOnCpuFallback,
+        int hexagonArch,
+        int activeHtpSessionCount,
+        String paramsBackendArg
+    ) {
         if ("on".equalsIgnoreCase(keepClipOnCpu) || hexagonTeOnCpuFallback) {
             return true;
         }
         if ("off".equalsIgnoreCase(keepClipOnCpu)) {
+            return false;
+        }
+        if (hexagonArch >= 81
+            && activeHtpSessionCount == 1
+            && paramsBackendArg != null
+            && paramsBackendArg.toLowerCase(Locale.ROOT).contains("te=disk")) {
             return false;
         }
         if (textEncoderWeightBytes > 0L && singleHtpHeadroomGiB > 0.0) {
@@ -13671,7 +13797,7 @@ public class KoraOnDevicePlugin extends Plugin {
 
         final String nextParamsBackendArg;
         if ("off".equalsIgnoreCase(offloadParamsToCpu)) {
-            nextParamsBackendArg = "resident";
+            nextParamsBackendArg = nextResidentAllocFailed ? "diffusion=disk,te=disk" : "resident";
         } else if (nextResidentAllocFailed) {
             nextParamsBackendArg = SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER;
         } else if (currentParamsBackendArg != null && !currentParamsBackendArg.isEmpty()) {

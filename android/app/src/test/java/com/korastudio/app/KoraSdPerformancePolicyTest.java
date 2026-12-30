@@ -736,6 +736,138 @@ public class KoraSdPerformancePolicyTest {
         );
     }
 
+    @Test
+    public void batch17HexagonV81SingleHtpWithTeDiskKeepsTextEncoderOnHtp0ByDefault() {
+        long largeTextEncoderBytes = Math.round(4.2 * 1024.0 * 1024.0 * 1024.0);
+        double singleHtpHeadroomGiB = 3.80;
+
+        // Hexagon v81+ single HTP0 with te=disk active, default keepClipOnCpu, and no TE fallback -> te=HTP0 (offload=false)
+        assertFalse(KoraOnDevicePlugin.shouldOffloadHexagonTextEncoderToCpu(
+            "default", largeTextEncoderBytes, singleHtpHeadroomGiB, false, 81, 1, "te=disk"
+        ));
+        assertFalse(KoraOnDevicePlugin.shouldOffloadHexagonTextEncoderToCpu(
+            "", largeTextEncoderBytes, singleHtpHeadroomGiB, false, 81, 1, "diffusion=disk,te=disk"
+        ));
+        assertFalse(KoraOnDevicePlugin.shouldOffloadHexagonTextEncoderToCpu(
+            "default", largeTextEncoderBytes, singleHtpHeadroomGiB, false, 85, 1,
+            KoraOnDevicePlugin.SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER
+        ));
+
+        // Non-te=disk (resident), pre-v81 arch, or multi-HTP still respects total TE size threshold -> te=CPU (offload=true)
+        assertTrue(KoraOnDevicePlugin.shouldOffloadHexagonTextEncoderToCpu(
+            "default", largeTextEncoderBytes, singleHtpHeadroomGiB, false, 81, 1, "resident"
+        ));
+        assertTrue(KoraOnDevicePlugin.shouldOffloadHexagonTextEncoderToCpu(
+            "default", largeTextEncoderBytes, singleHtpHeadroomGiB, false, 79, 1, "te=disk"
+        ));
+        assertTrue(KoraOnDevicePlugin.shouldOffloadHexagonTextEncoderToCpu(
+            "default", largeTextEncoderBytes, singleHtpHeadroomGiB, false, 81, 2, "te=disk"
+        ));
+    }
+
+    @Test
+    public void batch17HexagonV81SingleHtpWithTeDiskSwitchesToCpuOnExplicitKeepOrFallback() {
+        long largeTextEncoderBytes = Math.round(4.2 * 1024.0 * 1024.0 * 1024.0);
+        double singleHtpHeadroomGiB = 3.80;
+
+        // Explicit keepClipOnCpu="on" always switches to te=CPU even with te=disk on v81 single HTP0
+        assertTrue(KoraOnDevicePlugin.shouldOffloadHexagonTextEncoderToCpu(
+            "on", largeTextEncoderBytes, singleHtpHeadroomGiB, false, 81, 1, "te=disk"
+        ));
+        assertTrue(KoraOnDevicePlugin.shouldOffloadHexagonTextEncoderToCpu(
+            "ON", largeTextEncoderBytes, singleHtpHeadroomGiB, false, 81, 1, "diffusion=disk,te=disk"
+        ));
+
+        // Actual HTP0 TE fallback switches to te=CPU even when keepClipOnCpu is default or off
+        assertTrue(KoraOnDevicePlugin.shouldOffloadHexagonTextEncoderToCpu(
+            "default", largeTextEncoderBytes, singleHtpHeadroomGiB, true, 81, 1, "te=disk"
+        ));
+        assertTrue(KoraOnDevicePlugin.shouldOffloadHexagonTextEncoderToCpu(
+            "off", largeTextEncoderBytes, singleHtpHeadroomGiB, true, 81, 1, "diffusion=disk,te=disk"
+        ));
+    }
+
+    @Test
+    public void batch17ToggleChangeResetsAllThreeHexagonSessionFallbackFlags() {
+        KoraOnDevicePlugin plugin = new KoraOnDevicePlugin();
+
+        // First call records initial normalized toggles without treating it as a change
+        assertFalse(plugin.resetHexagonSessionFallbacksIfToggleChanged("default", "default"));
+        assertEquals("default", plugin.sdLastAppliedOffloadParamsToCpu);
+        assertEquals("default", plugin.sdLastAppliedKeepClipOnCpu);
+
+        // Simulate session fallbacks triggered during prior runs
+        plugin.sdHexagonTuningFallback = true;
+        plugin.sdHexagonTeOnCpuFallback = true;
+        plugin.sdHexagonResidentAllocFailed = true;
+
+        // Equivalent normalized toggles preserve active session fallback protection
+        assertFalse(plugin.resetHexagonSessionFallbacksIfToggleChanged("", "DEFAULT"));
+        assertTrue(plugin.sdHexagonTuningFallback);
+        assertTrue(plugin.sdHexagonTeOnCpuFallback);
+        assertTrue(plugin.sdHexagonResidentAllocFailed);
+
+        // Changing offloadParamsToCpu immediately resets all three Hexagon session fallback flags
+        assertTrue(plugin.resetHexagonSessionFallbacksIfToggleChanged("off", "default"));
+        assertFalse(plugin.sdHexagonTuningFallback);
+        assertFalse(plugin.sdHexagonTeOnCpuFallback);
+        assertFalse(plugin.sdHexagonResidentAllocFailed);
+        assertEquals("off", plugin.sdLastAppliedOffloadParamsToCpu);
+        assertEquals("default", plugin.sdLastAppliedKeepClipOnCpu);
+
+        // Re-arm all three flags and verify changing keepClipOnCpu resets all three flags immediately
+        plugin.sdHexagonTuningFallback = true;
+        plugin.sdHexagonTeOnCpuFallback = true;
+        plugin.sdHexagonResidentAllocFailed = true;
+        assertTrue(plugin.resetHexagonSessionFallbacksIfToggleChanged("off", "on"));
+        assertFalse(plugin.sdHexagonTuningFallback);
+        assertFalse(plugin.sdHexagonTeOnCpuFallback);
+        assertFalse(plugin.sdHexagonResidentAllocFailed);
+        assertEquals("off", plugin.sdLastAppliedOffloadParamsToCpu);
+        assertEquals("on", plugin.sdLastAppliedKeepClipOnCpu);
+    }
+
+    @Test
+    public void batch17ExplicitDisableOffloadEscapesResidentTrapAfterHexagonResidentAllocFailure() {
+        long budget380GiB = KoraOnDevicePlugin.computeHexagonAutoBudgetBytes(12.0, 7.2, 3.80, 0, false);
+
+        // Before alloc failure, explicitDisableOffload=true honors resident
+        assertEquals("resident", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            true, false, true, false, true,
+            5_500_000_000L, 4_200_000_000L, 350_000_000L, 7_500_000_000L,
+            true, true, true, 81, false, budget380GiB
+        ));
+
+        // After Hexagon resident alloc failure, explicitDisableOffload=true safely drops to diffusion=disk,te=disk
+        assertEquals("diffusion=disk,te=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            true, false, true, false, true,
+            5_500_000_000L, 4_200_000_000L, 350_000_000L, 7_500_000_000L,
+            true, true, true, 81, true, budget380GiB
+        ));
+
+        // Recovery flags calculation stays aligned with diffusion=disk,te=disk when offloadParamsToCpu is "off"
+        KoraOnDevicePlugin.HexagonRecoveryFlags recoveryFlags =
+            KoraOnDevicePlugin.resolveHexagonSingleHtpRecoveryFlags(
+                1,
+                "cannot make enough memory available on HTP0",
+                "",
+                "off",
+                "resident",
+                true,
+                false,
+                false
+            );
+        assertTrue(recoveryFlags.residentAllocFailed);
+        assertEquals("diffusion=disk,te=disk", recoveryFlags.targetParamsBackendArg);
+
+        // Non-Hexagon path still respects explicitDisableOffload=true
+        assertEquals("resident", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            true, false, false, false, false,
+            5_500_000_000L, 4_200_000_000L, 350_000_000L, 7_500_000_000L,
+            true, true, true, 0, true, 0L
+        ));
+    }
+
     private static void deleteTestDir(File f) {
         if (f == null || !f.exists()) return;
         if (f.isDirectory() && !Files.isSymbolicLink(f.toPath())) {

@@ -681,7 +681,6 @@ const APP_TITLES: Record<Exclude<AppTab, 'pack'>, string> = {
   rpgmaker: '게임',
   locale: '언어 복구',
   media: '미디어',
-  voice_studio: '보이스 스튜디오',
   tag_dict: '한국어 태그 사전',
   models: '설정',
   model_hub: '모델 허브',
@@ -3552,9 +3551,6 @@ export default function App() {
         case 'builtin_media':
           navigateToTab('media');
           return;
-        case 'builtin_voice_studio':
-          navigateToTab('voice_studio');
-          return;
         case 'builtin_tag_dict':
           navigateToTab('tag_dict');
           return;
@@ -3710,13 +3706,6 @@ export default function App() {
     return mod;
   }, [installedRonaModules, slotLoadBypass]);
 
-  const activeVoiceStudioSlotMod = useMemo(() => {
-    const mod = getActiveSlotOverrideModule('voice-studio');
-    if (!mod) return null;
-    if (slotLoadBypass['voice-studio'] === `${mod.moduleId}@${mod.activeVersion}`) return null;
-    return mod;
-  }, [installedRonaModules, slotLoadBypass]);
-
   const activeAiCoreSlotMod = useMemo(() => {
     const mod = getActiveSlotOverrideModule('aicore-lab');
     if (!mod) return null;
@@ -3762,10 +3751,6 @@ export default function App() {
     () => (activeMediaSlotMod ? buildCartridgeFromRonaModule(activeMediaSlotMod) : null),
     [activeMediaSlotMod]
   );
-  const activeVoiceStudioPack = useMemo(
-    () => (activeVoiceStudioSlotMod ? buildCartridgeFromRonaModule(activeVoiceStudioSlotMod) : null),
-    [activeVoiceStudioSlotMod]
-  );
   const activeAiCorePack = useMemo(
     () => (activeAiCoreSlotMod ? buildCartridgeFromRonaModule(activeAiCoreSlotMod) : null),
     [activeAiCoreSlotMod]
@@ -3791,7 +3776,6 @@ export default function App() {
       'game-player': 'pack-rpgmaker',
       'encoding-fix': 'pack-locale',
       'media-player': 'pack-media',
-      'voice-studio': 'pack-voice-studio',
       'aicore-lab': 'pack-aicore',
       'agent-hub': 'pack-agents',
       'webui-studio': 'pack-webui',
@@ -3882,7 +3866,6 @@ export default function App() {
           'game-player': activeGameSlotMod,
           'encoding-fix': activeEncodingSlotMod,
           'media-player': activeMediaSlotMod,
-          'voice-studio': activeVoiceStudioSlotMod,
           'aicore-lab': activeAiCoreSlotMod,
           'agent-hub': activeAgentHubSlotMod,
           'webui-studio': activeWebUiSlotMod,
@@ -3896,7 +3879,6 @@ export default function App() {
       activeGameSlotMod,
       activeEncodingSlotMod,
       activeMediaSlotMod,
-      activeVoiceStudioSlotMod,
       activeAiCoreSlotMod,
       activeAgentHubSlotMod,
       activeWebUiSlotMod,
@@ -3919,9 +3901,6 @@ export default function App() {
           return;
         case 'media-player':
           navigateToTab('media');
-          return;
-        case 'voice-studio':
-          navigateToTab('voice_studio');
           return;
         case 'aicore-lab':
           navigateToTab('aicore');
@@ -3970,9 +3949,7 @@ export default function App() {
     const onNavigateEvent = (ev: Event) => {
       const detail = (ev as CustomEvent<{ tab?: AppTab; launchPayload?: unknown }>).detail;
       if (!detail?.tab) return;
-      if (detail.tab === 'voice_studio' && detail.launchPayload !== undefined && activeVoiceStudioSlotMod) {
-        setPendingMiniAppLaunchPayload(activeVoiceStudioSlotMod.packId, detail.launchPayload);
-      } else if (detail.tab === 'workshop' && detail.launchPayload && typeof detail.launchPayload === 'object') {
+      if (detail.tab === 'workshop' && detail.launchPayload && typeof detail.launchPayload === 'object') {
         const initTab = (detail.launchPayload as { initialTab?: WorkshopTab }).initialTab;
         if (initTab) setWorkshopInitialTab(initTab);
       }
@@ -3980,7 +3957,7 @@ export default function App() {
     };
     window.addEventListener('rona:navigate-tab', onNavigateEvent);
     return () => window.removeEventListener('rona:navigate-tab', onNavigateEvent);
-  }, [activeVoiceStudioSlotMod, navigateToTab]);
+  }, [navigateToTab]);
 
   const handleUpsertModuleLtm = useCallback((nodes: LtmMemoryNode[]) => {
     const nowIso = new Date().toISOString();
@@ -4841,7 +4818,6 @@ export default function App() {
     rpgmaker: t('app.rpgmaker'),
     locale: t('app.locale'),
     media: t('app.media'),
-    voice_studio: '보이스 스튜디오',
     tag_dict: '한국어 태그 사전',
     models: t('app.settings'),
     model_hub: '모델 허브',
@@ -5991,57 +5967,6 @@ export default function App() {
                   slot="media-player"
                   title="미디어"
                   description="미디어 모듈을 설치하면 오프라인 영상 재생과 실시간 자막 생성을 사용할 수 있습니다."
-                  onGoHome={() => navigateToTab('home')}
-                  onOpenStore={() => setVaultOpen(true)}
-                />
-              )}
-          </KeepAliveTabLayer>
-        )}
-
-        {mountedTabSet.has('voice_studio') && (
-          <KeepAliveTabLayer active={activeTab === 'voice_studio'}>
-              {activeVoiceStudioSlotMod && activeVoiceStudioPack ? (
-                <CustomPackRunner
-                  pack={activeVoiceStudioPack}
-                  isActive={activeTab === 'voice_studio'}
-                  settings={settings}
-                  models={models}
-                  characters={characters}
-                  activeCharId={activeCharId}
-                  sessionsByChar={sessionsByChar}
-                  activeSessionByChar={activeSessionByChar}
-                  personas={personas}
-                  activePersonaId={activePersonaId}
-                  ltmMemories={ltmMemories}
-                  onUpsertLtmMemories={handleUpsertModuleLtm}
-                  onDeleteLtmMemories={handleDeleteModuleLtm}
-                  onUpdateSettings={updateSettings}
-                  onUpdateCharacter={persistCharacterUpdate}
-                  onOpenModelHub={openModelHubWithContext}
-                  onNavigate={(target) => navigateToTab(target === 'gallery' ? 'image' : target === 'device_sync' ? 'server_hub' : target)}
-                  onOpenMiniApp={handleOpenMiniAppById}
-                  headerActionsHost={activeTab === 'voice_studio' ? headerActionsEl : null}
-                  slotOverride={{
-                    slot: 'voice-studio',
-                    moduleId: activeVoiceStudioSlotMod.moduleId,
-                    version: activeVoiceStudioSlotMod.activeVersion,
-                    onFallbackToBuiltin: (disableModule) => {
-                      if (disableModule) {
-                        setRonaModuleEnabled(activeVoiceStudioSlotMod.moduleId, false);
-                      } else {
-                        setSlotLoadBypass((prev) => ({
-                          ...prev,
-                          'voice-studio': `${activeVoiceStudioSlotMod.moduleId}@${activeVoiceStudioSlotMod.activeVersion}`,
-                        }));
-                      }
-                    },
-                  }}
-                />
-              ) : (
-                <OtaSlotInstallCard
-                  slot="voice-studio"
-                  title="보이스 스튜디오"
-                  description="보이스 스튜디오 모듈을 설치하면 한국어 음성 복제, 보이스 뱅크, PC·모바일 음성 모델 팩을 관리할 수 있습니다."
                   onGoHome={() => navigateToTab('home')}
                   onOpenStore={() => setVaultOpen(true)}
                 />

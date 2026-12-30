@@ -1,11 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { CloudDownload, ExternalLink, Home, Loader2, Mic, Store, Volume2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { CloudDownload, Home, Loader2, Store } from 'lucide-react';
 import {
   installRonaModuleFromOta,
-  isSlotModuleInstalledAndEnabled,
   loadCachedOtaModuleCatalog,
   refreshOtaModuleCatalog,
-  subscribeRonaModules,
 } from '../sdk/ronaExtensionStore';
 import type { RonaModuleSlot, RonaOtaModuleCatalogEntry } from '../sdk/ronaSdkTypes';
 import { startGlobalModuleOtaInstall } from '../utils/componentUpdater';
@@ -148,124 +146,6 @@ export const OtaSlotInstallCard: React.FC<OtaSlotInstallCardProps> = ({
           </div>
         </div>
       </div>
-    </div>
-  );
-};
-
-interface VoiceStudioLauncherCardProps {
-  mode: 'pc' | 'android';
-  onOpenVoiceStudio?: () => void;
-}
-
-export const VoiceStudioLauncherCard: React.FC<VoiceStudioLauncherCardProps> = ({
-  mode,
-  onOpenVoiceStudio,
-}) => {
-  const [installed, setInstalled] = useState<boolean>(() =>
-    isSlotModuleInstalledAndEnabled('voice-studio')
-  );
-  const [busy, setBusy] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  useEffect(() => {
-    return subscribeRonaModules(() => {
-      setInstalled(isSlotModuleInstalledAndEnabled('voice-studio'));
-    });
-  }, []);
-
-  const navigateToVoiceStudio = () => {
-    if (onOpenVoiceStudio) {
-      onOpenVoiceStudio();
-      return;
-    }
-    window.dispatchEvent(
-      new CustomEvent('rona:navigate-tab', {
-        detail: { tab: 'voice_studio', launchPayload: { tab: 'models' } },
-      })
-    );
-  };
-
-  const handleAction = async () => {
-    if (installed) {
-      navigateToVoiceStudio();
-      return;
-    }
-    if (busy) return;
-    setBusy(true);
-    setErrorMsg(null);
-    try {
-      let entry =
-        loadCachedOtaModuleCatalog()?.modules.find((m) => m.slot === 'voice-studio') || null;
-      if (!entry) {
-        const cat = await refreshOtaModuleCatalog();
-        entry = cat.modules.find((m) => m.slot === 'voice-studio') || null;
-      }
-      if (!entry) {
-        throw new Error('보이스 스튜디오 모듈 정보를 찾지 못했습니다.');
-      }
-      await startGlobalModuleOtaInstall(
-        entry.id,
-        entry.name,
-        () => installRonaModuleFromOta(entry!),
-        (rec) => `${rec.name} 설치가 완료되었습니다.`
-      );
-      setInstalled(true);
-      navigateToVoiceStudio();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '보이스 스튜디오 설치에 실패했습니다.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="rounded-xl border border-slate-200/70 dark:border-white/[0.08] bg-black/[0.02] dark:bg-white/[0.02] p-3 space-y-2">
-      <div className="flex items-center justify-between gap-2.5 flex-wrap">
-        <div className="min-w-0 space-y-0.5">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
-            {mode === 'pc' ? (
-              <Volume2 className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-            ) : (
-              <Mic className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-            )}
-            <span>
-              {mode === 'pc'
-                ? 'PC 한국어 음성 모델 팩 · 보이스 복제 관리'
-                : '모바일 온디바이스 한국어 음성 모델 관리'}
-            </span>
-          </div>
-          <p className="text-[12px] text-slate-500 dark:text-slate-400">
-            {installed
-              ? '보이스 스튜디오 모듈에서 모델 설치, 보이스 뱅크, 한국어 음성 라우팅을 관리할 수 있습니다.'
-              : '보이스 스튜디오 모듈을 원탭으로 설치하면 음성 모델 설치와 보이스 클로닝을 사용할 수 있습니다.'}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void handleAction()}
-          className="kora-btn-primary h-8 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-55"
-        >
-          {busy ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          ) : installed ? (
-            <ExternalLink className="w-3.5 h-3.5" />
-          ) : (
-            <CloudDownload className="w-3.5 h-3.5" />
-          )}
-          <span>
-            {busy
-              ? '설치 중...'
-              : installed
-                ? '보이스 스튜디오 열기'
-                : '보이스 스튜디오 설치'}
-          </span>
-        </button>
-      </div>
-      {errorMsg && (
-        <p className="text-[12px] text-rose-600 dark:text-rose-300">{errorMsg}</p>
-      )}
     </div>
   );
 };

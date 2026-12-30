@@ -249,7 +249,6 @@ const VALID_MODULE_SLOTS = new Set<RonaModuleSlot>([
   'game-player',
   'lana',
   'media-player',
-  'voice-studio',
   'aicore-lab',
   'agent-hub',
   'webui-studio',

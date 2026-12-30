@@ -75,7 +75,6 @@ import {
 } from '../utils/pcServerClient';
 import { sendLocalLlmChat } from '../utils/localBackends';
 import { MlKitImageDescribeButton, MlKitTextAssistBar } from './MlKitAssistWidgets';
-import { CharacterVoiceBankPanel } from './CharacterVoiceBankPanel';
 import { KnowledgeDocumentPanel } from './KnowledgeDocumentPanel';
 import {
   isMlKitAgentToolEnabled,
@@ -3790,17 +3789,6 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                 />
               </section>
             ))}
-
-            {/* 캐릭터 한국어 음성 · ElevenLabs 보이스 복제 */}
-            <CharacterVoiceBankPanel
-              character={activeChar}
-              settings={settings}
-              onUpdateVoiceProfile={(voiceProfile) => updateCharField({ voiceProfile })}
-              onUpdateEmotionVoiceSamples={(emotionVoiceSamples) =>
-                updateCharField({ emotionVoiceSamples })
-              }
-              onNotice={setNotice}
-            />
 
             {/* 캐릭터 전용 참고 문서 지식베이스 */}
             <KnowledgeDocumentPanel

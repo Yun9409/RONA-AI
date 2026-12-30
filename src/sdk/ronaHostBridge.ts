@@ -91,7 +91,6 @@ import {
   isDesktopApp,
   isNativeAndroidApp,
   KoraOnDevice,
-  stopQwen3Tts,
   type RpgMakerNativeGame,
   type SdVaultCategory,
 } from '../utils/nativeBridge';
@@ -6830,23 +6829,16 @@ export function createRonaHostBridge(
       if (data.__ronaAbort === true) {
         const reqId = typeof data.requestId === 'string' ? data.requestId : '';
         if (reqId && activeControllers.has(reqId)) {
-          const wasVoice = voiceControllerIds.delete(reqId);
+          voiceControllerIds.delete(reqId);
           activeControllers.get(reqId)?.controller.abort();
           activeControllers.delete(reqId);
-          if (wasVoice && isNativeAndroidApp()) {
-            void stopQwen3Tts();
-          }
         } else if (reqId && hostBridgeImageJob?.active && hostBridgeImageJob.requestId === reqId) {
           cancelHostBridgeImageGeneration(options.packId);
         } else if (!reqId) {
-          const hadVoice = voiceControllerIds.size > 0;
           voiceControllerIds.clear();
           for (const entry of activeControllers.values()) entry.controller.abort();
           activeControllers.clear();
           cancelHostBridgeImageGeneration(options.packId);
-          if (hadVoice && isNativeAndroidApp()) {
-            void stopQwen3Tts();
-          }
         }
         updateActivity();
         return;
@@ -6935,7 +6927,6 @@ export function createRonaHostBridge(
       });
     },
     abortAll: () => {
-      const hadVoice = voiceControllerIds.size > 0;
       voiceControllerIds.clear();
       cancelSdStudioGeneration();
       cancelHostBridgeImageGeneration(options.packId);
@@ -6943,24 +6934,17 @@ export function createRonaHostBridge(
         entry.controller.abort();
       }
       activeControllers.clear();
-      if (hadVoice && isNativeAndroidApp()) {
-        void stopQwen3Tts();
-      }
       updateActivity();
     },
     dispose: () => {
       // Detach iframe bridge without aborting host-global detached image generations.
       disposed = true;
       unsubscribeImageGen();
-      const hadVoice = voiceControllerIds.size > 0;
       voiceControllerIds.clear();
       for (const entry of activeControllers.values()) {
         entry.controller.abort();
       }
       activeControllers.clear();
-      if (hadVoice && isNativeAndroidApp()) {
-        void stopQwen3Tts();
-      }
       for (const pending of pendingBackReqs.values()) {
         window.clearTimeout(pending.timer);
         pending.resolve(false);

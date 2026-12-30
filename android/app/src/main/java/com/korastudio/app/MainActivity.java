@@ -98,7 +98,6 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         boolean purgedStaleWebOta = invalidateStaleWebOtaIfApkUpgraded();
         registerPlugin(KoraOnDevicePlugin.class);
-        registerPlugin(KoraQwen3TtsPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Edge-to-Edge inset handling paired with android:windowSoftInputMode="adjustResize":
@@ -496,7 +495,6 @@ public class MainActivity extends BridgeActivity {
             } catch (Throwable ignored) {
                 // Ignore
             }
-            stopKoraQwen3TtsIfRegistered();
             KoraKeepAliveService.setMobileNodeStandby(getApplicationContext(), false, "", null);
             if (!KoraKeepAliveService.hasActiveImageGenerationTask()) {
                 try {
@@ -2081,41 +2079,6 @@ public class MainActivity extends BridgeActivity {
         cachedLocaleConfig = null;
         localeConfigLastMod = -1L;
         clearSystemFontCache();
-    }
-
-    /**
-     * Invoke the existing public KoraQwen3Tts plugin stop() path without touching
-     * protected native audio engine internals, releasing any idle Qwen3-TTS/VoxCPM2 process.
-     */
-    public boolean stopKoraQwen3TtsIfRegistered() {
-        try {
-            Bridge bridge = getBridge();
-            if (bridge == null) return false;
-            com.getcapacitor.PluginHandle handle = bridge.getPlugin("KoraQwen3Tts");
-            if (handle == null) return false;
-            com.getcapacitor.Plugin pluginInstance = handle.getInstance();
-            if (!(pluginInstance instanceof KoraQwen3TtsPlugin)) return false;
-            com.getcapacitor.PluginCall silentCall = new com.getcapacitor.PluginCall(
-                null,
-                "KoraQwen3Tts",
-                com.getcapacitor.PluginCall.CALLBACK_ID_DANGLING,
-                "stop",
-                new com.getcapacitor.JSObject()
-            ) {
-                @Override
-                public void resolve(com.getcapacitor.JSObject data) {}
-
-                @Override
-                public void resolve() {}
-
-                @Override
-                public void reject(String msg, String code, Exception ex, com.getcapacitor.JSObject data) {}
-            };
-            ((KoraQwen3TtsPlugin) pluginInstance).stop(silentCall);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
     }
 
     @Override

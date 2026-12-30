@@ -9,13 +9,7 @@ import type {
   VoiceRoutingConfig as CoreVoiceRoutingConfig,
 } from '@rona/core-ai';
 
-export type TtsProviderChoice =
-  | CoreTtsProviderChoice
-  | 'pc_voxcpm2_tts'
-  | 'ondevice_voxcpm2_tts'
-  | 'pc_qwen3_tts_clone'
-  | 'ondevice_qwen3_tts_clone'
-  | 'ondevice_zonos3_clone';
+export type TtsProviderChoice = CoreTtsProviderChoice;
 
 export interface CharacterVoiceProfile extends Omit<CoreCharacterVoiceProfile, 'mode'> {
   mode: 'inherit' | 'cloned_voice' | 'preset_voice' | 'custom_voice' | 'elevenlabs_direct';
@@ -75,7 +69,6 @@ export type AppTab =
   | 'rpgmaker'
   | 'locale'
   | 'media'
-  | 'voice_studio'
   | 'asset_studio'
   | 'tag_dict'
   | 'models'

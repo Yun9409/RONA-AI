@@ -50,11 +50,11 @@ test('excludes server/device-sync, Hexagon NPU, and builtin chat from launcher &
     makePack('pack-chat', { kind: 'builtin_chat', name: '대화' }),
     makePack('pack-server-hub', { name: '서버 · 기기 연동', ronaModuleId: 'rona-mod-device-sync' }),
     makePack('pack-hw-accel', { name: '하드웨어 가속' }),
-    makePack('pack-voice-studio', { kind: 'builtin_voice_studio', name: '보이스 스튜디오' }),
     makePack('pack-presets', { kind: 'builtin_presets', name: '프리셋' }),
     makePack('pack-workshop', { kind: 'builtin_workshop', name: '공방' }),
     makePack('pack-image', { kind: 'builtin_image', name: '갤러리' }),
     makePack('pack-risu', { kind: 'builtin_risu', name: 'RisuAI' }),
+    makePack('pack-sd-studio', { kind: 'builtin_sd_studio', name: 'Lana' }),
     makePack('pack-media', { name: '미디어' }),
   ];
 
@@ -65,7 +65,7 @@ test('excludes server/device-sync, Hexagon NPU, and builtin chat from launcher &
   const visible = filterUserMiniAppPacks(packs);
   assert.deepEqual(
     visible.map((p) => p.id),
-    ['pack-voice-studio', 'pack-presets', 'pack-workshop', 'pack-image', 'pack-risu', 'pack-media']
+    ['pack-presets', 'pack-workshop', 'pack-image', 'pack-risu', 'pack-sd-studio', 'pack-media']
   );
 
   // Default auto-pin picks max 6 user packs and never includes system packs
@@ -101,9 +101,9 @@ test('persists 4-col / 5-col layout and folder structure cleanly', () => {
     gridCols: 5,
     items: [
       { type: 'folder', id: 'f1', name: '창작 도구', appIds: ['pack-workshop', 'pack-presets'] },
-      { type: 'app', id: 'pack-voice-studio' },
+      { type: 'app', id: 'pack-media' },
     ],
-    pinnedAppIds: ['pack-voice-studio', 'pack-presets'],
+    pinnedAppIds: ['pack-media', 'pack-presets'],
   };
   saveMiniAppLauncherState(next, storage);
 
@@ -116,21 +116,21 @@ test('persists 4-col / 5-col layout and folder structure cleanly', () => {
     name: '창작 도구',
     appIds: ['pack-workshop', 'pack-presets'],
   });
-  assert.deepEqual(reloaded.pinnedAppIds, ['pack-voice-studio', 'pack-presets']);
+  assert.deepEqual(reloaded.pinnedAppIds, ['pack-media', 'pack-presets']);
 });
 
 test('folder lifecycle: create by overlap, add 3rd app, rename, remove single app, ungroup', () => {
   const packs = [
-    makePack('pack-voice-studio'),
     makePack('pack-presets'),
     makePack('pack-workshop'),
     makePack('pack-image'),
+    makePack('pack-media'),
   ];
   let items = reconcileLauncherItems([], packs);
   assert.equal(items.length, 4);
 
-  // 1. Merge presets onto voice-studio -> creates folder
-  const created = mergeIntoFolder(items, 'pack-presets', 'pack-voice-studio', () => 'folder-1');
+  // 1. Merge workshop onto presets -> creates folder
+  const created = mergeIntoFolder(items, 'pack-workshop', 'pack-presets', () => 'folder-1');
   assert.equal(created.createdOrUpdatedFolderId, 'folder-1');
   items = created.items;
   assert.equal(items.length, 3);
@@ -138,45 +138,45 @@ test('folder lifecycle: create by overlap, add 3rd app, rename, remove single ap
     type: 'folder',
     id: 'folder-1',
     name: '새 폴더',
-    appIds: ['pack-voice-studio', 'pack-presets'],
+    appIds: ['pack-presets', 'pack-workshop'],
   });
 
-  // 2. Add workshop onto existing folder
-  const added = mergeIntoFolder(items, 'pack-workshop', 'folder-1');
+  // 2. Add image onto existing folder
+  const added = mergeIntoFolder(items, 'pack-image', 'folder-1');
   assert.equal(added.createdOrUpdatedFolderId, 'folder-1');
   items = added.items;
   assert.equal(items.length, 2);
-  assert.deepEqual(items[0].appIds, ['pack-voice-studio', 'pack-presets', 'pack-workshop']);
+  assert.deepEqual(items[0].appIds, ['pack-presets', 'pack-workshop', 'pack-image']);
 
   // 3. Rename folder
   items = renameFolderItem(items, 'folder-1', 'AI 스튜디오');
   assert.equal(items[0].name, 'AI 스튜디오');
 
   // 4. Remove one app (2 remain -> folder still exists)
-  const rem1 = removeAppFromFolderItem(items, 'folder-1', 'pack-presets');
+  const rem1 = removeAppFromFolderItem(items, 'folder-1', 'pack-workshop');
   assert.equal(rem1.folderStillExists, true);
   items = rem1.items;
   assert.equal(items[0].type, 'folder');
-  assert.deepEqual(items[0].appIds, ['pack-voice-studio', 'pack-workshop']);
-  assert.deepEqual(items[1], { type: 'app', id: 'pack-presets' });
+  assert.deepEqual(items[0].appIds, ['pack-presets', 'pack-image']);
+  assert.deepEqual(items[1], { type: 'app', id: 'pack-workshop' });
 
   // 5. Ungroup folder -> restores flat apps
   items = ungroupFolderItem(items, 'folder-1');
   assert.equal(items.every((x) => x.type === 'app'), true);
   assert.deepEqual(
     items.map((x) => x.id),
-    ['pack-voice-studio', 'pack-workshop', 'pack-presets', 'pack-image']
+    ['pack-presets', 'pack-image', 'pack-workshop', 'pack-media']
   );
 });
 
 test('toggleHomePinnedApp respects max 6 limit, unpinning, and moveHomePinnedApp reordering', () => {
   const packs = [
-    makePack('pack-voice-studio'),
     makePack('pack-presets'),
     makePack('pack-workshop'),
     makePack('pack-image'),
     makePack('pack-risu'),
     makePack('pack-sd-studio'),
+    makePack('pack-group'),
     makePack('pack-media'),
   ];
   let state = createDefaultLauncherState();
@@ -207,12 +207,12 @@ test('toggleHomePinnedApp respects max 6 limit, unpinning, and moveHomePinnedApp
   const reordered = moveHomePinnedApp(state, 'pack-media', -1, packs);
   const orderedIds = resolveHomePinnedPacks(reordered, packs).map((p) => p.id);
   assert.equal(orderedIds[4], 'pack-media');
-  assert.equal(orderedIds[5], 'pack-sd-studio');
+  assert.equal(orderedIds[5], 'pack-group');
 });
 
 test('resolveInstalledMiniAppUpdates maps semver, tag data, and RisuAI updates by packId', () => {
   const installedPacks = [
-    makePack('pack-voice-studio', { kind: 'builtin_voice_studio' }),
+    makePack('pack-media', { kind: 'builtin_media' }),
     makePack('pack-sd-studio', { kind: 'builtin_sd_studio' }),
     makePack('pack-tag-dict', { kind: 'builtin_tag_dict' }),
     makePack('pack-risu', { kind: 'builtin_risu' }),
@@ -220,12 +220,12 @@ test('resolveInstalledMiniAppUpdates maps semver, tag data, and RisuAI updates b
   const updates = resolveInstalledMiniAppUpdates({
     installedPacks,
     installedModules: [
-      { moduleId: 'rona-mod-voice-studio', slot: 'voice-studio', activeVersion: '1.5.0' },
+      { moduleId: 'rona-mod-media', slot: 'media-player', activeVersion: '1.0.10' },
       { moduleId: 'rona-mod-lana', slot: 'lana', activeVersion: '1.1.35' },
       { moduleId: 'rona-mod-tag-dict', slot: 'tag_dict', activeVersion: '1.0.0' },
     ],
     catalogEntries: [
-      { id: 'rona-mod-voice-studio', slot: 'voice-studio', latestVersion: '1.6.0', downloadUrl: 'https://github.com/a/b.zip' },
+      { id: 'rona-mod-media', slot: 'media-player', latestVersion: '1.0.18', downloadUrl: 'https://github.com/a/b.zip' },
       { id: 'rona-mod-lana', slot: 'lana', latestVersion: '1.1.35', downloadUrl: 'https://github.com/a/c.zip' },
       { id: 'rona-mod-tag-dict', slot: 'tag_dict', latestVersion: '1.0.0', downloadUrl: 'https://github.com/a/d.zip' },
     ],
@@ -237,8 +237,8 @@ test('resolveInstalledMiniAppUpdates maps semver, tag data, and RisuAI updates b
   });
 
   assert.equal(Object.keys(updates).length, 3);
-  assert.equal(updates['pack-voice-studio']?.kind, 'module');
-  assert.equal(updates['pack-voice-studio']?.latestVersion, '1.6.0');
+  assert.equal(updates['pack-media']?.kind, 'module');
+  assert.equal(updates['pack-media']?.latestVersion, '1.0.18');
   assert.equal(updates['pack-sd-studio'], undefined);
   assert.equal(updates['pack-tag-dict']?.kind, 'tag_data');
   assert.equal(updates['pack-risu']?.kind, 'risu');

@@ -345,7 +345,6 @@ test('7. Zero banned internal/developer jargon in all new and updated user-facin
   const banned = /무료|0크레딧|본체|내장|분리 모듈|백엔드|프론트엔드|백·프론트|\bOTA\b|카트리지|슬롯|훅/;
   const uiFiles = [
     'components/AssetStudioView.tsx',
-    'components/CharacterVoiceBankPanel.tsx',
   ];
   for (const rel of uiFiles) {
     const src = readSrc(rel);

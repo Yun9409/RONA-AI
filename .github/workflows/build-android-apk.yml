@@ -60,41 +60,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/fetch-lockfile-artifacts.mjs
 
-      - name: Cache ARM64 audio.cpp v0.9.9 (Qwen3-TTS + VoxCPM2) binary
-        uses: actions/cache@v4
-        with:
-          path: .audiocpp-cache
-          key: audiocpp-qwen3-voxcpm2-v0.9.9-arm64-v2-${{ hashFiles('scripts/build-audiocpp-qwen3-android.sh') }}
-
-      - name: Build or stage ARM64 audio.cpp v0.9.9 (Qwen3-TTS + VoxCPM2) libaudiocpp_cli.so
-        run: |
-          set -euo pipefail
-          CACHE_DIR=".audiocpp-cache/arm64-v8a"
-          CACHE_SO="${CACHE_DIR}/libaudiocpp_cli.so"
-          NEED_BUILD=0
-          if [ ! -f "$CACHE_SO" ]; then
-            NEED_BUILD=1
-          elif ! python3 -c 'import sys; data = open(sys.argv[1], "rb").read(); sys.exit(0 if b"voxcpm2" in data else 1)' "$CACHE_SO"; then
-            echo "WARN: Cached libaudiocpp_cli.so is missing voxcpm2 symbol; invalidating cache and rebuilding."
-            rm -f "$CACHE_SO"
-            NEED_BUILD=1
-          fi
-          if [ "$NEED_BUILD" -eq 1 ]; then
-            SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-            NDK_DIR=$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
-            echo "Building libaudiocpp_cli.so (audio.cpp v0.9.9 qwen3_tts+voxcpm2) with Android NDK: $NDK_DIR"
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq ninja-build
-            ANDROID_NDK_HOME="$NDK_DIR" AUDIO_REF="v0.9.9" bash scripts/build-audiocpp-qwen3-android.sh "$CACHE_DIR"
-          else
-            echo "Using verified cached ARM64 libaudiocpp_cli.so (voxcpm2 symbol verified) from ${CACHE_SO}"
-          fi
-          mkdir -p android/app/src/main/jniLibs/arm64-v8a
-          cp -f "$CACHE_SO" android/app/src/main/jniLibs/arm64-v8a/libaudiocpp_cli.so
-          chmod 755 android/app/src/main/jniLibs/arm64-v8a/libaudiocpp_cli.so
-          python3 -c 'import sys; data = open(sys.argv[1], "rb").read(); assert b"voxcpm2" in data, "voxcpm2 symbol missing in staged libaudiocpp_cli.so"; print("Verified staged libaudiocpp_cli.so contains voxcpm2 symbol (" + str(len(data)) + " bytes)")' android/app/src/main/jniLibs/arm64-v8a/libaudiocpp_cli.so
-          ls -lh android/app/src/main/jniLibs/arm64-v8a/libaudiocpp_cli.so
-
       - name: Install dependencies (with verified local @rona/* packages)
         run: npm ci --legacy-peer-deps --no-audit --no-fund
 
@@ -199,14 +164,11 @@ jobs:
         run: |
           APK="android/app/build/outputs/apk/release/app-release.apk"
           APK_ENTRIES="$(unzip -l "$APK")"
-          printf '%s\n' "$APK_ENTRIES" | grep -E "libllama_server\.so|libsd_server\.so|libsd_cli\.so|libaudio_cli\.so|libaudio_server\.so|libaudiocpp_cli\.so|libggml.*\.so|libllama.*\.so|libmtmd\.so|assets/kora_ime_bridge(64)?\.exe|litert|assets/public/kora-risu-bridge\.js|assets/public/icons/risuai-logo\.png"
+          printf '%s\n' "$APK_ENTRIES" | grep -E "libllama_server\.so|libsd_server\.so|libsd_cli\.so|libggml.*\.so|libllama.*\.so|libmtmd\.so|assets/kora_ime_bridge(64)?\.exe|litert|assets/public/kora-risu-bridge\.js|assets/public/icons/risuai-logo\.png"
           for REQUIRED_ENTRY in \
             "libllama_server.so" \
             "libsd_server.so" \
             "libsd_cli.so" \
-            "libaudio_cli.so" \
-            "libaudio_server.so" \
-            "libaudiocpp_cli.so" \
             "libggml-htp-sd-v81.so" \
             "assets/kora_ime_bridge64.exe" \
             "assets/kora_ime_bridge.exe" \
@@ -217,6 +179,11 @@ jobs:
               exit 1
             }
           done
+          if printf '%s\n' "$APK_ENTRIES" | grep -qF "libaudiocpp_cli.so"; then
+            echo "ERROR: libaudiocpp_cli.so must NOT be bundled inside APK" >&2
+            exit 1
+          fi
+          echo "OK libaudiocpp_cli.so absent from APK"
           if printf '%s\n' "$APK_ENTRIES" | grep -qE "lib/arm64-v8a/libggml(\.so|-cpu\.so|-base\.so)"; then
             echo "ERROR: Conflicting shared libggml*.so found in APK" >&2
             exit 1
@@ -242,10 +209,8 @@ jobs:
                   "lib/arm64-v8a/libllama_server.so",
                   "lib/arm64-v8a/libsd_server.so",
                   "lib/arm64-v8a/libsd_cli.so",
-                  "lib/arm64-v8a/libaudio_cli.so",
-                  "lib/arm64-v8a/libaudio_server.so",
-                  "lib/arm64-v8a/libaudiocpp_cli.so",
               ]
+              assert "lib/arm64-v8a/libaudiocpp_cli.so" not in z.namelist(), "libaudiocpp_cli.so must not be packaged"
               engine_deps = sorted(
                   n for n in z.namelist()
                   if n.startswith("lib/arm64-v8a/") and n.endswith(".so")

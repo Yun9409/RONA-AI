@@ -43,32 +43,36 @@ public class KoraSdPerformancePolicyTest {
     }
 
     @Test
-    public void hexagonV81AllowsTeDiskResidencyAtPlus1400MbHeadroomAndKeepsDitResidentAtPlus1050Mb() {
-        long ditPlusVae = 6_000_000_000L;
-        long vaeBytes = 400_000_000L;
-        long totalBytes = 9_500_000_000L;
-
-        String at1400Mb = KoraOnDevicePlugin.resolveSdParamsBackendArg(
+    public void hexagonV81StartsAtTeDiskAndDowngradesWhenHtpBudgetOrHeadroomExceeded() {
+        // Small DiT (2.4GB) + VAE (0.35GB) = 2.75GB fits 12GB single HTP0 3.80 GiB auto budget and +1.85GB headroom
+        long smallDitPlusVae = 2_750_000_000L;
+        long smallVae = 350_000_000L;
+        long smallTotal = 4_500_000_000L;
+        String smallTier = KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, true,
-            totalBytes, ditPlusVae, vaeBytes, ditPlusVae + 1_400_000_000L,
-            false, false, false
+            smallTotal, smallDitPlusVae, smallVae, 6_800_000_000L,
+            true, true, true, 81, false
         );
-        assertEquals("te=disk", at1400Mb);
+        assertEquals("te=disk", smallTier);
 
-        // primaryDit = 5.6GB; at 6.8GB avail (5.6 + 1.2 >= 5.6 + 1.05) stays te=disk,vae=disk instead of plummeting to diffusion=disk
-        String ditResidentTier = KoraOnDevicePlugin.resolveSdParamsBackendArg(
+        // Large DiT (5.6GB + 0.4GB VAE = 6.0GB): primaryDit + 1 GiB exceeds 3.80 GiB HTP0 budget -> downgrades to disk streaming
+        long largeDitPlusVae = 6_000_000_000L;
+        long largeVae = 400_000_000L;
+        long largeTotal = 9_500_000_000L;
+        String largeTier = KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, true,
-            totalBytes, ditPlusVae, vaeBytes, 6_800_000_000L,
-            false, false, false
+            largeTotal, largeDitPlusVae, largeVae, 6_800_000_000L,
+            false, false, false, 81, false
         );
-        assertEquals("te=disk,vae=disk", ditResidentTier);
+        assertEquals("diffusion=disk,te=disk", largeTier);
 
-        String vaeResidentTier = KoraOnDevicePlugin.resolveSdParamsBackendArg(
+        // Low free RAM (< vae + 2.6GB) downgrades to full disk (keeping upscaler in RAM)
+        String tightRamTier = KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, true,
-            totalBytes, ditPlusVae, vaeBytes, 6_500_000_000L,
-            false, false, false
+            largeTotal, largeDitPlusVae, largeVae, 2_500_000_000L,
+            false, false, false, 81, false
         );
-        assertEquals("diffusion=disk,te=disk", vaeResidentTier);
+        assertEquals(KoraOnDevicePlugin.SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER, tightRamTier);
     }
 
     @Test
@@ -174,23 +178,17 @@ public class KoraSdPerformancePolicyTest {
     }
 
     @Test
-    public void opt10HexagonV75AndV79EnforceResidencyCapsAndImmediateDiskFallback() {
-        // v79 (Batch 14): <= 3.2GB total fits resident; 3.3~3.8GB MOSS Q4_0 DiT fits te=disk / te=disk,vae=disk;
-        // > 4.0GB DiT (e.g. 4.6GB) falls back cleanly to diffusion=disk,te=disk
-        assertEquals("resident", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+    public void opt10HexagonV75AndV79EnforceTeDiskBaselineAndImmediateDiskFallback() {
+        // v79: never returns full resident in auto mode; small DiT starts at te=disk, larger DiT drops to diffusion=disk,te=disk
+        assertEquals("te=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, false,
             3_100_000_000L, 2_500_000_000L, 350_000_000L, 6_000_000_000L,
             true, true, true, 79, false
         ));
-        assertEquals("te=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+        assertEquals("diffusion=disk,te=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, false,
             6_500_000_000L, 3_800_000_000L, 400_000_000L, 5_500_000_000L,
             false, true, true, 79, false
-        ));
-        assertEquals("te=disk,vae=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
-            false, false, true, false, false,
-            6_500_000_000L, 4_200_000_000L, 400_000_000L, 5_100_000_000L,
-            false, true, false, 79, false
         ));
         assertEquals("diffusion=disk,te=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, false,
@@ -198,8 +196,8 @@ public class KoraSdPerformancePolicyTest {
             false, false, true, 79, false
         ));
 
-        // v75: stricter <= 2.3GB resident, <= 2.6GB te=disk
-        assertEquals("resident", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+        // v75: never returns full resident in auto mode; fits budget -> te=disk, over budget -> diffusion=disk,te=disk
+        assertEquals("te=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, false,
             2_200_000_000L, 1_900_000_000L, 300_000_000L, 6_000_000_000L,
             true, true, true, 75, false
@@ -219,14 +217,14 @@ public class KoraSdPerformancePolicyTest {
     }
 
     @Test
-    public void batch12HexagonPreservesDualHtpAndHostBufForTeDiskWhileCollapsingFullEviction() {
+    public void batch12HexagonCollapsesFullEvictionAndBatch15CapsSingleHtpAndHostBuf() {
         List<String> dualHtp = Arrays.asList("HTP0", "HTP1");
         long dit310GiB = Math.round(3.10 * 1024.0 * 1024.0 * 1024.0);
         double totalGiB = 12.0;
         double availGiB = 6.80;
-        double archCapGiB = 7.5;
+        double archCapGiB = 3.80;
 
-        // 1) paramsBackendArg = "te=disk": DiT stays resident in RAM (only TE is on disk) -> MUST keep dual HTP0&HTP1
+        // 1) paramsBackendArg = "te=disk": DiT stays resident in RAM (only TE is on disk) -> keeps dual HTP when explicitly requested
         List<String> resolvedTeDisk = KoraOnDevicePlugin.resolveEffectiveSdHtpDevices(
             dualHtp, 1, true, 81, totalGiB, availGiB, "te=disk", false, false, dit310GiB, 0, archCapGiB
         );
@@ -234,24 +232,23 @@ public class KoraSdPerformancePolicyTest {
         assertEquals("HTP0", resolvedTeDisk.get(0));
         assertEquals("HTP1", resolvedTeDisk.get(1));
 
-        // 2) Full diffusion eviction ("diffusion=disk,te=disk,vae=disk") MUST collapse to single HTP0
+        // 2) Full diffusion eviction ("diffusion=disk,te=disk,vae=disk") MUST collapse to single HTP0 and respect 3.80 GiB cap
         List<String> resolvedFullEvict = KoraOnDevicePlugin.resolveEffectiveSdHtpDevices(
             dualHtp, 1, true, 81, totalGiB, availGiB, KoraOnDevicePlugin.SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER, false, false, dit310GiB, 0, archCapGiB
         );
         assertEquals(1, resolvedFullEvict.size());
         assertEquals("HTP0", resolvedFullEvict.get(0));
         double singleMaxVram = KoraOnDevicePlugin.resolveSdHexagonMaxVramGiB(
-            totalGiB, availGiB, archCapGiB, 0, resolvedFullEvict.size(), false
+            totalGiB, availGiB, 7.5, 0, resolvedFullEvict.size(), false
         );
-        assertTrue("Expected full single-HTP --max-vram >= 5.50 GiB, got " + singleMaxVram, singleMaxVram >= 5.50);
+        assertTrue("Expected single-HTP --max-vram <= 3.80 GiB on 12GB device, got " + singleMaxVram, singleMaxVram <= 3.80 + 1e-6);
 
-        // 3) GGML_HEXAGON_HOSTBUF stays enabled for both "resident" and "te=disk" when safe conditions hold,
-        // and disables for full eviction or fallback states.
-        assertTrue(KoraOnDevicePlugin.shouldEnableSafeHexagonHostBuf(false, false, false, 81, 12.0, 6.8, "resident"));
-        assertTrue(KoraOnDevicePlugin.shouldEnableSafeHexagonHostBuf(false, false, false, 81, 12.0, 6.8, "te=disk"));
+        // 3) Batch 15: GGML_HEXAGON_HOSTBUF defaults to 0 (false) across all Hexagon modes
+        assertFalse(KoraOnDevicePlugin.shouldEnableSafeHexagonHostBuf(false, false, false, 81, 12.0, 6.8, "resident"));
+        assertFalse(KoraOnDevicePlugin.shouldEnableSafeHexagonHostBuf(false, false, false, 81, 12.0, 6.8, "te=disk"));
         assertFalse(KoraOnDevicePlugin.shouldEnableSafeHexagonHostBuf(false, false, false, 81, 12.0, 6.8, "diffusion=disk,te=disk,vae=disk"));
         assertFalse(KoraOnDevicePlugin.shouldEnableSafeHexagonHostBuf(true, false, false, 81, 12.0, 6.8, "te=disk"));
-        assertFalse(KoraOnDevicePlugin.shouldEnableSafeHexagonHostBuf(false, false, false, 81, 12.0, 6.0, "te=disk"));
+        assertFalse(KoraOnDevicePlugin.shouldEnableSafeHexagonHostBuf(false, false, false, 81, 16.0, 9.0, "te=disk"));
     }
 
     @Test
@@ -309,14 +306,14 @@ public class KoraSdPerformancePolicyTest {
         assertTrue(KoraOnDevicePlugin.isImageDiffusionGgufName("moss-image-q4_0.gguf"));
         assertFalse(KoraOnDevicePlugin.isImageDiffusionGgufName("qwen3-8b-q4_k_m.gguf"));
 
-        // MOSS Q8_0 (5.8GB DiT + 0.35GB VAE = 6.15GB) on v81 stays resident (te=disk,vae=disk) at 6.9GB free RAM
-        assertEquals("te=disk,vae=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+        // MOSS Q8_0 (5.8GB DiT + 0.35GB VAE = 6.15GB) on v81 exceeds single HTP0 budget -> downgrades cleanly to diffusion=disk,te=disk
+        assertEquals("diffusion=disk,te=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, true,
             9_500_000_000L, 6_150_000_000L, 350_000_000L, 6_900_000_000L,
             false, false, false, 81, false
         ));
-        // MOSS Q4_0 (3.5GB DiT + 0.35GB VAE = 3.85GB) on v81 stays te=disk at 5.3GB free RAM
-        assertEquals("te=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+        // MOSS Q4_0 (3.5GB DiT + 0.35GB VAE = 3.85GB) on 12GB v81 exceeds single HTP0 3.80 GiB budget (3.5 + 1 GiB) -> downgrades to diffusion=disk,te=disk
+        assertEquals("diffusion=disk,te=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, true,
             7_000_000_000L, 3_850_000_000L, 350_000_000L, 5_300_000_000L,
             false, true, true, 81, false
@@ -592,13 +589,120 @@ public class KoraSdPerformancePolicyTest {
         assertTrue(nonHexFallback.alreadyAtFloor);
         assertEquals(KoraOnDevicePlugin.HexagonRecoveryAction.FALLBACK_NON_HEXAGON, nonHexFallback.action);
         assertEquals("CPU", nonHexFallback.targetTeLoc);
+    }
 
-        // 4) Qwen3-TTS cleanup guard skips its own preflight but runs for SD/LLM/trim
-        assertTrue(KoraOnDevicePlugin.shouldSkipQwen3TtsCleanupForReason("qwen3_tts:voxcpm2-q8"));
-        assertTrue(KoraOnDevicePlugin.shouldSkipQwen3TtsCleanupForReason("qwen3_tts_preflight"));
-        assertFalse(KoraOnDevicePlugin.shouldSkipQwen3TtsCleanupForReason("startSdServer"));
-        assertFalse(KoraOnDevicePlugin.shouldSkipQwen3TtsCleanupForReason("startLlamaServer"));
-        assertFalse(KoraOnDevicePlugin.shouldSkipQwen3TtsCleanupForReason("onTrimMemory(15)"));
+    @Test
+    public void batch15SingleHtp0AutoModeNeverOmitsParamsBackendAndDowngradesOverBudget() {
+        // 1) v81 single HTP0 auto mode NEVER returns "resident" (never omits --params-backend), starts at >= te=disk
+        long budget380GiB = KoraOnDevicePlugin.computeHexagonAutoBudgetBytes(12.0, 7.2, 3.80, 0, false);
+        String smallModelArg = KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, true, false, true,
+            3_200_000_000L, 2_400_000_000L, 350_000_000L, 7_500_000_000L,
+            true, true, true, 81, false, budget380GiB
+        );
+        assertEquals("te=disk", smallModelArg);
+        assertFalse("Hexagon auto mode must not choose resident", "resident".equals(smallModelArg));
+
+        // Explicit disableOffload ("off") still honors resident
+        assertEquals("resident", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            true, false, true, false, true,
+            3_200_000_000L, 2_400_000_000L, 350_000_000L, 7_500_000_000L,
+            true, true, true, 81, false, budget380GiB
+        ));
+
+        // 2) Local Dream htp_auto_budget: dit_bytes + 1 GiB > budget -> automatic downgrade to disk streaming
+        long primaryDitOverBudget = budget380GiB - KoraOnDevicePlugin.SD_HEXAGON_DIT_WORK_OVERHEAD_BYTES + 1L;
+        long vae350Mb = 350_000_000L;
+        String overBudgetArg = KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, true, false, true,
+            primaryDitOverBudget + vae350Mb + 1_000_000_000L,
+            primaryDitOverBudget + vae350Mb,
+            vae350Mb,
+            8_000_000_000L,
+            false, true, true, 81, false, budget380GiB
+        );
+        assertEquals("diffusion=disk,te=disk", overBudgetArg);
+
+        // 3) rawMemAvailBytes < ditPlusVaeBytes + 1_850_000_000L -> automatic downgrade even if DiT fits budget
+        long smallDitPlusVae = 2_400_000_000L;
+        String lowHeadroomArg = KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, true, false, true,
+            3_000_000_000L,
+            smallDitPlusVae,
+            350_000_000L,
+            smallDitPlusVae + 1_850_000_000L - 1L,
+            false, true, true, 81, false, budget380GiB
+        );
+        assertEquals("diffusion=disk,te=disk", lowHeadroomArg);
+
+        // Very tight RAM downgrades all the way to SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER
+        String veryTightArg = KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, true, false, true,
+            3_000_000_000L,
+            smallDitPlusVae,
+            350_000_000L,
+            2_000_000_000L,
+            false, false, false, 81, false, budget380GiB
+        );
+        assertEquals(KoraOnDevicePlugin.SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER, veryTightArg);
+    }
+
+    @Test
+    public void batch15ConservativeHexagonReserveAndMaxVramCaps() {
+        // 12GB device standard reserve tiers: 1.85 / 2.00 / 2.25 GiB
+        assertEquals(1.85, KoraOnDevicePlugin.resolveSdHexagonReserveGiB(12.0, 7.5, false), 1e-6);
+        assertEquals(2.00, KoraOnDevicePlugin.resolveSdHexagonReserveGiB(12.0, 6.0, false), 1e-6);
+        assertEquals(2.25, KoraOnDevicePlugin.resolveSdHexagonReserveGiB(12.0, 4.5, false), 1e-6);
+
+        // Fallback reserve tiers: 2.10 / 2.30 / 2.50 GiB
+        assertEquals(2.10, KoraOnDevicePlugin.resolveSdHexagonReserveGiB(12.0, 7.5, true), 1e-6);
+        assertEquals(2.30, KoraOnDevicePlugin.resolveSdHexagonReserveGiB(12.0, 6.0, true), 1e-6);
+        assertEquals(2.50, KoraOnDevicePlugin.resolveSdHexagonReserveGiB(12.0, 4.5, true), 1e-6);
+
+        // 12GB device single HTP0 auto --max-vram MUST be capped <= 3.80 GiB
+        double cap12gHighAvail = KoraOnDevicePlugin.resolveSdHexagonMaxVramGiB(12.0, 8.0, 7.5, 0, 1, false);
+        assertEquals(3.80, cap12gHighAvail, 1e-6);
+        double cap12gMidAvail = KoraOnDevicePlugin.resolveSdHexagonMaxVramGiB(12.0, 5.2, 7.5, 0, 1, false);
+        assertEquals(2.95, cap12gMidAvail, 1e-6);
+
+        // 16GB device allows up to 4.80 GiB proportional to free RAM
+        double cap16gHighAvail = KoraOnDevicePlugin.resolveSdHexagonMaxVramGiB(16.0, 9.0, 7.5, 0, 1, false);
+        assertEquals(4.80, cap16gHighAvail, 1e-6);
+        double cap16gMidAvail = KoraOnDevicePlugin.resolveSdHexagonMaxVramGiB(16.0, 6.2, 7.5, 0, 1, false);
+        assertEquals(4.20, cap16gMidAvail, 1e-6);
+
+        // Explicit user vramBudgetMb still honored
+        double explicitBudget = KoraOnDevicePlugin.resolveSdHexagonMaxVramGiB(12.0, 8.0, 3.80, 4608, 1, false);
+        assertEquals(4.50, explicitBudget, 1e-6);
+    }
+
+    @Test
+    public void batch15ConditioningCacheVaeTileSafetyHostBufAndLlmMutualExclusion() {
+        // Conditioning cache size: 4 normally, 2 in safe mode or low RAM (< 4.5 GiB)
+        assertEquals(4, KoraOnDevicePlugin.resolveSdConditioningCacheSize(6.5, false));
+        assertEquals(4, KoraOnDevicePlugin.resolveSdConditioningCacheSize(4.5, false));
+        assertEquals(2, KoraOnDevicePlugin.resolveSdConditioningCacheSize(4.4, false));
+        assertEquals(2, KoraOnDevicePlugin.resolveSdConditioningCacheSize(7.0, true));
+
+        // GGML_HEXAGON_HOSTBUF defaults to 0 (false)
+        assertFalse(KoraOnDevicePlugin.shouldEnableSafeHexagonHostBuf(false, false, false, 81, 12.0, 7.5, "te=disk"));
+        assertFalse(KoraOnDevicePlugin.shouldEnableSafeHexagonHostBuf(false, false, false, 81, 16.0, 10.0, "resident"));
+
+        // Hexagon VAE tile safety thresholds: < 5.5 GiB -> 768x768, < 4.2 GiB -> 512x512
+        String[] tileMid = KoraOnDevicePlugin.resolveSdVaeTilingPolicy("on", true, 5.0, 5_368_709_120L);
+        assertEquals("768x768", tileMid[0]);
+        String[] tileLow = KoraOnDevicePlugin.resolveSdVaeTilingPolicy("on", true, 4.0, 4_294_967_296L);
+        assertEquals("512x512", tileLow[0]);
+        String[] autoTileMid = KoraOnDevicePlugin.resolveSdVaeTilingPolicy("default", true, 5.0, 5_368_709_120L);
+        assertEquals("768x768", autoTileMid[0]);
+        String[] autoTileLow = KoraOnDevicePlugin.resolveSdVaeTilingPolicy("default", true, 3.9, 4_187_593_113L);
+        assertEquals("512x512", autoTileLow[0]);
+
+        // Layla LLM <-> SD mutual exclusion guard triggers whenever llama or LiteRT is active
+        assertTrue(KoraOnDevicePlugin.shouldEnforceSdPreLaunchLlmUnload(true, false));
+        assertTrue(KoraOnDevicePlugin.shouldEnforceSdPreLaunchLlmUnload(false, true));
+        assertTrue(KoraOnDevicePlugin.shouldEnforceSdPreLaunchLlmUnload(true, true));
+        assertFalse(KoraOnDevicePlugin.shouldEnforceSdPreLaunchLlmUnload(false, false));
     }
 
     private static void deleteTestDir(File f) {

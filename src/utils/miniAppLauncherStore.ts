@@ -17,7 +17,6 @@ export const MINIAPP_LAUNCHER_STORAGE_KEY = 'rona_miniapp_launcher_v1';
 export const MAX_HOME_PINNED_APPS = 6;
 
 const DEFAULT_PIN_PRIORITY: ReadonlyArray<string> = [
-  'pack-voice-studio',
   'pack-presets',
   'pack-workshop',
   'pack-image',
@@ -68,7 +67,6 @@ export function filterUserMiniAppPacks(cartridges: KoraCartridge[]): KoraCartrid
 export function getShortLauncherAppName(
   pack: Pick<KoraCartridge, 'id' | 'name' | 'kind'>
 ): string {
-  if (pack.id === 'pack-voice-studio' || pack.kind === 'builtin_voice_studio') return '보이스';
   if (pack.id === 'pack-presets' || pack.kind === 'builtin_presets') return '프리셋';
   if (pack.id === 'pack-workshop' || pack.kind === 'builtin_workshop') return '공방';
   if (pack.id === 'pack-image' || pack.kind === 'builtin_image') return '갤러리';
@@ -477,7 +475,6 @@ const DEFAULT_SLOT_BY_PACK_ID: Record<string, string> = {
   'pack-rpgmaker': 'game-player',
   'pack-locale': 'encoding-fix',
   'pack-media': 'media-player',
-  'pack-voice-studio': 'voice-studio',
   'pack-aicore': 'aicore-lab',
   'pack-agents': 'agent-hub',
   'pack-webui': 'webui-studio',

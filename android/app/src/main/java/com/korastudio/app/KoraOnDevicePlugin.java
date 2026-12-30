@@ -398,10 +398,6 @@ public class KoraOnDevicePlugin extends Plugin {
                 }
             }
 
-            if (bgExpired || !hasAnyLocalEngineLoaded()) {
-                releaseQwen3TtsEngineInternal();
-            }
-
             if (hasAnyLocalEngineLoaded()) {
                 long nextDelayMs = thresholdMs;
                 long minRem = Long.MAX_VALUE;
@@ -712,23 +708,6 @@ public class KoraOnDevicePlugin extends Plugin {
         call.resolve(ret);
     }
 
-    /** Unload resident LLM / SD / embedding engines before launching heavy on-device Qwen3-TTS CLI. */
-    public static List<String> unloadHeavyEnginesForVoiceStatic(String reason) {
-        WeakReference<KoraOnDevicePlugin> ref = sActivePlugin;
-        KoraOnDevicePlugin plugin = ref != null ? ref.get() : null;
-        if (plugin == null) return Collections.emptyList();
-        return plugin.ensureAllLocalEnginesUnloadedInternal(
-            reason != null ? reason : "qwen3_tts_preflight",
-            true,
-            false,
-            false,
-            false,
-            false,
-            null,
-            true
-        );
-    }
-
     static boolean shouldTrimIdleForegroundEnginesOnMemoryLevel(int level) {
         return level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
             || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL;
@@ -755,10 +734,6 @@ public class KoraOnDevicePlugin extends Plugin {
                         released = true;
                     }
                     if (!sherpaBusy && plugin.releaseSherpaVoiceEngineInternal()) {
-                        released = true;
-                    }
-                    if ((!KoraKeepAliveService.hasRunningWorkload() || isCritical)
-                        && plugin.releaseQwen3TtsEngineInternal()) {
                         released = true;
                     }
                     if (!llamaBusy && plugin.stopLlamaInternal()) {
@@ -3037,8 +3012,8 @@ public class KoraOnDevicePlugin extends Plugin {
     }
 
     private double resolveSdHexagonArchCapGiB(int probedArch, double totalGiB) {
-        double v81Cap = totalGiB >= 11.5 ? 7.5 : 6.5;
-        double v79Cap = totalGiB >= 11.5 ? 4.2 : 3.6;
+        double v81Cap = resolveSingleHtpAutoMaxVramCapGiB(totalGiB);
+        double v79Cap = totalGiB >= 15.0 ? 4.20 : (totalGiB >= 11.5 ? 3.60 : 3.00);
         if (probedArch >= 81) return v81Cap;
         if (probedArch == 79) return v79Cap;
         if (probedArch == 75) return 2.8;
@@ -8183,44 +8158,8 @@ public class KoraOnDevicePlugin extends Plugin {
         );
     }
 
-    static boolean shouldSkipQwen3TtsCleanupForReason(String reason) {
-        if (reason == null) return false;
-        String lower = reason.toLowerCase(Locale.ROOT);
-        return lower.contains("qwen3_tts") || lower.contains("voxcpm2");
-    }
-
-    private boolean releaseQwen3TtsEngineInternal() {
-        try {
-            if (getActivity() instanceof MainActivity) {
-                return ((MainActivity) getActivity()).stopKoraQwen3TtsIfRegistered();
-            }
-            com.getcapacitor.Bridge bridge = getBridge();
-            if (bridge == null) return false;
-            com.getcapacitor.PluginHandle handle = bridge.getPlugin("KoraQwen3Tts");
-            if (handle == null) return false;
-            com.getcapacitor.Plugin pluginInstance = handle.getInstance();
-            if (!(pluginInstance instanceof KoraQwen3TtsPlugin)) return false;
-            com.getcapacitor.PluginCall silentCall = new com.getcapacitor.PluginCall(
-                null,
-                "KoraQwen3Tts",
-                com.getcapacitor.PluginCall.CALLBACK_ID_DANGLING,
-                "stop",
-                new com.getcapacitor.JSObject()
-            ) {
-                @Override
-                public void resolve(com.getcapacitor.JSObject data) {}
-
-                @Override
-                public void resolve() {}
-
-                @Override
-                public void reject(String msg, String code, Exception ex, com.getcapacitor.JSObject data) {}
-            };
-            ((KoraQwen3TtsPlugin) pluginInstance).stop(silentCall);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
+    static boolean shouldEnforceSdPreLaunchLlmUnload(boolean llamaAlive, boolean liteRtLoaded) {
+        return llamaAlive || liteRtLoaded;
     }
 
     static boolean shouldFastReturnFromUnloadAll(
@@ -8262,29 +8201,40 @@ public class KoraOnDevicePlugin extends Plugin {
             final boolean hasAiCore = !excludeAiCore && aiCoreBridge.isLoaded();
             final boolean hasMlKit = !excludeAiCore && mlKitBridge != null;
             final boolean hasSherpa = sherpaVoiceEngine != null && (forceMemoryReclaim || !isSherpaVoiceBusyInternal());
-            final boolean cleanupQwen3Tts = !shouldSkipQwen3TtsCleanupForReason(reason);
             if (shouldFastReturnFromUnloadAll(
                 hasLlama, hasSd, hasLiteRt, hasEmbedding, hasAiCore, hasMlKit, hasSherpa, forceMemoryReclaim
             )) {
-                if (cleanupQwen3Tts) {
-                    releaseQwen3TtsEngineInternal();
-                }
                 // Fast-path: no active local engine requires unloading and no forced memory reclaim requested
                 return unloaded;
             }
 
-            final long preAvailBytes = readRealMemoryStats().availBytes;
+            final MemoryStats preMemStats = readRealMemoryStats();
+            final long preAvailBytes = preMemStats.kernelAvailBytes > 0L
+                ? preMemStats.kernelAvailBytes
+                : preMemStats.availBytes;
+            boolean unloadedHeavyLlm = false;
             String prevLlamaName = llamaLoadedModel;
             if (!excludeLlama && stopLlamaInternal()) {
                 unloaded.add(prevLlamaName.isEmpty() ? "llama.cpp" : prevLlamaName);
+                unloadedHeavyLlm = true;
             }
             String prevSdName = sdLoadedModel;
             if (!excludeSd && stopSdInternal()) {
                 unloaded.add(prevSdName.isEmpty() ? "stable-diffusion.cpp" : prevSdName);
             }
             String prevLiteRtName = liteRtRuntime.getLoadedModel();
-            if (!excludeLiteRt && unloadLiteRtInternal()) {
-                unloaded.add(prevLiteRtName.isEmpty() ? "LiteRT-LM" : prevLiteRtName);
+            if (!excludeLiteRt && liteRtRuntime.isLoaded()) {
+                try {
+                    if (liteRtRuntime.hasActiveConversation()) {
+                        liteRtRuntime.cancelChat();
+                    }
+                } catch (Throwable ignored) {
+                    // Ignore cancel error before unload
+                }
+                if (unloadLiteRtInternal()) {
+                    unloaded.add(prevLiteRtName.isEmpty() ? "LiteRT-LM" : prevLiteRtName);
+                    unloadedHeavyLlm = true;
+                }
             }
             if (!excludeEmbedding && !isEmbeddingGemmaBusy() && embeddingGemmaEngine.unload()) {
                 unloaded.add("EmbeddingGemma 2");
@@ -8302,9 +8252,6 @@ public class KoraOnDevicePlugin extends Plugin {
             }
             if (hasSherpa && releaseSherpaVoiceEngineInternal()) {
                 unloaded.add("SherpaVoice");
-            }
-            if (cleanupQwen3Tts && releaseQwen3TtsEngineInternal()) {
-                unloaded.add("KoraQwen3Tts");
             }
 
             if (unloaded.isEmpty() && !forceMemoryReclaim) {
@@ -8325,11 +8272,12 @@ public class KoraOnDevicePlugin extends Plugin {
                     sweepNonEssentialBackgroundApps();
                 }
 
-                // Trigger native finalizers + GC and adaptively poll MemAvailable in 50ms slices
+                // Trigger native finalizers + GC and adaptively poll kernel MemAvailable in 50ms slices
                 System.runFinalization();
                 Runtime.getRuntime().gc();
                 System.gc();
-                long procDeadline = System.currentTimeMillis() + 500L;
+                final long procWaitMs = unloadedHeavyLlm ? 1000L : 500L;
+                long procDeadline = System.currentTimeMillis() + procWaitMs;
                 while (System.currentTimeMillis() < procDeadline) {
                     Process p = llamaProcess;
                     Process sdp = sdProcess;
@@ -8348,17 +8296,26 @@ public class KoraOnDevicePlugin extends Plugin {
                     }
                 }
                 if (!unloaded.isEmpty()) {
-                    long reclaimDeadline = System.currentTimeMillis() + 350L;
+                    final long reclaimStartMs = System.currentTimeMillis();
+                    final long reclaimDeadline = reclaimStartMs + (unloadedHeavyLlm ? 900L : 350L);
                     long prevSampleAvail = preAvailBytes;
                     int stableSamples = 0;
+                    boolean observedReclaimRise = false;
                     while (System.currentTimeMillis() < reclaimDeadline) {
-                        long curAvail = readRealMemoryStats().availBytes;
+                        MemoryStats curStats = readRealMemoryStats();
+                        long curAvail = curStats.kernelAvailBytes > 0L
+                            ? curStats.kernelAvailBytes
+                            : curStats.availBytes;
                         if (preAvailBytes > 0L && (curAvail - preAvailBytes) >= (32L * 1024L * 1024L)) {
-                            break;
+                            observedReclaimRise = true;
+                            if (!unloadedHeavyLlm) {
+                                break;
+                            }
                         }
                         if (curAvail <= prevSampleAvail + (4L * 1024L * 1024L)) {
                             stableSamples += 1;
-                            if (stableSamples >= 2) {
+                            final long elapsedMs = System.currentTimeMillis() - reclaimStartMs;
+                            if (stableSamples >= 2 && (!unloadedHeavyLlm || observedReclaimRise || elapsedMs >= 250L)) {
                                 break;
                             }
                         } else {
@@ -10905,6 +10862,11 @@ public class KoraOnDevicePlugin extends Plugin {
         final boolean useOpenCl = "opencl".equals(normMode);
         final int effCompat = (useCpuOnly || useHexagon || useOpenCl) ? 0 : Math.max(vulkanSafeMode ? 1 : 0, Math.min(2, vulkanCompatLevel));
         final boolean isSafeOrCompat = !useCpuOnly && !useHexagon && !useOpenCl && effCompat > 0;
+        // Batch 15 (Layla): Guarantee any active on-device LLM or LiteRT runtime session is fully unloaded
+        // and reclaimed before measuring MemAvailable and spawning the image generation server.
+        if (shouldEnforceSdPreLaunchLlmUnload(llamaProcess != null && llamaProcess.isAlive(), liteRtRuntime.isLoaded())) {
+            ensureAllLocalEnginesUnloadedInternal("launchSdServer.preStartLlmGuard", false, true, null, true);
+        }
         sdPort = port;
         sdLastRunWasNeodragon = false;
         sdLoadedModel = displayName;
@@ -11152,6 +11114,12 @@ public class KoraOnDevicePlugin extends Plugin {
         final String modelUpperForHex = Build.MODEL != null ? Build.MODEL.trim().toUpperCase(Locale.ROOT) : "";
         final int inferredHexArch = inferEffectiveHexagonArch(sdDetectedHexagonArch, socUpperForHex, modelUpperForHex);
         final boolean isHexagonV81OrNewer = inferredHexArch >= 81;
+        final double preParamsHexArchCapGiB = useHexagon
+            ? resolveSdHexagonArchCapGiB(inferredHexArch, totalGiB)
+            : 0.0;
+        final long htpAutoBudgetBytes = useHexagon
+            ? computeHexagonAutoBudgetBytes(totalGiB, availGiB, preParamsHexArchCapGiB, vramBudgetMb, sdHexagonTuningFallback)
+            : 0L;
         final String paramsBackendArg = resolveSdParamsBackendArg(
             explicitDisableOffload,
             explicitForceOffload,
@@ -11166,7 +11134,8 @@ public class KoraOnDevicePlugin extends Plugin {
             ditFitsResident,
             vaeFitsResident,
             inferredHexArch,
-            sdHexagonResidentAllocFailed
+            sdHexagonResidentAllocFailed,
+            htpAutoBudgetBytes
         );
         final boolean useParamsEviction = !"resident".equals(paramsBackendArg);
         sdHexagonUsedResidentMode = useHexagon && !SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER.equals(paramsBackendArg);
@@ -11175,9 +11144,9 @@ public class KoraOnDevicePlugin extends Plugin {
         sdOpenClFastTuningActive = false;
         sdActiveVulkanMaxNodes = 16;
 
-        // Shared mobile memory & execution safeguards (keep segment prefetch ON; never pass --disable-prefetch)
-        // MS-11: Raise --conditioning-cache-size from 8 to 16 on 12GB+ devices with healthy free RAM (gated by binary flag support)
-        final int condCacheSize = (totalGiB >= 11.5 && availGiB >= 4.0 && !isSafeOrCompat) ? 16 : 8;
+        // Batch 15 (Nightmare Mobile): Keep --conditioning-cache-size at upstream default 4 (2 in safe/low-RAM)
+        // so conditioning buffers do not inflate RSS toward Android LMK kill thresholds.
+        final int condCacheSize = resolveSdConditioningCacheSize(availGiB, isSafeOrCompat);
         if (sdSupportsConditioningCacheSizeFlag) {
             cmd.add("--conditioning-cache-size");
             cmd.add(String.valueOf(condCacheSize));
@@ -11200,27 +11169,13 @@ public class KoraOnDevicePlugin extends Plugin {
         if (useMmap) {
             cmd.add("--mmap");
         }
-        if ("on".equalsIgnoreCase(vaeTiling)) {
-            final String cliTileSize;
-            final String cliTileOverlap;
-            if (availGiB >= 5.0) {
-                cliTileSize = "1024x1024";
-                cliTileOverlap = "0.125";
-            } else if (availGiB >= 3.8) {
-                cliTileSize = "768x768";
-                cliTileOverlap = "0.125";
-            } else if (rawMemAvailBytes <= 0L || availGiB >= 3.0) {
-                cliTileSize = "544x544";
-                cliTileOverlap = useHexagon ? "0.25" : "0.125";
-            } else {
-                cliTileSize = "512x512";
-                cliTileOverlap = useHexagon ? "0.25" : "0.125";
-            }
+        final String[] vaeTileSpec = resolveSdVaeTilingPolicy(vaeTiling, useHexagon, availGiB, rawMemAvailBytes);
+        if (vaeTileSpec != null) {
             cmd.add("--vae-tiling");
             cmd.add("--vae-tile-size");
-            cmd.add(cliTileSize);
+            cmd.add(vaeTileSpec[0]);
             cmd.add("--vae-tile-overlap");
-            cmd.add(cliTileOverlap);
+            cmd.add(vaeTileSpec[1]);
         }
 
         if (useParamsEviction) {
@@ -11323,7 +11278,6 @@ public class KoraOnDevicePlugin extends Plugin {
             cmd.add(effAutoFitArg);
 
             final int sessionDiv = Math.max(1, effectiveHtpList.size());
-            boolean hexUsedRelaxedReserve = false;
             if (vramBudgetMb > 0) {
                 double userVramGiB = resolveSdHexagonMaxVramGiB(
                     totalGiB, availGiB, archCapGiB, vramBudgetMb, sessionDiv, sdHexagonTuningFallback
@@ -11331,16 +11285,13 @@ public class KoraOnDevicePlugin extends Plugin {
                 cmd.add("--max-vram");
                 cmd.add(String.format(Locale.US, "%.2f", userVramGiB));
             } else {
-                if (!sdHexagonTuningFallback && totalGiB >= 11.5 && availGiB >= 4.0) {
-                    hexUsedRelaxedReserve = true;
-                }
                 double safeHexVramGiB = resolveSdHexagonMaxVramGiB(
                     totalGiB, availGiB, archCapGiB, 0, sessionDiv, sdHexagonTuningFallback
                 );
                 cmd.add("--max-vram");
                 cmd.add(String.format(Locale.US, "%.2f", safeHexVramGiB));
             }
-            if (hexUsedMultiHtpWithEviction || hexUsedRelaxedReserve) {
+            if (hexUsedMultiHtpWithEviction) {
                 sdHexagonTunedActive = true;
             }
 
@@ -12981,6 +12932,58 @@ public class KoraOnDevicePlugin extends Plugin {
         );
     }
 
+    static final long SD_HEXAGON_DIT_WORK_OVERHEAD_BYTES = 1_073_741_824L;
+    static final long SD_HEXAGON_DIT_VAE_MIN_HEADROOM_BYTES = 1_850_000_000L;
+    static final double SD_HEXAGON_SINGLE_HTP_AUTO_CAP_8G_GIB = 3.20;
+    static final double SD_HEXAGON_SINGLE_HTP_AUTO_CAP_12G_GIB = 3.80;
+    static final double SD_HEXAGON_SINGLE_HTP_AUTO_CAP_16G_GIB = 4.80;
+
+    static int resolveSdConditioningCacheSize(double availGiB, boolean isSafeOrCompat) {
+        if (isSafeOrCompat || (availGiB > 0.0 && availGiB < 4.5)) {
+            return 2;
+        }
+        return 4;
+    }
+
+    static String[] resolveSdVaeTilingPolicy(
+        String vaeTiling,
+        boolean useHexagon,
+        double availGiB,
+        long rawMemAvailBytes
+    ) {
+        final boolean explicitOn = "on".equalsIgnoreCase(vaeTiling);
+        final boolean explicitOff = "off".equalsIgnoreCase(vaeTiling);
+        if (explicitOff) {
+            return null;
+        }
+        if (useHexagon) {
+            final boolean autoProtectLowRam = availGiB > 0.0 && availGiB < 5.5;
+            if (!explicitOn && !autoProtectLowRam) {
+                return null;
+            }
+            if (availGiB > 0.0 && availGiB < 4.2) {
+                return new String[] { "512x512", "0.25" };
+            }
+            if (rawMemAvailBytes <= 0L || availGiB < 5.5) {
+                return new String[] { "768x768", "0.125" };
+            }
+            return new String[] { "1024x1024", "0.125" };
+        }
+        if (!explicitOn) {
+            return null;
+        }
+        if (availGiB >= 5.0) {
+            return new String[] { "1024x1024", "0.125" };
+        }
+        if (availGiB >= 3.8) {
+            return new String[] { "768x768", "0.125" };
+        }
+        if (rawMemAvailBytes <= 0L || availGiB >= 3.0) {
+            return new String[] { "544x544", "0.125" };
+        }
+        return new String[] { "512x512", "0.125" };
+    }
+
     static String resolveSdParamsBackendArg(
         boolean explicitDisableOffload,
         boolean explicitForceOffload,
@@ -12997,6 +13000,42 @@ public class KoraOnDevicePlugin extends Plugin {
         int hexagonArch,
         boolean hexagonResidentAllocFailed
     ) {
+        return resolveSdParamsBackendArg(
+            explicitDisableOffload,
+            explicitForceOffload,
+            useHexagon,
+            isSafeOrCompat,
+            isHexagonV81OrNewer,
+            totalWeightBytes,
+            ditPlusVaeBytes,
+            vaeWeightBytes,
+            rawMemAvailBytes,
+            allWeightsFitResident,
+            ditFitsResident,
+            vaeFitsResident,
+            hexagonArch,
+            hexagonResidentAllocFailed,
+            0L
+        );
+    }
+
+    static String resolveSdParamsBackendArg(
+        boolean explicitDisableOffload,
+        boolean explicitForceOffload,
+        boolean useHexagon,
+        boolean isSafeOrCompat,
+        boolean isHexagonV81OrNewer,
+        long totalWeightBytes,
+        long ditPlusVaeBytes,
+        long vaeWeightBytes,
+        long rawMemAvailBytes,
+        boolean allWeightsFitResident,
+        boolean ditFitsResident,
+        boolean vaeFitsResident,
+        int hexagonArch,
+        boolean hexagonResidentAllocFailed,
+        long htpEffectiveBudgetBytes
+    ) {
         if (explicitDisableOffload) {
             return "resident";
         }
@@ -13006,21 +13045,36 @@ public class KoraOnDevicePlugin extends Plugin {
                 return SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER;
             }
             final int effArch = hexagonArch > 0 ? hexagonArch : (isHexagonV81OrNewer ? 81 : 0);
+            final long effectiveBudgetBytes;
+            if (htpEffectiveBudgetBytes > 0L) {
+                effectiveBudgetBytes = htpEffectiveBudgetBytes;
+            } else {
+                final double estAvailGiB = rawMemAvailBytes > 0L
+                    ? (rawMemAvailBytes / (1024.0 * 1024.0 * 1024.0))
+                    : 0.0;
+                final double estTotalGiB = estAvailGiB >= 9.0 ? 16.0 : 12.0;
+                final double estArchCapGiB = effArch >= 81
+                    ? resolveSingleHtpAutoMaxVramCapGiB(estTotalGiB)
+                    : (effArch == 79 ? 3.60 : (effArch == 75 ? 2.80 : 2.50));
+                effectiveBudgetBytes = computeHexagonAutoBudgetBytes(
+                    estTotalGiB, estAvailGiB, estArchCapGiB, 0, false
+                );
+            }
+            final boolean exceedsHtpAutoBudget = primaryDitBytes > 0L
+                && effectiveBudgetBytes > 0L
+                && (primaryDitBytes + SD_HEXAGON_DIT_WORK_OVERHEAD_BYTES) > effectiveBudgetBytes;
+            final boolean insufficientDitVaeHeadroom = ditPlusVaeBytes > 0L
+                && rawMemAvailBytes < (ditPlusVaeBytes + SD_HEXAGON_DIT_VAE_MIN_HEADROOM_BYTES);
+
+            // Batch 15 (Local Dream): Never omit --params-backend (resident all) in Hexagon auto mode.
+            // Start at te=disk so text encoder buffers are freed immediately after conditioning,
+            // and downgrade directly to diffusion=disk,te=disk or full disk when htp_auto_budget or OS headroom is exceeded.
             if (effArch >= 81) {
-                if (totalWeightBytes > 0L
-                    && totalWeightBytes <= 5_800_000_000L
-                    && rawMemAvailBytes >= (totalWeightBytes + 1_650_000_000L)) {
-                    return "resident";
-                }
-                if (ditPlusVaeBytes > 0L
-                    && ditPlusVaeBytes <= 6_600_000_000L
-                    && rawMemAvailBytes >= (ditPlusVaeBytes + 1_400_000_000L)) {
+                if (!exceedsHtpAutoBudget
+                    && !insufficientDitVaeHeadroom
+                    && ditPlusVaeBytes > 0L
+                    && ditPlusVaeBytes <= 6_600_000_000L) {
                     return "te=disk";
-                }
-                if (primaryDitBytes > 0L
-                    && primaryDitBytes <= 6_200_000_000L
-                    && rawMemAvailBytes >= (primaryDitBytes + 1_050_000_000L)) {
-                    return "te=disk,vae=disk";
                 }
                 if (vaeWeightBytes > 0L
                     && vaeWeightBytes <= 1_300_000_000L
@@ -13029,22 +13083,13 @@ public class KoraOnDevicePlugin extends Plugin {
                 }
                 return SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER;
             }
-            // Batch 14: Hexagon v79 FastRPC/ION residency caps aligned for 3.3~4.0GB Q4_0 DiT stability
+            // Hexagon v79: enforce te=disk minimum baseline (no full resident) with Local Dream budget guard
             if (effArch == 79) {
-                if (totalWeightBytes > 0L
-                    && totalWeightBytes <= 3_200_000_000L
-                    && rawMemAvailBytes >= (totalWeightBytes + 1_600_000_000L)) {
-                    return "resident";
-                }
-                if (ditPlusVaeBytes > 0L
-                    && ditPlusVaeBytes <= 4_200_000_000L
-                    && rawMemAvailBytes >= (ditPlusVaeBytes + 1_450_000_000L)) {
+                if (!exceedsHtpAutoBudget
+                    && !insufficientDitVaeHeadroom
+                    && ditPlusVaeBytes > 0L
+                    && ditPlusVaeBytes <= 4_200_000_000L) {
                     return "te=disk";
-                }
-                if (primaryDitBytes > 0L
-                    && primaryDitBytes <= 4_000_000_000L
-                    && rawMemAvailBytes >= (primaryDitBytes + 1_200_000_000L)) {
-                    return "te=disk,vae=disk";
                 }
                 if (vaeWeightBytes > 0L
                     && vaeWeightBytes <= 1_100_000_000L
@@ -13053,22 +13098,13 @@ public class KoraOnDevicePlugin extends Plugin {
                 }
                 return SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER;
             }
-            // OPT-10: Hexagon v75 conservative FastRPC/ION contiguous buffer residency caps (< 2.7 GB)
+            // Hexagon v75: enforce te=disk minimum baseline (no full resident) with conservative ION caps
             if (effArch == 75) {
-                if (totalWeightBytes > 0L
-                    && totalWeightBytes <= 2_300_000_000L
-                    && rawMemAvailBytes >= (totalWeightBytes + 1_900_000_000L)) {
-                    return "resident";
-                }
-                if (ditPlusVaeBytes > 0L
-                    && ditPlusVaeBytes <= 2_600_000_000L
-                    && rawMemAvailBytes >= (ditPlusVaeBytes + 1_700_000_000L)) {
+                if (!exceedsHtpAutoBudget
+                    && !insufficientDitVaeHeadroom
+                    && ditPlusVaeBytes > 0L
+                    && ditPlusVaeBytes <= 2_600_000_000L) {
                     return "te=disk";
-                }
-                if (primaryDitBytes > 0L
-                    && primaryDitBytes <= 2_500_000_000L
-                    && rawMemAvailBytes >= (primaryDitBytes + 1_500_000_000L)) {
-                    return "te=disk,vae=disk";
                 }
                 if (vaeWeightBytes > 0L
                     && vaeWeightBytes <= 800_000_000L
@@ -13893,14 +13929,37 @@ public class KoraOnDevicePlugin extends Plugin {
     private static volatile String lastSdHexagonDiagLine = "";
     private static volatile String lastSdHexagonReserveDiagLine = "";
 
+    static double resolveSingleHtpAutoMaxVramCapGiB(double totalGiB) {
+        if (totalGiB >= 15.0) {
+            return SD_HEXAGON_SINGLE_HTP_AUTO_CAP_16G_GIB;
+        }
+        if (totalGiB >= 11.5) {
+            return SD_HEXAGON_SINGLE_HTP_AUTO_CAP_12G_GIB;
+        }
+        return SD_HEXAGON_SINGLE_HTP_AUTO_CAP_8G_GIB;
+    }
+
+    static long computeHexagonAutoBudgetBytes(
+        double totalGiB,
+        double availGiB,
+        double archCapGiB,
+        int vramBudgetMb,
+        boolean hexagonTuningFallback
+    ) {
+        double singleHtpBudgetGiB = resolveSdHexagonMaxVramGiB(
+            totalGiB, availGiB, archCapGiB, vramBudgetMb, 1, hexagonTuningFallback
+        );
+        return Math.round(singleHtpBudgetGiB * 1024.0 * 1024.0 * 1024.0);
+    }
+
     static double resolveSdHexagonReserveGiB(double totalGiB, double availGiB, boolean hexagonTuningFallback) {
         final double reserveGiB;
         final String tier;
-        if (!hexagonTuningFallback && totalGiB >= 11.5 && availGiB >= 4.0) {
-            reserveGiB = availGiB >= 7.0 ? 1.00 : (availGiB >= 5.5 ? 1.15 : 1.45);
-            tier = "relaxed";
+        if (!hexagonTuningFallback && totalGiB >= 11.5) {
+            reserveGiB = availGiB >= 7.0 ? 1.85 : (availGiB >= 5.5 ? 2.00 : 2.25);
+            tier = "conservative_12g";
         } else {
-            reserveGiB = availGiB >= 5.5 ? 1.30 : (availGiB >= 4.0 ? 1.55 : 1.90);
+            reserveGiB = availGiB >= 7.0 ? 2.10 : (availGiB >= 5.5 ? 2.30 : 2.50);
             tier = hexagonTuningFallback ? "fallback_conservative" : "conservative";
         }
         final String reserveLine = String.format(
@@ -13952,7 +14011,11 @@ public class KoraOnDevicePlugin extends Plugin {
         if (vramBudgetMb > 0) {
             return perSessionHeadroom;
         }
-        return Math.max(1.0, Math.min(perSessionHeadroom, archCapGiB));
+        double effectiveCapGiB = archCapGiB;
+        if (sessionCount <= 1) {
+            effectiveCapGiB = Math.min(effectiveCapGiB, resolveSingleHtpAutoMaxVramCapGiB(totalGiB));
+        }
+        return Math.max(1.0, Math.min(perSessionHeadroom, effectiveCapGiB));
     }
 
     static boolean isTeOnlyDiskParamsBackend(String paramsBackendArg) {
@@ -13968,13 +14031,9 @@ public class KoraOnDevicePlugin extends Plugin {
         double availGiB,
         String paramsBackendArg
     ) {
-        return !hexagonTuningFallback
-            && !hexagonResidentAllocFailed
-            && !isSafeOrCompat
-            && inferredHexArch >= 81
-            && totalGiB >= 11.5
-            && availGiB >= 6.5
-            && ("resident".equals(paramsBackendArg) || isTeOnlyDiskParamsBackend(paramsBackendArg));
+        // Batch 15 (Layla / l3utterfly ggml opt_hostbuf = false): Keep GGML_HEXAGON_HOSTBUF=0 by default
+        // to avoid v81 prefetch overwrite and ION/FastRPC corruption under single-HTP0 streaming.
+        return false;
     }
 
     static List<String> resolveEffectiveSdHtpDevices(
@@ -13989,8 +14048,10 @@ public class KoraOnDevicePlugin extends Plugin {
         boolean hexagonResidentAllocFailed
     ) {
         double defaultArchCapGiB = inferredHexArch >= 81
-            ? (totalGiB >= 11.5 ? 7.5 : 6.5)
-            : (inferredHexArch == 79 ? (totalGiB >= 11.5 ? 4.2 : 3.6) : (inferredHexArch == 75 ? 2.8 : 2.5));
+            ? resolveSingleHtpAutoMaxVramCapGiB(totalGiB)
+            : (inferredHexArch == 79
+                ? (totalGiB >= 15.0 ? 4.20 : (totalGiB >= 11.5 ? 3.60 : 3.00))
+                : (inferredHexArch == 75 ? 2.80 : 2.50));
         return resolveEffectiveSdHtpDevices(
             requestedList,
             physicalCdspCount,

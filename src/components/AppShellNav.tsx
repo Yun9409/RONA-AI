@@ -61,8 +61,6 @@ export function isCartridgeTabActive(
       return activeTab === 'locale';
     case 'builtin_media':
       return activeTab === 'media';
-    case 'builtin_voice_studio':
-      return activeTab === 'voice_studio';
     case 'custom_endpoint':
     case 'custom_webapp':
       return activeTab === 'pack' && activePackId === pack.id;

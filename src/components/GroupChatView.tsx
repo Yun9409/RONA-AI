@@ -1218,31 +1218,11 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
       speaker.voiceProfile?.quoteFilter && speaker.voiceProfile.quoteFilter !== 'inherit'
         ? speaker.voiceProfile.quoteFilter
         : groupVoiceCfg.quoteFilter;
-    const isGroupCustomVoiceChar =
-      speaker.voiceProfile?.mode === 'custom_voice' ||
-      Boolean(speaker.voiceProfile?.customVoiceSpeaker?.trim());
-    const isGroupOnDeviceZonosLikely =
-      isNativeAndroidApp() &&
-      !isGroupCustomVoiceChar &&
-      groupVoiceCfg.ttsProvider !== 'pc_qwen3_tts_clone' &&
-      groupVoiceCfg.ttsProvider !== 'pc_voxcpm2_tts' &&
-      (speaker.voiceProfile?.mode === 'cloned_voice' ||
-        Boolean(speaker.voiceProfile?.localVoiceBlobId) ||
-        groupVoiceCfg.ttsProvider === 'ondevice_voxcpm2_tts' ||
-        groupVoiceCfg.ttsProvider === 'ondevice_qwen3_tts_clone' ||
-        groupVoiceCfg.ttsProvider === 'ondevice_zonos3_clone' ||
-        groupVoiceCfg.ttsProvider === 'pc_zonos3_clone');
     const groupTtsSplitter = groupAutoReadTurn
       ? new KoreanStreamingSentenceSplitter({
           readNarration:
             speaker.voiceProfile?.readNarration ?? groupVoiceCfg.readNarrationByDefault,
           quoteFilter: groupEffectiveQuoteFilter,
-          ...(isGroupOnDeviceZonosLikely
-            ? {
-                maxChunkChars: 135,
-                minSentenceChars: Math.max(8, groupVoiceCfg.minStreamCharsBeforeTts || 30),
-              }
-            : {}),
         })
       : null;
     if (groupAutoReadTurn) {

@@ -116,12 +116,7 @@ export function buildMobileOnlySettingsPatch(
 
   const prevVoice = settings.voiceRouting ?? DEFAULT_KOREAN_VOICE_ROUTING;
   const mobileTtsProvider: TtsProviderChoice =
-    prevVoice.ttsProvider === 'elevenlabs_direct'
-      ? 'elevenlabs_direct'
-      : prevVoice.ttsProvider === 'pc_voxcpm2_tts' ||
-          prevVoice.ttsProvider === 'ondevice_voxcpm2_tts'
-        ? 'ondevice_voxcpm2_tts'
-        : 'ondevice_qwen3_tts_clone';
+    prevVoice.ttsProvider === 'browser_web_speech' ? 'browser_web_speech' : 'mlkit_system';
   const mobileSttProvider: SttProviderChoice =
     !prevVoice.sttProvider ||
     prevVoice.sttProvider === 'auto_korean_best' ||
@@ -183,27 +178,17 @@ export function buildUnifiedAuxRoutingPatch(
 
 export function buildKoreanOptimalVoicePatch(
   settings: EngineSettings,
-  opts?: { preferVoxCpm2?: boolean }
+  _opts?: { preferVoxCpm2?: boolean }
 ): Partial<EngineSettings> {
   const prevVoice = settings.voiceRouting ?? DEFAULT_KOREAN_VOICE_ROUTING;
   const usePc = hasPcServerConfigured(settings) && !isExternalCloudApiLlm(settings);
-  const preferVox =
-    opts?.preferVoxCpm2 === true ||
-    prevVoice.ttsProvider === 'pc_voxcpm2_tts' ||
-    prevVoice.ttsProvider === 'ondevice_voxcpm2_tts';
   return {
     voiceRouting: {
       ...prevVoice,
       enabled: true,
       koreanLanguageLock: true,
       sttProvider: usePc ? 'pc_qwen3_asr' : 'ondevice_sherpa_zipformer_ko',
-      ttsProvider: usePc
-        ? preferVox
-          ? 'pc_voxcpm2_tts'
-          : 'pc_qwen3_tts_clone'
-        : preferVox
-          ? 'ondevice_voxcpm2_tts'
-          : 'ondevice_qwen3_tts_clone',
+      ttsProvider: 'mlkit_system',
       supertonicSteps: Math.max(4, Math.min(12, prevVoice.supertonicSteps || 6)),
     },
   };

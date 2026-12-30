@@ -255,9 +255,11 @@ describe('Batch 14.1 (RONA-AI): Hexagon single-HTP0 recovery escalation & mobile
     assert.match(javaSrc, /resolveStagedHiresUpscalersDir\(/);
   });
 
-  it('3. Android build.gradle version bumped to 1.0.397 / versionCode 497', () => {
+  it('3. Android build.gradle version is at least 1.0.397 / versionCode 497', () => {
     const gradle = readNorm('android/app/build.gradle');
-    assert.match(gradle, /koraVersionCode'\)\s*\?:\s*'497'/);
-    assert.match(gradle, /koraVersionName'\)\s*\?:\s*'1\.0\.397'/);
+    const codeMatch = gradle.match(/koraVersionCode'\)\s*\?:\s*'(\d+)'/);
+    const nameMatch = gradle.match(/koraVersionName'\)\s*\?:\s*'1\.0\.(\d+)'/);
+    assert.ok(codeMatch && Number(codeMatch[1]) >= 497);
+    assert.ok(nameMatch && Number(nameMatch[1]) >= 397);
   });
 });

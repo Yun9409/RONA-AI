@@ -490,6 +490,117 @@ public class KoraSdPerformancePolicyTest {
         }
     }
 
+    @Test
+    public void batch142WeightTypePatternUsesLookaheadForHyphenatedQuantFilenames() {
+        assertEquals(
+            "q4_0",
+            KoraOnDevicePlugin.inferSdWeightTypeDiag(
+                "",
+                "/vault/MiaoMiao Harem _MOSS_1.1_FP16-q4_0.gguf",
+                ""
+            )
+        );
+        assertEquals(
+            "q8_0",
+            KoraOnDevicePlugin.inferSdWeightTypeDiag(
+                "",
+                "/vault/MOSS_1.1_FP16-q8_0.gguf",
+                ""
+            )
+        );
+        assertEquals(
+            "q4_K_M",
+            KoraOnDevicePlugin.inferSdWeightTypeDiag(
+                "",
+                "/vault/flux_bf16-q4_k_m.gguf",
+                ""
+            )
+        );
+        assertEquals(
+            "fp16",
+            KoraOnDevicePlugin.inferSdWeightTypeDiag(
+                "",
+                "/vault/model_FP16.safetensors",
+                ""
+            )
+        );
+    }
+
+    @Test
+    public void batch142HexagonTeCpuPromotionAndFloorConditionLoopBlocking() {
+        // Text encoder larger than single HTP0 headroom -> auto-promote to te=CPU
+        long teFourPointTwoGiB = Math.round(4.2 * 1024.0 * 1024.0 * 1024.0);
+        long smallClipBytes = 250_000_000L;
+        assertTrue(KoraOnDevicePlugin.shouldOffloadHexagonTextEncoderToCpu("default", teFourPointTwoGiB, 4.5, false));
+        assertFalse(KoraOnDevicePlugin.shouldOffloadHexagonTextEncoderToCpu("default", smallClipBytes, 4.5, false));
+        assertTrue(KoraOnDevicePlugin.shouldOffloadHexagonTextEncoderToCpu("off", smallClipBytes, 4.5, true));
+        assertTrue(KoraOnDevicePlugin.shouldOffloadHexagonTextEncoderToCpu("on", smallClipBytes, 8.0, false));
+
+        // 1) Not yet at floor (te=disk, batchedCfg=on) with "generate_image returned no results" -> single HTP + disk + unbatched + te=CPU
+        KoraOnDevicePlugin.HexagonRecoveryFlags initialRecovery =
+            KoraOnDevicePlugin.resolveHexagonSingleHtpRecoveryFlags(
+                1,
+                "generate_image returned no results",
+                "",
+                "default",
+                "te=disk",
+                true,
+                false,
+                false,
+                "HTP0",
+                false
+            );
+        assertEquals(KoraOnDevicePlugin.HexagonRecoveryAction.RELAUNCH_SINGLE_HTP, initialRecovery.action);
+        assertTrue(initialRecovery.teOnCpuFallback);
+        assertEquals("CPU", initialRecovery.targetTeLoc);
+        assertEquals(KoraOnDevicePlugin.SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER, initialRecovery.targetParamsBackendArg);
+        assertEquals("off", initialRecovery.targetBatchedCfg);
+
+        // 2) Already at floor (single HTP0 + all disk + batchedCfg=off) with te=HTP0 -> promote to te=CPU once
+        KoraOnDevicePlugin.HexagonRecoveryFlags tePromoteRecovery =
+            KoraOnDevicePlugin.resolveHexagonSingleHtpRecoveryFlags(
+                1,
+                "cannot make enough memory available on HTP0",
+                "",
+                "default",
+                KoraOnDevicePlugin.SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER,
+                false,
+                true,
+                true,
+                "HTP0",
+                false
+            );
+        assertTrue(tePromoteRecovery.alreadyAtFloor);
+        assertEquals(KoraOnDevicePlugin.HexagonRecoveryAction.PROMOTE_TE_TO_CPU, tePromoteRecovery.action);
+        assertTrue(tePromoteRecovery.teOnCpuFallback);
+        assertEquals("CPU", tePromoteRecovery.targetTeLoc);
+
+        // 3) Already at floor AND te=CPU -> block duplicate Hexagon relaunch loop and switch to OpenCL/Vulkan fallback
+        KoraOnDevicePlugin.HexagonRecoveryFlags nonHexFallback =
+            KoraOnDevicePlugin.resolveHexagonSingleHtpRecoveryFlags(
+                1,
+                "generate_image returned no results",
+                "",
+                "default",
+                KoraOnDevicePlugin.SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER,
+                false,
+                true,
+                true,
+                "CPU",
+                true
+            );
+        assertTrue(nonHexFallback.alreadyAtFloor);
+        assertEquals(KoraOnDevicePlugin.HexagonRecoveryAction.FALLBACK_NON_HEXAGON, nonHexFallback.action);
+        assertEquals("CPU", nonHexFallback.targetTeLoc);
+
+        // 4) Qwen3-TTS cleanup guard skips its own preflight but runs for SD/LLM/trim
+        assertTrue(KoraOnDevicePlugin.shouldSkipQwen3TtsCleanupForReason("qwen3_tts:voxcpm2-q8"));
+        assertTrue(KoraOnDevicePlugin.shouldSkipQwen3TtsCleanupForReason("qwen3_tts_preflight"));
+        assertFalse(KoraOnDevicePlugin.shouldSkipQwen3TtsCleanupForReason("startSdServer"));
+        assertFalse(KoraOnDevicePlugin.shouldSkipQwen3TtsCleanupForReason("startLlamaServer"));
+        assertFalse(KoraOnDevicePlugin.shouldSkipQwen3TtsCleanupForReason("onTrimMemory(15)"));
+    }
+
     private static void deleteTestDir(File f) {
         if (f == null || !f.exists()) return;
         if (f.isDirectory() && !Files.isSymbolicLink(f.toPath())) {

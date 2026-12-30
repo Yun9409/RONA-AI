@@ -886,6 +886,7 @@ export async function registerConditionedVoice(params: {
   conditioned: ConditionedReferenceAudio;
   name: string;
   fileName: string;
+  localId?: string;
   characterId?: string;
   promptText?: string;
   elevenLabsVoiceId?: string;
@@ -900,7 +901,9 @@ export async function registerConditionedVoice(params: {
   pcEntry: PcVoiceBankEntry | null;
 }> {
   const now = Date.now();
-  const localId = `lv_${now.toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const explicitLocalId = typeof params.localId === 'string' ? params.localId.trim() : '';
+  const localId =
+    explicitLocalId || `lv_${now.toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   clearVoiceBankDeletion(localId);
   let pcEntry: PcVoiceBankEntry | null = null;
 
@@ -955,18 +958,46 @@ export async function registerConditionedVoice(params: {
   return { localRecord, pcEntry };
 }
 
+export const SERVER_VOICE_TOMBSTONE_CLOCK_SKEW_MS = 5 * 60 * 1000;
+export const SERVER_VOICE_TOMBSTONE_NEWLY_CREATED_GRACE_MS = 2 * 60 * 1000;
+
 export function findMatchingServerVoiceTombstone(
-  rec: Pick<LocalVoiceBankRecord, 'id' | 'pcVoiceBankId' | 'name' | 'elevenLabsVoiceId' | 'updatedAt'>,
-  tombstones: readonly PcVoiceBankTombstone[] | undefined
+  rec: Pick<LocalVoiceBankRecord, 'id' | 'pcVoiceBankId' | 'name' | 'elevenLabsVoiceId' | 'updatedAt'> & {
+    createdAt?: number;
+  },
+  tombstones: readonly (PcVoiceBankTombstone & { localId?: string })[] | undefined,
+  opts?: {
+    nowMs?: number;
+    clockSkewGraceMs?: number;
+    newlyCreatedGraceMs?: number;
+  }
 ): PcVoiceBankTombstone | null {
   if (!Array.isArray(tombstones) || tombstones.length === 0) return null;
+  const nowMs =
+    typeof opts?.nowMs === 'number' && Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
+  const clockSkewGraceMs =
+    typeof opts?.clockSkewGraceMs === 'number' && Number.isFinite(opts.clockSkewGraceMs)
+      ? Math.max(0, opts.clockSkewGraceMs)
+      : SERVER_VOICE_TOMBSTONE_CLOCK_SKEW_MS;
+  const newlyCreatedGraceMs =
+    typeof opts?.newlyCreatedGraceMs === 'number' && Number.isFinite(opts.newlyCreatedGraceMs)
+      ? Math.max(0, opts.newlyCreatedGraceMs)
+      : SERVER_VOICE_TOMBSTONE_NEWLY_CREATED_GRACE_MS;
+
   const localUpdatedAt =
     typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) ? rec.updatedAt : 0;
+  const localCreatedAt =
+    typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt)
+      ? rec.createdAt
+      : localUpdatedAt;
   const strippedId = rec.id.startsWith('pc_') ? rec.id.slice(3) : rec.id;
+
+  // 1) Exact ID / pcVoiceBankId / localId match
   for (const tomb of tombstones) {
     if (!tomb || !tomb.id) continue;
     if (
       (rec.pcVoiceBankId && tomb.id === rec.pcVoiceBankId) ||
+      (tomb.localId && tomb.localId === rec.id) ||
       tomb.id === rec.id ||
       tomb.id === strippedId
     ) {
@@ -975,16 +1006,48 @@ export function findMatchingServerVoiceTombstone(
       }
     }
   }
+
+  // 2) Name-based match: protect newly registered local voices and allow cross-device clock skew
+  const isNewlyCreated =
+    localCreatedAt > 0 &&
+    nowMs - localCreatedAt >= -clockSkewGraceMs &&
+    nowMs - localCreatedAt <= newlyCreatedGraceMs;
+  if (isNewlyCreated) {
+    return null;
+  }
+
   const normName = (rec.name || '').trim().toLowerCase();
   if (normName) {
     for (const tomb of tombstones) {
       if (!tomb || !tomb.name) continue;
+      if (rec.pcVoiceBankId && rec.pcVoiceBankId !== tomb.id) continue;
       const sameName = tomb.name.trim().toLowerCase() === normName;
+      if (!sameName) continue;
+      const bothHaveSameEl = Boolean(
+        rec.elevenLabsVoiceId &&
+          tomb.elevenLabsVoiceId &&
+          tomb.elevenLabsVoiceId === rec.elevenLabsVoiceId
+      );
+      if (bothHaveSameEl) {
+        if (!localUpdatedAt || tomb.deletedAt >= localUpdatedAt) {
+          return tomb;
+        }
+        continue;
+      }
       const sameEl =
         !rec.elevenLabsVoiceId ||
         !tomb.elevenLabsVoiceId ||
         tomb.elevenLabsVoiceId === rec.elevenLabsVoiceId;
-      if (sameName && sameEl && tomb.deletedAt >= localUpdatedAt) {
+      if (!sameEl) continue;
+      const sameLocalId = Boolean(tomb.localId && tomb.localId === rec.id);
+      if (sameLocalId) {
+        if (!localUpdatedAt || tomb.deletedAt >= localUpdatedAt) {
+          return tomb;
+        }
+        continue;
+      }
+      // Require sufficient time margin past cross-device clock skew before deleting by name alone
+      if (localUpdatedAt > 0 ? tomb.deletedAt >= localUpdatedAt + clockSkewGraceMs : true) {
         return tomb;
       }
     }

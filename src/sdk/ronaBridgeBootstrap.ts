@@ -248,9 +248,24 @@ export function buildRonaBootstrapScript(options: {
     });
   }
 
+  function cleanupGeneratedBlobCache() {
+    generatedBlobCache.forEach(function (_blob, url) {
+      try { URL.revokeObjectURL(url); } catch (_) {}
+    });
+    generatedBlobCache.clear();
+  }
+
+  function handleMemoryCleanupSignal() {
+    cleanupStalePreviewObjectUrls();
+    cleanupGeneratedBlobCache();
+  }
+
   try {
-    window.addEventListener('kora:memory-cleanup', cleanupStalePreviewObjectUrls);
-    window.addEventListener('pagehide', function () { cleanupAllPreviewObjectUrls(); });
+    window.addEventListener('kora:memory-cleanup', handleMemoryCleanupSignal);
+    window.addEventListener('pagehide', function () {
+      cleanupAllPreviewObjectUrls();
+      cleanupGeneratedBlobCache();
+    });
   } catch (_) {}
 
   var LONG_VOICE_RPC_METHODS = new Set([
@@ -596,6 +611,8 @@ export function buildRonaBootstrapScript(options: {
             d.payload.allowedOrigins.map(function (o) { return String(o || '').trim().toLowerCase(); }).filter(Boolean)
           );
         }
+      } else if (d.kind === 'memory_cleanup') {
+        handleMemoryCleanupSignal();
       } else if (d.kind === 'bus' && d.topic) {
         var env = { topic: d.topic, senderId: d.senderId || 'host', payload: d.payload };
         var exact = busListeners.get(d.topic);

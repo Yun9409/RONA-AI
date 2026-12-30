@@ -27,6 +27,14 @@ export interface VoiceRoutingConfig extends Omit<CoreVoiceRoutingConfig, 'ttsPro
   ttsProvider: TtsProviderChoice;
   /** Minimum streamed characters before auto-TTS starts speaking (default: 30) */
   minStreamCharsBeforeTts?: number;
+  /** Global fallback cloned PC voice bank ID when a character profile has no explicit voice IDs */
+  defaultClonedVoiceBankId?: string;
+  /** Global fallback cloned local IndexedDB voice blob ID when a character profile has no explicit voice IDs */
+  defaultClonedLocalVoiceBlobId?: string;
+  /** Global fallback cloned voice display name */
+  defaultClonedVoiceName?: string;
+  /** Global fallback cloned voice reference transcript */
+  defaultClonedPromptText?: string;
 }
 
 export interface SavedEngineCombo {

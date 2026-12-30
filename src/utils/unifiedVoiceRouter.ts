@@ -40,7 +40,9 @@ import {
   encodeFloat32ToWav16BitMono,
   getLocalVoiceBlob,
   isVoiceBankDeleted,
+  listLocalVoiceBlobs,
   saveLocalVoiceBlob,
+  type LocalVoiceBankRecord,
 } from './elevenLabsAudioConditioner';
 import {
   fetchPcAudioStatus,
@@ -77,6 +79,9 @@ export interface VoiceRoutingEnvSnapshot {
   zonosStatus?: ZonosVoiceStatusResult | null;
   qwen3TtsStatus?: Qwen3TtsStatusResult | null;
   localVoiceElevenLabsId?: string;
+  recoveredLocalVoiceBlobId?: string;
+  recoveredVoiceBankId?: string;
+  recoveredPromptText?: string;
 }
 
 export interface ResolvedSttRoute {
@@ -237,12 +242,195 @@ export function getEffectiveVoiceRouting(settings: EngineSettings): VoiceRouting
     typeof raw?.minStreamCharsBeforeTts === 'number' && Number.isFinite(raw.minStreamCharsBeforeTts)
       ? Math.max(0, Math.min(400, Math.round(raw.minStreamCharsBeforeTts)))
       : 30;
+  const defaultClonedVoiceBankId =
+    typeof raw?.defaultClonedVoiceBankId === 'string' ? raw.defaultClonedVoiceBankId.trim() : '';
+  const defaultClonedLocalVoiceBlobId =
+    typeof raw?.defaultClonedLocalVoiceBlobId === 'string'
+      ? raw.defaultClonedLocalVoiceBlobId.trim()
+      : '';
+  const defaultClonedVoiceName =
+    typeof raw?.defaultClonedVoiceName === 'string' ? raw.defaultClonedVoiceName.trim() : '';
+  const defaultClonedPromptText =
+    typeof raw?.defaultClonedPromptText === 'string' ? raw.defaultClonedPromptText.trim() : '';
   return {
     ...sanitized,
     ttsProvider,
     elevenLabsModelId: normalizeElevenLabsModelIdV4(raw?.elevenLabsModelId || sanitized.elevenLabsModelId) as ElevenLabsModelChoice,
     minStreamCharsBeforeTts,
+    defaultClonedVoiceBankId,
+    defaultClonedLocalVoiceBlobId,
+    defaultClonedVoiceName,
+    defaultClonedPromptText,
   };
+}
+
+export interface ResolvedClonedVoiceReference {
+  voiceBankId?: string;
+  localVoiceBlobId?: string;
+  promptText?: string;
+  sampleLabel?: string;
+  hasClonedVoice: boolean;
+  usedGlobalDefault: boolean;
+}
+
+/**
+ * Shared cloned-voice reference resolution priority used identically by both
+ * Voice Studio preview speech and chat speech:
+ * 1) Character's explicit `voiceBankId` / `localVoiceBlobId`
+ * 2) Global default cloned voice (`VoiceRoutingConfig.defaultCloned*`) when character has no
+ *    per-character IDs and is NOT locked to `preset_voice`, `elevenlabs_direct`, or `custom_voice`
+ * 3) Recovered local voice blob IDs when supplied by local voice bank recovery
+ */
+export function resolveClonedVoiceReference(
+  cfg: VoiceRoutingConfig,
+  profile?: CharacterVoiceProfile,
+  env?: Pick<
+    VoiceRoutingEnvSnapshot,
+    'recoveredLocalVoiceBlobId' | 'recoveredVoiceBankId' | 'recoveredPromptText'
+  >
+): ResolvedClonedVoiceReference {
+  const mode = profile?.mode;
+  const isNonCloneLocked =
+    mode === 'preset_voice' ||
+    mode === 'elevenlabs_direct' ||
+    mode === 'custom_voice' ||
+    Boolean(profile?.customVoiceSpeaker?.trim() && mode !== 'cloned_voice');
+
+  const charVoiceBankId = profile?.voiceBankId?.trim() || undefined;
+  const charLocalVoiceBlobId = profile?.localVoiceBlobId?.trim() || undefined;
+
+  let voiceBankId = charVoiceBankId;
+  let localVoiceBlobId = charLocalVoiceBlobId;
+  let promptText = profile?.promptText?.trim() || undefined;
+  let sampleLabel = profile?.sampleLabel?.trim() || undefined;
+  let usedGlobalDefault = false;
+
+  if (!isNonCloneLocked && !voiceBankId && !localVoiceBlobId) {
+    const rawGlobalPc = cfg.defaultClonedVoiceBankId?.trim() || '';
+    const rawGlobalLocal = cfg.defaultClonedLocalVoiceBlobId?.trim() || '';
+    const validGlobalPc =
+      rawGlobalPc && !isVoiceBankDeleted(rawGlobalPc) && !isVoiceBankDeleted(`pc_${rawGlobalPc}`)
+        ? rawGlobalPc
+        : undefined;
+    const validGlobalLocal =
+      rawGlobalLocal && !isVoiceBankDeleted(rawGlobalLocal) ? rawGlobalLocal : undefined;
+    if (validGlobalPc || validGlobalLocal) {
+      voiceBankId = validGlobalPc;
+      localVoiceBlobId = validGlobalLocal;
+      if (!promptText) promptText = cfg.defaultClonedPromptText?.trim() || undefined;
+      if (!sampleLabel) sampleLabel = cfg.defaultClonedVoiceName?.trim() || undefined;
+      usedGlobalDefault = true;
+    }
+  }
+
+  if (!isNonCloneLocked) {
+    const recoveredLocalId = env?.recoveredLocalVoiceBlobId?.trim() || '';
+    if (!localVoiceBlobId && recoveredLocalId) {
+      localVoiceBlobId = recoveredLocalId;
+    }
+    const recoveredPcId = env?.recoveredVoiceBankId?.trim() || '';
+    if (!voiceBankId && recoveredPcId) {
+      voiceBankId = recoveredPcId;
+    }
+    const recoveredPrompt = env?.recoveredPromptText?.trim() || '';
+    if (!promptText && recoveredPrompt) {
+      promptText = recoveredPrompt;
+    }
+  }
+
+  const hasClonedVoice = Boolean(
+    !isNonCloneLocked && (mode === 'cloned_voice' || voiceBankId || localVoiceBlobId)
+  );
+
+  return {
+    voiceBankId,
+    localVoiceBlobId,
+    promptText,
+    sampleLabel,
+    hasClonedVoice,
+    usedGlobalDefault,
+  };
+}
+
+function hasUsableLocalVoiceAudio(rec: LocalVoiceBankRecord | null | undefined): boolean {
+  if (!rec) return false;
+  if (typeof rec.wavBase64 === 'string' && rec.wavBase64.trim().length > 0) return true;
+  if (typeof rec.vaultPath === 'string' && rec.vaultPath.trim().startsWith('/')) return true;
+  if (typeof rec.savedFilePath === 'string' && rec.savedFilePath.trim().startsWith('/')) return true;
+  return false;
+}
+
+export async function resolveRecoveredLocalVoiceBlob(params: {
+  localVoiceBlobId?: string;
+  voiceBankId?: string;
+  allowLatestFallback?: boolean;
+  getBlob?: (id: string) => Promise<LocalVoiceBankRecord | null>;
+  listBlobs?: () => Promise<LocalVoiceBankRecord[]>;
+}): Promise<LocalVoiceBankRecord | null> {
+  const cleanLocalId = (params.localVoiceBlobId || '').trim();
+  const cleanVoiceBankId = (params.voiceBankId || '').trim();
+  const getBlobFn = params.getBlob ?? getLocalVoiceBlob;
+  const listBlobsFn = params.listBlobs ?? listLocalVoiceBlobs;
+
+  let directFallback: LocalVoiceBankRecord | null = null;
+  if (cleanLocalId) {
+    const direct = await getBlobFn(cleanLocalId).catch(() => null);
+    if (direct && hasUsableLocalVoiceAudio(direct)) {
+      return direct;
+    }
+    if (direct && !isVoiceBankDeleted(direct.id)) {
+      directFallback = direct;
+    }
+  }
+
+  const allBlobs = await listBlobsFn().catch(() => [] as LocalVoiceBankRecord[]);
+  if (!Array.isArray(allBlobs) || allBlobs.length === 0) return directFallback;
+
+  const usable = allBlobs.filter(
+    (rec) =>
+      hasUsableLocalVoiceAudio(rec) &&
+      !isVoiceBankDeleted(rec.id) &&
+      !(rec.pcVoiceBankId && isVoiceBankDeleted(rec.pcVoiceBankId))
+  );
+  if (usable.length === 0) return directFallback;
+
+  if (cleanLocalId) {
+    const strippedLocal = cleanLocalId.startsWith('pc_') ? cleanLocalId.slice(3) : cleanLocalId;
+    const exactLocal = usable.find(
+      (rec) =>
+        rec.id === cleanLocalId ||
+        rec.id === strippedLocal ||
+        rec.id === `pc_${strippedLocal}` ||
+        rec.pcVoiceBankId === cleanLocalId ||
+        rec.pcVoiceBankId === strippedLocal
+    );
+    if (exactLocal) return exactLocal;
+  }
+
+  if (cleanVoiceBankId) {
+    const strippedPc = cleanVoiceBankId.startsWith('pc_')
+      ? cleanVoiceBankId.slice(3)
+      : cleanVoiceBankId;
+    const byPcId = usable.find(
+      (rec) =>
+        rec.pcVoiceBankId === cleanVoiceBankId ||
+        rec.pcVoiceBankId === strippedPc ||
+        rec.id === cleanVoiceBankId ||
+        rec.id === strippedPc ||
+        rec.id === `pc_${strippedPc}`
+    );
+    if (byPcId) return byPcId;
+  }
+
+  if (params.allowLatestFallback === false) {
+    return null;
+  }
+
+  const sorted = [...usable].sort(
+    (a, b) =>
+      Math.max(b.updatedAt || 0, b.createdAt || 0) - Math.max(a.updatedAt || 0, a.createdAt || 0)
+  );
+  return sorted[0] ?? null;
 }
 
 /**
@@ -533,11 +721,10 @@ export function resolveEffectiveTtsRoute(
           profile?.mode !== 'preset_voice'))
   );
 
-  const voiceBankId = profile?.voiceBankId?.trim() || undefined;
-  const localVoiceBlobId = profile?.localVoiceBlobId?.trim() || undefined;
-  const hasClonedVoice = Boolean(
-    profile?.mode === 'cloned_voice' || voiceBankId || localVoiceBlobId
-  );
+  const clonedRef = resolveClonedVoiceReference(cfg, profile, env);
+  const voiceBankId = clonedRef.voiceBankId;
+  const localVoiceBlobId = clonedRef.localVoiceBlobId;
+  const hasClonedVoice = clonedRef.hasClonedVoice;
   const supertonicSpeakerId =
     typeof profile?.supertonicSpeakerId === 'number'
       ? Math.max(0, Math.min(9, Math.round(profile.supertonicSpeakerId)))
@@ -570,7 +757,7 @@ export function resolveEffectiveTtsRoute(
     hasClonedVoice,
     voiceBankId,
     localVoiceBlobId,
-    promptText: profile?.promptText,
+    promptText: clonedRef.promptText,
     customVoiceSpeaker: hasCustomVoice ? customVoiceSpeaker : undefined,
     customVoiceInstruction: hasCustomVoice ? customVoiceInstruction : undefined,
     supertonicSpeakerId,
@@ -584,7 +771,7 @@ export function resolveEffectiveTtsRoute(
   };
 
   const voiceLabelName =
-    profile?.sampleLabel?.trim() ||
+    clonedRef.sampleLabel ||
     cfg.elevenLabsVoiceName?.trim() ||
     character?.name?.trim() ||
     '';
@@ -2171,7 +2358,28 @@ async function synthesizeAndPlaySingleText(
       }
     : character;
 
-  const localBlobId = effectiveCharacter?.voiceProfile?.localVoiceBlobId?.trim() || '';
+  const preClonedRef = resolveClonedVoiceReference(cfg, effectiveCharacter?.voiceProfile);
+  const localBlobId = preClonedRef.localVoiceBlobId || '';
+  const effectiveVoiceBankId = preClonedRef.voiceBankId || '';
+  const isNonCloneLockedMode =
+    effectiveCharacter?.voiceProfile?.mode === 'preset_voice' ||
+    effectiveCharacter?.voiceProfile?.mode === 'elevenlabs_direct' ||
+    effectiveCharacter?.voiceProfile?.mode === 'custom_voice' ||
+    Boolean(effectiveCharacter?.voiceProfile?.customVoiceSpeaker?.trim());
+  const isExplicitCloneProvider =
+    cfg.ttsProvider === 'ondevice_voxcpm2_tts' ||
+    cfg.ttsProvider === 'ondevice_qwen3_tts_clone' ||
+    cfg.ttsProvider === 'ondevice_zonos3_clone' ||
+    cfg.ttsProvider === 'pc_voxcpm2_tts' ||
+    cfg.ttsProvider === 'pc_qwen3_tts_clone' ||
+    cfg.ttsProvider === 'pc_zonos3_clone';
+  const shouldLookupLocalBlob =
+    !isNonCloneLockedMode &&
+    (Boolean(localBlobId) ||
+      Boolean(effectiveVoiceBankId) ||
+      preClonedRef.hasClonedVoice ||
+      isExplicitCloneProvider ||
+      cfg.ttsProvider === 'auto_korean_best');
 
   // 합성 시작 전 불필요한 상태 조회 대기를 줄이기 위해 현재 경로에 필요한 상태만 병렬 조회합니다.
   const explicitElevenLabs =
@@ -2181,7 +2389,7 @@ async function synthesizeAndPlaySingleText(
     !explicitElevenLabs &&
     (canUsePcAudioServerForTts(settings, cfg.ttsProvider) ||
       Boolean(
-        effectiveCharacter?.voiceProfile?.voiceBankId &&
+        effectiveVoiceBankId &&
           !localBlobId &&
           canUsePcAudioServerForTts(settings, 'auto_korean_best')
       ));
@@ -2211,10 +2419,19 @@ async function synthesizeAndPlaySingleText(
     needSherpaStatus ? getCachedSherpaVoiceStatus() : Promise.resolve(null),
     needZonosStatus ? getCachedZonosVoiceStatus() : Promise.resolve(null),
     needQwen3Status ? getCachedQwen3TtsStatus() : Promise.resolve(null),
-    localBlobId ? getLocalVoiceBlob(localBlobId).catch(() => null) : Promise.resolve(null),
+    shouldLookupLocalBlob
+      ? resolveRecoveredLocalVoiceBlob({
+          localVoiceBlobId: localBlobId || undefined,
+          voiceBankId: effectiveVoiceBankId || undefined,
+          allowLatestFallback: !isNonCloneLockedMode,
+        }).catch(() => null)
+      : Promise.resolve(null),
   ]);
 
   if (generation !== activePlaybackGeneration) return;
+  const shouldExposeRecoveredBlobToRoute = Boolean(
+    localBlob && (preClonedRef.hasClonedVoice || isExplicitCloneProvider)
+  );
   const baseResolved = resolveEffectiveTtsRoute(settings, effectiveCharacter, {
     isNativeAndroid: nativeAndroid,
     pcAudioStatus: pcStatus,
@@ -2222,6 +2439,13 @@ async function synthesizeAndPlaySingleText(
     zonosStatus,
     qwen3TtsStatus,
     localVoiceElevenLabsId: localBlob?.elevenLabsVoiceId?.trim() || undefined,
+    ...(shouldExposeRecoveredBlobToRoute
+      ? {
+          recoveredLocalVoiceBlobId: localBlob?.id,
+          recoveredVoiceBankId: localBlob?.pcVoiceBankId,
+          recoveredPromptText: localBlob?.promptText,
+        }
+      : {}),
   });
 
   const modulation = resolveEmotionVoiceModulation({
@@ -2401,13 +2625,20 @@ async function synthesizeAndPlaySingleText(
         initialIsVoxCpm2: isVoxCpm2,
         qwen3TtsStatus,
       }).isVoxCpm2;
-      const voiceKey = resolved.localVoiceBlobId || resolved.voiceBankId || character?.id || 'default_voice';
-      const refBase64 = localBlob?.wavBase64 || '';
+      const voiceKey =
+        resolved.localVoiceBlobId ||
+        localBlob?.id ||
+        resolved.voiceBankId ||
+        character?.id ||
+        'default_voice';
+      const refBase64 = localBlob?.wavBase64?.trim() || '';
       const refUpdatedAt = localBlob?.updatedAt ?? 0;
-      const verifiedVaultPath = isVerifiedAbsoluteNativePath(localBlob?.vaultPath) ? localBlob.vaultPath : '';
+      const verifiedVaultPath = isVerifiedAbsoluteNativePath(localBlob?.vaultPath)
+        ? localBlob!.vaultPath!.trim()
+        : '';
       const inMemCachedPath = getCachedNativeQwen3RefPath(voiceKey, refUpdatedAt, refBase64.length);
       const absSavedPath = isVerifiedAbsoluteNativePath(localBlob?.savedFilePath)
-        ? localBlob.savedFilePath
+        ? localBlob!.savedFilePath!.trim()
         : '';
       let cachedRefPath = verifiedVaultPath || inMemCachedPath || absSavedPath;
       let nativeRefCached = Boolean(cachedRefPath);

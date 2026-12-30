@@ -1811,6 +1811,7 @@ export async function handleDomainExtensionRpc(
           registered = await registerConditionedVoice({
             settings,
             conditioned,
+            localId: preassignedVoiceId,
             name: String(params.name || '새 보이스'),
             fileName: safeWavName,
             promptText: typeof params.promptText === 'string' ? params.promptText : '',
@@ -2401,10 +2402,15 @@ export async function handleDomainExtensionRpc(
       }
 
       case 'voice.getRouting': {
+        const eff = getEffectiveVoiceRouting(settings);
         return {
           handled: true,
           result: {
-            ...getEffectiveVoiceRouting(settings),
+            ...eff,
+            defaultClonedVoiceBankId: eff.defaultClonedVoiceBankId || '',
+            defaultClonedLocalVoiceBlobId: eff.defaultClonedLocalVoiceBlobId || '',
+            defaultClonedVoiceName: eff.defaultClonedVoiceName || '',
+            defaultClonedPromptText: eff.defaultClonedPromptText || '',
             elevenLabsAudioTagsEnabled: settings.elevenLabsAudioTagsEnabled !== false,
             ...(typeof settings.elevenLabsStability === 'number'
               ? { elevenLabsStability: settings.elevenLabsStability }
@@ -2426,6 +2432,38 @@ export async function handleDomainExtensionRpc(
           ...DEFAULT_KOREAN_VOICE_ROUTING,
           ...cur,
           ...(params as Partial<VoiceRoutingConfig>),
+          ...(rawPatch.defaultClonedVoiceBankId !== undefined
+            ? {
+                defaultClonedVoiceBankId:
+                  typeof rawPatch.defaultClonedVoiceBankId === 'string'
+                    ? rawPatch.defaultClonedVoiceBankId.trim()
+                    : '',
+              }
+            : {}),
+          ...(rawPatch.defaultClonedLocalVoiceBlobId !== undefined
+            ? {
+                defaultClonedLocalVoiceBlobId:
+                  typeof rawPatch.defaultClonedLocalVoiceBlobId === 'string'
+                    ? rawPatch.defaultClonedLocalVoiceBlobId.trim()
+                    : '',
+              }
+            : {}),
+          ...(rawPatch.defaultClonedVoiceName !== undefined
+            ? {
+                defaultClonedVoiceName:
+                  typeof rawPatch.defaultClonedVoiceName === 'string'
+                    ? rawPatch.defaultClonedVoiceName.trim()
+                    : '',
+              }
+            : {}),
+          ...(rawPatch.defaultClonedPromptText !== undefined
+            ? {
+                defaultClonedPromptText:
+                  typeof rawPatch.defaultClonedPromptText === 'string'
+                    ? rawPatch.defaultClonedPromptText.trim()
+                    : '',
+              }
+            : {}),
           ...(rawPatch.elevenLabsModelId !== undefined
             ? {
                 elevenLabsModelId: normalizeElevenLabsModelIdV4(

@@ -693,7 +693,7 @@ const APP_TITLES: Record<Exclude<AppTab, 'pack'>, string> = {
   settings: '설정',
 };
 
-const MAX_KEEP_ALIVE_STACK = 10;
+const MAX_KEEP_ALIVE_STACK = isDesktopApp() ? 6 : 4;
 
 const KeepAliveTabLayer: React.FC<{ active: boolean; children: React.ReactNode }> = ({
   active,
@@ -2492,6 +2492,40 @@ export default function App() {
 
     const onCleanup = (ev: Event) => {
       releaseDormantRisuSafely(ev.type === 'kora:engine-memory-trim');
+
+      // Prune dormant heavy tabs from keep-alive tabStack, keeping only 'home' and the active tab.
+      const curActiveTab: AppTab =
+        activeTabRef.current === 'models' ? 'settings' : activeTabRef.current;
+      const trimmedTabStack: AppTab[] =
+        curActiveTab === 'home' ? ['home'] : ['home', curActiveTab];
+      const prevTabStack = tabStackRef.current;
+      const tabStackChanged =
+        prevTabStack.length !== trimmedTabStack.length ||
+        prevTabStack.some((t, idx) => t !== trimmedTabStack[idx]);
+      if (tabStackChanged) {
+        tabStackRef.current = trimmedTabStack;
+        setTabStack(trimmedTabStack);
+      }
+
+      // Notify mounted mini-app iframes to release cached Blob ObjectURLs on memory cleanup.
+      if (ev.type === 'kora:memory-cleanup') {
+        try {
+          const iframes = document.querySelectorAll('iframe');
+          iframes.forEach((frame) => {
+            try {
+              frame.contentWindow?.postMessage(
+                { __ronaEvent: true, kind: 'memory_cleanup' },
+                '*'
+              );
+            } catch {
+              // Ignore cross-origin or detached iframe errors
+            }
+          });
+        } catch {
+          // Ignore DOM query errors
+        }
+      }
+
       setCharacters((prev) => {
         const keepId =
           activeTab === 'chat' || activeTab === 'workshop' || activeTab === 'asset_studio'

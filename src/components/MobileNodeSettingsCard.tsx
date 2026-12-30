@@ -12,8 +12,8 @@ import {
   Sparkles,
   Volume2,
 } from 'lucide-react';
-import type { EngineSettings } from '../types/studio';
-import { desktopSpeakText, isDesktopApp } from '../utils/desktopBridgeAdapter';
+import type { CharacterCard, EngineSettings } from '../types/studio';
+import { isDesktopApp } from '../utils/desktopBridgeAdapter';
 import { resolvePcServerBase } from '../utils/pcServerClient';
 import {
   fetchMobileNodeModels,
@@ -32,6 +32,7 @@ import { speakWithUnifiedTts } from '../utils/unifiedVoiceRouter';
 interface MobileNodeSettingsCardProps {
   settings: EngineSettings;
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
+  activeCharacter?: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile' | 'emotionVoiceSamples'> | null;
   open?: boolean;
   onOpenChange?: (next: boolean) => void;
 }
@@ -39,6 +40,7 @@ interface MobileNodeSettingsCardProps {
 export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
   settings,
   onUpdateSettings,
+  activeCharacter,
   open,
   onOpenChange,
 }) => {
@@ -207,21 +209,29 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
 
   const handleTestTts = async () => {
     setBusy('tts');
+    setNotice(null);
     try {
       await speakWithUnifiedTts({
         itemId: 'pc-audio-test',
         text: '안녕하세요, 한국어 음성 출력이 정상적으로 준비되었습니다.',
         settings,
+        character: activeCharacter ?? null,
+        isPreviewSample: true,
       });
       setNotice({
         kind: 'ok',
-        text: '한국어 음성 출력 테스트를 재생했습니다.',
+        text: activeCharacter?.name
+          ? `${activeCharacter.name} 목소리로 한국어 음성 테스트를 재생했습니다.`
+          : '한국어 음성 출력 테스트를 재생했습니다.',
       });
-    } catch {
-      const res = await desktopSpeakText(settings, '안녕하세요, 한국어 음성 출력 테스트입니다.', { lang: 'ko-KR' });
+    } catch (err) {
+      const reason =
+        err instanceof Error && err.message.trim()
+          ? err.message.trim()
+          : '음성 출력을 실행하지 못했습니다. 선택한 목소리와 음성 엔진 상태를 확인해 주세요.';
       setNotice({
-        kind: res.ok ? 'ok' : 'err',
-        text: res.ok ? '한국어 음성 출력 테스트를 재생했습니다.' : '음성 출력을 실행할 수 없습니다.',
+        kind: 'err',
+        text: reason,
       });
     } finally {
       setBusy(null);

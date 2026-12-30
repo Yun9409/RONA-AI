@@ -49,11 +49,21 @@ import {
   type SensitiveOutfitMoodPreset,
 } from '../utils/emotionEngine';
 import {
+  ASSET_STUDIO_DEFAULT_NEGATIVE_PROMPT,
   buildAssetStudioAiFillMessages,
   buildAssetStudioTemplate,
+  clearSharedAssetStudioPrompts,
+  loadCharBasePromptDraft,
+  loadSharedAssetStudioPrompts,
   mergeAssetStudioTemplateIntoState,
+  mergeSharedCustomEmotionsWithCharacter,
+  mergeSharedScenesWithCharacterAssets,
   normalizeAssetStudioSceneKey,
   parseAndNormalizeAssetStudioTemplate,
+  runAssetBatchQueueWithRetry,
+  saveCharBasePromptDraft,
+  saveSharedAssetStudioPrompts,
+  type AssetBatchFailureItem,
   type AssetStudioAiScope,
   type AssetStudioImportScope,
   type AssetStudioSceneTemplateItem,
@@ -313,20 +323,31 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     };
   }, [isActive, selectedCharId, onHydrateCharacterMedia]);
 
+  const [initialSharedPrompts] = useState(() => loadSharedAssetStudioPrompts());
+
   const [appearancePrompt, setAppearancePrompt] = useState('');
   const [outfitPrompt, setOutfitPrompt] = useState('');
+  const hydratedBaseCharIdRef = useRef<string | null>(null);
+  const skipNextSharedSaveRef = useRef<boolean>(false);
   const [negativePrompt, setNegativePrompt] = useState(
-    () => settings.imgNegativePrompt || 'lowres, bad anatomy, extra fingers, text, watermark, blurry'
+    () =>
+      initialSharedPrompts?.negativePrompt ??
+      settings.imgNegativePrompt ??
+      ASSET_STUDIO_DEFAULT_NEGATIVE_PROMPT
   );
 
   // Seed lock (default ON) & img2img reference consistency
-  const [seedLocked, setSeedLocked] = useState(true);
+  const [seedLocked, setSeedLocked] = useState<boolean>(
+    () => initialSharedPrompts?.seedLocked ?? true
+  );
   const [seedValue, setSeedValue] = useState<number>(() =>
     settings.imgSeed && settings.imgSeed > 0 ? settings.imgSeed : generateRandomSeed()
   );
   const [useRefImage, setUseRefImage] = useState(false);
   const [customRefImage, setCustomRefImage] = useState<string>('');
-  const [denoisingStrength, setDenoisingStrength] = useState<number>(0.55);
+  const [denoisingStrength, setDenoisingStrength] = useState<number>(
+    () => initialSharedPrompts?.denoisingStrength ?? 0.55
+  );
   const [saveToGalleryOnGenerate, setSaveToGalleryOnGenerate] = useState<boolean>(() =>
     loadSaveToGalleryPref()
   );
@@ -346,20 +367,34 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   }, []);
 
   // Quick presets & selected emotion keys
-  const [presetMode, setPresetMode] = useState<BundlePresetMode>('core6');
-  const [selectedKeys, setSelectedKeys] = useState<string[]>(() => [...CORE_6_EMOTION_KEYS]);
-  const [tagOverrides, setTagOverrides] = useState<Record<string, string>>({});
+  const [presetMode, setPresetMode] = useState<BundlePresetMode>(
+    () => initialSharedPrompts?.presetMode ?? 'core6'
+  );
+  const [selectedKeys, setSelectedKeys] = useState<string[]>(() =>
+    initialSharedPrompts && initialSharedPrompts.selectedKeys.length > 0
+      ? [...initialSharedPrompts.selectedKeys]
+      : [...CORE_6_EMOTION_KEYS]
+  );
+  const [tagOverrides, setTagOverrides] = useState<Record<string, string>>(
+    () => ({ ...(initialSharedPrompts?.tagOverrides || {}) })
+  );
 
   // Custom emotions added by user or already saved on character
-  const [customEmotions, setCustomEmotions] = useState<CustomEmotionEntry[]>([]);
+  const [customEmotions, setCustomEmotions] = useState<CustomEmotionEntry[]>(
+    () => [...(initialSharedPrompts?.customEmotions || [])]
+  );
   const [addingCustomOpen, setAddingCustomOpen] = useState(false);
   const [newCustomKey, setNewCustomKey] = useState('');
   const [newCustomLabel, setNewCustomLabel] = useState('');
   const [newCustomTags, setNewCustomTags] = useState('');
 
   // Sensitive-only outfit/mood variation state
-  const [moodPresetId, setMoodPresetId] = useState<SensitiveOutfitMoodPreset['id']>('default');
-  const [customMoodTags, setCustomMoodTags] = useState('');
+  const [moodPresetId, setMoodPresetId] = useState<SensitiveOutfitMoodPreset['id']>(
+    () => initialSharedPrompts?.moodPresetId ?? 'default'
+  );
+  const [customMoodTags, setCustomMoodTags] = useState<string>(
+    () => initialSharedPrompts?.customMoodTags ?? ''
+  );
 
   // Queue & per-cut status
   const [queueState, setQueueState] = useState<QueueProgressState>({
@@ -372,6 +407,9 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     statusText: '',
     completedCount: 0,
   });
+  const [failedExpressionItems, setFailedExpressionItems] = useState<AssetBatchFailureItem[]>([]);
+  const [failedSceneItems, setFailedSceneItems] = useState<AssetBatchFailureItem[]>([]);
+  const [resetSharedConfirmOpen, setResetSharedConfirmOpen] = useState(false);
   const [regeneratingKey, setRegeneratingKey] = useState<string | null>(null);
   const [activeCutPreview, setActiveCutPreview] = useState<{
     key: string;
@@ -404,15 +442,23 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   const [jsonModalError, setJsonModalError] = useState<string | null>(null);
   const [jsonCopied, setJsonCopied] = useState(false);
   const [importScope, setImportScope] = useState<AssetStudioImportScope>('all');
-  const [normalAiRequest, setNormalAiRequest] = useState('');
-  const [extendedAiRequest, setExtendedAiRequest] = useState('');
-  const [sceneAiRequest, setSceneAiRequest] = useState('');
+  const [normalAiRequest, setNormalAiRequest] = useState(
+    () => initialSharedPrompts?.normalAiRequest ?? ''
+  );
+  const [extendedAiRequest, setExtendedAiRequest] = useState(
+    () => initialSharedPrompts?.extendedAiRequest ?? ''
+  );
+  const [sceneAiRequest, setSceneAiRequest] = useState(
+    () => initialSharedPrompts?.sceneAiRequest ?? ''
+  );
   const [aiFillingScope, setAiFillingScope] = useState<AssetStudioAiScope | null>(null);
   const aiAbortRef = useRef<AbortController | null>(null);
   const jsonFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Scene assets management state
-  const [sceneItems, setSceneItems] = useState<AssetStudioSceneTemplateItem[]>([]);
+  const [sceneItems, setSceneItems] = useState<AssetStudioSceneTemplateItem[]>(
+    () => (initialSharedPrompts?.sceneItems || []).map((sc) => ({ ...sc }))
+  );
   const [addingSceneOpen, setAddingSceneOpen] = useState(false);
   const [newSceneName, setNewSceneName] = useState('');
   const [newSceneLabel, setNewSceneLabel] = useState('');
@@ -431,6 +477,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
 
   useOverlayBackHandler(jsonModalOpen, () => setJsonModalOpen(false));
   useOverlayBackHandler(Boolean(deleteConfirmTarget), () => setDeleteConfirmTarget(null));
+  useOverlayBackHandler(resetSharedConfirmOpen, () => setResetSharedConfirmOpen(false));
 
   const showBottomToast = useCallback((message: string, isError = false) => {
     setBottomToast({ message, isError });
@@ -469,118 +516,109 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   const cutUploadInputRef = useRef<HTMLInputElement | null>(null);
   const pendingUploadKeyRef = useRef<string | null>(null);
 
-  // Auto-fill appearance & outfit base prompt when switching characters
+  // Persist shared prompt templates across characters & navigation (strictly excluding image dataUrls)
+  useEffect(() => {
+    if (skipNextSharedSaveRef.current) {
+      skipNextSharedSaveRef.current = false;
+      return;
+    }
+    saveSharedAssetStudioPrompts({
+      tagOverrides,
+      negativePrompt,
+      presetMode,
+      selectedKeys,
+      customEmotions,
+      moodPresetId,
+      customMoodTags,
+      sceneItems,
+      normalAiRequest,
+      extendedAiRequest,
+      sceneAiRequest,
+      seedLocked,
+      denoisingStrength,
+    });
+  }, [
+    tagOverrides,
+    negativePrompt,
+    presetMode,
+    selectedKeys,
+    customEmotions,
+    moodPresetId,
+    customMoodTags,
+    sceneItems,
+    normalAiRequest,
+    extendedAiRequest,
+    sceneAiRequest,
+    seedLocked,
+    denoisingStrength,
+  ]);
+
+  // Persist per-character appearance/outfit draft so leaving Asset Studio never loses edits
+  useEffect(() => {
+    if (!selectedChar?.id) return;
+    if (hydratedBaseCharIdRef.current !== selectedChar.id) return;
+    saveCharBasePromptDraft(selectedChar.id, {
+      appearancePrompt,
+      outfitPrompt,
+    });
+  }, [selectedChar?.id, appearancePrompt, outfitPrompt]);
+
+  // Hydrate character-specific base prompt draft & match character images onto shared prompt items
   useEffect(() => {
     setExpressionThumbs({});
     setSceneThumbs({});
     setImageAspectByKey({});
     setActiveCutPreview(null);
     setActiveScenePreview(null);
+    setFailedExpressionItems([]);
+    setFailedSceneItems([]);
     if (!selectedChar) {
+      hydratedBaseCharIdRef.current = null;
       setAppearancePrompt('');
       setOutfitPrompt('');
       return;
     }
-    const draft = buildCharacterBasePromptDraft(selectedChar);
-    setAppearancePrompt(draft.appearancePrompt);
-    setOutfitPrompt(draft.outfitPrompt);
+    const savedDraft = loadCharBasePromptDraft(selectedChar.id);
+    const baseDraft = savedDraft ?? buildCharacterBasePromptDraft(selectedChar);
+    hydratedBaseCharIdRef.current = selectedChar.id;
+    setAppearancePrompt(baseDraft.appearancePrompt);
+    setOutfitPrompt(baseDraft.outfitPrompt);
     setCustomRefImage('');
 
-    // Hydrate any custom emotion keys already saved on this character
-    const savedMap = selectedChar.expressionImages || {};
-    const builtinSet = new Set<string>([...BASE_13_EMOTION_KEYS, ...SENSITIVE_7_EMOTION_KEYS]);
-    const discoveredCustom: CustomEmotionEntry[] = [];
-    for (const [k, item] of Object.entries(savedMap)) {
-      const norm = normalizeEmotionKey(k);
-      if (!norm || builtinSet.has(norm)) continue;
-      discoveredCustom.push({
-        key: norm,
-        labelKo: item.label || norm,
-        tags: item.expressionTags || `${norm} expression`,
-      });
-    }
-    setCustomEmotions(discoveredCustom);
+    // Preserve shared custom emotion prompts; only append unknown custom keys from character
+    setCustomEmotions((prev) =>
+      mergeSharedCustomEmotionsWithCharacter(prev, selectedChar.expressionImages)
+    );
 
-    // Hydrate scene assets from character card assets
-    const initialScenes: AssetStudioSceneTemplateItem[] = [];
-    const seenKeys = new Set<string>();
-    for (const asset of selectedChar.assets || []) {
-      const k = normalizeAssetStudioSceneKey(asset.name || asset.alias || '');
-      if (!k || seenKeys.has(k)) continue;
-      seenKeys.add(k);
-      initialScenes.push({
-        key: k,
-        name: asset.name || k,
-        label: asset.alias || asset.name || k,
-        prompt: asset.prompt || '',
-        enabled: true,
-        ...(asset.dataUrl ? { dataUrl: asset.dataUrl } : {}),
-      });
-    }
-    setSceneItems(initialScenes);
+    // Preserve shared scene prompt texts; attach ONLY this character's saved asset dataUrls
+    setSceneItems((prev) => mergeSharedScenesWithCharacterAssets(prev, selectedChar.assets));
   }, [selectedChar?.id]);
 
   // Keep custom emotions synced when selectedChar.expressionImages hydrates asynchronously from IDB
   useEffect(() => {
     if (!selectedChar) return;
-    const savedMap = selectedChar.expressionImages || {};
-    const builtinSet = new Set<string>([...BASE_13_EMOTION_KEYS, ...SENSITIVE_7_EMOTION_KEYS]);
-    const discovered: CustomEmotionEntry[] = [];
-    for (const [k, item] of Object.entries(savedMap)) {
-      const norm = normalizeEmotionKey(k);
-      if (!norm || builtinSet.has(norm)) continue;
-      discovered.push({
-        key: norm,
-        labelKo: item.label || norm,
-        tags: item.expressionTags || `${norm} expression`,
-      });
-    }
-    if (discovered.length === 0) return;
     setCustomEmotions((prev) => {
-      const existingKeys = new Set(prev.map((e) => e.key));
-      const additions = discovered.filter((d) => !existingKeys.has(d.key));
-      return additions.length > 0 ? [...prev, ...additions] : prev;
+      const merged = mergeSharedCustomEmotionsWithCharacter(prev, selectedChar.expressionImages);
+      return merged.length === prev.length ? prev : merged;
     });
   }, [selectedChar?.id, selectedChar?.expressionImages]);
 
-  // Keep scene image dataUrls synced when selectedChar.assets hydrates from IDB
+  // Keep scene image dataUrls synced when selectedChar.assets hydrates from IDB (never overwrite shared prompts)
   useEffect(() => {
     if (!selectedChar) return;
     const assets = selectedChar.assets || [];
     if (assets.length === 0) return;
     setSceneItems((prev) => {
-      const prevMap = new Map(prev.map((item) => [item.key, item]));
-      let changed = false;
-      const next = [...prev];
-      for (const asset of assets) {
-        const k = normalizeAssetStudioSceneKey(asset.name || asset.alias || '');
-        if (!k) continue;
-        const existing = prevMap.get(k);
-        if (!existing) {
-          changed = true;
-          next.push({
-            key: k,
-            name: asset.name || k,
-            label: asset.alias || asset.name || k,
-            prompt: asset.prompt || '',
-            enabled: true,
-            ...(asset.dataUrl ? { dataUrl: asset.dataUrl } : {}),
-          });
-        } else if (asset.dataUrl && !existing.thumbnailDataUrl && existing.dataUrl !== asset.dataUrl) {
-          changed = true;
-          const idx = next.findIndex((x) => x.key === k);
-          if (idx >= 0) {
-            next[idx] = {
-              ...existing,
-              dataUrl: asset.dataUrl,
-              prompt: existing.prompt || asset.prompt || '',
-            };
-          }
-        }
+      const next = mergeSharedScenesWithCharacterAssets(prev, assets);
+      if (
+        next.length === prev.length &&
+        next.every((item, idx) => item.key === prev[idx]?.key && item.dataUrl === prev[idx]?.dataUrl)
+      ) {
+        return prev;
       }
-      return changed ? next : prev;
+      return next;
     });
-  }, [selectedChar?.assets, selectedChar]);
+  }, [selectedChar?.assets, selectedChar?.id]);
 
   // Lazily build lightweight thumbnails for existing high-res expression/scene images to limit GPU texture memory
   useEffect(() => {
@@ -702,12 +740,38 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   const getTagsForEmotion = useCallback(
     (key: string): string => {
       if (typeof tagOverrides[key] === 'string') return tagOverrides[key];
+      const customHit = customEmotions.find((c) => c.key === key);
+      if (customHit?.tags) return customHit.tags;
       const saved = selectedChar?.expressionImages?.[key]?.expressionTags;
       if (saved) return saved;
       return emotionByKey.get(key)?.defaultTags || `${key} expression`;
     },
-    [tagOverrides, selectedChar?.expressionImages, emotionByKey]
+    [tagOverrides, customEmotions, selectedChar?.expressionImages, emotionByKey]
   );
+
+  const executeResetSharedPrompts = useCallback(() => {
+    skipNextSharedSaveRef.current = true;
+    clearSharedAssetStudioPrompts();
+    setTagOverrides({});
+    setNegativePrompt(settings.imgNegativePrompt || ASSET_STUDIO_DEFAULT_NEGATIVE_PROMPT);
+    setPresetMode('core6');
+    setSelectedKeys([...CORE_6_EMOTION_KEYS]);
+    setCustomEmotions(
+      mergeSharedCustomEmotionsWithCharacter([], latestCharRef.current?.expressionImages)
+    );
+    setMoodPresetId('default');
+    setCustomMoodTags('');
+    setSceneItems(mergeSharedScenesWithCharacterAssets([], latestCharRef.current?.assets));
+    setNormalAiRequest('');
+    setExtendedAiRequest('');
+    setSceneAiRequest('');
+    setSeedLocked(true);
+    setDenoisingStrength(0.55);
+    setFailedExpressionItems([]);
+    setFailedSceneItems([]);
+    setErrorMsg(null);
+    setNotice('공용 프롬프트와 생성 옵션을 기본값으로 초기화했습니다.');
+  }, [settings.imgNegativePrompt]);
 
   const effectiveMoodTags = useMemo(() => {
     if (!showSensitive) return '';
@@ -1280,7 +1344,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     ]
   );
 
-  const handleRunBatchQueue = async () => {
+  const handleRunBatchQueue = async (overrideKeys?: string[]) => {
     if (!lanaInstalled) {
       setErrorMsg('표정 번들을 생성하려면 스토어에서 Lana를 먼저 설치해 주세요.');
       return;
@@ -1289,7 +1353,8 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
       setErrorMsg('먼저 캐릭터를 선택해 주세요.');
       return;
     }
-    const queueKeys = selectedKeys.filter((k) => emotionByKey.has(k));
+    const sourceKeys = Array.isArray(overrideKeys) && overrideKeys.length > 0 ? overrideKeys : selectedKeys;
+    const queueKeys = sourceKeys.filter((k) => emotionByKey.has(k));
     if (queueKeys.length === 0) {
       setErrorMsg('생성할 표정을 1개 이상 선택해 주세요.');
       return;
@@ -1301,69 +1366,94 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     abortedByUserRef.current = false;
     setErrorMsg(null);
     setNotice(null);
+    setFailedExpressionItems([]);
+
+    const batchTargets = queueKeys.map((key) => ({
+      key,
+      label: emotionByKey.get(key)?.shortLabelKo || key,
+    }));
 
     let completedCount = 0;
     try {
-      for (let i = 0; i < queueKeys.length; i += 1) {
-        if (controller.signal.aborted || abortedByUserRef.current) break;
-        const key = queueKeys[i];
-        const label = emotionByKey.get(key)?.shortLabelKo || key;
-        setQueueState({
-          running: true,
-          currentIndex: i + 1,
-          total: queueKeys.length,
-          currentKey: key,
-          currentLabel: label,
-          percent: 0,
-          statusText: `${i + 1}/${queueKeys.length} 생성 중 · ${label}`,
-          completedCount,
-        });
-
-        setActiveCutPreview({ key, dataUrl: '', percent: 0, phase: '생성 준비 중...' });
-        await runLanaSingleCut(key, controller.signal, (pct, phase, previewDataUrl) => {
+      const outcome = await runAssetBatchQueueWithRetry({
+        items: batchTargets,
+        signal: controller.signal,
+        isUserAborted: () => abortedByUserRef.current,
+        retryDelayMs: 1500,
+        maxRetries: 1,
+        runItem: async (item, i, attempt) => {
+          const retryPrefix = attempt > 0 ? '재시도 중 · ' : '생성 중 · ';
+          setQueueState({
+            running: true,
+            currentIndex: i + 1,
+            total: batchTargets.length,
+            currentKey: item.key,
+            currentLabel: item.label,
+            percent: 0,
+            statusText: `${i + 1}/${batchTargets.length} ${retryPrefix}${item.label}`,
+            completedCount,
+          });
+          setActiveCutPreview({
+            key: item.key,
+            dataUrl: '',
+            percent: 0,
+            phase: attempt > 0 ? '일시 오류로 재시도 중...' : '생성 준비 중...',
+          });
+          await runLanaSingleCut(item.key, controller.signal, (pct, phase, previewDataUrl) => {
+            setQueueState((prev) => ({
+              ...prev,
+              percent: pct,
+              statusText: `${i + 1}/${batchTargets.length} ${retryPrefix}${item.label}${pct > 0 ? ` (${pct}%)` : phase ? ` · ${phase}` : ''}`,
+            }));
+            setActiveCutPreview((prev) => ({
+              key: item.key,
+              dataUrl: previewDataUrl || (prev?.key === item.key ? prev.dataUrl : ''),
+              percent: pct,
+              phase,
+            }));
+          });
+        },
+        onRetry: (item, i) => {
           setQueueState((prev) => ({
             ...prev,
-            percent: pct,
-            statusText: `${i + 1}/${queueKeys.length} 생성 중 · ${label}${pct > 0 ? ` (${pct}%)` : phase ? ` · ${phase}` : ''}`,
+            percent: 0,
+            statusText: `${i + 1}/${batchTargets.length} 응답 지연 · 1.5초 후 자동 재시도 (${item.label})`,
           }));
-          setActiveCutPreview((prev) => ({
-            key,
-            dataUrl: previewDataUrl || (prev?.key === key ? prev.dataUrl : ''),
-            percent: pct,
-            phase,
-          }));
-        });
-        completedCount += 1;
-        setActiveCutPreview(null);
-        setQueueState((prev) => ({ ...prev, completedCount, percent: 100 }));
-      }
+          setActiveCutPreview({
+            key: item.key,
+            dataUrl: '',
+            percent: 0,
+            phase: '응답 지연으로 1.5초 후 자동 재시도 중...',
+          });
+        },
+        onItemSuccess: () => {
+          completedCount += 1;
+          setActiveCutPreview(null);
+          setQueueState((prev) => ({ ...prev, completedCount, percent: 100 }));
+        },
+        onItemFailure: () => {
+          setActiveCutPreview(null);
+        },
+      });
 
-      if (abortedByUserRef.current || controller.signal.aborted) {
+      setFailedExpressionItems(outcome.failedItems);
+
+      if (outcome.aborted) {
         setNotice(
-          completedCount > 0
-            ? `생성을 중단했습니다. 이미 완성된 ${completedCount}컷은 캐릭터 표정에 안전하게 보존되었습니다.`
+          outcome.completedCount > 0
+            ? `생성을 중단했습니다. 이미 완성된 ${outcome.completedCount}컷은 캐릭터 표정에 안전하게 보존되었습니다.`
             : '생성을 중단했습니다.'
+        );
+      } else if (outcome.failedItems.length > 0) {
+        const failedNames = outcome.failedItems.map((f) => f.label).join(', ');
+        setErrorMsg(
+          `완료 ${outcome.completedCount}컷 · 실패 ${outcome.failedItems.length}컷 (${failedNames}). 아래 버튼으로 실패한 표정만 다시 생성할 수 있습니다.`
         );
       } else {
         setNotice(
           saveToGalleryOnGenerate
-            ? `${selectedChar.name}의 표정 ${completedCount}컷을 캐릭터 전용 에셋과 갤러리에 자동 저장했습니다.`
-            : `${selectedChar.name}의 표정 ${completedCount}컷을 생성해 공방·채팅에 즉시 자동 연동했습니다.`
-        );
-      }
-    } catch (err) {
-      if ((err instanceof Error && err.name === 'AbortError') || abortedByUserRef.current) {
-        setNotice(
-          completedCount > 0
-            ? `생성을 중단했습니다. 이미 완성된 ${completedCount}컷은 그대로 보존되었습니다.`
-            : '생성을 중단했습니다.'
-        );
-      } else {
-        const msg = err instanceof Error ? err.message : '번들 생성 중 오류가 발생했습니다.';
-        setErrorMsg(
-          completedCount > 0
-            ? `${msg} (이미 완성된 ${completedCount}컷은 보존되었습니다.)`
-            : msg
+            ? `${selectedChar.name}의 표정 ${outcome.completedCount}컷을 캐릭터 전용 에셋과 갤러리에 자동 저장했습니다.`
+            : `${selectedChar.name}의 표정 ${outcome.completedCount}컷을 생성해 공방·채팅에 즉시 자동 연동했습니다.`
         );
       }
     } finally {
@@ -1681,12 +1771,15 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     }
   };
 
-  const handleRunSceneBatchQueue = async () => {
+  const handleRunSceneBatchQueue = async (overrideKeys?: string[]) => {
     if (!lanaInstalled) {
       setErrorMsg('장면 에셋을 생성하려면 스토어에서 Lana를 먼저 설치해 주세요.');
       return;
     }
-    const targets = sceneItems.filter((s) => s.enabled);
+    const targets =
+      Array.isArray(overrideKeys) && overrideKeys.length > 0
+        ? sceneItems.filter((s) => overrideKeys.includes(s.key))
+        : sceneItems.filter((s) => s.enabled);
     if (!selectedChar || targets.length === 0 || busy) {
       if (targets.length === 0) setErrorMsg('생성할 장면 에셋을 1개 이상 선택해 주세요.');
       return;
@@ -1697,36 +1790,63 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
     setSceneQueueRunning(true);
     setErrorMsg(null);
     setNotice(null);
-    let doneCount = 0;
+    setFailedSceneItems([]);
+
     try {
-      for (let i = 0; i < targets.length; i += 1) {
-        if (ctrl.signal.aborted || abortedByUserRef.current) break;
-        const sc = targets[i];
-        setGeneratingSceneKey(sc.key);
-        setActiveScenePreview({ key: sc.key, dataUrl: '', percent: 0, phase: '장면 생성 준비 중...' });
-        await runLanaSingleScene(sc, ctrl.signal, (pct, phase, previewDataUrl) => {
-          setActiveScenePreview((prev) => ({
-            key: sc.key,
-            dataUrl: previewDataUrl || (prev?.key === sc.key ? prev.dataUrl : ''),
-            percent: pct,
-            phase,
-          }));
-        });
-        setActiveScenePreview(null);
-        doneCount += 1;
-      }
-      setNotice(
-        abortedByUserRef.current || ctrl.signal.aborted
-          ? `장면 생성을 중단했습니다 · 완성된 ${doneCount}장 보존됨`
-          : saveToGalleryOnGenerate
-            ? `${selectedChar.name}의 장면 에셋 ${doneCount}장을 캐릭터 전용 에셋과 갤러리에 함께 저장했습니다.`
-            : `${selectedChar.name}의 장면 에셋 ${doneCount}장을 생성해 저장했습니다.`
-      );
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
-        setNotice(`장면 생성을 중단했습니다 · 완성된 ${doneCount}장 보존됨`);
+      const outcome = await runAssetBatchQueueWithRetry({
+        items: targets.map((sc) => ({ key: sc.key, label: sc.label, scene: sc })),
+        signal: ctrl.signal,
+        isUserAborted: () => abortedByUserRef.current,
+        retryDelayMs: 1500,
+        maxRetries: 1,
+        runItem: async (item, _idx, attempt) => {
+          setGeneratingSceneKey(item.key);
+          setActiveScenePreview({
+            key: item.key,
+            dataUrl: '',
+            percent: 0,
+            phase: attempt > 0 ? '일시 오류로 재시도 중...' : '장면 생성 준비 중...',
+          });
+          await runLanaSingleScene(item.scene, ctrl.signal, (pct, phase, previewDataUrl) => {
+            setActiveScenePreview((prev) => ({
+              key: item.key,
+              dataUrl: previewDataUrl || (prev?.key === item.key ? prev.dataUrl : ''),
+              percent: pct,
+              phase,
+            }));
+          });
+        },
+        onRetry: (item) => {
+          setActiveScenePreview({
+            key: item.key,
+            dataUrl: '',
+            percent: 0,
+            phase: '응답 지연으로 1.5초 후 자동 재시도 중...',
+          });
+        },
+        onItemSuccess: () => {
+          setActiveScenePreview(null);
+        },
+        onItemFailure: () => {
+          setActiveScenePreview(null);
+        },
+      });
+
+      setFailedSceneItems(outcome.failedItems);
+
+      if (outcome.aborted) {
+        setNotice(`장면 생성을 중단했습니다 · 완성된 ${outcome.completedCount}장 보존됨`);
+      } else if (outcome.failedItems.length > 0) {
+        const failedNames = outcome.failedItems.map((f) => f.label).join(', ');
+        setErrorMsg(
+          `장면 완료 ${outcome.completedCount}장 · 실패 ${outcome.failedItems.length}장 (${failedNames}). 실패한 장면만 다시 생성할 수 있습니다.`
+        );
       } else {
-        setErrorMsg(err instanceof Error ? err.message : '장면 에셋 일괄 생성에 실패했습니다.');
+        setNotice(
+          saveToGalleryOnGenerate
+            ? `${selectedChar.name}의 장면 에셋 ${outcome.completedCount}장을 캐릭터 전용 에셋과 갤러리에 함께 저장했습니다.`
+            : `${selectedChar.name}의 장면 에셋 ${outcome.completedCount}장을 생성해 저장했습니다.`
+        );
       }
     } finally {
       if (abortControllerRef.current === ctrl) abortControllerRef.current = null;
@@ -2063,7 +2183,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
 
       {/* Slim Header */}
       <header className="kora-header pt-[var(--safe-top)] px-3 sm:px-4 shrink-0 z-20">
-        <div className="h-[54px] max-w-6xl xl:max-w-[1320px] mx-auto flex items-center justify-between gap-2">
+        <div className="min-h-[56px] py-1.5 max-w-6xl xl:max-w-[1320px] mx-auto flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             {onBack && (
               <button
@@ -2087,13 +2207,23 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="asset-studio-reset-shared-btn"
+              disabled={busy}
+              onClick={() => setResetSharedConfirmOpen(true)}
+              className="kora-btn-glass kora-press min-h-[42px] px-3 rounded-xl text-xs font-semibold text-[var(--kora-danger)] border-[var(--kora-danger)]/30 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span>초기화</span>
+            </button>
             {lanaInstalled && onOpenLana && (
               <button
                 type="button"
                 onClick={onOpenLana}
-                className="kora-btn-glass h-8 px-2.5 rounded-lg text-xs font-medium text-[var(--kora-text)] inline-flex items-center gap-1"
+                className="kora-btn-glass kora-press min-h-[42px] px-3 rounded-xl text-xs font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
-                <Sparkles className="w-3.5 h-3.5 text-sky-500" />
+                <Sparkles className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                 <span>Lana 설정</span>
               </button>
             )}
@@ -2901,15 +3031,31 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                     <span>중단 (완성본 보존)</span>
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={!lanaInstalled || selectedKeys.length === 0 || Boolean(regeneratingKey)}
-                    onClick={() => void handleRunBatchQueue()}
-                    className="h-10 px-4 rounded-xl bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-45 shrink-0"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>선택한 번들 한 번에 생성 ({selectedKeys.length}종)</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {failedExpressionItems.length > 0 && (
+                      <button
+                        type="button"
+                        data-testid="asset-studio-retry-failed-expr-btn"
+                        disabled={!lanaInstalled || Boolean(regeneratingKey)}
+                        onClick={() =>
+                          void handleRunBatchQueue(failedExpressionItems.map((f) => f.key))
+                        }
+                        className="kora-btn-glass kora-press min-h-[42px] px-3.5 rounded-xl text-xs font-semibold text-[var(--kora-danger)] border-[var(--kora-danger)]/35 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                        <span>실패 항목만 재시도 ({failedExpressionItems.length}컷)</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!lanaInstalled || selectedKeys.length === 0 || Boolean(regeneratingKey)}
+                      onClick={() => void handleRunBatchQueue()}
+                      className="kora-press min-h-[42px] px-4 rounded-xl bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45 shrink-0"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>선택한 번들 한 번에 생성 ({selectedKeys.length}종)</span>
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -3136,15 +3282,31 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                       <span>장면 생성 중단</span>
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      disabled={!lanaInstalled || sceneItems.filter((s) => s.enabled).length === 0 || busy}
-                      onClick={() => void handleRunSceneBatchQueue()}
-                      className="kora-btn-primary min-h-[42px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      <span>선택 장면 일괄 생성</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {failedSceneItems.length > 0 && (
+                        <button
+                          type="button"
+                          data-testid="asset-studio-retry-failed-scene-btn"
+                          disabled={!lanaInstalled || busy}
+                          onClick={() =>
+                            void handleRunSceneBatchQueue(failedSceneItems.map((f) => f.key))
+                          }
+                          className="kora-btn-glass kora-press min-h-[42px] px-3.5 rounded-xl text-xs font-semibold text-[var(--kora-danger)] border-[var(--kora-danger)]/35 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                          <span>실패 장면만 재시도 ({failedSceneItems.length}장)</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={!lanaInstalled || sceneItems.filter((s) => s.enabled).length === 0 || busy}
+                        onClick={() => void handleRunSceneBatchQueue()}
+                        className="kora-btn-primary kora-press min-h-[42px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>선택 장면 일괄 생성</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -3530,6 +3692,57 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                 className="min-h-[42px] min-w-0 overflow-hidden px-4 rounded-xl bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold whitespace-nowrap"
               >
                 선택 범위 적용
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2-Step Confirmation Modal for Resetting Shared Prompts */}
+      {resetSharedConfirmOpen && (
+        <div
+          data-testid="asset-studio-reset-shared-modal"
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="공용 프롬프트 초기화 확인"
+          onClick={() => setResetSharedConfirmOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-[var(--kora-danger)]/40 bg-[var(--kora-surface-modal)] p-4 sm:p-5 space-y-3.5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[var(--kora-danger)]/15 text-[var(--kora-danger)] flex items-center justify-center shrink-0">
+                <RotateCcw className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h3 className="text-sm font-bold text-[var(--kora-text)]">
+                  공용 프롬프트를 초기화할까요?
+                </h3>
+                <p className="text-xs text-[var(--kora-text-muted)] leading-relaxed">
+                  모든 캐릭터가 공유하는 항목별 표정·장면 프롬프트, 네거티브 프롬프트, AI 요청문과 생성 옵션이 기본값으로 되돌아갑니다. 이미 생성된 캐릭터 이미지는 삭제되지 않습니다.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setResetSharedConfirmOpen(false)}
+                className="kora-btn-glass kora-press min-h-[42px] min-w-0 overflow-hidden px-3 rounded-xl text-xs font-semibold text-[var(--kora-text)] whitespace-nowrap"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                data-testid="asset-studio-reset-shared-confirm-btn"
+                onClick={() => {
+                  setResetSharedConfirmOpen(false);
+                  executeResetSharedPrompts();
+                }}
+                className="kora-press min-h-[42px] min-w-0 overflow-hidden px-3 rounded-xl bg-[var(--kora-danger)] text-[var(--kora-accent-ink)] text-xs font-bold whitespace-nowrap"
+              >
+                초기화 실행
               </button>
             </div>
           </div>

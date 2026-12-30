@@ -1384,7 +1384,7 @@ function base64AudioToBlob(base64: string, mimeType: string): Blob | null {
 const MIN_WAV_AUDIBLE_PEAK = 0.012;
 const MIN_WAV_AUDIBLE_RMS = 0.0015;
 const MIN_WAV_AUDIBLE_DURATION_SEC = 0.08;
-const ONDEVICE_QWEN3_CHUNK_TIMEOUT_MS = 180_000;
+export const ONDEVICE_QWEN3_CHUNK_TIMEOUT_MS = 450_000;
 
 /**
  * WAV base64의 RMS 및 Peak 진폭을 검사해 무음 출력 여부를 검증하고 예상 재생 시간(ms)을 반환합니다.
@@ -1492,7 +1492,11 @@ async function withOnDeviceQwen3Timeout<T>(
       try {
         void KoraQwen3Tts.stop?.().catch(() => undefined);
       } catch {}
-      reject(new Error('온디바이스 음성 생성 제한 시간을 초과해 안전하게 중단했습니다.'));
+      reject(
+        new Error(
+          '온디바이스 음성 생성 시간이 초과되어 안전하게 중단했습니다. 대사를 짧게 나누거나 기기 부하가 줄어든 뒤 다시 시도해 주세요.'
+        )
+      );
     }, timeoutMs);
   });
   try {
@@ -2294,6 +2298,7 @@ async function synthesizeAndPlaySingleText(
     canUsePcAudioServerForTts(settings, cfg.ttsProvider) ||
     (resolved.usesPcServer && canUsePcAudioServerForTts(settings, 'auto_korean_best'));
   const explicitCloned =
+    resolved.hasClonedVoice ||
     effectiveCharacter?.voiceProfile?.mode === 'cloned_voice' ||
     effectiveCharacter?.voiceProfile?.mode === 'custom_voice' ||
     Boolean(resolved.customVoiceSpeaker) ||
@@ -2426,9 +2431,9 @@ async function synthesizeAndPlaySingleText(
       const plannedChunks = planOnDeviceZonosChunks(
         normalizeMixedScriptForOnDeviceQwen3(speakable),
         {
-          softMaxChars: 42,
-          hardMaxChars: 55,
-          minTailChars: 14,
+          softMaxChars: isVoxCpm2 ? 32 : 42,
+          hardMaxChars: isVoxCpm2 ? 44 : 55,
+          minTailChars: isVoxCpm2 ? 10 : 14,
           normalizeText: normalizeKoreanTextForLocalTts,
         }
       );
@@ -2720,6 +2725,12 @@ async function synthesizeAndPlaySingleText(
               );
               return true;
             }
+            if (explicitCloned && pcRes.fallback === 'browser') {
+              throw new Error(
+                pcRes.message ||
+                  'PC 클론 보이스 엔진이 준비되지 않아 기본 음성으로 대체하지 않고 중단했습니다.'
+              );
+            }
             return false;
           },
           onPause: async (seg) => {
@@ -2819,6 +2830,14 @@ async function synthesizeAndPlaySingleText(
   }
 
   if (generation !== activePlaybackGeneration) return;
+
+  if (explicitCloned) {
+    throw new Error(
+      pcFailureReason
+        ? `클론 보이스 합성에 실패해 기본 음성으로 대체하지 않고 중단했습니다 · ${pcFailureReason}`
+        : '클론 보이스 모드에서는 기본 시스템·브라우저 음성으로 대체할 수 없습니다. 보이스 스튜디오에서 클론 음성 엔진과 참조 음성을 확인해 주세요.'
+    );
+  }
 
   // 3) Android 기기 내 기본 한국어 목소리 (한국어 발음 정규화기 필수 통과)
   if (

@@ -175,20 +175,24 @@ public final class Int8TestRunner {
   });
 });
 
-describe('KoraOnDevicePlugin INT8 전처리 연동 및 가드레일 정적 검증', () => {
+describe('KoraOnDevicePlugin INT8/FP8 전처리 연동 및 가드레일 정적 검증', () => {
   it('convertSdModelInternal이 헤더 사전 검사, 공간 체크, 0~50%/50~100% 진행률, finally 임시 파일 삭제를 연결한다', () => {
     const pluginSrc = readFileSync(pluginJavaPath, 'utf8');
     const dequantSrc = readFileSync(dequantizerJavaPath, 'utf8');
+    const unifiedDequantSrc = readFileSync(
+      path.join(repoRoot, 'android', 'app', 'src', 'main', 'java', 'com', 'korastudio', 'app', 'SafetensorsDequantizer.java'),
+      'utf8'
+    );
     const lockSrc = readFileSync(path.join(repoRoot, 'rona-artifacts.lock.json'), 'utf8');
 
-    // INT8 preprocessing hooks in KoraOnDevicePlugin.java
-    assert.ok(pluginSrc.includes('SafetensorsInt8Dequantizer.isSafetensorsPath(inputAbsPath)'));
-    assert.ok(pluginSrc.includes('SafetensorsInt8Dequantizer.inspect(inputFile)'));
-    assert.ok(pluginSrc.includes('SafetensorsInt8Dequantizer.dequantizeToBf16('));
+    // INT8 / FP8 unified preprocessing hooks in KoraOnDevicePlugin.java
+    assert.ok(pluginSrc.includes('SafetensorsDequantizer.isSafetensorsPath(inputAbsPath)'));
+    assert.ok(pluginSrc.includes('SafetensorsDequantizer.inspect(inputFile)'));
+    assert.ok(pluginSrc.includes('SafetensorsDequantizer.dequantizeToBf16('));
     assert.ok(pluginSrc.includes('.dequant_bf16.tmp.safetensors'));
     assert.ok(pluginSrc.includes('getAvailableDiskBytesForDir(workDir)'));
     assert.ok(pluginSrc.includes('Math.min(50, Math.max(0, (int) Math.round(pct * 0.50)))'));
-    assert.ok(pluginSrc.includes('usedInt8Preprocess ? Math.min(99, 50 + (int) Math.round(rawPct * 0.50)) : rawPct'));
+    assert.ok(pluginSrc.includes('usedDequantPreprocess ? Math.min(99, 50 + (int) Math.round(rawPct * 0.50)) : rawPct'));
     assert.ok(pluginSrc.includes('if (dequantTmpFile != null && dequantTmpFile.exists())'));
 
     // Ensure zero-overhead bypass & lockfile/Hexagon guardrails untouched
@@ -200,5 +204,6 @@ describe('KoraOnDevicePlugin INT8 전처리 연동 및 가드레일 정적 검�
     // Forbidden words check across new/modified Java files
     const forbiddenRe = /(공식|호환판|호환|완전판|최종|완전|완벽|초고도|원본\s*기준)/;
     assert.equal(forbiddenRe.test(dequantSrc), false, 'SafetensorsInt8Dequantizer.java에 금지어가 포함되어 있습니다.');
+    assert.equal(forbiddenRe.test(unifiedDequantSrc), false, 'SafetensorsDequantizer.java에 금지어가 포함되어 있습니다.');
   });
 });

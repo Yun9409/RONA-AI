@@ -260,6 +260,7 @@ import {
 import { applyDomI18nLanguage } from './utils/domI18n';
 import {
   isPcServerFeatureEnabled,
+  isPcServerSyncEnabled,
   normalizePcServerSettingsPatch,
   PC_SERVER_WARNING_EVENT,
   resolveOfflineFallbackLlmSettings,
@@ -2701,21 +2702,23 @@ export default function App() {
 
   useEffect(() => {
     if (!storageHydrated) return;
-    const enabled = isPcServerFeatureEnabled(settings);
+    const fullEnabled = isPcServerFeatureEnabled(settings);
+    const syncEnabled = isPcServerSyncEnabled(settings);
     if (isNativeAndroidApp()) {
-      void setServerIntegrationEnabled(enabled).catch(() => undefined);
-      if (!enabled) {
+      void setServerIntegrationEnabled(fullEnabled).catch(() => undefined);
+      if (!fullEnabled) {
         void stopMobileNode().catch(() => undefined);
       }
     }
-    if (!enabled) {
+    if (!syncEnabled) {
       stopRonaSyncRuntime();
     }
-  }, [storageHydrated, settings.pcServerEnabled]);
+  }, [storageHydrated, settings.pcServerEnabled, settings.pcServerSyncOnly]);
 
   useEffect(() => {
-    if (!storageHydrated || !vaultReady || !settings.pcServerBaseUrl || !isPcServerFeatureEnabled(settings)) {
-      if (storageHydrated && !isPcServerFeatureEnabled(settings)) {
+    const syncEnabled = isPcServerSyncEnabled(settings);
+    if (!storageHydrated || !vaultReady || !settings.pcServerBaseUrl || !syncEnabled) {
+      if (storageHydrated && !syncEnabled) {
         stopRonaSyncRuntime();
       }
       return;
@@ -3025,10 +3028,17 @@ export default function App() {
       unsubAgentHub();
       detachSync();
     };
-  }, [storageHydrated, vaultReady, settings.pcServerEnabled, settings.pcServerBaseUrl, settings.pcServerAccessToken]);
+  }, [
+    storageHydrated,
+    vaultReady,
+    settings.pcServerEnabled,
+    settings.pcServerSyncOnly,
+    settings.pcServerBaseUrl,
+    settings.pcServerAccessToken,
+  ]);
 
   useEffect(() => {
-    if (!storageHydrated || !settings.pcServerBaseUrl || !isPcServerFeatureEnabled(settings)) return;
+    if (!storageHydrated || !settings.pcServerBaseUrl || !isPcServerSyncEnabled(settings)) return;
     // 초기 앱 기동/하이드레이션 완료 시점의 첫 실행은 자동 Push를 건너뛰고 실제 사용자 수정만 디바운스 전송합니다.
     if (!syncAutoPushPrimedRef.current) {
       syncAutoPushPrimedRef.current = true;
@@ -3040,6 +3050,7 @@ export default function App() {
     storageHydrated,
     vaultReady,
     settings.pcServerEnabled,
+    settings.pcServerSyncOnly,
     settings.pcServerBaseUrl,
     characters,
     personas,
@@ -3128,6 +3139,9 @@ export default function App() {
       applyHomeTileOpacityCssVars(clampedTileOpacity);
     }
     const prev = latestSettingsRef.current;
+    if (patch.pcServerEnabled === true && patch.pcServerSyncOnly === undefined) {
+      patch = { ...patch, pcServerSyncOnly: false };
+    }
     if (patch.pcServerEnabled === false) {
       const fallbackPatch = resolveOfflineFallbackLlmSettings(
         { ...prev, ...patch },
@@ -6181,6 +6195,9 @@ export default function App() {
               <ServerHubView
                 active={activeTab === 'server_hub'}
                 settings={settings}
+                activeCharacter={
+                  characters.find((c) => c.id === activeCharId) || characters[0] || null
+                }
                 onUpdateSettings={updateSettings}
               />
           </KeepAliveTabLayer>

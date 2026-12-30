@@ -8577,21 +8577,22 @@ public class KoraOnDevicePlugin extends Plugin {
         }
 
         // Fast header-only inspection for .safetensors / .sft inputs:
-        // zero overhead when no I8 tensors exist; strict format validation + streaming BF16 dequant when I8 is present.
-        SafetensorsInt8Dequantizer.InspectionResult int8Inspection = null;
-        if (SafetensorsInt8Dequantizer.isSafetensorsPath(inputAbsPath)) {
+        // zero overhead when no I8/FP8 tensors exist; streaming BF16 dequant when I8, F8_E4M3, or F8_E5M2 is present.
+        SafetensorsDequantizer.InspectionResult dequantInspection = null;
+        if (SafetensorsDequantizer.isSafetensorsPath(inputAbsPath)) {
             try {
-                int8Inspection = SafetensorsInt8Dequantizer.inspect(inputFile);
+                dequantInspection = SafetensorsDequantizer.inspect(inputFile);
             } catch (Exception ex) {
                 String inspectErr = ex.getMessage() != null && !ex.getMessage().isEmpty()
                     ? ex.getMessage()
-                    : ("INT8 Safetensors 헤더 검사 실패: " + ex.toString());
+                    : ("Safetensors 헤더 검사 실패: " + ex.toString());
                 emitSdConvertProgress("error", normalizedWeightType, inputAbsPath, "", "", -1, inspectErr);
                 throw ex;
             }
         }
-        final boolean needsInt8Preprocess = int8Inspection != null && int8Inspection.hasInt8Tensors;
-        final File dequantTmpFile = needsInt8Preprocess
+        final boolean needsDequantPreprocess = dequantInspection != null && dequantInspection.hasDequantTensors;
+        final String dequantFamilyTag = dequantInspection != null ? dequantInspection.formatFamilyTag() : "INT8";
+        final File dequantTmpFile = needsDequantPreprocess
             ? new File(
                 workDir,
                 "." + sanitizeVaultModelFileName(inputFile.getName(), "model") + "_" + startTs + ".dequant_bf16.tmp.safetensors"
@@ -8612,23 +8613,23 @@ public class KoraOnDevicePlugin extends Plugin {
             normalizedWeightType,
             inputAbsPath,
             outputFile.getAbsolutePath(),
-            needsInt8Preprocess
-                ? ("INT8 모델 감지 — BF16 역양자화 전처리 후 GGUF(" + normalizedWeightType + ") 변환 시작: " + inputFile.getName())
+            needsDequantPreprocess
+                ? (dequantFamilyTag + " 모델 감지 — BF16 역양자화 전처리 후 GGUF(" + normalizedWeightType + ") 변환 시작: " + inputFile.getName())
                 : ("GGUF(" + normalizedWeightType + ") 양자화 변환 시작: " + inputFile.getName()),
             0,
             ""
         );
         try {
-            if (needsInt8Preprocess && dequantTmpFile != null) {
+            if (needsDequantPreprocess && dequantTmpFile != null) {
                 final long availBytes = getAvailableDiskBytesForDir(workDir);
                 final AtomicInteger lastPrePct = new AtomicInteger(-1);
                 final String preWeightType = normalizedWeightType;
                 final String preInputPath = inputAbsPath;
                 try {
-                    SafetensorsInt8Dequantizer.DequantizeSummary preSummary = SafetensorsInt8Dequantizer.dequantizeToBf16(
+                    SafetensorsDequantizer.DequantizeSummary preSummary = SafetensorsDequantizer.dequantizeToBf16(
                         inputFile,
                         dequantTmpFile,
-                        int8Inspection,
+                        dequantInspection,
                         availBytes,
                         (pct, doneTensors, totalTensors, writtenBytes, totalBytes, status) -> {
                             int overallPct = Math.min(50, Math.max(0, (int) Math.round(pct * 0.50)));
@@ -8642,7 +8643,7 @@ public class KoraOnDevicePlugin extends Plugin {
                         normalizedWeightType,
                         inputAbsPath,
                         "",
-                        "INT8 → BF16 역양자화 완료 (" + preSummary.int8TensorCount + "개 텐서, "
+                        dequantFamilyTag + " → BF16 역양자화 완료 (" + preSummary.dequantTensorCount + "개 텐서, "
                             + String.join(", ", preSummary.detectedFormats) + ") — GGUF(" + normalizedWeightType + ") 변환 시작",
                         50,
                         ""
@@ -8650,7 +8651,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 } catch (Exception preEx) {
                     String preErr = preEx.getMessage() != null && !preEx.getMessage().isEmpty()
                         ? preEx.getMessage()
-                        : ("INT8 → BF16 역양자화 전처리 실패: " + preEx.toString());
+                        : (dequantFamilyTag + " → BF16 역양자화 전처리 실패: " + preEx.toString());
                     emitSdConvertProgress("error", normalizedWeightType, inputAbsPath, "", "", -1, preErr);
                     throw preEx;
                 }
@@ -8685,7 +8686,7 @@ public class KoraOnDevicePlugin extends Plugin {
             final CountDownLatch logDone = new CountDownLatch(1);
             final String evtWeightType = normalizedWeightType;
             final String evtInputPath = inputAbsPath;
-            final boolean usedInt8Preprocess = needsInt8Preprocess;
+            final boolean usedDequantPreprocess = needsDequantPreprocess;
             IO_EXECUTOR.execute(() -> {
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
@@ -8700,7 +8701,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             String lowerLine = line.toLowerCase(Locale.ROOT);
                             int rawPct = parseSdConvertPercent(line);
                             int mappedPct = rawPct >= 0
-                                ? (usedInt8Preprocess ? Math.min(99, 50 + (int) Math.round(rawPct * 0.50)) : rawPct)
+                                ? (usedDequantPreprocess ? Math.min(99, 50 + (int) Math.round(rawPct * 0.50)) : rawPct)
                                 : -1;
                             if (mappedPct >= 0
                                     || lowerLine.contains("convert")

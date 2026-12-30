@@ -1,8 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronsDownUp, ChevronsUpDown, Power, Server } from 'lucide-react';
-import type { EngineSettings } from '../types/studio';
+import type { CharacterCard, EngineSettings } from '../types/studio';
 import { isDesktopApp } from '../utils/desktopBridgeAdapter';
-import { hasPcServerConfigured, isPcServerFeatureEnabled } from '../utils/pcServerClient';
+import { isNativeAndroidApp, stopMobileNode } from '../utils/nativeBridge';
+import {
+  buildMobileServerIntegrationPatch,
+  getMobileServerIntegrationMode,
+  hasPcServerConfigured,
+  hasPcServerSyncConfigured,
+  isPcServerFeatureEnabled,
+  type MobileServerIntegrationMode,
+} from '../utils/pcServerClient';
 import { CollapsibleBlock } from './CollapsibleBlock';
 import { WorkspaceOutlineIcon } from './CartridgeIcon';
 import { DesktopSettingsCard } from './DesktopSettingsCard';
@@ -20,22 +28,37 @@ import {
 interface ServerHubViewProps {
   active?: boolean;
   settings: EngineSettings;
+  activeCharacter?: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile' | 'emotionVoiceSamples'> | null;
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
 }
+
+const MOBILE_MODE_OPTIONS: ReadonlyArray<{
+  mode: MobileServerIntegrationMode;
+  label: string;
+}> = [
+  { mode: 'off', label: '꺼짐' },
+  { mode: 'sync_only', label: '데이터 동기화만' },
+  { mode: 'full', label: '전체 연동' },
+];
 
 export const ServerHubView: React.FC<ServerHubViewProps> = ({
   active = true,
   settings,
+  activeCharacter,
   onUpdateSettings,
 }) => {
   const isDesktop = isDesktopApp();
+  const mobileMode = getMobileServerIntegrationMode(settings);
   const serverEnabled = isPcServerFeatureEnabled(settings);
+  const syncOnlyMode = !isDesktop && mobileMode === 'sync_only';
   const serverConfigured = hasPcServerConfigured(settings);
+  const syncConfigured = hasPcServerSyncConfigured(settings);
+  const showMobileCards = isDesktop || mobileMode !== 'off';
   const showEmbeddedServerSettings = isDesktop || (serverEnabled && serverConfigured);
   const [openBlocks, setOpenBlocks] = useState({
     desktop: false,
     mobileNode: false,
-    pcConn: !isDesktop && serverEnabled && !serverConfigured,
+    pcConn: !isDesktop && mobileMode !== 'off' && !syncConfigured,
     sync: false,
     mobileShare: false,
     modelDirs: false,
@@ -47,20 +70,32 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
   });
 
   useEffect(() => {
-    if (!isDesktop && serverEnabled && !serverConfigured) {
+    if (!isDesktop && mobileMode !== 'off' && !syncConfigured) {
       setOpenBlocks((prev) => (prev.pcConn ? prev : { ...prev, pcConn: true }));
     }
-  }, [isDesktop, serverEnabled, serverConfigured]);
+  }, [isDesktop, mobileMode, syncConfigured]);
 
-  const activeKeys: Array<keyof typeof openBlocks> = !isDesktop && !serverEnabled
+  const handleSelectMobileMode = (nextMode: MobileServerIntegrationMode) => {
+    if (nextMode === mobileMode) return;
+    onUpdateSettings(buildMobileServerIntegrationPatch(nextMode));
+    if (isNativeAndroidApp() && nextMode !== 'full') {
+      void stopMobileNode().catch(() => undefined);
+    }
+  };
+
+  const activeKeys: Array<keyof typeof openBlocks> = !showMobileCards
     ? []
-    : [
-        ...(isDesktop ? (['desktop', 'mobileNode', 'sync'] as const) : (['pcConn', 'sync', 'mobileShare'] as const)),
-        ...(showEmbeddedServerSettings
-          ? (['modelDirs', 'runtime', 'llmEngine', 'sdEngine', 'network'] as const)
-          : []),
-        'remoteUpdate',
-      ];
+    : syncOnlyMode
+      ? (['pcConn', 'sync'] as const)
+      : [
+          ...(isDesktop
+            ? (['desktop', 'mobileNode', 'sync'] as const)
+            : (['pcConn', 'sync', 'mobileShare'] as const)),
+          ...(showEmbeddedServerSettings
+            ? (['modelDirs', 'runtime', 'llmEngine', 'sdEngine', 'network'] as const)
+            : []),
+          'remoteUpdate',
+        ];
 
   const allOpen = activeKeys.every((k) => openBlocks[k]);
 
@@ -83,6 +118,17 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
   ]
     .filter(Boolean)
     .join(' · ');
+
+  const mobileStatusSummary =
+    mobileMode === 'full'
+      ? serverConfigured
+        ? '전체 연동 · PC AI 추론, 모바일 노드 공유, 데이터 동기화 사용 가능'
+        : '전체 연동 · 아래에서 PC 서버 주소를 입력하세요'
+      : mobileMode === 'sync_only'
+        ? syncConfigured
+          ? '데이터 동기화만 · PC AI 추론과 모바일 노드 공유는 끄고 저장 데이터만 동기화'
+          : '데이터 동기화만 · 아래에서 PC 서버 주소를 입력하세요'
+        : '꺼짐 · 기기 온디바이스 기능만 사용';
 
   return (
     <div className="kora-studio-canvas flex-1 overflow-y-auto overscroll-contain">
@@ -130,55 +176,66 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
             className="rona-glass-card rounded-2xl p-4 space-y-3"
             data-testid="server-integration-master-card"
           >
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                    serverEnabled
-                      ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
-                      : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  <Power className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[var(--kora-text)]">서버 연동</p>
-                  <p className="text-xs text-[var(--kora-text-muted)] leading-snug">
-                    {serverEnabled
-                      ? serverConfigured
-                        ? '켜짐 · PC 서버 연결 및 동기화 사용 가능'
-                        : '켜짐 · 아래에서 PC 서버 주소를 입력하세요'
-                      : '꺼짐 · 기기 온디바이스 기능만 사용'}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={serverEnabled}
-                aria-label="서버 연동 전환"
-                data-testid="server-integration-master-toggle"
-                onClick={() => onUpdateSettings({ pcServerEnabled: !serverEnabled })}
-                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                  serverEnabled ? 'bg-[var(--kora-accent)]' : 'bg-slate-300 dark:bg-slate-700'
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  mobileMode !== 'off'
+                    ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                    : 'bg-slate-500/12 text-[var(--kora-text-muted)]'
                 }`}
               >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
-                    serverEnabled ? 'translate-x-6' : 'translate-x-1'
-                  }`}
-                />
-              </button>
+                <Power className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-[var(--kora-text)]">서버 연동 모드</p>
+                <p className="text-xs text-[var(--kora-text-muted)] leading-snug">
+                  {mobileStatusSummary}
+                </p>
+              </div>
             </div>
-            {!serverEnabled && (
+
+            <div
+              role="radiogroup"
+              aria-label="모바일 서버 연동 모드"
+              data-testid="server-integration-mode-selector"
+              className="grid grid-cols-3 gap-1.5"
+            >
+              {MOBILE_MODE_OPTIONS.map((opt) => {
+                const selected = mobileMode === opt.mode;
+                return (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    data-testid={`server-integration-mode-${opt.mode}`}
+                    onClick={() => handleSelectMobileMode(opt.mode)}
+                    className={`kora-press min-h-[42px] px-2.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors flex items-center justify-center ${
+                      selected
+                        ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] shadow-sm'
+                        : 'kora-btn-glass text-[var(--kora-text-secondary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {mobileMode === 'off' && (
               <p className="text-xs leading-relaxed text-[var(--kora-text-muted)] border-t border-[var(--kora-border)] pt-2.5">
-                PC 서버 연결, 데이터 동기화, 모바일 노드 대기 및 서버 알림이 모두 꺼져 있습니다. 이미지 생성 시 백그라운드 실행 유지는 정상 작동합니다.
+                PC 서버 연결, 데이터 동기화, 모바일 노드 공유가 모두 꺼져 있습니다. 이미지 생성 시 백그라운드 실행 유지는 정상 작동합니다.
+              </p>
+            )}
+            {mobileMode === 'sync_only' && (
+              <p className="text-xs leading-relaxed text-[var(--kora-text-muted)] border-t border-[var(--kora-border)] pt-2.5">
+                PC LLM · 이미지 · 음성 · 임베딩 추론과 모바일 노드 공유는 중지되고, 캐릭터·채팅·장기기억·프리셋·갤러리 등 저장 데이터 동기화만 연결됩니다.
               </p>
             )}
           </div>
         )}
 
-        {(isDesktop || serverEnabled) && (
+        {showMobileCards && (
         <div className="space-y-3" data-testid="server-hub-accordions">
           {isDesktop ? (
             <>
@@ -190,6 +247,7 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
               />
               <MobileNodeSettingsCard
                 settings={settings}
+                activeCharacter={activeCharacter}
                 onUpdateSettings={onUpdateSettings}
                 open={openBlocks.mobileNode}
                 onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, mobileNode: v }))}
@@ -213,14 +271,16 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
                 open={openBlocks.sync}
                 onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, sync: v }))}
               />
-              <MobileNodeShareCard
-                open={openBlocks.mobileShare}
-                onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, mobileShare: v }))}
-              />
+              {!syncOnlyMode && (
+                <MobileNodeShareCard
+                  open={openBlocks.mobileShare}
+                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, mobileShare: v }))}
+                />
+              )}
             </>
           )}
 
-          {/* 내장 PC 서버 전체 설정 (기존 Web UI 설정 통합) */}
+          {/* PC 서버 전체 설정 (기존 Web UI 설정 통합) */}
           {showEmbeddedServerSettings && (
             <div className="pt-2 space-y-3" data-testid="server-hub-admin-section">
               <div className="px-1 flex items-center justify-between gap-2">
@@ -300,11 +360,13 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
             </div>
           )}
 
-          <PcServerRemoteUpdateCard
-            settings={settings}
-            open={openBlocks.remoteUpdate}
-            onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, remoteUpdate: v }))}
-          />
+          {!syncOnlyMode && (
+            <PcServerRemoteUpdateCard
+              settings={settings}
+              open={openBlocks.remoteUpdate}
+              onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, remoteUpdate: v }))}
+            />
+          )}
         </div>
         )}
       </div>

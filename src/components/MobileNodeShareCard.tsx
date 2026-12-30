@@ -133,7 +133,7 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
       <div className="space-y-3.5 pt-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-[12px] text-[var(--kora-text-muted)] flex-1 min-w-0">
-            켜두면 앱이 열려 있는 동안 같은 네트워크의 PC에서 이 기기의 AI 엔진을 함께 사용할 수 있으며 앱을 종료하면 자동으로 중지됩니다.
+            켜두면 앱이 열려 있는 동안 같은 네트워크의 PC에서 이 기기의 AI 엔진을 함께 사용할 수 있으며 앱을 종료하면 자동으로 중지됩니다. 모바일 노드 공유를 꺼도 저장 데이터 동기화는 정상 유지됩니다.
           </p>
           <button
             type="button"

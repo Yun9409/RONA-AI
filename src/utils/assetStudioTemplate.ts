@@ -664,3 +664,477 @@ export function buildAssetStudioAiFillMessages(options: {
 
   return { systemInstruction, userPrompt };
 }
+
+// ============================================================================
+// Shared Persistent Prompt Storage & Resilient Batch Queue Helpers (Batch 13)
+// ============================================================================
+
+export const ASSET_STUDIO_SHARED_PROMPTS_STORAGE_KEY = 'rona_asset_studio_shared_prompts_v1';
+export const ASSET_STUDIO_CHAR_BASE_PROMPTS_STORAGE_KEY = 'rona_asset_studio_char_base_prompts_v1';
+export const ASSET_STUDIO_DEFAULT_NEGATIVE_PROMPT =
+  'lowres, bad anatomy, extra fingers, text, watermark, blurry';
+
+export type AssetStudioBundlePresetMode = 'core6' | 'base13' | 'custom';
+
+export interface AssetStudioSharedCustomEmotion {
+  key: string;
+  labelKo: string;
+  tags: string;
+}
+
+export interface AssetStudioSharedSceneTemplate {
+  key: string;
+  name: string;
+  label: string;
+  prompt: string;
+  enabled: boolean;
+}
+
+export interface AssetStudioSharedPromptsState {
+  version: 1;
+  tagOverrides: Record<string, string>;
+  negativePrompt: string;
+  presetMode: AssetStudioBundlePresetMode;
+  selectedKeys: string[];
+  customEmotions: AssetStudioSharedCustomEmotion[];
+  moodPresetId: SensitiveOutfitMoodPreset['id'];
+  customMoodTags: string;
+  sceneItems: AssetStudioSharedSceneTemplate[];
+  normalAiRequest: string;
+  extendedAiRequest: string;
+  sceneAiRequest: string;
+  seedLocked: boolean;
+  denoisingStrength: number;
+}
+
+export interface AssetStudioCharBasePromptDraft {
+  appearancePrompt: string;
+  outfitPrompt: string;
+}
+
+interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+function resolveStorage(override?: StorageLike | null): StorageLike | null {
+  if (override) return override;
+  try {
+    if (typeof localStorage !== 'undefined') return localStorage;
+  } catch {
+    // Ignore storage access restrictions
+  }
+  return null;
+}
+
+export function sanitizeSharedSceneItemsForStorage(
+  items: ReadonlyArray<AssetStudioSceneTemplateItem | AssetStudioSharedSceneTemplate>
+): AssetStudioSharedSceneTemplate[] {
+  const out: AssetStudioSharedSceneTemplate[] = [];
+  const seen = new Set<string>();
+  for (const item of items || []) {
+    if (!item || typeof item !== 'object') continue;
+    const key = normalizeAssetStudioSceneKey(item.key || item.name || item.label);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      key,
+      name: String(item.name || key).trim() || key,
+      label: String(item.label || item.name || key).trim() || key,
+      prompt: String(item.prompt || ''),
+      enabled: typeof item.enabled === 'boolean' ? item.enabled : true,
+    });
+  }
+  return out;
+}
+
+export function loadSharedAssetStudioPrompts(
+  storageOverride?: StorageLike | null
+): AssetStudioSharedPromptsState | null {
+  const store = resolveStorage(storageOverride);
+  if (!store) return null;
+  try {
+    const raw = store.getItem(ASSET_STUDIO_SHARED_PROMPTS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+
+    const tagOverrides: Record<string, string> = {};
+    if (parsed.tagOverrides && typeof parsed.tagOverrides === 'object' && !Array.isArray(parsed.tagOverrides)) {
+      for (const [k, v] of Object.entries(parsed.tagOverrides as Record<string, unknown>)) {
+        const norm = normalizeEmotionKey(k);
+        if (norm && typeof v === 'string') {
+          tagOverrides[norm] = v;
+        }
+      }
+    }
+
+    const rawPreset = String(parsed.presetMode || 'core6');
+    const presetMode: AssetStudioBundlePresetMode =
+      rawPreset === 'core6' || rawPreset === 'base13' || rawPreset === 'custom'
+        ? rawPreset
+        : 'core6';
+
+    const selectedKeys: string[] = Array.isArray(parsed.selectedKeys)
+      ? Array.from(
+          new Set(
+            parsed.selectedKeys
+              .map((k) => normalizeEmotionKey(String(k || '')))
+              .filter(Boolean)
+          )
+        )
+      : [];
+
+    const customEmotions: AssetStudioSharedCustomEmotion[] = [];
+    const seenCustom = new Set<string>();
+    if (Array.isArray(parsed.customEmotions)) {
+      for (const entry of parsed.customEmotions) {
+        if (!entry || typeof entry !== 'object') continue;
+        const obj = entry as Record<string, unknown>;
+        const key = normalizeEmotionKey(String(obj.key || ''));
+        if (!key || seenCustom.has(key) || BASE_KEY_SET.has(key) || SENSITIVE_KEY_SET.has(key)) {
+          continue;
+        }
+        seenCustom.add(key);
+        customEmotions.push({
+          key,
+          labelKo: typeof obj.labelKo === 'string' && obj.labelKo.trim() ? obj.labelKo.trim() : key,
+          tags: typeof obj.tags === 'string' ? obj.tags : `${key} expression`,
+        });
+      }
+    }
+
+    const rawMood = String(parsed.moodPresetId || 'default') as SensitiveOutfitMoodPreset['id'];
+    const moodPresetId: SensitiveOutfitMoodPreset['id'] = VALID_MOOD_PRESETS.has(rawMood)
+      ? rawMood
+      : 'default';
+
+    const sceneItems = Array.isArray(parsed.sceneItems)
+      ? sanitizeSharedSceneItemsForStorage(parsed.sceneItems as AssetStudioSceneTemplateItem[])
+      : [];
+
+    const denoisingRaw =
+      typeof parsed.denoisingStrength === 'number' && Number.isFinite(parsed.denoisingStrength)
+        ? parsed.denoisingStrength
+        : 0.55;
+
+    return {
+      version: 1,
+      tagOverrides,
+      negativePrompt:
+        typeof parsed.negativePrompt === 'string'
+          ? parsed.negativePrompt
+          : ASSET_STUDIO_DEFAULT_NEGATIVE_PROMPT,
+      presetMode,
+      selectedKeys,
+      customEmotions,
+      moodPresetId,
+      customMoodTags: typeof parsed.customMoodTags === 'string' ? parsed.customMoodTags : '',
+      sceneItems,
+      normalAiRequest: typeof parsed.normalAiRequest === 'string' ? parsed.normalAiRequest : '',
+      extendedAiRequest: typeof parsed.extendedAiRequest === 'string' ? parsed.extendedAiRequest : '',
+      sceneAiRequest: typeof parsed.sceneAiRequest === 'string' ? parsed.sceneAiRequest : '',
+      seedLocked: typeof parsed.seedLocked === 'boolean' ? parsed.seedLocked : true,
+      denoisingStrength: Math.max(0.1, Math.min(1.0, denoisingRaw)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveSharedAssetStudioPrompts(
+  data: Omit<AssetStudioSharedPromptsState, 'version' | 'sceneItems'> & {
+    sceneItems: ReadonlyArray<AssetStudioSceneTemplateItem | AssetStudioSharedSceneTemplate>;
+  },
+  storageOverride?: StorageLike | null
+): void {
+  const store = resolveStorage(storageOverride);
+  if (!store) return;
+  try {
+    const cleanPayload: AssetStudioSharedPromptsState = {
+      version: 1,
+      tagOverrides: { ...(data.tagOverrides || {}) },
+      negativePrompt: String(data.negativePrompt ?? ''),
+      presetMode: data.presetMode,
+      selectedKeys: Array.from(new Set(data.selectedKeys || [])),
+      customEmotions: (data.customEmotions || []).map((c) => ({
+        key: normalizeEmotionKey(c.key),
+        labelKo: String(c.labelKo || c.key),
+        tags: String(c.tags || ''),
+      })).filter((c) => Boolean(c.key)),
+      moodPresetId: VALID_MOOD_PRESETS.has(data.moodPresetId) ? data.moodPresetId : 'default',
+      customMoodTags: String(data.customMoodTags || ''),
+      sceneItems: sanitizeSharedSceneItemsForStorage(data.sceneItems || []),
+      normalAiRequest: String(data.normalAiRequest || ''),
+      extendedAiRequest: String(data.extendedAiRequest || ''),
+      sceneAiRequest: String(data.sceneAiRequest || ''),
+      seedLocked: Boolean(data.seedLocked),
+      denoisingStrength:
+        typeof data.denoisingStrength === 'number' && Number.isFinite(data.denoisingStrength)
+          ? Math.max(0.1, Math.min(1.0, data.denoisingStrength))
+          : 0.55,
+    };
+    store.setItem(ASSET_STUDIO_SHARED_PROMPTS_STORAGE_KEY, JSON.stringify(cleanPayload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearSharedAssetStudioPrompts(storageOverride?: StorageLike | null): void {
+  const store = resolveStorage(storageOverride);
+  if (!store) return;
+  try {
+    store.removeItem(ASSET_STUDIO_SHARED_PROMPTS_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadCharBasePromptDraft(
+  charId: string,
+  storageOverride?: StorageLike | null
+): AssetStudioCharBasePromptDraft | null {
+  const cleanId = String(charId || '').trim();
+  if (!cleanId) return null;
+  const store = resolveStorage(storageOverride);
+  if (!store) return null;
+  try {
+    const raw = store.getItem(ASSET_STUDIO_CHAR_BASE_PROMPTS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const entry = parsed[cleanId];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+    const obj = entry as Record<string, unknown>;
+    if (typeof obj.appearancePrompt !== 'string' && typeof obj.outfitPrompt !== 'string') {
+      return null;
+    }
+    return {
+      appearancePrompt: typeof obj.appearancePrompt === 'string' ? obj.appearancePrompt : '',
+      outfitPrompt: typeof obj.outfitPrompt === 'string' ? obj.outfitPrompt : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveCharBasePromptDraft(
+  charId: string,
+  draft: AssetStudioCharBasePromptDraft,
+  storageOverride?: StorageLike | null
+): void {
+  const cleanId = String(charId || '').trim();
+  if (!cleanId) return;
+  const store = resolveStorage(storageOverride);
+  if (!store) return;
+  try {
+    let map: Record<string, AssetStudioCharBasePromptDraft> = {};
+    const raw = store.getItem(ASSET_STUDIO_CHAR_BASE_PROMPTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        map = { ...(parsed as Record<string, AssetStudioCharBasePromptDraft>) };
+      }
+    }
+    map[cleanId] = {
+      appearancePrompt: String(draft.appearancePrompt ?? ''),
+      outfitPrompt: String(draft.outfitPrompt ?? ''),
+    };
+    store.setItem(ASSET_STUDIO_CHAR_BASE_PROMPTS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+/**
+ * Merges shared scene prompt templates with a character's saved scene assets.
+ * Shared prompt texts (key, name, label, prompt, enabled) are NEVER overwritten by character data;
+ * only matching dataUrl images from the selected character are attached.
+ */
+export function mergeSharedScenesWithCharacterAssets(
+  sharedScenes: ReadonlyArray<AssetStudioSceneTemplateItem | AssetStudioSharedSceneTemplate>,
+  charAssets?: ReadonlyArray<CharxAsset> | null
+): AssetStudioSceneTemplateItem[] {
+  const assetByKey = new Map<string, CharxAsset>();
+  for (const asset of charAssets || []) {
+    const k = normalizeAssetStudioSceneKey(asset.name || asset.alias || '');
+    if (k && !assetByKey.has(k)) {
+      assetByKey.set(k, asset);
+    }
+  }
+
+  const out: AssetStudioSceneTemplateItem[] = [];
+  const seen = new Set<string>();
+  for (const sc of sanitizeSharedSceneItemsForStorage(sharedScenes)) {
+    seen.add(sc.key);
+    const matched = assetByKey.get(sc.key);
+    out.push({
+      key: sc.key,
+      name: sc.name,
+      label: sc.label,
+      prompt: sc.prompt,
+      enabled: sc.enabled,
+      ...(matched?.dataUrl ? { dataUrl: matched.dataUrl } : {}),
+    });
+  }
+
+  for (const [k, asset] of assetByKey.entries()) {
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({
+      key: k,
+      name: asset.name || k,
+      label: asset.alias || asset.name || k,
+      prompt: asset.prompt || '',
+      enabled: true,
+      ...(asset.dataUrl ? { dataUrl: asset.dataUrl } : {}),
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Merges shared custom emotions with character-saved custom expression keys without overwriting shared prompts.
+ */
+export function mergeSharedCustomEmotionsWithCharacter(
+  sharedCustom: ReadonlyArray<AssetStudioSharedCustomEmotion>,
+  savedExpressions?: CharacterCard['expressionImages'] | null
+): AssetStudioSharedCustomEmotion[] {
+  const out: AssetStudioSharedCustomEmotion[] = [];
+  const seen = new Set<string>();
+  for (const item of sharedCustom || []) {
+    const norm = normalizeEmotionKey(item.key);
+    if (!norm || seen.has(norm) || BASE_KEY_SET.has(norm) || SENSITIVE_KEY_SET.has(norm)) continue;
+    seen.add(norm);
+    out.push({
+      key: norm,
+      labelKo: item.labelKo || norm,
+      tags: item.tags || `${norm} expression`,
+    });
+  }
+  for (const [k, expr] of Object.entries(savedExpressions || {})) {
+    const norm = normalizeEmotionKey(k);
+    if (!norm || seen.has(norm) || BASE_KEY_SET.has(norm) || SENSITIVE_KEY_SET.has(norm)) continue;
+    seen.add(norm);
+    out.push({
+      key: norm,
+      labelKo: expr?.label || norm,
+      tags: expr?.expressionTags || `${norm} expression`,
+    });
+  }
+  return out;
+}
+
+export interface AssetBatchFailureItem {
+  key: string;
+  label: string;
+  reason: string;
+}
+
+export function isRetryableAssetBatchError(err: unknown): boolean {
+  if (!err) return false;
+  if (err instanceof Error && err.name === 'AbortError') return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/인증에 실패|API 키|토큰|401|402|403|잔액이 부족|크레딧|모델이 설치|Lana를 먼저/i.test(msg)) {
+    return false;
+  }
+  return /시간[이\s]*초과|timeout|timed out|네트워크|network|failed to fetch|fetch failed|연결|econn|etimedout|socket|502|503|504|지연|temporar/i.test(
+    msg
+  );
+}
+
+function waitInterruptibleMs(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (ms <= 0) return Promise.resolve(!signal?.aborted);
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      resolve(ok);
+    };
+    const onAbort = () => finish(false);
+    const timer = setTimeout(() => finish(true), ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function runAssetBatchQueueWithRetry<TItem extends { key: string; label: string }>(options: {
+  items: ReadonlyArray<TItem>;
+  signal: AbortSignal;
+  isUserAborted?: () => boolean;
+  retryDelayMs?: number;
+  maxRetries?: number;
+  runItem: (item: TItem, index: number, attempt: number) => Promise<void>;
+  onRetry?: (item: TItem, index: number, attempt: number, reason: string) => void;
+  onItemSuccess?: (item: TItem, index: number) => void;
+  onItemFailure?: (item: TItem, index: number, reason: string) => void;
+}): Promise<{
+  completedCount: number;
+  failedItems: AssetBatchFailureItem[];
+  aborted: boolean;
+}> {
+  const retryDelayMs = options.retryDelayMs ?? 1500;
+  const maxRetries = options.maxRetries ?? 1;
+  const failedItems: AssetBatchFailureItem[] = [];
+  let completedCount = 0;
+  let aborted = false;
+
+  const checkUserAbort = () => Boolean(options.signal.aborted || options.isUserAborted?.());
+
+  for (let i = 0; i < options.items.length; i += 1) {
+    if (checkUserAbort()) {
+      aborted = true;
+      break;
+    }
+    const item = options.items[i];
+    let attempt = 0;
+    let succeeded = false;
+    let lastReason = '생성에 실패했습니다.';
+
+    while (attempt <= maxRetries) {
+      if (checkUserAbort()) {
+        aborted = true;
+        break;
+      }
+      try {
+        await options.runItem(item, i, attempt);
+        succeeded = true;
+        break;
+      } catch (err) {
+        if (checkUserAbort() || (err instanceof Error && err.name === 'AbortError')) {
+          aborted = true;
+          break;
+        }
+        lastReason = err instanceof Error && err.message ? err.message : String(err || '생성에 실패했습니다.');
+        if (attempt < maxRetries && isRetryableAssetBatchError(err)) {
+          attempt += 1;
+          options.onRetry?.(item, i, attempt, lastReason);
+          const waited = await waitInterruptibleMs(retryDelayMs, options.signal);
+          if (!waited || checkUserAbort()) {
+            aborted = true;
+            break;
+          }
+          continue;
+        }
+        break;
+      }
+    }
+
+    if (aborted) break;
+
+    if (succeeded) {
+      completedCount += 1;
+      options.onItemSuccess?.(item, i);
+    } else {
+      failedItems.push({ key: item.key, label: item.label, reason: lastReason });
+      options.onItemFailure?.(item, i, lastReason);
+    }
+  }
+
+  return { completedCount, failedItems, aborted };
+}

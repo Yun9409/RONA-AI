@@ -28,8 +28,10 @@ import {
   fetchPcServerModels,
   fetchPcServerStatus,
   hasPcServerConfigured,
+  hasPcServerSyncConfigured,
   isPcServerImage,
   isPcServerLlm,
+  isPcServerSyncOnlyMode,
   PC_SERVER_ENGINE_SETTINGS_UPDATED_EVENT,
   resolvePcServerBase,
   setPcServerCtxHint,
@@ -915,7 +917,8 @@ export const PcServerConnectionCard: React.FC<PcServerConnectionCardProps> = ({
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const isDesktop = isDesktopApp();
-  const configured = hasPcServerConfigured(settings);
+  const syncOnly = isPcServerSyncOnlyMode(settings);
+  const configured = syncOnly ? hasPcServerSyncConfigured(settings) : hasPcServerConfigured(settings);
   const hostText = resolvePcServerBase(settings).replace(/^https?:\/\//, '');
 
   useEffect(() => {
@@ -977,7 +980,9 @@ export const PcServerConnectionCard: React.FC<PcServerConnectionCardProps> = ({
   const summarySubtitle = !configured
     ? '주소 미설정 · LAN 또는 Tailscale 주소 입력'
     : liveStatus
-      ? `${hostText} · ${liveStatus.gpu?.deviceName || 'GPU'} · ${liveStatus.stateLabel}`
+      ? syncOnly
+        ? `${hostText} · 데이터 동기화 연결됨`
+        : `${hostText} · ${liveStatus.gpu?.deviceName || 'GPU'} · ${liveStatus.stateLabel}`
       : `${hostText} · 연결 확인 필요`;
 
   return (
@@ -1043,40 +1048,56 @@ export const PcServerConnectionCard: React.FC<PcServerConnectionCardProps> = ({
             </p>
           </div>
         </div>
-        <div className="grid grid-cols-3 gap-1.5">
-          <button
-            type="button"
-            disabled={!configured || Boolean(busy)}
-            onClick={() => void handleProbe()}
-            className={btnPrimaryCls}
-          >
-            {busy === 'probe' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-            연결 확인
-          </button>
-          <button
-            type="button"
-            disabled={!configured || Boolean(busy)}
-            onClick={() => void handleRescan()}
-            className={btnCls}
-          >
-            {busy === 'rescan' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-            폴더 재스캔
-          </button>
-          <button
-            type="button"
-            disabled={!configured || Boolean(busy)}
-            onClick={() => void handleUnload()}
-            className={`${btnCls} text-rose-500`}
-          >
-            {busy === 'unload' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Power className="w-3.5 h-3.5" />}
-            VRAM 해제
-          </button>
-        </div>
+        {syncOnly ? (
+          <div className="grid grid-cols-1 gap-1.5">
+            <button
+              type="button"
+              disabled={!configured || Boolean(busy)}
+              onClick={() => void handleProbe()}
+              className={`${btnPrimaryCls} min-h-[42px] whitespace-nowrap kora-press`}
+            >
+              {busy === 'probe' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+              연결 확인
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              disabled={!configured || Boolean(busy)}
+              onClick={() => void handleProbe()}
+              className={btnPrimaryCls}
+            >
+              {busy === 'probe' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+              연결 확인
+            </button>
+            <button
+              type="button"
+              disabled={!configured || Boolean(busy)}
+              onClick={() => void handleRescan()}
+              className={btnCls}
+            >
+              {busy === 'rescan' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              폴더 재스캔
+            </button>
+            <button
+              type="button"
+              disabled={!configured || Boolean(busy)}
+              onClick={() => void handleUnload()}
+              className={`${btnCls} text-rose-500`}
+            >
+              {busy === 'unload' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Power className="w-3.5 h-3.5" />}
+              VRAM 해제
+            </button>
+          </div>
+        )}
         {!configured && (
           <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-relaxed">
-            {settings.pcServerEnabled === false
+            {settings.pcServerEnabled === false && !syncOnly
               ? '서버 연동이 꺼져 있어 폴더 재스캔과 VRAM 해제를 사용할 수 없습니다.'
-              : 'PC 서버 주소를 입력하면 연결 확인, 폴더 재스캔, VRAM 해제를 사용할 수 있습니다.'}
+              : syncOnly
+                ? 'PC 서버 주소를 입력하면 저장 데이터 동기화 연결을 확인할 수 있습니다.'
+                : 'PC 서버 주소를 입력하면 연결 확인, 폴더 재스캔, VRAM 해제를 사용할 수 있습니다.'}
           </p>
         )}
         {probe && (
@@ -1104,7 +1125,9 @@ export const PcServerConnectionCard: React.FC<PcServerConnectionCardProps> = ({
           </div>
         )}
         <p className={hintCls}>
-          LLM·이미지 엔진을 PC 서버 모드로 바꾸지 않아도 상시 연결할 수 있습니다. LAN 또는 Tailscale 주소를 입력하세요.
+          {syncOnly
+            ? '데이터 동기화만 모드입니다. PC AI 추론과 모바일 노드 공유는 꺼져 있으며 저장 데이터 동기화만 연결됩니다.'
+            : 'LLM·이미지 엔진을 PC 서버 모드로 바꾸지 않아도 상시 연결할 수 있습니다. LAN 또는 Tailscale 주소를 입력하세요.'}
         </p>
       </div>
     </CollapsibleBlock>

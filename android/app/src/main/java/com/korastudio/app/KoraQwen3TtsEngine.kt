@@ -93,8 +93,12 @@ class KoraQwen3TtsEngine(context: Context) {
         private const val MODELS_SUBDIR = "models/audio"
         private const val DEFAULT_SAMPLE_RATE = 24000
         private const val LOG_TAIL_MAX_LINES = 50
-        private const val CLI_TIMEOUT_SECONDS = 240L
-        private const val CLI_STALL_TIMEOUT_MS = 90_000L
+        private const val CLI_TIMEOUT_SECONDS = 420L
+        private const val CLI_TRUE_STALL_TIMEOUT_MS = 120_000L
+        private const val CLI_UNREADABLE_CPU_STALL_MS = 270_000L
+        private const val CPU_PROBE_INTERVAL_MS = 3_000L
+        private const val VOXCPM2_DEFAULT_INFERENCE_STEPS = 6
+        private const val VOXCPM2_RETRY_BADCASE_MAX_TIMES = 1
         private const val ORPHAN_WORKDIR_MAX_AGE_MS = 3_600_000L
         private const val DOWNLOAD_FREE_SPACE_HEADROOM_BYTES = 256L * 1024L * 1024L
         private const val MIN_RAM_BYTES_06B = 1_400L * 1024L * 1024L
@@ -1233,9 +1237,9 @@ class KoraQwen3TtsEngine(context: Context) {
             "--session-option", "voxcpm2.mem_saver=true",
             "--session-option", "voxcpm2.audiovae_tile_frames=128",
             "--guidance-scale", "2.0",
-            "--num-inference-steps", "10",
+            "--num-inference-steps", VOXCPM2_DEFAULT_INFERENCE_STEPS.toString(),
             "--request-option", "retry_badcase=true",
-            "--request-option", "retry_badcase_max_times=3",
+            "--request-option", "retry_badcase_max_times=$VOXCPM2_RETRY_BADCASE_MAX_TIMES",
             "--request-option", "retry_badcase_ratio_threshold=6",
             "--request-option", "chunk_strategy=continuation",
             "--text", text,
@@ -1307,11 +1311,103 @@ class KoraQwen3TtsEngine(context: Context) {
         return meaningful.length >= 4
     }
 
-    private fun computeDynamicTimeoutMs(textLength: Int, isDesign: Boolean): Long {
-        val baseMs = if (isDesign) 60_000L else 45_000L
-        val perCharMs = if (isDesign) 2_200L else 1_800L
+    internal fun computeDynamicTimeoutMs(textLength: Int, isDesign: Boolean): Long {
+        val baseMs = if (isDesign) 150_000L else 120_000L
+        val perCharMs = if (isDesign) 4_000L else 3_200L
         val computed = baseMs + textLength.coerceAtLeast(1).toLong() * perCharMs
-        return min(CLI_TIMEOUT_SECONDS * 1000L, max(60_000L, computed))
+        return min(CLI_TIMEOUT_SECONDS * 1000L, max(120_000L, computed))
+    }
+
+    internal fun extractProcessPid(proc: Process): Long? {
+        try {
+            val m = proc.javaClass.getMethod("pid")
+            val v = m.invoke(proc)
+            if (v is Number) {
+                val pid = v.toLong()
+                if (pid > 0L) return pid
+            }
+        } catch (_: Throwable) {
+            // Fall through to legacy field lookup on older Android libcore
+        }
+        var cls: Class<*>? = proc.javaClass
+        while (cls != null) {
+            try {
+                val f = cls.getDeclaredField("pid")
+                f.isAccessible = true
+                val v = f.get(proc)
+                if (v is Number) {
+                    val pid = v.toLong()
+                    if (pid > 0L) return pid
+                }
+            } catch (_: Throwable) {
+                // Keep walking superclass hierarchy
+            }
+            cls = cls.superclass
+        }
+        return null
+    }
+
+    internal fun parseProcStatCpuTicks(statContent: String?): Long? {
+        if (statContent.isNullOrBlank()) return null
+        val rparen = statContent.lastIndexOf(')')
+        if (rparen < 0 || rparen + 2 >= statContent.length) return null
+        val rest = statContent.substring(rparen + 2).trim()
+        if (rest.isEmpty()) return null
+        val fields = rest.split(Regex("\\s+"))
+        // After ')', field 0 is state (field 3 in /proc/<pid>/stat), so utime (14) = index 11, stime (15) = index 12.
+        if (fields.size <= 12) return null
+        val utime = fields[11].toLongOrNull() ?: return null
+        val stime = fields[12].toLongOrNull() ?: return null
+        return utime + stime
+    }
+
+    private fun readProcessCpuTicks(pid: Long): Long? {
+        if (pid <= 0L) return null
+        val statFile = File("/proc/$pid/stat")
+        if (!statFile.exists() || !statFile.canRead()) return null
+        return try {
+            val content = BufferedReader(
+                InputStreamReader(FileInputStream(statFile), StandardCharsets.US_ASCII)
+            ).use { it.readLine() }
+            parseProcStatCpuTicks(content)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun computeOutputDirActivityStamp(outDir: File): Long {
+        val files = outDir.listFiles() ?: return 0L
+        var sum = 0L
+        for (f in files) {
+            if (f.isFile && f.name.lowercase(Locale.ROOT).endsWith(".wav") &&
+                !f.name.equals("ref_voice.wav", ignoreCase = true) &&
+                !f.name.equals("ref_voice_padded.wav", ignoreCase = true)
+            ) {
+                sum += f.length()
+            }
+        }
+        return sum
+    }
+
+    internal fun extractStructuredStderrDetail(logTail: String): String {
+        if (logTail.isBlank()) return ""
+        val lines = logTail.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        if (lines.isEmpty()) return ""
+        val priorityLines = lines.filter { line ->
+            val low = line.lowercase(Locale.ROOT)
+            low.contains("error") ||
+                low.contains("fail") ||
+                low.contains("abort") ||
+                low.contains("exception") ||
+                low.contains("oom") ||
+                low.contains("bad_alloc") ||
+                low.contains("killed") ||
+                low.contains("segfault") ||
+                low.contains("invalid") ||
+                low.contains("unknown")
+        }
+        val chosen = if (priorityLines.isNotEmpty()) priorityLines.takeLast(3) else lines.takeLast(3)
+        return chosen.joinToString(" | ").take(320)
     }
 
     private fun normalizeLanguage(raw: String?): String {
@@ -1521,7 +1617,13 @@ class KoraQwen3TtsEngine(context: Context) {
         var timedOut = false
         var cancelled = false
         var lastProgressEmitMs = startMs
-        val effectiveTimeoutMs = max(30_000L, min(CLI_TIMEOUT_SECONDS * 1000L, totalTimeoutMs))
+        val effectiveTimeoutMs = max(60_000L, min(CLI_TIMEOUT_SECONDS * 1000L, totalTimeoutMs))
+        val childPid = extractProcessPid(proc)
+        var lastCpuProbeMs = startMs
+        var lastCpuTicks: Long? = childPid?.let { readProcessCpuTicks(it) }
+        var cpuProbeReadable = lastCpuTicks != null
+        var lastCpuActiveAt = startMs
+        var lastOutDirBytes = computeOutputDirActivityStamp(outDir)
 
         progressListener?.onProgress(modelId, "synthesizing", 0, "기기에서 음성을 생성하는 중입니다.")
 
@@ -1537,7 +1639,22 @@ class KoraQwen3TtsEngine(context: Context) {
                 }
                 val now = System.currentTimeMillis()
                 val elapsedMs = now - startMs
-                val silentMs = now - lastOutputAt.get()
+                if (now - lastCpuProbeMs >= CPU_PROBE_INTERVAL_MS) {
+                    lastCpuProbeMs = now
+                    val ticksNow = childPid?.let { readProcessCpuTicks(it) }
+                    if (ticksNow != null) {
+                        cpuProbeReadable = true
+                        if (lastCpuTicks == null || ticksNow > lastCpuTicks) {
+                            lastCpuTicks = ticksNow
+                            lastCpuActiveAt = now
+                        }
+                    }
+                    val outBytesNow = computeOutputDirActivityStamp(outDir)
+                    if (outBytesNow > lastOutDirBytes) {
+                        lastOutDirBytes = outBytesNow
+                        lastCpuActiveAt = now
+                    }
+                }
                 if (now - lastProgressEmitMs >= 2000L) {
                     lastProgressEmitMs = now
                     progressListener?.onProgress(
@@ -1547,7 +1664,14 @@ class KoraQwen3TtsEngine(context: Context) {
                         "기기에서 음성을 생성하는 중입니다."
                     )
                 }
-                if (silentMs >= CLI_STALL_TIMEOUT_MS) {
+                val lastActivityAt = max(lastOutputAt.get(), lastCpuActiveAt)
+                val idleMs = now - lastActivityAt
+                val stallLimitMs = if (cpuProbeReadable) CLI_TRUE_STALL_TIMEOUT_MS else CLI_UNREADABLE_CPU_STALL_MS
+                if (!proc.isAlive) {
+                    finished = true
+                    break
+                }
+                if (idleMs >= stallLimitMs) {
                     stalled = true
                     break
                 }
@@ -1560,6 +1684,9 @@ class KoraQwen3TtsEngine(context: Context) {
             Thread.currentThread().interrupt()
             cancelled = true
         } finally {
+            if (!finished) {
+                terminateProcessQuietly(proc)
+            }
             if (activeProcess === proc) {
                 activeProcess = null
             }
@@ -1576,29 +1703,34 @@ class KoraQwen3TtsEngine(context: Context) {
                 throw IllegalStateException("음성 합성이 중지되었습니다.")
             }
             val tail = formatLogTail(logRing)
+            val keyDetail = extractStructuredStderrDetail(tail)
             if (stalled) {
-                progressListener?.onProgress(modelId, "stalled", elapsedSec, "90초 동안 엔진 응답이 없어 합성을 중단했습니다.")
+                val stallSec = ((if (cpuProbeReadable) CLI_TRUE_STALL_TIMEOUT_MS else CLI_UNREADABLE_CPU_STALL_MS) / 1000L).toInt()
+                val detailSuffix = if (keyDetail.isNotEmpty()) " ($keyDetail)" else ""
+                progressListener?.onProgress(modelId, "stalled", elapsedSec, "${stallSec}초 동안 엔진 진행이 없어 합성을 중단했습니다.")
                 throw IllegalStateException(
-                    "$familyLabel 엔진이 90초 동안 응답하지 않아 합성을 중단했습니다." +
-                        if (tail.isNotEmpty()) "\n$tail" else ""
+                    "$familyLabel 엔진이 ${stallSec}초 동안 CPU 진행 및 출력 없이 멈춰 합성을 중단했습니다.$detailSuffix"
                 )
             }
             if (timedOut) {
+                val limitSec = (effectiveTimeoutMs / 1000L).toInt()
+                val detailSuffix = if (keyDetail.isNotEmpty()) " ($keyDetail)" else ""
                 progressListener?.onProgress(modelId, "error", elapsedSec, "음성 생성 시간이 초과되었습니다.")
                 throw IllegalStateException(
-                    "$familyLabel 음성 생성 제한 시간 ${CLI_TIMEOUT_SECONDS}초를 초과했습니다." +
-                        if (tail.isNotEmpty()) "\n$tail" else ""
+                    "$familyLabel 음성 생성 제한 시간 ${limitSec}초를 초과했습니다. 문장을 짧게 나누어 다시 시도해 주세요.$detailSuffix"
                 )
             }
+            val detailSuffix = if (keyDetail.isNotEmpty()) " ($keyDetail)" else ""
             progressListener?.onProgress(modelId, "error", elapsedSec, "음성 생성이 완료되지 못했습니다.")
             throw IllegalStateException(
-                "$familyLabel 음성 생성이 완료되지 못했습니다." + if (tail.isNotEmpty()) "\n$tail" else ""
+                "$familyLabel 음성 생성이 완료되지 못했습니다.$detailSuffix"
             )
         }
 
         joinQuietly(logThread, 2000L)
         val exitCode = proc.exitValue()
         val tail = formatLogTail(logRing)
+        val keyDetail = extractStructuredStderrDetail(tail)
         val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
 
         if (activeGeneration.get() != expectedGen) {
@@ -1607,13 +1739,17 @@ class KoraQwen3TtsEngine(context: Context) {
         }
 
         if (exitCode != 0) {
-            val reason = when {
-                tail.isNotEmpty() -> tail
-                exitCode == 132 -> "기기 CPU 명령어 호환 오류로 음성 생성이 중단되었습니다. 종료 코드 132"
-                exitCode == 137 -> "기기 메모리 부족으로 음성 생성이 종료되었습니다. 종료 코드 137"
-                exitCode == 139 -> "음성 엔진 메모리 접근 오류로 중단되었습니다. 종료 코드 139"
-                exitCode == 143 -> "외부 종료 신호로 중단되었습니다. 종료 코드 143"
-                else -> "엔진 오류 종료 코드 $exitCode"
+            val baseCause = when (exitCode) {
+                132 -> "기기 CPU 명령어 호환 오류"
+                137 -> "기기 메모리 부족(OOM)"
+                139 -> "음성 엔진 메모리 접근 오류"
+                143 -> "외부 종료 신호로 중단"
+                else -> "엔진 비정상 종료"
+            }
+            val reason = if (keyDetail.isNotEmpty()) {
+                "$baseCause (종료 코드 $exitCode) · $keyDetail"
+            } else {
+                "$baseCause (종료 코드 $exitCode)"
             }
             Log.e(TAG, "libaudiocpp_cli.so failed rc=$exitCode family=$familyLabel\n$reason")
             progressListener?.onProgress(modelId, "error", elapsedSec, reason)
@@ -1622,7 +1758,8 @@ class KoraQwen3TtsEngine(context: Context) {
 
         val wavFile = findGeneratedWav(outDir)
             ?: throw IllegalStateException(
-                "$familyLabel 음성 파일이 생성되지 않았습니다." + if (tail.isNotEmpty()) "\n$tail" else ""
+                "$familyLabel 음성 파일이 생성되지 않았습니다." +
+                    if (keyDetail.isNotEmpty()) " ($keyDetail)" else ""
             )
         return readAllBytes(wavFile)
     }

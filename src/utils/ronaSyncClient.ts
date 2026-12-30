@@ -50,7 +50,7 @@ import {
   saveGalleryImageToIdb,
   syncUnifiedGalleryFromNative,
 } from './imageGalleryIdb';
-import { isPcServerFeatureEnabled, resolvePcServerBase } from './pcServerClient';
+import { isPcServerSyncEnabled, resolvePcServerBase } from './pcServerClient';
 import {
   createVisibilityAwareInterval,
   isDocumentHidden,
@@ -232,10 +232,13 @@ export interface RonaPulledMergePatch {
   apiSecrets?: Record<string, SecretSyncEntry>;
 }
 
-type PcConnSettings = Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken' | 'pcServerEnabled'>;
+type PcConnSettings = Pick<
+  EngineSettings,
+  'pcServerBaseUrl' | 'pcServerAccessToken' | 'pcServerEnabled' | 'pcServerSyncOnly'
+>;
 
-function isSyncAllowedBySettings(settings?: PcConnSettings | null): settings is PcConnSettings {
-  return Boolean(settings && isPcServerFeatureEnabled(settings) && resolvePcServerBase(settings));
+export function isSyncAllowedBySettings(settings?: PcConnSettings | null): settings is PcConnSettings {
+  return Boolean(settings && isPcServerSyncEnabled(settings) && resolvePcServerBase(settings));
 }
 
 const PREFS_KEY = 'rona_sync_prefs_v1';
@@ -4454,7 +4457,7 @@ export async function runRonaSyncNow(
     emitState({ connected: false, syncing: false, progressText: null, lastError: 'PC 서버 주소가 설정되어 있지 않습니다.' });
     return false;
   }
-  if (!isPcServerFeatureEnabled(settings)) {
+  if (!isPcServerSyncEnabled(settings)) {
     stopRonaSyncRuntime();
     return false;
   }
@@ -5652,7 +5655,7 @@ export function attachRonaSyncHost(opts: {
 
   const prefs = loadRonaSyncPrefs();
   const currentSettings = opts.getSettings();
-  if (!isPcServerFeatureEnabled(currentSettings)) {
+  if (!isPcServerSyncEnabled(currentSettings)) {
     stopRonaSyncRuntime();
   } else if (prefs.enabled && isSyncAllowedBySettings(currentSettings)) {
     if (prefs.syncMode !== 'manual' && !isDocumentHidden()) {

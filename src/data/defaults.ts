@@ -318,6 +318,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   elevenLabsAudioTagsEnabled: true,
 
   pcServerEnabled: true,
+  pcServerSyncOnly: false,
   pcServerLlmActive: false,
   pcServerImageActive: false,
   pcServerBaseUrl: '',

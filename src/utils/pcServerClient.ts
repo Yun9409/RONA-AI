@@ -318,7 +318,12 @@ export interface PcServerProbeResult {
   status?: PcServerStatus;
 }
 
-type PcSettings = Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken' | 'pcServerEnabled'>;
+type PcSettings = Pick<
+  EngineSettings,
+  'pcServerBaseUrl' | 'pcServerAccessToken' | 'pcServerEnabled' | 'pcServerSyncOnly'
+>;
+
+export type MobileServerIntegrationMode = 'off' | 'sync_only' | 'full';
 
 export const PC_SERVER_STAGE_LABELS = ['LLM 종료 중', '이미지 모델 로드 중', '생성 중', '메모리 정리 중'] as const;
 
@@ -437,6 +442,39 @@ export function isPcServerFeatureEnabled(
   settings: Pick<EngineSettings, 'pcServerEnabled'>
 ): boolean {
   return isDesktopApp() ? true : settings.pcServerEnabled !== false;
+}
+
+export function isPcServerSyncOnlyMode(
+  settings: Pick<EngineSettings, 'pcServerEnabled' | 'pcServerSyncOnly'>
+): boolean {
+  return !isDesktopApp() && settings.pcServerEnabled === false && settings.pcServerSyncOnly === true;
+}
+
+export function isPcServerSyncEnabled(
+  settings: Pick<EngineSettings, 'pcServerEnabled' | 'pcServerSyncOnly'>
+): boolean {
+  return isDesktopApp()
+    ? true
+    : settings.pcServerEnabled !== false || settings.pcServerSyncOnly === true;
+}
+
+export function getMobileServerIntegrationMode(
+  settings: Pick<EngineSettings, 'pcServerEnabled' | 'pcServerSyncOnly'>
+): MobileServerIntegrationMode {
+  if (isDesktopApp() || settings.pcServerEnabled !== false) return 'full';
+  return settings.pcServerSyncOnly === true ? 'sync_only' : 'off';
+}
+
+export function buildMobileServerIntegrationPatch(
+  mode: MobileServerIntegrationMode
+): Pick<EngineSettings, 'pcServerEnabled' | 'pcServerSyncOnly'> {
+  if (mode === 'full') {
+    return { pcServerEnabled: true, pcServerSyncOnly: false };
+  }
+  if (mode === 'sync_only') {
+    return { pcServerEnabled: false, pcServerSyncOnly: true };
+  }
+  return { pcServerEnabled: false, pcServerSyncOnly: false };
 }
 
 export function isPcServerLlm(
@@ -607,6 +645,12 @@ export function hasPcServerConfigured(
   return isPcServerFeatureEnabled(settings) && Boolean(resolvePcServerBase(settings));
 }
 
+export function hasPcServerSyncConfigured(
+  settings: Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerEnabled' | 'pcServerSyncOnly'>
+): boolean {
+  return isPcServerSyncEnabled(settings) && Boolean(resolvePcServerBase(settings));
+}
+
 function createAbortError(): DOMException {
   return new DOMException('Aborted', 'AbortError');
 }
@@ -624,9 +668,12 @@ class PcServerConnectionError extends Error {
 async function pcFetch(
   settings: PcSettings,
   path: string,
-  init: RequestInit & { timeoutMs?: number } = {}
+  init: RequestInit & { timeoutMs?: number; allowSyncOnly?: boolean } = {}
 ): Promise<Response> {
-  if (!isPcServerFeatureEnabled(settings)) {
+  const allowed = init.allowSyncOnly
+    ? isPcServerSyncEnabled(settings)
+    : isPcServerFeatureEnabled(settings);
+  if (!allowed) {
     throw new Error('서버 연동이 꺼져 있습니다.');
   }
   const base = resolvePcServerBase(settings);
@@ -641,7 +688,10 @@ async function pcFetch(
     headers.set('Content-Type', 'application/json');
   }
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), init.timeoutMs ?? 20000);
+  const resolvedTimeoutMs = init.timeoutMs === undefined ? 30000 : init.timeoutMs;
+  const hasTimeout =
+    typeof resolvedTimeoutMs === 'number' && Number.isFinite(resolvedTimeoutMs) && resolvedTimeoutMs > 0;
+  const timer = hasTimeout ? setTimeout(() => ctrl.abort(), resolvedTimeoutMs) : null;
   const outer = init.signal;
   const onOuterAbort = () => ctrl.abort();
   if (outer) {
@@ -675,7 +725,7 @@ async function pcFetch(
       'PC 서버에 연결할 수 없습니다(네트워크 단절 또는 서버 미실행). 서버 실행 여부와 주소·포트를 확인해 주세요.'
     );
   } finally {
-    clearTimeout(timer);
+    if (timer !== null) clearTimeout(timer);
     outer?.removeEventListener('abort', onOuterAbort);
   }
 }
@@ -698,7 +748,7 @@ async function readError(res: Response): Promise<string> {
 async function pcJson<T>(
   settings: PcSettings,
   path: string,
-  init: RequestInit & { timeoutMs?: number } = {}
+  init: RequestInit & { timeoutMs?: number; allowSyncOnly?: boolean } = {}
 ): Promise<T> {
   const res = await pcFetch(settings, path, init);
   if (!res.ok) throw new Error(await readError(res));
@@ -813,15 +863,16 @@ const inFlightPcGetRequests = new Map<string, Promise<unknown>>();
 function deduplicatedPcGet<T>(
   settings: PcSettings,
   path: string,
-  opts: { timeoutMs?: number; signal?: AbortSignal } = {}
+  opts: { timeoutMs?: number; signal?: AbortSignal; allowSyncOnly?: boolean } = {}
 ): Promise<T> {
   const base = resolvePcServerBase(settings);
-  const key = `${base}${path}`;
+  const key = `${base}${path}${opts.allowSyncOnly ? ':sync' : ''}`;
   let shared = inFlightPcGetRequests.get(key) as Promise<T> | undefined;
   if (!shared) {
     shared = pcJson<T>(settings, path, {
       method: 'GET',
       timeoutMs: opts.timeoutMs,
+      allowSyncOnly: opts.allowSyncOnly,
     }).finally(() => {
       if (inFlightPcGetRequests.get(key) === shared) {
         inFlightPcGetRequests.delete(key);
@@ -852,15 +903,16 @@ function deduplicatedPcGet<T>(
 
 export function fetchPcServerStatus(
   settings: PcSettings,
-  signalOrOpts?: AbortSignal | { signal?: AbortSignal; timeoutMs?: number }
+  signalOrOpts?: AbortSignal | { signal?: AbortSignal; timeoutMs?: number; allowSyncOnly?: boolean }
 ): Promise<PcServerStatus> {
   const opts =
     signalOrOpts && typeof AbortSignal !== 'undefined' && signalOrOpts instanceof AbortSignal
       ? { signal: signalOrOpts }
-      : (signalOrOpts as { signal?: AbortSignal; timeoutMs?: number } | undefined) || {};
+      : (signalOrOpts as { signal?: AbortSignal; timeoutMs?: number; allowSyncOnly?: boolean } | undefined) || {};
   return deduplicatedPcGet<PcServerStatus>(settings, '/api/status', {
     signal: opts.signal,
     timeoutMs: opts.timeoutMs ?? 12000,
+    allowSyncOnly: opts.allowSyncOnly ?? isPcServerSyncOnlyMode(settings),
   });
 }
 
@@ -1122,8 +1174,21 @@ export async function testPcServerConnection(
   const t0 = performance.now();
   const statusTimeoutMs = opts.statusTimeoutMs ?? 10000;
   const pingTimeoutMs = opts.pingTimeoutMs ?? 3500;
+  const syncOnly = isPcServerSyncOnlyMode(settings);
   try {
-    const status = await fetchPcServerStatus(settings, { timeoutMs: statusTimeoutMs });
+    const status = await fetchPcServerStatus(settings, {
+      timeoutMs: statusTimeoutMs,
+      allowSyncOnly: syncOnly,
+    });
+    if (syncOnly) {
+      return {
+        ok: true,
+        latencyMs: Math.round(performance.now() - t0),
+        message: 'PC 서버 동기화 채널에 정상 연결되었습니다.',
+        models: [],
+        status,
+      };
+    }
     const [catalog] = await Promise.all([
       fetchPcServerModels(settings).catch(() => null),
       syncPcServerCtxHints(settings, { force: true }).catch(() => undefined),
@@ -1141,7 +1206,10 @@ export async function testPcServerConnection(
   } catch (err) {
     if (err instanceof PcServerConnectionError && err.kind === 'timeout') {
       try {
-        const pingRes = await pcFetch(settings, '/api/ping', { timeoutMs: pingTimeoutMs });
+        const pingRes = await pcFetch(settings, '/api/ping', {
+          timeoutMs: pingTimeoutMs,
+          allowSyncOnly: syncOnly,
+        });
         if (pingRes.ok) {
           return {
             ok: false,
@@ -1555,7 +1623,7 @@ export function buildPcServerLoraPayload(
     });
 }
 
-const SSE_IDLE_READ_TIMEOUT_MS = 20000;
+const SSE_IDLE_READ_TIMEOUT_MS = 60000;
 
 function computeAdaptiveSdPollMs(job: PcSdJob | null, pollIter: number): number {
   if (
@@ -1853,16 +1921,20 @@ export async function generatePcServerImage(
     const started = await pcJson<{ id: string }>(settings, '/api/sd/generate', {
       method: 'POST',
       body: JSON.stringify(body),
-      timeoutMs: 60000,
+      timeoutMs: 0,
       signal: ctrl.signal,
     });
     jobId = started.id;
     let job: PcSdJob | null = null;
+    let lastJobPercent = 0;
     let lastPreviewStep = -1;
     let lastPreviewDataUrl: string | undefined;
 
     const applyJobUpdate = (nextJob: PcSdJob) => {
       job = nextJob;
+      if (typeof nextJob.percent === 'number' && Number.isFinite(nextJob.percent)) {
+        lastJobPercent = nextJob.percent;
+      }
       if (nextJob.previewDataUrl && typeof nextJob.previewStep === 'number' && nextJob.previewStep >= 0) {
         lastPreviewStep = nextJob.previewStep;
         lastPreviewDataUrl = nextJob.previewDataUrl;
@@ -1910,7 +1982,7 @@ export async function generatePcServerImage(
     }
 
     if (!finished) {
-      const MAX_POLL_RETRIES = 7;
+      const MAX_POLL_RETRIES = 20;
       let pollRetryCount = 0;
       let pollIter = 0;
       for (;;) {
@@ -1919,7 +1991,7 @@ export async function generatePcServerImage(
         let polledJob: PcSdJob;
         try {
           polledJob = await pcJson<PcSdJob>(settings, `/api/sd/jobs/${encodeURIComponent(jobId)}${qs}`, {
-            timeoutMs: 12000,
+            timeoutMs: 25000,
             signal: ctrl.signal,
           });
           pollRetryCount = 0;
@@ -1933,10 +2005,10 @@ export async function generatePcServerImage(
           if (nonRetryable || pollRetryCount > MAX_POLL_RETRIES) {
             throw pollErr;
           }
-          const backoffMs = Math.min(8000, Math.round(600 * Math.pow(1.8, pollRetryCount - 1)));
+          const backoffMs = Math.min(5000, Math.round(600 * Math.pow(1.6, pollRetryCount - 1)));
           params.onProgress?.({
-            phase: `연결 지연 · 재시도 ${pollRetryCount}/${MAX_POLL_RETRIES}`,
-            percent: 0,
+            phase: `연결 지연 · 상태 재확인 중 (${pollRetryCount}/${MAX_POLL_RETRIES})`,
+            percent: lastJobPercent,
             ...(lastPreviewDataUrl ? { previewDataUrl: lastPreviewDataUrl } : {}),
             alive: true,
             accelerator: 'PC GPU 서버',
@@ -1962,7 +2034,7 @@ export async function generatePcServerImage(
       if (ctrl.signal.aborted) throw createAbortError();
       try {
         res = await pcFetch(settings, `/api/sd/jobs/${encodeURIComponent(jobId)}/image`, {
-          timeoutMs: 120000,
+          timeoutMs: 0,
           signal: ctrl.signal,
         });
         if (res.ok || res.status < 500) break;

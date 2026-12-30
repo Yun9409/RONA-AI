@@ -52,9 +52,11 @@ describe('Batch 11: Android Hexagon DiT Budget Recovery & VoxCPM2 Korean TTS Int
     assert.match(ktSrc, /voxcpm2\.mem_saver=true/);
     assert.match(ktSrc, /voxcpm2\.audiovae_tile_frames=128/);
     assert.match(ktSrc, /"--guidance-scale",\s*"2\.0"/);
-    assert.match(ktSrc, /"--num-inference-steps",\s*"10"/);
+    assert.match(ktSrc, /VOXCPM2_DEFAULT_INFERENCE_STEPS\s*=\s*6/);
+    assert.match(ktSrc, /"--num-inference-steps",\s*VOXCPM2_DEFAULT_INFERENCE_STEPS\.toString\(\)/);
     assert.match(ktSrc, /retry_badcase=true/);
-    assert.match(ktSrc, /retry_badcase_max_times=3/);
+    assert.match(ktSrc, /VOXCPM2_RETRY_BADCASE_MAX_TIMES\s*=\s*1/);
+    assert.match(ktSrc, /retry_badcase_max_times=\$VOXCPM2_RETRY_BADCASE_MAX_TIMES/);
     assert.match(ktSrc, /GGML_VK_DISABLE_INTEGER_DOT_PRODUCT/);
     assert.match(ktSrc, /ultimate_clone=true/);
     assert.match(ktSrc, /ultimate_clone=false/);

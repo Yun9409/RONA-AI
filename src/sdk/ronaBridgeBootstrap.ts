@@ -185,18 +185,25 @@ export function buildRonaBootstrapScript(options: {
     return res;
   }
 
+  function isPreviewRequestActive(requestId) {
+    return pendingRpc.has(requestId) || activeStreams.has(requestId) || activeProgressHandlers.has(requestId);
+  }
+
   function hydrateProgressChunk(requestId, chunk) {
     if (!chunk || typeof chunk !== 'object') return chunk;
     var copy = null;
     if (chunk.__ronaPreviewBuffer instanceof ArrayBuffer) {
       var prevUrl = previewObjectUrlByReq.get(requestId);
       if (prevUrl) {
+        previewObjectUrlByReq.delete(requestId);
         try { URL.revokeObjectURL(prevUrl); } catch (_) {}
       }
-      var nextUrl = URL.createObjectURL(new Blob([chunk.__ronaPreviewBuffer], { type: chunk.__ronaPreviewMime || 'image/jpeg' }));
-      previewObjectUrlByReq.set(requestId, nextUrl);
       copy = Object.assign({}, chunk);
-      copy.previewDataUrl = nextUrl;
+      if (isPreviewRequestActive(requestId)) {
+        var nextUrl = URL.createObjectURL(new Blob([chunk.__ronaPreviewBuffer], { type: chunk.__ronaPreviewMime || 'image/jpeg' }));
+        previewObjectUrlByReq.set(requestId, nextUrl);
+        copy.previewDataUrl = nextUrl;
+      }
       delete copy.__ronaPreviewBuffer;
       delete copy.__ronaPreviewMime;
     }
@@ -222,6 +229,29 @@ export function buildRonaBootstrapScript(options: {
       try { URL.revokeObjectURL(prevUrl); } catch (_) {}
     }
   }
+
+  function cleanupAllPreviewObjectUrls(prefix) {
+    previewObjectUrlByReq.forEach(function (url, reqId) {
+      if (!prefix || String(reqId).indexOf(prefix) === 0) {
+        previewObjectUrlByReq.delete(reqId);
+        try { URL.revokeObjectURL(url); } catch (_) {}
+      }
+    });
+  }
+
+  function cleanupStalePreviewObjectUrls() {
+    previewObjectUrlByReq.forEach(function (url, reqId) {
+      if (!isPreviewRequestActive(reqId)) {
+        previewObjectUrlByReq.delete(reqId);
+        try { URL.revokeObjectURL(url); } catch (_) {}
+      }
+    });
+  }
+
+  try {
+    window.addEventListener('kora:memory-cleanup', cleanupStalePreviewObjectUrls);
+    window.addEventListener('pagehide', function () { cleanupAllPreviewObjectUrls(); });
+  } catch (_) {}
 
   var LONG_VOICE_RPC_METHODS = new Set([
     'voice.designVoice',
@@ -395,6 +425,7 @@ export function buildRonaBootstrapScript(options: {
       if (finished || aborted) return;
       aborted = true;
       finished = true;
+      cleanupPreviewObjectUrl(requestId);
       postToHost({ __ronaAbort: true, requestId: requestId });
       var err = new DOMException('Aborted', 'AbortError');
       pushItem({ error: err, done: true });
@@ -419,6 +450,7 @@ export function buildRonaBootstrapScript(options: {
         if (finished) return;
         finished = true;
         activeStreams.delete(requestId);
+        cleanupPreviewObjectUrl(requestId);
         if (ok) {
           pushItem({ done: true });
           resolveResult(result);
@@ -707,27 +739,37 @@ export function buildRonaBootstrapScript(options: {
           activeProgressHandlers.set(requestId, onProgress);
         }
         return new Promise(function (resolve, reject) {
-          var onAbort = function () {
+          var settled = false;
+          var cleanupRequest = function () {
+            if (sig) sig.removeEventListener('abort', onAbort);
             pendingRpc.delete(requestId);
             activeProgressHandlers.delete(requestId);
+            cleanupPreviewObjectUrl(requestId);
+          };
+          var onAbort = function () {
+            if (settled) return;
+            settled = true;
+            cleanupRequest();
             postToHost({ __ronaAbort: true, requestId: requestId });
             reject(new DOMException('Aborted', 'AbortError'));
           };
           if (sig) sig.addEventListener('abort', onAbort, { once: true });
           pendingRpc.set(requestId, {
             resolve: function (val) {
-              if (sig) sig.removeEventListener('abort', onAbort);
-              activeProgressHandlers.delete(requestId);
+              if (settled) return;
+              settled = true;
+              cleanupRequest();
               resolve(val);
             },
             reject: function (err) {
-              if (sig) sig.removeEventListener('abort', onAbort);
-              activeProgressHandlers.delete(requestId);
+              if (settled) return;
+              settled = true;
+              cleanupRequest();
               reject(err);
             }
           });
           var dispatchGenerate = function () {
-            if (sig && sig.aborted) return;
+            if (settled || (sig && sig.aborted)) return;
             postToHost({
               __ronaRpc: true,
               requestId: requestId,
@@ -744,8 +786,9 @@ export function buildRonaBootstrapScript(options: {
               .catch(function (err) {
                 var pending = pendingRpc.get(requestId);
                 if (pending) {
-                  pendingRpc.delete(requestId);
                   pending.reject(err instanceof Error ? err : new Error(String(err || '참조 이미지를 읽지 못했습니다.')));
+                } else {
+                  cleanupRequest();
                 }
               });
           } else {
@@ -753,7 +796,10 @@ export function buildRonaBootstrapScript(options: {
           }
         });
       },
-      cancel: function () { return sendRpc('images.cancel'); },
+      cancel: function () {
+        cleanupAllPreviewObjectUrls('img-');
+        return sendRpc('images.cancel');
+      },
       getGenerationState: function () { return sendRpc('images.getGenerationState'); },
       listBackends: function () { return sendRpc('images.listBackends'); },
       getStudioState: function (opts) { return sendRpc('images.getStudioState', opts || {}); },
@@ -777,27 +823,37 @@ export function buildRonaBootstrapScript(options: {
           activeProgressHandlers.set(requestId, onProgress);
         }
         return new Promise(function (resolve, reject) {
-          var onAbort = function () {
+          var settled = false;
+          var cleanupRequest = function () {
+            if (sig) sig.removeEventListener('abort', onAbort);
             pendingRpc.delete(requestId);
             activeProgressHandlers.delete(requestId);
+            cleanupPreviewObjectUrl(requestId);
+          };
+          var onAbort = function () {
+            if (settled) return;
+            settled = true;
+            cleanupRequest();
             postToHost({ __ronaAbort: true, requestId: requestId });
             reject(new DOMException('Aborted', 'AbortError'));
           };
           if (sig) sig.addEventListener('abort', onAbort, { once: true });
           pendingRpc.set(requestId, {
             resolve: function (val) {
-              if (sig) sig.removeEventListener('abort', onAbort);
-              activeProgressHandlers.delete(requestId);
+              if (settled) return;
+              settled = true;
+              cleanupRequest();
               resolve(val);
             },
             reject: function (err) {
-              if (sig) sig.removeEventListener('abort', onAbort);
-              activeProgressHandlers.delete(requestId);
+              if (settled) return;
+              settled = true;
+              cleanupRequest();
               reject(err);
             }
           });
           var dispatchVideoGenerate = function () {
-            if (sig && sig.aborted) return;
+            if (settled || (sig && sig.aborted)) return;
             postToHost({
               __ronaRpc: true,
               requestId: requestId,
@@ -814,8 +870,9 @@ export function buildRonaBootstrapScript(options: {
               .catch(function (err) {
                 var pending = pendingRpc.get(requestId);
                 if (pending) {
-                  pendingRpc.delete(requestId);
                   pending.reject(err instanceof Error ? err : new Error(String(err || '참조 이미지를 읽지 못했습니다.')));
+                } else {
+                  cleanupRequest();
                 }
               });
           } else {
@@ -823,7 +880,10 @@ export function buildRonaBootstrapScript(options: {
           }
         });
       },
-      cancel: function () { return sendRpc('videos.cancel'); },
+      cancel: function () {
+        cleanupAllPreviewObjectUrls('vid-');
+        return sendRpc('videos.cancel');
+      },
       installModelBundle: function (req) { return sendRpc('videos.installModelBundle', req || {}); }
     },
     gallery: {

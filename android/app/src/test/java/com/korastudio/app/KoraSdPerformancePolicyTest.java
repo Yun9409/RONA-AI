@@ -4,6 +4,11 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -340,5 +345,160 @@ public class KoraSdPerformancePolicyTest {
         assertTrue(diag.contains("weightType=q8_0"));
         assertTrue(diag.contains("steps=20"));
         assertTrue(diag.contains("cfgScale=4.50"));
+    }
+
+    @Test
+    public void batch141HexagonSingleHtpRecoveryEscalatesBatchedCfgAndResidentDiskFallback() {
+        // Already single HTP0 with "generate_image returned no results" MUST escalate both flags
+        assertTrue(KoraOnDevicePlugin.shouldEscalateHexagonRecoveryToDiskAndUnbatched(
+            1,
+            "generate_image returned no results",
+            ""
+        ));
+        KoraOnDevicePlugin.HexagonRecoveryFlags singleFlags =
+            KoraOnDevicePlugin.resolveHexagonSingleHtpRecoveryFlags(
+                1,
+                "generate_image returned no results",
+                "",
+                "default",
+                "te=disk",
+                true,
+                false,
+                false
+            );
+        assertTrue(singleFlags.tuningFallback);
+        assertTrue(singleFlags.batchedCfgOomFallback);
+        assertTrue(singleFlags.residentAllocFailed);
+        assertEquals(KoraOnDevicePlugin.SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER, singleFlags.targetParamsBackendArg);
+        assertEquals("off", singleFlags.targetBatchedCfg);
+
+        // Dual HTP with HTP memory budget error in log tail ALSO escalates both flags
+        KoraOnDevicePlugin.HexagonRecoveryFlags dualMemFlags =
+            KoraOnDevicePlugin.resolveHexagonSingleHtpRecoveryFlags(
+                2,
+                "job failed",
+                "cannot make enough memory available on HTP0",
+                "default",
+                "te=disk",
+                true,
+                false,
+                false
+            );
+        assertTrue(dualMemFlags.batchedCfgOomFallback);
+        assertTrue(dualMemFlags.residentAllocFailed);
+        assertEquals(KoraOnDevicePlugin.SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER, dualMemFlags.targetParamsBackendArg);
+        assertEquals("off", dualMemFlags.targetBatchedCfg);
+
+        // Escalated flags actually force disk-streaming paramsBackendArg and batchedCfg=off in launch helpers
+        String resolvedParams = KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, true, false, true,
+            7_000_000_000L, 3_850_000_000L, 350_000_000L, 8_000_000_000L,
+            true, true, true, 81, singleFlags.residentAllocFailed
+        );
+        assertEquals(KoraOnDevicePlugin.SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER, resolvedParams);
+        assertFalse(KoraOnDevicePlugin.shouldEnableAndroidSdBatchedCfg(
+            7.0, 8_000_000_000L, false, false, resolvedParams, singleFlags.batchedCfgOomFallback
+        ));
+    }
+
+    @Test
+    public void batch141ForceMemoryReclaimDoesNotFastReturnAndTrimHandlesRunningLevels() {
+        // Without forceMemoryReclaim and no engines loaded -> fast return allowed
+        assertTrue(KoraOnDevicePlugin.shouldFastReturnFromUnloadAll(
+            false, false, false, false, false, false, false, false
+        ));
+        // With forceMemoryReclaim = true and NO engines loaded -> MUST NOT fast-return
+        assertFalse(KoraOnDevicePlugin.shouldFastReturnFromUnloadAll(
+            false, false, false, false, false, false, false, true
+        ));
+        // When only Sherpa voice engine is loaded -> MUST NOT fast-return
+        assertFalse(KoraOnDevicePlugin.shouldFastReturnFromUnloadAll(
+            false, false, false, false, false, false, true, false
+        ));
+
+        // Trim memory foreground helper covers both RUNNING_LOW (10) and RUNNING_CRITICAL (15)
+        assertTrue(KoraOnDevicePlugin.shouldTrimIdleForegroundEnginesOnMemoryLevel(10));
+        assertTrue(KoraOnDevicePlugin.shouldTrimIdleForegroundEnginesOnMemoryLevel(15));
+        assertFalse(KoraOnDevicePlugin.shouldTrimIdleForegroundEnginesOnMemoryLevel(5));
+        assertFalse(KoraOnDevicePlugin.shouldTrimIdleForegroundEnginesOnMemoryLevel(60));
+    }
+
+    @Test
+    public void batch141HiresUpscalersDirOmittedWhenUnrequestedAndIsolatedWhenRequested() throws Exception {
+        assertFalse(KoraOnDevicePlugin.shouldPassHiresUpscalersDir(false, false, ""));
+        assertFalse(KoraOnDevicePlugin.shouldPassHiresUpscalersDir(false, false, "4x-UltraSharp.pth"));
+        assertFalse(KoraOnDevicePlugin.shouldPassHiresUpscalersDir(true, false, "Latent (bicubic antialiased)"));
+        assertFalse(KoraOnDevicePlugin.shouldPassHiresUpscalersDir(true, false, "Lanczos"));
+        assertTrue(KoraOnDevicePlugin.shouldPassHiresUpscalersDir(true, false, "4x-UltraSharp"));
+        assertTrue(KoraOnDevicePlugin.shouldPassHiresUpscalersDir(true, false, "esrgan"));
+        assertTrue(KoraOnDevicePlugin.shouldPassHiresUpscalersDir(false, true, ""));
+
+        File tmpRoot = Files.createTempDirectory("rona-b141-upscalers-").toFile();
+        try {
+            File cacheDir = new File(tmpRoot, "cache");
+            File vaultUpscalers = new File(tmpRoot, "upscalers");
+            assertTrue(cacheDir.mkdirs());
+            assertTrue(vaultUpscalers.mkdirs());
+
+            File ultraSharp = new File(vaultUpscalers, "4x-UltraSharp.pth");
+            File anime6b = new File(vaultUpscalers, "RealESRGAN_x4plus_anime_6B.pth");
+            File unrelatedVae = new File(vaultUpscalers, "vae_extra.safetensors");
+            File notes = new File(vaultUpscalers, "readme.txt");
+            for (File f : new File[] { ultraSharp, anime6b, unrelatedVae, notes }) {
+                try (FileOutputStream fos = new FileOutputStream(f)) {
+                    fos.write(("dummy-" + f.getName()).getBytes(StandardCharsets.UTF_8));
+                }
+            }
+
+            assertTrue(KoraOnDevicePlugin.isValidUpscalerModelFile(ultraSharp));
+            assertTrue(KoraOnDevicePlugin.isValidUpscalerModelFile(anime6b));
+            assertFalse(KoraOnDevicePlugin.isValidUpscalerModelFile(unrelatedVae));
+            assertFalse(KoraOnDevicePlugin.isValidUpscalerModelFile(notes));
+
+            // 1) Normal generation (enableHiresUpscalers = false) MUST NOT append --hires-upscalers-dir
+            List<String> normalCmd = new ArrayList<>();
+            assertFalse(KoraOnDevicePlugin.appendHiresUpscalersDirArgIfNeeded(
+                normalCmd, false, "", cacheDir, vaultUpscalers
+            ));
+            assertFalse(normalCmd.contains("--hires-upscalers-dir"));
+
+            // 2) Specific upscaler requested -> stages ONLY that single file into an isolated subdir (NOT vaultUpscalers)
+            List<String> specificCmd = new ArrayList<>();
+            assertTrue(KoraOnDevicePlugin.appendHiresUpscalersDirArgIfNeeded(
+                specificCmd, true, "4x-UltraSharp", cacheDir, vaultUpscalers
+            ));
+            int flagIdx = specificCmd.indexOf("--hires-upscalers-dir");
+            assertTrue(flagIdx >= 0 && flagIdx + 1 < specificCmd.size());
+            File stagedDir = new File(specificCmd.get(flagIdx + 1));
+            assertTrue(stagedDir.isDirectory());
+            assertFalse(stagedDir.getCanonicalPath().equals(vaultUpscalers.getCanonicalPath()));
+            assertTrue(new File(stagedDir, "4x-UltraSharp.pth").isFile());
+            assertFalse(new File(stagedDir, "RealESRGAN_x4plus_anime_6B.pth").exists());
+            assertFalse(new File(stagedDir, "vae_extra.safetensors").exists());
+            assertFalse(new File(stagedDir, "readme.txt").exists());
+
+            // 3) Auto-select upscaler -> prefers lightweight anime_6b valid upscaler only
+            List<String> autoCmd = new ArrayList<>();
+            assertTrue(KoraOnDevicePlugin.appendHiresUpscalersDirArgIfNeeded(
+                autoCmd, true, "", cacheDir, vaultUpscalers
+            ));
+            File autoStagedDir = new File(autoCmd.get(autoCmd.indexOf("--hires-upscalers-dir") + 1));
+            assertTrue(new File(autoStagedDir, "RealESRGAN_x4plus_anime_6B.pth").isFile());
+            assertFalse(new File(autoStagedDir, "4x-UltraSharp.pth").exists());
+        } finally {
+            deleteTestDir(tmpRoot);
+        }
+    }
+
+    private static void deleteTestDir(File f) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory() && !Files.isSymbolicLink(f.toPath())) {
+            File[] kids = f.listFiles();
+            if (kids != null) {
+                for (File k : kids) deleteTestDir(k);
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
     }
 }

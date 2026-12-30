@@ -22,6 +22,7 @@ import {
 } from '@rona/core-image-hub';
 import type { EngineSettings, ImageBackendMode, LocalModel } from '../types/studio';
 import { isDesktopApp } from './desktopBridgeAdapter.ts';
+import { setPendingLocalSdUpscaleHint } from './nativeBridge.ts';
 import {
   clampHiresFixDenoise,
   resolveHiresFixSteps,
@@ -532,7 +533,25 @@ export function generateStudioImage(settings: EngineSettings, params: GenerateIm
   ) {
     return generatePcServerImage(prepared.settings, prepared.params);
   }
-  return coreGenerateStudioImage(prepareLocalSdExecutionSettings(prepared.settings), prepared.params);
+  const localSettings = prepareLocalSdExecutionSettings(prepared.settings);
+  const hr = localSettings.sdStudio?.hiresFix;
+  const hiresFixEnabled = hr?.enabled === 'on';
+  const upscaleRequested = Boolean(localSettings.sdStudio?.autoUpscale);
+  const rawHiresMode = (hr?.upscaler || '').trim();
+  const rawUpscalerModel = (hr?.upscalerModel || '').trim();
+  const upscalerModel = upscaleRequested
+    ? rawUpscalerModel
+    : hiresFixEnabled
+      ? (/^(esrgan|model)$/i.test(rawHiresMode) ? rawUpscalerModel : rawHiresMode)
+      : '';
+  setPendingLocalSdUpscaleHint({
+    hiresFixEnabled,
+    upscaleRequested,
+    upscalerModel,
+  });
+  return coreGenerateStudioImage(localSettings, prepared.params).finally(() => {
+    setPendingLocalSdUpscaleHint(null);
+  });
 }
 
 export async function testImageBackendConnection(

@@ -96,6 +96,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
@@ -156,6 +157,8 @@ public class KoraOnDevicePlugin extends Plugin {
     private volatile KoraMlKitGenAiBridge mlKitBridge = null;
     private final AtomicInteger embeddingGemmaActiveOps = new AtomicInteger(0);
     private final AtomicInteger llamaActiveInferenceOps = new AtomicInteger(0);
+    private final AtomicBoolean sherpaSpeechActive = new AtomicBoolean(false);
+    private final AtomicInteger sherpaTtsActiveOps = new AtomicInteger(0);
     private final AtomicLong latestGallerySearchToken = new AtomicLong(0L);
     private final AtomicInteger latestGallerySearchReqId = new AtomicInteger(0);
 
@@ -575,6 +578,49 @@ public class KoraOnDevicePlugin extends Plugin {
         return embeddingGemmaActiveOps.get() > 0;
     }
 
+    private boolean isSherpaVoiceBusyInternal() {
+        return sherpaSpeechActive.get() || sherpaTtsActiveOps.get() > 0;
+    }
+
+    private boolean releaseSherpaVoiceEngineInternal() {
+        final KoraSherpaVoiceEngine eng = sherpaVoiceEngine;
+        if (eng == null) {
+            return false;
+        }
+        sherpaVoiceEngine = null;
+        sherpaSpeechActive.set(false);
+        try {
+            eng.releaseAll();
+        } catch (Throwable ignored) {
+            // Re-initializes automatically on next STT/TTS call
+        }
+        return true;
+    }
+
+    private void dispatchWebViewMemoryCleanupEvent(boolean clearWebViewCache) {
+        try {
+            if (getActivity() != null && getBridge() != null && getBridge().getWebView() != null) {
+                getActivity().runOnUiThread(() -> {
+                    try {
+                        WebView wv = getBridge().getWebView();
+                        if (wv == null) return;
+                        if (clearWebViewCache) {
+                            wv.clearCache(false);
+                        }
+                        wv.evaluateJavascript(
+                            "(function(){ try { window.dispatchEvent(new CustomEvent('kora:memory-cleanup')); } catch(e) {} })()",
+                            null
+                        );
+                    } catch (Throwable ignored) {
+                        // Best-effort WebView decode cache trim & JS cache cleanup
+                    }
+                });
+            }
+        } catch (Throwable ignored) {
+            // Ignore bridge cache trim errors
+        }
+    }
+
     private boolean isLlamaServerSlotsBusy() {
         Process p = llamaProcess;
         if (p == null || !p.isAlive()) return false;
@@ -679,22 +725,56 @@ public class KoraOnDevicePlugin extends Plugin {
         );
     }
 
+    static boolean shouldTrimIdleForegroundEnginesOnMemoryLevel(int level) {
+        return level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+            || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL;
+    }
+
     public static void onSystemTrimMemory(int level) {
         WeakReference<KoraOnDevicePlugin> ref = sActivePlugin;
         KoraOnDevicePlugin plugin = ref != null ? ref.get() : null;
         if (plugin == null) return;
-        // Foreground severe pressure: unload ONLY an idle sd-server (never an active generation / chat engine).
-        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
-            if (plugin.sdProcess != null && plugin.sdProcess.isAlive()) {
-                ENGINE_LIFECYCLE_EXECUTOR.execute(() -> {
-                    synchronized (plugin.engineSwitchLock) {
-                        final boolean stillBusy = plugin.isSdBusyInternal();
-                        if (!stillBusy && plugin.stopSdInternal()) {
-                            System.gc();
-                        }
+        // Foreground memory pressure (RUNNING_LOW / RUNNING_CRITICAL):
+        // unload idle embedding, Sherpa voice, and idle LLM engines (plus idle sd-server on CRITICAL)
+        // while strictly protecting any active inference/generation, and notify WebView to trim caches.
+        if (shouldTrimIdleForegroundEnginesOnMemoryLevel(level)) {
+            final boolean isCritical = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL;
+            ENGINE_LIFECYCLE_EXECUTOR.execute(() -> {
+                final boolean llamaBusy = plugin.isLlamaInferenceActive();
+                final boolean liteRtBusy = plugin.liteRtRuntime.hasActiveConversation();
+                final boolean embeddingBusy = plugin.isEmbeddingGemmaBusy();
+                final boolean sherpaBusy = plugin.isSherpaVoiceBusyInternal();
+                final boolean sdBusy = plugin.isSdBusyInternal();
+                synchronized (plugin.engineSwitchLock) {
+                    boolean released = false;
+                    if (!embeddingBusy && plugin.embeddingGemmaEngine.isLoaded() && plugin.embeddingGemmaEngine.unload()) {
+                        released = true;
                     }
-                });
-            }
+                    if (!sherpaBusy && plugin.releaseSherpaVoiceEngineInternal()) {
+                        released = true;
+                    }
+                    if (!llamaBusy && plugin.stopLlamaInternal()) {
+                        released = true;
+                    }
+                    if (!liteRtBusy && plugin.unloadLiteRtInternal()) {
+                        released = true;
+                    }
+                    if (isCritical && !sdBusy && plugin.stopSdInternal()) {
+                        released = true;
+                    }
+                    try {
+                        if (plugin.getActivity() instanceof MainActivity) {
+                            ((MainActivity) plugin.getActivity()).clearRuntimeCaches();
+                        }
+                    } catch (Throwable ignored) {
+                        // Ignore runtime cache trim errors
+                    }
+                    plugin.dispatchWebViewMemoryCleanupEvent(isCritical);
+                    if (released || isCritical) {
+                        System.gc();
+                    }
+                }
+            });
             return;
         }
         // When Android signals background moderate/complete memory pressure, proactively unload
@@ -875,6 +955,8 @@ public class KoraOnDevicePlugin extends Plugin {
         final boolean vulkanSafeMode;
         final int vulkanCompatLevel;
         final double cfgScale;
+        final boolean enableHiresUpscalers;
+        final String requestedUpscalerModel;
         final String reqSignature;
         final String rawFastReuseKey;
         final String convertedModelPath;
@@ -893,7 +975,8 @@ public class KoraOnDevicePlugin extends Plugin {
             String keepClipOnCpu, String keepControlNetOnCpu, String keepVaeOnCpu,
             String diffusionFlashAttn, String vaeTiling, String extraArgs,
             boolean forceVaeOnCpu, boolean vulkanSafeMode, int vulkanCompatLevel,
-            double cfgScale, String reqSignature, String rawFastReuseKey,
+            double cfgScale, boolean enableHiresUpscalers, String requestedUpscalerModel,
+            String reqSignature, String rawFastReuseKey,
             String convertedModelPath, String convertedModelField
         ) {
             this.sdBin = sdBin;
@@ -940,6 +1023,8 @@ public class KoraOnDevicePlugin extends Plugin {
             this.vulkanSafeMode = vulkanSafeMode;
             this.vulkanCompatLevel = vulkanCompatLevel;
             this.cfgScale = cfgScale;
+            this.enableHiresUpscalers = enableHiresUpscalers;
+            this.requestedUpscalerModel = requestedUpscalerModel != null ? requestedUpscalerModel : "";
             this.reqSignature = reqSignature;
             this.rawFastReuseKey = rawFastReuseKey;
             this.convertedModelPath = convertedModelPath;
@@ -8085,6 +8170,26 @@ public class KoraOnDevicePlugin extends Plugin {
         );
     }
 
+    static boolean shouldFastReturnFromUnloadAll(
+        boolean hasLlama,
+        boolean hasSd,
+        boolean hasLiteRt,
+        boolean hasEmbedding,
+        boolean hasAiCore,
+        boolean hasMlKit,
+        boolean hasSherpa,
+        boolean forceMemoryReclaim
+    ) {
+        return !forceMemoryReclaim
+            && !hasLlama
+            && !hasSd
+            && !hasLiteRt
+            && !hasEmbedding
+            && !hasAiCore
+            && !hasMlKit
+            && !hasSherpa;
+    }
+
     private List<String> ensureAllLocalEnginesUnloadedInternal(
         String reason,
         boolean excludeAiCore,
@@ -8103,8 +8208,11 @@ public class KoraOnDevicePlugin extends Plugin {
             final boolean hasEmbedding = !excludeEmbedding && !isEmbeddingGemmaBusy() && embeddingGemmaEngine.isLoaded();
             final boolean hasAiCore = !excludeAiCore && aiCoreBridge.isLoaded();
             final boolean hasMlKit = !excludeAiCore && mlKitBridge != null;
-            if (!hasLlama && !hasSd && !hasLiteRt && !hasEmbedding && !hasAiCore && !hasMlKit) {
-                // Fast-path: no active local engine requires unloading or memory sleep
+            final boolean hasSherpa = sherpaVoiceEngine != null && (forceMemoryReclaim || !isSherpaVoiceBusyInternal());
+            if (shouldFastReturnFromUnloadAll(
+                hasLlama, hasSd, hasLiteRt, hasEmbedding, hasAiCore, hasMlKit, hasSherpa, forceMemoryReclaim
+            )) {
+                // Fast-path: no active local engine requires unloading and no forced memory reclaim requested
                 return unloaded;
             }
 
@@ -8135,6 +8243,9 @@ public class KoraOnDevicePlugin extends Plugin {
                     }
                 }
             }
+            if (hasSherpa && releaseSherpaVoiceEngineInternal()) {
+                unloaded.add("SherpaVoice");
+            }
 
             if (unloaded.isEmpty() && !forceMemoryReclaim) {
                 return unloaded;
@@ -8145,18 +8256,10 @@ public class KoraOnDevicePlugin extends Plugin {
                     if (getActivity() instanceof MainActivity) {
                         ((MainActivity) getActivity()).clearRuntimeCaches();
                     }
-                    if (getActivity() != null && getBridge() != null && getBridge().getWebView() != null) {
-                        getActivity().runOnUiThread(() -> {
-                            try {
-                                getBridge().getWebView().clearCache(false);
-                            } catch (Throwable ignored) {
-                                // Best-effort WebView decode cache trim
-                            }
-                        });
-                    }
                 } catch (Throwable ignored) {
-                    // Ignore bridge cache trim errors
+                    // Ignore runtime cache trim errors
                 }
+                dispatchWebViewMemoryCleanupEvent(true);
 
                 if (forceMemoryReclaim) {
                     sweepNonEssentialBackgroundApps();
@@ -9807,9 +9910,13 @@ public class KoraOnDevicePlugin extends Plugin {
                 if ("failed".equals(status) && "hexagon".equals(sdBackendKind)) {
                     JSONObject errObj = root.optJSONObject("error");
                     String jobErrMsg = errObj != null ? errObj.optString("message", "") : "";
+                    String logTailSnapshot = getSdLogTail();
                     if (sdStageMachine.hexagonRuntimeFailed
                             || isHexagonMemoryBudgetErrorText(jobErrMsg)
-                            || isHexagonMemoryBudgetErrorText(getSdLogTail())) {
+                            || isHexagonMemoryBudgetErrorText(logTailSnapshot)
+                            || looksLikeSdOomOrAllocError(jobErrMsg, -1)
+                            || looksLikeSdOomOrAllocError(logTailSnapshot, -1)
+                            || jobErrMsg.toLowerCase(Locale.ROOT).contains("generate_image returned no results")) {
                         sdHexagonRuntimeFailed = true;
                         sdHexagonTuningFallback = true;
                         sdLastFastReuseRawKey = "";
@@ -9897,6 +10004,18 @@ public class KoraOnDevicePlugin extends Plugin {
         final double requestedCfgScale = safeDouble(call, "cfgScale", 7.0);
         final int requestedSteps = Math.max(0, safeInt(call, "steps", 0));
         final boolean hasExplicitCfgScale = call.getData() != null && call.getData().has("cfgScale") && !call.getData().isNull("cfgScale");
+        final boolean hiresFixEnabled = safeBool(call, "hiresFixEnabled", false)
+            || safeBool(call, "enableHiresUpscalers", false);
+        final boolean upscaleRequested = safeBool(call, "upscaleRequested", false)
+            || safeBool(call, "autoUpscale", false);
+        final String requestedUpscalerModel = safeTrimStr(
+            call.getString("upscalerModel", call.getString("hiresUpscalerModel", ""))
+        );
+        final boolean needsHiresUpscalersDir = shouldPassHiresUpscalersDir(
+            hiresFixEnabled,
+            upscaleRequested,
+            requestedUpscalerModel
+        );
         final String rawLoraKey = serializeLoraPathsRawKey(loraPathsRaw);
         final String rawFastReuseKey = String.join("|",
             String.valueOf(port),
@@ -9909,7 +10028,8 @@ public class KoraOnDevicePlugin extends Plugin {
             String.valueOf(requestedThreads), flashAttn, mmapMode,
             offloadParamsToCpu, keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
             diffusionFlashAttn, vaeTiling, String.valueOf(forceVaeOnCpu),
-            String.valueOf(vulkanSafeMode), String.valueOf(vulkanCompatLevel)
+            String.valueOf(vulkanSafeMode), String.valueOf(vulkanCompatLevel),
+            String.valueOf(needsHiresUpscalersDir), requestedUpscalerModel
         );
 
         IO_EXECUTOR.execute(() -> {
@@ -9928,8 +10048,10 @@ public class KoraOnDevicePlugin extends Plugin {
                         if (mlKitBridge != null) {
                             try { mlKitBridge.releaseFeature("all"); } catch (Throwable ignored) {}
                         }
-                        if (llamaProcess != null || liteRtRuntime.isLoaded() || aiCoreBridge.isLoaded()) {
+                        if (llamaProcess != null || liteRtRuntime.isLoaded() || aiCoreBridge.isLoaded() || sherpaVoiceEngine != null) {
                             ensureAllLocalEnginesUnloadedInternal("startSdServer.reuse", false, true, null, true);
+                        } else {
+                            dispatchWebViewMemoryCleanupEvent(true);
                         }
                         MemoryStats reuseMem = readRealMemoryStats();
                         long reuseAvailBytes = reuseMem.kernelAvailBytes > 0L ? reuseMem.kernelAvailBytes : reuseMem.availBytes;
@@ -10158,7 +10280,8 @@ public class KoraOnDevicePlugin extends Plugin {
                         String.valueOf(requestedThreads), flashAttn, mmapMode,
                         offloadParamsToCpu, keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
                         diffusionFlashAttn, vaeTiling, String.valueOf(forceVaeOnCpu),
-                        String.valueOf(vulkanSafeMode), String.valueOf(vulkanCompatLevel)
+                        String.valueOf(vulkanSafeMode), String.valueOf(vulkanCompatLevel),
+                        String.valueOf(needsHiresUpscalersDir), requestedUpscalerModel
                     );
 
                     if (sdProcess != null
@@ -10175,8 +10298,10 @@ public class KoraOnDevicePlugin extends Plugin {
                             if (mlKitBridge != null) {
                                 try { mlKitBridge.releaseFeature("all"); } catch (Throwable ignored) {}
                             }
-                            if (llamaProcess != null || liteRtRuntime.isLoaded() || aiCoreBridge.isLoaded()) {
+                            if (llamaProcess != null || liteRtRuntime.isLoaded() || aiCoreBridge.isLoaded() || sherpaVoiceEngine != null) {
                                 ensureAllLocalEnginesUnloadedInternal("startSdServer.reuse", false, true, null, true);
+                            } else {
+                                dispatchWebViewMemoryCleanupEvent(true);
                             }
                             MemoryStats reuseMem = readRealMemoryStats();
                             long reuseAvailBytes = reuseMem.kernelAvailBytes > 0L ? reuseMem.kernelAvailBytes : reuseMem.availBytes;
@@ -10331,7 +10456,8 @@ public class KoraOnDevicePlugin extends Plugin {
                             modeThreads, vramBudgetMb, autoFit, flashAttn, mmapMode, offloadParamsToCpu,
                             keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
                             diffusionFlashAttn, vaeTiling, extraArgs, candidateMode,
-                            candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale
+                            candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale,
+                            needsHiresUpscalersDir, requestedUpscalerModel
                         );
                         // MS-11: Old sd-server binary compatibility fallback if --conditioning-cache-size is rejected
                         if (launchErr != null && sdSupportsConditioningCacheSizeFlag
@@ -10347,7 +10473,8 @@ public class KoraOnDevicePlugin extends Plugin {
                                 modeThreads, vramBudgetMb, autoFit, flashAttn, mmapMode, offloadParamsToCpu,
                                 keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
                                 diffusionFlashAttn, vaeTiling, extraArgs, candidateMode,
-                                candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale
+                                candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale,
+                                needsHiresUpscalersDir, requestedUpscalerModel
                             );
                         }
                         // OPT-08: Auto fallback to --batched-cfg off on OOM
@@ -10364,7 +10491,8 @@ public class KoraOnDevicePlugin extends Plugin {
                                 modeThreads, vramBudgetMb, autoFit, flashAttn, mmapMode, offloadParamsToCpu,
                                 keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
                                 diffusionFlashAttn, vaeTiling, extraArgs, candidateMode,
-                                candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale
+                                candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale,
+                                needsHiresUpscalersDir, requestedUpscalerModel
                             );
                         }
                         // MS-07: Hexagon tuning fallback (restore conservative reserve, single HTP, HOSTBUF=0) on any HTP/ION/memory-budget error
@@ -10388,7 +10516,8 @@ public class KoraOnDevicePlugin extends Plugin {
                                 modeThreads, vramBudgetMb, autoFit, flashAttn, mmapMode, offloadParamsToCpu,
                                 keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
                                 diffusionFlashAttn, vaeTiling, extraArgs, candidateMode,
-                                safeSingleHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale
+                                safeSingleHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale,
+                                needsHiresUpscalersDir, requestedUpscalerModel
                             );
                         }
                         // OPT-10: Hexagon FastRPC/ION alloc/SIGSEGV -> immediate full disk mode fallback
@@ -10406,7 +10535,8 @@ public class KoraOnDevicePlugin extends Plugin {
                                 modeThreads, vramBudgetMb, autoFit, flashAttn, mmapMode, offloadParamsToCpu,
                                 keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
                                 diffusionFlashAttn, vaeTiling, extraArgs, candidateMode,
-                                candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale
+                                candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale,
+                                needsHiresUpscalersDir, requestedUpscalerModel
                             );
                         }
                         // MS-03: OpenCL TE/VAE GPU-keep OOM fallback -> retry OpenCL with TE/VAE on CPU
@@ -10426,7 +10556,8 @@ public class KoraOnDevicePlugin extends Plugin {
                                 modeThreads, vramBudgetMb, autoFit, flashAttn, mmapMode, offloadParamsToCpu,
                                 keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
                                 diffusionFlashAttn, vaeTiling, extraArgs, candidateMode,
-                                candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale
+                                candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale,
+                                needsHiresUpscalersDir, requestedUpscalerModel
                             );
                         }
                         // MS-06: OpenCL FUSED_QKV / relaxed yield fallback -> retry with conservative safe OpenCL tuning
@@ -10443,7 +10574,8 @@ public class KoraOnDevicePlugin extends Plugin {
                                 modeThreads, vramBudgetMb, autoFit, flashAttn, mmapMode, offloadParamsToCpu,
                                 keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
                                 diffusionFlashAttn, vaeTiling, extraArgs, candidateMode,
-                                candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale
+                                candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale,
+                                needsHiresUpscalersDir, requestedUpscalerModel
                             );
                         }
                         // MS-02: Vulkan raised max-nodes fallback -> drop back to safe 16 nodes/submit on timeout/crash/error
@@ -10460,7 +10592,8 @@ public class KoraOnDevicePlugin extends Plugin {
                                 modeThreads, vramBudgetMb, autoFit, flashAttn, mmapMode, offloadParamsToCpu,
                                 keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
                                 diffusionFlashAttn, vaeTiling, extraArgs, candidateMode,
-                                candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale
+                                candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale,
+                                needsHiresUpscalersDir, requestedUpscalerModel
                             );
                         }
                         // OPT-05: Vulkan advanced matrix failure -> immediate fallback with COOPMAT/COOPMAT2/DOT2/STREAM_K disabled
@@ -10477,7 +10610,8 @@ public class KoraOnDevicePlugin extends Plugin {
                                 modeThreads, vramBudgetMb, autoFit, flashAttn, mmapMode, offloadParamsToCpu,
                                 keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
                                 diffusionFlashAttn, vaeTiling, extraArgs, candidateMode,
-                                candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale
+                                candidateHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale,
+                                needsHiresUpscalersDir, requestedUpscalerModel
                             );
                         }
                         if (launchErr != null && "hexagon".equals(candidateMode) && candidateHtp.size() > 1) {
@@ -10492,7 +10626,8 @@ public class KoraOnDevicePlugin extends Plugin {
                                 modeThreads, vramBudgetMb, autoFit, flashAttn, mmapMode, offloadParamsToCpu,
                                 keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
                                 diffusionFlashAttn, vaeTiling, extraArgs, candidateMode,
-                                singleHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale
+                                singleHtp, forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel, requestedCfgScale,
+                                needsHiresUpscalersDir, requestedUpscalerModel
                             );
                         }
                         if (launchErr == null) {
@@ -10543,7 +10678,8 @@ public class KoraOnDevicePlugin extends Plugin {
                                     keepClipOnCpu, keepControlNetOnCpu, keepVaeOnCpu,
                                     diffusionFlashAttn, vaeTiling, extraArgs,
                                     forceVaeOnCpu, vulkanSafeMode, vulkanCompatLevel,
-                                    requestedCfgScale, reqSignature, rawFastReuseKey,
+                                    requestedCfgScale, needsHiresUpscalersDir, requestedUpscalerModel,
+                                    reqSignature, rawFastReuseKey,
                                     convertedModelPath, convertedModelField
                                 );
                             } else {
@@ -10667,7 +10803,9 @@ public class KoraOnDevicePlugin extends Plugin {
         boolean forceVaeOnCpu,
         boolean vulkanSafeMode,
         int vulkanCompatLevel,
-        double cfgScale
+        double cfgScale,
+        boolean enableHiresUpscalers,
+        String requestedUpscalerModel
     ) throws Exception {
         final String normMode = safeTrimStr(backendMode).toLowerCase(Locale.ROOT);
         final boolean useCpuOnly = "cpu".equals(normMode);
@@ -10729,18 +10867,23 @@ public class KoraOnDevicePlugin extends Plugin {
             cmd.add("--lora-model-dir");
             cmd.add(loraDir);
         }
-        File sdVaultForUpscalers = getKoraVaultSdModelsDir(getContext());
-        if (sdVaultForUpscalers != null) {
-            ensureNoMediaFile(getKoraVaultRoot(getContext()), false);
-            ensureNoMediaFile(sdVaultForUpscalers, false);
-            File upscalersDir = new File(sdVaultForUpscalers, "upscalers");
-            if (!upscalersDir.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                upscalersDir.mkdirs();
+        if (enableHiresUpscalers) {
+            File sdVaultForUpscalers = getKoraVaultSdModelsDir(getContext());
+            if (sdVaultForUpscalers != null) {
+                ensureNoMediaFile(getKoraVaultRoot(getContext()), false);
+                ensureNoMediaFile(sdVaultForUpscalers, false);
+                File upscalersDir = new File(sdVaultForUpscalers, "upscalers");
+                if (upscalersDir.isDirectory()) {
+                    ensureNoMediaFile(upscalersDir, false);
+                    appendHiresUpscalersDirArgIfNeeded(
+                        cmd,
+                        true,
+                        requestedUpscalerModel,
+                        getContext().getCacheDir(),
+                        upscalersDir
+                    );
+                }
             }
-            ensureNoMediaFile(upscalersDir, false);
-            cmd.add("--hires-upscalers-dir");
-            cmd.add(canonicalPathOrAbs(upscalersDir));
         }
         if (!checkpointPath.isEmpty()) {
             cmd.add("--model");
@@ -12941,6 +13084,363 @@ public class KoraOnDevicePlugin extends Plugin {
         return totalGiB >= 11.0 && availAfterModelEstimateGiB >= 5.5;
     }
 
+    static boolean isBuiltinNonModelUpscalerName(String raw) {
+        if (raw == null) return true;
+        String s = raw.trim().toLowerCase(Locale.ROOT);
+        if (s.isEmpty()) return true;
+        return "none".equals(s)
+            || "null".equals(s)
+            || "off".equals(s)
+            || "disabled".equals(s)
+            || "default".equals(s)
+            || "lanczos".equals(s)
+            || "nearest".equals(s)
+            || "bilinear".equals(s)
+            || "bicubic".equals(s)
+            || s.startsWith("latent");
+    }
+
+    static boolean shouldPassHiresUpscalersDir(
+        boolean hiresFixEnabled,
+        boolean upscaleRequested,
+        String requestedUpscalerModel
+    ) {
+        if (upscaleRequested) return true;
+        if (!hiresFixEnabled) return false;
+        String raw = requestedUpscalerModel != null ? requestedUpscalerModel.trim() : "";
+        if (raw.isEmpty()) return true;
+        if ("esrgan".equalsIgnoreCase(raw) || "model".equalsIgnoreCase(raw)) return true;
+        return !isBuiltinNonModelUpscalerName(raw);
+    }
+
+    private static String stripUpscalerExtension(String nameOrPath) {
+        if (nameOrPath == null) return "";
+        String base = new File(nameOrPath.trim()).getName();
+        int dot = base.lastIndexOf('.');
+        if (dot > 0) {
+            String ext = base.substring(dot).toLowerCase(Locale.ROOT);
+            if (".pth".equals(ext) || ".pt".equals(ext) || ".safetensors".equals(ext)
+                || ".gguf".equals(ext) || ".ckpt".equals(ext) || ".bin".equals(ext)
+                || ".onnx".equals(ext) || ".sft".equals(ext)) {
+                return base.substring(0, dot).trim();
+            }
+        }
+        return base.trim();
+    }
+
+    static boolean isValidUpscalerModelFile(File f) {
+        if (f == null || !f.isFile() || !f.canRead() || f.length() <= 0L) return false;
+        String name = f.getName();
+        if (name == null || name.isEmpty() || name.startsWith(".")) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".tmp") || lower.endsWith(".part") || lower.endsWith(".nomedia")) return false;
+        boolean hasValidExt = lower.endsWith(".pth")
+            || lower.endsWith(".pt")
+            || lower.endsWith(".safetensors")
+            || lower.endsWith(".gguf")
+            || lower.endsWith(".ckpt")
+            || lower.endsWith(".bin")
+            || lower.endsWith(".onnx")
+            || lower.endsWith(".sft");
+        if (!hasValidExt) return false;
+        String stem = stripUpscalerExtension(name).toLowerCase(Locale.ROOT);
+        if (isBuiltinNonModelUpscalerName(stem)) return false;
+        if (stem.startsWith("diffusion_pytorch_model")
+            || stem.startsWith("pytorch_model")
+            || stem.equals("model")
+            || stem.startsWith("unet")
+            || stem.startsWith("vae")
+            || stem.startsWith("taesd")
+            || stem.startsWith("clip_")
+            || stem.startsWith("clip-")
+            || stem.startsWith("t5_")
+            || stem.startsWith("t5-")
+            || stem.startsWith("lora")
+            || stem.startsWith("adapter_model")) {
+            return false;
+        }
+        return true;
+    }
+
+    private static void pruneOldStagedUpscalerDirs(File poolRoot, File keepDir, int maxKeep) {
+        if (poolRoot == null || !poolRoot.isDirectory()) return;
+        File[] children = poolRoot.listFiles();
+        if (children == null || children.length <= maxKeep) return;
+        List<File> dirs = new ArrayList<>();
+        String keepPath = keepDir != null ? canonicalPathOrAbs(keepDir) : "";
+        for (File c : children) {
+            if (c != null && c.isDirectory()) {
+                dirs.add(c);
+            }
+        }
+        if (dirs.size() <= maxKeep) return;
+        dirs.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        int kept = 0;
+        for (File d : dirs) {
+            if (!keepPath.isEmpty() && keepPath.equals(canonicalPathOrAbs(d))) {
+                kept++;
+                continue;
+            }
+            if (kept < maxKeep) {
+                kept++;
+                continue;
+            }
+            deleteRecursiveQuietly(d);
+        }
+    }
+
+    private static void touchNoMediaFileQuietly(File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        try {
+            File nomedia = new File(dir, ".nomedia");
+            if (!nomedia.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                nomedia.createNewFile();
+            }
+        } catch (Throwable ignored) {
+            // Best-effort .nomedia marker
+        }
+    }
+
+    private static void deleteRecursiveQuietly(File target) {
+        if (target == null || !target.exists()) return;
+        if (target.isDirectory() && !Files.isSymbolicLink(target.toPath())) {
+            File[] kids = target.listFiles();
+            if (kids != null) {
+                for (File k : kids) {
+                    deleteRecursiveQuietly(k);
+                }
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        target.delete();
+    }
+
+    static File resolveStagedHiresUpscalersDir(
+        File cacheDir,
+        File vaultUpscalersDir,
+        String requestedUpscalerModel
+    ) {
+        if (cacheDir == null || vaultUpscalersDir == null || !vaultUpscalersDir.isDirectory()) {
+            return null;
+        }
+        List<File> validFiles = new ArrayList<>();
+        File[] listed = vaultUpscalersDir.listFiles();
+        if (listed != null) {
+            for (File f : listed) {
+                if (isValidUpscalerModelFile(f)) {
+                    validFiles.add(f);
+                }
+            }
+        }
+        validFiles.sort(Comparator.comparing(f -> f.getName().toLowerCase(Locale.ROOT)));
+
+        File selected = null;
+        String cleanReq = requestedUpscalerModel != null ? requestedUpscalerModel.trim() : "";
+        boolean hasSpecificRef = !cleanReq.isEmpty()
+            && !"esrgan".equalsIgnoreCase(cleanReq)
+            && !"model".equalsIgnoreCase(cleanReq)
+            && !isBuiltinNonModelUpscalerName(cleanReq);
+
+        if (hasSpecificRef) {
+            File directFile = new File(cleanReq);
+            if (isValidUpscalerModelFile(directFile)) {
+                selected = directFile;
+            } else {
+                String wantLow = cleanReq.toLowerCase(Locale.ROOT);
+                String wantStem = stripUpscalerExtension(cleanReq).toLowerCase(Locale.ROOT);
+                for (File cand : validFiles) {
+                    String candName = cand.getName().toLowerCase(Locale.ROOT);
+                    String candStem = stripUpscalerExtension(cand.getName()).toLowerCase(Locale.ROOT);
+                    if (candName.equals(wantLow) || candStem.equals(wantStem)) {
+                        selected = cand;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (selected == null && !validFiles.isEmpty()) {
+            // Prefer lightweight upscaler model if auto-selecting among valid files
+            for (File cand : validFiles) {
+                String low = cand.getName().toLowerCase(Locale.ROOT);
+                if ((low.contains("anime_6b") || low.contains("_6b") || low.contains("-6b")
+                        || low.contains("fast") || low.contains("small") || low.contains("compact") || low.contains("tiny"))
+                        && !low.contains("x2plus")) {
+                    selected = cand;
+                    break;
+                }
+            }
+            if (selected == null) {
+                selected = validFiles.get(0);
+            }
+        }
+
+        if (selected == null) {
+            return null;
+        }
+
+        String sigSource = canonicalPathOrAbs(selected) + "|" + selected.length() + "|" + selected.lastModified();
+        String hashHex;
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(sigSource.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(16);
+            for (int i = 0; i < 8 && i < digest.length; i++) {
+                sb.append(String.format(Locale.US, "%02x", digest[i] & 0xFF));
+            }
+            hashHex = sb.toString();
+        } catch (Throwable ignored) {
+            hashHex = Integer.toHexString(sigSource.hashCode());
+        }
+
+        File poolRoot = new File(cacheDir, "sd_upscalers_staged");
+        File stagedDir = new File(poolRoot, hashHex);
+        if (!stagedDir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            stagedDir.mkdirs();
+        }
+        if (!stagedDir.isDirectory()) {
+            return null;
+        }
+        touchNoMediaFileQuietly(poolRoot);
+        touchNoMediaFileQuietly(stagedDir);
+
+        File dest = new File(stagedDir, selected.getName());
+        boolean ready = false;
+        if (dest.isFile() && dest.length() == selected.length()) {
+            ready = true;
+        } else {
+            if (dest.exists() || Files.isSymbolicLink(dest.toPath())) {
+                //noinspection ResultOfMethodCallIgnored
+                dest.delete();
+            }
+            try {
+                Files.createSymbolicLink(dest.toPath(), selected.toPath().toAbsolutePath());
+                ready = dest.isFile() && dest.length() == selected.length();
+            } catch (Throwable ignored) {
+                // Fallback to hardlink / copy
+            }
+            if (!ready) {
+                try {
+                    Files.createLink(dest.toPath(), selected.toPath().toAbsolutePath());
+                    ready = dest.isFile() && dest.length() == selected.length();
+                } catch (Throwable ignored) {
+                    // Fallback to atomic copy
+                }
+            }
+            if (!ready) {
+                try {
+                    copyFileWithTempAtomic(selected, dest);
+                    ready = dest.isFile() && dest.length() == selected.length();
+                } catch (Throwable ignored) {
+                    ready = false;
+                }
+            }
+        }
+        if (!ready) {
+            return null;
+        }
+        pruneOldStagedUpscalerDirs(poolRoot, stagedDir, 2);
+        return stagedDir;
+    }
+
+    static boolean appendHiresUpscalersDirArgIfNeeded(
+        List<String> cmd,
+        boolean enableHiresUpscalers,
+        String requestedUpscalerModel,
+        File cacheDir,
+        File vaultUpscalersDir
+    ) {
+        if (cmd == null || !enableHiresUpscalers) {
+            return false;
+        }
+        File stagedDir = resolveStagedHiresUpscalersDir(cacheDir, vaultUpscalersDir, requestedUpscalerModel);
+        if (stagedDir == null || !stagedDir.isDirectory()) {
+            return false;
+        }
+        cmd.add("--hires-upscalers-dir");
+        cmd.add(canonicalPathOrAbs(stagedDir));
+        return true;
+    }
+
+    static final class HexagonRecoveryFlags {
+        final boolean tuningFallback;
+        final boolean batchedCfgOomFallback;
+        final boolean residentAllocFailed;
+        final String targetParamsBackendArg;
+        final String targetBatchedCfg;
+
+        HexagonRecoveryFlags(
+            boolean tuningFallback,
+            boolean batchedCfgOomFallback,
+            boolean residentAllocFailed,
+            String targetParamsBackendArg,
+            String targetBatchedCfg
+        ) {
+            this.tuningFallback = tuningFallback;
+            this.batchedCfgOomFallback = batchedCfgOomFallback;
+            this.residentAllocFailed = residentAllocFailed;
+            this.targetParamsBackendArg = targetParamsBackendArg;
+            this.targetBatchedCfg = targetBatchedCfg;
+        }
+    }
+
+    static boolean shouldEscalateHexagonRecoveryToDiskAndUnbatched(
+        int activeHtpSessionCount,
+        String errorDetail,
+        String sdLogTail
+    ) {
+        if (activeHtpSessionCount <= 1) {
+            return true;
+        }
+        String lowerDetail = errorDetail != null ? errorDetail.toLowerCase(Locale.ROOT) : "";
+        return isHexagonMemoryBudgetErrorText(errorDetail)
+            || isHexagonMemoryBudgetErrorText(sdLogTail)
+            || looksLikeSdOomOrAllocError(errorDetail, -1)
+            || looksLikeSdOomOrAllocError(sdLogTail, -1)
+            || lowerDetail.contains("generate_image returned no results");
+    }
+
+    static HexagonRecoveryFlags resolveHexagonSingleHtpRecoveryFlags(
+        int activeHtpSessionCount,
+        String errorDetail,
+        String sdLogTail,
+        String offloadParamsToCpu,
+        String currentParamsBackendArg,
+        boolean currentBatchedCfgActive,
+        boolean currentBatchedCfgOomFallback,
+        boolean currentResidentAllocFailed
+    ) {
+        final boolean escalate = shouldEscalateHexagonRecoveryToDiskAndUnbatched(
+            activeHtpSessionCount,
+            errorDetail,
+            sdLogTail
+        );
+        final boolean nextBatchedCfgOomFallback = currentBatchedCfgOomFallback || escalate;
+        final boolean nextResidentAllocFailed = currentResidentAllocFailed || escalate;
+        final String nextParamsBackendArg;
+        if ("off".equalsIgnoreCase(offloadParamsToCpu)) {
+            nextParamsBackendArg = "resident";
+        } else if (nextResidentAllocFailed) {
+            nextParamsBackendArg = SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER;
+        } else if (currentParamsBackendArg != null && !currentParamsBackendArg.isEmpty()) {
+            nextParamsBackendArg = currentParamsBackendArg;
+        } else {
+            nextParamsBackendArg = "te=disk";
+        }
+        final String nextBatchedCfg = nextBatchedCfgOomFallback
+            ? "off"
+            : (currentBatchedCfgActive ? "on" : "off");
+        return new HexagonRecoveryFlags(
+            true,
+            nextBatchedCfgOomFallback,
+            nextResidentAllocFailed,
+            nextParamsBackendArg,
+            nextBatchedCfg
+        );
+    }
+
     static boolean isHexagonMemoryBudgetErrorText(String raw) {
         if (raw == null || raw.isEmpty()) return false;
         String lower = raw.toLowerCase(Locale.ROOT);
@@ -12961,9 +13461,42 @@ public class KoraOnDevicePlugin extends Plugin {
                 return false;
             }
             snap.recoveredOnce = true;
-            sdHexagonTuningFallback = true;
+            final int prevHtpSessions = sdActiveHtpSessionCount;
+            final String preStopLogTail = getSdLogTail();
+            final HexagonRecoveryFlags recoveryFlags = resolveHexagonSingleHtpRecoveryFlags(
+                prevHtpSessions,
+                errorDetail,
+                preStopLogTail,
+                snap.offloadParamsToCpu,
+                sdLastParamsBackendArg,
+                sdBatchedCfgActive,
+                sdBatchedCfgOomFallback,
+                sdHexagonResidentAllocFailed
+            );
+            sdHexagonTuningFallback = recoveryFlags.tuningFallback;
+            sdBatchedCfgOomFallback = recoveryFlags.batchedCfgOomFallback;
+            sdHexagonResidentAllocFailed = recoveryFlags.residentAllocFailed;
             sdLastFastReuseRawKey = "";
             sdLoadedSignature = "";
+
+            String brief = safeTrimStr(errorDetail);
+            if (brief.length() > 140) brief = brief.substring(0, 140);
+            String preRelaunchLine = "[KORA-SD-FALLBACK] Hexagon NPU 자동 복구 재기동 직전 | prevSessions="
+                + prevHtpSessions
+                + " | paramsBackendArg=" + recoveryFlags.targetParamsBackendArg
+                + " | batchedCfg=" + recoveryFlags.targetBatchedCfg
+                + (brief.isEmpty() ? "" : (" | reason=" + brief));
+            enqueueSdLastRunLogLine(preRelaunchLine);
+            synchronized (sdLogRing) {
+                if (sdLogRing.size() >= SD_LOG_RING_MAX) sdLogRing.removeFirst();
+                sdLogRing.addLast(preRelaunchLine);
+            }
+            try {
+                android.util.Log.i("KoraOnDevicePlugin", preRelaunchLine);
+            } catch (Throwable ignored) {
+                // Non-Android JVM test fallback
+            }
+
             try {
                 stopSdInternal();
                 sdHexagonRuntimeFailed = false;
@@ -12979,7 +13512,8 @@ public class KoraOnDevicePlugin extends Plugin {
                     snap.keepClipOnCpu, snap.keepControlNetOnCpu, snap.keepVaeOnCpu,
                     snap.diffusionFlashAttn, snap.vaeTiling, snap.extraArgs,
                     "hexagon", Collections.singletonList("HTP0"),
-                    snap.forceVaeOnCpu, snap.vulkanSafeMode, snap.vulkanCompatLevel, snap.cfgScale
+                    snap.forceVaeOnCpu, snap.vulkanSafeMode, snap.vulkanCompatLevel, snap.cfgScale,
+                    snap.enableHiresUpscalers, snap.requestedUpscalerModel
                 );
                 if (relaunchErr == null) {
                     sdLoadedSignature = snap.reqSignature;
@@ -12987,9 +13521,13 @@ public class KoraOnDevicePlugin extends Plugin {
                     sdLastFastReuseLoraDir = snap.loraDir;
                     sdLastFastReuseConvertedPath = snap.convertedModelPath;
                     sdLastFastReuseConvertedField = snap.convertedModelField;
-                    String brief = safeTrimStr(errorDetail);
-                    if (brief.length() > 140) brief = brief.substring(0, 140);
+                    String actualParamsBackend = (sdLastParamsBackendArg != null && !sdLastParamsBackendArg.isEmpty())
+                        ? sdLastParamsBackendArg
+                        : recoveryFlags.targetParamsBackendArg;
+                    String actualBatchedCfg = sdBatchedCfgActive ? "on" : "off";
                     String recoveryLine = "[KORA-SD-FALLBACK] Hexagon NPU 메모리 예산 오류 감지 → 단일 HTP0 세션으로 자동 재기동"
+                        + " | paramsBackendArg=" + actualParamsBackend
+                        + " | batchedCfg=" + actualBatchedCfg
                         + (brief.isEmpty() ? "" : (" (" + brief + ")"));
                     sdFallbackReason = "단일 HTP0 안전 전환";
                     enqueueSdLastRunLogLine(recoveryLine);
@@ -24773,6 +25311,7 @@ public class KoraOnDevicePlugin extends Plugin {
         final String modelId = call.getString("modelId", "").trim();
         final String requestId = call.getString("requestId", "");
         IO_EXECUTOR.execute(() -> {
+            sherpaSpeechActive.set(true);
             try {
                 final String activeModel = getSherpaVoiceEngine().startSpeechRecognition(
                     modelId,
@@ -24806,6 +25345,7 @@ public class KoraOnDevicePlugin extends Plugin {
 
                         @Override
                         public void onCompleted() {
+                            sherpaSpeechActive.set(false);
                             JSObject ev = new JSObject();
                             ev.put("requestId", requestId);
                             ev.put("type", "completed");
@@ -24814,6 +25354,7 @@ public class KoraOnDevicePlugin extends Plugin {
 
                         @Override
                         public void onError(String errorCode, String message) {
+                            sherpaSpeechActive.set(false);
                             JSObject ev = new JSObject();
                             ev.put("requestId", requestId);
                             ev.put("type", "error");
@@ -24828,6 +25369,7 @@ public class KoraOnDevicePlugin extends Plugin {
                 ret.put("modelId", activeModel);
                 call.resolve(ret);
             } catch (Throwable t) {
+                sherpaSpeechActive.set(false);
                 call.reject("온디바이스 음성 인식 시작 실패: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
             }
         });
@@ -24836,6 +25378,7 @@ public class KoraOnDevicePlugin extends Plugin {
     @PluginMethod
     public void stopSherpaSpeechRecognition(PluginCall call) {
         IO_EXECUTOR.execute(() -> {
+            sherpaSpeechActive.set(false);
             try {
                 if (sherpaVoiceEngine != null) {
                     sherpaVoiceEngine.stopSpeechRecognition();
@@ -24859,6 +25402,7 @@ public class KoraOnDevicePlugin extends Plugin {
         final String requestId = call.getString("requestId", "");
         final AtomicBoolean settled = new AtomicBoolean(false);
         IO_EXECUTOR.execute(() -> {
+            sherpaTtsActiveOps.incrementAndGet();
             try {
                 getSherpaVoiceEngine().synthesizeAndPlaySupertonic(
                     text,
@@ -24931,6 +25475,8 @@ public class KoraOnDevicePlugin extends Plugin {
                 if (settled.compareAndSet(false, true)) {
                     call.reject("온디바이스 음성 합성 실패: " + errMsg);
                 }
+            } finally {
+                sherpaTtsActiveOps.updateAndGet(v -> Math.max(0, v - 1));
             }
         });
     }

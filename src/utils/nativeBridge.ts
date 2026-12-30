@@ -789,6 +789,9 @@ export interface StartSdServerParams {
   vulkanCompatLevel?: 0 | 1 | 2;
   cfgScale?: number;
   steps?: number;
+  hiresFixEnabled?: boolean;
+  upscaleRequested?: boolean;
+  upscalerModel?: string;
 }
 
 export interface StartSdServerResult {
@@ -1991,6 +1994,18 @@ function isSlotOtaModuleInstalled(slot: string): boolean {
   }
 }
 
+export interface PendingLocalSdUpscaleHint {
+  hiresFixEnabled: boolean;
+  upscaleRequested: boolean;
+  upscalerModel: string;
+}
+
+let pendingLocalSdUpscaleHint: PendingLocalSdUpscaleHint | null = null;
+
+export function setPendingLocalSdUpscaleHint(hint: PendingLocalSdUpscaleHint | null): void {
+  pendingLocalSdUpscaleHint = hint;
+}
+
 // Guard native engine entrypoints so embedded engines never load when their UI module is uninstalled.
 export const KoraOnDevice: KoraOnDevicePlugin = new Proxy(RawKoraOnDevice, {
   get(target, prop, receiver) {
@@ -2007,6 +2022,16 @@ export const KoraOnDevice: KoraOnDevicePlugin = new Proxy(RawKoraOnDevice, {
             return Promise.reject(
               new Error(`${guard.label} 모듈이 설치되어 있지 않습니다. 앱 관리에서 먼저 설치해 주세요.`)
             );
+          }
+          if (prop === 'startSdServer' && pendingLocalSdUpscaleHint && args[0] && typeof args[0] === 'object') {
+            const opts = args[0] as StartSdServerParams;
+            const merged: StartSdServerParams = {
+              ...opts,
+              hiresFixEnabled: opts.hiresFixEnabled ?? pendingLocalSdUpscaleHint.hiresFixEnabled,
+              upscaleRequested: opts.upscaleRequested ?? pendingLocalSdUpscaleHint.upscaleRequested,
+              upscalerModel: opts.upscalerModel ?? (pendingLocalSdUpscaleHint.upscalerModel || undefined),
+            };
+            return (val as (...a: unknown[]) => unknown).apply(target, [merged, ...args.slice(1)]);
           }
           return (val as (...a: unknown[]) => unknown).apply(target, args);
         };

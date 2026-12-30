@@ -1325,6 +1325,32 @@ export function subscribeHostBridgeImageGeneration(
   };
 }
 
+export function buildHostBridgeProgressPayload(
+  chunk: Record<string, unknown>,
+  lastEmittedPreviewDataUrl: string | undefined
+): { progress: Record<string, unknown>; nextPreviewDataUrl: string | undefined } {
+  const incomingPreview =
+    typeof chunk.previewDataUrl === 'string' && chunk.previewDataUrl.length > 0
+      ? chunk.previewDataUrl
+      : undefined;
+  const hasFreshPreview =
+    Boolean(incomingPreview) && incomingPreview !== lastEmittedPreviewDataUrl;
+  const { previewDataUrl: _omitPreview, ...progressWithoutPreview } = chunk;
+  if (hasFreshPreview) {
+    return {
+      progress: {
+        ...progressWithoutPreview,
+        previewDataUrl: incomingPreview,
+      },
+      nextPreviewDataUrl: incomingPreview,
+    };
+  }
+  return {
+    progress: progressWithoutPreview,
+    nextPreviewDataUrl: lastEmittedPreviewDataUrl,
+  };
+}
+
 function emitHostBridgeImageState(next: RonaBridgeImageGenerationSnapshot | null): void {
   hostBridgeImageJob = next;
   const copy = next ? { ...next } : null;
@@ -1596,15 +1622,17 @@ function startHostBridgeImageGeneration(input: {
 
             const emitProgressChunk = (chunk: Record<string, unknown>) => {
               if (hostBridgeImageJob?.jobId === jobId) {
+                const { progress, nextPreviewDataUrl } = buildHostBridgeProgressPayload(
+                  chunk,
+                  lastPreviewDataUrl
+                );
+                lastPreviewDataUrl = nextPreviewDataUrl;
                 emitHostBridgeImageState({
                   ...hostBridgeImageJob,
                   batchIndex: currentBatchNumber,
                   batchTotal: totalBatch,
                   batchCompleted: batchState.completedCount,
-                  progress: {
-                    ...chunk,
-                    ...(lastPreviewDataUrl ? { previewDataUrl: lastPreviewDataUrl } : {}),
-                  },
+                  progress,
                 });
               }
               try {
@@ -1699,7 +1727,6 @@ function startHostBridgeImageGeneration(input: {
                   Boolean(p.previewDataUrl) && p.previewDataUrl !== lastSentPreviewDataUrl;
                 if (sendPreview) {
                   lastSentPreviewDataUrl = p.previewDataUrl;
-                  lastPreviewDataUrl = p.previewDataUrl;
                 }
                 const pExt = p as typeof p & {
                   stageTeMs?: number;
@@ -2011,7 +2038,6 @@ function startHostBridgeImageGeneration(input: {
                     Boolean(p.previewDataUrl) && p.previewDataUrl !== lastSentPreviewDataUrl;
                   if (sendPreview) {
                     lastSentPreviewDataUrl = p.previewDataUrl;
-                    lastPreviewDataUrl = p.previewDataUrl;
                   }
                   const pExt = p as typeof p & {
                     stageTeMs?: number;

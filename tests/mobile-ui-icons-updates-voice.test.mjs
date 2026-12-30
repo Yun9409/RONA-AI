@@ -88,7 +88,7 @@ describe('모바일 홈 6칸 고정·스퀘어클 아이콘 통일·런처 직�
     // 실행 위치 선택 UI 및 1줄 쉬운 설명
     assert.ok(voiceSrc.includes('data-testid="voice-studio-execution-target"'));
     assert.ok(voiceSrc.includes('목소리 생성 위치'));
-    assert.ok(voiceSrc.includes('이 폰에서 생성'));
+    assert.ok(voiceSrc.includes('기기에서 생성'));
     assert.ok(voiceSrc.includes('연결된 PC에서 생성'));
 
     // 모바일 온디바이스 전용 카드 및 PC 핵심 3종 모델 관리 + 1줄 역할 설명

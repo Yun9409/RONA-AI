@@ -11292,7 +11292,10 @@ public class KoraOnDevicePlugin extends Plugin {
             sdSupportsConditioningCacheSizeFlag ? condCacheSize : 0,
             oclTuningDiag
         );
-        sdDiagnosticSummary = diagLine1 + "\n" + diagLine2;
+        final String hexDiagLine = (useHexagon && lastSdHexagonDiagLine != null) ? lastSdHexagonDiagLine : "";
+        sdDiagnosticSummary = hexDiagLine.isEmpty()
+            ? (diagLine1 + "\n" + diagLine2)
+            : (diagLine1 + "\n" + diagLine2 + "\n" + hexDiagLine);
         // Final CLI args summary for the log viewer (never include --api-key)
         {
             StringBuilder cliSum = new StringBuilder();
@@ -11321,8 +11324,11 @@ public class KoraOnDevicePlugin extends Plugin {
         synchronized (sdLogRing) {
             sdLogRing.addLast(diagLine1);
             sdLogRing.addLast(diagLine2);
+            if (!hexDiagLine.isEmpty()) {
+                sdLogRing.addLast(hexDiagLine);
+            }
         }
-        resetSdLastRunLogFileAsync(diagLine1 + "\n" + diagLine2 + "\n[KORA-SD-CLI] " + sdLastCliArgsSummary);
+        resetSdLastRunLogFileAsync(sdDiagnosticSummary + "\n[KORA-SD-CLI] " + sdLastCliArgsSummary);
 
         pb.redirectErrorStream(true);
         pb.directory(getContext().getCacheDir());
@@ -12684,11 +12690,35 @@ public class KoraOnDevicePlugin extends Plugin {
         }
     }
 
+    private static volatile String lastSdHexagonDiagLine = "";
+    private static volatile String lastSdHexagonReserveDiagLine = "";
+
     static double resolveSdHexagonReserveGiB(double totalGiB, double availGiB, boolean hexagonTuningFallback) {
+        final double reserveGiB;
+        final String tier;
         if (!hexagonTuningFallback && totalGiB >= 11.5 && availGiB >= 4.0) {
-            return availGiB >= 7.0 ? 1.00 : (availGiB >= 5.5 ? 1.15 : 1.45);
+            reserveGiB = availGiB >= 7.0 ? 1.00 : (availGiB >= 5.5 ? 1.15 : 1.45);
+            tier = "relaxed";
+        } else {
+            reserveGiB = availGiB >= 5.5 ? 1.30 : (availGiB >= 4.0 ? 1.55 : 1.90);
+            tier = hexagonTuningFallback ? "fallback_conservative" : "conservative";
         }
-        return availGiB >= 5.5 ? 1.30 : (availGiB >= 4.0 ? 1.55 : 1.90);
+        final String reserveLine = String.format(
+            Locale.US,
+            "[KORA-SD-HEX] reserveGiB=%.2f | totalGiB=%.2f | availGiB=%.2f | tier=%s | tuningFallback=%s",
+            reserveGiB,
+            totalGiB,
+            availGiB,
+            tier,
+            hexagonTuningFallback
+        );
+        lastSdHexagonReserveDiagLine = reserveLine;
+        try {
+            android.util.Log.i("KoraOnDevicePlugin", reserveLine);
+        } catch (Throwable ignored) {
+            // Non-Android JVM test fallback
+        }
+        return reserveGiB;
     }
 
     static double computeSdHexagonPerSessionHeadroomGiB(
@@ -12769,35 +12799,73 @@ public class KoraOnDevicePlugin extends Plugin {
         int vramBudgetMb,
         double archCapGiB
     ) {
+        final double reserveGiB = resolveSdHexagonReserveGiB(totalGiB, availGiB, hexagonTuningFallback);
+        final double twoSessionHeadroomGiB = computeSdHexagonPerSessionHeadroomGiB(
+            totalGiB, availGiB, archCapGiB, vramBudgetMb, 2, hexagonTuningFallback
+        );
+        final double ditGiB = primaryDitBytes > 0L ? (primaryDitBytes / (1024.0 * 1024.0 * 1024.0)) : 0.0;
+        final double requiredPerSessionGiB = primaryDitBytes > 0L
+            ? ((ditGiB * SD_HEXAGON_SPLIT_DIT_RATIO) + SD_HEXAGON_SPLIT_WORK_BUFFER_GIB)
+            : 0.0;
+
+        final List<String> selected;
+        final String reason;
+        boolean warnTightHeadroom = false;
+
         if (requestedList == null || requestedList.isEmpty()) {
-            return Collections.singletonList("HTP0");
-        }
-        if (requestedList.size() <= 1) {
-            return requestedList;
-        }
-        if (hexagonTuningFallback || hexagonResidentAllocFailed) {
-            return Collections.singletonList(requestedList.get(0));
-        }
-        // stable-diffusion.cpp --split-mode layer disables single-device segmented execution and
-        // weight prefetch; never enable HTP0&HTP1 layer split when params eviction is active.
-        if (useParamsEviction) {
-            return Collections.singletonList(requestedList.get(0));
-        }
-        // Require 2-session perSessionHeadroom >= (DiT * 70% + 1.0 GiB working buffer) before splitting HTP.
-        if (primaryDitBytes > 0L) {
-            double ditGiB = primaryDitBytes / (1024.0 * 1024.0 * 1024.0);
-            double requiredPerSessionGiB = (ditGiB * SD_HEXAGON_SPLIT_DIT_RATIO) + SD_HEXAGON_SPLIT_WORK_BUFFER_GIB;
-            double twoSessionHeadroomGiB = computeSdHexagonPerSessionHeadroomGiB(
-                totalGiB, availGiB, archCapGiB, vramBudgetMb, 2, hexagonTuningFallback
-            );
-            if (twoSessionHeadroomGiB < requiredPerSessionGiB) {
-                return Collections.singletonList(requestedList.get(0));
+            selected = Collections.singletonList("HTP0");
+            reason = "single_htp0:requested_empty";
+        } else if (requestedList.size() <= 1) {
+            selected = requestedList;
+            reason = "single_htp0:single_requested";
+        } else if (hexagonTuningFallback) {
+            selected = Collections.singletonList(requestedList.get(0));
+            reason = "single_htp0:sdHexagonTuningFallback";
+        } else if (hexagonResidentAllocFailed) {
+            selected = Collections.singletonList(requestedList.get(0));
+            reason = "single_htp0:sdHexagonResidentAllocFailed";
+        } else if (useParamsEviction) {
+            // stable-diffusion.cpp --split-mode layer disables single-device segmented execution and
+            // weight prefetch; never enable HTP0&HTP1 layer split when params eviction is active.
+            selected = Collections.singletonList(requestedList.get(0));
+            reason = "single_htp0:useParamsEviction";
+        } else {
+            // Relaxed pre-check: log a warning when 2-session headroom is below the estimated DiT threshold,
+            // and let existing launch/runtime OOM auto-recovery (sdHexagonTuningFallback) downgrade to single HTP0 if needed.
+            if (primaryDitBytes > 0L && twoSessionHeadroomGiB < requiredPerSessionGiB) {
+                warnTightHeadroom = true;
+                reason = "multi_htp_warn_headroom_below_required_defer_oom_fallback";
+            } else {
+                reason = physicalCdspCount > 1 ? "multi_htp_physical_cdsp" : "multi_htp_split";
             }
+            selected = physicalCdspCount > 1
+                ? requestedList
+                : requestedList.subList(0, Math.min(2, requestedList.size()));
         }
-        if (physicalCdspCount > 1) {
-            return requestedList;
+
+        final String hexDiagLine = String.format(
+            Locale.US,
+            "[KORA-SD-HEX] %sselected=%s | totalGiB=%.2f | availGiB=%.2f | reserveGiB=%.2f | twoSessionHeadroomGiB=%.2f | requiredPerSessionGiB=%.2f | reason=%s",
+            warnTightHeadroom ? "WARN " : "",
+            String.join("&", selected),
+            totalGiB,
+            availGiB,
+            reserveGiB,
+            twoSessionHeadroomGiB,
+            requiredPerSessionGiB,
+            reason
+        );
+        lastSdHexagonDiagLine = hexDiagLine;
+        try {
+            if (warnTightHeadroom) {
+                android.util.Log.w("KoraOnDevicePlugin", hexDiagLine);
+            } else {
+                android.util.Log.i("KoraOnDevicePlugin", hexDiagLine);
+            }
+        } catch (Throwable ignored) {
+            // Non-Android JVM test fallback
         }
-        return requestedList.subList(0, Math.min(2, requestedList.size()));
+        return selected;
     }
 
     static int resolveSdModeCpuThreads(

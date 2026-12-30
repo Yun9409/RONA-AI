@@ -419,6 +419,34 @@ export function assertOnDeviceCloneReferenceAvailable(params: {
   }
 }
 
+export function resolveOnDeviceCloneEngineSelection(params: {
+  initialIsVoxCpm2: boolean;
+  qwen3TtsStatus?: Qwen3TtsStatusResult | null;
+}): { isVoxCpm2: boolean; modelId?: 'voxcpm2-q8' } {
+  let isVoxCpm2 = params.initialIsVoxCpm2;
+  const status = params.qwen3TtsStatus;
+  if (isVoxCpm2) {
+    if (!status?.voxcpm2Installed) {
+      throw new Error(
+        '온디바이스 VoxCPM2 한국어 자연 음성 모델이 아직 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 설치해 주세요.'
+      );
+    }
+  } else if (
+    !status?.baseInstalled &&
+    !status?.base06bInstalled &&
+    !status?.base17bInstalled
+  ) {
+    if (status?.voxcpm2Installed === true) {
+      isVoxCpm2 = true;
+    } else {
+      throw new Error(
+        '온디바이스 Qwen3-TTS 보이스 클로닝 모델이 아직 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 설치해 주세요.'
+      );
+    }
+  }
+  return isVoxCpm2 ? { isVoxCpm2: true, modelId: 'voxcpm2-q8' } : { isVoxCpm2: false };
+}
+
 export function resolveEffectiveTtsRoute(
   settings: EngineSettings,
   character?: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile'> | null,
@@ -2279,7 +2307,7 @@ async function synthesizeAndPlaySingleText(
 
   const runOnDeviceQwen3Tts = async (preferredModelId?: string): Promise<boolean> => {
     if (!nativeAndroid) return false;
-    const isVoxCpm2 =
+    let isVoxCpm2 =
       preferredModelId === 'voxcpm2-q8' || resolved.route === 'ondevice_voxcpm2_tts';
 
     const clampRatePitch = (val: number) => Math.max(0.5, Math.min(2.0, Math.round(val * 1000) / 1000));
@@ -2364,21 +2392,10 @@ async function synthesizeAndPlaySingleText(
       }
 
       if (typeof KoraQwen3Tts.synthesizeClone !== 'function') return false;
-      if (isVoxCpm2) {
-        if (!qwen3TtsStatus?.voxcpm2Installed) {
-          throw new Error(
-            '온디바이스 VoxCPM2 한국어 자연 음성 모델이 아직 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 설치해 주세요.'
-          );
-        }
-      } else if (
-        !qwen3TtsStatus?.baseInstalled &&
-        !qwen3TtsStatus?.base06bInstalled &&
-        !qwen3TtsStatus?.base17bInstalled
-      ) {
-        throw new Error(
-          '온디바이스 Qwen3-TTS 보이스 클로닝 모델이 아직 설치되지 않았습니다. 보이스 스튜디오에서 모델을 먼저 설치해 주세요.'
-        );
-      }
+      isVoxCpm2 = resolveOnDeviceCloneEngineSelection({
+        initialIsVoxCpm2: isVoxCpm2,
+        qwen3TtsStatus,
+      }).isVoxCpm2;
       const voiceKey = resolved.localVoiceBlobId || resolved.voiceBankId || character?.id || 'default_voice';
       const refBase64 = localBlob?.wavBase64 || '';
       const refUpdatedAt = localBlob?.updatedAt ?? 0;
@@ -2474,7 +2491,12 @@ async function synthesizeAndPlaySingleText(
           return true;
         }
         if (!res?.ok || !res.audioBase64) {
-          throw new Error(res?.error || '온디바이스 Qwen3-TTS 목소리 복제에 실패했습니다.');
+          throw new Error(
+            res?.error ||
+              (isVoxCpm2
+                ? '온디바이스 VoxCPM2 음성 합성에 실패했습니다.'
+                : '온디바이스 Qwen3-TTS 목소리 복제에 실패했습니다.')
+          );
         }
         const returnedRefPath = (res as { referenceWavPath?: string } | null)?.referenceWavPath;
         if (isVerifiedAbsoluteNativePath(returnedRefPath)) {

@@ -31,6 +31,7 @@ import {
   loadPcHubAutoGgufPreference,
   loadPcHubDeleteSourcePreference,
   loadPcHubGgufGradePreference,
+  resolveMobileHubAutoConvertWeightType,
   runMobileHubQ4ConversionJob,
   saveMobileHubAutoQ4Preference,
   savePcHubAutoGgufPreference,
@@ -598,6 +599,14 @@ async function drainQ4ConversionQueue(): Promise<void> {
             lastFailedQ4Job = null;
             const outPath = convRes.outputPath;
             const outFileName = outPath.split(/[\\/]/).pop() || doneJob.fileName;
+            const appliedWeightType =
+              (convRes.weightType || '').trim() ||
+              resolveMobileHubAutoConvertWeightType({
+                fileName: doneJob.fileName,
+                displayName: doneJob.displayName,
+                inputPath: doneJob.inputPath,
+              });
+            const gradeLabel = appliedWeightType.toUpperCase();
             if (activeBindings) {
               const curSettings = activeBindings.getSettings();
               const studio = resolveSdStudioSettings(curSettings.sdStudio);
@@ -605,7 +614,7 @@ async function drainQ4ConversionQueue(): Promise<void> {
                 sdModelId: doneJob.sdModelId,
                 inputPath: doneJob.inputPath,
                 outputPath: outPath,
-                weightType: 'q4_0',
+                weightType: appliedWeightType,
                 currentSdModelName: curSettings.sdModelName,
               });
               if (applied.updatedModel) {
@@ -621,7 +630,10 @@ async function drainQ4ConversionQueue(): Promise<void> {
                 displayName: doneJob.displayName,
                 fileName: outFileName,
                 filePath: outPath,
-                badge: doneJob.role === 'sd_dit' ? 'DiT · Q4_0 GGUF' : 'Checkpoint · Q4_0 GGUF',
+                badge:
+                  doneJob.role === 'sd_dit'
+                    ? `DiT · ${gradeLabel} GGUF`
+                    : `Checkpoint · ${gradeLabel} GGUF`,
                 sdModelId: doneJob.sdModelId,
                 createdAt: Date.now(),
               });
@@ -630,14 +642,19 @@ async function drainQ4ConversionQueue(): Promise<void> {
               window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
             }
             q4ErrorOverride = null;
-            q4NoticeOverride = `Q4_0 GGUF 변환·등록 완료: ${doneJob.displayName} (${outFileName})`;
+            q4NoticeOverride = `${gradeLabel} GGUF 변환·등록 완료: ${doneJob.displayName} (${outFileName})`;
             notifyExtraListeners();
           },
           onError: (failedJob, message) => {
             lastFailedQ4Job = failedJob;
+            const failedGradeLabel = resolveMobileHubAutoConvertWeightType({
+              fileName: failedJob.fileName,
+              displayName: failedJob.displayName,
+              inputPath: failedJob.inputPath,
+            }).toUpperCase();
             q4NoticeOverride = null;
             q4ErrorOverride = {
-              message: `Q4_0 GGUF 변환 실패 (${failedJob.fileName}): ${message}`,
+              message: `${failedGradeLabel} GGUF 변환 실패 (${failedJob.fileName}): ${message}`,
               isGated: false,
               itemName: failedJob.displayName,
             };

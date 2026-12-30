@@ -85,6 +85,8 @@ export function shouldTriggerPcHubGgufConversion(params: {
   return isMobileHubQ4ConvertibleFilePath(params.fileName);
 }
 
+export type MobileHubAutoConvertWeightType = 'q4_0' | 'q8_0';
+
 export interface HubQ4ConvertState {
   active: boolean;
   status: 'idle' | 'converting' | 'completed' | 'error';
@@ -92,7 +94,7 @@ export interface HubQ4ConvertState {
   displayName: string;
   inputPath: string;
   outputPath: string;
-  weightType: 'q4_0';
+  weightType: MobileHubAutoConvertWeightType;
   progressLine: string;
   percent: number | null;
   error: string | null;
@@ -127,6 +129,28 @@ export function isMobileHubQ4ConvertibleFilePath(filePath?: string): boolean {
   const lower = String(filePath || '').trim().toLowerCase();
   if (!lower || lower.endsWith('.gguf')) return false;
   return /\.(safetensors|sft|ckpt|pt|pth|bin)$/i.test(lower);
+}
+
+/**
+ * Selects the default mobile GGUF target grade for automatic Hub conversion.
+ * MOSS and Anima INT8/FP8/MXFP8 source files default to `q8_0` to avoid double-quantization blur.
+ */
+export function resolveMobileHubAutoConvertWeightType(params: {
+  fileName?: string;
+  displayName?: string;
+  inputPath?: string;
+}): MobileHubAutoConvertWeightType {
+  const haystack = [params.fileName, params.displayName, params.inputPath]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  const isMoss = haystack.includes('moss');
+  const isAnima = /(?:^|[^a-z0-9])anima(?![a-z])/.test(haystack);
+  if (!isMoss && !isAnima) return 'q4_0';
+  const isInt8OrFp8 =
+    /(?:int8|fp8|mxfp8|float8|f8_e4m3|f8_e5m2|e4m3|e5m2)/.test(haystack) ||
+    /(?:^|[^a-z0-9])(?:i8|f8)(?:[^a-z0-9]|$)/.test(haystack);
+  return isInt8OrFp8 ? 'q8_0' : 'q4_0';
 }
 
 export function loadMobileHubAutoQ4Preference(): boolean {
@@ -258,6 +282,12 @@ export async function runMobileHubQ4ConversionJob(
   pendingCount = 0
 ): Promise<{ ok: boolean; outputPath?: string; error?: string }> {
   const startedAt = Date.now();
+  const targetWeightType = resolveMobileHubAutoConvertWeightType({
+    fileName: job.fileName,
+    displayName: job.displayName,
+    inputPath: job.inputPath,
+  });
+  const targetGradeLabel = targetWeightType.toUpperCase();
   const emit = (patch: Partial<HubQ4ConvertState>) => {
     deps.onStateChange({
       active: true,
@@ -266,7 +296,7 @@ export async function runMobileHubQ4ConversionJob(
       displayName: job.displayName,
       inputPath: job.inputPath,
       outputPath: '',
-      weightType: 'q4_0',
+      weightType: targetWeightType,
       progressLine: 'GGUF 변환 도구(sd-cli) 확인 중...',
       percent: null,
       error: null,
@@ -283,7 +313,7 @@ export async function runMobileHubQ4ConversionJob(
     const engineStatus = await deps.getEngineStatus({ light: true }).catch(() => null);
     if (engineStatus && engineStatus.hasSdCliBinary === false) {
       throw new Error(
-        'GGUF 변환 도구(libsd_cli.so)가 현재 앱에 없거나 실행할 수 없어 Q4_0 변환을 시작하지 못했습니다.'
+        `GGUF 변환 도구(libsd_cli.so)가 현재 앱에 없거나 실행할 수 없어 ${targetGradeLabel} 변환을 시작하지 못했습니다.`
       );
     }
 
@@ -299,7 +329,7 @@ export async function runMobileHubQ4ConversionJob(
               ? Math.min(100, Math.max(0, Math.round(evt.percent)))
               : parseSdConvertProgressPercent(line);
           emit({
-            progressLine: line || 'Q4_0 GGUF 양자화 진행 중...',
+            progressLine: line || `${targetGradeLabel} GGUF 양자화 진행 중...`,
             ...(parsedPct !== null ? { percent: parsedPct } : {}),
           });
         })
@@ -307,23 +337,28 @@ export async function runMobileHubQ4ConversionJob(
     }
 
     emit({
-      progressLine: `Q4_0 GGUF 양자화 변환 시작: ${job.fileName}`,
+      progressLine: `${targetGradeLabel} GGUF 양자화 변환 시작: ${job.fileName}`,
       percent: 5,
     });
 
     const res = await deps.convertSdModel({
       modelPath: job.inputPath,
-      weightType: 'q4_0',
+      weightType: targetWeightType,
     });
 
     if (!res?.ok || !res.outputPath) {
       const detail = (res?.logTail || '').trim();
       throw new Error(
         detail
-          ? `Q4_0 GGUF 변환 결과를 확인하지 못했습니다: ${detail}`
-          : 'Q4_0 GGUF 변환 출력 파일 경로를 확인하지 못했습니다.'
+          ? `${targetGradeLabel} GGUF 변환 결과를 확인하지 못했습니다: ${detail}`
+          : `${targetGradeLabel} GGUF 변환 출력 파일 경로를 확인하지 못했습니다.`
       );
     }
+
+    const resWeightLower = String(res.weightType || '').trim().toLowerCase();
+    const resolvedWeightType: MobileHubAutoConvertWeightType =
+      resWeightLower === 'q8_0' ? 'q8_0' : resWeightLower === 'q4_0' ? 'q4_0' : targetWeightType;
+    const resolvedGradeLabel = resolvedWeightType.toUpperCase();
 
     deps.onConverted(job, res);
     deps.onStateChange({
@@ -333,8 +368,8 @@ export async function runMobileHubQ4ConversionJob(
       displayName: job.displayName,
       inputPath: job.inputPath,
       outputPath: res.outputPath,
-      weightType: 'q4_0',
-      progressLine: `Q4_0 GGUF 변환 완료: ${res.outputPath.split(/[\\/]/).pop() || res.outputPath}`,
+      weightType: resolvedWeightType,
+      progressLine: `${resolvedGradeLabel} GGUF 변환 완료: ${res.outputPath.split(/[\\/]/).pop() || res.outputPath}`,
       percent: 100,
       error: null,
       pendingCount,
@@ -343,7 +378,7 @@ export async function runMobileHubQ4ConversionJob(
     return { ok: true, outputPath: res.outputPath };
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err || '');
-    const cleanMsg = rawMsg.trim() || 'Q4_0 GGUF 변환 중 알 수 없는 오류가 발생했습니다.';
+    const cleanMsg = rawMsg.trim() || `${targetGradeLabel} GGUF 변환 중 알 수 없는 오류가 발생했습니다.`;
     deps.onStateChange({
       active: false,
       status: 'error',
@@ -351,7 +386,7 @@ export async function runMobileHubQ4ConversionJob(
       displayName: job.displayName,
       inputPath: job.inputPath,
       outputPath: '',
-      weightType: 'q4_0',
+      weightType: targetWeightType,
       progressLine: '',
       percent: null,
       error: cleanMsg,

@@ -38,28 +38,29 @@ public class KoraSdPerformancePolicyTest {
     }
 
     @Test
-    public void hexagonV81AllowsTeDiskResidencyAtPlus1700MbHeadroom() {
+    public void hexagonV81AllowsTeDiskResidencyAtPlus1400MbHeadroomAndKeepsDitResidentAtPlus1050Mb() {
         long ditPlusVae = 6_000_000_000L;
         long vaeBytes = 400_000_000L;
         long totalBytes = 9_500_000_000L;
 
-        String at1700Mb = KoraOnDevicePlugin.resolveSdParamsBackendArg(
+        String at1400Mb = KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, true,
-            totalBytes, ditPlusVae, vaeBytes, ditPlusVae + 1_700_000_000L,
+            totalBytes, ditPlusVae, vaeBytes, ditPlusVae + 1_400_000_000L,
             false, false, false
         );
-        assertEquals("te=disk", at1700Mb);
+        assertEquals("te=disk", at1400Mb);
 
+        // primaryDit = 5.6GB; at 6.8GB avail (5.6 + 1.2 >= 5.6 + 1.05) stays te=disk,vae=disk instead of plummeting to diffusion=disk
         String ditResidentTier = KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, true,
-            totalBytes, ditPlusVae, vaeBytes, ditPlusVae + 1_650_000_000L,
+            totalBytes, ditPlusVae, vaeBytes, 6_800_000_000L,
             false, false, false
         );
         assertEquals("te=disk,vae=disk", ditResidentTier);
 
         String vaeResidentTier = KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, true,
-            totalBytes, ditPlusVae, vaeBytes, 6_800_000_000L,
+            totalBytes, ditPlusVae, vaeBytes, 6_500_000_000L,
             false, false, false
         );
         assertEquals("diffusion=disk,te=disk", vaeResidentTier);
@@ -168,21 +169,27 @@ public class KoraSdPerformancePolicyTest {
     }
 
     @Test
-    public void opt10HexagonV75AndV79EnforceConservativeResidencyCapsAndImmediateDiskFallback() {
-        // v79: <= 2.8GB total fits resident; 3.5GB DiT exceeds 3.1GB FastRPC cap -> falls back to disk
+    public void opt10HexagonV75AndV79EnforceResidencyCapsAndImmediateDiskFallback() {
+        // v79 (Batch 14): <= 3.2GB total fits resident; 3.3~3.8GB MOSS Q4_0 DiT fits te=disk / te=disk,vae=disk;
+        // > 4.0GB DiT (e.g. 4.6GB) falls back cleanly to diffusion=disk,te=disk
         assertEquals("resident", KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, false,
-            2_700_000_000L, 2_200_000_000L, 350_000_000L, 6_000_000_000L,
+            3_100_000_000L, 2_500_000_000L, 350_000_000L, 6_000_000_000L,
             true, true, true, 79, false
         ));
         assertEquals("te=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, false,
-            5_500_000_000L, 3_000_000_000L, 350_000_000L, 6_000_000_000L,
+            6_500_000_000L, 3_800_000_000L, 400_000_000L, 5_500_000_000L,
             false, true, true, 79, false
+        ));
+        assertEquals("te=disk,vae=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, true, false, false,
+            6_500_000_000L, 4_200_000_000L, 400_000_000L, 5_100_000_000L,
+            false, true, false, 79, false
         ));
         assertEquals("diffusion=disk,te=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
             false, false, true, false, false,
-            6_500_000_000L, 3_600_000_000L, 400_000_000L, 6_000_000_000L,
+            8_000_000_000L, 5_000_000_000L, 400_000_000L, 6_000_000_000L,
             false, false, true, 79, false
         ));
 
@@ -258,5 +265,80 @@ public class KoraSdPerformancePolicyTest {
         // Unpaired lone surrogates must also be stripped
         String lone = "abc\uD800def\uDC00ghi";
         assertEquals("abcdefghi", KoraOnDevicePlugin.sanitizeLiteRtJniText(lone));
+    }
+
+    @Test
+    public void batch14BuildDefaultSdConvertTensorRulesProtectsMossSensitiveLayersForQ4Only() {
+        String ffnDownRule = "(^|\\.)layers\\..*\\.proj\\.ffn_down\\.weight$=q8_0";
+        String edgeLayersRule = "(^|\\.)layers\\.(0|1|40|41)\\.proj\\.(q|k|v|qkv|o|ffn_up_gate)\\.weight$=q8_0";
+
+        String q4Rules = KoraOnDevicePlugin.buildDefaultSdConvertTensorRules("q4_0");
+        assertTrue(q4Rules.contains("(^|\\.)time_embedding\\.=f32"));
+        assertTrue(q4Rules.contains("(^|\\.)video_embedder\\.=f16"));
+        assertTrue(q4Rules.contains(ffnDownRule));
+        assertTrue(q4Rules.contains(edgeLayersRule));
+
+        String q4kRules = KoraOnDevicePlugin.buildDefaultSdConvertTensorRules("q4_K");
+        assertTrue(q4kRules.contains(ffnDownRule));
+        assertTrue(q4kRules.contains(edgeLayersRule));
+
+        String q8Rules = KoraOnDevicePlugin.buildDefaultSdConvertTensorRules("q8_0");
+        assertTrue(q8Rules.contains("(^|\\.)time_embedding\\.=f32"));
+        assertFalse("q8_0 must not append downward =q8_0 rules", q8Rules.contains("=q8_0"));
+
+        String q6kRules = KoraOnDevicePlugin.buildDefaultSdConvertTensorRules("q6_K");
+        assertTrue(q6kRules.contains("(^|\\.)final_layer\\.=f16"));
+        assertFalse(q6kRules.contains("=q8_0"));
+
+        assertEquals("", KoraOnDevicePlugin.buildDefaultSdConvertTensorRules("f16"));
+        assertEquals("", KoraOnDevicePlugin.buildDefaultSdConvertTensorRules("bf16"));
+    }
+
+    @Test
+    public void batch14MossTokenRecognitionBoundaryStabilityAndDiagnosticSummary() {
+        // Civitai MOSS derivative filenames must be recognized as image diffusion models
+        assertTrue(KoraOnDevicePlugin.isImageDiffusionModelName("juggernaut_moss-q4_0.gguf"));
+        assertTrue(KoraOnDevicePlugin.isImageDiffusionModelName("mossyume_v2-q8_0.gguf"));
+        assertTrue(KoraOnDevicePlugin.isImageDiffusionGgufName("juggernaut_moss-q4_0.gguf"));
+        assertTrue(KoraOnDevicePlugin.isImageDiffusionGgufName("mossyume-q8_0.gguf"));
+        assertTrue(KoraOnDevicePlugin.isImageDiffusionGgufName("moss-image-q4_0.gguf"));
+        assertFalse(KoraOnDevicePlugin.isImageDiffusionGgufName("qwen3-8b-q4_k_m.gguf"));
+
+        // MOSS Q8_0 (5.8GB DiT + 0.35GB VAE = 6.15GB) on v81 stays resident (te=disk,vae=disk) at 6.9GB free RAM
+        assertEquals("te=disk,vae=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, true, false, true,
+            9_500_000_000L, 6_150_000_000L, 350_000_000L, 6_900_000_000L,
+            false, false, false, 81, false
+        ));
+        // MOSS Q4_0 (3.5GB DiT + 0.35GB VAE = 3.85GB) on v81 stays te=disk at 5.3GB free RAM
+        assertEquals("te=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, true, false, true,
+            7_000_000_000L, 3_850_000_000L, 350_000_000L, 5_300_000_000L,
+            false, true, true, 81, false
+        ));
+        // Non-Hexagon softens cliff: when DiT fits with +1.05GB margin, drops to te=disk,vae=disk instead of diffusion=disk
+        assertEquals("te=disk,vae=disk", KoraOnDevicePlugin.resolveSdParamsBackendArg(
+            false, false, false, false, false,
+            7_000_000_000L, 4_000_000_000L, 400_000_000L, 4_700_000_000L,
+            false, false, true, 0, false
+        ));
+
+        // Batched CFG stays active at 4.2 GiB on te=disk / te=disk,vae=disk and at 5.0 GiB on diffusion=disk,te=disk
+        long fourPointTwoGiB = Math.round(4.2 * 1024.0 * 1024.0 * 1024.0);
+        long fiveGiB = KoraOnDevicePlugin.ANDROID_SD_BATCHED_CFG_DISK_STREAM_MIN_AVAIL_RAM_BYTES;
+        assertTrue(KoraOnDevicePlugin.shouldEnableAndroidSdBatchedCfg(5.0, fourPointTwoGiB, false, false, "te=disk", false));
+        assertTrue(KoraOnDevicePlugin.shouldEnableAndroidSdBatchedCfg(5.0, fourPointTwoGiB, false, false, "te=disk,vae=disk", false));
+        assertFalse(KoraOnDevicePlugin.shouldEnableAndroidSdBatchedCfg(5.0, fourPointTwoGiB, false, false, "diffusion=disk,te=disk", false));
+        assertTrue(KoraOnDevicePlugin.shouldEnableAndroidSdBatchedCfg(5.0, fiveGiB, false, false, "diffusion=disk,te=disk", false));
+
+        // Diagnostic inference & formatting include paramsBackendArg, batchedCfg, weightType, steps, cfgScale
+        assertEquals("q8_0", KoraOnDevicePlugin.inferSdWeightTypeDiag("", "/vault/juggernaut_moss-q8_0.gguf", ""));
+        assertEquals("q4_0", KoraOnDevicePlugin.inferSdWeightTypeDiag("q4_0", "/vault/moss.safetensors", ""));
+        String diag = KoraOnDevicePlugin.formatSdRunDiagLine("te=disk", true, "q8_0", 20, 4.5);
+        assertTrue(diag.contains("paramsBackendArg=te=disk"));
+        assertTrue(diag.contains("batchedCfg=on"));
+        assertTrue(diag.contains("weightType=q8_0"));
+        assertTrue(diag.contains("steps=20"));
+        assertTrue(diag.contains("cfgScale=4.50"));
     }
 }

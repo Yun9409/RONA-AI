@@ -762,6 +762,39 @@ final class SafetensorsDequantizer {
         return tensorName;
     }
 
+    private static final String MODEL_DIFFUSION_PREFIX = "model.diffusion_model.";
+
+    private static ComfyQuantMeta lookupQuantMeta(
+        Map<String, ComfyQuantMeta> map,
+        String prefix,
+        String name
+    ) {
+        if (map == null || map.isEmpty()) return null;
+        ComfyQuantMeta meta = map.get(prefix);
+        if (meta != null) return meta;
+        if (!prefix.equals(name)) {
+            meta = map.get(name);
+            if (meta != null) return meta;
+        }
+        if (prefix.startsWith(MODEL_DIFFUSION_PREFIX)) {
+            String strippedPrefix = prefix.substring(MODEL_DIFFUSION_PREFIX.length());
+            meta = map.get(strippedPrefix);
+            if (meta != null) return meta;
+            if (!prefix.equals(name) && name.startsWith(MODEL_DIFFUSION_PREFIX)) {
+                meta = map.get(name.substring(MODEL_DIFFUSION_PREFIX.length()));
+                if (meta != null) return meta;
+            }
+        } else {
+            meta = map.get(MODEL_DIFFUSION_PREFIX + prefix);
+            if (meta != null) return meta;
+            if (!prefix.equals(name)) {
+                meta = map.get(MODEL_DIFFUSION_PREFIX + name);
+                if (meta != null) return meta;
+            }
+        }
+        return null;
+    }
+
     private static QuantTensorPlan buildQuantTensorPlan(
         TensorInfo weight,
         Map<String, TensorInfo> tensors,
@@ -799,10 +832,10 @@ final class SafetensorsDequantizer {
             );
         }
 
-        ComfyQuantMeta meta = comfyQuantByModule.get(prefix);
-        if (meta == null && !prefix.equals(name)) meta = comfyQuantByModule.get(name);
-        if (meta == null) meta = fileLevelQuantMeta.get(prefix);
-        if (meta == null && !prefix.equals(name)) meta = fileLevelQuantMeta.get(name);
+        ComfyQuantMeta meta = lookupQuantMeta(comfyQuantByModule, prefix, name);
+        if (meta == null) {
+            meta = lookupQuantMeta(fileLevelQuantMeta, prefix, name);
+        }
 
         final String rawFmt = meta != null ? meta.format.trim().toLowerCase(Locale.ROOT) : "";
         final boolean fmtAllowed = isFp8

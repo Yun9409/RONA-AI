@@ -787,6 +787,8 @@ export interface StartSdServerParams {
   forceVaeOnCpu?: boolean;
   vulkanSafeMode?: boolean;
   vulkanCompatLevel?: 0 | 1 | 2;
+  cfgScale?: number;
+  steps?: number;
 }
 
 export interface StartSdServerResult {
@@ -798,6 +800,11 @@ export interface StartSdServerResult {
   backend?: string;
   fallbackReason?: string;
   diagSummary?: string;
+  paramsBackendArg?: string;
+  batchedCfg?: boolean;
+  weightType?: string;
+  steps?: number;
+  cfgScale?: number;
   availRamMb?: number;
   totalRamMb?: number;
   modelName?: string;

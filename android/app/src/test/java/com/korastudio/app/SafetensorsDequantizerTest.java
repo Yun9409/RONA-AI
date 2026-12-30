@@ -281,4 +281,72 @@ public class SafetensorsDequantizerTest {
             tmpDir.delete();
         }
     }
+
+    @Test
+    public void matchesQuantizationMetadataWithAndWithoutModelDiffusionModelPrefix() throws Exception {
+        File tmpDir = Files.createTempDirectory("rona-prefix-meta-test-").toFile();
+        try {
+            // Case A: tensor has "model.diffusion_model." prefix, _quantization_metadata omits it (ConvRot H4)
+            // H4 applied to [1, 1, 1, -1] / 2 -> [2, 0, 0, 0] (using unit row scale 0.5 and q=[2,2,2,-2] -> [1,1,1,-1] -> H4 -> [2,0,0,0])
+            byte[] convrotI8 = new byte[] { 2, 2, 2, -2 };
+            byte[] convrotScale = floatsToLeBytes(new float[] { 0.5f });
+
+            // Case B: tensor omits "model.diffusion_model." prefix, _quantization_metadata includes it (blockwise 2x2)
+            byte[] blockI8 = new byte[] {
+                2, 4, 6, 8,
+                -2, -4, -6, -8
+            };
+            byte[] blockScale = floatsToLeBytes(new float[] { 0.5f, 0.25f });
+
+            String quantMetaJson = "{"
+                + "\"format_version\":\"1.0\","
+                + "\"layers\":{"
+                + "\"layers.0.proj.qkv\":{\"format\":\"int8_tensorwise\",\"convrot\":true,\"convrot_groupsize\":4},"
+                + "\"model.diffusion_model.layers.1.proj.ffn_down\":{\"format\":\"int8_blockwise\",\"block_size\":2}"
+                + "}"
+                + "}";
+
+            List<SynthTensor> list = new ArrayList<>();
+            list.add(new SynthTensor("model.diffusion_model.layers.0.proj.qkv.weight", "I8", new long[] { 1, 4 }, convrotI8));
+            list.add(new SynthTensor("model.diffusion_model.layers.0.proj.qkv.weight_scale", "F32", new long[] {}, convrotScale));
+            list.add(new SynthTensor("layers.1.proj.ffn_down.weight", "I8", new long[] { 2, 4 }, blockI8));
+            list.add(new SynthTensor("layers.1.proj.ffn_down.weight_scale", "F32", new long[] { 1, 2 }, blockScale));
+
+            Map<String, String> meta = new LinkedHashMap<>();
+            meta.put("_quantization_metadata", quantMetaJson);
+
+            File inFile = writeSyntheticSafetensors(tmpDir, "moss_prefix_meta.safetensors", meta, list);
+            SafetensorsDequantizer.InspectionResult insp = SafetensorsDequantizer.inspect(inFile);
+            assertTrue(insp.hasInt8Tensors);
+            assertEquals(2, insp.int8TensorCount);
+            assertTrue("Expected int8_convrot_h4 from stripped-prefix metadata", insp.detectedFormats.contains("int8_convrot_h4"));
+            assertTrue("Expected int8_blockwise from prefixed metadata", insp.detectedFormats.contains("int8_blockwise"));
+
+            File outFile = new File(tmpDir, "moss_prefix_meta.bf16.safetensors");
+            SafetensorsDequantizer.dequantizeToBf16(inFile, outFile, insp, Long.MAX_VALUE, null);
+
+            // H4([1, 1, 1, -1]) = 0.5 * [1+1+1-(-1), 1+1-1+(-1), 1-1+1+(-1), -1+1+1+(-1)] = [2, 0, 0, 0]
+            assertArrayEquals(
+                new float[] { 2.0f, 0.0f, 0.0f, 0.0f },
+                bf16BytesToFloats(readTensorBytes(outFile, "model.diffusion_model.layers.0.proj.qkv.weight")),
+                1e-3f
+            );
+            // Blockwise [2, 4] with block_size=2 and scales [0.5, 0.25]
+            assertArrayEquals(
+                new float[] { 1.0f, 2.0f, 1.5f, 2.0f, -1.0f, -2.0f, -1.5f, -2.0f },
+                bf16BytesToFloats(readTensorBytes(outFile, "layers.1.proj.ffn_down.weight")),
+                1e-3f
+            );
+        } finally {
+            File[] files = tmpDir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            }
+            //noinspection ResultOfMethodCallIgnored
+            tmpDir.delete();
+        }
+    }
 }

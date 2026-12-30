@@ -111,6 +111,7 @@ class KoraQwen3TtsEngine(context: Context) {
         private const val MIN_AUDIBLE_DURATION_SEC = 0.08
         private const val MAX_THERMAL_SAFE_THREADS = 6
         private const val ALL_BIG_CORE_MIN_FREQ_KHZ = 2_500_000L
+        internal const val DEFAULT_OUTPUT_WAV_NAME = "output.wav"
 
         const val MODEL_VOXCPM2_Q8 = "voxcpm2-q8"
         const val MODEL_BASE_06B = "qwen3-tts-0.6b-base"
@@ -222,6 +223,244 @@ class KoraQwen3TtsEngine(context: Context) {
             return CUSTOM_SPEAKERS.firstOrNull {
                 it.id.lowercase(Locale.ROOT) == clean || it.apiId == clean
             }
+        }
+
+        internal fun normalizeSynthesisText(raw: String): String {
+            if (raw.isEmpty()) return ""
+            var s = try {
+                Normalizer.normalize(raw, Normalizer.Form.NFC)
+            } catch (_: Throwable) {
+                raw
+            }
+            // Strip zero-width / bidi / control chars and surrogate emoji pictographs that cause infinite decode hangs.
+            s = s.replace(Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F\\u200B-\\u200F\\u202A-\\u202E\\u2060\\uFEFF]"), "")
+            s = s.replace(Regex("[\\uD800-\\uDFFF]"), "")
+            s = s.replace(Regex("\\p{So}"), "")
+            // Normalize full-width punctuation and ellipsis
+            s = s
+                .replace('？', '?')
+                .replace('！', '!')
+                .replace('，', ',')
+                .replace('。', '.')
+                .replace('…', '.')
+                .replace('·', ' ')
+            // Collapse excessive repeated punctuation
+            s = s.replace(Regex("([!?.])\\1{2,}"), "$1")
+            // Separate mixed Hangul / Latin-digit script boundaries cleanly to avoid tokenizer stalls
+            s = s.replace(Regex("([가-힣])([A-Za-z0-9])"), "$1 $2")
+            s = s.replace(Regex("([A-Za-z0-9])([가-힣])"), "$1 $2")
+            s = s.replace(Regex("\\s+"), " ").trim()
+            return s
+        }
+
+        internal fun isReliableReferenceText(cleanRefText: String): Boolean {
+            if (cleanRefText.isEmpty()) return false
+            if (Regex("\\.(wav|mp3|m4a|ogg|flac|aac|webm)$", RegexOption.IGNORE_CASE).containsMatchIn(cleanRefText)) {
+                return false
+            }
+            val meaningful = cleanRefText.replace(Regex("[\\s\\p{P}\\p{S}]+"), "")
+            return meaningful.length >= 4
+        }
+
+        @JvmStatic
+        internal fun buildQwen3TtsBaseCliArgs(
+            cliPath: String,
+            modelPath: String,
+            threads: Int,
+            text: String,
+            language: String,
+            voiceRefPath: String,
+            outDir: String,
+            referenceText: String? = null,
+            maxTokens: Int? = null
+        ): Pair<List<String>, List<String>> {
+            val outWavPath = File(outDir, DEFAULT_OUTPUT_WAV_NAME).absolutePath
+            val baseArgs = mutableListOf(
+                cliPath,
+                "--task", "clon",
+                "--family", "qwen3_tts",
+                "--model", modelPath,
+                "--backend", "cpu",
+                "--threads", threads.coerceIn(2, MAX_THERMAL_SAFE_THREADS).toString(),
+                "--text", text,
+                "--language", language,
+                "--voice-ref", voiceRefPath,
+                "--out-format", "pcm16",
+                "--out", outWavPath,
+                "--out-dir", outDir
+            )
+            val cleanRefText = normalizeSynthesisText(referenceText.orEmpty())
+            val useIcl = isReliableReferenceText(cleanRefText)
+            if (useIcl) {
+                baseArgs.add("--reference-text")
+                baseArgs.add(cleanRefText)
+            } else {
+                baseArgs.add("--request-option")
+                baseArgs.add("x_vector_only_mode=true")
+            }
+            val primary = ArrayList(baseArgs).apply {
+                if (!useIcl) {
+                    add("--request-option")
+                    add("text_conditioning_mode=incremental")
+                }
+                if (maxTokens != null && maxTokens > 0) {
+                    add("--max-tokens")
+                    add(maxTokens.toString())
+                }
+            }
+            return primary to baseArgs
+        }
+
+        @JvmStatic
+        internal fun buildQwen3TtsVoiceDesignCliArgs(
+            cliPath: String,
+            modelPath: String,
+            threads: Int,
+            text: String,
+            language: String,
+            instruct: String,
+            outDir: String,
+            maxTokens: Int? = null
+        ): Pair<List<String>, List<String>> {
+            val outWavPath = File(outDir, DEFAULT_OUTPUT_WAV_NAME).absolutePath
+            val baseArgs = listOf(
+                cliPath,
+                "--task", "vdes",
+                "--family", "qwen3_tts",
+                "--model", modelPath,
+                "--backend", "cpu",
+                "--threads", threads.coerceIn(2, MAX_THERMAL_SAFE_THREADS).toString(),
+                "--text", text,
+                "--language", language,
+                "--instruct", instruct,
+                "--out-format", "pcm16",
+                "--out", outWavPath,
+                "--out-dir", outDir
+            )
+            val primary = if (maxTokens != null && maxTokens > 0) {
+                baseArgs + listOf("--max-tokens", maxTokens.toString())
+            } else {
+                baseArgs
+            }
+            return primary to baseArgs
+        }
+
+        @JvmStatic
+        internal fun buildQwen3TtsCustomVoiceCliArgs(
+            cliPath: String,
+            modelPath: String,
+            threads: Int,
+            text: String,
+            language: String,
+            speakerApiId: String,
+            instruction: String?,
+            outDir: String,
+            maxTokens: Int? = null
+        ): Pair<List<String>, List<String>> {
+            val outWavPath = File(outDir, DEFAULT_OUTPUT_WAV_NAME).absolutePath
+            val baseArgs = mutableListOf(
+                cliPath,
+                "--task", "tts",
+                "--family", "qwen3_tts",
+                "--model", modelPath,
+                "--backend", "cpu",
+                "--threads", threads.coerceIn(2, MAX_THERMAL_SAFE_THREADS).toString(),
+                "--text", text,
+                "--language", language,
+                "--request-option", "voice_id=$speakerApiId",
+                "--out-format", "pcm16",
+                "--out", outWavPath,
+                "--out-dir", outDir
+            )
+            val cleanInstruct = instruction?.trim().orEmpty()
+            if (cleanInstruct.isNotEmpty()) {
+                baseArgs.add("--instruct")
+                baseArgs.add(cleanInstruct)
+            }
+            val primary = if (maxTokens != null && maxTokens > 0) {
+                ArrayList(baseArgs).apply {
+                    add("--max-tokens")
+                    add(maxTokens.toString())
+                }
+            } else {
+                baseArgs
+            }
+            return primary to baseArgs
+        }
+
+        @JvmStatic
+        internal fun buildVoxCpm2CliArgs(
+            cliPath: String,
+            modelPath: String,
+            threads: Int,
+            text: String,
+            outDir: String,
+            voiceRefPath: String? = null,
+            referenceText: String? = null,
+            maxTokens: Int? = null
+        ): Pair<List<String>, List<String>> {
+            val outWavPath = File(outDir, DEFAULT_OUTPUT_WAV_NAME).absolutePath
+            val baseArgs = mutableListOf(
+                cliPath,
+                "--task", "tts",
+                "--family", "voxcpm2",
+                "--model", modelPath,
+                "--backend", "cpu",
+                "--threads", threads.coerceIn(2, MAX_THERMAL_SAFE_THREADS).toString(),
+                "--session-option", "voxcpm2.mem_saver=true",
+                "--session-option", "voxcpm2.audiovae_tile_frames=128",
+                "--guidance-scale", "2.0",
+                "--num-inference-steps", VOXCPM2_DEFAULT_INFERENCE_STEPS.toString(),
+                "--request-option", "retry_badcase=true",
+                "--request-option", "retry_badcase_max_times=$VOXCPM2_RETRY_BADCASE_MAX_TIMES",
+                "--request-option", "retry_badcase_ratio_threshold=6",
+                "--request-option", "chunk_strategy=continuation",
+                "--text", text,
+                "--out-format", "pcm16",
+                "--out", outWavPath,
+                "--out-dir", outDir
+            )
+            if (!voiceRefPath.isNullOrBlank()) {
+                baseArgs.add("--voice-ref")
+                baseArgs.add(voiceRefPath)
+                val cleanRefText = normalizeSynthesisText(referenceText.orEmpty())
+                if (isReliableReferenceText(cleanRefText)) {
+                    baseArgs.add("--request-option")
+                    baseArgs.add("ultimate_clone=true")
+                    baseArgs.add("--reference-text")
+                    baseArgs.add(cleanRefText)
+                } else {
+                    baseArgs.add("--request-option")
+                    baseArgs.add("ultimate_clone=false")
+                }
+            }
+            val primary = if (maxTokens != null && maxTokens > 0) {
+                ArrayList(baseArgs).apply {
+                    add("--max-tokens")
+                    add(maxTokens.toString())
+                }
+            } else {
+                baseArgs
+            }
+            return primary to baseArgs
+        }
+
+        @JvmStatic
+        internal fun findGeneratedWav(dir: File): File? {
+            val preferred = File(dir, DEFAULT_OUTPUT_WAV_NAME)
+            if (preferred.exists() && preferred.isFile && preferred.length() >= 44L) {
+                return preferred
+            }
+            val files = dir.listFiles() ?: return null
+            return files
+                .filter {
+                    it.isFile &&
+                        it.name.lowercase(Locale.ROOT).endsWith(".wav") &&
+                        !it.name.equals("ref_voice.wav", ignoreCase = true) &&
+                        !it.name.equals("ref_voice_padded.wav", ignoreCase = true) &&
+                        it.length() >= 44L
+                }
+                .maxByOrNull { it.lastModified() }
         }
     }
 
@@ -786,38 +1025,17 @@ class KoraQwen3TtsEngine(context: Context) {
                     )
                 } else {
                     val lang = normalizeLanguage(language)
-                    val baseArgs = mutableListOf(
-                        cli.absolutePath,
-                        "--task", "clon",
-                        "--family", "qwen3_tts",
-                        "--model", modelFile.absolutePath,
-                        "--backend", "cpu",
-                        "--threads", resolveThreadCount().toString(),
-                        "--text", cleanText,
-                        "--language", lang,
-                        "--voice-ref", refWav.absolutePath,
-                        "--out-format", "pcm16",
-                        "--out-dir", workDir.absolutePath
+                    buildQwen3TtsBaseCliArgs(
+                        cliPath = cli.absolutePath,
+                        modelPath = modelFile.absolutePath,
+                        threads = resolveThreadCount(),
+                        text = cleanText,
+                        language = lang,
+                        voiceRefPath = refWav.absolutePath,
+                        outDir = workDir.absolutePath,
+                        referenceText = cleanRefText,
+                        maxTokens = if (supportsMaxTokens) tokenCap else null
                     )
-                    val useIcl = isReliableReferenceText(cleanRefText)
-                    if (useIcl) {
-                        baseArgs.add("--reference-text")
-                        baseArgs.add(cleanRefText)
-                    } else {
-                        baseArgs.add("--request-option")
-                        baseArgs.add("x_vector_only_mode=true")
-                    }
-                    val primary = ArrayList(baseArgs).apply {
-                        if (!useIcl) {
-                            add("--request-option")
-                            add("text_conditioning_mode=incremental")
-                        }
-                        if (supportsMaxTokens) {
-                            add("--max-tokens")
-                            add(tokenCap.toString())
-                        }
-                    }
-                    primary to baseArgs
                 }
 
                 val chunkTimeoutMs = computeDynamicTimeoutMs(cleanText.length, isDesign = false)
@@ -930,25 +1148,16 @@ class KoraQwen3TtsEngine(context: Context) {
                     )
                 } else {
                     val lang = normalizeLanguage(language)
-                    val baseArgs = listOf(
-                        cli.absolutePath,
-                        "--task", "vdes",
-                        "--family", "qwen3_tts",
-                        "--model", modelFile.absolutePath,
-                        "--backend", "cpu",
-                        "--threads", resolveThreadCount().toString(),
-                        "--text", cleanText,
-                        "--language", lang,
-                        "--instruct", cleanDesc,
-                        "--out-format", "pcm16",
-                        "--out-dir", workDir.absolutePath
+                    buildQwen3TtsVoiceDesignCliArgs(
+                        cliPath = cli.absolutePath,
+                        modelPath = modelFile.absolutePath,
+                        threads = resolveThreadCount(),
+                        text = cleanText,
+                        language = lang,
+                        instruct = cleanDesc,
+                        outDir = workDir.absolutePath,
+                        maxTokens = if (supportsMaxTokens) tokenCap else null
                     )
-                    val primary = if (supportsMaxTokens) {
-                        baseArgs + listOf("--max-tokens", tokenCap.toString())
-                    } else {
-                        baseArgs
-                    }
-                    primary to baseArgs
                 }
 
                 val chunkTimeoutMs = computeDynamicTimeoutMs(cleanText.length, isDesign = true)
@@ -1025,37 +1234,22 @@ class KoraQwen3TtsEngine(context: Context) {
                 workDir.mkdirs()
                 progressListener?.onProgress(spec.id, "preparing", 0, "커스텀 보이스를 준비하는 중입니다.")
                 val lang = normalizeLanguage(language)
-                val baseArgs = mutableListOf(
-                    cli.absolutePath,
-                    "--task", "tts",
-                    "--family", "qwen3_tts",
-                    "--model", modelFile.absolutePath,
-                    "--backend", "cpu",
-                    "--threads", resolveThreadCount().toString(),
-                    "--text", cleanText,
-                    "--language", lang,
-                    "--request-option", "voice_id=${speakerSpec.apiId}",
-                    "--out-format", "pcm16",
-                    "--out-dir", workDir.absolutePath
-                )
-                val cleanInstruct = instruction?.trim().orEmpty()
-                if (cleanInstruct.isNotEmpty()) {
-                    baseArgs.add("--instruct")
-                    baseArgs.add(cleanInstruct)
-                }
                 val tokenCap = computeSafeMaxTokens(cleanText.length, maxTokens, isDesign = false)
                 val supportsMaxTokens = supportsCliFlag(cli, "--max-tokens")
-                val args = if (supportsMaxTokens) {
-                    ArrayList(baseArgs).apply {
-                        add("--max-tokens")
-                        add(tokenCap.toString())
-                    }
-                } else {
-                    baseArgs
-                }
+                val argsPair = buildQwen3TtsCustomVoiceCliArgs(
+                    cliPath = cli.absolutePath,
+                    modelPath = modelFile.absolutePath,
+                    threads = resolveThreadCount(),
+                    text = cleanText,
+                    language = lang,
+                    speakerApiId = speakerSpec.apiId,
+                    instruction = instruction,
+                    outDir = workDir.absolutePath,
+                    maxTokens = if (supportsMaxTokens) tokenCap else null
+                )
 
                 val chunkTimeoutMs = computeDynamicTimeoutMs(cleanText.length, isDesign = false)
-                val rawWav = runCliWithGuardrails(args, baseArgs, workDir, myGen, spec.id, progressListener, chunkTimeoutMs)
+                val rawWav = runCliWithGuardrails(argsPair.first, argsPair.second, workDir, myGen, spec.id, progressListener, chunkTimeoutMs)
                 progressListener?.onProgress(spec.id, "postprocessing", 0, "음성을 마무리하는 중입니다.")
                 val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
                 val processed = postProcessWav(rawWav, clampedSpeed, pitch)
@@ -1177,34 +1371,6 @@ class KoraQwen3TtsEngine(context: Context) {
         }
     }
 
-    private fun normalizeSynthesisText(raw: String): String {
-        if (raw.isEmpty()) return ""
-        var s = try {
-            Normalizer.normalize(raw, Normalizer.Form.NFC)
-        } catch (_: Throwable) {
-            raw
-        }
-        // Strip zero-width / bidi / control chars and surrogate emoji pictographs that cause infinite decode hangs.
-        s = s.replace(Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F\\u200B-\\u200F\\u202A-\\u202E\\u2060\\uFEFF]"), "")
-        s = s.replace(Regex("[\\uD800-\\uDFFF]"), "")
-        s = s.replace(Regex("\\p{So}"), "")
-        // Normalize full-width punctuation and ellipsis
-        s = s
-            .replace('？', '?')
-            .replace('！', '!')
-            .replace('，', ',')
-            .replace('。', '.')
-            .replace('…', '.')
-            .replace('·', ' ')
-        // Collapse excessive repeated punctuation
-        s = s.replace(Regex("([!?.])\\1{2,}"), "$1")
-        // Separate mixed Hangul / Latin-digit script boundaries cleanly to avoid tokenizer stalls
-        s = s.replace(Regex("([가-힣])([A-Za-z0-9])"), "$1 $2")
-        s = s.replace(Regex("([A-Za-z0-9])([가-힣])"), "$1 $2")
-        s = s.replace(Regex("\\s+"), " ").trim()
-        return s
-    }
-
     internal fun formatVoxCpm2VoiceDesignText(styleDescription: String, text: String): String {
         val cleanText = text.trim()
         val rawStyle = styleDescription.trim()
@@ -1215,60 +1381,6 @@ class KoraQwen3TtsEngine(context: Context) {
             rawStyle
         }
         return if (unwrapped.isEmpty()) cleanText else "($unwrapped)$cleanText"
-    }
-
-    internal fun buildVoxCpm2CliArgs(
-        cliPath: String,
-        modelPath: String,
-        threads: Int,
-        text: String,
-        outDir: String,
-        voiceRefPath: String? = null,
-        referenceText: String? = null,
-        maxTokens: Int? = null
-    ): Pair<List<String>, List<String>> {
-        val baseArgs = mutableListOf(
-            cliPath,
-            "--task", "tts",
-            "--family", "voxcpm2",
-            "--model", modelPath,
-            "--backend", "cpu",
-            "--threads", threads.coerceIn(2, MAX_THERMAL_SAFE_THREADS).toString(),
-            "--session-option", "voxcpm2.mem_saver=true",
-            "--session-option", "voxcpm2.audiovae_tile_frames=128",
-            "--guidance-scale", "2.0",
-            "--num-inference-steps", VOXCPM2_DEFAULT_INFERENCE_STEPS.toString(),
-            "--request-option", "retry_badcase=true",
-            "--request-option", "retry_badcase_max_times=$VOXCPM2_RETRY_BADCASE_MAX_TIMES",
-            "--request-option", "retry_badcase_ratio_threshold=6",
-            "--request-option", "chunk_strategy=continuation",
-            "--text", text,
-            "--out-format", "pcm16",
-            "--out-dir", outDir
-        )
-        if (!voiceRefPath.isNullOrBlank()) {
-            baseArgs.add("--voice-ref")
-            baseArgs.add(voiceRefPath)
-            val cleanRefText = normalizeSynthesisText(referenceText.orEmpty())
-            if (isReliableReferenceText(cleanRefText)) {
-                baseArgs.add("--request-option")
-                baseArgs.add("ultimate_clone=true")
-                baseArgs.add("--reference-text")
-                baseArgs.add(cleanRefText)
-            } else {
-                baseArgs.add("--request-option")
-                baseArgs.add("ultimate_clone=false")
-            }
-        }
-        val primary = if (maxTokens != null && maxTokens > 0) {
-            ArrayList(baseArgs).apply {
-                add("--max-tokens")
-                add(maxTokens.toString())
-            }
-        } else {
-            baseArgs
-        }
-        return primary to baseArgs
     }
 
     internal fun appendTrailingSilenceToWavBytes(
@@ -1300,15 +1412,6 @@ class KoraQwen3TtsEngine(context: Context) {
             Log.w(TAG, "Failed to pad trailing silence on reference WAV: ${t.message}")
             src
         }
-    }
-
-    private fun isReliableReferenceText(cleanRefText: String): Boolean {
-        if (cleanRefText.isEmpty()) return false
-        if (Regex("\\.(wav|mp3|m4a|ogg|flac|aac|webm)$", RegexOption.IGNORE_CASE).containsMatchIn(cleanRefText)) {
-            return false
-        }
-        val meaningful = cleanRefText.replace(Regex("[\\s\\p{P}\\p{S}]+"), "")
-        return meaningful.length >= 4
     }
 
     internal fun computeDynamicTimeoutMs(textLength: Int, isDesign: Boolean): Long {
@@ -1771,19 +1874,6 @@ class KoraQwen3TtsEngine(context: Context) {
         } else {
             "Qwen3-TTS"
         }
-    }
-
-    private fun findGeneratedWav(dir: File): File? {
-        val files = dir.listFiles() ?: return null
-        return files
-            .filter {
-                it.isFile &&
-                    it.name.lowercase(Locale.ROOT).endsWith(".wav") &&
-                    !it.name.equals("ref_voice.wav", ignoreCase = true) &&
-                    !it.name.equals("ref_voice_padded.wav", ignoreCase = true) &&
-                    it.length() >= 44L
-            }
-            .maxByOrNull { it.lastModified() }
     }
 
     private fun terminateProcessQuietly(proc: Process?) {

@@ -971,6 +971,10 @@ public class KoraOnDevicePlugin extends Plugin {
     );
     private volatile String sdFallbackReason = "";
     private volatile String sdDiagnosticSummary = "";
+    private volatile String sdLastParamsBackendArg = "";
+    private volatile String sdLastDiagWeightType = "";
+    private volatile int sdLastRequestedSteps = 0;
+    private volatile double sdLastRequestedCfgScale = 7.0;
     private volatile boolean sdLastRunWasNeodragon = false;
     private volatile String sdLoadedComponentsSummary = "";
     private volatile String sdCurrentStage = "idle";
@@ -1204,6 +1208,85 @@ public class KoraOnDevicePlugin extends Plugin {
         return "";
     }
 
+    private static final Pattern SD_WEIGHT_TYPE_FILENAME_PAT = Pattern.compile(
+        "(?:^|[^a-z0-9])(q8_0|q6_k|q5_k_m|q5_k_s|q5_k|q5_1|q5_0|q4_k_m|q4_k_s|q4_k|q4_1|q4_0|q3_k|q2_k|iq4_xs|iq4_nl|mxfp8|fp8_e4m3|fp8_e5m2|fp8|int8|bf16|f16|fp16|f32|fp32)(?:[^a-z0-9]|$)",
+        Pattern.CASE_INSENSITIVE
+    );
+
+    static String inferSdWeightTypeDiag(String explicitWeightType, String diffusionModelPath, String checkpointPath) {
+        String cleanExplicit = safeTrimStr(explicitWeightType);
+        if (!cleanExplicit.isEmpty() && !"default".equalsIgnoreCase(cleanExplicit)) {
+            return cleanExplicit;
+        }
+        String[] paths = new String[] { diffusionModelPath, checkpointPath };
+        for (String p : paths) {
+            if (p == null || p.isEmpty()) continue;
+            String base = new File(p).getName();
+            Matcher m = SD_WEIGHT_TYPE_FILENAME_PAT.matcher(base);
+            String matched = "";
+            while (m.find()) {
+                matched = m.group(1);
+            }
+            if (!matched.isEmpty()) {
+                String lower = matched.toLowerCase(Locale.ROOT);
+                switch (lower) {
+                    case "q6_k": return "q6_K";
+                    case "q5_k_m": return "q5_K_M";
+                    case "q5_k_s": return "q5_K_S";
+                    case "q5_k": return "q5_K";
+                    case "q4_k_m": return "q4_K_M";
+                    case "q4_k_s": return "q4_K_S";
+                    case "q4_k": return "q4_K";
+                    case "q3_k": return "q3_K";
+                    case "q2_k": return "q2_K";
+                    default: return lower;
+                }
+            }
+        }
+        return "default";
+    }
+
+    static String formatSdRunDiagLine(
+        String paramsBackendArg,
+        boolean batchedCfg,
+        String weightType,
+        int steps,
+        double cfgScale
+    ) {
+        final String safeParams = (paramsBackendArg != null && !paramsBackendArg.isEmpty())
+            ? paramsBackendArg
+            : "resident";
+        final String safeWeight = (weightType != null && !weightType.isEmpty())
+            ? weightType
+            : "default";
+        final String safeSteps = steps > 0 ? String.valueOf(steps) : "auto";
+        final double safeCfg = Double.isFinite(cfgScale) ? cfgScale : 7.0;
+        return String.format(
+            Locale.US,
+            "[KORA-SD-DIAG] paramsBackendArg=%s | batchedCfg=%s | weightType=%s | steps=%s | cfgScale=%.2f",
+            safeParams,
+            batchedCfg ? "on" : "off",
+            safeWeight,
+            safeSteps,
+            safeCfg
+        );
+    }
+
+    private int getEffectiveSdDiagSteps() {
+        if (sdLiveTotalSteps > 0) return sdLiveTotalSteps;
+        if (sdStageDitSteps > 0) return sdStageDitSteps;
+        return Math.max(0, sdLastRequestedSteps);
+    }
+
+    private String getEffectiveSdDiagnosticSummary() {
+        String raw = sdDiagnosticSummary != null ? sdDiagnosticSummary : "";
+        int effSteps = getEffectiveSdDiagSteps();
+        if (effSteps > 0 && raw.contains("steps=auto")) {
+            return raw.replace("steps=auto", "steps=" + effSteps);
+        }
+        return raw;
+    }
+
     private JSObject buildSdPollDiagObject(boolean includeLogs) {
         final Process p = sdProcess;
         final boolean alive = p != null && p.isAlive();
@@ -1217,7 +1300,12 @@ public class KoraOnDevicePlugin extends Plugin {
         o.put("backendKind", normalizeSdBackendKindLabel(sdBackendKind, sdActiveBackend));
         o.put("cliArgsSummary", sdLastCliArgsSummary);
         o.put("fallbackReason", sdFallbackReason != null ? sdFallbackReason : "");
-        o.put("diagSummary", sdDiagnosticSummary != null ? sdDiagnosticSummary : "");
+        o.put("diagSummary", getEffectiveSdDiagnosticSummary());
+        o.put("paramsBackendArg", sdLastParamsBackendArg != null ? sdLastParamsBackendArg : "");
+        o.put("batchedCfg", sdBatchedCfgActive);
+        o.put("weightType", sdLastDiagWeightType != null ? sdLastDiagWeightType : "");
+        o.put("steps", getEffectiveSdDiagSteps());
+        o.put("cfgScale", sdLastRequestedCfgScale);
         final String pollStage = alive ? sdCurrentStage : (sdLastCrashReason != null && !sdLastCrashReason.isEmpty() ? "error" : "idle");
         o.put("stage", pollStage);
         o.put("stageStartedAtMs", sdStageStartedAtMs);
@@ -2852,8 +2940,9 @@ public class KoraOnDevicePlugin extends Plugin {
 
     private double resolveSdHexagonArchCapGiB(int probedArch, double totalGiB) {
         double v81Cap = totalGiB >= 11.5 ? 7.5 : 6.5;
+        double v79Cap = totalGiB >= 11.5 ? 4.2 : 3.6;
         if (probedArch >= 81) return v81Cap;
-        if (probedArch == 79) return 3.0;
+        if (probedArch == 79) return v79Cap;
         if (probedArch == 75) return 2.8;
         if (probedArch > 0) return 2.5;
         int smSeries = parseQualcommFlagshipSeries(getDetectedSocUpper());
@@ -2861,7 +2950,7 @@ public class KoraOnDevicePlugin extends Plugin {
             return v81Cap;
         }
         if (smSeries >= 8750) {
-            return 3.0;
+            return v79Cap;
         }
         if (smSeries >= 8630) {
             return 2.8;
@@ -3829,42 +3918,44 @@ public class KoraOnDevicePlugin extends Plugin {
         });
     }
 
-    private boolean isImageDiffusionModelName(String lowerName) {
+    static boolean isImageDiffusionModelName(String lowerName) {
         if (lowerName == null) return false;
-        if (lowerName.endsWith(".safetensors") || lowerName.endsWith(".ckpt")) {
+        String lower = lowerName.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".safetensors") || lower.endsWith(".ckpt")) {
             return true;
         }
-        return lowerName.contains("lora") ||
-            lowerName.contains("vae") ||
-            lowerName.contains("taesd") ||
-            lowerName.equals("ae.gguf") ||
-            lowerName.contains("t5xxl") ||
-            lowerName.contains("umt5") ||
-            lowerName.contains("clip_l") ||
-            lowerName.contains("clip_g") ||
-            lowerName.contains("clip-l") ||
-            lowerName.contains("clip-g") ||
-            lowerName.contains("text_encoder") ||
-            lowerName.contains("moss-image") ||
-            lowerName.contains("moss_image") ||
-            lowerName.contains("flux") ||
-            lowerName.contains("sdxl") ||
-            lowerName.contains("illustrious") ||
-            lowerName.contains("pony") ||
-            lowerName.contains("noobai") ||
-            lowerName.contains("sd15") ||
-            lowerName.contains("sd_xl") ||
-            lowerName.contains("sd3") ||
-            lowerName.contains("chroma") ||
-            lowerName.contains("z-image") ||
-            lowerName.contains("z_image") ||
-            lowerName.contains("qwen-image") ||
-            lowerName.contains("qwen_image") ||
-            lowerName.contains("wan2") ||
-            lowerName.contains("wan_2") ||
-            lowerName.contains("ovis-image") ||
-            lowerName.contains("hidream") ||
-            lowerName.contains("controlnet");
+        return lower.contains("lora") ||
+            lower.contains("vae") ||
+            lower.contains("taesd") ||
+            lower.equals("ae.gguf") ||
+            lower.contains("t5xxl") ||
+            lower.contains("umt5") ||
+            lower.contains("clip_l") ||
+            lower.contains("clip_g") ||
+            lower.contains("clip-l") ||
+            lower.contains("clip-g") ||
+            lower.contains("text_encoder") ||
+            lower.contains("moss-image") ||
+            lower.contains("moss_image") ||
+            lower.contains("moss") ||
+            lower.contains("flux") ||
+            lower.contains("sdxl") ||
+            lower.contains("illustrious") ||
+            lower.contains("pony") ||
+            lower.contains("noobai") ||
+            lower.contains("sd15") ||
+            lower.contains("sd_xl") ||
+            lower.contains("sd3") ||
+            lower.contains("chroma") ||
+            lower.contains("z-image") ||
+            lower.contains("z_image") ||
+            lower.contains("qwen-image") ||
+            lower.contains("qwen_image") ||
+            lower.contains("wan2") ||
+            lower.contains("wan_2") ||
+            lower.contains("ovis-image") ||
+            lower.contains("hidream") ||
+            lower.contains("controlnet");
     }
 
     private String classifyModelCategory(String lowerName) {
@@ -5524,11 +5615,12 @@ public class KoraOnDevicePlugin extends Plugin {
             || lower.contains("projector");
     }
 
-    private static boolean isImageDiffusionGgufName(String lowerName) {
+    static boolean isImageDiffusionGgufName(String lowerName) {
         if (lowerName == null) return false;
         String lower = lowerName.toLowerCase(Locale.ROOT);
         return lower.contains("moss-image")
             || lower.contains("moss_image")
+            || lower.contains("moss")
             || lower.contains("flux")
             || lower.contains("sdxl")
             || lower.contains("sd3")
@@ -8428,13 +8520,13 @@ public class KoraOnDevicePlugin extends Plugin {
         return tensorCount > 0L && tensorCount < 1_000_000L && kvCount >= 0L && kvCount < 1_000_000L;
     }
 
-    private static String buildDefaultSdConvertTensorRules(String normalizedWeightType) {
+    static String buildDefaultSdConvertTensorRules(String normalizedWeightType) {
         if (!isQuantizedGgufWeightType(normalizedWeightType)) {
             return "";
         }
         // Preserve sensitive latent input/output patch embedders, timestep embeddings, and DiT modulation/adapter layers
         // in F32/F16 (MOSS-Image 128-ch video_embedder/final_linear_video, FLUX.2 prelude/modulation, Anima llm_adapter/final_layer)
-        return "(^|\\.)time_embedding\\.=f32,"
+        String baseRules = "(^|\\.)time_embedding\\.=f32,"
             + "(^|\\.)video_embedder\\.=f16,"
             + "(^|\\.)final_linear_video\\.=f16,"
             + "(^|\\.)shared_block_modulation\\.=f16,"
@@ -8447,6 +8539,13 @@ public class KoraOnDevicePlugin extends Plugin {
             + "(^|\\.)llm_adapter\\.=f16,"
             + "(^|\\.)t_embedder\\.=f16,"
             + "(^|\\.)final_layer\\.=f16";
+        String lower = normalizedWeightType.trim().toLowerCase(Locale.ROOT);
+        if ("q4_0".equals(lower) || "q4_k".equals(lower) || "q4_k_m".equals(lower)) {
+            return baseRules
+                + ",(^|\\.)layers\\..*\\.proj\\.ffn_down\\.weight$=q8_0"
+                + ",(^|\\.)layers\\.(0|1|40|41)\\.proj\\.(q|k|v|qkv|o|ffn_up_gate)\\.weight$=q8_0";
+        }
+        return baseRules;
     }
 
     private static int parseSdConvertPercent(String line) {
@@ -9363,7 +9462,12 @@ public class KoraOnDevicePlugin extends Plugin {
         ret.put("baseUrl", "http://127.0.0.1:" + sdPort);
         ret.put("backend", sdActiveBackend != null ? sdActiveBackend : "");
         ret.put("fallbackReason", sdFallbackReason != null ? sdFallbackReason : "");
-        ret.put("diagSummary", sdDiagnosticSummary != null ? sdDiagnosticSummary : "");
+        ret.put("diagSummary", getEffectiveSdDiagnosticSummary());
+        ret.put("paramsBackendArg", sdLastParamsBackendArg != null ? sdLastParamsBackendArg : "");
+        ret.put("batchedCfg", sdBatchedCfgActive);
+        ret.put("weightType", sdLastDiagWeightType != null ? sdLastDiagWeightType : "");
+        ret.put("steps", getEffectiveSdDiagSteps());
+        ret.put("cfgScale", sdLastRequestedCfgScale);
         ret.put("modelName", sdLoadedModel != null ? sdLoadedModel : "");
         ret.put("loadedComponents", sdLoadedComponentsSummary != null ? sdLoadedComponentsSummary : "");
         ret.put("stage", effStage);
@@ -9791,6 +9895,8 @@ public class KoraOnDevicePlugin extends Plugin {
         final boolean vulkanSafeMode = safeBool(call, "vulkanSafeMode", false);
         final int vulkanCompatLevel = Math.max(0, Math.min(2, safeInt(call, "vulkanCompatLevel", vulkanSafeMode ? 1 : 0)));
         final double requestedCfgScale = safeDouble(call, "cfgScale", 7.0);
+        final int requestedSteps = Math.max(0, safeInt(call, "steps", 0));
+        final boolean hasExplicitCfgScale = call.getData() != null && call.getData().has("cfgScale") && !call.getData().isNull("cfgScale");
         final String rawLoraKey = serializeLoraPathsRawKey(loraPathsRaw);
         final String rawFastReuseKey = String.join("|",
             String.valueOf(port),
@@ -9832,6 +9938,12 @@ public class KoraOnDevicePlugin extends Plugin {
                         if (sdTimingCycleDone && !"error".equals(sdCurrentStage)) {
                             setSdCurrentStage("ready");
                         }
+                        if (requestedSteps > 0) {
+                            sdLastRequestedSteps = requestedSteps;
+                        }
+                        if (hasExplicitCfgScale && Double.isFinite(requestedCfgScale)) {
+                            sdLastRequestedCfgScale = requestedCfgScale;
+                        }
                         JSObject fastReusedRet = new JSObject();
                         fastReusedRet.put("ok", true);
                         fastReusedRet.put("reused", true);
@@ -9840,7 +9952,12 @@ public class KoraOnDevicePlugin extends Plugin {
                         fastReusedRet.put("localApiToken", getOrCreateLocalSdApiToken());
                         fastReusedRet.put("backend", sdActiveBackend);
                         fastReusedRet.put("fallbackReason", sdFallbackReason);
-                        fastReusedRet.put("diagSummary", sdDiagnosticSummary);
+                        fastReusedRet.put("diagSummary", getEffectiveSdDiagnosticSummary());
+                        fastReusedRet.put("paramsBackendArg", sdLastParamsBackendArg);
+                        fastReusedRet.put("batchedCfg", sdBatchedCfgActive);
+                        fastReusedRet.put("weightType", sdLastDiagWeightType);
+                        fastReusedRet.put("steps", getEffectiveSdDiagSteps());
+                        fastReusedRet.put("cfgScale", sdLastRequestedCfgScale);
                         fastReusedRet.put("availRamMb", sdAvailRamMb);
                         fastReusedRet.put("totalRamMb", sdTotalRamMb);
                         fastReusedRet.put("modelName", sdLoadedModel);
@@ -10068,6 +10185,12 @@ public class KoraOnDevicePlugin extends Plugin {
                             if (sdTimingCycleDone && !"error".equals(sdCurrentStage)) {
                                 setSdCurrentStage("ready");
                             }
+                            if (requestedSteps > 0) {
+                                sdLastRequestedSteps = requestedSteps;
+                            }
+                            if (hasExplicitCfgScale && Double.isFinite(requestedCfgScale)) {
+                                sdLastRequestedCfgScale = requestedCfgScale;
+                            }
                             sdLastFastReuseRawKey = rawFastReuseKey;
                             sdLastFastReuseLoraDir = effLoraDir;
                             sdLastFastReuseConvertedPath = convertedModelPath;
@@ -10080,7 +10203,12 @@ public class KoraOnDevicePlugin extends Plugin {
                             reusedRet.put("localApiToken", getOrCreateLocalSdApiToken());
                             reusedRet.put("backend", sdActiveBackend);
                             reusedRet.put("fallbackReason", sdFallbackReason);
-                            reusedRet.put("diagSummary", sdDiagnosticSummary);
+                            reusedRet.put("diagSummary", getEffectiveSdDiagnosticSummary());
+                            reusedRet.put("paramsBackendArg", sdLastParamsBackendArg);
+                            reusedRet.put("batchedCfg", sdBatchedCfgActive);
+                            reusedRet.put("weightType", sdLastDiagWeightType);
+                            reusedRet.put("steps", getEffectiveSdDiagSteps());
+                            reusedRet.put("cfgScale", sdLastRequestedCfgScale);
                             reusedRet.put("availRamMb", sdAvailRamMb);
                             reusedRet.put("totalRamMb", sdTotalRamMb);
                             reusedRet.put("modelName", sdLoadedModel);
@@ -10162,6 +10290,8 @@ public class KoraOnDevicePlugin extends Plugin {
                     sdOpenClRuntimeFailed = false;
                     sdHexagonRuntimeFailed = false;
                     sdFallbackReason = "";
+                    sdLastRequestedSteps = requestedSteps;
+                    sdLastRequestedCfgScale = Double.isFinite(requestedCfgScale) ? requestedCfgScale : 7.0;
                     MemoryStats sdStartMem = readRealMemoryStats();
                     double sdStartTotalGiB = sdStartMem.totalBytes > 0L
                         ? (sdStartMem.totalBytes / (1024.0 * 1024.0 * 1024.0))
@@ -10467,7 +10597,12 @@ public class KoraOnDevicePlugin extends Plugin {
                     ret.put("localApiToken", getOrCreateLocalSdApiToken());
                     ret.put("backend", sdActiveBackend);
                     ret.put("fallbackReason", sdFallbackReason);
-                    ret.put("diagSummary", sdDiagnosticSummary);
+                    ret.put("diagSummary", getEffectiveSdDiagnosticSummary());
+                    ret.put("paramsBackendArg", sdLastParamsBackendArg);
+                    ret.put("batchedCfg", sdBatchedCfgActive);
+                    ret.put("weightType", sdLastDiagWeightType);
+                    ret.put("steps", getEffectiveSdDiagSteps());
+                    ret.put("cfgScale", sdLastRequestedCfgScale);
                     ret.put("availRamMb", sdAvailRamMb);
                     ret.put("totalRamMb", sdTotalRamMb);
                     ret.put("modelName", sdLoadedModel);
@@ -10733,17 +10868,17 @@ public class KoraOnDevicePlugin extends Plugin {
         final long primaryDitBytes = activePrimaryWeightBytes > 0L ? activePrimaryWeightBytes : maxComponentWeightBytes;
         final long vaeWeightBytes = fileLengthOrZero(vaePath);
         final long ditPlusVaeBytes = primaryDitBytes + vaeWeightBytes;
-        // Keep DiT weights resident in RAM/GPU whenever MemAvailable covers DiT + ~1.35 GB working set;
+        // Keep DiT weights resident in RAM/GPU whenever MemAvailable covers DiT + ~1.05 GB working set;
         // keep VAE resident in RAM too (te=disk only) when free RAM covers DiT + VAE + 1.35 GB.
-        final long residentFloorBytes = 1_350_000_000L;
+        final long residentFloorBytes = 1_050_000_000L;
         final boolean allWeightsFitResident = !isSafeOrCompat
             && totalWeightBytes > 0L
-            && rawMemAvailBytes >= (totalWeightBytes + 1_800_000_000L);
+            && rawMemAvailBytes >= (totalWeightBytes + 1_550_000_000L);
         final boolean ditFitsResident = !isSafeOrCompat
             && primaryDitBytes > 0L
             && (rawMemAvailBytes <= 0L || rawMemAvailBytes >= (primaryDitBytes + residentFloorBytes));
-        final boolean vaeHasRoomyAvailRam = rawMemAvailBytes >= (4L * 1024L * 1024L * 1024L)
-            && (vaeWeightBytes <= 0L || vaeWeightBytes <= 600_000_000L);
+        final boolean vaeHasRoomyAvailRam = rawMemAvailBytes >= 3_600_000_000L
+            && (vaeWeightBytes <= 0L || vaeWeightBytes <= 650_000_000L);
         final boolean vaeFitsResident = !isSafeOrCompat
             && ((ditFitsResident
                     && (rawMemAvailBytes <= 0L || rawMemAvailBytes >= (ditPlusVaeBytes + 1_350_000_000L)))
@@ -11386,11 +11521,18 @@ public class KoraOnDevicePlugin extends Plugin {
 
         final double primaryDitGiB = primaryDitBytes / (1024.0 * 1024.0 * 1024.0);
         final boolean actualDitResident = "resident".equals(paramsBackendArg)
-            || "te=disk".equals(paramsBackendArg);
+            || "te=disk".equals(paramsBackendArg)
+            || "te=disk,vae=disk".equals(paramsBackendArg);
         final boolean actualVaeResident = "resident".equals(paramsBackendArg)
             || "te=disk".equals(paramsBackendArg)
             || "diffusion=disk,te=disk".equals(paramsBackendArg);
         final String vaeResidencyLabel = actualVaeResident ? "RAM상주" : "디스크";
+        final String diagWeightType = inferSdWeightTypeDiag(weightType, diffusionModelPath, checkpointPath);
+        final int diagSteps = Math.max(0, sdLastRequestedSteps);
+        final double diagCfgScale = Double.isFinite(cfgScale) ? cfgScale : 7.0;
+        sdLastParamsBackendArg = paramsBackendArg;
+        sdLastDiagWeightType = diagWeightType;
+        sdLastRequestedCfgScale = diagCfgScale;
         final String diagLine1 = String.format(
             Locale.US,
             "[KORA-SD] device=%s | soc=%s | MemAvailable=%.2fGiB / Total=%.2fGiB | DiT=%.2fGiB (%s) | TE=%s | VAE=%s (%s)",
@@ -11406,9 +11548,13 @@ public class KoraOnDevicePlugin extends Plugin {
         );
         final String diagLine2 = String.format(
             Locale.US,
-            "[KORA-SD-ARGS] backend=%s | params-backend=%s | auto-fit=%s | lora-apply-mode=%s | mmap=%s | threads=%d | attn=%s | ccache=%d%s",
+            "[KORA-SD-ARGS] backend=%s | paramsBackendArg=%s | batchedCfg=%s | weightType=%s | steps=%s | cfgScale=%.2f | auto-fit=%s | lora-apply-mode=%s | mmap=%s | threads=%d | attn=%s | ccache=%d%s",
             resolvedBackendArg,
             paramsBackendArg,
+            enableAndroidBatchedCfg ? "on" : "off",
+            diagWeightType,
+            diagSteps > 0 ? String.valueOf(diagSteps) : "auto",
+            diagCfgScale,
             effAutoFitArg,
             loraApplyModeDiag,
             useMmap ? "on" : "off",
@@ -11417,10 +11563,17 @@ public class KoraOnDevicePlugin extends Plugin {
             sdSupportsConditioningCacheSizeFlag ? condCacheSize : 0,
             oclTuningDiag
         );
+        final String runDiagLine = formatSdRunDiagLine(
+            paramsBackendArg,
+            enableAndroidBatchedCfg,
+            diagWeightType,
+            diagSteps,
+            diagCfgScale
+        );
         final String hexDiagLine = (useHexagon && lastSdHexagonDiagLine != null) ? lastSdHexagonDiagLine : "";
         sdDiagnosticSummary = hexDiagLine.isEmpty()
-            ? (diagLine1 + "\n" + diagLine2)
-            : (diagLine1 + "\n" + diagLine2 + "\n" + hexDiagLine);
+            ? (diagLine1 + "\n" + diagLine2 + "\n" + runDiagLine)
+            : (diagLine1 + "\n" + diagLine2 + "\n" + runDiagLine + "\n" + hexDiagLine);
         // Final CLI args summary for the log viewer (never include --api-key)
         {
             StringBuilder cliSum = new StringBuilder();
@@ -11429,7 +11582,8 @@ public class KoraOnDevicePlugin extends Plugin {
                 if (a == null) continue;
                 if ("--backend".equals(a) || "--conv-direct".equals(a) || "--vae-tiling".equals(a)
                     || "--vae-tile-size".equals(a) || "--vae-tile-overlap".equals(a) || "--max-vram".equals(a)
-                    || "--flash-attn".equals(a) || "--params-backend".equals(a) || "--threads".equals(a)
+                    || "--flash-attn".equals(a) || "--params-backend".equals(a) || "--batched-cfg".equals(a)
+                    || "--type".equals(a) || "--threads".equals(a)
                     || "--auto-fit".equals(a) || "--lora-apply-mode".equals(a) || "--split-mode".equals(a)
                     || "--mmap".equals(a) || "--conditioning-cache-size".equals(a)) {
                     cliSum.append(a);
@@ -11446,9 +11600,13 @@ public class KoraOnDevicePlugin extends Plugin {
             sdLastCliArgsSummary = cliSum.toString().trim();
         }
         sdLastLogAtMs = System.currentTimeMillis();
+        try {
+            android.util.Log.i("KoraOnDevicePlugin", diagLine1 + " || " + runDiagLine);
+        } catch (Throwable ignored) {}
         synchronized (sdLogRing) {
             sdLogRing.addLast(diagLine1);
             sdLogRing.addLast(diagLine2);
+            sdLogRing.addLast(runDiagLine);
             if (!hexDiagLine.isEmpty()) {
                 sdLogRing.addLast(hexDiagLine);
             }
@@ -11615,6 +11773,9 @@ public class KoraOnDevicePlugin extends Plugin {
         sdVulkanCompatLevel = 0;
         sdFallbackReason = "";
         sdDiagnosticSummary = "";
+        sdLastParamsBackendArg = "";
+        sdLastDiagWeightType = "";
+        sdLastRequestedSteps = 0;
         sdLoadedComponentsSummary = "";
         resetSdStageTracking("idle");
         sdLastLogLine = "";
@@ -11787,6 +11948,23 @@ public class KoraOnDevicePlugin extends Plugin {
                         stopSdInternal();
                     }
                 });
+            }
+            if (sdStageMachine.didOpenNewCycleOnLastLine) {
+                final String genStartDiag = formatSdRunDiagLine(
+                    sdLastParamsBackendArg,
+                    sdBatchedCfgActive,
+                    sdLastDiagWeightType,
+                    getEffectiveSdDiagSteps(),
+                    sdLastRequestedCfgScale
+                );
+                enqueueSdLastRunLogLine(genStartDiag);
+                try {
+                    android.util.Log.i("KoraOnDevicePlugin", genStartDiag);
+                } catch (Throwable ignored) {}
+                synchronized (sdLogRing) {
+                    if (sdLogRing.size() >= SD_LOG_RING_MAX) sdLogRing.removeFirst();
+                    sdLogRing.addLast(genStartDiag);
+                }
             }
             if (sdStageMachine.lastTimingLogLine != null && !sdStageMachine.lastTimingLogLine.isEmpty()) {
                 synchronized (sdLogRing) {
@@ -12468,7 +12646,8 @@ public class KoraOnDevicePlugin extends Plugin {
     }
 
     static final String SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER = "diffusion=disk,te=disk,vae=disk";
-    static final long ANDROID_SD_BATCHED_CFG_MIN_AVAIL_RAM_BYTES = 5L * 1024L * 1024L * 1024L;
+    static final long ANDROID_SD_BATCHED_CFG_MIN_AVAIL_RAM_BYTES = 4L * 1024L * 1024L * 1024L;
+    static final long ANDROID_SD_BATCHED_CFG_DISK_STREAM_MIN_AVAIL_RAM_BYTES = 5L * 1024L * 1024L * 1024L;
 
     static boolean shouldEnableAndroidSdBatchedCfg(
         double cfgScale,
@@ -12480,9 +12659,11 @@ public class KoraOnDevicePlugin extends Plugin {
     ) {
         if (oomFallbackActive || useCpuOnly || isSafeOrCompat) return false;
         if (Double.isFinite(cfgScale) && cfgScale <= 1.0) return false;
-        if (SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER.equals(paramsBackendArg)
-                || "diffusion=disk,te=disk".equals(paramsBackendArg)) {
+        if (SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER.equals(paramsBackendArg)) {
             return false;
+        }
+        if ("diffusion=disk,te=disk".equals(paramsBackendArg)) {
+            return rawMemAvailBytes >= ANDROID_SD_BATCHED_CFG_DISK_STREAM_MIN_AVAIL_RAM_BYTES;
         }
         return rawMemAvailBytes >= ANDROID_SD_BATCHED_CFG_MIN_AVAIL_RAM_BYTES;
     }
@@ -12569,55 +12750,55 @@ public class KoraOnDevicePlugin extends Plugin {
         if (explicitDisableOffload) {
             return "resident";
         }
+        final long primaryDitBytes = Math.max(0L, ditPlusVaeBytes - Math.max(0L, vaeWeightBytes));
         if (useHexagon) {
             if (explicitForceOffload || isSafeOrCompat || hexagonResidentAllocFailed) {
                 return SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER;
             }
             final int effArch = hexagonArch > 0 ? hexagonArch : (isHexagonV81OrNewer ? 81 : 0);
-            final long primaryDitBytes = Math.max(0L, ditPlusVaeBytes - Math.max(0L, vaeWeightBytes));
             if (effArch >= 81) {
                 if (totalWeightBytes > 0L
                     && totalWeightBytes <= 5_800_000_000L
-                    && rawMemAvailBytes >= (totalWeightBytes + 1_900_000_000L)) {
+                    && rawMemAvailBytes >= (totalWeightBytes + 1_650_000_000L)) {
                     return "resident";
                 }
                 if (ditPlusVaeBytes > 0L
                     && ditPlusVaeBytes <= 6_600_000_000L
-                    && rawMemAvailBytes >= (ditPlusVaeBytes + 1_700_000_000L)) {
+                    && rawMemAvailBytes >= (ditPlusVaeBytes + 1_400_000_000L)) {
                     return "te=disk";
                 }
                 if (primaryDitBytes > 0L
                     && primaryDitBytes <= 6_200_000_000L
-                    && rawMemAvailBytes >= (primaryDitBytes + 1_350_000_000L)) {
+                    && rawMemAvailBytes >= (primaryDitBytes + 1_050_000_000L)) {
                     return "te=disk,vae=disk";
                 }
                 if (vaeWeightBytes > 0L
                     && vaeWeightBytes <= 1_300_000_000L
-                    && rawMemAvailBytes >= (vaeWeightBytes + 3_200_000_000L)) {
+                    && rawMemAvailBytes >= (vaeWeightBytes + 2_600_000_000L)) {
                     return "diffusion=disk,te=disk";
                 }
                 return SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER;
             }
-            // OPT-10: Hexagon v79 conservative FastRPC/ION contiguous buffer residency caps (< 3.2 GB)
+            // Batch 14: Hexagon v79 FastRPC/ION residency caps aligned for 3.3~4.0GB Q4_0 DiT stability
             if (effArch == 79) {
                 if (totalWeightBytes > 0L
-                    && totalWeightBytes <= 2_800_000_000L
-                    && rawMemAvailBytes >= (totalWeightBytes + 1_900_000_000L)) {
+                    && totalWeightBytes <= 3_200_000_000L
+                    && rawMemAvailBytes >= (totalWeightBytes + 1_600_000_000L)) {
                     return "resident";
                 }
                 if (ditPlusVaeBytes > 0L
-                    && ditPlusVaeBytes <= 3_100_000_000L
-                    && rawMemAvailBytes >= (ditPlusVaeBytes + 1_700_000_000L)) {
+                    && ditPlusVaeBytes <= 4_200_000_000L
+                    && rawMemAvailBytes >= (ditPlusVaeBytes + 1_450_000_000L)) {
                     return "te=disk";
                 }
                 if (primaryDitBytes > 0L
-                    && primaryDitBytes <= 2_900_000_000L
-                    && rawMemAvailBytes >= (primaryDitBytes + 1_500_000_000L)) {
+                    && primaryDitBytes <= 4_000_000_000L
+                    && rawMemAvailBytes >= (primaryDitBytes + 1_200_000_000L)) {
                     return "te=disk,vae=disk";
                 }
                 if (vaeWeightBytes > 0L
-                    && vaeWeightBytes <= 900_000_000L
-                    && rawMemAvailBytes >= (vaeWeightBytes + 3_000_000_000L)) {
+                    && vaeWeightBytes <= 1_100_000_000L
+                    && rawMemAvailBytes >= (vaeWeightBytes + 2_600_000_000L)) {
                     return "diffusion=disk,te=disk";
                 }
                 return SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER;
@@ -12655,7 +12836,12 @@ public class KoraOnDevicePlugin extends Plugin {
             return "resident";
         }
         if (ditFitsResident) {
-            return "te=disk";
+            return vaeFitsResident ? "te=disk" : "te=disk,vae=disk";
+        }
+        if (!isSafeOrCompat
+            && primaryDitBytes > 0L
+            && rawMemAvailBytes >= (primaryDitBytes + 1_050_000_000L)) {
+            return "te=disk,vae=disk";
         }
         if (vaeFitsResident) {
             return "diffusion=disk,te=disk";
@@ -12924,7 +13110,7 @@ public class KoraOnDevicePlugin extends Plugin {
     ) {
         double defaultArchCapGiB = inferredHexArch >= 81
             ? (totalGiB >= 11.5 ? 7.5 : 6.5)
-            : (inferredHexArch == 79 ? 3.0 : (inferredHexArch == 75 ? 2.8 : 2.5));
+            : (inferredHexArch == 79 ? (totalGiB >= 11.5 ? 4.2 : 3.6) : (inferredHexArch == 75 ? 2.8 : 2.5));
         return resolveEffectiveSdHtpDevices(
             requestedList,
             physicalCdspCount,

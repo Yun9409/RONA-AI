@@ -66,6 +66,7 @@ export function buildRonaBootstrapScript(options: {
   var previewObjectUrlByReq = new Map();
   var generatedBlobCache = new Map();
   var MAX_CACHED_GENERATED_BLOBS = 20;
+  var RECENT_PROTECTED_GENERATED_BLOBS = 6;
 
   function nextId(prefix) {
     return prefix + '-' + Date.now() + '-' + (++seq);
@@ -105,15 +106,36 @@ export function buildRonaBootstrapScript(options: {
     }
   }
 
+  function collectActiveDomBlobUrls() {
+    var active = new Set();
+    try {
+      if (typeof document !== 'undefined' && document && typeof document.querySelectorAll === 'function') {
+        var nodes = document.querySelectorAll('img[src^="blob:"], video[src^="blob:"], source[src^="blob:"]');
+        for (var i = 0; i < nodes.length; i++) {
+          var el = nodes[i];
+          if (!el) continue;
+          var attrSrc = typeof el.getAttribute === 'function' ? el.getAttribute('src') : '';
+          if (typeof attrSrc === 'string' && attrSrc.indexOf('blob:') === 0) active.add(attrSrc);
+          if (typeof el.src === 'string' && el.src.indexOf('blob:') === 0) active.add(el.src);
+          if (typeof el.currentSrc === 'string' && el.currentSrc.indexOf('blob:') === 0) active.add(el.currentSrc);
+        }
+      }
+    } catch (_) {}
+    return active;
+  }
+
   function registerGeneratedObjectUrl(buf, mime) {
     var blob = new Blob([buf], { type: mime || 'image/png' });
     var url = URL.createObjectURL(blob);
     generatedBlobCache.set(url, blob);
     if (generatedBlobCache.size > MAX_CACHED_GENERATED_BLOBS) {
-      var oldest = generatedBlobCache.keys().next().value;
-      if (oldest) {
-        generatedBlobCache.delete(oldest);
-        try { URL.revokeObjectURL(oldest); } catch (_) {}
+      var activeDomUrls = collectActiveDomBlobUrls();
+      var keys = Array.from(generatedBlobCache.keys());
+      for (var i = 0; i < keys.length && generatedBlobCache.size > MAX_CACHED_GENERATED_BLOBS; i++) {
+        var candidate = keys[i];
+        if (candidate === url || activeDomUrls.has(candidate)) continue;
+        generatedBlobCache.delete(candidate);
+        try { URL.revokeObjectURL(candidate); } catch (_) {}
       }
     }
     return url;
@@ -248,23 +270,39 @@ export function buildRonaBootstrapScript(options: {
     });
   }
 
-  function cleanupGeneratedBlobCache() {
-    generatedBlobCache.forEach(function (_blob, url) {
-      try { URL.revokeObjectURL(url); } catch (_) {}
-    });
-    generatedBlobCache.clear();
+  function cleanupGeneratedBlobCache(forceAll) {
+    if (forceAll === true) {
+      generatedBlobCache.forEach(function (_blob, url) {
+        try { URL.revokeObjectURL(url); } catch (_) {}
+      });
+      generatedBlobCache.clear();
+      return;
+    }
+    var activeDomUrls = collectActiveDomBlobUrls();
+    var allUrls = Array.from(generatedBlobCache.keys());
+    var keepStart = Math.max(0, allUrls.length - RECENT_PROTECTED_GENERATED_BLOBS);
+    var protectedUrls = new Set(activeDomUrls);
+    for (var i = keepStart; i < allUrls.length; i++) {
+      protectedUrls.add(allUrls[i]);
+    }
+    for (var j = 0; j < allUrls.length; j++) {
+      var candidate = allUrls[j];
+      if (protectedUrls.has(candidate)) continue;
+      generatedBlobCache.delete(candidate);
+      try { URL.revokeObjectURL(candidate); } catch (_) {}
+    }
   }
 
   function handleMemoryCleanupSignal() {
     cleanupStalePreviewObjectUrls();
-    cleanupGeneratedBlobCache();
+    cleanupGeneratedBlobCache(false);
   }
 
   try {
     window.addEventListener('kora:memory-cleanup', handleMemoryCleanupSignal);
     window.addEventListener('pagehide', function () {
       cleanupAllPreviewObjectUrls();
-      cleanupGeneratedBlobCache();
+      cleanupGeneratedBlobCache(true);
     });
   } catch (_) {}
 

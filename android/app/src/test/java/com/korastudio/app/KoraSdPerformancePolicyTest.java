@@ -705,6 +705,37 @@ public class KoraSdPerformancePolicyTest {
         assertFalse(KoraOnDevicePlugin.shouldEnforceSdPreLaunchLlmUnload(false, false));
     }
 
+    @Test
+    public void batch16CfgScaleDrivesBatchedCfgDecisionAndDiagLineOneToOne() {
+        long sixGiB = 6L * 1024L * 1024L * 1024L;
+
+        // cfgScale = 1.0 (distilled / turbo DiT) -> batchedCfg MUST be off and diag prints cfgScale=1.00
+        boolean batchedAt1 = KoraOnDevicePlugin.shouldEnableAndroidSdBatchedCfg(
+            1.0, sixGiB, false, false, "diffusion=disk,te=disk", false
+        );
+        assertFalse(batchedAt1);
+        String diagAt1 = KoraOnDevicePlugin.formatSdRunDiagLine(
+            "diffusion=disk,te=disk", batchedAt1, "q4_0", 8, 1.0
+        );
+        assertEquals(
+            "[KORA-SD-DIAG] paramsBackendArg=diffusion=disk,te=disk | batchedCfg=off | weightType=q4_0 | steps=8 | cfgScale=1.00",
+            diagAt1
+        );
+
+        // cfgScale = 4.5 on sufficient RAM -> batchedCfg MUST be on and diag prints cfgScale=4.50
+        boolean batchedAt45 = KoraOnDevicePlugin.shouldEnableAndroidSdBatchedCfg(
+            4.5, sixGiB, false, false, "diffusion=disk,te=disk", false
+        );
+        assertTrue(batchedAt45);
+        String diagAt45 = KoraOnDevicePlugin.formatSdRunDiagLine(
+            "diffusion=disk,te=disk", batchedAt45, "q4_0", 20, 4.5
+        );
+        assertEquals(
+            "[KORA-SD-DIAG] paramsBackendArg=diffusion=disk,te=disk | batchedCfg=on | weightType=q4_0 | steps=20 | cfgScale=4.50",
+            diagAt45
+        );
+    }
+
     private static void deleteTestDir(File f) {
         if (f == null || !f.exists()) return;
         if (f.isDirectory() && !Files.isSymbolicLink(f.toPath())) {

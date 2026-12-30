@@ -939,7 +939,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
             {reconciledItems.length === 0 ? (
               <div className="rona-glass-card rounded-2xl p-6 text-center space-y-3 mt-4">
                 <p className="text-xs text-[var(--kora-text-secondary)]">
-                  설치된 미니앱이 없습니다. 스토어에서 보이스, 프리셋, 공방 등을 설치해 보세요.
+                  설치된 미니앱이 없습니다. 스토어에서 프리셋, 공방, Lana 등을 설치해 보세요.
                 </p>
                 <button
                   type="button"

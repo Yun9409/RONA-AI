@@ -75,6 +75,7 @@ import {
   clearVoiceBankDeletion,
   conditionAudioArrayBuffer,
   deleteLocalVoiceBlob,
+  findMatchingServerVoiceTombstone,
   getLocalVoiceBlob,
   listLocalVoiceBlobs,
   reconcileVoiceBankWithPcServer,
@@ -1646,12 +1647,26 @@ export async function handleDomainExtensionRpc(
         const reconciled = pcAllowed
           ? await reconcileVoiceBankWithPcServer(settings).catch(() => null)
           : null;
-        const [locals, pcRes] = reconciled
-          ? [reconciled.locals, { ok: true as const, voices: reconciled.pcVoices, folderPath: reconciled.folderPath }]
+        const [rawLocals, pcRes] = reconciled
+          ? [
+              reconciled.locals,
+              {
+                ok: true as const,
+                voices: reconciled.pcVoices,
+                deletedVoices: [] as Array<{ id: string; deletedAt: number; name?: string; elevenLabsVoiceId?: string }>,
+                folderPath: reconciled.folderPath,
+              },
+            ]
           : await Promise.all([
               listLocalVoiceBlobs().catch(() => []),
               pcAllowed ? fetchPcVoiceBank(settings).catch(() => null) : Promise.resolve(null),
             ]);
+        const serverTombstones =
+          pcRes?.ok && Array.isArray(pcRes.deletedVoices) ? pcRes.deletedVoices : [];
+        const locals =
+          serverTombstones.length > 0
+            ? rawLocals.filter((lv) => !findMatchingServerVoiceTombstone(lv, serverTombstones))
+            : rawLocals;
         const pcVoices: RonaVoiceBankEntry[] = (pcRes?.ok && Array.isArray(pcRes.voices) ? pcRes.voices : []).map((v) => ({
           id: v.id,
           name: v.name,

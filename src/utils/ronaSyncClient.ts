@@ -33,6 +33,15 @@ import {
   mergeExpressionImageMaps,
   sanitizeDeletionTombstones,
 } from './assetStore';
+
+export function shouldForceFullPullOnServerCursorReset(
+  serverCursor: number | null | undefined,
+  localCursor: number
+): boolean {
+  if (typeof serverCursor !== 'number' || !Number.isFinite(serverCursor)) return false;
+  if (typeof localCursor !== 'number' || !Number.isFinite(localCursor) || localCursor <= 0) return false;
+  return serverCursor < localCursor;
+}
 import { registerGallerySyncHooks } from './gallerySyncBridge';
 import {
   deleteGalleryItemsCompletely,
@@ -4568,13 +4577,18 @@ export async function runRonaSyncNow(
         }).catch(() => null);
         if (preStatusRes && preStatusRes.ok) {
           const preSt = (await preStatusRes.json()) as {
+            cursor?: number;
             counts?: Partial<RonaSyncRuntimeState['counts']>;
           };
+          if (shouldForceFullPullOnServerCursorReset(preSt.cursor, runtimeState.cursor)) {
+            // 서버 커서가 로컬 커서보다 작으면 엔티티 개수가 같더라도 서버 커서 리셋으로 판정해 전체 풀을 강제합니다.
+            shouldFullPull = true;
+          }
           if (preSt.counts) {
             preStatusGalleryCount = Number(preSt.counts.galleryMeta ?? 0);
             preStatusRisuCount = Number(preSt.counts.risuData ?? 0);
           }
-          if (preSt.counts && initialSnap) {
+          if (!shouldFullPull && preSt.counts && initialSnap) {
             const localCounts = countLocalEntitiesByNamespace(initialSnap);
             for (const ns of entityNsSet) {
               const srvCount = Number(preSt.counts[ns] ?? 0);
@@ -4594,22 +4608,31 @@ export async function runRonaSyncNow(
         }
 
         emitState({ progressText: shouldFullPull ? '전체 데이터 수신 중...' : '변경 사항 조회 중...' });
-        const pullRes = await syncFetch(settings, '/api/sync/pull', {
-          method: 'POST',
-          stageLabel: '변경 사항 조회',
-          body: JSON.stringify({
-            sinceCursor: shouldFullPull ? 0 : runtimeState.cursor,
-            namespaces: prefs.namespaces,
-          }),
-        });
-        if (!pullRes.ok) {
-          throw new Error(
-            pullRes.status === 401
-              ? 'PC 서버 인증 토큰을 확인해 주세요.'
-              : formatSyncHttpReason('동기화 데이터 조회', pullRes.status)
-          );
+        const requestPull = async (fullPull: boolean) => {
+          const res = await syncFetch(settings, '/api/sync/pull', {
+            method: 'POST',
+            stageLabel: '변경 사항 조회',
+            body: JSON.stringify({
+              sinceCursor: fullPull ? 0 : runtimeState.cursor,
+              namespaces: prefs.namespaces,
+            }),
+          });
+          if (!res.ok) {
+            throw new Error(
+              res.status === 401
+                ? 'PC 서버 인증 토큰을 확인해 주세요.'
+                : formatSyncHttpReason('동기화 데이터 조회', res.status)
+            );
+          }
+          return (await res.json()) as { cursor: number; records: SyncRecord[] };
+        };
+
+        let pullJson = await requestPull(shouldFullPull);
+        if (!shouldFullPull && shouldForceFullPullOnServerCursorReset(pullJson.cursor, runtimeState.cursor)) {
+          shouldFullPull = true;
+          emitState({ progressText: '서버 커서 초기화 감지 · 전체 데이터 수신 중...' });
+          pullJson = await requestPull(true);
         }
-        const pullJson = (await pullRes.json()) as { cursor: number; records: SyncRecord[] };
         const snapForMerge = activeSnapshotProvider?.() ?? initialSnap;
         if (Array.isArray(pullJson.records)) {
           if (shouldFullPull && nsSet.has('galleryMeta')) {

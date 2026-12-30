@@ -115,6 +115,9 @@ export interface PcAudioStatusResponse {
     runtimeInstalled?: boolean;
     sampleRate?: number;
     active?: boolean;
+    fastCache?: boolean;
+    promptCacheSlots?: number;
+    memSaver?: boolean;
   };
 }
 
@@ -704,9 +707,21 @@ export function updatePcAudioConfig(
   });
 }
 
+export interface PcVoiceBankTombstone {
+  id: string;
+  deletedAt: number;
+  name?: string;
+  elevenLabsVoiceId?: string;
+}
+
 export function fetchPcVoiceBank(
   settings: PcConnSettings
-): Promise<{ ok: boolean; voices: PcVoiceBankEntry[] }> {
+): Promise<{
+  ok: boolean;
+  voices: PcVoiceBankEntry[];
+  deletedVoices?: PcVoiceBankTombstone[];
+  folderPath?: string;
+}> {
   return serverJson(settings, '/api/audio/voices', { timeoutMs: 10_000 });
 }
 
@@ -726,9 +741,11 @@ export function importPcVoiceBankEntry(
     language?: string;
     elevenLabsVoiceId?: string;
     elevenLabsHistoryItemId?: string;
+    respectTombstones?: boolean;
+    updatedAt?: number;
   },
   signal?: AbortSignal
-): Promise<{ ok: boolean; voice: PcVoiceBankEntry }> {
+): Promise<{ ok: boolean; voice?: PcVoiceBankEntry; tombstoned?: boolean; deletedAt?: number }> {
   return serverJson(settings, '/api/audio/voices/import', {
     method: 'POST',
     body: JSON.stringify(payload),

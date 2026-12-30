@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  BatteryCharging,
   Check,
   Copy,
   Eye,
@@ -12,10 +11,8 @@ import {
 } from 'lucide-react';
 import {
   getMobileNodeStatus,
-  isIgnoringBatteryOptimizations,
   isNativeAndroidApp,
   KoraOnDevice,
-  openBatteryOptimizationSettings,
   rotateMobileNodeToken,
   startMobileNode,
   stopMobileNode,
@@ -30,7 +27,6 @@ interface MobileNodeShareCardProps {
 
 export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, onOpenChange }) => {
   const [status, setStatus] = useState<MobileNodeStatusResult | null>(null);
-  const [batteryIgnoring, setBatteryIgnoring] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [showToken, setShowToken] = useState(false);
   const [copiedField, setCopiedField] = useState<'url' | 'token' | null>(null);
@@ -38,12 +34,8 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
 
   const refresh = useCallback(async () => {
     try {
-      const [res, bat] = await Promise.all([
-        getMobileNodeStatus(),
-        isIgnoringBatteryOptimizations().catch(() => null),
-      ]);
+      const res = await getMobileNodeStatus();
       setStatus(res);
-      if (bat && bat.ok) setBatteryIgnoring(bat.ignoring);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -116,8 +108,8 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
   const token = status?.token || '';
   const caps = status?.capabilities;
   const summarySubtitle = running
-    ? `${primaryUrl || `포트 ${status?.port || 18790}`} · 상단 알림창 대기${batteryIgnoring ? ' · 배터리 제한 없음' : ''}`
-    : `상단 알림창 대기 · ${batteryIgnoring ? '배터리 제한 없음' : '배터리 설정 확인'}`;
+    ? `${primaryUrl || `포트 ${status?.port || 18790}`} · 실행 중`
+    : '앱이 열려 있는 동안 PC와 공유';
 
   return (
     <CollapsibleBlock
@@ -140,8 +132,8 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
     >
       <div className="space-y-3.5 pt-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[12px] text-slate-500 dark:text-slate-400 flex-1 min-w-0">
-            켜두면 화면을 끄거나 최근 앱을 닫아도 상단 알림창에서 상시 대기하며, 알림에서 바로 중지할 수 있습니다.
+          <p className="text-[12px] text-[var(--kora-text-muted)] flex-1 min-w-0">
+            켜두면 앱이 열려 있는 동안 같은 네트워크의 PC에서 이 기기의 AI 엔진을 함께 사용할 수 있으며 앱을 종료하면 자동으로 중지됩니다.
           </p>
           <button
             type="button"
@@ -198,34 +190,6 @@ export const MobileNodeShareCard: React.FC<MobileNodeShareCardProps> = ({ open, 
             배터리 {status.batteryPercent}%
           </span>
         )}
-        {batteryIgnoring !== null && (
-          <span
-            className={`px-2 py-0.5 rounded-md text-[12px] font-semibold ${
-              batteryIgnoring
-                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
-                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-            }`}
-          >
-            {batteryIgnoring ? '배터리 제한 없음' : '배터리 절전 제한 활성'}
-          </span>
-        )}
-      </div>
-
-      {/* One UI 절전 방지 설정 */}
-      <div className="kora-glass-tile rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <BatteryCharging className="w-4 h-4 text-amber-500 shrink-0" />
-          <div className="text-[12px] text-slate-600 dark:text-slate-300">
-            화면 OFF·백그라운드 대기 끊김 방지를 위해 배터리 사용량을 &lsquo;제한 없음&rsquo;으로 설정할 수 있습니다.
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => void openBatteryOptimizationSettings().then(() => void refresh())}
-          className="kora-btn-glass h-8 px-3 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200 shrink-0"
-        >
-          배터리 제한 없음 설정 열기
-        </button>
       </div>
 
       {/* LAN 주소 & 포트 */}

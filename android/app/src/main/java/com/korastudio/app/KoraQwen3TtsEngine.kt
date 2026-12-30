@@ -1565,6 +1565,8 @@ class KoraQwen3TtsEngine(context: Context) {
             }
         }
 
+        val familyLabel = resolveModelFamilyDisplayName(modelId)
+
         if (!finished) {
             terminateProcessQuietly(proc)
             joinQuietly(logThread, 1500L)
@@ -1577,20 +1579,20 @@ class KoraQwen3TtsEngine(context: Context) {
             if (stalled) {
                 progressListener?.onProgress(modelId, "stalled", elapsedSec, "90초 동안 엔진 응답이 없어 합성을 중단했습니다.")
                 throw IllegalStateException(
-                    "Qwen3-TTS 엔진이 90초 동안 응답하지 않아 합성을 중단했습니다." +
+                    "$familyLabel 엔진이 90초 동안 응답하지 않아 합성을 중단했습니다." +
                         if (tail.isNotEmpty()) "\n$tail" else ""
                 )
             }
             if (timedOut) {
                 progressListener?.onProgress(modelId, "error", elapsedSec, "음성 생성 시간이 초과되었습니다.")
                 throw IllegalStateException(
-                    "Qwen3-TTS 음성 생성 제한 시간 ${CLI_TIMEOUT_SECONDS}초를 초과했습니다." +
+                    "$familyLabel 음성 생성 제한 시간 ${CLI_TIMEOUT_SECONDS}초를 초과했습니다." +
                         if (tail.isNotEmpty()) "\n$tail" else ""
                 )
             }
             progressListener?.onProgress(modelId, "error", elapsedSec, "음성 생성이 완료되지 못했습니다.")
             throw IllegalStateException(
-                "Qwen3-TTS 음성 생성이 완료되지 못했습니다." + if (tail.isNotEmpty()) "\n$tail" else ""
+                "$familyLabel 음성 생성이 완료되지 못했습니다." + if (tail.isNotEmpty()) "\n$tail" else ""
             )
         }
 
@@ -1613,16 +1615,25 @@ class KoraQwen3TtsEngine(context: Context) {
                 exitCode == 143 -> "외부 종료 신호로 중단되었습니다. 종료 코드 143"
                 else -> "엔진 오류 종료 코드 $exitCode"
             }
-            Log.e(TAG, "libaudiocpp_cli.so failed rc=$exitCode\n$reason")
+            Log.e(TAG, "libaudiocpp_cli.so failed rc=$exitCode family=$familyLabel\n$reason")
             progressListener?.onProgress(modelId, "error", elapsedSec, reason)
-            throw CliExitException(exitCode, tail, "Qwen3-TTS 온디바이스 합성 실패: $reason")
+            throw CliExitException(exitCode, tail, "$familyLabel 온디바이스 합성 실패: $reason")
         }
 
         val wavFile = findGeneratedWav(outDir)
             ?: throw IllegalStateException(
-                "Qwen3-TTS 음성 파일이 생성되지 않았습니다." + if (tail.isNotEmpty()) "\n$tail" else ""
+                "$familyLabel 음성 파일이 생성되지 않았습니다." + if (tail.isNotEmpty()) "\n$tail" else ""
             )
         return readAllBytes(wavFile)
+    }
+
+    internal fun resolveModelFamilyDisplayName(modelId: String): String {
+        val clean = modelId.trim().lowercase(Locale.ROOT)
+        return if (clean == MODEL_VOXCPM2_Q8 || clean.contains("voxcpm2")) {
+            "VoxCPM2"
+        } else {
+            "Qwen3-TTS"
+        }
     }
 
     private fun findGeneratedWav(dir: File): File? {

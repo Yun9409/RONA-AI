@@ -6,6 +6,7 @@ import {
   getPcVoiceBankAudioUrl,
   importPcVoiceBankEntry,
   type PcVoiceBankEntry,
+  type PcVoiceBankTombstone,
 } from './mobileNodeClient';
 
 const TARGET_SAMPLE_RATE = 44100;
@@ -954,19 +955,61 @@ export async function registerConditionedVoice(params: {
   return { localRecord, pcEntry };
 }
 
+export function findMatchingServerVoiceTombstone(
+  rec: Pick<LocalVoiceBankRecord, 'id' | 'pcVoiceBankId' | 'name' | 'elevenLabsVoiceId' | 'updatedAt'>,
+  tombstones: readonly PcVoiceBankTombstone[] | undefined
+): PcVoiceBankTombstone | null {
+  if (!Array.isArray(tombstones) || tombstones.length === 0) return null;
+  const localUpdatedAt =
+    typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) ? rec.updatedAt : 0;
+  const strippedId = rec.id.startsWith('pc_') ? rec.id.slice(3) : rec.id;
+  for (const tomb of tombstones) {
+    if (!tomb || !tomb.id) continue;
+    if (
+      (rec.pcVoiceBankId && tomb.id === rec.pcVoiceBankId) ||
+      tomb.id === rec.id ||
+      tomb.id === strippedId
+    ) {
+      if (!localUpdatedAt || tomb.deletedAt >= localUpdatedAt) {
+        return tomb;
+      }
+    }
+  }
+  const normName = (rec.name || '').trim().toLowerCase();
+  if (normName) {
+    for (const tomb of tombstones) {
+      if (!tomb || !tomb.name) continue;
+      const sameName = tomb.name.trim().toLowerCase() === normName;
+      const sameEl =
+        !rec.elevenLabsVoiceId ||
+        !tomb.elevenLabsVoiceId ||
+        tomb.elevenLabsVoiceId === rec.elevenLabsVoiceId;
+      if (sameName && sameEl && tomb.deletedAt >= localUpdatedAt) {
+        return tomb;
+      }
+    }
+  }
+  return null;
+}
+
 export async function syncLocalVoiceBlobToPcServer(
   settings: EngineSettings,
-  localVoiceId: string
+  localVoiceId: string,
+  opts?: { respectTombstones?: boolean }
 ): Promise<{ localRecord: LocalVoiceBankRecord; pcEntry: PcVoiceBankEntry }> {
   const rec = await getLocalVoiceBlob(localVoiceId);
   if (!rec) {
     throw new Error('동기화할 로컬 보이스 파일을 찾을 수 없습니다.');
   }
-  clearVoiceBankDeletion(localVoiceId);
-  if (rec.pcVoiceBankId) {
-    clearVoiceBankDeletion(rec.pcVoiceBankId);
+  const respectTombstones = opts?.respectTombstones === true;
+  if (!respectTombstones) {
+    clearVoiceBankDeletion(localVoiceId);
+    if (rec.pcVoiceBankId) {
+      clearVoiceBankDeletion(rec.pcVoiceBankId);
+    }
   }
   const res = await importPcVoiceBankEntry(settings, {
+    ...(rec.pcVoiceBankId ? { id: rec.pcVoiceBankId } : {}),
     name: rec.name,
     audioBase64: rec.wavBase64,
     mimeType: 'audio/wav',
@@ -976,7 +1019,17 @@ export async function syncLocalVoiceBlobToPcServer(
     language: rec.language || 'ko',
     elevenLabsVoiceId: rec.elevenLabsVoiceId,
     elevenLabsHistoryItemId: rec.elevenLabsHistoryItemId,
+    ...(respectTombstones ? { respectTombstones: true, updatedAt: rec.updatedAt || 0 } : {}),
   });
+  if (res?.tombstoned) {
+    recordVoiceBankDeletion(rec.id);
+    if (rec.pcVoiceBankId) {
+      recordVoiceBankDeletion(rec.pcVoiceBankId);
+      recordVoiceBankDeletion(`pc_${rec.pcVoiceBankId}`);
+    }
+    await deleteLocalVoiceBlob(rec.id).catch(() => undefined);
+    throw new Error('다른 기기에서 삭제된 보이스입니다.');
+  }
   if (!res.ok || !res.voice) {
     throw new Error('PC 서버 보이스 뱅크 동기화에 실패했습니다.');
   }
@@ -1067,12 +1120,30 @@ export async function reconcileVoiceBankWithPcServer(
       ]);
       const pcVoices: PcVoiceBankEntry[] =
         pcRes?.ok && Array.isArray(pcRes.voices) ? [...pcRes.voices] : [];
+      const serverTombstones: PcVoiceBankTombstone[] =
+        pcRes?.ok && Array.isArray(pcRes.deletedVoices) ? pcRes.deletedVoices : [];
       const folderPath = (pcRes as unknown as { folderPath?: string } | null)?.folderPath;
       if (!pcRes?.ok) {
         return { locals: initialLocals, pcVoices: [], folderPath };
       }
 
-      const locals: LocalVoiceBankRecord[] = [...initialLocals];
+      // 서버 측 삭제 툼스톤을 먼저 반영해 다른 기기에서 삭제된 보이스가 재업로드되며 부활하지 않도록 차단합니다.
+      const locals: LocalVoiceBankRecord[] = [];
+      for (const rec of initialLocals) {
+        const serverTomb = findMatchingServerVoiceTombstone(rec, serverTombstones);
+        if (serverTomb) {
+          recordVoiceBankDeletion(rec.id);
+          recordVoiceBankDeletion(serverTomb.id);
+          recordVoiceBankDeletion(`pc_${serverTomb.id}`);
+          if (rec.pcVoiceBankId) {
+            recordVoiceBankDeletion(rec.pcVoiceBankId);
+          }
+          await deleteLocalVoiceBlob(rec.id).catch(() => undefined);
+          continue;
+        }
+        locals.push(rec);
+      }
+
       const matchedPcIds = new Set<string>();
 
       for (let i = 0; i < locals.length; i++) {
@@ -1110,7 +1181,9 @@ export async function reconcileVoiceBankWithPcServer(
           }).catch(() => rec);
           locals[i] = linked;
         } else if (allowUploadToPc) {
-          const uploaded = await syncLocalVoiceBlobToPcServer(settings, rec.id).catch(() => null);
+          const uploaded = await syncLocalVoiceBlobToPcServer(settings, rec.id, {
+            respectTombstones: true,
+          }).catch(() => null);
           if (uploaded) {
             locals[i] = uploaded.localRecord;
             pcVoices.push(uploaded.pcEntry);

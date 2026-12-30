@@ -26,8 +26,9 @@ public class KoraKeepAliveService extends Service {
     public static final String ACTION_STOP_MOBILE_NODE = "com.korastudio.app.ACTION_STOP_MOBILE_NODE";
     public static final String ACTION_REFRESH_NOTIFICATION = "com.korastudio.app.ACTION_REFRESH_NOTIFICATION";
 
-    // Safety timeout applies ONLY to one-shot CPU WakeLock tasks, NOT mobile node standby WifiLock/notification.
-    private static final long SAFETY_LOCK_TIMEOUT_MS = 30L * 60L * 1000L;
+    // Safety timeout applies ONLY to one-shot CPU WakeLock tasks, differentiated by workload class.
+    static final long GENERAL_WAKE_LOCK_TIMEOUT_MS = 10L * 60L * 1000L;
+    static final long IMAGE_WAKE_LOCK_TIMEOUT_MS = 20L * 60L * 1000L;
     static final long STOP_WHEN_IDLE_DELAY_MS = 1500L;
 
     private static final Object LOCK = new Object();
@@ -36,6 +37,7 @@ public class KoraKeepAliveService extends Service {
     private static boolean sMobileNodeStandby = false;
     private static String sMobileNodeAddressLabel = "";
     private static Runnable sMobileNodeStopHandler = null;
+    private static Runnable sOnImageTasksDrainedOnce = null;
     private static PowerManager.WakeLock sWakeLock = null;
     private static WifiManager.WifiLock sWifiLock = null;
     private static volatile KoraKeepAliveService sInstance = null;
@@ -112,6 +114,12 @@ public class KoraKeepAliveService extends Service {
         return count != null && count > 0;
     }
 
+    private static boolean isImageGenerationTag(String tag) {
+        return "sd_generation".equals(tag)
+            || "js_image_generation".equals(tag)
+            || "sd_convert".equals(tag);
+    }
+
     private static boolean hasImageGenerationTaskLocked() {
         return isTaskTagActiveLocked("sd_generation")
             || isTaskTagActiveLocked("js_image_generation")
@@ -122,6 +130,64 @@ public class KoraKeepAliveService extends Service {
         synchronized (LOCK) {
             return hasImageGenerationTaskLocked();
         }
+    }
+
+    private static long resolveWakeLockTimeoutMsLocked() {
+        return hasImageGenerationTaskLocked()
+            ? IMAGE_WAKE_LOCK_TIMEOUT_MS
+            : GENERAL_WAKE_LOCK_TIMEOUT_MS;
+    }
+
+    static long resolveActiveWakeLockTimeoutMs() {
+        synchronized (LOCK) {
+            return resolveWakeLockTimeoutMsLocked();
+        }
+    }
+
+    static void setOnImageTasksDrainedOnce(Runnable callback) {
+        final boolean runImmediately;
+        synchronized (LOCK) {
+            if (callback == null) {
+                sOnImageTasksDrainedOnce = null;
+                runImmediately = false;
+            } else if (!hasImageGenerationTaskLocked()) {
+                sOnImageTasksDrainedOnce = null;
+                runImmediately = true;
+            } else {
+                sOnImageTasksDrainedOnce = callback;
+                sPendingStopWhenIdle = true;
+                runImmediately = false;
+            }
+        }
+        if (runImmediately) {
+            try {
+                callback.run();
+            } catch (Throwable t) {
+                logWarn("Deferred image cleanup callback failed", t);
+            }
+        }
+    }
+
+    private static Runnable consumeImageDrainedCallbackIfReadyLocked() {
+        if (!hasImageGenerationTaskLocked() && sOnImageTasksDrainedOnce != null) {
+            Runnable cb = sOnImageTasksDrainedOnce;
+            sOnImageTasksDrainedOnce = null;
+            return cb;
+        }
+        return null;
+    }
+
+    static void purgeNonImageTasksOnAppExitLocked() {
+        ACTIVE_TASK_COUNTS.entrySet().removeIf(entry ->
+            entry.getValue() == null || entry.getValue() <= 0 || !isImageGenerationTag(entry.getKey())
+        );
+        int remaining = 0;
+        for (Integer count : ACTIVE_TASK_COUNTS.values()) {
+            if (count != null && count > 0) {
+                remaining += count;
+            }
+        }
+        sTotalActiveTasks = remaining;
     }
 
     static boolean shouldStopWhenIdle() {
@@ -166,6 +232,7 @@ public class KoraKeepAliveService extends Service {
             sMobileNodeStandby = false;
             sMobileNodeAddressLabel = "";
             sMobileNodeStopHandler = null;
+            sOnImageTasksDrainedOnce = null;
             sPendingStopWhenIdle = false;
             sWakeLock = null;
             sWifiLock = null;
@@ -318,6 +385,7 @@ public class KoraKeepAliveService extends Service {
         final KoraKeepAliveService serviceToStop;
         final int stopStartId;
         final KoraKeepAliveService serviceToRefresh;
+        final Runnable imageDrainedCallback;
         synchronized (LOCK) {
             Integer prev = ACTIVE_TASK_COUNTS.get(key);
             if (prev == null || prev <= 0) {
@@ -332,6 +400,7 @@ public class KoraKeepAliveService extends Service {
             if (!hasWifiRequiringTaskLocked()) {
                 releaseWifiLockLocked();
             }
+            imageDrainedCallback = consumeImageDrainedCallbackIfReadyLocked();
             if (sTotalActiveTasks == 0) {
                 releaseCpuWakeLockLocked();
                 releaseWifiLockLocked();
@@ -355,6 +424,10 @@ public class KoraKeepAliveService extends Service {
                     serviceToRefresh = sInstance;
                 }
             } else {
+                if (isImageGenerationTag(key) && !hasImageGenerationTaskLocked()) {
+                    // Step down WakeLock timeout from 20m image cap to 10m general cap.
+                    acquireCpuWakeLockLocked(null);
+                }
                 serviceToStop = null;
                 stopStartId = -1;
                 serviceToRefresh = sInstance;
@@ -364,6 +437,13 @@ public class KoraKeepAliveService extends Service {
             stopServiceCleanly(serviceToStop, stopStartId);
         } else if (serviceToRefresh != null) {
             serviceToRefresh.refreshForegroundNotification();
+        }
+        if (imageDrainedCallback != null) {
+            try {
+                imageDrainedCallback.run();
+            } catch (Throwable t) {
+                logWarn("Image drained cleanup callback failed", t);
+            }
         }
     }
 
@@ -376,6 +456,7 @@ public class KoraKeepAliveService extends Service {
         final KoraKeepAliveService serviceToStop;
         final int stopStartId;
         final KoraKeepAliveService serviceToRefresh;
+        final Runnable imageDrainedCallback;
         synchronized (LOCK) {
             Integer prev = ACTIVE_TASK_COUNTS.get(key);
             int prevCount = prev != null ? prev : 0;
@@ -394,6 +475,7 @@ public class KoraKeepAliveService extends Service {
                 serviceToStop = null;
                 stopStartId = -1;
                 serviceToRefresh = sInstance;
+                imageDrainedCallback = null;
             } else {
                 shouldEnsureService = false;
                 if (prevCount > 0) {
@@ -403,6 +485,7 @@ public class KoraKeepAliveService extends Service {
                 if (!hasWifiRequiringTaskLocked()) {
                     releaseWifiLockLocked();
                 }
+                imageDrainedCallback = consumeImageDrainedCallbackIfReadyLocked();
                 if (sTotalActiveTasks == 0) {
                     releaseCpuWakeLockLocked();
                     releaseWifiLockLocked();
@@ -426,6 +509,9 @@ public class KoraKeepAliveService extends Service {
                         serviceToRefresh = sInstance;
                     }
                 } else {
+                    if (isImageGenerationTag(key) && !hasImageGenerationTaskLocked()) {
+                        acquireCpuWakeLockLocked(null);
+                    }
                     serviceToStop = null;
                     stopStartId = -1;
                     serviceToRefresh = sInstance;
@@ -443,6 +529,13 @@ public class KoraKeepAliveService extends Service {
         } else if (serviceToRefresh != null) {
             serviceToRefresh.refreshForegroundNotification();
         }
+        if (imageDrainedCallback != null) {
+            try {
+                imageDrainedCallback.run();
+            } catch (Throwable t) {
+                logWarn("Image drained cleanup callback failed", t);
+            }
+        }
     }
 
     public static boolean hasActiveTasks() {
@@ -458,12 +551,14 @@ public class KoraKeepAliveService extends Service {
     private static void releaseOneShotTasksOnlyInternal(boolean stopIfPending) {
         final KoraKeepAliveService serviceToStop;
         final int stopStartId;
+        final Runnable imageDrainedCallback;
         synchronized (LOCK) {
             ACTIVE_TASK_COUNTS.clear();
             sTotalActiveTasks = 0;
             releaseCpuWakeLockLocked();
             // Always release one-shot WifiLock even when mobile node standby stays active
             releaseWifiLockLocked();
+            imageDrainedCallback = consumeImageDrainedCallbackIfReadyLocked();
             if (!sMobileNodeStandby) {
                 cancelScheduledStopLocked();
                 serviceToStop = (stopIfPending || sPendingStopWhenIdle) ? sInstance : null;
@@ -476,6 +571,13 @@ public class KoraKeepAliveService extends Service {
         }
         if (serviceToStop != null) {
             stopServiceCleanly(serviceToStop, stopStartId);
+        }
+        if (imageDrainedCallback != null) {
+            try {
+                imageDrainedCallback.run();
+            } catch (Throwable t) {
+                logWarn("Image drained cleanup callback failed on safety timeout", t);
+            }
         }
     }
 
@@ -530,6 +632,7 @@ public class KoraKeepAliveService extends Service {
         if (effCtx == null && sInstance != null) {
             effCtx = sInstance.getApplicationContext();
         }
+        final long timeoutMs = resolveWakeLockTimeoutMsLocked();
         if (effCtx == null) return;
         try {
             PowerManager pm = (PowerManager) effCtx.getSystemService(Context.POWER_SERVICE);
@@ -538,7 +641,7 @@ public class KoraKeepAliveService extends Service {
                     sWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KoraStudio:KeepAliveWork");
                     sWakeLock.setReferenceCounted(false);
                 }
-                sWakeLock.acquire(SAFETY_LOCK_TIMEOUT_MS);
+                sWakeLock.acquire(timeoutMs);
             }
         } catch (Throwable t) {
             Log.w(TAG, "Failed to acquire PARTIAL_WAKE_LOCK", t);
@@ -546,7 +649,7 @@ public class KoraKeepAliveService extends Service {
         Handler h = getWatchdogHandler();
         if (h != null) {
             h.removeCallbacks(SAFETY_RELEASE_RUNNABLE);
-            h.postDelayed(SAFETY_RELEASE_RUNNABLE, SAFETY_LOCK_TIMEOUT_MS);
+            h.postDelayed(SAFETY_RELEASE_RUNNABLE, timeoutMs);
         }
     }
 
@@ -703,7 +806,7 @@ public class KoraKeepAliveService extends Service {
                 return START_NOT_STICKY;
             }
             refreshForegroundNotification();
-            return START_STICKY;
+            return START_NOT_STICKY;
         }
 
         final boolean idleAtStart;
@@ -751,7 +854,7 @@ public class KoraKeepAliveService extends Service {
                 }
             }
         }
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     private void ensureNotificationChannel() {
@@ -770,24 +873,42 @@ public class KoraKeepAliveService extends Service {
         nm.createNotificationChannel(channel);
     }
 
+    static boolean handleAppExitTaskCleanupLocked(Context appCtx) {
+        sMobileNodeStandby = false;
+        sMobileNodeAddressLabel = "";
+        sMobileNodeStopHandler = null;
+        purgeNonImageTasksOnAppExitLocked();
+        if (!hasWifiRequiringTaskLocked()) {
+            releaseWifiLockLocked();
+        }
+        if (hasImageGenerationTaskLocked()) {
+            sPendingStopWhenIdle = true;
+            cancelScheduledStopLocked();
+            acquireCpuWakeLockLocked(appCtx);
+            return true;
+        }
+        cancelScheduledStopLocked();
+        releaseCpuWakeLockLocked();
+        releaseWifiLockLocked();
+        return false;
+    }
+
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        final boolean standbyNow;
-        final boolean activeNow;
+        final Context appCtx = getApplicationContext();
+        // Immediately stop mobile node standby server when app task is removed.
+        try {
+            KoraOnDevicePlugin.stopMobileNodeForAppExitStatic(appCtx);
+        } catch (Throwable t) {
+            Log.w(TAG, "stopMobileNodeForAppExitStatic failed in onTaskRemoved", t);
+        }
+        final boolean keepImageGenAlive;
         synchronized (LOCK) {
-            standbyNow = sMobileNodeStandby;
-            activeNow = sTotalActiveTasks > 0;
-            if (!standbyNow && activeNow) {
-                sPendingStopWhenIdle = true;
-            }
+            keepImageGenAlive = handleAppExitTaskCleanupLocked(appCtx);
         }
-        if (standbyNow) {
-            Log.i(TAG, "Task removed while mobile node standby is ON; keeping foreground service alive");
-            super.onTaskRemoved(rootIntent);
-            return;
-        }
-        if (activeNow) {
-            Log.w(TAG, "Task removed while background work is active; deferring stop until tasks finish");
+        if (keepImageGenAlive) {
+            Log.i(TAG, "Task removed while image generation is active; keeping foreground service until image task finishes");
+            refreshForegroundNotification();
             super.onTaskRemoved(rootIntent);
             return;
         }

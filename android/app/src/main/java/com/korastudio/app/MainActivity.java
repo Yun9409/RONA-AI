@@ -418,6 +418,8 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private boolean webViewPausedForIdleBackground = false;
+
     @Override
     public void onResume() {
         super.onResume();
@@ -428,6 +430,10 @@ public class MainActivity extends BridgeActivity {
             Bridge currentBridge = getBridge();
             WebView webView = currentBridge != null ? currentBridge.getWebView() : null;
             if (webView != null) {
+                if (webViewPausedForIdleBackground) {
+                    webView.onResume();
+                    webViewPausedForIdleBackground = false;
+                }
                 webView.post(() -> webView.evaluateJavascript(
                     "(function(){ try { window.dispatchEvent(new Event('kora:native-resume')); } catch(e) {} })()",
                     null
@@ -465,6 +471,18 @@ public class MainActivity extends BridgeActivity {
         dispatchNativePauseEvent();
         flushWebViewAppDataNow();
         super.onStop();
+        if (!KoraKeepAliveService.hasRunningWorkload()) {
+            try {
+                Bridge currentBridge = getBridge();
+                WebView bridgeWebView = currentBridge != null ? currentBridge.getWebView() : null;
+                if (bridgeWebView != null && !webViewPausedForIdleBackground) {
+                    bridgeWebView.onPause();
+                    webViewPausedForIdleBackground = true;
+                }
+            } catch (Throwable ignored) {
+                // Ignore
+            }
+        }
     }
 
     @Override
@@ -473,7 +491,13 @@ public class MainActivity extends BridgeActivity {
             destroyTempWebView(v);
         }
         if (isFinishing()) {
-            if (!KoraKeepAliveService.isMobileNodeStandbyActive() && !KoraKeepAliveService.hasRunningWorkload()) {
+            try {
+                KoraOnDevicePlugin.stopMobileNodeForAppExitStatic(getApplicationContext());
+            } catch (Throwable ignored) {
+                // Ignore
+            }
+            KoraKeepAliveService.setMobileNodeStandby(getApplicationContext(), false, "", null);
+            if (!KoraKeepAliveService.hasActiveImageGenerationTask()) {
                 try {
                     stopService(new Intent(this, KoraKeepAliveService.class));
                 } catch (Throwable ignored) {

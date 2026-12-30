@@ -89,4 +89,27 @@ public class KoraKeepAliveServiceTest {
         assertFalse(KoraKeepAliveService.hasActiveTasks());
         assertTrue(KoraKeepAliveService.shouldStopWhenIdle());
     }
+
+    @Test
+    public void wakeLockTimeoutDifferentiatesGeneralAndImageTasksAndAppExitKeepsOnlyImageTasks() {
+        KoraKeepAliveService.acquireTask(null, "llama_inference");
+        assertEquals(KoraKeepAliveService.GENERAL_WAKE_LOCK_TIMEOUT_MS, KoraKeepAliveService.resolveActiveWakeLockTimeoutMs());
+
+        KoraKeepAliveService.acquireTask(null, "sd_generation");
+        assertEquals(KoraKeepAliveService.IMAGE_WAKE_LOCK_TIMEOUT_MS, KoraKeepAliveService.resolveActiveWakeLockTimeoutMs());
+
+        KoraKeepAliveService.setMobileNodeStandby(null, true, "192.168.0.10:18790", null);
+        boolean keepAlive = KoraKeepAliveService.handleAppExitTaskCleanupLocked(null);
+        assertTrue(keepAlive);
+        assertFalse(KoraKeepAliveService.isMobileNodeStandbyActive());
+        assertTrue(KoraKeepAliveService.hasActiveImageGenerationTask());
+        assertEquals(KoraKeepAliveService.IMAGE_WAKE_LOCK_TIMEOUT_MS, KoraKeepAliveService.resolveActiveWakeLockTimeoutMs());
+
+        final boolean[] drainedCalled = { false };
+        KoraKeepAliveService.setOnImageTasksDrainedOnce(() -> drainedCalled[0] = true);
+        KoraKeepAliveService.releaseTask("sd_generation");
+        assertTrue(drainedCalled[0]);
+        assertFalse(KoraKeepAliveService.hasActiveTasks());
+        assertTrue(KoraKeepAliveService.shouldStopWhenIdle());
+    }
 }

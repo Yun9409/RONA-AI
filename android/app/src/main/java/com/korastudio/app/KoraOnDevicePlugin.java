@@ -126,6 +126,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -243,92 +244,137 @@ public class KoraOnDevicePlugin extends Plugin {
         IO_EXECUTOR.execute(this::ensureManagedGameDirsHiddenFromMediaStore);
         IO_EXECUTOR.execute(() -> reconcileLegacyFastModelsInternal(getContext()));
         restoreMobileNodeIfPersistedEnabled();
-        startIdleEngineSleepWatchdog();
     }
 
-    private static final long LOCAL_ENGINE_IDLE_SLEEP_MS = 4L * 60_000L;
-    private static final long LOCAL_ENGINE_IDLE_CHECK_SEC = 60L;
+    static final long LOCAL_ENGINE_IDLE_SLEEP_MS = 4L * 60_000L;
+    static final long LOCAL_ENGINE_BG_IDLE_SLEEP_MS = 45_000L;
+    private static final long LOCAL_ENGINE_IDLE_MIN_RESCHEDULE_MS = 5_000L;
     private final AtomicLong lastLlamaActivityMs = new AtomicLong(0L);
     private final AtomicLong lastSdActivityMs = new AtomicLong(0L);
     private final AtomicLong lastSherpaActivityMs = new AtomicLong(0L);
     private final AtomicLong lastEmbeddingActivityMs = new AtomicLong(0L);
+    private final Object idleSleepLock = new Object();
     private volatile ScheduledExecutorService idleSleepWatchdog = null;
+    private volatile ScheduledFuture<?> idleSleepFuture = null;
+    private volatile boolean appInBackground = false;
+    private volatile long backgroundEnteredAtMs = 0L;
+    private volatile boolean stopSdWhenGenerationCompletes = false;
 
     private void touchLlamaActivity() {
         lastLlamaActivityMs.set(System.currentTimeMillis());
+        scheduleIdleEngineSleepCheck(appInBackground ? LOCAL_ENGINE_BG_IDLE_SLEEP_MS : LOCAL_ENGINE_IDLE_SLEEP_MS);
     }
 
     private void touchSdActivity() {
         lastSdActivityMs.set(System.currentTimeMillis());
+        scheduleIdleEngineSleepCheck(appInBackground ? LOCAL_ENGINE_BG_IDLE_SLEEP_MS : LOCAL_ENGINE_IDLE_SLEEP_MS);
     }
 
     private void touchSherpaActivity() {
         lastSherpaActivityMs.set(System.currentTimeMillis());
+        scheduleIdleEngineSleepCheck(appInBackground ? LOCAL_ENGINE_BG_IDLE_SLEEP_MS : LOCAL_ENGINE_IDLE_SLEEP_MS);
     }
 
     private void touchEmbeddingActivity() {
         lastEmbeddingActivityMs.set(System.currentTimeMillis());
+        scheduleIdleEngineSleepCheck(appInBackground ? LOCAL_ENGINE_BG_IDLE_SLEEP_MS : LOCAL_ENGINE_IDLE_SLEEP_MS);
     }
 
-    private synchronized void startIdleEngineSleepWatchdog() {
-        if (idleSleepWatchdog != null && !idleSleepWatchdog.isShutdown()) {
-            return;
+    private boolean hasAnyLocalEngineLoaded() {
+        return (llamaProcess != null && llamaProcess.isAlive())
+            || (liteRtRuntime != null && liteRtRuntime.isLoaded())
+            || (sdProcess != null && sdProcess.isAlive())
+            || (embeddingGemmaEngine != null && embeddingGemmaEngine.isLoaded())
+            || (sherpaVoiceEngine != null);
+    }
+
+    private void cancelScheduledIdleEngineSleep() {
+        synchronized (idleSleepLock) {
+            ScheduledFuture<?> existing = idleSleepFuture;
+            idleSleepFuture = null;
+            if (existing != null) {
+                existing.cancel(false);
+            }
         }
-        ScheduledExecutorService sched = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "kora-idle-engine-sleep");
-            t.setDaemon(true);
-            return t;
-        });
-        idleSleepWatchdog = sched;
-        sched.scheduleWithFixedDelay(
-            this::sleepIdleLocalEnginesIfNeeded,
-            LOCAL_ENGINE_IDLE_CHECK_SEC,
-            LOCAL_ENGINE_IDLE_CHECK_SEC,
-            TimeUnit.SECONDS
-        );
+    }
+
+    private void scheduleIdleEngineSleepCheck(long delayMs) {
+        final long safeDelay = Math.max(LOCAL_ENGINE_IDLE_MIN_RESCHEDULE_MS, delayMs);
+        synchronized (idleSleepLock) {
+            ScheduledFuture<?> existing = idleSleepFuture;
+            if (existing != null) {
+                existing.cancel(false);
+                idleSleepFuture = null;
+            }
+            ScheduledExecutorService sched = idleSleepWatchdog;
+            if (sched == null || sched.isShutdown()) {
+                sched = Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "kora-idle-engine-sleep");
+                    t.setDaemon(true);
+                    return t;
+                });
+                idleSleepWatchdog = sched;
+            }
+            idleSleepFuture = sched.schedule(
+                this::sleepIdleLocalEnginesIfNeeded,
+                safeDelay,
+                TimeUnit.MILLISECONDS
+            );
+        }
     }
 
     private void sleepIdleLocalEnginesIfNeeded() {
+        synchronized (idleSleepLock) {
+            idleSleepFuture = null;
+        }
         try {
-            if (KoraKeepAliveService.hasRunningWorkload()) {
+            final long now = System.currentTimeMillis();
+            final long thresholdMs = appInBackground ? LOCAL_ENGINE_BG_IDLE_SLEEP_MS : LOCAL_ENGINE_IDLE_SLEEP_MS;
+            if (!hasAnyLocalEngineLoaded()) {
+                // Zero wakeups while idle: do not reschedule when no local engine is loaded.
                 return;
             }
-            final long now = System.currentTimeMillis();
+            if (KoraKeepAliveService.hasRunningWorkload()) {
+                scheduleIdleEngineSleepCheck(thresholdMs);
+                return;
+            }
             final boolean hasLlama = llamaProcess != null && llamaProcess.isAlive();
             final boolean hasLiteRt = liteRtRuntime != null && liteRtRuntime.isLoaded();
             final boolean hasSd = sdProcess != null && sdProcess.isAlive();
             final boolean hasEmbed = embeddingGemmaEngine != null && embeddingGemmaEngine.isLoaded() && !isEmbeddingGemmaBusy();
             final boolean hasSherpa = sherpaVoiceEngine != null;
 
-            if (!hasLlama && !hasLiteRt && !hasSd && !hasEmbed && !hasSherpa) {
-                return;
-            }
+            final long bgElapsed = (appInBackground && backgroundEnteredAtMs > 0L)
+                ? (now - backgroundEnteredAtMs)
+                : 0L;
+            final boolean bgExpired = appInBackground && bgElapsed >= LOCAL_ENGINE_BG_IDLE_SLEEP_MS;
 
             synchronized (engineSwitchLock) {
                 if (KoraKeepAliveService.hasRunningWorkload()) {
+                    scheduleIdleEngineSleepCheck(thresholdMs);
                     return;
                 }
                 if (hasSd) {
                     long lastSd = lastSdActivityMs.get();
-                    if (lastSd > 0L && (now - lastSd) >= LOCAL_ENGINE_IDLE_SLEEP_MS) {
+                    if (bgExpired || (lastSd > 0L && (now - lastSd) >= thresholdMs)) {
                         stopSdInternal();
                     }
                 }
                 if (hasLlama) {
                     long lastLlm = lastLlamaActivityMs.get();
-                    if (lastLlm > 0L && (now - lastLlm) >= LOCAL_ENGINE_IDLE_SLEEP_MS) {
+                    if (bgExpired || (lastLlm > 0L && (now - lastLlm) >= thresholdMs)) {
                         stopLlamaInternal();
                     }
                 }
                 if (hasLiteRt) {
                     long lastLlm = lastLlamaActivityMs.get();
-                    if (lastLlm > 0L && (now - lastLlm) >= LOCAL_ENGINE_IDLE_SLEEP_MS) {
+                    if (bgExpired || (lastLlm > 0L && (now - lastLlm) >= thresholdMs)) {
                         unloadLiteRtInternal();
                     }
                 }
                 if (hasEmbed) {
                     long lastEmb = lastEmbeddingActivityMs.get();
-                    if (lastEmb > 0L && (now - lastEmb) >= LOCAL_ENGINE_IDLE_SLEEP_MS) {
+                    if (bgExpired || (lastEmb > 0L && (now - lastEmb) >= thresholdMs)) {
                         embeddingGemmaEngine.unload();
                     }
                 }
@@ -336,8 +382,9 @@ public class KoraOnDevicePlugin extends Plugin {
 
             if (hasSherpa) {
                 long lastVoice = lastSherpaActivityMs.get();
-                if (lastVoice > 0L && (now - lastVoice) >= LOCAL_ENGINE_IDLE_SLEEP_MS) {
+                if (bgExpired || (lastVoice > 0L && (now - lastVoice) >= thresholdMs)) {
                     final KoraSherpaVoiceEngine eng = sherpaVoiceEngine;
+                    sherpaVoiceEngine = null;
                     if (eng != null) {
                         try {
                             eng.releaseAll();
@@ -347,15 +394,81 @@ public class KoraOnDevicePlugin extends Plugin {
                     }
                 }
             }
+
+            if (hasAnyLocalEngineLoaded()) {
+                long nextDelayMs = thresholdMs;
+                long minRem = Long.MAX_VALUE;
+                if (llamaProcess != null && llamaProcess.isAlive()) {
+                    long last = lastLlamaActivityMs.get();
+                    if (last > 0L) minRem = Math.min(minRem, Math.max(LOCAL_ENGINE_IDLE_MIN_RESCHEDULE_MS, thresholdMs - (now - last)));
+                }
+                if (liteRtRuntime != null && liteRtRuntime.isLoaded()) {
+                    long last = lastLlamaActivityMs.get();
+                    if (last > 0L) minRem = Math.min(minRem, Math.max(LOCAL_ENGINE_IDLE_MIN_RESCHEDULE_MS, thresholdMs - (now - last)));
+                }
+                if (sdProcess != null && sdProcess.isAlive()) {
+                    long last = lastSdActivityMs.get();
+                    if (last > 0L) minRem = Math.min(minRem, Math.max(LOCAL_ENGINE_IDLE_MIN_RESCHEDULE_MS, thresholdMs - (now - last)));
+                }
+                if (embeddingGemmaEngine != null && embeddingGemmaEngine.isLoaded()) {
+                    long last = lastEmbeddingActivityMs.get();
+                    if (last > 0L) minRem = Math.min(minRem, Math.max(LOCAL_ENGINE_IDLE_MIN_RESCHEDULE_MS, thresholdMs - (now - last)));
+                }
+                if (sherpaVoiceEngine != null) {
+                    long last = lastSherpaActivityMs.get();
+                    if (last > 0L) minRem = Math.min(minRem, Math.max(LOCAL_ENGINE_IDLE_MIN_RESCHEDULE_MS, thresholdMs - (now - last)));
+                }
+                if (minRem < Long.MAX_VALUE) {
+                    nextDelayMs = Math.min(thresholdMs, minRem);
+                }
+                scheduleIdleEngineSleepCheck(nextDelayMs);
+            }
         } catch (Throwable ignored) {
-            // Never allow watchdog thread to terminate
+            // Never allow single-shot idle timer to crash thread
         }
     }
 
     @Override
     protected void handleOnResume() {
         super.handleOnResume();
+        appInBackground = false;
+        backgroundEnteredAtMs = 0L;
+        if (hasAnyLocalEngineLoaded()) {
+            scheduleIdleEngineSleepCheck(LOCAL_ENGINE_IDLE_SLEEP_MS);
+        } else {
+            cancelScheduledIdleEngineSleep();
+        }
         restoreMobileNodeIfPersistedEnabled();
+    }
+
+    @Override
+    protected void handleOnStop() {
+        super.handleOnStop();
+        appInBackground = true;
+        backgroundEnteredAtMs = System.currentTimeMillis();
+        if (hasAnyLocalEngineLoaded()) {
+            scheduleIdleEngineSleepCheck(LOCAL_ENGINE_BG_IDLE_SLEEP_MS);
+        } else {
+            cancelScheduledIdleEngineSleep();
+        }
+    }
+
+    public static void stopMobileNodeForAppExitStatic(Context ctx) {
+        final Context appCtx = ctx != null
+            ? (ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx)
+            : null;
+        WeakReference<KoraOnDevicePlugin> ref = sActivePlugin;
+        KoraOnDevicePlugin plugin = ref != null ? ref.get() : null;
+        if (plugin != null) {
+            final RonaMobileNodeServer nodeSrv = plugin.mobileNodeServer;
+            if (nodeSrv != null) {
+                try {
+                    nodeSrv.stop();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        KoraKeepAliveService.setMobileNodeStandby(appCtx, false, "", null);
     }
 
     private static final String PREFS_SERVER_INTEGRATION = "kora_server_integration_prefs";
@@ -974,6 +1087,14 @@ public class KoraOnDevicePlugin extends Plugin {
         sdStageUpscaleMs = sdStageMachine.stageUpscaleMs;
         final boolean sdStageBusy = SdPipelineStageMachine.isActiveRunningStage(sdCurrentStage);
         KoraKeepAliveService.setTaskActive(getContext(), "sd_generation", sdStageBusy);
+        if (!sdStageBusy && stopSdWhenGenerationCompletes && !KoraKeepAliveService.hasActiveImageGenerationTask()) {
+            stopSdWhenGenerationCompletes = false;
+            IO_EXECUTOR.execute(() -> {
+                synchronized (engineSwitchLock) {
+                    stopSdInternal();
+                }
+            });
+        }
     }
 
     private File getSdLastRunLogFile() {
@@ -11099,15 +11220,18 @@ public class KoraOnDevicePlugin extends Plugin {
                 && selectedHtpDevices.size() > activeHtpDevices.size())
                 ? (",collapsed=" + selectedHtpDevices.size() + "->" + activeHtpDevices.size() + "(cdsp=" + sdDetectedPhysicalCdspCount + ")")
                 : "";
-            // MS-07: Safely enable HOSTBUF only on coherent v81+ 12GB+ resident setups with >= 6.5 GiB headroom;
+            // MS-07 / Batch 12: Safely enable HOSTBUF on coherent v81+ 12GB+ setups with >= 6.5 GiB headroom
+            // for both "resident" and "te=disk" (DiT remains resident in RAM while TE is on disk);
             // immediately falls back to HOSTBUF=0 on any HTP/ION error via sdHexagonTuningFallback.
-            boolean enableSafeHexHostBuf = !sdHexagonTuningFallback
-                && !sdHexagonResidentAllocFailed
-                && !isSafeOrCompat
-                && inferredHexArch >= 81
-                && totalGiB >= 11.5
-                && availGiB >= 6.5
-                && "resident".equals(paramsBackendArg);
+            boolean enableSafeHexHostBuf = shouldEnableSafeHexagonHostBuf(
+                sdHexagonTuningFallback,
+                sdHexagonResidentAllocFailed,
+                isSafeOrCompat,
+                inferredHexArch,
+                totalGiB,
+                availGiB,
+                paramsBackendArg
+            );
             if (enableSafeHexHostBuf) {
                 sdHexagonTunedActive = true;
             }
@@ -11649,11 +11773,20 @@ public class KoraOnDevicePlugin extends Plugin {
                 }
             }
             syncSdStageFieldsFromMachine(true);
+            final boolean sdStageBusyNow = SdPipelineStageMachine.isActiveRunningStage(sdCurrentStage);
             KoraKeepAliveService.setTaskActive(
                 getContext(),
                 "sd_generation",
-                SdPipelineStageMachine.isActiveRunningStage(sdCurrentStage)
+                sdStageBusyNow
             );
+            if (!sdStageBusyNow && stopSdWhenGenerationCompletes && !KoraKeepAliveService.hasActiveImageGenerationTask()) {
+                stopSdWhenGenerationCompletes = false;
+                IO_EXECUTOR.execute(() -> {
+                    synchronized (engineSwitchLock) {
+                        stopSdInternal();
+                    }
+                });
+            }
             if (sdStageMachine.lastTimingLogLine != null && !sdStageMachine.lastTimingLogLine.isEmpty()) {
                 synchronized (sdLogRing) {
                     if (sdLogRing.size() >= SD_LOG_RING_MAX) sdLogRing.removeFirst();
@@ -12755,6 +12888,28 @@ public class KoraOnDevicePlugin extends Plugin {
         return Math.max(1.0, Math.min(perSessionHeadroom, archCapGiB));
     }
 
+    static boolean isTeOnlyDiskParamsBackend(String paramsBackendArg) {
+        return "te=disk".equals(paramsBackendArg);
+    }
+
+    static boolean shouldEnableSafeHexagonHostBuf(
+        boolean hexagonTuningFallback,
+        boolean hexagonResidentAllocFailed,
+        boolean isSafeOrCompat,
+        int inferredHexArch,
+        double totalGiB,
+        double availGiB,
+        String paramsBackendArg
+    ) {
+        return !hexagonTuningFallback
+            && !hexagonResidentAllocFailed
+            && !isSafeOrCompat
+            && inferredHexArch >= 81
+            && totalGiB >= 11.5
+            && availGiB >= 6.5
+            && ("resident".equals(paramsBackendArg) || isTeOnlyDiskParamsBackend(paramsBackendArg));
+    }
+
     static List<String> resolveEffectiveSdHtpDevices(
         List<String> requestedList,
         int physicalCdspCount,
@@ -12812,6 +12967,9 @@ public class KoraOnDevicePlugin extends Plugin {
         final String reason;
         boolean warnTightHeadroom = false;
 
+        final boolean isTeOnlyDisk = isTeOnlyDiskParamsBackend(paramsBackendArg);
+        final boolean blocksMultiHtpEviction = useParamsEviction && !isTeOnlyDisk;
+
         if (requestedList == null || requestedList.isEmpty()) {
             selected = Collections.singletonList("HTP0");
             reason = "single_htp0:requested_empty";
@@ -12824,9 +12982,10 @@ public class KoraOnDevicePlugin extends Plugin {
         } else if (hexagonResidentAllocFailed) {
             selected = Collections.singletonList(requestedList.get(0));
             reason = "single_htp0:sdHexagonResidentAllocFailed";
-        } else if (useParamsEviction) {
+        } else if (blocksMultiHtpEviction) {
             // stable-diffusion.cpp --split-mode layer disables single-device segmented execution and
-            // weight prefetch; never enable HTP0&HTP1 layer split when params eviction is active.
+            // weight prefetch; collapse to single HTP0 for full/diffusion weight eviction, while keeping
+            // HTP0&HTP1 dual-HTP active when paramsBackendArg is "te=disk" (DiT remains resident in RAM).
             selected = Collections.singletonList(requestedList.get(0));
             reason = "single_htp0:useParamsEviction";
         } else {
@@ -14257,10 +14416,110 @@ public class KoraOnDevicePlugin extends Plugin {
         });
     }
 
+    /**
+     * LiteRT-LM 0.21.0 Kotlin JNI Modified UTF-8 crash guard:
+     * Strips non-BMP supplementary characters (surrogate pairs / emojis), unpaired UTF-16 surrogates,
+     * and common emoji joiner/variation codepoints while preserving Korean Hangul, ASCII, and BMP text.
+     */
+    static String sanitizeLiteRtJniText(String input) {
+        if (input == null || input.isEmpty()) return "";
+        StringBuilder sb = null;
+        final int len = input.length();
+        for (int i = 0; i < len; ) {
+            char c = input.charAt(i);
+            if (Character.isHighSurrogate(c)) {
+                if (sb == null) {
+                    sb = new StringBuilder(len);
+                    sb.append(input, 0, i);
+                }
+                if (i + 1 < len && Character.isLowSurrogate(input.charAt(i + 1))) {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            if (Character.isLowSurrogate(c) || c == '\u200D' || c == '\uFE0F' || c == '\u20E3') {
+                if (sb == null) {
+                    sb = new StringBuilder(len);
+                    sb.append(input, 0, i);
+                }
+                i += 1;
+                continue;
+            }
+            if (sb != null) {
+                sb.append(c);
+            }
+            i += 1;
+        }
+        return sb != null ? sb.toString() : input;
+    }
+
+    static JSArray sanitizeLiteRtMessages(JSArray messagesArr) {
+        if (messagesArr == null) return new JSArray();
+        JSArray cleaned = new JSArray();
+        for (int i = 0; i < messagesArr.length(); i++) {
+            Object rawItem = messagesArr.opt(i);
+            if (!(rawItem instanceof JSONObject)) {
+                if (rawItem instanceof String) {
+                    cleaned.put(sanitizeLiteRtJniText((String) rawItem));
+                } else if (rawItem != null) {
+                    cleaned.put(rawItem);
+                }
+                continue;
+            }
+            JSONObject orig = (JSONObject) rawItem;
+            JSONObject copy = new JSONObject();
+            Iterator<String> keys = orig.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                Object val = orig.opt(k);
+                try {
+                    if ("content".equals(k) && val instanceof String) {
+                        copy.put(k, sanitizeLiteRtJniText((String) val));
+                    } else if ("content".equals(k) && val instanceof JSONArray) {
+                        JSONArray parts = (JSONArray) val;
+                        JSONArray cleanParts = new JSONArray();
+                        for (int j = 0; j < parts.length(); j++) {
+                            Object partObj = parts.opt(j);
+                            if (partObj instanceof JSONObject) {
+                                JSONObject po = (JSONObject) partObj;
+                                JSONObject pCopy = new JSONObject();
+                                Iterator<String> pKeys = po.keys();
+                                while (pKeys.hasNext()) {
+                                    String pk = pKeys.next();
+                                    Object pv = po.opt(pk);
+                                    if ("text".equals(pk) && pv instanceof String) {
+                                        pCopy.put(pk, sanitizeLiteRtJniText((String) pv));
+                                    } else {
+                                        pCopy.put(pk, pv);
+                                    }
+                                }
+                                cleanParts.put(pCopy);
+                            } else if (partObj instanceof String) {
+                                cleanParts.put(sanitizeLiteRtJniText((String) partObj));
+                            } else if (partObj != null) {
+                                cleanParts.put(partObj);
+                            }
+                        }
+                        copy.put(k, cleanParts);
+                    } else if ("name".equals(k) && val instanceof String) {
+                        copy.put(k, sanitizeLiteRtJniText((String) val));
+                    } else {
+                        copy.put(k, val);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            cleaned.put(copy);
+        }
+        return cleaned;
+    }
+
     @PluginMethod
     public void chatLiteRt(PluginCall call) {
-        final String systemInstruction = call.getString("systemInstruction", "");
-        final JSArray messagesArr = call.getArray("messages");
+        final String systemInstruction = sanitizeLiteRtJniText(call.getString("systemInstruction", ""));
+        final JSArray rawMessagesArr = call.getArray("messages");
         final String requestId = call.getString("requestId", "");
         final double temperature = Math.max(0.0, Math.min(1.5, safeDouble(call, "temperature", 0.8)));
         final double topP = Math.max(0.1, Math.min(0.98, safeDouble(call, "topP", 0.95)));
@@ -14272,14 +14531,17 @@ public class KoraOnDevicePlugin extends Plugin {
         final double presencePenalty = Math.max(-2.0, Math.min(2.0, safeDouble(call, "presencePenalty", 0.0)));
         final double frequencyPenalty = Math.max(-2.0, Math.min(2.0, safeDouble(call, "frequencyPenalty", 0.0)));
         final int repeatPenaltyRange = Math.max(16, Math.min(1024, safeInt(call, "repeatPenaltyRange", 128)));
-        if (messagesArr == null || messagesArr.length() == 0) {
+        if (rawMessagesArr == null || rawMessagesArr.length() == 0) {
             call.reject("전송할 메시지가 비어 있습니다.");
             return;
         }
+        final JSArray messagesArr = sanitizeLiteRtMessages(rawMessagesArr);
         IO_EXECUTOR.execute(() -> {
+            touchLlamaActivity();
             KoraKeepAliveService.acquireTask(getContext(), "litert_inference");
             try {
                 KoraLiteRtEngine.ChatResult res = liteRtRuntime.chat(systemInstruction, messagesArr, temperature, topP, topK, seed, repeatPenalty, presencePenalty, frequencyPenalty, repeatPenaltyRange, requestId);
+                touchLlamaActivity();
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
                 ret.put("text", res.text);
@@ -23957,11 +24219,14 @@ public class KoraOnDevicePlugin extends Plugin {
                 double topP = Math.max(0.1, Math.min(0.98, body.optDouble("top_p", 0.95)));
                 int topK = Math.max(1, Math.min(128, body.optInt("top_k", 40)));
                 int seed = body.optInt("seed", -1);
+                final String safeSystemInstruction = sanitizeLiteRtJniText(systemInstruction);
+                final JSArray safeMessagesArr = sanitizeLiteRtMessages(messagesArr);
                 final KoraLiteRtEngine.ChatResult res;
                 try {
+                    touchLlamaActivity();
                     res = liteRtRuntime.chat(
-                        systemInstruction,
-                        messagesArr,
+                        safeSystemInstruction,
+                        safeMessagesArr,
                         temperature,
                         topP,
                         topK,
@@ -23972,6 +24237,7 @@ public class KoraOnDevicePlugin extends Plugin {
                         128,
                         "mobile-node-" + System.currentTimeMillis()
                     );
+                    touchLlamaActivity();
                 } catch (Throwable t) {
                     if (t instanceof Exception) throw (Exception) t;
                     throw new Exception(t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName(), t);
@@ -24221,7 +24487,6 @@ public class KoraOnDevicePlugin extends Plugin {
     @PluginMethod
     public void openBatteryOptimizationSettings(PluginCall call) {
         final Context ctx = getContext();
-        final Activity act = getActivity();
         if (ctx == null) {
             call.reject("앱 컨텍스트를 찾을 수 없습니다.");
             return;
@@ -24230,42 +24495,15 @@ public class KoraOnDevicePlugin extends Plugin {
         boolean opened = false;
         String target = "";
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Intent reqIntent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
-                reqIntent.setData(Uri.parse("package:" + pkg));
-                if (act != null) {
-                    act.startActivity(reqIntent);
-                } else {
-                    reqIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    ctx.startActivity(reqIntent);
-                }
-                opened = true;
-                target = "request_ignore_battery_optimizations";
-            }
-        } catch (Throwable ignored) {
-        }
-        if (!opened) {
-            try {
-                Intent listIntent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
-                listIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(listIntent);
-                opened = true;
-                target = "ignore_battery_optimization_settings";
-            } catch (Throwable ignored) {
-            }
-        }
-        if (!opened) {
-            try {
-                Intent detailsIntent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-                detailsIntent.setData(Uri.parse("package:" + pkg));
-                detailsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(detailsIntent);
-                opened = true;
-                target = "application_details_settings";
-            } catch (Throwable t) {
-                call.reject("배터리 설정 화면을 열지 못했습니다: " + t.getMessage());
-                return;
-            }
+            Intent detailsIntent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            detailsIntent.setData(Uri.parse("package:" + pkg));
+            detailsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(detailsIntent);
+            opened = true;
+            target = "application_details_settings";
+        } catch (Throwable t) {
+            call.reject("앱 설정 화면을 열지 못했습니다: " + t.getMessage());
+            return;
         }
         JSObject ret = new JSObject();
         ret.put("ok", opened);
@@ -24987,16 +25225,16 @@ public class KoraOnDevicePlugin extends Plugin {
         Activity act = getActivity();
         boolean preserveAcrossConfigChange = (act != null && !act.isFinishing());
         if (!preserveAcrossConfigChange) {
-            final boolean keepMobileStandby = KoraKeepAliveService.isMobileNodeStandbyActive();
-            if (!keepMobileStandby) {
-                final RonaMobileNodeServer nodeSrv = mobileNodeServer;
-                if (nodeSrv != null) {
-                    try {
-                        nodeSrv.stop();
-                    } catch (Throwable ignored) {
-                    }
+            // Always tear down mobile node standby on app termination.
+            final RonaMobileNodeServer nodeSrv = mobileNodeServer;
+            if (nodeSrv != null) {
+                try {
+                    nodeSrv.stop();
+                } catch (Throwable ignored) {
                 }
             }
+            KoraKeepAliveService.setMobileNodeStandby(appCtx, false, "", null);
+            cancelScheduledIdleEngineSleep();
             final ScheduledExecutorService schedToStop = idleSleepWatchdog;
             idleSleepWatchdog = null;
             if (schedToStop != null) {
@@ -25005,15 +25243,33 @@ public class KoraOnDevicePlugin extends Plugin {
                 } catch (Throwable ignored) {
                 }
             }
-            KoraKeepAliveService.setTaskActive(appCtx, "sd_generation", false);
+            final boolean keepImageGenAlive = KoraKeepAliveService.hasActiveImageGenerationTask() || isSdBusyInternal();
             KoraKeepAliveService.setTaskActive(appCtx, "media_subtitle", false);
             KoraKeepAliveService.setTaskActive(appCtx, "llama_inference", false);
-            KoraKeepAliveService.setTaskActive(appCtx, "js_image_generation", false);
+            if (keepImageGenAlive) {
+                stopSdWhenGenerationCompletes = true;
+                KoraKeepAliveService.setOnImageTasksDrainedOnce(() -> {
+                    stopSdWhenGenerationCompletes = false;
+                    Thread deferredSdCleanup = new Thread(() -> {
+                        synchronized (engineSwitchLock) {
+                            stopSdInternal();
+                        }
+                        KoraKeepAliveService.releaseAllLocksForShutdown();
+                    }, "kora-post-image-cleanup");
+                    deferredSdCleanup.setDaemon(true);
+                    deferredSdCleanup.start();
+                });
+            } else {
+                stopSdWhenGenerationCompletes = false;
+                KoraKeepAliveService.setTaskActive(appCtx, "sd_generation", false);
+                KoraKeepAliveService.setTaskActive(appCtx, "js_image_generation", false);
+            }
             final Process proc = llamaProcess;
             final KoraSherpaVoiceEngine voiceEng = sherpaVoiceEngine;
             sherpaVoiceEngine = null;
             final KoraZonosVoiceEngine zonosEng = zonosVoiceEngine;
             zonosVoiceEngine = null;
+            final boolean excludeSdOnDestroy = keepImageGenAlive;
             Thread cleanupThread = new Thread(() -> {
                 if (voiceEng != null) {
                     try {
@@ -25034,7 +25290,7 @@ public class KoraOnDevicePlugin extends Plugin {
                     } catch (Throwable ignored) {
                     }
                 }
-                ensureAllLocalEnginesUnloadedInternal("handleOnDestroy", appCtx);
+                ensureAllLocalEnginesUnloadedInternal("handleOnDestroy", false, excludeSdOnDestroy, appCtx);
             }, "kora-destroy-cleanup");
             cleanupThread.setDaemon(true);
             cleanupThread.start();

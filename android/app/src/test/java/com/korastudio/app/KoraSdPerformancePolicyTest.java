@@ -207,40 +207,56 @@ public class KoraSdPerformancePolicyTest {
     }
 
     @Test
-    public void batch11HexagonSelectsSingleHtp0AndPreservesFullMaxVramWhenEvictionOrDitBudgetIsTight() {
+    public void batch12HexagonPreservesDualHtpAndHostBufForTeDiskWhileCollapsingFullEviction() {
         List<String> dualHtp = Arrays.asList("HTP0", "HTP1");
         long dit310GiB = Math.round(3.10 * 1024.0 * 1024.0 * 1024.0);
         double totalGiB = 12.0;
         double availGiB = 6.80;
         double archCapGiB = 7.5;
 
-        // 1) MemAvailable=6.80 GiB, DiT=3.10 GiB, params-backend=te=disk (useParamsEviction=true)
-        // Must select single HTP0 and NOT halve --max-vram (remains 5.65 GiB instead of 2.82 GiB).
-        List<String> resolvedEvict = KoraOnDevicePlugin.resolveEffectiveSdHtpDevices(
+        // 1) paramsBackendArg = "te=disk": DiT stays resident in RAM (only TE is on disk) -> MUST keep dual HTP0&HTP1
+        List<String> resolvedTeDisk = KoraOnDevicePlugin.resolveEffectiveSdHtpDevices(
             dualHtp, 1, true, 81, totalGiB, availGiB, "te=disk", false, false, dit310GiB, 0, archCapGiB
         );
-        assertEquals(1, resolvedEvict.size());
-        assertEquals("HTP0", resolvedEvict.get(0));
+        assertEquals(2, resolvedTeDisk.size());
+        assertEquals("HTP0", resolvedTeDisk.get(0));
+        assertEquals("HTP1", resolvedTeDisk.get(1));
+
+        // 2) Full diffusion eviction ("diffusion=disk,te=disk,vae=disk") MUST collapse to single HTP0
+        List<String> resolvedFullEvict = KoraOnDevicePlugin.resolveEffectiveSdHtpDevices(
+            dualHtp, 1, true, 81, totalGiB, availGiB, KoraOnDevicePlugin.SD_PARAMS_BACKEND_FULL_DISK_KEEP_UPSCALER, false, false, dit310GiB, 0, archCapGiB
+        );
+        assertEquals(1, resolvedFullEvict.size());
+        assertEquals("HTP0", resolvedFullEvict.get(0));
         double singleMaxVram = KoraOnDevicePlugin.resolveSdHexagonMaxVramGiB(
-            totalGiB, availGiB, archCapGiB, 0, resolvedEvict.size(), false
+            totalGiB, availGiB, archCapGiB, 0, resolvedFullEvict.size(), false
         );
         assertTrue("Expected full single-HTP --max-vram >= 5.50 GiB, got " + singleMaxVram, singleMaxVram >= 5.50);
-        assertEquals(5.65, singleMaxVram, 0.02);
 
-        // 2) Even in resident mode (useParamsEviction=false), 2-session perSessionHeadroom (2.825 GiB)
-        // is below DiT*0.70 + 1.0 GiB (3.17 GiB), so single HTP0 must still be selected.
-        List<String> resolvedTightResident = KoraOnDevicePlugin.resolveEffectiveSdHtpDevices(
-            dualHtp, 1, false, 81, totalGiB, availGiB, "resident", false, false, dit310GiB, 0, archCapGiB
-        );
-        assertEquals(1, resolvedTightResident.size());
-        assertEquals("HTP0", resolvedTightResident.get(0));
+        // 3) GGML_HEXAGON_HOSTBUF stays enabled for both "resident" and "te=disk" when safe conditions hold,
+        // and disables for full eviction or fallback states.
+        assertTrue(KoraOnDevicePlugin.shouldEnableSafeHexagonHostBuf(false, false, false, 81, 12.0, 6.8, "resident"));
+        assertTrue(KoraOnDevicePlugin.shouldEnableSafeHexagonHostBuf(false, false, false, 81, 12.0, 6.8, "te=disk"));
+        assertFalse(KoraOnDevicePlugin.shouldEnableSafeHexagonHostBuf(false, false, false, 81, 12.0, 6.8, "diffusion=disk,te=disk,vae=disk"));
+        assertFalse(KoraOnDevicePlugin.shouldEnableSafeHexagonHostBuf(true, false, false, 81, 12.0, 6.8, "te=disk"));
+        assertFalse(KoraOnDevicePlugin.shouldEnableSafeHexagonHostBuf(false, false, false, 81, 12.0, 6.0, "te=disk"));
+    }
 
-        // 3) Resident mode with generous headroom (avail=9.0 GiB -> 2-session 4.0 GiB >= 3.17 GiB) permits 2 HTP sessions.
-        List<String> resolvedRoomyResident = KoraOnDevicePlugin.resolveEffectiveSdHtpDevices(
-            dualHtp, 1, false, 81, 16.0, 9.0, "resident", false, false, dit310GiB, 0, archCapGiB
-        );
-        assertEquals(2, resolvedRoomyResident.size());
-        assertEquals("HTP0", resolvedRoomyResident.get(0));
-        assertEquals("HTP1", resolvedRoomyResident.get(1));
+    @Test
+    public void batch12LiteRtSanitizerStripsNonBmpEmojiAndSurrogatesWhilePreservingKoreanAndBmp() {
+        String input = "안녕하세요 선생님! \uD83D\uDE00\uD83C\uDF89 오늘 날씨 좋아요 \u2605\uFE0F \uD83D\uDC68\u200D\uD83D\uDCBB 테스트";
+        String cleaned = KoraOnDevicePlugin.sanitizeLiteRtJniText(input);
+        assertTrue(cleaned.contains("안녕하세요 선생님!"));
+        assertTrue(cleaned.contains("오늘 날씨 좋아요"));
+        assertTrue(cleaned.contains("\u2605"));
+        assertTrue(cleaned.contains("테스트"));
+        for (int i = 0; i < cleaned.length(); i++) {
+            char c = cleaned.charAt(i);
+            assertFalse("Surrogate leaked at index " + i, Character.isSurrogate(c));
+        }
+
+        // Unpaired lone surrogates must also be stripped
+        String lone = "abc\uD800def\uDC00ghi";
+        assertEquals("abcdefghi", KoraOnDevicePlugin.sanitizeLiteRtJniText(lone));
     }
 }

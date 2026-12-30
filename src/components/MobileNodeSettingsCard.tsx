@@ -20,6 +20,7 @@ import {
   fetchMobileNodeStatus,
   fetchPcAudioStatus,
   saveMobileNodeConfig,
+  updatePcAudioConfig,
   type MobileNodeModelItem,
   type MobileNodeStatusResponse,
   type PcAudioStatusResponse,
@@ -176,6 +177,31 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
       await saveMobileNodeConfig(settings, { auxiliary: { mode: target } });
     } catch {
       /* 로컬 상태는 유지 */
+    }
+  };
+
+  const handleToggleVoxCpm2FastCache = async () => {
+    const nextVal = !Boolean(audioStatus?.voxcpm2?.fastCache);
+    setBusy('voxcpm2-cache');
+    setNotice(null);
+    try {
+      const res = await updatePcAudioConfig(settings, { voxcpm2FastCache: nextVal });
+      if (res?.status) {
+        setAudioStatus(res.status);
+      }
+      setNotice({
+        kind: 'ok',
+        text: nextVal
+          ? 'PC VoxCPM2 빠른 응답 캐시를 켰습니다.'
+          : 'PC VoxCPM2 빠른 응답 캐시를 껐습니다.',
+      });
+    } catch (err) {
+      setNotice({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'PC 음성 캐시 설정 변경에 실패했습니다.',
+      });
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -514,6 +540,28 @@ export const MobileNodeSettingsCard: React.FC<MobileNodeSettingsCardProps> = ({
               {audioStatus?.tts?.message || statusError || 'PC 서버 응답을 확인하는 중'}
             </div>
           </div>
+        </div>
+        <div className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] px-3 py-2.5 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[13px] font-semibold text-[var(--kora-text)]">
+              VoxCPM2 빠른 응답 캐시
+            </div>
+            <div className="text-[12px] text-[var(--kora-text-muted)] mt-0.5 leading-snug">
+              음성 프롬프트 캐시를 켜고 여유 그래픽 메모리가 충분할 때 절약 모드를 해제합니다
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={busy === 'voxcpm2-cache'}
+            onClick={() => void handleToggleVoxCpm2FastCache()}
+            className={`min-h-[42px] px-3.5 rounded-xl text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 ${
+              audioStatus?.voxcpm2?.fastCache
+                ? 'kora-btn-primary'
+                : 'kora-btn-glass text-[var(--kora-text)]'
+            }`}
+          >
+            {audioStatus?.voxcpm2?.fastCache ? '켜짐' : '꺼짐'}
+          </button>
         </div>
         <VoiceStudioLauncherCard mode="pc" />
       </div>

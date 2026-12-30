@@ -60,30 +60,39 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/fetch-lockfile-artifacts.mjs
 
-      - name: Cache ARM64 audio.cpp v0.9.9 (Qwen3-TTS) binary
+      - name: Cache ARM64 audio.cpp v0.9.9 (Qwen3-TTS + VoxCPM2) binary
         uses: actions/cache@v4
         with:
-          path: .rona-cache/audiocpp-qwen3
-          key: audiocpp-qwen3-v0.9.9-arm64-${{ hashFiles('scripts/build-audiocpp-qwen3-android.sh') }}
+          path: .audiocpp-cache
+          key: audiocpp-qwen3-voxcpm2-v0.9.9-arm64-v2-${{ hashFiles('scripts/build-audiocpp-qwen3-android.sh') }}
 
-      - name: Build or stage ARM64 audio.cpp v0.9.9 (Qwen3-TTS) libaudiocpp_cli.so
+      - name: Build or stage ARM64 audio.cpp v0.9.9 (Qwen3-TTS + VoxCPM2) libaudiocpp_cli.so
         run: |
           set -euo pipefail
-          CACHE_DIR=".rona-cache/audiocpp-qwen3/arm64-v8a"
+          CACHE_DIR=".audiocpp-cache/arm64-v8a"
           CACHE_SO="${CACHE_DIR}/libaudiocpp_cli.so"
+          NEED_BUILD=0
           if [ ! -f "$CACHE_SO" ]; then
+            NEED_BUILD=1
+          elif ! python3 -c 'import sys; data = open(sys.argv[1], "rb").read(); sys.exit(0 if b"voxcpm2" in data else 1)' "$CACHE_SO"; then
+            echo "WARN: Cached libaudiocpp_cli.so is missing voxcpm2 symbol; invalidating cache and rebuilding."
+            rm -f "$CACHE_SO"
+            NEED_BUILD=1
+          fi
+          if [ "$NEED_BUILD" -eq 1 ]; then
             SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
             NDK_DIR=$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
-            echo "Building libaudiocpp_cli.so (audio.cpp v0.9.9 qwen3_tts) with Android NDK: $NDK_DIR"
+            echo "Building libaudiocpp_cli.so (audio.cpp v0.9.9 qwen3_tts+voxcpm2) with Android NDK: $NDK_DIR"
             sudo apt-get update -qq
             sudo apt-get install -y -qq ninja-build
             ANDROID_NDK_HOME="$NDK_DIR" AUDIO_REF="v0.9.9" bash scripts/build-audiocpp-qwen3-android.sh "$CACHE_DIR"
           else
-            echo "Using cached ARM64 libaudiocpp_cli.so from ${CACHE_SO}"
+            echo "Using verified cached ARM64 libaudiocpp_cli.so (voxcpm2 symbol verified) from ${CACHE_SO}"
           fi
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           cp -f "$CACHE_SO" android/app/src/main/jniLibs/arm64-v8a/libaudiocpp_cli.so
           chmod 755 android/app/src/main/jniLibs/arm64-v8a/libaudiocpp_cli.so
+          python3 -c 'import sys; data = open(sys.argv[1], "rb").read(); assert b"voxcpm2" in data, "voxcpm2 symbol missing in staged libaudiocpp_cli.so"; print("Verified staged libaudiocpp_cli.so contains voxcpm2 symbol (" + str(len(data)) + " bytes)")' android/app/src/main/jniLibs/arm64-v8a/libaudiocpp_cli.so
           ls -lh android/app/src/main/jniLibs/arm64-v8a/libaudiocpp_cli.so
 
       - name: Install dependencies (with verified local @rona/* packages)

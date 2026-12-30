@@ -121,10 +121,10 @@ describe('Batch 11-C: VoxCPM2 standalone fallback, Hexagon diagnostics & relaxat
     assert.ok(htpStart >= 0 && htpEnd > htpStart);
     const htpBody = javaSrc.slice(htpStart, htpEnd);
 
-    // Preserves useParamsEviction single-HTP0 guard
+    // Preserves full eviction single-HTP0 guard while keeping dual HTP0&HTP1 for te=disk
     assert.match(
       htpBody,
-      /else if \(useParamsEviction\)\s*\{[\s\S]*?selected\s*=\s*Collections\.singletonList\(requestedList\.get\(0\)\);[\s\S]*?single_htp0:useParamsEviction/
+      /else if \(blocksMultiHtpEviction\)\s*\{[\s\S]*?selected\s*=\s*Collections\.singletonList\(requestedList\.get\(0\)\);[\s\S]*?single_htp0:useParamsEviction/
     );
     // Preserves fallback single-HTP0 guards
     assert.match(htpBody, /else if \(hexagonTuningFallback\)/);

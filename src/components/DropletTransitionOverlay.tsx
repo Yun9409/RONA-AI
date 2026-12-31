@@ -14,18 +14,18 @@ interface DropletTransitionOverlayProps {
   event: DropletLaunchEvent | null;
 }
 
-export const WAVEFRONT_REVEAL_MS = 480;
-export const WAVEFRONT_EXIT_MS = 420;
+export const WAVEFRONT_REVEAL_MS = 560;
+export const WAVEFRONT_EXIT_MS = 480;
 export const WAVEFRONT_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 export const WAVEFRONT_FALLBACK_HOME_FADE_MS = 140;
-export const WAVEFRONT_SAFETY_FALLBACK_MS = 760;
-export const DROPLET_RIPPLE_CLEANUP_MS = 680;
+export const WAVEFRONT_SAFETY_FALLBACK_MS = 860;
+export const DROPLET_RIPPLE_CLEANUP_MS = 780;
 /** GPU-friendly fixed base texture size (<= 512px) expanded exclusively via transform: scale3d() */
 export const DROPLET_BASE_RING_PX = 512;
 export const WAVEFRONT_TRAIL_DELAY_MS = 55;
 export const WAVEFRONT_TRAIL_SCALE_RATIO = 0.86;
-/** Bright wavefront crest sits at 97.5% of the fixed 512px ring radius (249.6px) */
-const WAVEFRONT_CREST_RADIUS_RATIO = 0.4875;
+/** Bright wavefront crest sits at 93% of the fixed 512px ring radius (238.08px, circle closest-side) */
+const WAVEFRONT_CREST_RADIUS_RATIO = 0.465;
 
 /**
  * Computes exact wavefront radius from touch coordinates (x, y) to the farthest viewport corner.
@@ -59,7 +59,7 @@ const GPU_RIPPLE_RINGS = [
     scaleMultiplier: 1.04,
     peak: 0.72,
     gradient: (accent: string) =>
-      `radial-gradient(circle, transparent 88.5%, ${accent}2E 93%, rgba(255,255,255,0.68) 97%, ${accent}4C 99%, transparent 100%)`,
+      `radial-gradient(circle closest-side, transparent 88.5%, ${accent}2E 93%, rgba(255,255,255,0.68) 97%, ${accent}4C 99%, transparent 100%)`,
   },
   {
     id: 'mid',
@@ -68,7 +68,7 @@ const GPU_RIPPLE_RINGS = [
     scaleMultiplier: 0.84,
     peak: 0.44,
     gradient: (accent: string) =>
-      `radial-gradient(circle, transparent 84%, ${accent}22 90%, rgba(255,255,255,0.44) 95.5%, ${accent}30 98.2%, transparent 100%)`,
+      `radial-gradient(circle closest-side, transparent 84%, ${accent}22 90%, rgba(255,255,255,0.44) 95.5%, ${accent}30 98.2%, transparent 100%)`,
   },
   {
     id: 'trail',
@@ -77,7 +77,7 @@ const GPU_RIPPLE_RINGS = [
     scaleMultiplier: 0.62,
     peak: 0.28,
     gradient: (accent: string) =>
-      `radial-gradient(circle, transparent 80%, ${accent}18 88%, rgba(255,255,255,0.32) 94.5%, ${accent}24 98%, transparent 100%)`,
+      `radial-gradient(circle closest-side, transparent 80%, ${accent}18 88%, rgba(255,255,255,0.32) 94.5%, ${accent}24 98%, transparent 100%)`,
   },
 ] as const;
 
@@ -114,7 +114,7 @@ export const DropletTransitionOverlay: React.FC<DropletTransitionOverlayProps> =
             width: baseSize,
             height: baseSize,
             opacity: 1,
-            background: `radial-gradient(circle, transparent 87%, ${event.accent}24 92.5%, rgba(255,255,255,0.86) 97.2%, ${event.accent}68 99.2%, transparent 100%)`,
+            background: `radial-gradient(circle closest-side, transparent 78%, ${event.accent}42 86%, rgba(255,255,255,0.92) 93%, ${event.accent}CC 97.5%, transparent 100%)`,
           }}
         />
         <div
@@ -130,7 +130,7 @@ export const DropletTransitionOverlay: React.FC<DropletTransitionOverlayProps> =
             width: baseSize,
             height: baseSize,
             opacity: 1,
-            background: `radial-gradient(circle, transparent 81%, ${event.accent}1C 89%, rgba(255,255,255,0.42) 95.5%, ${event.accent}34 98.4%, transparent 100%)`,
+            background: `radial-gradient(circle closest-side, transparent 70%, ${event.accent}30 81%, rgba(255,255,255,0.62) 90%, ${event.accent}78 96%, transparent 100%)`,
           }}
         />
       </>

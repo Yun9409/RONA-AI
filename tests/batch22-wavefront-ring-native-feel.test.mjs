@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url';
 import {
   computeWavefrontRingTargetScale,
   DROPLET_BASE_RING_PX,
+  DROPLET_RIPPLE_CLEANUP_MS,
   WAVEFRONT_EASING,
   WAVEFRONT_EXIT_MS,
   WAVEFRONT_REVEAL_MS,
+  WAVEFRONT_SAFETY_FALLBACK_MS,
   WAVEFRONT_TRAIL_DELAY_MS,
   WAVEFRONT_TRAIL_SCALE_RATIO,
 } from '../src/components/DropletTransitionOverlay.tsx';
@@ -22,16 +24,16 @@ function readNorm(relPath) {
 }
 
 describe('Batch 22: Wavefront 2-Layer GPU Ring Restoration, Native Feel & Gallery QA Fixes', () => {
-  it('1) Bumps RONA-AI to v1.0.408 / versionCode 508 and preserves protected engine versions', () => {
+  it('1) Bumps RONA-AI to v1.0.409 / versionCode 509 and preserves protected engine versions', () => {
     const pkg = JSON.parse(readNorm('package.json'));
     const lockPkg = JSON.parse(readNorm('package-lock.json'));
-    assert.equal(pkg.version, '1.0.408');
-    assert.equal(lockPkg.version, '1.0.408');
-    assert.equal(lockPkg.packages[''].version, '1.0.408');
+    assert.equal(pkg.version, '1.0.409');
+    assert.equal(lockPkg.version, '1.0.409');
+    assert.equal(lockPkg.packages[''].version, '1.0.409');
 
     const gradle = readNorm('android/app/build.gradle');
-    assert.match(gradle, /koraVersionCode'\)\s*\?:\s*'508'/);
-    assert.match(gradle, /koraVersionName'\)\s*\?:\s*'1\.0\.408'/);
+    assert.match(gradle, /koraVersionCode'\)\s*\?:\s*'509'/);
+    assert.match(gradle, /koraVersionName'\)\s*\?:\s*'1\.0\.409'/);
 
     const lock = JSON.parse(readNorm('rona-artifacts.lock.json'));
     assert.equal(lock.artifacts['rona-engine-sdcpp']?.version, '1.0.6');
@@ -39,16 +41,29 @@ describe('Batch 22: Wavefront 2-Layer GPU Ring Restoration, Native Feel & Galler
     assert.ok(gradle.includes('com.rona:rona-engine-mlkit-genai:1.0.1'));
   });
 
-  it('2) Captures primary & trail wavefront rings at opacity: 1 and animates ::view-transition-new pseudos directly without altering root clipPath', () => {
+  it('2) Captures primary & trail wavefront rings at opacity: 1 with closest-side gradients and animates ::view-transition-new pseudos directly without altering root clipPath', () => {
     assert.equal(DROPLET_BASE_RING_PX, 512);
-    assert.equal(WAVEFRONT_REVEAL_MS, 480);
-    assert.equal(WAVEFRONT_EXIT_MS, 420);
+    assert.equal(WAVEFRONT_REVEAL_MS, 560);
+    assert.equal(WAVEFRONT_EXIT_MS, 480);
+    assert.equal(WAVEFRONT_SAFETY_FALLBACK_MS, 860);
+    assert.equal(DROPLET_RIPPLE_CLEANUP_MS, 780);
     assert.equal(WAVEFRONT_EASING, 'cubic-bezier(0.22, 1, 0.36, 1)');
     assert.equal(WAVEFRONT_TRAIL_DELAY_MS, 55);
     assert.equal(WAVEFRONT_TRAIL_SCALE_RATIO, 0.86);
-    assert.ok(computeWavefrontRingTargetScale(600) > 2.3);
+    assert.equal(computeWavefrontRingTargetScale(238.08), 1);
+    assert.ok(computeWavefrontRingTargetScale(600) > 2.5);
 
     const overlaySrc = readNorm('src/components/DropletTransitionOverlay.tsx');
+    assert.ok(overlaySrc.includes('const WAVEFRONT_CREST_RADIUS_RATIO = 0.465;'));
+
+    const fallbackRingsStart = overlaySrc.indexOf('const GPU_RIPPLE_RINGS = [');
+    const fallbackRingsEnd = overlaySrc.indexOf('] as const;', fallbackRingsStart);
+    assert.ok(fallbackRingsStart > 0 && fallbackRingsEnd > fallbackRingsStart);
+    const fallbackRingsBlock = overlaySrc.slice(fallbackRingsStart, fallbackRingsEnd);
+    const fallbackClosestSideMatches = fallbackRingsBlock.match(/radial-gradient\(circle closest-side,/g) || [];
+    assert.equal(fallbackClosestSideMatches.length, 3, 'all 3 GPU_RIPPLE_RINGS fallback rings must use radial-gradient(circle closest-side,)');
+    assert.equal(fallbackRingsBlock.includes('radial-gradient(circle,'), false, 'GPU_RIPPLE_RINGS must not use farthest-corner default radial-gradient(circle,)');
+
     const vtBlockStart = overlaySrc.indexOf("if (event.mode === 'view-transition')");
     const vtBlockEnd = overlaySrc.indexOf('const baseTargetScale', vtBlockStart);
     assert.ok(vtBlockStart > 0 && vtBlockEnd > vtBlockStart);
@@ -60,6 +75,15 @@ describe('Batch 22: Wavefront 2-Layer GPU Ring Restoration, Native Feel & Galler
     assert.ok(vtBlock.includes('const top = event.y - half;'));
     assert.ok(vtBlock.includes('opacity: 1,'));
     assert.equal(vtBlock.includes('opacity: 0'), false, 'view-transition rings must capture at opacity: 1');
+    const vtClosestSideMatches = vtBlock.match(/radial-gradient\(circle closest-side,/g) || [];
+    assert.equal(vtClosestSideMatches.length, 2, 'primary & trail view-transition rings must use radial-gradient(circle closest-side,)');
+    assert.equal(vtBlock.includes('radial-gradient(circle,'), false, 'view-transition rings must not use farthest-corner default radial-gradient(circle,)');
+    assert.ok(
+      vtBlock.includes('radial-gradient(circle closest-side, transparent 78%, ${event.accent}42 86%, rgba(255,255,255,0.92) 93%, ${event.accent}CC 97.5%, transparent 100%)')
+    );
+    assert.ok(
+      vtBlock.includes('radial-gradient(circle closest-side, transparent 70%, ${event.accent}30 81%, rgba(255,255,255,0.62) 90%, ${event.accent}78 96%, transparent 100%)')
+    );
 
     const css = readNorm('src/index.css');
     assert.ok(css.includes('view-transition-name: kora-wavefront-ring;'));
@@ -81,8 +105,8 @@ describe('Batch 22: Wavefront 2-Layer GPU Ring Restoration, Native Feel & Galler
     assert.ok(appSrc.includes("pseudoElement: '::view-transition-new(kora-wavefront-ring)'"));
     assert.ok(appSrc.includes("pseudoElement: '::view-transition-new(kora-wavefront-trail)'"));
     assert.ok(appSrc.includes("scale3d(0.04, 0.04, 1)"));
-    assert.ok(appSrc.includes('opacity: [0.96, 0.72, 0]'));
-    assert.ok(appSrc.includes('offset: [0, 0.65, 1]'));
+    assert.ok(appSrc.includes('opacity: [1, 0.82, 0]'));
+    assert.ok(appSrc.includes('offset: [0, 0.68, 1]'));
     assert.ok(appSrc.includes('delay: 55'));
     assert.ok(appSrc.includes('targetScale * 0.86'));
     assert.ok(appSrc.includes('opacity: [0, 0.56, 0]'));

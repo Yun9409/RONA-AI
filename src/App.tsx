@@ -753,8 +753,8 @@ function animateWavefrontSyncRings(
       );
       rootEl.animate(
         {
-          opacity: [0.96, 0.72, 0],
-          offset: [0, 0.65, 1],
+          opacity: [1, 0.82, 0],
+          offset: [0, 0.68, 1],
         },
         {
           duration: durationMs,

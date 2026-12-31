@@ -115,11 +115,11 @@ export const ProfileEditView: React.FC<ProfileEditViewProps> = ({
   return (
     <div className="h-full flex flex-col overflow-hidden">
       <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
-        <div className="max-w-2xl md:max-w-none w-full mx-auto h-13 px-4 sm:px-6 md:px-8 flex items-center gap-2">
+        <div className="max-w-2xl md:max-w-none w-full mx-auto h-13 px-4 md:px-8 flex items-center gap-2">
           <button
             type="button"
             onClick={onBack}
-            className="min-h-[44px] min-w-[44px] -ml-2 rounded-xl flex items-center justify-center text-[var(--kora-text)] hover:bg-[var(--kora-surface-2)]"
+            className="touch-target w-11 h-11 min-w-[44px] min-h-[44px] -ml-2 rounded-xl flex items-center justify-center text-[var(--kora-text)] hover:bg-black/[0.06] dark:hover:bg-white/10 shrink-0"
             aria-label="페르소나로 돌아가기"
           >
             <ArrowLeft className="w-5 h-5" />

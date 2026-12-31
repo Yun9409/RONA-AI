@@ -29,7 +29,8 @@ export type RonaPermission =
   | 'group_chat'
   | 'presets'
   | 'device_sync'
-  | 'asset_studio';
+  | 'asset_studio'
+  | 'net.proxy';
 
 export type RonaExtensionPermission = RonaPermission;
 
@@ -192,7 +193,71 @@ export interface RonaLlmChatRequest {
   messages: RonaLlmMessage[];
   runtime?: 'auto' | 'llama' | 'litert' | 'aicore' | 'api' | 'server';
   jsonSchema?: Record<string, unknown>;
+  temperature?: number;
+  maxTokens?: number;
+  timeoutMs?: number;
+  stop?: string[];
+  modelId?: string;
   signal?: AbortSignal;
+}
+
+export interface RonaLlmStatusSnapshot {
+  busy: 'llm' | 'images' | null;
+  activeCount: number;
+  runtime: string;
+  model: string;
+  modelId?: string;
+  pcServerConnected?: boolean;
+}
+
+export interface RonaNetFetchRequest {
+  url: string;
+  method?: 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  headers?: Record<string, string>;
+  body?: string;
+  timeoutMs?: number;
+  expectBinary?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface RonaNetFetchResponse {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  contentType: string;
+  headers: Record<string, string>;
+  text?: string;
+  base64?: string;
+  isBinary: boolean;
+  via?: 'desktop_ipc' | 'pc_server' | 'host_fetch';
+  error?: string;
+}
+
+export interface RonaStorageQueryPrefixOptions {
+  limit?: number;
+  offset?: number;
+  scope?: 'app' | 'shared';
+}
+
+export interface RonaStorageQueryPrefixItem<T = unknown> {
+  key: string;
+  value: T;
+  updatedAt: string;
+}
+
+export interface RonaStorageQueryPrefixResult<T = unknown> {
+  items: RonaStorageQueryPrefixItem<T>[];
+  total: number;
+  hasMore: boolean;
+  offset: number;
+  limit: number;
+}
+
+export interface RonaStorageBlobResult {
+  dataBase64: string;
+  dataBuffer?: ArrayBuffer;
+  byteLength?: number;
+  mimeType: string;
 }
 
 export interface RonaLlmChatResponse {
@@ -1844,6 +1909,10 @@ export interface RonaSdk {
     stream: (req: RonaLlmChatRequest) => RonaLlmStreamHandle;
     vision: (req: RonaLlmVisionRequest) => Promise<RonaLlmChatResponse>;
     abort: (requestId?: string) => Promise<void>;
+    getStatus: () => Promise<RonaLlmStatusSnapshot>;
+  };
+  net?: {
+    fetch: (req: RonaNetFetchRequest) => Promise<RonaNetFetchResponse>;
   };
   images: {
     generate: (req: RonaImageGenerateRequest) => Promise<RonaImageGenerateResponse>;
@@ -2373,13 +2442,17 @@ export interface RonaSdk {
     set: (key: string, value: unknown, opts?: RonaStorageOptions) => Promise<void>;
     remove: (key: string, opts?: RonaStorageOptions) => Promise<void>;
     keys: (opts?: RonaStorageOptions) => Promise<string[]>;
+    queryPrefix: <T = unknown>(
+      prefix: string,
+      opts?: RonaStorageQueryPrefixOptions
+    ) => Promise<RonaStorageQueryPrefixResult<T>>;
     getBlob: (
       key: string,
       opts?: RonaStorageOptions
-    ) => Promise<{ dataBase64: string; mimeType: string } | null>;
+    ) => Promise<RonaStorageBlobResult | null>;
     setBlob: (
       key: string,
-      dataBase64: string,
+      data: string | ArrayBuffer | Uint8Array | Blob,
       mimeType?: string,
       opts?: RonaStorageOptions
     ) => Promise<void>;

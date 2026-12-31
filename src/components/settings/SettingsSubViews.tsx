@@ -117,9 +117,9 @@ export const ThemeGeneralSettingsView: React.FC<{
             type="button"
             onClick={onBack}
             aria-label="설정으로 돌아가기"
-            className="w-8 h-8 -ml-1 rounded-lg hover:bg-black/[0.06] dark:hover:bg-white/10 flex items-center justify-center text-[var(--kora-text)] shrink-0"
+            className="touch-target w-11 h-11 min-w-[44px] min-h-[44px] -ml-2 rounded-xl hover:bg-black/[0.06] dark:hover:bg-white/10 flex items-center justify-center text-[var(--kora-text)] shrink-0"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowLeft className="w-5 h-5" />
           </button>
           )}
           <h1 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">
@@ -296,9 +296,9 @@ export const ChatStyleSettingsView: React.FC<{
               type="button"
               onClick={onBack}
               aria-label="설정으로 돌아가기"
-              className="w-8 h-8 -ml-1 rounded-lg hover:bg-black/[0.06] dark:hover:bg-white/10 flex items-center justify-center text-[var(--kora-text)] shrink-0"
+              className="touch-target w-11 h-11 min-w-[44px] min-h-[44px] -ml-2 rounded-xl hover:bg-black/[0.06] dark:hover:bg-white/10 flex items-center justify-center text-[var(--kora-text)] shrink-0"
             >
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-5 h-5" />
             </button>
             )}
             <h1 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">
@@ -1140,9 +1140,9 @@ export const DataBackupUpdateSettingsView: React.FC<{
               type="button"
               onClick={onBack}
               aria-label="설정으로 돌아가기"
-              className="w-8 h-8 -ml-1 rounded-lg hover:bg-black/[0.06] dark:hover:bg-white/10 flex items-center justify-center text-[var(--kora-text)] shrink-0"
+              className="touch-target w-11 h-11 min-w-[44px] min-h-[44px] -ml-2 rounded-xl hover:bg-black/[0.06] dark:hover:bg-white/10 flex items-center justify-center text-[var(--kora-text)] shrink-0"
             >
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-5 h-5" />
             </button>
             )}
             <h1 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">

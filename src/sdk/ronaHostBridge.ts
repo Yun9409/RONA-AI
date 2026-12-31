@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { getNativeWebViewFetch, sanitizeBearerToken } from '@rona/core-ai';
 import { DEFAULT_IMAGE_PREFIX_PRESETS } from '../data/defaults';
 import {
   loadActiveKoreanTagDictionary,
@@ -95,10 +96,15 @@ import {
   type SdVaultCategory,
 } from '../utils/nativeBridge';
 import {
+  getLocalEngineActivitySnapshot,
   runWithImageBackendLifecycle,
   runWithLocalLlmLifecycle,
 } from '../utils/onDeviceLifecycle';
-import { normalizeSdPerModelKey, sanitizeHiresUpscalerModelStem } from '../utils/pcServerRouting';
+import {
+  normalizeSdPerModelKey,
+  resolveLocalExecutionModelLabel,
+  sanitizeHiresUpscalerModelStem,
+} from '../utils/pcServerRouting';
 import {
   deleteWebRpgMakerGame,
   loadRpgMakerLibrary,
@@ -154,6 +160,7 @@ import {
   hasPcServerConfigured,
   isPcServerFeatureEnabled,
   isPcServerImage,
+  isPcServerLlm,
   isPcServerSageAttentionEnabled,
   normalizePcServerAttnMode,
   normalizePcServerSettingsPatch,
@@ -195,7 +202,9 @@ import {
   normalizeExtensionRelativePath,
   ronaStorageGet,
   ronaStorageGetBlob,
+  ronaStorageGetBlobBinary,
   ronaStorageKeys,
+  ronaStorageQueryPrefix,
   ronaStorageRemove,
   ronaStorageSet,
   ronaStorageSetBlob,
@@ -207,6 +216,9 @@ import {
   RONA_SDK_VERSION,
   type RonaBridgeImageGenerationSnapshot,
   type RonaGalleryItem,
+  type RonaLlmStatusSnapshot,
+  type RonaNetFetchRequest,
+  type RonaNetFetchResponse,
   type RonaServerModelItem,
   type RonaGameEntry,
   type RonaMemoryEntry,
@@ -349,6 +361,7 @@ const ALL_CAPABILITIES: RonaPermission[] = [
   'presets',
   'device_sync',
   'asset_studio',
+  'net.proxy',
 ];
 
 const HOST_PRIVATE_MEDIA_SETTINGS_PACK = '__rona_host_media__';
@@ -376,6 +389,7 @@ export function resolveRequiredPermissionsForRpc(
     return params?.scope === 'shared' ? ['storage.shared'] : null;
   }
   if (m.startsWith('llm.')) return ['llm'];
+  if (m.startsWith('net.')) return ['net.proxy'];
   if (m.startsWith('images.')) return ['images'];
   if (m.startsWith('videos.')) return ['videos'];
   if (m.startsWith('gallery.')) return ['gallery'];
@@ -452,6 +466,373 @@ function resolveRuntimeOverride(base: EngineSettings, runtime?: unknown): Engine
   };
   const mapped = map[runtime];
   return mapped ? { ...base, activeLlmRuntime: mapped, pcServerLlmActive: false } : base;
+}
+
+/**
+ * Applies optional per-request SDK LLM parameters (`runtime`, `temperature`, `maxTokens`,
+ * `timeoutMs`, `stop`, `modelId`) while preserving host defaults for any omitted fields.
+ */
+export function applyRonaLlmRequestOverrides(
+  base: EngineSettings,
+  params: Record<string, unknown>,
+  models?: ReadonlyArray<Pick<LocalModel, 'id' | 'name'>>
+): EngineSettings {
+  let eff = resolveRuntimeOverride(base, params.runtime);
+  const patch: Partial<EngineSettings> = {};
+  let hasPatch = false;
+  const setPatch = <K extends keyof EngineSettings>(key: K, val: EngineSettings[K]) => {
+    patch[key] = val;
+    hasPatch = true;
+  };
+
+  if (typeof params.temperature === 'number' && Number.isFinite(params.temperature)) {
+    setPatch('temperature', Math.max(0, Math.min(2, params.temperature)));
+  }
+  if (typeof params.maxTokens === 'number' && Number.isFinite(params.maxTokens) && params.maxTokens > 0) {
+    setPatch('maxTokens', Math.max(16, Math.min(32768, Math.round(params.maxTokens))));
+  }
+  if (typeof params.timeoutMs === 'number' && Number.isFinite(params.timeoutMs) && params.timeoutMs > 0) {
+    setPatch('requestTimeoutSec', Math.max(5, Math.min(600, Math.round(params.timeoutMs / 1000))));
+  }
+  if (Array.isArray(params.stop)) {
+    const stops = params.stop
+      .filter((s): s is string => typeof s === 'string' && s.length > 0)
+      .slice(0, 16);
+    setPatch('stopStrings', stops.join('\n'));
+  }
+  if (typeof params.modelId === 'string' && params.modelId.trim()) {
+    const reqModelId = params.modelId.trim();
+    if (isPcServerLlm(eff)) {
+      setPatch('pcServerLlmModelId', reqModelId);
+    } else if (eff.activeLlmRuntime === 'api') {
+      setPatch('llmModelName', reqModelId);
+    } else {
+      const matched = models?.find((m) => m.id === reqModelId || m.name === reqModelId);
+      setPatch('activeLocalModelId', matched ? matched.id : reqModelId);
+    }
+  }
+  if (hasPatch) {
+    eff = { ...eff, ...patch };
+  }
+  return eff;
+}
+
+const NET_PROXY_ALLOWED_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
+const NET_PROXY_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const NET_PROXY_DEFAULT_TIMEOUT_MS = 30000;
+const NET_PROXY_MAX_TIMEOUT_MS = 120000;
+const NET_PROXY_MAX_REDIRECTS = 3;
+const NET_PROXY_FORBIDDEN_REQ_HEADERS = new Set([
+  'host',
+  'connection',
+  'content-length',
+  'transfer-encoding',
+  'upgrade',
+  'proxy-authorization',
+  'proxy-connection',
+]);
+
+function isPrivateOrReservedIpv4(ip: string): boolean {
+  const parts = ip.split('.').map((p) => Number(p));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  if (parts[0] === 0 || parts[0] === 10 || parts[0] === 127) return true;
+  if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true;
+  if (parts[0] === 169 && parts[1] === 254) return true;
+  if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+  if (parts[0] === 192 && parts[1] === 168) return true;
+  if (parts[0] === 192 && parts[1] === 0 && (parts[2] === 0 || parts[2] === 2)) return true;
+  if (parts[0] === 198 && (parts[1] === 18 || parts[1] === 19)) return true;
+  if (parts[0] >= 224) return true;
+  return false;
+}
+
+function isBlockedNetProxyHostname(hostname: string): boolean {
+  const clean = String(hostname || '')
+    .trim()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '')
+    .toLowerCase();
+  if (!clean) return true;
+  if (
+    clean === 'localhost' ||
+    clean === 'localhost.localdomain' ||
+    clean === 'metadata' ||
+    clean === 'metadata.google.internal' ||
+    clean === 'host.docker.internal' ||
+    clean === 'gateway.docker.internal' ||
+    clean.endsWith('.localhost') ||
+    clean.endsWith('.local') ||
+    clean.endsWith('.internal') ||
+    clean.endsWith('.home.arpa') ||
+    clean.endsWith('.localdomain')
+  ) {
+    return true;
+  }
+  if (/^\d+$/.test(clean) || /^0x[0-9a-f]+$/i.test(clean)) {
+    return true;
+  }
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(clean)) {
+    return isPrivateOrReservedIpv4(clean);
+  }
+  if (clean.includes(':')) {
+    if (
+      clean === '::' ||
+      clean === '::1' ||
+      /^0+:0+:0+:0+:0+:0+:0+:[01]$/.test(clean) ||
+      clean.startsWith('fc') ||
+      clean.startsWith('fd') ||
+      /^fe[89ab][0-9a-f]?:/i.test(clean) ||
+      clean.startsWith('ff')
+    ) {
+      return true;
+    }
+    const v4MappedDotted = clean.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+    if (v4MappedDotted) {
+      return isPrivateOrReservedIpv4(v4MappedDotted[1]);
+    }
+    const v4MappedHex = clean.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+    if (v4MappedHex) {
+      const hi = parseInt(v4MappedHex[1], 16);
+      const lo = parseInt(v4MappedHex[2], 16);
+      const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+      return isPrivateOrReservedIpv4(ipv4);
+    }
+  }
+  return false;
+}
+
+export function validateNetProxyTargetUrl(rawUrl: string): {
+  ok: boolean;
+  parsed?: URL;
+  reason?: string;
+} {
+  let parsed: URL;
+  try {
+    parsed = new URL(String(rawUrl || '').trim());
+  } catch {
+    return { ok: false, reason: '올바른 URL 형식이 아닙니다.' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, reason: 'http 또는 https 주소만 요청할 수 있습니다.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, reason: 'URL에 인증 정보를 직접 포함할 수 없습니다.' };
+  }
+  if (isBlockedNetProxyHostname(parsed.hostname)) {
+    return { ok: false, reason: '내부 사설망 및 민감 호스트 주소는 차단되었습니다.' };
+  }
+  return { ok: true, parsed };
+}
+
+function sanitizeNetProxyHeaders(raw?: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = String(k || '').trim();
+    if (!key || NET_PROXY_FORBIDDEN_REQ_HEADERS.has(key.toLowerCase())) continue;
+    if (typeof v === 'string') out[key] = v;
+    else if (typeof v === 'number' || typeof v === 'boolean') out[key] = String(v);
+  }
+  return out;
+}
+
+export async function executeRonaNetProxyFetch(
+  settings: EngineSettings,
+  req: RonaNetFetchRequest,
+  outerSignal?: AbortSignal
+): Promise<RonaNetFetchResponse> {
+  const checked = validateNetProxyTargetUrl(req?.url);
+  if (!checked.ok || !checked.parsed) {
+    throw new Error(checked.reason || '허용되지 않은 외부 요청 주소입니다.');
+  }
+  const method = String(req.method || 'GET').toUpperCase();
+  if (!NET_PROXY_ALLOWED_METHODS.has(method)) {
+    throw new Error(`지원하지 않는 HTTP 메서드입니다: ${method}`);
+  }
+  const headers = sanitizeNetProxyHeaders(req.headers);
+  const body =
+    method !== 'GET' && method !== 'HEAD' && typeof req.body === 'string'
+      ? req.body
+      : undefined;
+  const rawTimeout = Number(req.timeoutMs);
+  const timeoutMs =
+    Number.isFinite(rawTimeout) && rawTimeout > 0
+      ? Math.max(1000, Math.min(NET_PROXY_MAX_TIMEOUT_MS, Math.round(rawTimeout)))
+      : NET_PROXY_DEFAULT_TIMEOUT_MS;
+  const expectBinary = Boolean(req.expectBinary);
+
+  // 1) Electron Desktop IPC (runs executeExternalHttpFetch in main process for allowlisted HTTPS domains)
+  const desktopBridge = getDesktopBridge();
+  if (
+    desktopBridge?.httpFetch &&
+    checked.parsed.protocol === 'https:' &&
+    (method === 'GET' || method === 'HEAD' || method === 'POST')
+  ) {
+    try {
+      const ipcRes = await desktopBridge.httpFetch({
+        url: checked.parsed.toString(),
+        method,
+        headers,
+        body,
+        timeoutMs,
+        expectBinary,
+      });
+      if (ipcRes && (ipcRes.status > 0 || ipcRes.ok)) {
+        const isDomainBlockedByAllowlist =
+          ipcRes.status === 403 &&
+          typeof ipcRes.error === 'string' &&
+          ipcRes.error.includes('허용되지 않은 외부 도메인');
+        if (!isDomainBlockedByAllowlist) {
+          return { ...ipcRes, via: 'desktop_ipc' };
+        }
+      }
+    } catch {
+      // Fall through to PC server or host fetch
+    }
+  }
+
+  // 2) Connected PC Server `/api/hub/proxy` (delegates to existing `executeExternalHttpFetch`)
+  if (
+    hasPcServerConfigured(settings) &&
+    checked.parsed.protocol === 'https:' &&
+    (method === 'GET' || method === 'HEAD' || method === 'POST')
+  ) {
+    const base = resolvePcServerBase(settings);
+    if (base) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs + 3000);
+      const onOuterAbort = () => ctrl.abort();
+      if (outerSignal) {
+        if (outerSignal.aborted) ctrl.abort();
+        else outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+      }
+      try {
+        const doFetch: typeof fetch = getNativeWebViewFetch() || fetch;
+        const proxyHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+        const desktopBinding = isDesktopApp() ? getDesktopLoopbackServerBinding() : null;
+        const token = sanitizeBearerToken(desktopBinding?.authToken || settings.pcServerAccessToken);
+        if (token) proxyHeaders.Authorization = `Bearer ${token}`;
+        const proxyRes = await doFetch(`${base}/api/hub/proxy`, {
+          method: 'POST',
+          headers: proxyHeaders,
+          body: JSON.stringify({
+            url: checked.parsed.toString(),
+            method,
+            headers,
+            body,
+            timeoutMs,
+            expectBinary,
+          }),
+          signal: ctrl.signal,
+        });
+        const parsedJson = (await proxyRes.json().catch(() => null)) as RonaNetFetchResponse | null;
+        if (parsedJson && typeof parsedJson.status === 'number') {
+          const isDomainBlockedByAllowlist =
+            parsedJson.status === 403 &&
+            typeof parsedJson.error === 'string' &&
+            parsedJson.error.includes('허용되지 않은 외부 도메인');
+          if (!isDomainBlockedByAllowlist) {
+            return { ...parsedJson, via: 'pc_server' };
+          }
+        }
+      } catch {
+        // Fall back to direct host fetch
+      } finally {
+        clearTimeout(timer);
+        if (outerSignal) outerSignal.removeEventListener('abort', onOuterAbort);
+      }
+    }
+  }
+
+  // 3) Direct Host Fetch (with SSRF redirect validation + strict timeout guard)
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const onOuterAbort = () => ctrl.abort();
+  if (outerSignal) {
+    if (outerSignal.aborted) ctrl.abort();
+    else outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+  }
+  try {
+    const doFetch: typeof fetch = getNativeWebViewFetch() || fetch;
+    let currentUrl = checked.parsed.toString();
+    let res: Response | null = null;
+    for (let hop = 0; hop <= NET_PROXY_MAX_REDIRECTS; hop++) {
+      res = await doFetch(currentUrl, {
+        method,
+        headers,
+        body,
+        redirect: 'manual',
+        signal: ctrl.signal,
+      });
+      const loc = res.headers.get('location');
+      if (loc && res.status >= 300 && res.status < 400 && hop < NET_PROXY_MAX_REDIRECTS) {
+        const nextUrl = new URL(loc, currentUrl).toString();
+        const nextCheck = validateNetProxyTargetUrl(nextUrl);
+        if (!nextCheck.ok) {
+          throw new Error(nextCheck.reason || '리다이렉트 대상 주소가 차단되었습니다.');
+        }
+        currentUrl = nextCheck.parsed!.toString();
+        continue;
+      }
+      break;
+    }
+    if (!res) {
+      throw new Error('외부 HTTP 요청 응답을 받지 못했습니다.');
+    }
+    const respHeaders: Record<string, string> = {};
+    res.headers.forEach((v, k) => {
+      respHeaders[k.toLowerCase()] = v;
+    });
+    const contentType = respHeaders['content-type'] || '';
+    const isBinary =
+      expectBinary ||
+      /^(image|audio|video)\//i.test(contentType) ||
+      /application\/(octet-stream|zip|pdf)/i.test(contentType);
+
+    if (method === 'HEAD') {
+      return {
+        ok: res.ok,
+        status: res.status,
+        statusText: res.statusText || '',
+        contentType,
+        headers: respHeaders,
+        text: '',
+        isBinary: false,
+        via: 'host_fetch',
+      };
+    }
+
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > NET_PROXY_MAX_RESPONSE_BYTES) {
+      throw new Error('외부 응답 크기가 허용 한도(16MB)를 초과했습니다.');
+    }
+    if (isBinary) {
+      return {
+        ok: res.ok,
+        status: res.status,
+        statusText: res.statusText || '',
+        contentType,
+        headers: respHeaders,
+        base64: bytesToBase64(new Uint8Array(buf)),
+        isBinary: true,
+        via: 'host_fetch',
+      };
+    }
+    const text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+    return {
+      ok: res.ok,
+      status: res.status,
+      statusText: res.statusText || '',
+      contentType,
+      headers: respHeaders,
+      text,
+      isBinary: false,
+      via: 'host_fetch',
+    };
+  } finally {
+    clearTimeout(timer);
+    if (outerSignal) outerSignal.removeEventListener('abort', onOuterAbort);
+  }
 }
 
 function mapNativeGameToEntry(g: RpgMakerNativeGame, prev?: RpgMakerGameEntry): RpgMakerGameEntry {
@@ -1307,9 +1688,42 @@ export async function buildSdStudioSnapshot(
 
 let hostBridgeImageJob: RonaBridgeImageGenerationSnapshot | null = null;
 let hostBridgeImageController: AbortController | null = null;
+let activeBridgeLlmRequests = 0;
 const hostBridgeImageListeners = new Set<
   (snapshot: RonaBridgeImageGenerationSnapshot | null) => void
 >();
+
+export function getRonaLlmStatusSnapshot(
+  settings: EngineSettings,
+  models: ReadonlyArray<LocalModel>
+): RonaLlmStatusSnapshot {
+  const engineSnap = getLocalEngineActivitySnapshot();
+  const imageActiveCount = Math.max(
+    engineSnap.activeImageRequests || 0,
+    hostBridgeImageJob?.active ? 1 : 0
+  );
+  const llmActiveCount = Math.max(engineSnap.activeLlmRequests || 0, activeBridgeLlmRequests);
+  const activeCount = llmActiveCount + imageActiveCount;
+  const busy: 'llm' | 'images' | null =
+    imageActiveCount > 0 ? 'images' : llmActiveCount > 0 ? 'llm' : null;
+  const runtime = getEffectiveLlmRuntime(settings);
+  const activeLocal = models.find((m) => m.id === settings.activeLocalModelId);
+  const model = resolveLocalExecutionModelLabel(settings, undefined, activeLocal?.name);
+  const modelId =
+    runtime === 'server'
+      ? settings.pcServerLlmModelId || ''
+      : runtime === 'api'
+        ? settings.llmModelName || ''
+        : settings.activeLocalModelId || '';
+  return {
+    busy,
+    activeCount,
+    runtime,
+    model,
+    modelId,
+    pcServerConnected: hasPcServerConfigured(settings),
+  };
+}
 
 export function getHostBridgeImageGenerationSnapshot(): RonaBridgeImageGenerationSnapshot | null {
   return hostBridgeImageJob ? { ...hostBridgeImageJob } : null;
@@ -3179,6 +3593,11 @@ export function createRonaHostBridge(
           return;
         }
 
+        case 'llm.getStatus': {
+          sendOk(getRonaLlmStatusSnapshot(options.getSettings(), options.getModels()));
+          return;
+        }
+
         case 'llm.abort': {
           const targetId = typeof params.requestId === 'string' ? params.requestId : '';
           if (targetId && activeControllers.has(targetId)) {
@@ -3206,12 +3625,24 @@ export function createRonaHostBridge(
                 : {}),
             }));
           const system = typeof params.system === 'string' ? params.system : '';
-          const effSettings = resolveRuntimeOverride(options.getSettings(), params.runtime);
+          const effSettings = applyRonaLlmRequestOverrides(
+            options.getSettings(),
+            params,
+            options.getModels()
+          );
           const jsonSchema =
             params.jsonSchema && typeof params.jsonSchema === 'object'
               ? JSON.stringify(params.jsonSchema)
               : undefined;
           const controller = new AbortController();
+          const reqTimeoutMs =
+            typeof params.timeoutMs === 'number' &&
+            Number.isFinite(params.timeoutMs) &&
+            params.timeoutMs > 0
+              ? Math.max(1000, Math.min(600000, Math.round(params.timeoutMs)))
+              : 0;
+          const reqTimer = reqTimeoutMs > 0 ? setTimeout(() => controller.abort(), reqTimeoutMs) : null;
+          activeBridgeLlmRequests += 1;
           activeControllers.set(req.requestId, { controller, label: 'RONA 모듈 LLM 추론 중…' });
           updateActivity();
 
@@ -3266,6 +3697,8 @@ export function createRonaHostBridge(
               sendOk(finalPayload);
             }
           } finally {
+            if (reqTimer !== null) clearTimeout(reqTimer);
+            activeBridgeLlmRequests = Math.max(0, activeBridgeLlmRequests - 1);
             activeControllers.delete(req.requestId);
             updateActivity();
           }
@@ -3280,6 +3713,7 @@ export function createRonaHostBridge(
           const system = typeof params.system === 'string' ? params.system : '';
           const effSettings = resolveRuntimeOverride(options.getSettings(), params.runtime);
           const controller = new AbortController();
+          activeBridgeLlmRequests += 1;
           activeControllers.set(req.requestId, { controller, label: 'RONA 모듈 비전 분석 중…' });
           updateActivity();
 
@@ -3317,6 +3751,38 @@ export function createRonaHostBridge(
               model: res.model,
               runtime: getEffectiveLlmRuntime(effSettings),
             });
+          } finally {
+            activeBridgeLlmRequests = Math.max(0, activeBridgeLlmRequests - 1);
+            activeControllers.delete(req.requestId);
+            updateActivity();
+          }
+          return;
+        }
+
+        case 'net.fetch': {
+          const controller = new AbortController();
+          activeControllers.set(req.requestId, { controller, label: '외부 API 요청 중…' });
+          updateActivity();
+          try {
+            const proxied = await executeRonaNetProxyFetch(
+              options.getSettings(),
+              {
+                url: typeof params.url === 'string' ? params.url : '',
+                method:
+                  typeof params.method === 'string'
+                    ? (params.method.toUpperCase() as RonaNetFetchRequest['method'])
+                    : 'GET',
+                headers:
+                  params.headers && typeof params.headers === 'object'
+                    ? (params.headers as Record<string, string>)
+                    : undefined,
+                body: typeof params.body === 'string' ? params.body : undefined,
+                timeoutMs: typeof params.timeoutMs === 'number' ? params.timeoutMs : undefined,
+                expectBinary: Boolean(params.expectBinary),
+              },
+              controller.signal
+            );
+            sendOk(proxied);
           } finally {
             activeControllers.delete(req.requestId);
             updateActivity();
@@ -6559,44 +7025,56 @@ export function createRonaHostBridge(
           sendOk(await ronaStorageKeys(options.packId, scope));
           return;
         }
+        case 'storage.queryPrefix': {
+          const scope = params.scope === 'shared' ? 'shared' : 'app';
+          const prefix = typeof params.prefix === 'string' ? params.prefix : '';
+          const limit = typeof params.limit === 'number' ? params.limit : undefined;
+          const offset = typeof params.offset === 'number' ? params.offset : undefined;
+          sendOk(await ronaStorageQueryPrefix(options.packId, prefix, { limit, offset, scope }));
+          return;
+        }
         case 'storage.getBlob': {
           const scope = params.scope === 'shared' ? 'shared' : 'app';
           const key = typeof params.key === 'string' ? params.key : '';
-          const blobRec = await ronaStorageGetBlob(options.packId, key, scope);
-          if (!blobRec) {
+          const binRec = await ronaStorageGetBlobBinary(options.packId, key, scope);
+          if (!binRec) {
             sendOk(null);
             return;
           }
-          const blobBuffer = blobRec.dataBase64 ? decodeBase64ToArrayBuffer(blobRec.dataBase64) : null;
-          if (blobBuffer) {
-            postToIframe(
-              {
-                __ronaRpcRes: true,
-                requestId: req.requestId,
-                ok: true,
-                result: {
-                  __ronaBlobBuffer: blobBuffer,
-                  mimeType: blobRec.mimeType,
-                },
+          const transferCopy = binRec.buffer.slice(0);
+          postToIframe(
+            {
+              __ronaRpcRes: true,
+              requestId: req.requestId,
+              ok: true,
+              result: {
+                __ronaBlobBuffer: transferCopy,
+                mimeType: binRec.mimeType,
               },
-              [blobBuffer]
-            );
-          } else {
-            sendOk(blobRec);
-          }
+            },
+            [transferCopy]
+          );
           return;
         }
         case 'storage.setBlob': {
           const scope = params.scope === 'shared' ? 'shared' : 'app';
           const key = typeof params.key === 'string' ? params.key : '';
-          const dataBase64 =
+          const rawData: ArrayBuffer | Uint8Array | Blob | string =
             params.dataBuffer instanceof ArrayBuffer
-              ? bytesToBase64(new Uint8Array(params.dataBuffer))
-              : typeof params.dataBase64 === 'string'
-                ? params.dataBase64
-                : '';
+              ? params.dataBuffer
+              : ArrayBuffer.isView(params.dataBuffer)
+                ? new Uint8Array(
+                    params.dataBuffer.buffer,
+                    params.dataBuffer.byteOffset,
+                    params.dataBuffer.byteLength
+                  )
+                : typeof Blob !== 'undefined' && params.dataBuffer instanceof Blob
+                  ? params.dataBuffer
+                  : typeof params.dataBase64 === 'string'
+                    ? params.dataBase64
+                    : '';
           const mimeType = typeof params.mimeType === 'string' ? params.mimeType : 'application/octet-stream';
-          await ronaStorageSetBlob(options.packId, key, dataBase64, mimeType, scope);
+          await ronaStorageSetBlob(options.packId, key, rawData, mimeType, scope);
           sendOk(null);
           return;
         }

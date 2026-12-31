@@ -199,10 +199,27 @@ export function buildRonaBootstrapScript(options: {
       return audioCopy;
     }
     if (res.__ronaBlobBuffer instanceof ArrayBuffer) {
-      return {
-        dataBase64: arrayBufferToBase64(res.__ronaBlobBuffer),
-        mimeType: res.mimeType || 'application/octet-stream'
+      var blobBuf = res.__ronaBlobBuffer;
+      var cachedBlobB64 = null;
+      var blobOut = {
+        mimeType: res.mimeType || 'application/octet-stream',
+        dataBuffer: blobBuf,
+        byteLength: blobBuf.byteLength
       };
+      Object.defineProperty(blobOut, 'dataBase64', {
+        enumerable: true,
+        configurable: true,
+        get: function () {
+          if (cachedBlobB64 === null) {
+            cachedBlobB64 = arrayBufferToBase64(blobBuf);
+          }
+          return cachedBlobB64;
+        },
+        set: function (nextVal) {
+          cachedBlobB64 = typeof nextVal === 'string' ? nextVal : '';
+        }
+      });
+      return blobOut;
     }
     return res;
   }
@@ -777,6 +794,17 @@ export function buildRonaBootstrapScript(options: {
       abort: function (requestId) {
         postToHost({ __ronaAbort: true, requestId: requestId });
         return sendRpc('llm.abort', { requestId: requestId || null });
+      },
+      getStatus: function () {
+        return sendRpc('llm.getStatus');
+      }
+    },
+    net: {
+      fetch: function (req) {
+        var clean = Object.assign({}, req || {});
+        var sig = clean.signal;
+        delete clean.signal;
+        return sendRpc('net.fetch', clean, sig);
       }
     },
     images: {
@@ -1282,37 +1310,56 @@ export function buildRonaBootstrapScript(options: {
       set: function (key, value, opts) { return sendRpc('storage.set', { key: key, value: value, scope: (opts && opts.scope) || 'app' }); },
       remove: function (key, opts) { return sendRpc('storage.remove', { key: key, scope: (opts && opts.scope) || 'app' }); },
       keys: function (opts) { return sendRpc('storage.keys', { scope: (opts && opts.scope) || 'app' }); },
+      queryPrefix: function (prefix, opts) {
+        var clean = opts || {};
+        return sendRpc('storage.queryPrefix', {
+          prefix: String(prefix == null ? '' : prefix),
+          limit: typeof clean.limit === 'number' ? clean.limit : undefined,
+          offset: typeof clean.offset === 'number' ? clean.offset : undefined,
+          scope: clean.scope || 'app'
+        });
+      },
       getBlob: function (key, opts) { return sendRpc('storage.getBlob', { key: key, scope: (opts && opts.scope) || 'app' }); },
-      setBlob: function (key, dataBase64, mimeType, opts) {
+      setBlob: function (key, data, mimeType, opts) {
         var scope = (opts && opts.scope) || 'app';
-        var resolvedMime = mimeType || 'application/octet-stream';
+        var resolvedMime = mimeType || ((typeof Blob !== 'undefined' && data instanceof Blob && data.type) || 'application/octet-stream');
+        var sendBuffer = function (buf) {
+          return sendRpc(
+            'storage.setBlob',
+            {
+              key: key,
+              dataBuffer: buf,
+              mimeType: resolvedMime,
+              scope: scope
+            },
+            null,
+            { transfer: [buf] }
+          );
+        };
+        if (data instanceof ArrayBuffer) {
+          var cloned = data.slice(0);
+          return sendBuffer(cloned);
+        }
+        if (ArrayBuffer.isView(data)) {
+          var viewCopy = new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice();
+          return sendBuffer(viewCopy.buffer);
+        }
+        if (typeof Blob !== 'undefined' && data instanceof Blob) {
+          return data.arrayBuffer().then(function (ab) { return sendBuffer(ab); });
+        }
         var cleanBase64 =
-          typeof dataBase64 === 'string' && dataBase64.startsWith('data:') && dataBase64.indexOf(',') !== -1
-            ? dataBase64.slice(dataBase64.indexOf(',') + 1)
-            : dataBase64;
+          typeof data === 'string' && data.startsWith('data:') && data.indexOf(',') !== -1
+            ? data.slice(data.indexOf(',') + 1)
+            : data;
         if (typeof cleanBase64 === 'string' && cleanBase64.length > 0) {
           var buf = base64ToArrayBuffer(cleanBase64);
           if (buf) {
-            var requestId = nextId('rpc');
-            return new Promise(function (resolve, reject) {
-              pendingRpc.set(requestId, { resolve: resolve, reject: reject });
-              postToHost({
-                __ronaRpc: true,
-                requestId: requestId,
-                method: 'storage.setBlob',
-                params: {
-                  key: key,
-                  dataBuffer: buf,
-                  mimeType: resolvedMime,
-                  scope: scope
-                }
-              }, [buf]);
-            });
+            return sendBuffer(buf);
           }
         }
         return sendRpc('storage.setBlob', {
           key: key,
-          dataBase64: dataBase64,
+          dataBase64: typeof data === 'string' ? data : '',
           mimeType: resolvedMime,
           scope: scope
         });

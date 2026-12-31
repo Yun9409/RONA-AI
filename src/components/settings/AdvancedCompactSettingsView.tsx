@@ -515,38 +515,40 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
 
   return (
     <div data-testid="advanced-settings-screen" className="h-full flex flex-col overflow-hidden">
-      {/* Sticky Translucent Glass Header */}
+      {/* Sticky Translucent Glass Header (fixed 53px height matching SettingsHomeView) */}
       <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
-        <div className={`${embeddedInSplitLayout ? 'w-full px-6' : 'max-w-2xl md:max-w-none w-full mx-auto px-4 md:px-8'} pt-2 pb-2.5 space-y-2`}>
-          <div className="h-9 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              {!embeddedInSplitLayout && (
+        <div className={`${embeddedInSplitLayout ? 'w-full px-6' : 'max-w-2xl md:max-w-none w-full mx-auto px-4 md:px-8'} h-13 flex items-center justify-between gap-2`}>
+          <div className="flex items-center gap-2 min-w-0">
+            {!embeddedInSplitLayout && (
               <button
                 type="button"
                 onClick={onBack}
-                className="w-8 h-8 -ml-1 rounded-lg flex items-center justify-center text-[var(--kora-text)] hover:bg-black/[0.06] dark:hover:bg-white/10 shrink-0"
+                className="touch-target w-11 h-11 min-w-[44px] min-h-[44px] -ml-2 rounded-xl flex items-center justify-center text-[var(--kora-text)] hover:bg-black/[0.06] dark:hover:bg-white/10 shrink-0"
                 aria-label="설정으로 돌아가기"
               >
-                <ArrowLeft className="w-4 h-4" />
-              </button>
-              )}
-              <h1 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">
-                고급 엔진 설정
-              </h1>
-            </div>
-            {onOpenHwAccel && (
-              <button
-                type="button"
-                onClick={onOpenHwAccel}
-                className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] text-xs font-semibold inline-flex items-center gap-1 shrink-0"
-              >
-                <Zap className="w-3.5 h-3.5" />
-                <span>Hexagon NPU</span>
+                <ArrowLeft className="w-5 h-5" />
               </button>
             )}
+            <h1 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">
+              고급 엔진 설정
+            </h1>
           </div>
+          {onOpenHwAccel && (
+            <button
+              type="button"
+              onClick={onOpenHwAccel}
+              className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] text-xs font-semibold inline-flex items-center gap-1 shrink-0"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>Hexagon NPU</span>
+            </button>
+          )}
+        </div>
+      </header>
 
-          {/* 4-Section Slim Tab Switch */}
+      <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
+        <div className="max-w-2xl md:max-w-[960px] mx-auto px-4 md:px-6 lg:px-8 pt-4 pb-[max(2.5rem,var(--safe-bottom))] space-y-5">
+          {/* 4-Section Slim Tab Switch (placed in scrollable body to keep header 53px fixed) */}
           <div
             role="tablist"
             aria-label="고급 설정 분류"
@@ -582,11 +584,6 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
               );
             })}
           </div>
-        </div>
-      </header>
-
-      <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
-        <div className="max-w-2xl md:max-w-[960px] mx-auto px-4 md:px-6 lg:px-8 pt-4 pb-[max(2.5rem,var(--safe-bottom))] space-y-5">
           {/* ==================== TAB 1: KV · MoE · 로컬 엔진 · 추측 디코딩 ==================== */}
           {activeTab === 'engine' && (
             <>

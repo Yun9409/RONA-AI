@@ -15,6 +15,8 @@ import {
   type RonaModuleSlot,
   type RonaOtaModuleCatalog,
   type RonaOtaModuleCatalogEntry,
+  type RonaStorageQueryPrefixItem,
+  type RonaStorageQueryPrefixResult,
 } from './ronaSdkTypes';
 
 const RONA_EXT_IDB_NAME = 'rona_extensions_v1';
@@ -103,12 +105,16 @@ interface RonaKvRecord {
   updatedAt: string;
 }
 
-interface RonaBlobRecord {
+export interface RonaBlobRecord {
   nsKey: string;
   namespace: string;
   key: string;
   mimeType: string;
-  dataBase64: string;
+  /** Native binary storage (ArrayBuffer or Blob) — avoids Base64 bloat on new writes */
+  dataBuffer?: ArrayBuffer | Uint8Array | Blob;
+  byteLength?: number;
+  /** Legacy Base64 payload kept optional for transparent backward-compatible reads */
+  dataBase64?: string;
   updatedAt: string;
 }
 
@@ -1947,32 +1953,145 @@ export async function ronaStorageKeys(
   });
 }
 
+export async function ronaStorageQueryPrefix<T = unknown>(
+  packId: string,
+  prefix: string,
+  opts?: { limit?: number; offset?: number; scope?: 'app' | 'shared' }
+): Promise<RonaStorageQueryPrefixResult<T>> {
+  const ns = resolveStorageNamespace(packId, opts?.scope);
+  const cleanPrefix = String(prefix ?? '');
+  const offset = Math.max(0, Math.floor(Number(opts?.offset) || 0));
+  const rawLimit = Number(opts?.limit);
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(500, Math.floor(rawLimit)) : 100;
+  const db = await openRonaExtensionsDb();
+  const lower = `${ns}::${cleanPrefix}`;
+  const upper = `${ns}::${cleanPrefix}\uffff`;
+  return new Promise<RonaStorageQueryPrefixResult<T>>((resolve, reject) => {
+    const tx = db.transaction(STORE_KV, 'readonly');
+    const store = tx.objectStore(STORE_KV);
+    const range = IDBKeyRange.bound(lower, upper);
+    const items: RonaStorageQueryPrefixItem<T>[] = [];
+    let total = 0;
+    const req = store.openCursor(range);
+    req.onsuccess = () => {
+      const cur = req.result;
+      if (!cur) {
+        resolve({
+          items,
+          total,
+          hasMore: offset + items.length < total,
+          offset,
+          limit,
+        });
+        return;
+      }
+      const rec = cur.value as RonaKvRecord | undefined;
+      if (rec && rec.namespace === ns && rec.key.startsWith(cleanPrefix)) {
+        if (total >= offset && items.length < limit) {
+          items.push({
+            key: rec.key,
+            value: rec.value as T,
+            updatedAt: rec.updatedAt,
+          });
+        }
+        total += 1;
+      }
+      cur.continue();
+    };
+    req.onerror = () => reject(req.error || new Error('Storage queryPrefix failed'));
+  });
+}
+
+export function normalizeBlobWriteData(
+  data: ArrayBuffer | Uint8Array | Blob | string
+): { dataBuffer: ArrayBuffer | Blob; byteLength: number } {
+  if (typeof Blob !== 'undefined' && data instanceof Blob) {
+    return { dataBuffer: data, byteLength: data.size };
+  }
+  if (data instanceof ArrayBuffer) {
+    return { dataBuffer: data, byteLength: data.byteLength };
+  }
+  if (ArrayBuffer.isView(data)) {
+    const copy = new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice();
+    return { dataBuffer: copy.buffer, byteLength: copy.byteLength };
+  }
+  const decoded = base64ToBytes(typeof data === 'string' ? data : '');
+  const ab =
+    decoded.byteOffset === 0 && decoded.byteLength === decoded.buffer.byteLength
+      ? (decoded.buffer as ArrayBuffer)
+      : decoded.slice().buffer;
+  return { dataBuffer: ab, byteLength: ab.byteLength };
+}
+
+export async function extractBlobRecordBuffer(rec: RonaBlobRecord): Promise<ArrayBuffer | null> {
+  if (rec.dataBuffer instanceof ArrayBuffer) {
+    return rec.dataBuffer;
+  }
+  if (rec.dataBuffer && ArrayBuffer.isView(rec.dataBuffer)) {
+    return new Uint8Array(
+      rec.dataBuffer.buffer,
+      rec.dataBuffer.byteOffset,
+      rec.dataBuffer.byteLength
+    ).slice().buffer;
+  }
+  if (typeof Blob !== 'undefined' && rec.dataBuffer instanceof Blob) {
+    return await rec.dataBuffer.arrayBuffer();
+  }
+  if (typeof rec.dataBase64 === 'string') {
+    const decoded = base64ToBytes(rec.dataBase64);
+    return decoded.byteOffset === 0 && decoded.byteLength === decoded.buffer.byteLength
+      ? (decoded.buffer as ArrayBuffer)
+      : decoded.slice().buffer;
+  }
+  return null;
+}
+
+export async function ronaStorageGetBlobBinary(
+  packId: string,
+  key: string,
+  scope?: 'app' | 'shared'
+): Promise<{ buffer: ArrayBuffer; mimeType: string } | null> {
+  const ns = resolveStorageNamespace(packId, scope);
+  const db = await openRonaExtensionsDb();
+  const rec = await new Promise<RonaBlobRecord | null>((resolve, reject) => {
+    const tx = db.transaction(STORE_BLOBS, 'readonly');
+    const req = tx.objectStore(STORE_BLOBS).get(`${ns}::${key}`);
+    req.onsuccess = () => resolve((req.result as RonaBlobRecord | undefined) || null);
+    req.onerror = () => reject(req.error || new Error('Storage getBlob failed'));
+  });
+  if (!rec) return null;
+  const buffer = await extractBlobRecordBuffer(rec);
+  if (!buffer) return null;
+  const mimeType =
+    rec.mimeType ||
+    (typeof Blob !== 'undefined' && rec.dataBuffer instanceof Blob && rec.dataBuffer.type) ||
+    'application/octet-stream';
+  return { buffer, mimeType };
+}
+
 export async function ronaStorageGetBlob(
   packId: string,
   key: string,
   scope?: 'app' | 'shared'
-): Promise<{ dataBase64: string; mimeType: string } | null> {
-  const ns = resolveStorageNamespace(packId, scope);
-  const db = await openRonaExtensionsDb();
-  return new Promise<{ dataBase64: string; mimeType: string } | null>((resolve, reject) => {
-    const tx = db.transaction(STORE_BLOBS, 'readonly');
-    const req = tx.objectStore(STORE_BLOBS).get(`${ns}::${key}`);
-    req.onsuccess = () => {
-      const rec = req.result as RonaBlobRecord | undefined;
-      resolve(rec ? { dataBase64: rec.dataBase64, mimeType: rec.mimeType } : null);
-    };
-    req.onerror = () => reject(req.error || new Error('Storage getBlob failed'));
-  });
+): Promise<{ dataBase64: string; mimeType: string; dataBuffer?: ArrayBuffer } | null> {
+  const bin = await ronaStorageGetBlobBinary(packId, key, scope);
+  if (!bin) return null;
+  return {
+    dataBase64: bytesToBase64(new Uint8Array(bin.buffer)),
+    dataBuffer: bin.buffer,
+    mimeType: bin.mimeType,
+  };
 }
 
 export async function ronaStorageSetBlob(
   packId: string,
   key: string,
-  dataBase64: string,
+  data: ArrayBuffer | Uint8Array | Blob | string,
   mimeType = 'application/octet-stream',
   scope?: 'app' | 'shared'
 ): Promise<void> {
   const ns = resolveStorageNamespace(packId, scope);
+  const normalized = normalizeBlobWriteData(data);
   const db = await openRonaExtensionsDb();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_BLOBS, 'readwrite');
@@ -1981,7 +2100,8 @@ export async function ronaStorageSetBlob(
       namespace: ns,
       key,
       mimeType,
-      dataBase64,
+      dataBuffer: normalized.dataBuffer,
+      byteLength: normalized.byteLength,
       updatedAt: new Date().toISOString(),
     } satisfies RonaBlobRecord);
     tx.oncomplete = () => resolve();

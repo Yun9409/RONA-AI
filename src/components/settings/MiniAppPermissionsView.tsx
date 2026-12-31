@@ -174,7 +174,7 @@ export const MiniAppPermissionsView: React.FC<MiniAppPermissionsViewProps> = ({
             <button
               type="button"
               onClick={onBack}
-              className="h-9 w-9 -ml-1.5 rounded-lg flex items-center justify-center text-[var(--kora-text)] hover:bg-[var(--kora-surface-2)]"
+              className="touch-target w-11 h-11 min-w-[44px] min-h-[44px] -ml-2 rounded-xl flex items-center justify-center text-[var(--kora-text)] hover:bg-black/[0.06] dark:hover:bg-white/10 shrink-0"
               aria-label="설정으로 돌아가기"
             >
               <ArrowLeft className="w-5 h-5" />

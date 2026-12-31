@@ -458,7 +458,7 @@ function renderFormattedTokens(
         );
       case 'underline':
         return (
-          <u key={key} className="underline underline-offset-2">
+          <u key={key} className="underline decoration-current underline-offset-2">
             {renderedChildren}
           </u>
         );

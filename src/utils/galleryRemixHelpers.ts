@@ -459,6 +459,8 @@ export function resolveGalleryRemixExecutionSettings(
   };
 }
 
+export const GALLERY_REMIX_MAX_ORIGINAL_AREA = 1048576;
+
 export function snapDimensionMultipleOf64(
   value: number,
   minDim = 256,
@@ -467,6 +469,43 @@ export function snapDimensionMultipleOf64(
   const safe = Number.isFinite(value) && value > 0 ? value : 1024;
   const snapped = Math.round(safe / 64) * 64;
   return Math.min(maxDim, Math.max(minDim, snapped));
+}
+
+export function normalizeRemixOriginalDimensions(
+  sourceWidth?: number,
+  sourceHeight?: number,
+  fallbackWidth = 1024,
+  fallbackHeight = 1024
+): { width: number; height: number } {
+  const safeFallbackW =
+    typeof fallbackWidth === 'number' && Number.isFinite(fallbackWidth) && fallbackWidth > 0
+      ? fallbackWidth
+      : 1024;
+  const safeFallbackH =
+    typeof fallbackHeight === 'number' && Number.isFinite(fallbackHeight) && fallbackHeight > 0
+      ? fallbackHeight
+      : 1024;
+  const rawW =
+    typeof sourceWidth === 'number' && Number.isFinite(sourceWidth) && sourceWidth > 0
+      ? sourceWidth
+      : safeFallbackW;
+  const rawH =
+    typeof sourceHeight === 'number' && Number.isFinite(sourceHeight) && sourceHeight > 0
+      ? sourceHeight
+      : safeFallbackH;
+
+  const area = rawW * rawH;
+  if (area > GALLERY_REMIX_MAX_ORIGINAL_AREA) {
+    const scale = Math.sqrt(GALLERY_REMIX_MAX_ORIGINAL_AREA / area);
+    return {
+      width: snapDimensionMultipleOf64(rawW * scale, 256, 2048),
+      height: snapDimensionMultipleOf64(rawH * scale, 256, 2048),
+    };
+  }
+  return {
+    width: snapDimensionMultipleOf64(rawW, 256, 2048),
+    height: snapDimensionMultipleOf64(rawH, 256, 2048),
+  };
 }
 
 export function resolveRemixTargetDimensions(
@@ -480,18 +519,7 @@ export function resolveRemixTargetDimensions(
   if (preset && typeof preset.width === 'number' && typeof preset.height === 'number') {
     return { width: preset.width, height: preset.height };
   }
-  const rawW =
-    typeof sourceWidth === 'number' && Number.isFinite(sourceWidth) && sourceWidth > 0
-      ? sourceWidth
-      : fallbackWidth;
-  const rawH =
-    typeof sourceHeight === 'number' && Number.isFinite(sourceHeight) && sourceHeight > 0
-      ? sourceHeight
-      : fallbackHeight;
-  return {
-    width: snapDimensionMultipleOf64(rawW, 256, 2048),
-    height: snapDimensionMultipleOf64(rawH, 256, 2048),
-  };
+  return normalizeRemixOriginalDimensions(sourceWidth, sourceHeight, fallbackWidth, fallbackHeight);
 }
 
 function nextRandomUnit(rng?: () => number): number {

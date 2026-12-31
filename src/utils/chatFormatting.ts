@@ -641,8 +641,6 @@ function matchSafeInlineHtmlTag(
   const kind = SAFE_INLINE_HTML_TAG_MAP[tagName];
   if (!kind) return null;
   const contentStart = start + openMatch[0].length;
-  const openRe = new RegExp(`<${tagName}>`, 'gi');
-  const closeRe = new RegExp(`</${tagName}\\s*>`, 'gi');
   const combinedRe = new RegExp(`</?${tagName}\\s*>`, 'gi');
   combinedRe.lastIndex = contentStart;
   let depth = 1;
@@ -654,17 +652,17 @@ function matchSafeInlineHtmlTag(
     if (m[0].startsWith('</')) {
       depth -= 1;
       if (depth === 0) {
+        const inner = input.slice(contentStart, m.index);
+        if (!inner) return null;
         return {
           kind,
-          inner: input.slice(contentStart, m.index),
+          inner,
           end: m.index + m[0].length,
         };
       }
-    } else if (openRe.test(m[0])) {
-      openRe.lastIndex = 0;
+    } else if (m[0].toLowerCase() === `<${tagName}>`) {
       depth += 1;
     }
-    closeRe.lastIndex = 0;
   }
   return null;
 }

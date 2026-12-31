@@ -110,7 +110,7 @@ import {
   startPcAudioInstall,
   uninstallPcAudioArtifact,
 } from '../utils/mobileNodeClient';
-import { getDesktopBridge, isDesktopApp } from '../utils/desktopBridgeAdapter';
+import { isDesktopApp } from '../utils/desktopBridgeAdapter';
 import {
   handleDomainV15ExtensionRpc,
   type DomainRpcV15Deps,
@@ -150,7 +150,12 @@ import {
   runWithLocalLlmLifecycle,
   unregisterBackgroundLlmController,
 } from '../utils/onDeviceLifecycle';
-import { fetchPcServerStatus, hasPcServerConfigured } from '../utils/pcServerClient';
+import { hasPcServerConfigured, isPcServerLlm } from '../utils/pcServerClient';
+import {
+  getPromptsChatDetail,
+  searchPromptsChat,
+  type PromptsChatKind,
+} from '../utils/promptsChatClient';
 import { isExternalCloudApiLlm } from '../utils/pcServerRouting';
 import { recordSyncDeletion } from '../utils/ronaSyncClient';
 import {
@@ -305,7 +310,7 @@ async function buildModelHubState(deps: DomainRpcHostDeps): Promise<RonaModelHub
   const snap = getHubDownloadManagerSnapshot();
 
   let vaultFiles: RonaModelHubStateSnapshot['vaultFiles'] = [];
-  let freeStorageGB: number | undefined;
+  const freeStorageGB: number | undefined = undefined;
   let totalRamGB: number | undefined;
 
   if (isAndroid) {
@@ -387,7 +392,7 @@ async function buildModelHubState(deps: DomainRpcHostDeps): Promise<RonaModelHub
   const voiceModels: RonaModelHubVoiceModelItem[] = [];
   let pcVoiceInstallStatus: RonaModelHubStateSnapshot['pcVoiceInstallStatus'] = null;
 
-  const [pcAudioCat, pcAudioSt, zonosSt, sherpaSt] = await Promise.all([
+  const [pcAudioCat, _pcAudioSt, zonosSt, sherpaSt] = await Promise.all([
     pcAllowed ? fetchPcAudioCatalog(settings).catch(() => null) : Promise.resolve(null),
     pcAllowed ? fetchPcAudioStatus(settings).catch(() => null) : Promise.resolve(null),
     isAndroid ? getZonosVoiceStatus().catch(() => null) : Promise.resolve(null),
@@ -410,7 +415,6 @@ async function buildModelHubState(deps: DomainRpcHostDeps): Promise<RonaModelHub
     };
   }
   if (pcAudioCat?.ok && Array.isArray(pcAudioCat.artifacts)) {
-    const zonosRunning = Boolean((pcAudioSt as unknown as { zonosServerRunning?: boolean } | null)?.zonosServerRunning);
     for (const a of pcAudioCat.artifacts) {
       const sizeBytes = Number((a as unknown as { sizeBytes?: number }).sizeBytes) || 0;
       voiceModels.push({
@@ -1254,6 +1258,234 @@ export async function handleDomainExtensionRpc(
           }
         }
 
+        if (params.action === 'promptsChatSearch') {
+          const kind: PromptsChatKind =
+            params.kind === 'skill' || params.kind === 'bot' ? params.kind : 'prompt';
+          const result = await searchPromptsChat(
+            {
+              kind,
+              query: typeof params.query === 'string' ? params.query : '',
+              limit: typeof params.limit === 'number' ? params.limit : 18,
+              cursor: typeof params.cursor === 'string' ? params.cursor : undefined,
+              category: typeof params.category === 'string' ? params.category : undefined,
+              tag: typeof params.tag === 'string' ? params.tag : undefined,
+            },
+            typeof deps.isNativeAndroidOverride === 'boolean'
+              ? { isNativeAndroid: deps.isNativeAndroidOverride }
+              : undefined
+          );
+          return { handled: true, result };
+        }
+
+        if (params.action === 'promptsChatDetail') {
+          const kind: PromptsChatKind =
+            params.kind === 'skill' || params.kind === 'bot' ? params.kind : 'prompt';
+          const rawVars =
+            params.variables && typeof params.variables === 'object' && !Array.isArray(params.variables)
+              ? Object.fromEntries(
+                  Object.entries(params.variables as Record<string, unknown>).map(([k, v]) => [
+                    k,
+                    String(v ?? ''),
+                  ])
+                )
+              : undefined;
+          const result = await getPromptsChatDetail(
+            {
+              kind,
+              id: String(params.id || ''),
+              slug: typeof params.slug === 'string' ? params.slug : undefined,
+              variables: rawVars,
+            },
+            typeof deps.isNativeAndroidOverride === 'boolean'
+              ? { isNativeAndroid: deps.isNativeAndroidOverride }
+              : undefined
+          );
+          return { handled: true, result };
+        }
+
+        if (params.action === 'promptsChatTranslate') {
+          const title = String(params.title || '').trim();
+          const description = String(params.description || '').trim();
+          const content = String(params.content || '').trim();
+          if (!title && !description && !content) {
+            return {
+              handled: true,
+              result: { ok: false, error: '한국어로 다듬을 원문 내용이 비어 있습니다.' },
+            };
+          }
+
+          const isAndroid = deps.isNativeAndroidOverride ?? isNativeAndroidApp();
+          const runtime = settings.activeLlmRuntime || 'api';
+          const hasValidLocalLlm = models.some(
+            (m) =>
+              m &&
+              m.category === 'llm' &&
+              Boolean(m.filePath?.trim()) &&
+              !/mmproj/i.test(m.fileName || '')
+          );
+
+          if (runtime === 'aicore') {
+            if (!isAndroid) {
+              return {
+                handled: true,
+                result: {
+                  ok: false,
+                  error:
+                    '현재 연결된 언어 모델이 없습니다. 설정에서 언어 모델을 연결하거나 원문 그대로 가져오기를 이용해 주세요.',
+                },
+              };
+            }
+            const gate = await checkMlKitFeatureReadyOrExplain('prompt');
+            if (!gate.ready) {
+              return {
+                handled: true,
+                result: {
+                  ok: false,
+                  error:
+                    gate.message ||
+                    '온디바이스 AI Core 모델이 준비되지 않았습니다. 원문 그대로 가져오기를 이용해 주세요.',
+                },
+              };
+            }
+          } else if (runtime === 'llama_native' || runtime === 'litert_native') {
+            if (!isAndroid || !hasValidLocalLlm) {
+              return {
+                handled: true,
+                result: {
+                  ok: false,
+                  error:
+                    '현재 연결된 로컬 언어 모델이 없습니다. 모델 허브에서 언어 모델을 연결하거나 원문 그대로 가져오기를 이용해 주세요.',
+                },
+              };
+            }
+          } else {
+            const pcMode = isPcServerLlm(settings);
+            const hasPc = pcMode && (hasPcServerConfigured(settings) || isDesktopApp());
+            const hasApiUrl = !pcMode && Boolean((settings.llmBaseUrl || '').trim());
+            if (!hasPc && !hasApiUrl) {
+              return {
+                handled: true,
+                result: {
+                  ok: false,
+                  error:
+                    '현재 연결된 언어 모델이 없습니다. 설정에서 언어 모델을 먼저 연결하거나 원문 그대로 가져오기를 이용해 주세요.',
+                },
+              };
+            }
+          }
+
+          const translateSystem = [
+            '당신은 AI 프롬프트, 에이전트 스킬, 봇 지침을 자연스러운 한국어로 번역하고 다듬는 전문 편집자입니다.',
+            '규칙:',
+            '1. 영문 제목, 설명, 지침 본문을 명확하고 자연스러운 한국어로 번역·정리하세요.',
+            '2. {{var}}, ${var}, [var] 같은 템플릿 변수 표기, YAML frontmatter 키(name, description), 코드 블록, 파일 경로, 명령어, URL은 절대 변경하거나 삭제하지 마세요.',
+            '3. 마크다운 제목, 목록, 체크리스트 구조를 유지하세요.',
+            '4. 반드시 JSON 객체 한 개만 출력하세요: {"title":"...","description":"...","content":"..."}',
+          ].join('\n');
+
+          const translateUser = JSON.stringify(
+            {
+              kind: String(params.kind || 'prompt'),
+              title,
+              description,
+              content: content.slice(0, 12000),
+            },
+            null,
+            2
+          );
+
+          try {
+            let rawText = '';
+            let modelName = '';
+
+            if (runtime === 'aicore') {
+              const res = await KoraOnDevice.generateAiCoreStream({
+                systemInstruction: translateSystem,
+                messages: [{ role: 'user', content: translateUser }],
+                temperature: 0.25,
+                maxOutputTokens: 2048,
+                requestId: `prompts-chat-tr-${Date.now()}`,
+              });
+              rawText = res.text || '';
+              modelName = 'Gemini Nano';
+            } else {
+              const trSettings: EngineSettings = {
+                ...settings,
+                temperature: Math.min(0.35, settings.temperature ?? 0.3),
+                maxTokens: settings.maxTokens > 0 ? Math.max(2048, settings.maxTokens) : -1,
+              };
+              const res = await runWithLocalLlmLifecycle(
+                trSettings,
+                models,
+                async () =>
+                  sendLocalLlmChat(
+                    trSettings,
+                    translateSystem,
+                    [{ role: 'user', content: translateUser }],
+                    deps.signal,
+                    settings.userPersonaName || '사용자',
+                    undefined,
+                    { jsonMode: true }
+                  ),
+                { activityKind: 'llm', activityLabel: '프롬프트 한국어 다듬기 중...' }
+              );
+              rawText = res.text || '';
+              modelName = res.model || '';
+            }
+
+            const parsed = extractJsonFromLlm(rawText) as {
+              title?: unknown;
+              description?: unknown;
+              content?: unknown;
+            } | null;
+
+            const nextTitle =
+              parsed && typeof parsed.title === 'string' && parsed.title.trim()
+                ? parsed.title.trim()
+                : title;
+            const nextDesc =
+              parsed && typeof parsed.description === 'string' && parsed.description.trim()
+                ? parsed.description.trim()
+                : description;
+            const nextContent =
+              parsed && typeof parsed.content === 'string' && parsed.content.trim()
+                ? parsed.content.trim()
+                : rawText.trim() || content;
+
+            if (!nextContent && !nextTitle) {
+              return {
+                handled: true,
+                result: {
+                  ok: false,
+                  error: '언어 모델에서 유효한 한국어 변환 결과를 받지 못했습니다. 원문 그대로 가져오기를 이용해 주세요.',
+                },
+              };
+            }
+
+            return {
+              handled: true,
+              result: {
+                ok: true,
+                model: modelName,
+                translated: {
+                  title: nextTitle,
+                  description: nextDesc,
+                  content: nextContent,
+                },
+              },
+            };
+          } catch (err) {
+            const msg = formatMlKitError(err);
+            return {
+              handled: true,
+              result: {
+                ok: false,
+                error: `한국어 다듬기 실행에 실패했습니다 · ${msg}. 원문 그대로 가져오기를 이용할 수 있습니다.`,
+              },
+            };
+          }
+        }
+
         return { handled: true, result: { ok: true, state: buildAgentsState(deps) } };
       }
     }
@@ -1714,7 +1946,7 @@ export async function handleDomainExtensionRpc(
         const activeChar: CharacterCard | null =
           copilotMode === 'update'
             ? hostChar
-              ? ({ ...hostChar, ...(rawChar || {}) } as CharacterCard)
+              ? ({ ...hostChar, ...rawChar } as CharacterCard)
               : rawChar && rawChar.name
                 ? (rawChar as CharacterCard)
                 : null

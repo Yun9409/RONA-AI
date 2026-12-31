@@ -260,25 +260,51 @@ export function processRisuDisplayContent(
   let restoredInput = prepped.replace(/__RONA_FENCE_(\d+)__/g, (_m, i: string) => fenceHolders[Number(i)] || '');
 
   // Strip attribute-less simple safe inline HTML tags before checking for rich HTML outside fences
-  const preppedWithoutSafeInlineHtml = prepped.replace(
-    /<(?:br\s*\/?|\/?(?:b|i|u|s|sub|sup|mark))>/gi,
-    ''
-  );
+  const safeInlineTagRe = /<(?:br\s*\/?|\/?(?:b|strong|i|em|u|s|del|sub|sup|mark))>/gi;
+  const preppedWithoutSafeInlineHtml = prepped.replace(safeInlineTagRe, '');
   // Detect whether HTML exists ONLY outside fenced code blocks
   const hasRealHtmlOutsideFences = /<[a-z][\s\S]*>/i.test(preppedWithoutSafeInlineHtml);
 
-  const res = coreProcessRisuDisplayContent(restoredInput, effectiveCard, regexScripts, userName, extraCtx);
+  // When there is no real rich HTML outside code fences, shield both code fences and
+  // attribute-less safe inline HTML tags so coreProcessRisuDisplayContent does not strip
+  // `<u>`, `<mark>`, `<sub>`, `<sup>`, `<b>`, `<i>`, `<s>`, `<br>`, or generic `<T>` inside fences from `plainText`.
+  const safeInlineHolders: string[] = [];
+  const coreInput = hasRealHtmlOutsideFences
+    ? restoredInput
+    : prepped.replace(safeInlineTagRe, (tag) => {
+        const idx = safeInlineHolders.length;
+        safeInlineHolders.push(tag);
+        return `__RONA_SAFE_INLINE_${idx}__`;
+      });
 
-  // If the only `<...>` tags were inside fenced code blocks (e.g. ```html ... ``` or ```image-prompt), keep plainText mode!
+  const res = coreProcessRisuDisplayContent(coreInput, effectiveCard, regexScripts, userName, extraCtx);
+
+  const restorePlainHolders = (text: string): string =>
+    text
+      .replace(/__RONA_SAFE_INLINE_(\d+)__/g, (_m, i: string) => safeInlineHolders[Number(i)] || '')
+      .replace(/__RONA_FENCE_(\d+)__/g, (_m, i: string) => fenceHolders[Number(i)] || '');
+
+  const restoreHtmlHolders = (htmlText: string): string =>
+    htmlText
+      .replace(/__RONA_SAFE_INLINE_(\d+)__/g, (_m, i: string) => safeInlineHolders[Number(i)] || '')
+      .replace(/__RONA_FENCE_(\d+)__/g, (_m, i: string) => {
+        const raw = fenceHolders[Number(i)] || '';
+        return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      });
+
+  // If the only `<...>` tags were inside fenced code blocks or safe inline HTML tags, keep plainText mode!
   const hasModuleBg = Boolean(extraCtx?.extraBackgroundHtml?.trim());
   const finalHasRichUi = hasRealHtmlOutsideFences || hasModuleBg ? res.hasRichUiOrAssets : false;
-  const boldEnsuredHtml = ensureMarkdownBoldInHtml(res.html);
+  const restoredHtml = hasRealHtmlOutsideFences ? res.html : restoreHtmlHolders(res.html);
+  const restoredPlainText = hasRealHtmlOutsideFences ? res.plainText : restorePlainHolders(res.plainText);
+  const boldEnsuredHtml = ensureMarkdownBoldInHtml(restoredHtml);
   const finalHtml =
     extraCtx?.enableQuoteMarkup !== false ? wrapQuoteMarkupInHtml(boldEnsuredHtml) : boldEnsuredHtml;
 
   return {
     ...res,
     html: finalHtml,
+    plainText: restoredPlainText,
     backgroundHtml: res.backgroundHtml ? sanitizeRisuHtml(res.backgroundHtml) : '',
     hasRichUiOrAssets: finalHasRichUi,
   };

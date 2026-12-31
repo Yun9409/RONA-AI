@@ -736,7 +736,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                   type="checkbox"
                   checked={ltmSettings.enabled}
                   onChange={(e) => onUpdateLtmSettings({ enabled: e.target.checked })}
-                  className="accent-[#6366F1]"
+                  className="accent-[var(--kora-accent)]"
                 />
                 <span className="truncate">대화 기억 주입</span>
               </label>
@@ -748,7 +748,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                   onChange={(e) =>
                     onUpdateLtmSettings({ autoSummarize: e.target.checked })
                   }
-                  className="accent-[#6366F1]"
+                  className="accent-[var(--kora-accent)]"
                 />
                 <span className="truncate">자동 추출</span>
               </label>
@@ -798,7 +798,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                     onChange={(e) =>
                       onUpdateLtmSettings({ includeCharToCharInSolo: e.target.checked })
                     }
-                    className="accent-[#6366F1]"
+                    className="accent-[var(--kora-accent)]"
                   />
                   1:1에 캐릭터간 기억 포함
                 </label>

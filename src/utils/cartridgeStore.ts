@@ -757,7 +757,7 @@ const CONCISE_SLOT_SUBTITLES: Record<string, string> = {
   'memory-docs': '기억 별자리 · 한국어 참조 문서',
   presets: '프롬프트 블록 · 샘플링 · 정규식',
   asset_studio: '캐릭터 표정 · 에셋 번들 일괄 생성',
-  device_sync: 'PC 서버 · 모바일 노드 · 동기화',
+  device_sync: 'PC 서버 · 데이터 동기화 · 원격 관리',
 };
 
 const CONCISE_MODULE_ID_SUBTITLES: Record<string, string> = {
@@ -774,7 +774,7 @@ const CONCISE_MODULE_ID_SUBTITLES: Record<string, string> = {
   'rona-mod-group-chat': '다중 캐릭터 그룹 대화 · 세계관',
   'rona-mod-memory-docs': '기억 별자리 · 한국어 참조 문서',
   'rona-mod-presets': '프롬프트 블록 · 샘플링 · 정규식',
-  'rona-mod-device-sync': 'PC 서버 · 모바일 노드 · 동기화',
+  'rona-mod-device-sync': 'PC 서버 · 데이터 동기화 · 원격 관리',
   'rona-mod-gallery': '생성 이미지 · 영상 통합 보관함',
   'rona-mod-asset-studio': '캐릭터 표정 · 에셋 번들 일괄 생성',
 };

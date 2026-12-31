@@ -190,13 +190,10 @@ import {
 } from './utils/studioPersistenceIdb';
 import { normalizeUrl } from './utils/localBackends';
 import {
-  getMobileNodeStatus,
   isDesktopApp,
   isNativeAndroidApp,
   KoraOnDevice,
   setServerIntegrationEnabled,
-  startMobileNode,
-  stopMobileNode,
 } from './utils/nativeBridge';
 import { bootstrapDesktopApp } from './utils/desktopBridgeAdapter';
 import {
@@ -207,6 +204,9 @@ import {
   isEchoSuppressed,
   isSyncTombstoned,
   isSyncTombstonedAt,
+  isUnhydratedOrInvalidAvatarSrc,
+  isValidAvatarSrc,
+  isValidCustomAvatarSrc,
   loadActiveHypaPresetUpdatedAt,
   loadDisplayPrefsUpdatedAt,
   loadImgPrefixPresetsUpdatedAt,
@@ -214,6 +214,7 @@ import {
   loadLocalSecretTimestamps,
   loadUserProfileUpdatedAt,
   mergeSecretsEntriesNonEmptyLww,
+  pickPreferredAvatarSrc,
   readEntityTimestampMs,
   recordSyncDeletion,
   recordSyncDeletions,
@@ -316,6 +317,7 @@ function hasHeavyInlineMedia(card: CharacterCard): boolean {
 
 function hasCustomStoredCharMedia(
   media?: {
+    avatar?: string;
     assets?: CharacterCard['assets'];
     expressionImages?: CharacterCard['expressionImages'];
     deletedExpressionTombstones?: Record<string, number>;
@@ -323,16 +325,17 @@ function hasCustomStoredCharMedia(
   } | null
 ): boolean {
   if (!media) return false;
+  const hasCustomAvatar = isValidCustomAvatarSrc(media.avatar);
   const hasCustomAssets = (media.assets || []).some(
-    (a) => Boolean(a?.dataUrl && (a.dataUrl.startsWith('data:') || !a.dataUrl.startsWith('/assets/defaults/')))
+    (a) => Boolean(a?.dataUrl && !a.dataUrl.trim().startsWith('__rona_blob__:') && (a.dataUrl.startsWith('data:') || !a.dataUrl.startsWith('/assets/defaults/')))
   );
   const hasCustomExprs = Object.values(media.expressionImages || {}).some(
-    (e) => Boolean(e?.dataUrl && (e.dataUrl.startsWith('data:') || !e.dataUrl.startsWith('/assets/defaults/')))
+    (e) => Boolean(e?.dataUrl && !e.dataUrl.trim().startsWith('__rona_blob__:') && (e.dataUrl.startsWith('data:') || !e.dataUrl.startsWith('/assets/defaults/')))
   );
   const hasTombs =
     Boolean(media.deletedExpressionTombstones && Object.keys(media.deletedExpressionTombstones).length > 0) ||
     Boolean(media.deletedAssetTombstones && Object.keys(media.deletedAssetTombstones).length > 0);
-  return hasCustomAssets || hasCustomExprs || hasTombs;
+  return hasCustomAvatar || hasCustomAssets || hasCustomExprs || hasTombs;
 }
 
 function migrateLegacyCharacterDefaults(
@@ -354,7 +357,7 @@ function migrateLegacyCharacterDefaults(
       const needAssets = (!Array.isArray(migrated.assets) || migrated.assets.length === 0) && !hasAssetTombs;
       const needExprs =
         (!migrated.expressionImages || Object.keys(migrated.expressionImages).length === 0) && !hasExprTombs;
-      const needAvatar = !migrated.avatar;
+      const needAvatar = isUnhydratedOrInvalidAvatarSrc(migrated.avatar);
       if (needAssets || needExprs || needAvatar) {
         const filteredBundledAssets = needAssets
           ? mergeCharAssetsWithTombstones(bundled.assets, undefined, migrated.deletedAssetTombstones)
@@ -364,7 +367,7 @@ function migrateLegacyCharacterDefaults(
           : migrated.expressionImages;
         migrated = {
           ...migrated,
-          avatar: migrated.avatar || bundled.avatar,
+          avatar: pickPreferredAvatarSrc(migrated.avatar, bundled.avatar),
           assets: filteredBundledAssets,
           expressionImages:
             filteredBundledExprs && Object.keys(filteredBundledExprs).length > 0
@@ -519,6 +522,12 @@ function migrateLegacyImageSettings(saved: Partial<EngineSettings>): Partial<Eng
   }
   if (typeof patched.risuOtaManifestUrl === 'string') {
     patched.risuOtaManifestUrl = normalizeRisuOtaManifestUrl(patched.risuOtaManifestUrl);
+  }
+  if (patched.desktopLlmTarget === 'mobile_node') {
+    patched.desktopLlmTarget = 'pc_cuda';
+  }
+  if (patched.desktopImageTarget === 'mobile_node') {
+    patched.desktopImageTarget = 'pc_cuda';
   }
   return patched;
 }
@@ -1211,20 +1220,6 @@ export default function App() {
     if (isNativeAndroidApp()) {
       document.documentElement.dataset.nativeAndroid = 'true';
       void syncRonaModulesFromNativeVault();
-      if (latestSettingsRef.current.pcServerEnabled !== false) {
-        void getMobileNodeStatus()
-          .then((st) => {
-            if (
-              latestSettingsRef.current.pcServerEnabled !== false &&
-              st?.persistedEnabled &&
-              !st.running
-            ) {
-              return startMobileNode({ port: st.port || 18790 });
-            }
-            return undefined;
-          })
-          .catch(() => undefined);
-      }
     } else if (isDesktopApp()) {
       document.documentElement.dataset.ronaDesktop = 'true';
       void bootstrapDesktopApp(() => latestSettingsRef.current, updateSettings);
@@ -3404,9 +3399,6 @@ export default function App() {
     const syncEnabled = isPcServerSyncEnabled(settings);
     if (isNativeAndroidApp()) {
       void setServerIntegrationEnabled(fullEnabled).catch(() => undefined);
-      if (!fullEnabled) {
-        void stopMobileNode().catch(() => undefined);
-      }
     }
     if (!syncEnabled) {
       stopRonaSyncRuntime();
@@ -3463,7 +3455,12 @@ export default function App() {
                 if (storedHasCustom || cardHasCustom) {
                   protectedCustomIds.add(card.id);
                 }
-                if (!stored || !storedHasCustom) return card;
+                const resolvedAvatar = pickPreferredAvatarSrc(card.avatar, stored?.avatar);
+                if (!stored || !storedHasCustom) {
+                  return resolvedAvatar === (card.avatar || '')
+                    ? card
+                    : { ...card, avatar: resolvedAvatar };
+                }
                 const mergedExprTombs = mergeDeletionTombstones(
                   stored.deletedExpressionTombstones,
                   card.deletedExpressionTombstones
@@ -3484,7 +3481,7 @@ export default function App() {
                 );
                 return {
                   ...card,
-                  avatar: card.avatar || stored.avatar || '',
+                  avatar: resolvedAvatar,
                   assets: mergedAssets,
                   expressionImages: Object.keys(mergedExpr).length > 0 ? mergedExpr : undefined,
                   ...(Object.keys(mergedExprTombs).length > 0
@@ -3502,9 +3499,10 @@ export default function App() {
                 setExpressionCountsByChar((prev) =>
                   prev[card.id] === exprCount ? prev : { ...prev, [card.id]: exprCount }
                 );
+                const safeAvatar = isValidAvatarSrc(card.avatar) ? card.avatar.trim() : '';
                 const hasAnyMedia =
                   (Array.isArray(card.assets) && card.assets.length > 0) ||
-                  Boolean(card.avatar) ||
+                  Boolean(safeAvatar) ||
                   exprCount > 0 ||
                   Object.keys(card.deletedExpressionTombstones || {}).length > 0 ||
                   Object.keys(card.deletedAssetTombstones || {}).length > 0;
@@ -3512,7 +3510,7 @@ export default function App() {
                   void saveCharAssetsToIdb(
                     card.id,
                     Array.isArray(card.assets) ? card.assets : [],
-                    card.avatar || '',
+                    safeAvatar,
                     card.expressionImages,
                     {
                       deletedExpressionTombstones: card.deletedExpressionTombstones,
@@ -3823,11 +3821,16 @@ export default function App() {
   const updateSettings = useCallback((rawPatch: Partial<EngineSettings>) => {
     // Server 모드(PC 서버)는 core 값('api' / 'custom_api') + 플래그로 표현하므로 패치를 한 곳에서 정규화합니다.
     let patch = normalizePcServerSettingsPatch(rawPatch);
+    if (patch.desktopLlmTarget === 'mobile_node') {
+      patch = { ...patch, desktopLlmTarget: 'pc_cuda' };
+    }
+    if (patch.desktopImageTarget === 'mobile_node') {
+      patch = { ...patch, desktopImageTarget: 'pc_cuda' };
+    }
     if (
       rawPatch.activeLlmRuntime === 'api' &&
       rawPatch.pcServerLlmActive !== true &&
-      rawPatch.desktopLlmTarget !== 'pc_cuda' &&
-      rawPatch.desktopLlmTarget !== 'mobile_node'
+      rawPatch.desktopLlmTarget !== 'pc_cuda'
     ) {
       reconcileActiveAgentsForExternalApiSelection();
     }
@@ -6850,9 +6853,6 @@ export default function App() {
               <ServerHubView
                 active={activeTab === 'server_hub'}
                 settings={settings}
-                activeCharacter={
-                  characters.find((c) => c.id === activeCharId) || characters[0] || null
-                }
                 onUpdateSettings={updateSettings}
               />
           </KeepAliveTabLayer>
@@ -7212,7 +7212,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleUseRegisteredHubModel(hubRegisteredToast)}
-                  className="h-8 px-3 rounded-xl bg-[#3B9EFF] hover:bg-[#2589F5] text-white text-[12px] font-bold whitespace-nowrap"
+                  className="h-8 px-3 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-[12px] font-bold whitespace-nowrap"
                 >
                   {hubRegisteredToast.autoSlot === 'draft' ? '드래프트 설정 보기' : '바로 사용하기'}
                 </button>
@@ -7255,9 +7255,9 @@ export default function App() {
                 : 'bottom-[max(1.25rem,var(--safe-bottom))]'
             }`}
           >
-            <div className="pointer-events-auto max-w-md w-full rounded-2xl border border-[#3B9EFF]/45 bg-slate-900/95 text-white px-3.5 py-2.5 shadow-2xl backdrop-blur-md flex items-center justify-between gap-2.5">
+            <div className="pointer-events-auto max-w-md w-full rounded-2xl border border-[var(--kora-accent-border)] bg-slate-900/95 text-white px-3.5 py-2.5 shadow-2xl backdrop-blur-md flex items-center justify-between gap-2.5">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="w-6 h-6 rounded-full bg-[#3B9EFF]/20 text-[#3B9EFF] flex items-center justify-center shrink-0">
+                <span className="w-6 h-6 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent)] flex items-center justify-center shrink-0">
                   <AnimatedCheckmark size={16} />
                 </span>
                 <div className="min-w-0">
@@ -7277,7 +7277,7 @@ export default function App() {
                     setSdCompletedToast(null);
                     navigateToTab('sd_studio');
                   }}
-                  className="h-8 px-3 rounded-xl bg-[#3B9EFF] hover:bg-[#2589F5] text-white text-[12px] font-bold whitespace-nowrap"
+                  className="h-8 px-3 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-[12px] font-bold whitespace-nowrap"
                 >
                   라나에서 보기
                 </button>

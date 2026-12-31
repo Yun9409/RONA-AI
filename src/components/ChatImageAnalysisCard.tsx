@@ -564,7 +564,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
             <button
               type="button"
               onClick={onOpenModelSheet}
-              className="px-2.5 py-1 rounded-md bg-[#3B9EFF] text-white text-[12px] font-semibold"
+              className="px-2.5 py-1 rounded-md bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[12px] font-semibold"
             >
               비전 지원 모델로 전환
             </button>

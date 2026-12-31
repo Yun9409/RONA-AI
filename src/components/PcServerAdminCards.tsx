@@ -867,7 +867,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                 </div>
                 <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                   <div
-                    className="h-full bg-[#3B9EFF] transition-all duration-300"
+                    className="h-full bg-[var(--kora-accent)] transition-all duration-300"
                     style={{ width: `${Math.min(100, Math.max(0, install.percent))}%` }}
                   />
                 </div>
@@ -1273,7 +1273,7 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
                   type="checkbox"
                   checked={authEnabled}
                   onChange={(e) => setAuthEnabled(e.target.checked)}
-                  className="accent-[#3B9EFF] w-4 h-4 shrink-0"
+                  className="accent-[var(--kora-accent)] w-4 h-4 shrink-0"
                 />
               </label>
 
@@ -1290,7 +1290,7 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
                   type="checkbox"
                   checked={allowLocalhost}
                   onChange={(e) => setAllowLocalhost(e.target.checked)}
-                  className="accent-[#3B9EFF] w-4 h-4 shrink-0"
+                  className="accent-[var(--kora-accent)] w-4 h-4 shrink-0"
                 />
               </label>
             </div>

@@ -1558,7 +1558,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 <span
                   className={`px-1.5 py-0.5 rounded-md font-semibold ${
                     pcConv.stage === 'dequantizing'
-                      ? 'bg-violet-500 text-white'
+                      ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                       : pcConv.usedInt8Preprocess
                         ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
                         : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
@@ -1570,7 +1570,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 <span
                   className={`px-1.5 py-0.5 rounded-md font-semibold ${
                     pcConv.stage === 'quantizing' || pcConv.stage === 'verifying' || pcConv.stage === 'rescanning'
-                      ? 'bg-violet-500 text-white'
+                      ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                       : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
                   }`}
                 >
@@ -1598,7 +1598,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           </div>
           <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-[#1E2430] overflow-hidden">
             <div
-              className="rona-progress-shimmer h-full bg-violet-500 transition-[width] duration-500 ease-[var(--rona-ease-out)]"
+              className="rona-progress-shimmer h-full bg-[var(--kora-accent)] transition-[width] duration-500 ease-[var(--rona-ease-out)]"
               style={{ width: `${Math.max(4, pcConv.percent)}%` }}
             />
           </div>
@@ -1636,7 +1636,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           </div>
           <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-[#1E2430] overflow-hidden">
             <div
-              className={`rona-progress-shimmer h-full bg-violet-500 transition-[width] duration-500 ease-[var(--rona-ease-out)] ${
+              className={`rona-progress-shimmer h-full bg-[var(--kora-accent)] transition-[width] duration-500 ease-[var(--rona-ease-out)] ${
                 q4Convert.percent === null ? 'animate-pulse' : ''
               }`}
               style={{ width: `${Math.max(8, q4Convert.percent ?? 28)}%` }}
@@ -3229,7 +3229,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           onClick={() => void handleToggleCivitaiDetails(item)}
                           className={`min-h-[34px] px-2.5 rounded-xl border text-[12px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
                             isDetailOpen
-                              ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
+                              ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                           }`}
                         >
@@ -3384,7 +3384,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                   onClick={() => handleSelectCivitaiVersion(item.id, ver.id)}
                                   className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors ${
                                     isVerActive
-                                      ? 'bg-[#3B9EFF] text-white'
+                                      ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                                       : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                                   }`}
                                 >

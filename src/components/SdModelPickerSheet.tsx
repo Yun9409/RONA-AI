@@ -1281,7 +1281,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                               }}
                               className={`h-8 flex-1 min-w-0 px-2.5 rounded-full text-[12px] font-semibold border flex items-center justify-center whitespace-nowrap transition-colors ${
                                 active
-                                  ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
+                                  ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                                   : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                               }`}
                             >

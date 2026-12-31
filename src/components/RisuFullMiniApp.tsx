@@ -750,7 +750,7 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
               </div>
               <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[#29B6F6] transition-all duration-200"
+                  className="h-full rounded-full bg-[var(--kora-accent)] transition-all duration-200"
                   style={{ width: `${Math.max(4, installPercent)}%` }}
                 />
               </div>

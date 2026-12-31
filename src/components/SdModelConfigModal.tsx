@@ -979,7 +979,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                         onClick={() => patchDraft({ kind: k.id })}
                         className={`h-9 rounded-xl text-[12px] font-semibold border transition-colors ${
                           active
-                            ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
+                            ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                             : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                         }`}
                       >
@@ -1015,7 +1015,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                             ? opt.id === 'sft'
                               ? 'bg-amber-500 border-amber-500 text-white'
                               : opt.id === 'base'
-                                ? 'bg-sky-500 border-sky-500 text-white'
+                                ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                                 : 'bg-slate-700 border-slate-700 text-white dark:bg-white/20 dark:border-white/30'
                             : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                         }`}
@@ -1352,7 +1352,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           onClick={() => patchDraft({ loraApplyMode: mode as SdLoraApplyMode })}
                           className={`px-3 py-1.5 rounded-xl text-[12px] font-semibold border transition-colors ${
                             active
-                              ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
+                              ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                           }`}
                         >
@@ -1651,7 +1651,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           </div>
                         </div>
                         {dropPos === 'bottom' && (
-                          <div className="h-1 rounded-full bg-[#3B9EFF] shadow-[0_0_8px_rgba(59,158,255,0.75)]" />
+                          <div className="h-1 rounded-full bg-[var(--kora-accent)]" />
                         )}
                       </div>
                     );
@@ -1955,7 +1955,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           onClick={() => patchDraft({ backend: b })}
                           className={`h-8 w-full px-2 rounded-xl text-[12px] font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                             active
-                              ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
+                              ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                           }`}
                         >
@@ -2076,7 +2076,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           onClick={() => patchDraft({ weightType: wt })}
                           className={`h-8 w-full px-1.5 rounded-xl text-[12px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                             active
-                              ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
+                              ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                           }`}
                         >
@@ -2136,7 +2136,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           onClick={() => patchDraft({ prediction: pred })}
                           className={`h-8 w-full px-1.5 rounded-xl text-[12px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                             active
-                              ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
+                              ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                           }`}
                         >
@@ -2161,7 +2161,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           onClick={() => patchDraft({ vaeFormat: vf })}
                           className={`h-8 w-full px-1.5 rounded-xl text-[12px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                             active
-                              ? 'bg-[#3B9EFF] border-[#3B9EFF] text-white'
+                              ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                           }`}
                         >

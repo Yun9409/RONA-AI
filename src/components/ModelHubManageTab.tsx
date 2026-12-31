@@ -58,13 +58,10 @@ import {
   useHubDownloadManager,
 } from '../utils/modelHubDownloader';
 import {
-  fetchMobileNodeModels,
-  fetchMobileNodeStatus,
   fetchPcAudioCatalog,
   fetchPcAudioStatus,
   startPcAudioInstall,
   uninstallPcAudioArtifact,
-  type MobileNodeModelItem,
   type PcAudioArtifactItem,
 } from '../utils/mobileNodeClient';
 import type { RonaServerModelItem } from '../sdk/ronaSdkTypes';
@@ -137,7 +134,7 @@ interface UnifiedManageItem {
   fileName: string;
   filePath: string;
   sizeBytes: number;
-  isolation: 'rona_vault' | 'kora_vault' | 'external' | 'api' | 'pc_server' | 'mobile_node';
+  isolation: 'rona_vault' | 'kora_vault' | 'external' | 'api' | 'pc_server';
   subtitle: string;
   baseModel?: string;
   modelVariant?: SdModelVariantTag;
@@ -190,7 +187,7 @@ function formatCompactVaultPath(
 ): string {
   const clean = (filePath || '').trim().replace(/\\/g, '/');
   if (!clean) return '';
-  if (isolation === 'api' || isolation === 'pc_server' || isolation === 'mobile_node') return clean;
+  if (isolation === 'api' || isolation === 'pc_server') return clean;
   const parts = clean.split('/').filter(Boolean);
   const tail = parts.length >= 2 ? `${parts[parts.length - 2]}/${parts[parts.length - 1]}` : parts[0] || clean;
   const prefix =
@@ -210,6 +207,16 @@ function inferLocalQuantFromName(name: string): LocalModel['quantization'] {
   return 'INT4';
 }
 
+export function shouldShowPcModelFetchError(params: {
+  rescan: boolean;
+  manageSource: 'pc' | 'mobile';
+  isDesktop: boolean;
+}): boolean {
+  if (!params.rescan) return false;
+  if (!params.isDesktop && params.manageSource === 'mobile') return false;
+  return true;
+}
+
 export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
   settings,
   models,
@@ -225,23 +232,25 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
   const isDesktop = isDesktopApp();
   const pcServerReady = hasPcServerConfigured(settings);
   const [manageSource, setManageSource] = useState<'pc' | 'mobile'>(() =>
-    isDesktop && pcServerReady ? 'pc' : 'mobile'
+    isDesktop ? 'pc' : 'mobile'
   );
   const userToggledSourceRef = useRef(false);
   useEffect(() => {
-    if (isDesktop && pcServerReady && !userToggledSourceRef.current) {
+    if (isDesktop) {
       setManageSource('pc');
+    } else if (!pcServerReady && manageSource === 'pc') {
+      setManageSource('mobile');
     }
-  }, [isDesktop, pcServerReady]);
+  }, [isDesktop, pcServerReady, manageSource]);
   const [pcServerModels, setPcServerModels] = useState<RonaServerModelItem[]>([]);
   const [pcVoiceArtifacts, setPcVoiceArtifacts] = useState<PcAudioArtifactItem[]>([]);
   const [pcZonosRunning, setPcZonosRunning] = useState(false);
   const [androidZonosStatus, setAndroidZonosStatus] = useState<ZonosVoiceStatusResult | null>(null);
   const [androidSherpaStatus, setAndroidSherpaStatus] = useState<SherpaVoiceStatusResult | null>(null);
   const [pcRescanning, setPcRescanning] = useState(false);
-  const [mobileNodeReachable, setMobileNodeReachable] = useState(false);
-  const [mobileNodeLabel, setMobileNodeLabel] = useState('');
-  const [mobileNodeModels, setMobileNodeModels] = useState<MobileNodeModelItem[]>([]);
+  const [pcServerOffline, setPcServerOffline] = useState(false);
+  const manageSourceRef = useRef<'pc' | 'mobile'>(manageSource);
+  manageSourceRef.current = manageSource;
   const [categoryFilter, setCategoryFilter] = useState<ModelManageCategory>(initialCategory);
   const [searchQuery, setSearchQuery] = useState('');
   const [engineStatus, setEngineStatus] = useState<OnDeviceEngineStatus | null>(null);
@@ -356,36 +365,37 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
     const cur = settingsRef.current;
     if (!hasPcServerConfigured(cur)) {
       setPcServerModels([]);
+      setPcServerOffline(false);
       return;
     }
     setPcRescanning(true);
-    setError(null);
+    if (rescan) {
+      setError(null);
+    }
     try {
       const [cat, audioCat, audioSt] = await Promise.all([
         fetchPcServerModels(cur, rescan),
         fetchPcAudioCatalog(cur).catch(() => null),
         fetchPcAudioStatus(cur).catch(() => null),
       ]);
+      setPcServerOffline(false);
       setPcServerModels(Array.isArray(cat?.models) ? cat.models : []);
       setPcVoiceArtifacts(audioCat?.ok && Array.isArray(audioCat.artifacts) ? audioCat.artifacts : []);
       setPcZonosRunning(Boolean((audioSt as unknown as { zonosServerRunning?: boolean } | null)?.zonosServerRunning));
       if (rescan) {
         setNotice(`PC 서버 폴더 재스캔 완료 · ${(cat?.models || []).length}개 모델 감지됨`);
       }
-      if (isDesktop) {
-        const mobSt = await fetchMobileNodeStatus(cur).catch(() => null);
-        const reachable = Boolean(mobSt?.ping?.reachable);
-        setMobileNodeReachable(reachable);
-        setMobileNodeLabel(mobSt?.ping?.deviceName || mobSt?.config?.label || '모바일 보관함');
-        if (reachable) {
-          const mobRes = await fetchMobileNodeModels(cur).catch(() => null);
-          setMobileNodeModels(Array.isArray(mobRes?.models) ? mobRes.models : []);
-        } else {
-          setMobileNodeModels([]);
-        }
-      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'PC 서버 모델 목록을 불러오지 못했습니다.');
+      setPcServerOffline(true);
+      if (
+        shouldShowPcModelFetchError({
+          rescan,
+          manageSource: manageSourceRef.current,
+          isDesktop,
+        })
+      ) {
+        setError(err instanceof Error ? err.message : 'PC 서버 모델 목록을 불러오지 못했습니다.');
+      }
     } finally {
       setPcRescanning(false);
     }
@@ -569,36 +579,9 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
     settings.pcServerSdVaeId,
   ]);
 
-  const mobileNodeUnifiedItems = useMemo<UnifiedManageItem[]>(() => {
-    return mobileNodeModels.map((m) => {
-      const rawCat = (m.category || '').toLowerCase();
-      let category: UnifiedManageItem['category'] = 'image';
-      if (rawCat === 'llm') category = 'llm';
-      else if (rawCat === 'loras' || rawCat === 'lora') category = 'lora';
-      else if (rawCat === 'vae') category = 'vae';
-      else if (rawCat === 'upscalers' || rawCat === 'upscaler') category = 'upscaler';
-      else if (rawCat === 'encoders' || rawCat === 'text_encoders') {
-        category = isMmprojModelFile(m.name) ? 'mmproj' : 'encoder';
-      }
-      return {
-        key: `mob:${m.id}`,
-        category,
-        displayName: stripModelFileExtension(m.name),
-        fileName: m.name,
-        filePath: m.path || m.name,
-        sizeBytes: m.sizeBytes || 0,
-        isolation: 'mobile_node',
-        subtitle: mobileNodeLabel || '모바일 보관함',
-      };
-    });
-  }, [mobileNodeLabel, mobileNodeModels]);
-
   const unifiedItems = useMemo<UnifiedManageItem[]>(() => {
-    if (manageSource === 'pc' && pcServerReady) {
+    if ((isDesktop || manageSource === 'pc') && pcServerReady) {
       return pcUnifiedItems;
-    }
-    if (isDesktop && manageSource === 'mobile' && mobileNodeReachable) {
-      return mobileNodeUnifiedItems;
     }
     const out: UnifiedManageItem[] = [];
 
@@ -920,8 +903,6 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
     isNative,
     loraMetaMap,
     manageSource,
-    mobileNodeReachable,
-    mobileNodeUnifiedItems,
     models,
     pcServerReady,
     pcUnifiedItems,
@@ -967,11 +948,8 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
   }, [categoryFilter, searchQuery, unifiedItems]);
 
   const totalUsedBytes = useMemo(() => {
-    if (manageSource === 'pc' && pcServerReady) {
+    if ((isDesktop || manageSource === 'pc') && pcServerReady) {
       return pcUnifiedItems.reduce((acc, item) => acc + (item.sizeBytes || 0), 0);
-    }
-    if (isDesktop && manageSource === 'mobile' && mobileNodeReachable) {
-      return mobileNodeUnifiedItems.reduce((acc, item) => acc + (item.sizeBytes || 0), 0);
     }
     if (storageInfo && storageInfo.totalVaultBytes > 0) {
       return storageInfo.totalVaultBytes;
@@ -980,8 +958,6 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
   }, [
     isDesktop,
     manageSource,
-    mobileNodeReachable,
-    mobileNodeUnifiedItems,
     pcServerReady,
     pcUnifiedItems,
     storageInfo,
@@ -1469,7 +1445,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         const nextModels = curStudio.models.map((m) =>
           m.pinnedLoras ? { ...m, pinnedLoras: updateLoraPath(m.pinnedLoras) } : m
         );
-        const nextPerModel = { ...(curStudio.sdPerModelSettings || {}) };
+        const nextPerModel = { ...curStudio.sdPerModelSettings };
         for (const [k, ws] of Object.entries(nextPerModel)) {
           if (ws?.loras) {
             nextPerModel[k] = { ...ws, loras: updateLoraPath(ws.loras) };
@@ -1615,7 +1591,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             }
           : m
       );
-      const nextPerModel = { ...(curStudio.sdPerModelSettings || {}) };
+      const nextPerModel = { ...curStudio.sdPerModelSettings };
       for (const [k, ws] of Object.entries(nextPerModel)) {
         if (ws?.loras) {
           nextPerModel[k] = {
@@ -1776,7 +1752,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         }
 
         const clearedSelection = curStudio.selectedModelId === sm.id;
-        const nextPerModel = { ...(curStudio.sdPerModelSettings || {}) };
+        const nextPerModel = { ...curStudio.sdPerModelSettings };
         delete nextPerModel[sm.id];
         onUpdateSettings({
           ...(clearedSelection ? { sdModelName: '' } : {}),
@@ -1816,7 +1792,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             ? { ...m, pinnedLoras: m.pinnedLoras.filter((l) => !isSameLora(l)) }
             : m
         );
-        const nextPerModel = { ...(curStudio.sdPerModelSettings || {}) };
+        const nextPerModel = { ...curStudio.sdPerModelSettings };
         for (const [k, ws] of Object.entries(nextPerModel)) {
           if (ws?.loras) {
             nextPerModel[k] = { ...ws, loras: ws.loras.filter((l) => !isSameLora(l)) };
@@ -2011,7 +1987,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
 
       {/* Top Storage Summary & Primary Registration Bar */}
       <div className="kora-surface rounded-[22px] p-4 space-y-3">
-        {(pcServerReady && (isNative || mobileNodeReachable || isDesktop)) && (
+        {!isDesktop && pcServerReady && isNative && (
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/60 dark:border-white/[0.06]">
             <div className="inline-flex rounded-xl p-1 bg-slate-900/[0.05] dark:bg-white/[0.06] gap-1">
               <button
@@ -2032,6 +2008,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 type="button"
                 onClick={() => {
                   userToggledSourceRef.current = true;
+                  setError(null);
                   setManageSource('mobile');
                 }}
                 className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
@@ -2040,17 +2017,15 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                모바일 보관함{isDesktop && mobileNodeReachable ? ` (${mobileNodeUnifiedItems.length})` : ''}
+                모바일 보관함
               </button>
             </div>
             <span className="text-[12px] text-[var(--kora-text-muted)] truncate">
               {manageSource === 'pc'
-                ? `PC 서버 (${resolvePcServerBase(settings)}) 스캔 목록`
-                : isDesktop
-                  ? mobileNodeReachable
-                    ? `연결된 모바일 노드 · ${mobileNodeLabel}`
-                    : '모바일 노드 미연결 (홈 > 서버 · 기기 연동에서 연결)'
-                  : '이 기기의 로컬 보관함'}
+                ? pcServerOffline
+                  ? 'PC 서버 오프라인 · 연결 대기 중'
+                  : `PC 서버 (${resolvePcServerBase(settings)}) 스캔 목록`
+                : '이 기기의 로컬 보관함'}
             </span>
           </div>
         )}
@@ -2060,11 +2035,9 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             <div className="flex items-center gap-2 flex-wrap">
               <HardDrive className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" strokeWidth={1.75} />
               <span className="text-xs font-semibold text-[var(--kora-text)]">
-                {manageSource === 'pc' && pcServerReady
+                {(isDesktop || manageSource === 'pc') && pcServerReady
                   ? 'PC 서버 스캔 모델 목록'
-                  : isDesktop && manageSource === 'mobile'
-                    ? '연결된 모바일 보관함'
-                    : 'RONA 통합 모델 보관함'}
+                  : 'RONA 통합 모델 보관함'}
               </span>
               <span className="px-2 py-0.5 rounded-lg text-[12px] font-mono font-medium tabular-nums bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]">
                 {manageSource === 'pc' && pcServerReady
@@ -2280,12 +2253,12 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         (hubDlSnap.pcConvert.status === 'queued' || hubDlSnap.pcConvert.status === 'running') && (
           <div
             data-testid="pc-vault-convert-progress"
-            className="rounded-2xl border border-violet-500/40 bg-violet-500/10 p-3.5 space-y-2"
+            className="rounded-2xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] p-3.5 space-y-2"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-500 shrink-0" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--kora-accent)] shrink-0" />
                   <span className="truncate">
                     {hubDlSnap.pcConvert.weightType} GGUF 변환 중:{' '}
                     {hubDlSnap.pcConvert.sourceDisplayName || hubDlSnap.pcConvert.sourceFileName}
@@ -2295,7 +2268,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                   <span
                     className={`px-1.5 py-0.5 rounded-md font-semibold ${
                       hubDlSnap.pcConvert.stage === 'dequantizing'
-                        ? 'bg-violet-500 text-white'
+                        ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : hubDlSnap.pcConvert.usedInt8Preprocess
                           ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
                           : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
@@ -2309,7 +2282,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                       hubDlSnap.pcConvert.stage === 'quantizing' ||
                       hubDlSnap.pcConvert.stage === 'verifying' ||
                       hubDlSnap.pcConvert.stage === 'rescanning'
-                        ? 'bg-violet-500 text-white'
+                        ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
                     }`}
                   >
@@ -2336,7 +2309,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             </div>
             <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-[#1E2430] overflow-hidden">
               <div
-                className="h-full bg-violet-500 transition-[width] duration-200"
+                className="h-full bg-[var(--kora-accent)] transition-[width] duration-200"
                 style={{ width: `${Math.max(4, hubDlSnap.pcConvert.percent)}%` }}
               />
             </div>
@@ -2351,7 +2324,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
       {/* Model Cards List */}
       {filteredItems.length === 0 ? (
         <div className="kora-surface rounded-2xl border-dashed p-8 text-center space-y-2.5">
-          <Layers className="w-8 h-8 text-[#3B9EFF] mx-auto opacity-75" />
+          <Layers className="w-8 h-8 text-[var(--kora-accent)] mx-auto opacity-75" />
           <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
             표시할 모델이 없습니다
           </p>
@@ -2381,14 +2354,14 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="px-1.5 py-0.5 rounded-md text-[12px] font-bold bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF] shrink-0">
+                        <span className="px-1.5 py-0.5 rounded-md text-[12px] font-bold bg-[#3B9EFF]/15 text-[var(--kora-accent-text)] shrink-0">
                           {categoryBadgeLabel(item.category)}
                         </span>
                         <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
                           {item.displayName}
                         </h3>
                         {isDefaultLocalLlm && (
-                          <span className="px-1.5 py-0.5 rounded-md text-[12px] font-semibold bg-[#3B9EFF]/18 text-[#1A7FE8] dark:text-[#7CC4FF] shrink-0">
+                          <span className="px-1.5 py-0.5 rounded-md text-[12px] font-semibold bg-[#3B9EFF]/18 text-[var(--kora-accent-text)] shrink-0">
                             기본 모델
                           </span>
                         )}
@@ -2468,12 +2441,8 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                     </span>
                     <span className="text-slate-400">·</span>
                     {item.isolation === 'pc_server' ? (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-700 dark:text-sky-300 font-semibold">
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold">
                         PC 모델 폴더
-                      </span>
-                    ) : item.isolation === 'mobile_node' ? (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-700 dark:text-violet-300 font-semibold">
-                        모바일 노드 보관함
                       </span>
                     ) : item.isolation === 'rona_vault' ? (
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 font-semibold">
@@ -2591,7 +2560,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                             }}
                             className={`h-8 px-2.5 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-1 ${
                               item.isActive
-                                ? 'bg-[#3B9EFF]/18 border border-[#3B9EFF]/45 text-[#1A7FE8] dark:text-[#7CC4FF]'
+                                ? 'bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)]'
                                 : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                             }`}
                           >
@@ -2612,7 +2581,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                               setNotice(`Lana PC 모델로 "${item.displayName}"을(를) 선택했습니다.`);
                               onOpenSdStudio?.();
                             }}
-                            className="kora-btn-glass h-8 px-2.5 rounded-xl text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center justify-center gap-1"
+                            className="kora-btn-glass h-8 px-2.5 rounded-xl text-[12px] font-semibold text-[var(--kora-accent-text)] inline-flex items-center justify-center gap-1"
                           >
                             <Sparkles className="w-3 h-3 shrink-0" />
                             <span>라나에서 사용</span>
@@ -2637,22 +2606,6 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                             <span>GGUF 변환</span>
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(item.filePath).catch(() => undefined);
-                            setNotice(`경로를 복사했습니다: ${item.filePath}`);
-                          }}
-                          className="kora-btn-glass h-8 px-2.5 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1"
-                        >
-                          <span>경로 복사</span>
-                        </button>
-                      </div>
-                    );
-                  }
-                  if (item.isolation === 'mobile_node') {
-                    return (
-                      <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.06] flex flex-wrap gap-1.5">
                         <button
                           type="button"
                           onClick={() => {
@@ -2813,7 +2766,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                             }}
                             className={`h-8 px-1.5 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-1 transition-colors min-w-0 ${
                               isDefaultLocalLlm
-                                ? 'bg-[#3B9EFF]/18 border border-[#3B9EFF]/45 text-[#1A7FE8] dark:text-[#7CC4FF]'
+                                ? 'bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)]'
                                 : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                             }`}
                           >
@@ -2836,7 +2789,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                               }
                               onOpenChat?.();
                             }}
-                            className="kora-btn-glass h-8 px-1.5 rounded-xl text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center justify-center gap-1 min-w-0"
+                            className="kora-btn-glass h-8 px-1.5 rounded-xl text-[12px] font-semibold text-[var(--kora-accent-text)] inline-flex items-center justify-center gap-1 min-w-0"
                           >
                             <span className="truncate">채팅 사용</span>
                           </button>
@@ -2845,7 +2798,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                           <button
                             type="button"
                             onClick={onOpenSdStudio}
-                            className="kora-btn-glass h-8 px-1.5 rounded-xl text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center justify-center gap-1 min-w-0"
+                            className="kora-btn-glass h-8 px-1.5 rounded-xl text-[12px] font-semibold text-[var(--kora-accent-text)] inline-flex items-center justify-center gap-1 min-w-0"
                           >
                             <Sparkles className="w-3 h-3 shrink-0" />
                             <span className="truncate">라나 열기</span>
@@ -2894,7 +2847,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <RefreshCw className="w-4 h-4 text-violet-500 shrink-0" />
+                <RefreshCw className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white truncate">
                   GGUF 양자화 변환
                 </h2>
@@ -3173,7 +3126,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                             ? opt.id === 'sft'
                               ? 'bg-amber-500 border-amber-500 text-white'
                               : opt.id === 'base'
-                                ? 'bg-sky-500 border-sky-500 text-white'
+                                ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                                 : 'bg-slate-700 border-slate-700 text-white dark:bg-white/20 dark:border-white/30'
                             : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                         }`}
@@ -3205,7 +3158,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                         onClick={() => setRenameBaseModelInput(bm)}
                         className={`h-8 w-full px-1.5 rounded-lg text-[12px] font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                           renameBaseModelInput.trim().toLowerCase() === bm.toLowerCase()
-                            ? 'bg-violet-500 border-violet-500 text-white'
+                            ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                             : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                         }`}
                       >

@@ -259,7 +259,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
                 }
                 className={`min-h-[38px] px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
                   selectedSdModel.backend === 'hexagon'
-                    ? 'bg-[#3B9EFF] text-white'
+                    ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                     : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                 }`}
               >
@@ -312,7 +312,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
             }
             className={`min-h-[36px] px-2.5 rounded-lg text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
               isLlamaHexagon
-                ? 'bg-[#3B9EFF] text-white'
+                ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                 : 'kora-btn-glass text-slate-700 dark:text-slate-200'
             }`}
           >

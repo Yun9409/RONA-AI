@@ -378,7 +378,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               checked={settings.closeToTray}
               disabled={savingKey === 'closeToTray'}
               onChange={(e) => void updateToggle('closeToTray', e.target.checked)}
-              className="accent-[#3B9EFF] w-4 h-4 shrink-0"
+              className="accent-[var(--kora-accent)] w-4 h-4 shrink-0"
             />
           </label>
 
@@ -396,7 +396,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               checked={settings.releaseWindowOnTrayMinimize !== false}
               disabled={savingKey === 'releaseWindowOnTrayMinimize' || !settings.closeToTray}
               onChange={(e) => void updateToggle('releaseWindowOnTrayMinimize', e.target.checked)}
-              className="accent-[#3B9EFF] w-4 h-4 shrink-0"
+              className="accent-[var(--kora-accent)] w-4 h-4 shrink-0"
             />
           </label>
 
@@ -414,7 +414,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               checked={settings.launchAtLogin}
               disabled={savingKey === 'launchAtLogin'}
               onChange={(e) => void updateToggle('launchAtLogin', e.target.checked)}
-              className="accent-[#3B9EFF] w-4 h-4 shrink-0"
+              className="accent-[var(--kora-accent)] w-4 h-4 shrink-0"
             />
           </label>
 
@@ -432,7 +432,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               checked={settings.startMinimizedToTray}
               disabled={savingKey === 'startMinimizedToTray'}
               onChange={(e) => void updateToggle('startMinimizedToTray', e.target.checked)}
-              className="accent-[#3B9EFF] w-4 h-4 shrink-0"
+              className="accent-[var(--kora-accent)] w-4 h-4 shrink-0"
             />
           </label>
         </div>

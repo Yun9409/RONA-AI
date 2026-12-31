@@ -1109,6 +1109,148 @@ const MAX_PUSH_CHUNK_BYTES = 512 * 1024;
 const INLINE_BLOB_THRESHOLD_CHARS = 128 * 1024;
 const INLINE_BLOB_TOKEN_PREFIX = '__rona_blob__:';
 
+const UNHYDRATED_AVATAR_MARKER_RE =
+  /^(?:__rona_blob__:|__?idb(?:_avatar|_media|_asset)?__?|idb:\/\/|idb:|unhydrated|pending|null|undefined|\[object\s+object\]|about:blank)/i;
+const VALID_AVATAR_SRC_PREFIX_RE =
+  /^(?:data:image\/|blob:|https?:\/\/|\/|\.\.?\/|capacitor:\/\/|file:\/\/|asset:\/\/|app:\/\/|rona-desktop:\/\/)/i;
+
+export function isUnhydratedOrInvalidAvatarSrc(src?: string | null): boolean {
+  if (typeof src !== 'string') return true;
+  const trimmed = src.trim();
+  if (!trimmed) return true;
+  if (UNHYDRATED_AVATAR_MARKER_RE.test(trimmed)) return true;
+  return !VALID_AVATAR_SRC_PREFIX_RE.test(trimmed);
+}
+
+export function isValidAvatarSrc(src?: string | null): boolean {
+  return !isUnhydratedOrInvalidAvatarSrc(src);
+}
+
+export function isValidCustomAvatarSrc(src?: string | null): boolean {
+  if (!isValidAvatarSrc(src)) return false;
+  return !(src || '').trim().startsWith('/assets/defaults/');
+}
+
+export function pickPreferredAvatarSrc(
+  primary?: string | null,
+  fallback?: string | null
+): string {
+  if (isValidCustomAvatarSrc(primary)) return (primary || '').trim();
+  if (isValidCustomAvatarSrc(fallback)) return (fallback || '').trim();
+  if (isValidAvatarSrc(primary)) return (primary || '').trim();
+  if (isValidAvatarSrc(fallback)) return (fallback || '').trim();
+  return '';
+}
+
+export function hasUnrestoredInlineBlobToken(value: unknown): boolean {
+  if (typeof value === 'string') {
+    return value.trim().startsWith(INLINE_BLOB_TOKEN_PREFIX);
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => hasUnrestoredInlineBlobToken(item));
+  }
+  if (value && typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>).some((v) =>
+      hasUnrestoredInlineBlobToken(v)
+    );
+  }
+  return false;
+}
+
+function isValidMediaDataUrl(url?: string | null): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith(INLINE_BLOB_TOKEN_PREFIX)) return false;
+  return !UNHYDRATED_AVATAR_MARKER_RE.test(trimmed);
+}
+
+function isValidCustomMediaUrl(url?: string | null): boolean {
+  if (!isValidMediaDataUrl(url)) return false;
+  const trimmed = (url || '').trim();
+  return trimmed.startsWith('data:') || !trimmed.startsWith('/assets/defaults/');
+}
+
+export function mergeCharacterForPushWithStoredMedia(
+  c: CharacterCard,
+  stored?: Awaited<ReturnType<typeof loadAllCharAssetsFromIdb>>[string] | null
+): CharacterCard {
+  const sanitizedCardAssets = Array.isArray(c.assets)
+    ? c.assets.filter((a) => isValidMediaDataUrl(a?.dataUrl))
+    : [];
+  const sanitizedCardExprs = c.expressionImages
+    ? Object.fromEntries(
+        Object.entries(c.expressionImages).filter(([, e]) => isValidMediaDataUrl(e?.dataUrl))
+      )
+    : undefined;
+
+  if (!stored) {
+    return {
+      ...c,
+      avatar: pickPreferredAvatarSrc(c.avatar, ''),
+      assets: sanitizedCardAssets,
+      expressionImages:
+        sanitizedCardExprs && Object.keys(sanitizedCardExprs).length > 0
+          ? sanitizedCardExprs
+          : undefined,
+    };
+  }
+
+  const sanitizedStoredAssets = Array.isArray(stored.assets)
+    ? stored.assets.filter((a) => isValidMediaDataUrl(a?.dataUrl))
+    : [];
+  const sanitizedStoredExprs = stored.expressionImages
+    ? Object.fromEntries(
+        Object.entries(stored.expressionImages).filter(([, e]) => isValidMediaDataUrl(e?.dataUrl))
+      )
+    : undefined;
+
+  const mergedExprTombs = mergeDeletionTombstones(
+    stored.deletedExpressionTombstones,
+    c.deletedExpressionTombstones
+  );
+  const mergedAssetTombs = mergeDeletionTombstones(
+    stored.deletedAssetTombstones,
+    c.deletedAssetTombstones
+  );
+  const storedHasCustom =
+    isValidCustomAvatarSrc(stored.avatar) ||
+    sanitizedStoredAssets.some((a) => isValidCustomMediaUrl(a?.dataUrl)) ||
+    Object.values(sanitizedStoredExprs || {}).some((e) => isValidCustomMediaUrl(e?.dataUrl)) ||
+    Object.keys(stored.deletedExpressionTombstones || {}).length > 0 ||
+    Object.keys(stored.deletedAssetTombstones || {}).length > 0;
+  const cardExprsForPush = storedHasCustom
+    ? Object.fromEntries(
+        Object.entries(sanitizedCardExprs || {}).filter(([, e]) => isValidCustomMediaUrl(e?.dataUrl))
+      )
+    : sanitizedCardExprs;
+  const cardAssetsForPush = storedHasCustom
+    ? sanitizedCardAssets.filter((a) => isValidCustomMediaUrl(a?.dataUrl))
+    : sanitizedCardAssets;
+  const mergedExpr = mergeExpressionImageMaps(
+    sanitizedStoredExprs,
+    cardExprsForPush,
+    mergedExprTombs
+  );
+  const mergedAssets = mergeCharAssetsWithTombstones(
+    sanitizedStoredAssets,
+    cardAssetsForPush,
+    mergedAssetTombs
+  );
+  return {
+    ...c,
+    avatar: pickPreferredAvatarSrc(c.avatar, stored.avatar),
+    assets: mergedAssets,
+    expressionImages: Object.keys(mergedExpr).length > 0 ? mergedExpr : undefined,
+    ...(Object.keys(mergedExprTombs).length > 0
+      ? { deletedExpressionTombstones: mergedExprTombs }
+      : {}),
+    ...(Object.keys(mergedAssetTombs).length > 0
+      ? { deletedAssetTombstones: mergedAssetTombs }
+      : {}),
+  };
+}
+
 async function syncFetch(
   settings: PcConnSettings,
   path: string,
@@ -1432,7 +1574,7 @@ async function offloadInlineBlobsInValue(
   }
   if (Array.isArray(value)) {
     let changed = false;
-    const out = new Array<unknown>(value.length);
+    const out = Array.from<unknown>({ length: value.length });
     for (let i = 0; i < value.length; i += 1) {
       const nextItem = await offloadInlineBlobsInValue(settings, value[i], stageLabel);
       out[i] = nextItem;
@@ -1465,7 +1607,13 @@ async function restoreInlineBlobsInValue(
       const sha = colonIdx >= 0 ? rest.slice(0, colonIdx) : rest;
       const mime = colonIdx >= 0 ? rest.slice(colonIdx + 1) : 'image/png';
       if (/^[a-fA-F0-9]{64}$/.test(sha)) {
-        const restored = await downloadBlobAsDataUrl(settings, sha.toLowerCase(), mime || 'image/png');
+        const normalizedSha = sha.toLowerCase();
+        const normalizedMime = mime || 'image/png';
+        let restored = await downloadBlobAsDataUrl(settings, normalizedSha, normalizedMime);
+        if (!restored) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 250));
+          restored = await downloadBlobAsDataUrl(settings, normalizedSha, normalizedMime);
+        }
         if (restored) return restored;
       }
     }
@@ -1473,7 +1621,7 @@ async function restoreInlineBlobsInValue(
   }
   if (Array.isArray(value)) {
     let changed = false;
-    const out = new Array<unknown>(value.length);
+    const out = Array.from<unknown>({ length: value.length });
     for (let i = 0; i < value.length; i += 1) {
       const nextItem = await restoreInlineBlobsInValue(settings, value[i]);
       out[i] = nextItem;
@@ -2530,7 +2678,7 @@ export function mergeMessagesWithTombstones<T extends ChatMessage>(
   deletedMessages?: Record<string, number>;
   clearedBeforeTs?: number;
 } {
-  const mergedDeleted: Record<string, number> = { ...(localDeleted || {}) };
+  const mergedDeleted: Record<string, number> = { ...localDeleted };
   for (const [id, ts] of Object.entries(remoteDeleted || {})) {
     if (id && typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
       mergedDeleted[id] = Math.max(mergedDeleted[id] || 0, Math.round(ts));
@@ -2654,8 +2802,9 @@ export function isUnmodifiedDefaultCharacter(c?: CharacterCard | null): boolean 
     const subtitle = (c.subtitle || '').trim();
     const ts = readEntityTimestampMs(c, 0);
     const hasCustomAvatar = Boolean(
-      c.avatar &&
-        (c.avatar.startsWith('data:') || !c.avatar.startsWith('/assets/defaults/char-seoyeon/'))
+      isValidAvatarSrc(c.avatar) &&
+        (c.avatar!.trim().startsWith('data:') ||
+          !c.avatar!.trim().startsWith('/assets/defaults/char-seoyeon/'))
     );
     const hasCustomExpressions = Object.values(c.expressionImages || {}).some((entry) => {
       if (!entry?.dataUrl) return false;
@@ -2818,11 +2967,12 @@ export function buildLocalChangesFromSnapshot(
       if (!c?.id) continue;
       // 미수정 기본 샘플 캐릭터("아리아 (샘플 캐릭터)", "새 캐릭터")는 PUSH에서 완전 제외합니다.
       if (isUnmodifiedDefaultCharacter(c)) continue;
-      pushEntity('characters', `char:${c.id}`, c, {
+      const sanitizedChar = mergeCharacterForPushWithStoredMedia(c, null);
+      pushEntity('characters', `char:${sanitizedChar.id}`, sanitizedChar, {
         kind: 'character',
         data: {
-          ...c,
-          assets: Array.isArray(c.assets) ? c.assets : [],
+          ...sanitizedChar,
+          assets: Array.isArray(sanitizedChar.assets) ? sanitizedChar.assets : [],
         },
       });
     }
@@ -3090,6 +3240,7 @@ export interface GallerySyncTestHooks {
     targets: GeneratedImageItem[],
     opts?: { skipSyncDeletion?: boolean }
   ) => Promise<{ deletedCount: number; nativeDeleted: number }>;
+  loadCharAssets?: () => Promise<Awaited<ReturnType<typeof loadAllCharAssetsFromIdb>> | null>;
 }
 
 export async function applyPulledRecordsToLocal(
@@ -3104,6 +3255,7 @@ export async function applyPulledRecordsToLocal(
   patch: RonaPulledMergePatch;
   reassertTombstones: SyncPushChange[];
   localWonKeys: string[];
+  unrestoredBlobKeys: string[];
   tombstonesMutated: boolean;
   pulledGalleryCount: number;
   deletedGalleryCount: number;
@@ -3114,12 +3266,14 @@ export async function applyPulledRecordsToLocal(
   const patch: RonaPulledMergePatch = {};
   const reassertTombstones: SyncPushChange[] = [];
   const localWonKeySet = new Set<string>();
+  const unrestoredBlobKeySet = new Set<string>();
   let tombstonesMutated = false;
   if (records.length === 0) {
     return {
       patch,
       reassertTombstones,
       localWonKeys: [],
+      unrestoredBlobKeys: [],
       tombstonesMutated,
       pulledGalleryCount: 0,
       deletedGalleryCount: 0,
@@ -3141,10 +3295,10 @@ export async function applyPulledRecordsToLocal(
   const presetMap = new Map((snap.presets || []).map((p) => [p.id, p]));
   const risuModuleMap = new Map((snap.risuModules || []).map((m) => [m.id, m]));
   const hypaPresetMap = new Map((snap.hypaPresets || []).map((hp) => [hp.id, hp]));
-  const sdPerModelMap: Record<string, SdModelWorkState> = { ...(snap.sdPerModelSettings || {}) };
+  const sdPerModelMap: Record<string, SdModelWorkState> = { ...snap.sdPerModelSettings };
   const agentMap = new Map((snap.customAgents || []).map((a) => [a.id, a]));
   const skillMap = new Map((snap.customSkills || []).map((s) => [s.id, s]));
-  let mergedSecrets: Record<string, SecretSyncEntry> = { ...(snap.apiSecrets || {}) };
+  let mergedSecrets: Record<string, SecretSyncEntry> = { ...snap.apiSecrets };
 
   let charDirty = false;
   let personaDirty = false;
@@ -3242,18 +3396,26 @@ export async function applyPulledRecordsToLocal(
   const hasIncomingCharacterRecs = records.some(
     (r) => r.namespace === 'characters' && !r.deleted && !(typeof r.deletedAt === 'number' && r.deletedAt > 0)
   );
-  if (hasIncomingCharacterRecs && charMap.size > 0 && typeof indexedDB !== 'undefined') {
-    const storedForPull = await loadAllCharAssetsFromIdb().catch(() => null);
+  if (
+    hasIncomingCharacterRecs &&
+    charMap.size > 0 &&
+    (galleryTestHooks?.loadCharAssets || typeof indexedDB !== 'undefined')
+  ) {
+    let storedForPull: Awaited<ReturnType<typeof loadAllCharAssetsFromIdb>> | null = null;
+    if (galleryTestHooks?.loadCharAssets) {
+      storedForPull = await galleryTestHooks.loadCharAssets().catch(() => null);
+    } else {
+      storedForPull = await loadAllCharAssetsFromIdb().catch(() => null);
+    }
     if (storedForPull && Object.keys(storedForPull).length > 0) {
       for (const [cid, localCard] of Array.from(charMap.entries())) {
         const stored = storedForPull[cid];
         if (!stored) continue;
         const storedHasCustom =
-          (stored.assets || []).some(
-            (a) => Boolean(a?.dataUrl && (a.dataUrl.startsWith('data:') || !a.dataUrl.startsWith('/assets/defaults/')))
-          ) ||
-          Object.values(stored.expressionImages || {}).some(
-            (e) => Boolean(e?.dataUrl && (e.dataUrl.startsWith('data:') || !e.dataUrl.startsWith('/assets/defaults/')))
+          isValidCustomAvatarSrc(stored.avatar) ||
+          (stored.assets || []).some((a) => isValidCustomMediaUrl(a?.dataUrl)) ||
+          Object.values(stored.expressionImages || {}).some((e) =>
+            isValidCustomMediaUrl(e?.dataUrl)
           ) ||
           Object.keys(stored.deletedExpressionTombstones || {}).length > 0 ||
           Object.keys(stored.deletedAssetTombstones || {}).length > 0;
@@ -3281,7 +3443,7 @@ export async function applyPulledRecordsToLocal(
         );
         charMap.set(cid, {
           ...localCard,
-          avatar: localCard.avatar || stored.avatar || '',
+          avatar: pickPreferredAvatarSrc(localCard.avatar, stored.avatar),
           assets: mergedAssets,
           expressionImages: Object.keys(mergedExpr).length > 0 ? mergedExpr : undefined,
           ...(Object.keys(mergedExprTombs).length > 0
@@ -3574,6 +3736,13 @@ export async function applyPulledRecordsToLocal(
       (rawRec.namespace === 'characters' || rawRec.namespace === 'chats') && rawRec.payload
         ? { ...rawRec, payload: await restoreInlineBlobsInValue(settings, rawRec.payload) }
         : rawRec;
+    if (
+      (rec.namespace === 'characters' || rec.namespace === 'chats') &&
+      hasUnrestoredInlineBlobToken(rec.payload)
+    ) {
+      unrestoredBlobKeySet.add(recKey);
+      delete syncedHashes[recKey];
+    }
 
     if (rec.namespace === 'characters') {
       const p = rec.payload as {
@@ -3614,9 +3783,18 @@ export async function applyPulledRecordsToLocal(
               Object.keys(sanitizeDeletionTombstones(existing.deletedExpressionTombstones)).length ||
             Object.keys(mergedAssetTombs).length >
               Object.keys(sanitizeDeletionTombstones(existing.deletedAssetTombstones)).length;
-          if (hasNewTombs) {
+          const localAvatarBroken = isUnhydratedOrInvalidAvatarSrc(existing.avatar);
+          const recoveredLocalAvatar =
+            localAvatarBroken && isValidCustomAvatarSrc(incoming.avatar)
+              ? incoming.avatar!.trim()
+              : localAvatarBroken && isValidAvatarSrc(incoming.avatar)
+                ? incoming.avatar!.trim()
+                : existing.avatar;
+          const avatarRecovered = recoveredLocalAvatar !== existing.avatar;
+          if (hasNewTombs || avatarRecovered) {
             charMap.set(incoming.id, {
               ...existing,
+              avatar: recoveredLocalAvatar || '',
               assets: prunedAssets,
               expressionImages: Object.keys(prunedExprs).length > 0 ? prunedExprs : undefined,
               ...(Object.keys(mergedExprTombs).length > 0
@@ -3634,25 +3812,33 @@ export async function applyPulledRecordsToLocal(
         }
         const existingHasCustomMedia = Boolean(
           existing &&
-            ((existing.assets || []).some(
-              (a) => Boolean(a?.dataUrl && (a.dataUrl.startsWith('data:') || !a.dataUrl.startsWith('/assets/defaults/')))
-            ) ||
-              Object.values(existing.expressionImages || {}).some(
-                (e) => Boolean(e?.dataUrl && (e.dataUrl.startsWith('data:') || !e.dataUrl.startsWith('/assets/defaults/')))
+            ((existing.assets || []).some((a) => isValidCustomMediaUrl(a?.dataUrl)) ||
+              Object.values(existing.expressionImages || {}).some((e) =>
+                isValidCustomMediaUrl(e?.dataUrl)
               ))
         );
-        const incomingAssetsForMerge = existingHasCustomMedia
-          ? (Array.isArray(incoming.assets) ? incoming.assets : []).filter(
-              (a) => Boolean(a?.dataUrl && (a.dataUrl.startsWith('data:') || !a.dataUrl.startsWith('/assets/defaults/')))
-            )
+        const sanitizedIncomingAssets = Array.isArray(incoming.assets)
+          ? incoming.assets.filter((a) => isValidMediaDataUrl(a?.dataUrl))
           : incoming.assets;
-        const incomingExprsForMerge = existingHasCustomMedia
+        const sanitizedIncomingExprs = incoming.expressionImages
           ? Object.fromEntries(
-              Object.entries(incoming.expressionImages || {}).filter(([, e]) =>
-                Boolean(e?.dataUrl && (e.dataUrl.startsWith('data:') || !e.dataUrl.startsWith('/assets/defaults/')))
+              Object.entries(incoming.expressionImages).filter(([, e]) =>
+                isValidMediaDataUrl(e?.dataUrl)
               )
             )
           : incoming.expressionImages;
+        const incomingAssetsForMerge = existingHasCustomMedia
+          ? (Array.isArray(sanitizedIncomingAssets) ? sanitizedIncomingAssets : []).filter((a) =>
+              isValidCustomMediaUrl(a?.dataUrl)
+            )
+          : sanitizedIncomingAssets;
+        const incomingExprsForMerge = existingHasCustomMedia
+          ? Object.fromEntries(
+              Object.entries(sanitizedIncomingExprs || {}).filter(([, e]) =>
+                isValidCustomMediaUrl(e?.dataUrl)
+              )
+            )
+          : sanitizedIncomingExprs;
         const mergedAssets = mergeCharAssetsWithTombstones(
           existing?.assets,
           incomingAssetsForMerge,
@@ -3663,8 +3849,10 @@ export async function applyPulledRecordsToLocal(
           incomingExprsForMerge,
           mergedExprTombs
         );
+        const mergedAvatar = pickPreferredAvatarSrc(incoming.avatar, existing?.avatar);
         charMap.set(incoming.id, {
           ...incoming,
+          avatar: mergedAvatar,
           assets: mergedAssets,
           expressionImages:
             Object.keys(mergedExpressions).length > 0 ? mergedExpressions : undefined,
@@ -4306,6 +4494,7 @@ export async function applyPulledRecordsToLocal(
     patch,
     reassertTombstones,
     localWonKeys: Array.from(localWonKeySet),
+    unrestoredBlobKeys: Array.from(unrestoredBlobKeySet),
     tombstonesMutated,
     pulledGalleryCount,
     deletedGalleryCount,
@@ -4438,6 +4627,17 @@ export async function rollbackLastPreSyncSnapshot(
   return { ok: true, restoredAt: latest.createdAt };
 }
 
+export function isLikelyPcOfflineError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err ?? '')).trim();
+  if (!msg) return false;
+  if (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError') {
+    return true;
+  }
+  return /failed to fetch|networkerror|load failed|fetch failed|network request failed|econnrefused|econnreset|enotfound|etimedout|ehostunreach|enetunreach|err_connection|err_network|err_internet|err_name_not_resolved|err_timed_out|aborterror|timeout|timed out|시간 초과|요청 중단|연결할 수 없|응답이 없|네트워크|오프라인|서버에 연결|접속할 수 없/i.test(
+    msg
+  );
+}
+
 export async function runRonaSyncNow(
   explicitSettings?: PcConnSettings,
   opts?: {
@@ -4446,15 +4646,25 @@ export async function runRonaSyncNow(
     retryFailed?: boolean;
     pullOnly?: boolean;
     pushOnly?: boolean;
+    background?: boolean;
     overrideSnapshot?: RonaLocalSyncSnapshot;
     risuAdapter?: RisuStorageAdapter;
     galleryTestHooks?: GallerySyncTestHooks;
   }
 ): Promise<boolean> {
   if (syncInFlight) return syncInFlight;
+  const isBackground = Boolean(opts?.background);
+  if (!isBackground) {
+    resetSyncOfflineBackoff();
+  }
   const settings = explicitSettings ?? activeSettingsProvider?.();
   if (!settings) {
-    emitState({ connected: false, syncing: false, progressText: null, lastError: 'PC 서버 주소가 설정되어 있지 않습니다.' });
+    emitState({
+      connected: false,
+      syncing: false,
+      progressText: null,
+      lastError: isBackground ? null : 'PC 서버 주소가 설정되어 있지 않습니다.',
+    });
     return false;
   }
   if (!isPcServerSyncEnabled(settings)) {
@@ -4462,7 +4672,12 @@ export async function runRonaSyncNow(
     return false;
   }
   if (!resolvePcServerBase(settings)) {
-    emitState({ connected: false, syncing: false, progressText: null, lastError: 'PC 서버 주소가 설정되어 있지 않습니다.' });
+    emitState({
+      connected: false,
+      syncing: false,
+      progressText: null,
+      lastError: isBackground ? null : 'PC 서버 주소가 설정되어 있지 않습니다.',
+    });
     return false;
   }
   const prefs = loadRonaSyncPrefs();
@@ -4709,12 +4924,18 @@ export async function runRonaSyncNow(
           postPullMergedSnap = mergedSnap;
           const pulledIdSet = new Set(pullJson.records.map((r) => `${r.namespace}:${r.id}`));
           const localWonKeySet = new Set(appliedResult.localWonKeys || []);
+          const unrestoredBlobKeySet = new Set(appliedResult.unrestoredBlobKeys || []);
           const postPullBuilt = buildLocalChangesFromSnapshot(mergedSnap, prefs, now, syncedHashes, tombstones);
           for (const item of postPullBuilt) {
             const key = `${item.change.namespace}:${item.change.id}`;
-            if (pulledIdSet.has(key) && !localWonKeySet.has(key)) {
+            if (unrestoredBlobKeySet.has(key)) {
+              delete syncedHashes[key];
+            } else if (pulledIdSet.has(key) && !localWonKeySet.has(key)) {
               syncedHashes[key] = { hash: item.hash, updatedAt: item.change.updatedAt };
             }
+          }
+          for (const key of unrestoredBlobKeySet) {
+            delete syncedHashes[key];
           }
           saveSyncedHashes(syncedHashes);
 
@@ -4833,67 +5054,18 @@ export async function runRonaSyncNow(
         postPullMergedSnap ?? opts?.overrideSnapshot ?? activeSnapshotProvider?.() ?? initialSnap;
       let snapForPush = rawSnapForPush;
       if (!opts?.pullOnly && rawSnapForPush && entityNsSet.has('characters') && rawSnapForPush.characters.length > 0) {
-        const storedCharMedia = await loadAllCharAssetsFromIdb().catch(() => null);
-        if (storedCharMedia && Object.keys(storedCharMedia).length > 0) {
-          snapForPush = {
-            ...rawSnapForPush,
-            characters: rawSnapForPush.characters.map((c) => {
-              const stored = storedCharMedia[c.id];
-              if (!stored) return c;
-              const mergedExprTombs = mergeDeletionTombstones(
-                stored.deletedExpressionTombstones,
-                c.deletedExpressionTombstones
-              );
-              const mergedAssetTombs = mergeDeletionTombstones(
-                stored.deletedAssetTombstones,
-                c.deletedAssetTombstones
-              );
-              const storedHasCustom =
-                (stored.assets || []).some(
-                  (a) => Boolean(a?.dataUrl && (a.dataUrl.startsWith('data:') || !a.dataUrl.startsWith('/assets/defaults/')))
-                ) ||
-                Object.values(stored.expressionImages || {}).some(
-                  (e) => Boolean(e?.dataUrl && (e.dataUrl.startsWith('data:') || !e.dataUrl.startsWith('/assets/defaults/')))
-                ) ||
-                Object.keys(stored.deletedExpressionTombstones || {}).length > 0 ||
-                Object.keys(stored.deletedAssetTombstones || {}).length > 0;
-              const cardExprsForPush = storedHasCustom
-                ? Object.fromEntries(
-                    Object.entries(c.expressionImages || {}).filter(([, e]) =>
-                      Boolean(e?.dataUrl && (e.dataUrl.startsWith('data:') || !e.dataUrl.startsWith('/assets/defaults/')))
-                    )
-                  )
-                : c.expressionImages;
-              const cardAssetsForPush = storedHasCustom
-                ? (Array.isArray(c.assets) ? c.assets : []).filter(
-                    (a) => Boolean(a?.dataUrl && (a.dataUrl.startsWith('data:') || !a.dataUrl.startsWith('/assets/defaults/')))
-                  )
-                : c.assets;
-              const mergedExpr = mergeExpressionImageMaps(
-                stored.expressionImages,
-                cardExprsForPush,
-                mergedExprTombs
-              );
-              const mergedAssets = mergeCharAssetsWithTombstones(
-                stored.assets,
-                cardAssetsForPush,
-                mergedAssetTombs
-              );
-              return {
-                ...c,
-                avatar: c.avatar || stored.avatar || '',
-                assets: mergedAssets,
-                expressionImages: Object.keys(mergedExpr).length > 0 ? mergedExpr : undefined,
-                ...(Object.keys(mergedExprTombs).length > 0
-                  ? { deletedExpressionTombstones: mergedExprTombs }
-                  : {}),
-                ...(Object.keys(mergedAssetTombs).length > 0
-                  ? { deletedAssetTombstones: mergedAssetTombs }
-                  : {}),
-              };
-            }),
-          };
-        }
+        const loadCharAssetsForPush =
+          opts?.galleryTestHooks?.loadCharAssets ??
+          (typeof indexedDB !== 'undefined' ? loadAllCharAssetsFromIdb : null);
+        const storedCharMedia = loadCharAssetsForPush
+          ? await loadCharAssetsForPush().catch(() => null)
+          : null;
+        snapForPush = {
+          ...rawSnapForPush,
+          characters: rawSnapForPush.characters.map((c) =>
+            mergeCharacterForPushWithStoredMedia(c, storedCharMedia?.[c.id] ?? null)
+          ),
+        };
       }
       const changedSnapshotItems: SyncPushChange[] = [];
       if (!opts?.pullOnly) {
@@ -5294,6 +5466,10 @@ export async function runRonaSyncNow(
       }
 
       const combinedWarning = [galleryWarning, risuWarning].filter(Boolean).join(' / ') || null;
+      const effectiveWarning =
+        isBackground && combinedWarning && isLikelyPcOfflineError(combinedWarning)
+          ? null
+          : combinedWarning;
 
       saveLastSyncedAt(now);
       emitState({
@@ -5302,7 +5478,7 @@ export async function runRonaSyncNow(
         progressText: null,
         cursor: pulledCursor,
         lastSyncedAt: now,
-        lastError: combinedWarning,
+        lastError: effectiveWarning,
         counts,
         lastGallerySummary,
         lastRisuSummary,
@@ -5314,7 +5490,13 @@ export async function runRonaSyncNow(
       if (unsent.length > 0) {
         await enqueuePendingChanges(unsent.slice(0, 200));
       }
-      emitState({ connected: false, syncing: false, progressText: null, lastError: msg });
+      const suppressOfflineBanner = isBackground && isLikelyPcOfflineError(err);
+      emitState({
+        connected: false,
+        syncing: false,
+        progressText: null,
+        lastError: suppressOfflineBanner ? null : msg,
+      });
       return false;
     } finally {
       syncInFlight = null;
@@ -5373,7 +5555,7 @@ function refreshBackgroundSyncSchedule(): void {
         stopRonaSyncRuntime();
         return;
       }
-      void runRonaSyncNow().then((ok) => {
+      void runRonaSyncNow(undefined, { background: true }).then((ok) => {
         if (ok) {
           syncOfflineFailures = 0;
         } else {
@@ -5410,7 +5592,7 @@ export function scheduleAutoSyncPush(immediate = false): void {
       return;
     }
     if (!activeSettingsProvider || !isSyncAllowedBySettings(activeSettingsProvider())) return;
-    void runRonaSyncNow().then((ok) => {
+    void runRonaSyncNow(undefined, { background: true }).then((ok) => {
       if (ok) {
         syncOfflineFailures = 0;
       } else {
@@ -5503,7 +5685,7 @@ function restartSyncEventStream(): void {
               (hasDeletions || (typeof ev.cursor === 'number' && ev.cursor > runtimeState.cursor))
             ) {
               // SSE 원격 변경/삭제 알림 수신 시 Pull 전용으로 반영해 Pull->Push 에코 핑퐁을 차단합니다.
-              void runRonaSyncNow(undefined, { pullOnly: true });
+              void runRonaSyncNow(undefined, { pullOnly: true, background: true });
             }
           } catch {}
         }
@@ -5567,7 +5749,7 @@ export function attachRonaSyncHost(opts: {
       if (isDocumentHidden() || syncPausedInBackground) return;
       const p = loadRonaSyncPrefs();
       if (p.enabled && p.syncMode !== 'manual' && isSyncAllowedBySettings(activeSettingsProvider?.())) {
-        void runRonaSyncNow().then((ok) => {
+        void runRonaSyncNow(undefined, { background: true }).then((ok) => {
           if (ok) restartSyncEventStream();
         });
       }
@@ -5595,7 +5777,7 @@ export function attachRonaSyncHost(opts: {
     if (!forceDueToPending && nowMs - lastForegroundSyncAt < FOREGROUND_SYNC_DEDUP_MS) return;
     lastForegroundSyncAt = nowMs;
     pendingPushWhilePaused = false;
-    void runRonaSyncNow().then((ok) => {
+    void runRonaSyncNow(undefined, { background: true }).then((ok) => {
       if (ok && !isDocumentHidden() && !syncPausedInBackground) {
         restartSyncEventStream();
       } else if (!ok) {
@@ -5660,7 +5842,7 @@ export function attachRonaSyncHost(opts: {
   } else if (prefs.enabled && isSyncAllowedBySettings(currentSettings)) {
     if (prefs.syncMode !== 'manual' && !isDocumentHidden()) {
       lastForegroundSyncAt = Date.now();
-      void runRonaSyncNow().then((ok) => {
+      void runRonaSyncNow(undefined, { background: true }).then((ok) => {
         if (ok && !isDocumentHidden() && !syncPausedInBackground) {
           restartSyncEventStream();
         } else if (!ok) {

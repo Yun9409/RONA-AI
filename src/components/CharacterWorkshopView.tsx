@@ -3995,7 +3995,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                           key={outfit.id}
                           className={`rounded-xl p-3 border space-y-2 transition-colors ${
                             isSelected
-                              ? 'border-pink-500/40 bg-pink-500/5'
+                              ? 'border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)]'
                               : 'border-slate-300/60 dark:border-white/10 bg-white/40 dark:bg-white/[0.02]'
                           }`}
                         >
@@ -4005,7 +4005,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                               onClick={() => updateCharField({ activeOutfitId: outfit.id })}
                               className={`shrink-0 px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
                                 isSelected
-                                  ? 'bg-pink-500 text-white'
+                                  ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                                   : 'bg-slate-200/70 dark:bg-white/10 text-slate-700 dark:text-slate-300'
                               }`}
                             >
@@ -4350,7 +4350,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     {typeof workshopImgProgress?.percent === 'number' && (
                       <div className="w-full h-1.5 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
                         <div
-                          className="h-full bg-[#3B9EFF] transition-all duration-200"
+                          className="h-full bg-[var(--kora-accent)] transition-all duration-200"
                           style={{
                             width: `${Math.min(100, Math.max(0, workshopImgProgress.percent))}%`,
                           }}
@@ -4452,7 +4452,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                             updateCharField({ avatar: persisted });
                             setNotice('생성한 이미지를 캐릭터 아바타로 적용했습니다.');
                           }}
-                          className="h-8 px-2.5 rounded-lg bg-[#3B9EFF] text-white text-[12px] font-semibold flex items-center gap-1"
+                          className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[12px] font-semibold flex items-center gap-1"
                         >
                           <Check className="w-3 h-3" />
                           아바타로 적용

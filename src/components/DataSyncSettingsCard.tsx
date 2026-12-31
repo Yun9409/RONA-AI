@@ -6,6 +6,7 @@ import { getDesktopBridge, isDesktopApp } from '../utils/desktopBridgeAdapter';
 import {
   getRonaSyncState,
   loadRonaSyncPrefs,
+  resetSyncOfflineBackoff,
   rollbackLastPreSyncSnapshot,
   runRonaSyncNow,
   saveRonaSyncPrefs,
@@ -158,6 +159,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
   const handleSyncNow = async () => {
     if (state.syncing || rollingBack) return;
     setRollbackNotice(null);
+    resetSyncOfflineBackoff();
     await runRonaSyncNow(effectiveSettings, { forceFullPull: true, retryFailed: true });
   };
 
@@ -242,10 +244,10 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
             !prefs.enabled
               ? 'bg-slate-500/12 text-slate-500 dark:text-[#9AA0A6]'
               : state.syncing
-                ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                 : state.connected
                   ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                  : 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
           }`}
         >
           {badgeText}
@@ -261,7 +263,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
             <span
               className={`px-2 py-0.5 rounded-md text-[12px] font-semibold inline-flex items-center gap-1 ${
                 state.syncing
-                  ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                  ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                   : state.connected
                     ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
                     : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
@@ -281,7 +283,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
                 type="checkbox"
                 checked={prefs.enabled}
                 onChange={(e) => saveRonaSyncPrefs({ enabled: e.target.checked })}
-                className="accent-[#3B9EFF] w-4 h-4"
+                className="accent-[var(--kora-accent)] w-4 h-4"
               />
               {prefs.enabled ? '켬' : '끔'}
             </label>
@@ -343,7 +345,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
                 key={item.id}
                 className={`min-h-[42px] inline-flex items-center gap-2 px-3 py-2 rounded-xl text-[12.5px] font-semibold border cursor-pointer transition-colors whitespace-nowrap ${
                   checked
-                    ? 'bg-[#3B9EFF]/12 border-[#3B9EFF]/35 text-slate-800 dark:text-slate-100'
+                    ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent-border)] text-slate-800 dark:text-slate-100'
                     : 'border-slate-200/70 dark:border-white/10 text-slate-500 dark:text-slate-400'
                 }`}
               >
@@ -352,7 +354,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
                   checked={checked}
                   disabled={!prefs.enabled}
                   onChange={(e) => toggleNamespace(item.id, e.target.checked)}
-                  className="accent-[#3B9EFF] w-4 h-4 shrink-0"
+                  className="accent-[var(--kora-accent)] w-4 h-4 shrink-0"
                 />
                 <span className="truncate">{item.label}</span>
               </label>
@@ -376,7 +378,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
                   onClick={() => saveRonaSyncPrefs({ syncMode: mode.id })}
                   className={`min-h-[42px] min-w-0 overflow-hidden px-3 rounded-lg text-[12.5px] font-semibold transition-colors whitespace-nowrap disabled:opacity-50 ${
                     active
-                      ? 'bg-[#3B9EFF] text-white shadow-xs'
+                      ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] shadow-xs'
                       : 'text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10'
                   }`}
                 >
@@ -413,7 +415,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
                   state.lastRisuSummary &&
                   state.lastRisuSummary.failedPush + state.lastRisuSummary.failedPull > 0
                     ? 'text-amber-600 dark:text-amber-300 font-medium'
-                    : 'text-sky-600 dark:text-sky-400 font-medium'
+                    : 'text-[var(--kora-accent-text)] font-medium'
                 }
               >
                 {risuSummaryText}

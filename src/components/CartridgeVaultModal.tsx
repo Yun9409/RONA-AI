@@ -1012,7 +1012,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                             type="button"
                             onClick={() => handleInstallBuiltin(pack)}
                             aria-label={`${displayName} 설치`}
-                            className="w-9 h-9 rounded-full bg-[#29B6F6] hover:bg-[#38BDF8] text-white shadow-sm flex items-center justify-center shrink-0 transition-transform active:scale-95"
+                            className="w-9 h-9 rounded-full bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] shadow-sm flex items-center justify-center shrink-0 transition-transform active:scale-95"
                           >
                             <Plus className="w-4 h-4" strokeWidth={2.75} />
                           </button>
@@ -1117,7 +1117,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                   {risuBusy && (
                     <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-[#29B6F6] transition-all duration-200"
+                        className="h-full rounded-full bg-[var(--kora-accent)] transition-all duration-200"
                         style={{ width: `${Math.max(4, risuPercent)}%` }}
                       />
                     </div>
@@ -1243,7 +1243,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                               disabled={isBusy}
                               onClick={() => void handleInstallOtaModule(catalog)}
                               aria-label={`${title} 설치`}
-                              className="w-9 h-9 rounded-full bg-[#29B6F6] hover:bg-[#38BDF8] text-white shadow-sm flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-60"
+                              className="w-9 h-9 rounded-full bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] shadow-sm flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-60"
                             >
                               {isBusy ? (
                                 <RefreshCw className="w-4 h-4 animate-spin" />
@@ -1282,7 +1282,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                     {isBusy && (
                       <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-[#29B6F6] transition-all duration-200"
+                          className="h-full rounded-full bg-[var(--kora-accent)] transition-all duration-200"
                           style={{ width: `${Math.max(8, progressPct)}%` }}
                         />
                       </div>

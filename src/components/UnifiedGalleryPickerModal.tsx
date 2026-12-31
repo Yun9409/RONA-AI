@@ -332,7 +332,7 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
                     </div>
 
                     {isSelected && (
-                      <div className="absolute top-2 right-2 w-6 h-6 rounded-full bg-[#3B9EFF] text-white flex items-center justify-center shadow-md">
+                      <div className="absolute top-2 right-2 w-6 h-6 rounded-full bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] flex items-center justify-center shadow-md">
                         <Check className="w-3.5 h-3.5" />
                       </div>
                     )}

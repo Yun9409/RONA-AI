@@ -237,7 +237,7 @@ export const PresetToggleControlList: React.FC<PresetToggleControlListProps> = (
                   })
                 }
                 className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                  toggle.enabled ? 'bg-[#3B9EFF]' : 'bg-slate-300/80 dark:bg-white/15'
+                  toggle.enabled ? 'bg-[var(--kora-accent)]' : 'bg-slate-300/80 dark:bg-white/15'
                 }`}
               >
                 <span
@@ -305,7 +305,7 @@ export const PresetRegexControlList: React.FC<PresetRegexControlListProps> = ({
             onClick={() => onToggleScript(script.id)}
             className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
               script.enabled
-                ? 'bg-[#3B9EFF]'
+                ? 'bg-[var(--kora-accent)]'
                 : 'bg-slate-300/80 dark:bg-white/15'
             }`}
           >

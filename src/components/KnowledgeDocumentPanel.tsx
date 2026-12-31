@@ -266,7 +266,7 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
         <div className="kora-glass-tile rounded-2xl p-3.5 space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 min-w-0">
-              <Database className="w-4 h-4 text-violet-500 shrink-0" />
+              <Database className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-900 dark:text-[#E3E3E3]">
                   통합 한국어 시맨틱 임베딩
@@ -338,13 +338,13 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
               </div>
 
               {installState?.running && (
-                <div className="rounded-xl bg-violet-500/10 p-2.5 space-y-1.5">
+                <div className="rounded-xl bg-[var(--kora-accent-soft)] p-2.5 space-y-1.5">
                   <div className="flex items-center justify-between gap-2 text-[12px]">
-                    <span className="font-medium text-violet-700 dark:text-violet-300 truncate">
+                    <span className="font-medium text-[var(--kora-accent-text)] truncate">
                       {installState.message || '모델 내려받는 중'}
                     </span>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="font-mono tabular-nums text-violet-700 dark:text-violet-300">
+                      <span className="font-mono tabular-nums text-[var(--kora-accent-text)]">
                         {installState.percent}%
                       </span>
                       <button
@@ -359,7 +359,7 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
                   </div>
                   <div className="h-1.5 w-full rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-violet-500 transition-all duration-200"
+                      className="h-full rounded-full bg-[var(--kora-accent)] transition-all duration-200"
                       style={{ width: `${Math.max(2, Math.min(100, installState.percent))}%` }}
                     />
                   </div>
@@ -391,7 +391,7 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
                           type="button"
                           disabled={Boolean(installState?.running)}
                           onClick={() => void handleInstallArtifact(art.id)}
-                          className="kora-press h-8 px-3 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-[12px] font-semibold shrink-0 inline-flex items-center gap-1"
+                          className="kora-press h-8 px-3 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] disabled:opacity-50 text-[var(--kora-accent-ink)] text-[12px] font-semibold shrink-0 inline-flex items-center gap-1"
                         >
                           <Download className="w-3.5 h-3.5" />
                           <span>원클릭 설치</span>
@@ -403,15 +403,15 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
               )}
 
               {hypaMemoryUrl && (
-                <div className="rounded-xl bg-sky-500/10 px-3 py-2.5 space-y-1.5">
+                <div className="rounded-xl bg-[var(--kora-accent-soft)] px-3 py-2.5 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-[12px] font-semibold text-sky-800 dark:text-sky-200">
+                    <p className="text-[12px] font-semibold text-[var(--kora-accent-text)]">
                       RisuAI HypaMemory 임베딩 연동 주소
                     </p>
                     <button
                       type="button"
                       onClick={() => void handleCopyHypaUrl()}
-                      className="kora-press h-7 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[12px] font-semibold inline-flex items-center gap-1 shrink-0"
+                      className="kora-press h-7 px-2.5 rounded-lg bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-[12px] font-semibold inline-flex items-center gap-1 shrink-0"
                     >
                       {copiedUrl ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                       <span>{copiedUrl ? '복사됨' : '주소 복사'}</span>
@@ -435,11 +435,11 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <FileText className="w-4 h-4 text-violet-500 shrink-0" />
+              <FileText className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
               <p className="text-xs font-semibold text-slate-900 dark:text-[#E3E3E3] truncate">
                 {headingTitle}
               </p>
-              <span className="px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-700 dark:text-violet-300 text-[12px] font-semibold shrink-0">
+              <span className="px-2 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold shrink-0">
                 {docs.length}건
               </span>
             </div>
@@ -460,7 +460,7 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
               type="button"
               disabled={uploading}
               onClick={() => fileInputRef.current?.click()}
-              className="kora-press h-9 px-3.5 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              className="kora-press h-9 px-3.5 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] disabled:opacity-60 text-[var(--kora-accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5"
             >
               {uploading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -504,7 +504,7 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
                       onClick={() => setExpandedDocId(isOpen ? null : doc.docId)}
                       className="flex-1 min-w-0 text-left flex items-center gap-2"
                     >
-                      <span className="px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-700 dark:text-violet-300 text-[12px] font-bold uppercase shrink-0">
+                      <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-bold uppercase shrink-0">
                         {doc.format}
                       </span>
                       <div className="min-w-0">
@@ -538,7 +538,7 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
                           key={`${doc.docId}-c-${chunk.index}`}
                           className="rounded-lg bg-[var(--kora-surface-2)] p-2 space-y-0.5"
                         >
-                          <p className="text-[12px] font-semibold text-violet-600 dark:text-violet-300">
+                          <p className="text-[12px] font-semibold text-[var(--kora-accent-text)]">
                             청크 #{chunk.index + 1} · {chunk.title || doc.docTitle} · {chunk.pageStart}쪽
                           </p>
                           <p className="text-[12px] text-slate-600 dark:text-[#C4C7C5] line-clamp-3 leading-relaxed">

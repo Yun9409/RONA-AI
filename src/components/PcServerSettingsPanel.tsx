@@ -748,7 +748,7 @@ const PresetForm: React.FC<PresetFormProps> = ({ sections, values, catalog, rec,
                       type="checkbox"
                       checked={Boolean(cur)}
                       onChange={(e) => onChange(f.key, e.target.checked)}
-                      className="accent-[#3B9EFF] w-4 h-4 shrink-0"
+                      className="accent-[var(--kora-accent)] w-4 h-4 shrink-0"
                     />
                   </label>
                 );
@@ -1127,7 +1127,7 @@ export const PcServerConnectionCard: React.FC<PcServerConnectionCardProps> = ({
         )}
         <p className={hintCls}>
           {syncOnly
-            ? '데이터 동기화만 모드입니다. PC AI 추론과 모바일 노드 공유는 꺼져 있으며 저장 데이터 동기화만 연결됩니다.'
+            ? '데이터 동기화만 모드입니다. PC AI 추론과 이미지 생성 연동은 꺼져 있으며 저장 데이터 동기화만 연결됩니다.'
             : 'LLM·이미지 엔진을 PC 서버 모드로 바꾸지 않아도 상시 연결할 수 있습니다. LAN 또는 Tailscale 주소를 입력하세요.'}
         </p>
       </div>
@@ -1768,7 +1768,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                             activeLoras: activeLorasList.map((x) => (x.id === l.id ? { ...x, enabled: e.target.checked } : x)),
                           })
                         }
-                        className="accent-[#3B9EFF] w-4 h-4 shrink-0"
+                        className="accent-[var(--kora-accent)] w-4 h-4 shrink-0"
                       />
                       <span className="min-w-0 flex-1 truncate text-xs text-slate-800 dark:text-slate-100">{l.name}</span>
                       <div className="w-20 shrink-0">
@@ -2172,8 +2172,8 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
           <Server className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
           <span className="text-[12px] text-slate-600 dark:text-slate-300 leading-snug break-words">
             {isDesktop
-              ? '데이터 동기화 · 모바일 노드 · 업데이트는 설정 > 로컬 엔진 · 기기 연동에서 관리합니다.'
-              : '데이터 동기화 · 모바일 노드 · 원격 업데이트는 홈 > 서버 · 기기 연동에서 관리합니다.'}
+              ? '데이터 동기화 · PC 서버 · 업데이트는 설정 > 로컬 엔진 · 기기 연동에서 관리합니다.'
+              : '데이터 동기화 · PC 서버 · 원격 업데이트는 홈 > 서버 · 기기 연동에서 관리합니다.'}
           </span>
         </div>
         {onOpenServerSection && (

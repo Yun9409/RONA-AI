@@ -4941,7 +4941,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={onOpenFullRisu}
-                className="px-2.5 py-1 rounded-lg bg-[#3B9EFF] text-white text-[12px] font-semibold whitespace-nowrap shrink-0"
+                className="px-2.5 py-1 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[12px] font-semibold whitespace-nowrap shrink-0"
               >
                 RisuAI 풀버전 열기
               </button>
@@ -6003,7 +6003,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                   });
                                 }}
                                 className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                                  isActive ? 'bg-[#3B9EFF]' : 'bg-slate-300/80 dark:bg-white/15'
+                                  isActive ? 'bg-[var(--kora-accent)]' : 'bg-slate-300/80 dark:bg-white/15'
                                 }`}
                               >
                                 <span
@@ -6082,7 +6082,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         toggleRegexScript(script.id, isCharScript);
                       }}
                       className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                        script.enabled ? 'bg-[#3B9EFF]' : 'bg-slate-300/80 dark:bg-white/15'
+                        script.enabled ? 'bg-[var(--kora-accent)]' : 'bg-slate-300/80 dark:bg-white/15'
                       }`}
                     >
                       <span

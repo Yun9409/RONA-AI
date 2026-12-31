@@ -56,8 +56,6 @@ import {
 } from '../utils/pcServerClient';
 import {
   buildSettingsPatchForSdModelSwitch,
-  cleanupUnusedSdVaultFiles,
-  collectSdModelVaultPaths,
   createSdModelConfig,
   isDitModelCandidate,
   resolveSdStudioSettings,
@@ -634,7 +632,7 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
               isDitModelCandidate({ name: rawModelName });
             const activePinnedLoras = (cur.activeLoras || []).map((l) => ({ ...l }));
             const serverModalModel = createSdModelConfig({
-              ...(existingSaved || {}),
+              ...existingSaved,
               id: modelKey,
               name: existingSaved?.name || rawModelName,
               kind: existingSaved?.kind || (isDit ? 'dit' : 'checkpoint'),
@@ -1197,13 +1195,6 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
               }
               settingsRef.current = { ...cur, ...nextPatch } as EngineSettings;
               onUpdateSettingsRef.current?.(nextPatch);
-              if (prevModel) {
-                void cleanupUnusedSdVaultFiles(
-                  collectSdModelVaultPaths(prevModel),
-                  nextModels,
-                  cur.activeLoras || []
-                );
-              }
               setSdModelConfigReq(null);
               const resolver = sdModelConfigResolveRef.current;
               sdModelConfigResolveRef.current = null;
@@ -1212,10 +1203,9 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
             onDelete={(id) => {
               const cur = settingsRef.current;
               const curStudio = resolveSdStudioSettings(cur.sdStudio);
-              const removedModel = curStudio.models.find((m) => m.id === id);
               const nextModels = curStudio.models.filter((m) => m.id !== id);
               const clearedSelection = curStudio.selectedModelId === id;
-              const nextPerModel = { ...(curStudio.sdPerModelSettings || {}) };
+              const nextPerModel = { ...curStudio.sdPerModelSettings };
               delete nextPerModel[id];
               const nextPatch: Partial<EngineSettings> = {
                 ...(clearedSelection ? { sdModelName: '' } : {}),
@@ -1229,13 +1219,6 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
               settingsRef.current = { ...cur, ...nextPatch } as EngineSettings;
               onUpdateSettingsRef.current?.(nextPatch);
               syncSdModelsRegistry(nextModels, cur.activeLoras || []);
-              if (removedModel) {
-                void cleanupUnusedSdVaultFiles(
-                  collectSdModelVaultPaths(removedModel),
-                  nextModels,
-                  cur.activeLoras || []
-                );
-              }
               setSdModelConfigReq(null);
               const resolver = sdModelConfigResolveRef.current;
               sdModelConfigResolveRef.current = null;

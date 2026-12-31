@@ -346,7 +346,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                     type="button"
                     disabled={isSummarizing || session.messages.length < 2}
                     onClick={() => void onSummarizeMemory()}
-                    className="min-h-[32px] px-2.5 rounded-lg bg-[#3B9EFF]/12 border border-[#3B9EFF]/45 text-[#1A7FE8] dark:text-[#7CC4FF] text-xs font-semibold hover:bg-[#3B9EFF]/20 flex items-center justify-center gap-1 disabled:opacity-40 whitespace-nowrap shrink-0 transition-colors"
+                    className="min-h-[32px] px-2.5 rounded-lg bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] text-xs font-semibold hover:brightness-105 flex items-center justify-center gap-1 disabled:opacity-40 whitespace-nowrap shrink-0 transition-colors"
                   >
                     {isSummarizing ? (
                       <>
@@ -385,7 +385,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                   onChange={(e) =>
                     onUpdateSession({ firstMessageDisabled: e.target.checked })
                   }
-                  className="w-4 h-4 accent-[#3B9EFF] shrink-0"
+                  className="w-4 h-4 accent-[var(--kora-accent)] shrink-0"
                 />
               </label>
             </div>
@@ -410,7 +410,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setGalleryPickerOpen(true)}
-                  className="w-16 h-16 rounded-xl overflow-hidden bg-black/25 border border-slate-200/70 dark:border-white/10 flex items-center justify-center shrink-0 hover:border-[#3B9EFF]/60 transition-colors"
+                  className="w-16 h-16 rounded-xl overflow-hidden bg-black/25 border border-slate-200/70 dark:border-white/10 flex items-center justify-center shrink-0 hover:border-[var(--kora-accent)] transition-colors"
                   title="통합 갤러리에서 아바타 선택"
                 >
                   <CharacterAvatar
@@ -430,7 +430,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setGalleryPickerOpen(true)}
-                      className="h-8 w-full px-2 rounded-lg border border-[#3B9EFF]/45 bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] hover:bg-[#3B9EFF]/20 text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 transition-colors"
+                      className="h-8 w-full px-2 rounded-lg border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] hover:brightness-105 text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap min-w-0 transition-colors"
                     >
                       <Images className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">갤러리</span>
@@ -784,7 +784,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                 </p>
                 <p className="text-[12px] text-slate-500 dark:text-slate-400">
                   전역 단일 설정 적용 중:{' '}
-                  <span className="font-semibold text-[#3B9EFF]">
+                  <span className="font-semibold text-[var(--kora-accent-text)]">
                     {(settings.contextMaxHistoryMessages ?? 20) <= 0
                       ? '전체 전송'
                       : `최근 ${settings.contextMaxHistoryMessages ?? 20}개 (${Math.round((settings.contextMaxHistoryMessages ?? 20) / 2)}왕복)`}
@@ -847,7 +847,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                     onChange={(e) =>
                       onUpdateSettings({ renderRisuCustomUi: e.target.checked })
                     }
-                    className="w-4 h-4 accent-[#3B9EFF] shrink-0"
+                    className="w-4 h-4 accent-[var(--kora-accent)] shrink-0"
                   />
                 </label>
 
@@ -866,7 +866,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                     onChange={(e) =>
                       onUpdateCharacter({ ...card, largePortrait: e.target.checked })
                     }
-                    className="w-4 h-4 accent-[#3B9EFF] shrink-0"
+                    className="w-4 h-4 accent-[var(--kora-accent)] shrink-0"
                   />
                 </label>
 
@@ -885,7 +885,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                     onChange={(e) =>
                       onUpdateCharacter({ ...card, removedQuotes: e.target.checked })
                     }
-                    className="w-4 h-4 accent-[#3B9EFF] shrink-0"
+                    className="w-4 h-4 accent-[var(--kora-accent)] shrink-0"
                   />
                 </label>
 
@@ -904,7 +904,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                     onChange={(e) =>
                       onUpdateCharacter({ ...card, hideAllImages: e.target.checked })
                     }
-                    className="w-4 h-4 accent-[#3B9EFF] shrink-0"
+                    className="w-4 h-4 accent-[var(--kora-accent)] shrink-0"
                   />
                 </label>
               </div>
@@ -965,7 +965,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                       onChange={(e) =>
                         updateLoreSettings({ recursiveScanning: e.target.checked })
                       }
-                      className="accent-[#3B9EFF]"
+                      className="accent-[var(--kora-accent)]"
                     />
                     <span>재귀 스캔</span>
                   </label>
@@ -976,7 +976,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                       onChange={(e) =>
                         updateLoreSettings({ fullWordMatching: e.target.checked })
                       }
-                      className="accent-[#3B9EFF]"
+                      className="accent-[var(--kora-accent)]"
                     />
                     <span>단어 단위 일치</span>
                   </label>
@@ -1054,7 +1054,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                             }
                             className={`relative inline-flex h-5 w-10 shrink-0 items-center rounded-full transition-colors ${
                               entry.enabled
-                                ? 'bg-[#3B9EFF]'
+                                ? 'bg-[var(--kora-accent)]'
                                 : 'bg-slate-300/80 dark:bg-white/15'
                             }`}
                           >
@@ -1131,7 +1131,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                                       alwaysActive: e.target.checked,
                                     })
                                   }
-                                  className="accent-[#3B9EFF]"
+                                  className="accent-[var(--kora-accent)]"
                                 />
                                 상시 활성
                               </label>
@@ -1145,7 +1145,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                                       selective: e.target.checked,
                                     })
                                   }
-                                  className="accent-[#3B9EFF]"
+                                  className="accent-[var(--kora-accent)]"
                                 />
                                 2차 키워드 AND 조건
                               </label>
@@ -1159,7 +1159,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                                       caseSensitive: e.target.checked,
                                     })
                                   }
-                                  className="accent-[#3B9EFF]"
+                                  className="accent-[var(--kora-accent)]"
                                 />
                                 대소문자 구분
                               </label>
@@ -1173,7 +1173,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                                       useRegex: e.target.checked,
                                     })
                                   }
-                                  className="accent-[#3B9EFF]"
+                                  className="accent-[var(--kora-accent)]"
                                 />
                                 정규식 키
                               </label>
@@ -1309,7 +1309,7 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                           }
                           className={`relative inline-flex h-5 w-10 shrink-0 items-center rounded-full transition-colors ${
                             rx.enabled
-                              ? 'bg-[#3B9EFF]'
+                              ? 'bg-[var(--kora-accent)]'
                               : 'bg-slate-300/80 dark:bg-white/15'
                           }`}
                         >

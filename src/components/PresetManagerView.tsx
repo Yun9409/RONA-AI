@@ -830,7 +830,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                               }
                               className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
                                 mod.enabledGlobally
-                                  ? 'bg-[#3B9EFF]'
+                                  ? 'bg-[var(--kora-accent)]'
                                   : 'bg-slate-300/80 dark:bg-white/15'
                               }`}
                             >

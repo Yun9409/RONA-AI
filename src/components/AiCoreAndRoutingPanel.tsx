@@ -500,7 +500,7 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
                 autoRamGuard: e.target.checked,
               })
             }
-            className="w-4 h-4 accent-indigo-500 rounded shrink-0"
+            className="w-4 h-4 accent-[var(--kora-accent)] rounded shrink-0"
           />
         </label>
 
@@ -523,7 +523,7 @@ export const AuxiliaryRoutingSettingsCard: React.FC<AuxiliaryRoutingSettingsCard
                 allowAiCoreCoexistWhenRamHigh: e.target.checked,
               })
             }
-            className="w-4 h-4 accent-indigo-500 rounded shrink-0"
+            className="w-4 h-4 accent-[var(--kora-accent)] rounded shrink-0"
           />
         </label>
         )}

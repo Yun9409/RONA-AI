@@ -63,7 +63,7 @@
 
     /* Arona Light Theme — Sky Blue & Indigo Aurora Glassmorphism */
     color-scheme: light;
-    accent-color: #0284c7;
+    accent-color: #29b6f6;
     --kora-text: #0f172a;
     --kora-text-secondary: #334155;
     --kora-text-muted: #64748b;
@@ -83,12 +83,12 @@
     --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.80);
     --kora-matte-shadow: 0 2px 10px -4px rgba(14, 116, 144, 0.08);
 
-    --kora-accent: #0284c7;
-    --kora-accent-hover: #0369a1;
+    --kora-accent: #29b6f6;
+    --kora-accent-hover: #0ea5e9;
     --kora-accent-ink: #ffffff;
     --kora-accent-text: #0369a1;
-    --kora-accent-soft: rgba(56, 189, 248, 0.16);
-    --kora-accent-border: rgba(2, 132, 199, 0.34);
+    --kora-accent-soft: rgba(41, 182, 246, 0.14);
+    --kora-accent-border: rgba(41, 182, 246, 0.42);
     --kora-tonal-bg: rgba(224, 242, 254, 0.9);
     --kora-tonal-text: #0369a1;
     --kora-badge-new-bg: #e0f2fe;
@@ -160,19 +160,19 @@
   }
 
   :root:not(.dark)[data-palette="plana"] {
-    accent-color: #db2777;
+    accent-color: #ec4899;
     --kora-bg: #fdf4f8;
     --kora-surface-2: rgba(252, 231, 243, 0.65);
     --kora-surface-3: rgba(249, 168, 212, 0.45);
     --kora-drawer: rgba(253, 244, 248, 0.94);
     --kora-header: rgba(253, 244, 248, 0.80);
     --kora-border-hover: rgba(236, 72, 153, 0.44);
-    --kora-accent: #db2777;
-    --kora-accent-hover: #be185d;
+    --kora-accent: #ec4899;
+    --kora-accent-hover: #db2777;
     --kora-accent-ink: #ffffff;
     --kora-accent-text: #be185d;
     --kora-accent-soft: rgba(236, 72, 153, 0.14);
-    --kora-accent-border: rgba(219, 39, 119, 0.34);
+    --kora-accent-border: rgba(236, 72, 153, 0.42);
     --kora-tonal-bg: rgba(252, 231, 243, 0.92);
     --kora-tonal-text: #9d174d;
     --kora-badge-new-bg: #fce7f3;
@@ -1273,7 +1273,7 @@
   outline: none;
   background-color: #FFFFFF;
   border-color: var(--kora-accent);
-  box-shadow: 0 0 0 2px rgba(41, 182, 246, 0.22);
+  box-shadow: 0 0 0 2px var(--kora-accent-soft);
 }
 
   .dark .kora-input:focus {
@@ -1670,13 +1670,13 @@
 :root[data-liquid-glass="on"] .kora-input:focus {
   background-color: rgba(255, 255, 255, 0.90);
   border-color: var(--kora-accent);
-  box-shadow: 0 0 0 2px rgba(41, 182, 246, 0.22);
+  box-shadow: 0 0 0 2px var(--kora-accent-soft);
 }
 
 .dark[data-liquid-glass="on"] .kora-input:focus {
   background-color: rgba(24, 27, 36, 0.88);
   border-color: var(--kora-accent);
-  box-shadow: 0 0 0 2px rgba(244, 114, 182, 0.24);
+  box-shadow: 0 0 0 2px var(--kora-accent-soft);
 }
 
 /* Desktop Chromium Progressive SVG Edge Refraction (never matched on Android WebView) */
@@ -2148,9 +2148,10 @@ select optgroup {
 input[type="range"].studio-slider {
   -webkit-appearance: none;
   appearance: none;
+  accent-color: var(--kora-accent);
   height: 4px;
   border-radius: 9999px;
-  background: rgba(148, 163, 184, 0.24);
+  background: var(--kora-accent-soft);
   outline: none;
 }
 
@@ -2168,7 +2169,24 @@ input[type="range"].studio-slider::-webkit-slider-thumb {
 }
 
 input[type="range"].studio-slider::-webkit-slider-thumb:hover {
+  background: var(--kora-accent-hover);
   transform: scale(1.12);
+}
+
+input[type="range"].studio-slider::-moz-range-progress {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--kora-accent);
+}
+
+input[type="range"].studio-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--kora-accent);
+  cursor: pointer;
+  border: 2px solid var(--kora-accent-ink);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 
 /* Lana theme-consistent range slider (track, fill, thumb, focus use Arona/Plana --kora-accent tokens) */

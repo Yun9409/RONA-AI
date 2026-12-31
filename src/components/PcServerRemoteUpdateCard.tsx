@@ -139,6 +139,7 @@ export const PcServerRemoteUpdateCard: React.FC<PcServerRemoteUpdateCardProps> =
       } catch {
         if (!mountedRef.current) return;
         setConnectedStatus(null);
+        setErrorMessage(null);
       }
     },
     [configured, settings.pcServerBaseUrl, settings.pcServerAccessToken]
@@ -394,7 +395,7 @@ export const PcServerRemoteUpdateCard: React.FC<PcServerRemoteUpdateCardProps> =
             phase === 'error'
               ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
               : updateAvailable || flowActive
-                ? 'bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6]'
+                ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                 : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
           }`}
         >
@@ -405,7 +406,7 @@ export const PcServerRemoteUpdateCard: React.FC<PcServerRemoteUpdateCardProps> =
       <div className="space-y-3.5 pt-2">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/[0.04] dark:bg-white/[0.04] px-3.5 py-2.5 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <Server className="w-4 h-4 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+            <Server className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate flex items-center gap-1.5">
                 {currentVersion ? (
@@ -425,7 +426,7 @@ export const PcServerRemoteUpdateCard: React.FC<PcServerRemoteUpdateCardProps> =
               phase === 'error'
                 ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
                 : updateAvailable || flowActive
-                  ? 'bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6]'
+                  ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                   : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
             }`}
           >
@@ -475,13 +476,13 @@ export const PcServerRemoteUpdateCard: React.FC<PcServerRemoteUpdateCardProps> =
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2 text-[12px] text-slate-500 dark:text-slate-400 tabular-nums">
               <span className="min-w-0 truncate">{statusMessage || badgeText}</span>
-              <span className="font-mono font-semibold text-[#29B6F6] dark:text-[#F472B6] shrink-0">
+              <span className="font-mono font-semibold text-[var(--kora-accent)] shrink-0">
                 {phase === 'applying' || phase === 'reconnecting' ? '재시작 중' : `${progressPct}%`}
               </span>
             </div>
             <div className="h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-white/[0.08] overflow-hidden">
               <div
-                className={`h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-all duration-300 ${
+                className={`h-full bg-[var(--kora-accent)] transition-all duration-300 ${
                   phase === 'reconnecting' ? 'animate-pulse' : ''
                 }`}
                 style={{ width: `${progressPct}%` }}

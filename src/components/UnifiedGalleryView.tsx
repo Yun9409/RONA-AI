@@ -2684,7 +2684,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                         embCap.status === 'downloadable'
                           ? 'bg-amber-400'
                           : embCap.status === 'downloading'
-                            ? 'bg-sky-400'
+                            ? 'bg-[var(--kora-accent)]'
                             : 'bg-slate-400'
                       }`}
                     />

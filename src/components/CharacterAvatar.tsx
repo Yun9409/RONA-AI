@@ -10,9 +10,9 @@ import {
 } from './MotionPrimitives';
 
 const UNHYDRATED_AVATAR_MARKER_RE =
-  /^(?:__?idb(?:_avatar|_media|_asset)?__?|idb:\/\/|idb:|unhydrated|pending|null|undefined|\[object\s+object\]|about:blank)/i;
+  /^(?:__rona_blob__:|__?idb(?:_avatar|_media|_asset)?__?|idb:\/\/|idb:|unhydrated|pending|null|undefined|\[object\s+object\]|about:blank)/i;
 const VALID_AVATAR_SRC_PREFIX_RE =
-  /^(?:data:image\/|blob:|https?:\/\/|\/|\.\.?\/|capacitor:\/\/|file:\/\/|asset:\/\/|app:\/\/)/i;
+  /^(?:data:image\/|blob:|https?:\/\/|\/|\.\.?\/|capacitor:\/\/|file:\/\/|asset:\/\/|app:\/\/|rona-desktop:\/\/)/i;
 
 /**
  * Returns true if the provided avatar source is empty, an unhydrated IDB placeholder marker,

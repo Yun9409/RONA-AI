@@ -220,7 +220,7 @@ describe('서버 연동 마스터 토글 · 유휴 알림 제거 · UI 용어 �
     assert.ok(serverHubSrc.includes("mode: 'full', label: '전체 연동'"));
     assert.ok(
       serverHubSrc.includes(
-        'PC 서버 연결, 데이터 동기화, 모바일 노드 공유가 모두 꺼져 있습니다. 이미지 생성 시 백그라운드 실행 유지는 정상 작동합니다.'
+        'PC 서버 연결과 데이터 동기화가 꺼져 있습니다. 이미지 생성 시 백그라운드 실행 유지는 정상 작동합니다.'
       )
     );
 

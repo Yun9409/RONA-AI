@@ -183,7 +183,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                   </p>
                   <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
                     {isDesktop
-                      ? '이 PC 로컬 엔진 · 모바일 기기 동기화'
+                      ? '이 PC 로컬 엔진 · 데이터 동기화'
                       : settings.pcServerBaseUrl && settings.pcServerEnabled !== false
                         ? 'PC 서버 연결됨 · 동기화 관리'
                         : 'PC 서버 연결 · 기기 동기화'}

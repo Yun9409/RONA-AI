@@ -242,7 +242,7 @@ const ComfyFileCombobox: React.FC<ComfyFileComboboxProps> = ({
                   }}
                   className={`w-full text-left px-3 py-1.5 text-[12px] font-mono break-all transition-colors ${
                     selected
-                      ? 'bg-[#3B9EFF]/18 text-[#1A7FE8] dark:text-[#7CC4FF] font-semibold'
+                      ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
                       : 'text-slate-700 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10'
                   }`}
                 >
@@ -381,7 +381,7 @@ const UnlimitedStrengthControl: React.FC<UnlimitedStrengthControlProps> = ({
               onChange(parsed);
             }
           }}
-          className="flex-1 accent-[#3B9EFF] cursor-pointer h-1.5"
+          className="flex-1 accent-[var(--kora-accent)] cursor-pointer h-1.5"
         />
         <span className="text-[12px] font-mono text-slate-400 w-7 shrink-0">
           {activeBounds.max}
@@ -599,7 +599,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
         className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors"
       >
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <Layers className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+          <Layers className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
           <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
             모델 · LoRA 설정
           </span>
@@ -607,7 +607,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
             모델 {detected.modelNodes.length} · LoRA {detected.loraNodes.length}
           </span>
           {overrideCount > 0 && (
-            <span className="text-[12px] font-semibold px-1.5 py-0.5 rounded-full bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF]">
+            <span className="text-[12px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]">
               오버라이드 {overrideCount}
             </span>
           )}
@@ -649,9 +649,9 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
                 className="kora-btn-glass h-8 px-2.5 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 disabled:opacity-60"
               >
                 {syncing ? (
-                  <Loader2 className="w-3 h-3 animate-spin text-[#3B9EFF]" />
+                  <Loader2 className="w-3 h-3 animate-spin text-[var(--kora-accent)]" />
                 ) : (
-                  <RefreshCw className="w-3 h-3 text-[#3B9EFF]" />
+                  <RefreshCw className="w-3 h-3 text-[var(--kora-accent)]" />
                 )}
                 서버 목록 동기화
               </button>
@@ -689,7 +689,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
               {detected.modelNodes.length > 0 && (
                 <div className="space-y-2">
                   <div className="flex items-center gap-1.5 text-[12px] font-bold text-slate-600 dark:text-slate-300">
-                    <Cpu className="w-3.5 h-3.5 text-[#3B9EFF]" />
+                    <Cpu className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
                     <span>모델 · CLIP · VAE 로더</span>
                   </div>
 
@@ -763,7 +763,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
               {detected.loraNodes.length > 0 && (
                 <div className="space-y-2">
                   <div className="flex items-center gap-1.5 text-[12px] font-bold text-slate-600 dark:text-slate-300">
-                    <Layers className="w-3.5 h-3.5 text-[#3B9EFF]" />
+                    <Layers className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
                     <span>LoRA 노드 ({detected.loraNodes.length})</span>
                   </div>
 

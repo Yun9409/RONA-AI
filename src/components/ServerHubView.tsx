@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronsDownUp, ChevronsUpDown, Power, Server } from 'lucide-react';
-import type { CharacterCard, EngineSettings } from '../types/studio';
+import type { EngineSettings } from '../types/studio';
 import { isDesktopApp } from '../utils/desktopBridgeAdapter';
-import { isNativeAndroidApp, stopMobileNode } from '../utils/nativeBridge';
 import {
   buildMobileServerIntegrationPatch,
   getMobileServerIntegrationMode,
@@ -14,11 +13,9 @@ import {
 import { CollapsibleBlock } from './CollapsibleBlock';
 import { WorkspaceOutlineIcon } from './CartridgeIcon';
 import { DesktopSettingsCard } from './DesktopSettingsCard';
-import { MobileNodeSettingsCard } from './MobileNodeSettingsCard';
 import { DataSyncSettingsCard } from './DataSyncSettingsCard';
 import { PcServerRemoteUpdateCard } from './PcServerRemoteUpdateCard';
 import { PcServerConnectionCard, PcServerSettingsPanel } from './PcServerSettingsPanel';
-import { MobileNodeShareCard } from './MobileNodeShareCard';
 import {
   PcServerModelDirsCard,
   PcServerNetworkCard,
@@ -28,7 +25,6 @@ import {
 interface ServerHubViewProps {
   active?: boolean;
   settings: EngineSettings;
-  activeCharacter?: Pick<CharacterCard, 'id' | 'name' | 'voiceProfile' | 'emotionVoiceSamples'> | null;
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
 }
 
@@ -44,7 +40,6 @@ const MOBILE_MODE_OPTIONS: ReadonlyArray<{
 export const ServerHubView: React.FC<ServerHubViewProps> = ({
   active = true,
   settings,
-  activeCharacter,
   onUpdateSettings,
 }) => {
   const isDesktop = isDesktopApp();
@@ -57,10 +52,8 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
   const showEmbeddedServerSettings = isDesktop || (serverEnabled && serverConfigured);
   const [openBlocks, setOpenBlocks] = useState({
     desktop: false,
-    mobileNode: false,
     pcConn: !isDesktop && mobileMode !== 'off' && !syncConfigured,
     sync: false,
-    mobileShare: false,
     modelDirs: false,
     runtime: false,
     llmEngine: false,
@@ -78,9 +71,6 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
   const handleSelectMobileMode = (nextMode: MobileServerIntegrationMode) => {
     if (nextMode === mobileMode) return;
     onUpdateSettings(buildMobileServerIntegrationPatch(nextMode));
-    if (isNativeAndroidApp() && nextMode !== 'full') {
-      void stopMobileNode().catch(() => undefined);
-    }
   };
 
   const activeKeys: Array<keyof typeof openBlocks> = !showMobileCards
@@ -88,9 +78,7 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
     : syncOnlyMode
       ? (['pcConn', 'sync'] as const)
       : [
-          ...(isDesktop
-            ? (['desktop', 'mobileNode', 'sync'] as const)
-            : (['pcConn', 'sync', 'mobileShare'] as const)),
+          ...(isDesktop ? (['desktop', 'sync'] as const) : (['pcConn', 'sync'] as const)),
           ...(showEmbeddedServerSettings
             ? (['modelDirs', 'runtime', 'llmEngine', 'sdEngine', 'network'] as const)
             : []),
@@ -122,11 +110,11 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
   const mobileStatusSummary =
     mobileMode === 'full'
       ? serverConfigured
-        ? '전체 연동 · PC AI 추론, 모바일 노드 공유, 데이터 동기화 사용 가능'
+        ? '전체 연동 · 데이터 동기화, PC AI 추론, 이미지 생성 사용 가능'
         : '전체 연동 · 아래에서 PC 서버 주소를 입력하세요'
       : mobileMode === 'sync_only'
         ? syncConfigured
-          ? '데이터 동기화만 · PC AI 추론과 모바일 노드 공유는 끄고 저장 데이터만 동기화'
+          ? '데이터 동기화만 · PC AI 추론과 이미지 생성은 끄고 저장 데이터만 동기화'
           : '데이터 동기화만 · 아래에서 PC 서버 주소를 입력하세요'
         : '꺼짐 · 기기 온디바이스 기능만 사용';
 
@@ -144,8 +132,8 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
               </h1>
               <p className="text-xs text-[var(--kora-text-muted)] leading-snug">
                 {isDesktop
-                  ? '로컬 CUDA · 모바일 노드 · 동기화 · 서버 전체 설정'
-                  : 'PC 서버 · 노드 공유 · 동기화 · 원격 서버 관리'}
+                  ? '로컬 CUDA · 데이터 동기화 · PC AI 추론 · 이미지 생성 · 원격 서버 관리'
+                  : '데이터 동기화 · PC AI 추론 · 이미지 생성 · 원격 서버 관리'}
               </p>
             </div>
           </div>
@@ -224,12 +212,12 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
 
             {mobileMode === 'off' && (
               <p className="text-xs leading-relaxed text-[var(--kora-text-muted)] border-t border-[var(--kora-border)] pt-2.5">
-                PC 서버 연결, 데이터 동기화, 모바일 노드 공유가 모두 꺼져 있습니다. 이미지 생성 시 백그라운드 실행 유지는 정상 작동합니다.
+                PC 서버 연결과 데이터 동기화가 꺼져 있습니다. 이미지 생성 시 백그라운드 실행 유지는 정상 작동합니다.
               </p>
             )}
             {mobileMode === 'sync_only' && (
               <p className="text-xs leading-relaxed text-[var(--kora-text-muted)] border-t border-[var(--kora-border)] pt-2.5">
-                PC LLM · 이미지 · 음성 · 임베딩 추론과 모바일 노드 공유는 중지되고, 캐릭터·채팅·장기기억·프리셋·갤러리 등 저장 데이터 동기화만 연결됩니다.
+                PC LLM · 이미지 · 음성 · 임베딩 추론 연동은 중지되고, 캐릭터·채팅·장기기억·프리셋·갤러리 등 저장 데이터 동기화만 연결됩니다.
               </p>
             )}
           </div>
@@ -244,13 +232,6 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
                 active={active}
                 open={openBlocks.desktop}
                 onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, desktop: v }))}
-              />
-              <MobileNodeSettingsCard
-                settings={settings}
-                activeCharacter={activeCharacter}
-                onUpdateSettings={onUpdateSettings}
-                open={openBlocks.mobileNode}
-                onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, mobileNode: v }))}
               />
               <DataSyncSettingsCard
                 settings={settings}
@@ -271,12 +252,6 @@ export const ServerHubView: React.FC<ServerHubViewProps> = ({
                 open={openBlocks.sync}
                 onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, sync: v }))}
               />
-              {!syncOnlyMode && (
-                <MobileNodeShareCard
-                  open={openBlocks.mobileShare}
-                  onOpenChange={(v) => setOpenBlocks((p) => ({ ...p, mobileShare: v }))}
-                />
-              )}
             </>
           )}
 

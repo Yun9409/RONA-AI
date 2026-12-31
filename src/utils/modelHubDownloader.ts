@@ -777,6 +777,8 @@ export function bindModelHubStoreCallbacks(bindings: HubStoreBindings): () => vo
           isNative: isNativeAndroidApp(),
           role: ev.role,
           filePath: ev.filePath,
+          fileName: ev.fileName,
+          displayName: ev.displayName,
           autoConvertQ4Enabled,
         })
       ) {

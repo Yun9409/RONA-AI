@@ -183,7 +183,7 @@ describe('PC 모델 허브 · Lana GGUF 양자화 변환 설정 및 클라이언
     const hostBridgeSrc = readFileSync(path.join(repoRoot, 'src', 'sdk', 'ronaHostBridge.ts'), 'utf8');
 
     // Entry path 1: ModelHub download auto-convert options & progress stages
-    assert.ok(hubPanelSrc.includes('다운로드 후 GGUF 자동 변환 (PC)'));
+    assert.ok(hubPanelSrc.includes('PC 다운로드 후 GGUF 자동 변환'));
     assert.ok(hubPanelSrc.includes('PC_SD_CONVERT_GRADE_OPTIONS'));
     assert.ok(hubPanelSrc.includes('역양자화 전처리'));
     assert.ok(hubPanelSrc.includes('GGUF 양자화'));

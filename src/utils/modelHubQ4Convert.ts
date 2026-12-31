@@ -131,9 +131,58 @@ export function isMobileHubQ4ConvertibleFilePath(filePath?: string): boolean {
   return /\.(safetensors|sft|ckpt|pt|pth|bin)$/i.test(lower);
 }
 
+export function isModelWeightFileName(fileName?: string): boolean {
+  const lower = String(fileName || '').trim().toLowerCase();
+  if (!lower) return false;
+  return /\.(safetensors|sft|gguf|ckpt|pt|pth|bin)$/i.test(lower);
+}
+
+/**
+ * Detects pre-quantized 8-bit model files (INT8 / CONVROT8 / FP8 / MXFP8 / E4M3 / E5M2)
+ * so mobile Model Hub skips double-quantization and registers the original file directly.
+ */
+export function isPreQuantized8BitModelFile(params: {
+  fileName?: string;
+  displayName?: string;
+  filePath?: string;
+  fp?: string;
+}): boolean {
+  const haystack = [params.fileName, params.displayName, params.filePath, params.fp]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  if (!haystack) return false;
+  return (
+    /(?:int8_convrot|convrot8|int8|fp8|mxfp8|float8|f8_e4m3|f8_e5m2|e4m3|e5m2)/.test(haystack) ||
+    /(?:^|[^a-z0-9])(?:i8|f8)(?:[^a-z0-9]|$)/.test(haystack)
+  );
+}
+
+export function resolveCivitaiFileRuntimeBadge(params: {
+  fileName?: string;
+  fp?: string;
+  runtimeTag?: string;
+  isNative: boolean;
+  targetRole?: HubTargetRole;
+}): string | null {
+  if (!isModelWeightFileName(params.fileName)) {
+    return null;
+  }
+  const isMainImageModel =
+    !params.targetRole || params.targetRole === 'sd_dit' || params.targetRole === 'sd_checkpoint';
+  if (
+    params.isNative &&
+    isMainImageModel &&
+    isPreQuantized8BitModelFile({ fileName: params.fileName, fp: params.fp })
+  ) {
+    return '8비트 원본 유지';
+  }
+  return (params.runtimeTag || '').trim() || 'SD Vault';
+}
+
 /**
  * Selects the default mobile GGUF target grade for automatic Hub conversion.
- * MOSS and Anima INT8/FP8/MXFP8 source files default to `q8_0` to avoid double-quantization blur.
+ * MOSS and Anima INT8/CONVROT8/FP8/MXFP8 source files default to `q8_0` to avoid double-quantization blur.
  */
 export function resolveMobileHubAutoConvertWeightType(params: {
   fileName?: string;
@@ -147,9 +196,11 @@ export function resolveMobileHubAutoConvertWeightType(params: {
   const isMoss = haystack.includes('moss');
   const isAnima = /(?:^|[^a-z0-9])anima(?![a-z])/.test(haystack);
   if (!isMoss && !isAnima) return 'q4_0';
-  const isInt8OrFp8 =
-    /(?:int8|fp8|mxfp8|float8|f8_e4m3|f8_e5m2|e4m3|e5m2)/.test(haystack) ||
-    /(?:^|[^a-z0-9])(?:i8|f8)(?:[^a-z0-9]|$)/.test(haystack);
+  const isInt8OrFp8 = isPreQuantized8BitModelFile({
+    fileName: params.fileName,
+    displayName: params.displayName,
+    filePath: params.inputPath,
+  });
   return isInt8OrFp8 ? 'q8_0' : 'q4_0';
 }
 
@@ -177,11 +228,25 @@ export function shouldTriggerMobileHubQ4Conversion(params: {
   isNative: boolean;
   role: HubTargetRole;
   filePath: string;
+  fileName?: string;
+  displayName?: string;
+  fp?: string;
   autoConvertQ4Enabled: boolean;
 }): boolean {
   if (!params.isNative || !params.autoConvertQ4Enabled) return false;
   if (params.role !== 'sd_dit' && params.role !== 'sd_checkpoint') return false;
-  return isMobileHubQ4ConvertibleFilePath(params.filePath);
+  if (!isMobileHubQ4ConvertibleFilePath(params.filePath)) return false;
+  if (
+    isPreQuantized8BitModelFile({
+      fileName: params.fileName,
+      displayName: params.displayName,
+      filePath: params.filePath,
+      fp: params.fp,
+    })
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function parseSdConvertProgressPercent(line?: string): number | null {
@@ -297,7 +362,7 @@ export async function runMobileHubQ4ConversionJob(
       inputPath: job.inputPath,
       outputPath: '',
       weightType: targetWeightType,
-      progressLine: 'GGUF 변환 도구(sd-cli) 확인 중...',
+      progressLine: 'GGUF 변환 도구 확인 중...',
       percent: null,
       error: null,
       pendingCount,
@@ -313,7 +378,7 @@ export async function runMobileHubQ4ConversionJob(
     const engineStatus = await deps.getEngineStatus({ light: true }).catch(() => null);
     if (engineStatus && engineStatus.hasSdCliBinary === false) {
       throw new Error(
-        `GGUF 변환 도구(libsd_cli.so)가 현재 앱에 없거나 실행할 수 없어 ${targetGradeLabel} 변환을 시작하지 못했습니다.`
+        `GGUF 변환 도구가 현재 앱에 없거나 실행할 수 없어 ${targetGradeLabel} 변환을 시작하지 못했습니다.`
       );
     }
 

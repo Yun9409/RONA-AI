@@ -85,6 +85,7 @@ import {
   setPcHubDeleteSourceAfterConvert,
   useHubDownloadManager,
 } from '../utils/modelHubDownloader';
+import { resolveCivitaiFileRuntimeBadge } from '../utils/modelHubQ4Convert';
 import {
   fetchPcServerModels,
   hasPcServerConfigured,
@@ -1288,13 +1289,13 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         </div>
 
         {isNative && (
-          <div className="kora-glass-tile rounded-xl px-3 py-2 flex items-center justify-between gap-2.5">
-            <div className="min-w-0">
-              <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 truncate">
-                다운로드 후 Q4_0 GGUF 자동 변환
+          <div className="kora-glass-tile rounded-xl px-3 py-2.5 flex items-center justify-between gap-2.5">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 leading-snug">
+                다운로드 후 Q4_0 자동 변환
               </p>
-              <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
-                모바일 이미지·DiT 모델 다운로드 완료 시 기기 sd-cli로 Q4_0 GGUF 변환·등록
+              <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-snug">
+                BF16·FP16 대용량 모델은 Q4_0으로 자동 압축하고 INT8·FP8 모델은 원본 그대로 등록합니다.
               </p>
             </div>
             <button
@@ -1302,7 +1303,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               role="switch"
               aria-checked={dlSnap.autoConvertQ4}
               onClick={() => setMobileHubAutoQ4Enabled(!dlSnap.autoConvertQ4)}
-              className={`h-8 px-2.5 rounded-lg text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-h-[42px] px-3 rounded-xl text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
                 dlSnap.autoConvertQ4
                   ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                   : 'kora-btn-glass text-[var(--kora-text-secondary)]'
@@ -1319,12 +1320,12 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             className="kora-glass-tile rounded-xl px-3 py-2.5 space-y-2"
           >
             <div className="flex items-center justify-between gap-2.5">
-              <div className="min-w-0">
-                <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 truncate">
-                  다운로드 후 GGUF 자동 변환 (PC)
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 leading-snug">
+                  PC 다운로드 후 GGUF 자동 변환
                 </p>
-                <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
-                  .safetensors(BF16·FP16·FP8·INT8) 다운로드 시 자동 역양자화 및 GGUF 양자화 변환
+                <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-snug">
+                  PC에서 받은 safetensors 모델을 지정 등급의 GGUF로 자동 변환합니다.
                 </p>
               </div>
               <button
@@ -1332,7 +1333,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 role="switch"
                 aria-checked={dlSnap.pcAutoConvertGguf}
                 onClick={() => setPcHubAutoConvertEnabled(!dlSnap.pcAutoConvertGguf)}
-                className={`h-8 px-2.5 rounded-lg text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                className={`min-h-[42px] px-3 rounded-xl text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
                   dlSnap.pcAutoConvertGguf
                     ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                     : 'kora-btn-glass text-[var(--kora-text-secondary)]'
@@ -3369,6 +3370,13 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                 file.downloadItem.modelDescriptionSummary,
                               sourceUrl: file.downloadItem.sourceUrl || civitaiPageUrl,
                             };
+                            const civitaiRuntimeBadge = resolveCivitaiFileRuntimeBadge({
+                              fileName: file.name,
+                              fp: file.fp,
+                              runtimeTag: file.downloadItem.runtimeTag,
+                              isNative,
+                              targetRole: file.downloadItem.targetRole,
+                            });
                             return (
                               <div
                                 key={`${activeVer.id}-${file.id}`}
@@ -3383,10 +3391,21 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                   <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 truncate">
                                     {file.sizeLabel}
                                     {file.fp ? ` · ${file.fp}` : ''}
-                                    {file.format ? ` · ${file.format}` : ''} ·{' '}
-                                    <span className="text-violet-600 dark:text-violet-300 font-sans font-semibold">
-                                      {file.downloadItem.runtimeTag || 'SD Vault'}
-                                    </span>
+                                    {file.format ? ` · ${file.format}` : ''}
+                                    {civitaiRuntimeBadge ? (
+                                      <>
+                                        {' · '}
+                                        <span
+                                          className={
+                                            civitaiRuntimeBadge === '8비트 원본 유지'
+                                              ? 'text-emerald-700 dark:text-emerald-300 font-sans font-semibold'
+                                              : 'text-violet-600 dark:text-violet-300 font-sans font-semibold'
+                                          }
+                                        >
+                                          {civitaiRuntimeBadge}
+                                        </span>
+                                      </>
+                                    ) : null}
                                   </p>
                                 </div>
 

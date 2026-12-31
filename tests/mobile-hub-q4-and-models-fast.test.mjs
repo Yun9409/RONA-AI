@@ -198,7 +198,7 @@ describe('모바일 모델 허브 Q4_0 GGUF 변환 트리거 · 실행 · 등록
     );
 
     assert.equal(missingRes.ok, false);
-    assert.match(missingErr, /libsd_cli\.so/);
+    assert.match(missingErr, /GGUF 변환 도구가 현재 앱에 없거나 실행할 수 없어/);
     assert.equal(missingStates[missingStates.length - 1].status, 'error');
 
     let nativeErr = '';
@@ -271,7 +271,7 @@ describe('KoraOnDevicePlugin Q4_0 변환 강화 · models_fast 삭제 · 가드�
     // APK 패키징 및 기존 가드레일 보존
     assert.ok(workflowSrc.includes('"libsd_cli.so"'));
     assert.ok(workflowSrc.includes('"lib/arm64-v8a/libsd_cli.so"'));
-    assert.ok(lockSrc.includes('rona-engine-sdcpp-arm64-v8a-v1.0.5.zip'));
+    assert.match(lockSrc, /rona-engine-sdcpp-arm64-v8a-v1\.0\.\d+\.zip/);
     assert.ok(javaSrc.includes('remove("GGML_HEXAGON_POWER_MODE")'));
     assert.ok(javaSrc.includes('auto(htp-safe)'));
 

@@ -91,12 +91,96 @@ export interface ChatMessageRowProps {
   emotionDef: EmotionDefinition | null;
   enableEmotionFx: boolean;
   settings: EngineSettings;
+  settingsRef?: React.MutableRefObject<EngineSettings>;
   models: LocalModel[];
   comfySchemaCache: ComfyPcWorkflowSchemaCache | null;
   actionsRef: React.MutableRefObject<ChatMessageRowActions>;
 }
 
 export { formatDisplayModelName } from '../utils/chatFormatting';
+
+function areChatRenderSettingsEqual(
+  prev: EngineSettings,
+  next: EngineSettings,
+  hasAttachedImage: boolean,
+  isGeneratingScene: boolean
+): boolean {
+  if (prev === next) return true;
+  if (
+    prev.theme !== next.theme ||
+    prev.chatViewMode !== next.chatViewMode ||
+    prev.renderRisuCustomUi !== next.renderRisuCustomUi ||
+    prev.chatBubbleWidth !== next.chatBubbleWidth ||
+    prev.showMessageTimestamps !== next.showMessageTimestamps ||
+    prev.showModelBadge !== next.showModelBadge ||
+    prev.chatFontSize !== next.chatFontSize ||
+    prev.chatLineHeight !== next.chatLineHeight ||
+    prev.chatTextColors !== next.chatTextColors
+  ) {
+    return false;
+  }
+  if (isGeneratingScene && (prev.imgWidth !== next.imgWidth || prev.imgHeight !== next.imgHeight)) {
+    return false;
+  }
+  if (hasAttachedImage) {
+    if (
+      prev.imgPositivePrompt !== next.imgPositivePrompt ||
+      prev.pcServerBaseUrl !== next.pcServerBaseUrl ||
+      prev.pcServerEnabled !== next.pcServerEnabled ||
+      prev.activeLlmRuntime !== next.activeLlmRuntime ||
+      prev.llmModelName !== next.llmModelName ||
+      prev.imageBackend !== next.imageBackend ||
+      prev.mlKitGenAi !== next.mlKitGenAi
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function areChatMessageRowPropsEqual(
+  prev: ChatMessageRowProps,
+  next: ChatMessageRowProps
+): boolean {
+  if (
+    prev.msg !== next.msg ||
+    prev.idx !== next.idx ||
+    prev.isLastMessage !== next.isLastMessage ||
+    prev.totalGreetingsCount !== next.totalGreetingsCount ||
+    prev.processed !== next.processed ||
+    prev.isContextDisabled !== next.isContextDisabled ||
+    prev.isEditingThis !== next.isEditingThis ||
+    prev.editingDraft !== next.editingDraft ||
+    prev.isThinkingExpanded !== next.isThinkingExpanded ||
+    prev.isCopied !== next.isCopied ||
+    prev.isGeneratingThisScene !== next.isGeneratingThisScene ||
+    prev.isAnyGeneratingScene !== next.isAnyGeneratingScene ||
+    prev.activeSceneProgress !== next.activeSceneProgress ||
+    prev.activeSceneStatus !== next.activeSceneStatus ||
+    prev.activeSceneDims !== next.activeSceneDims ||
+    prev.isSending !== next.isSending ||
+    prev.effectiveUserName !== next.effectiveUserName ||
+    prev.effectiveCharName !== next.effectiveCharName ||
+    prev.activeChar !== next.activeChar ||
+    prev.avatarSrc !== next.avatarSrc ||
+    prev.emotionDef !== next.emotionDef ||
+    prev.enableEmotionFx !== next.enableEmotionFx ||
+    prev.actionsRef !== next.actionsRef ||
+    prev.settingsRef !== next.settingsRef
+  ) {
+    return false;
+  }
+  const hasAttachedImage = Boolean(prev.msg.attachedImage || next.msg.attachedImage);
+  if (hasAttachedImage && (prev.models !== next.models || prev.comfySchemaCache !== next.comfySchemaCache)) {
+    return false;
+  }
+  return areChatRenderSettingsEqual(
+    prev.settings,
+    next.settings,
+    hasAttachedImage,
+    prev.isGeneratingThisScene || next.isGeneratingThisScene
+  );
+}
 
 const MENU_ITEM_BASE_CLS =
   'w-full min-h-[42px] px-3 py-2 rounded-xl text-[13px] font-medium leading-none whitespace-nowrap transition-colors inline-flex items-center justify-start gap-2.5 disabled:opacity-40';
@@ -128,10 +212,12 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
     emotionDef,
     enableEmotionFx,
     settings,
+    settingsRef,
     models,
     comfySchemaCache,
     actionsRef,
   }) => {
+    const liveSettings = settingsRef?.current ?? settings;
     const isUser = msg.role === 'user';
     const isNovelView = settings.chatViewMode === 'novel';
     const useRisuFrame =
@@ -395,7 +481,7 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
             <MlKitTtsButton
               text={stripEmotionTags(extractThinkingAndContent(processed.plainText).content)}
               itemId={msg.id}
-              settings={settings}
+              settings={liveSettings}
               character={activeChar || undefined}
               emotion={msg.emotion}
               models={models}
@@ -604,7 +690,7 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
           )}
 
           {isEditingThis ? (
-            <div className="kora-surface w-full p-3 rounded-2xl border-[#3B9EFF]/55 space-y-2.5">
+            <div className="kora-surface w-full p-3 rounded-2xl border-[var(--kora-accent-border)] space-y-2.5">
               <textarea
                 rows={Math.min(14, Math.max(4, editingDraft.split('\n').length + 1))}
                 value={editingDraft}
@@ -623,7 +709,7 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
                   <button
                     type="button"
                     onClick={() => actionsRef.current.onSaveEditedMessage(msg.id, true)}
-                    className="min-h-[38px] w-full px-2 rounded-xl border border-[#3B9EFF]/55 bg-[#3B9EFF]/14 text-xs font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:bg-[#3B9EFF]/20 flex items-center justify-center whitespace-nowrap min-w-0"
+                    className="min-h-[38px] w-full px-2 rounded-xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-xs font-semibold text-[var(--kora-accent-text)] hover:bg-[var(--kora-accent)]/20 flex items-center justify-center whitespace-nowrap min-w-0"
                   >
                     <span className="truncate">저장 후 재응답</span>
                   </button>
@@ -683,7 +769,7 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
                       onClick={() => actionsRef.current.onToggleThinking(msg.id)}
                       className="inline-flex items-center justify-center gap-1.5 min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-900/[0.06] dark:bg-white/[0.06] hover:bg-slate-900/[0.10] dark:hover:bg-white/[0.11] border border-slate-300/40 dark:border-white/[0.1] text-[12px] font-semibold text-slate-600 dark:text-slate-300 transition-colors whitespace-nowrap"
                     >
-                      <Sparkles className="w-3.5 h-3.5 text-[#3B9EFF]" />
+                      <Sparkles className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
                       <span>{isThinkingExpanded ? '추론 과정 숨기기' : '추론 과정 보기'}</span>
                       <ChevronDown
                         className={`w-3.5 h-3.5 transition-transform ${
@@ -853,6 +939,7 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
         </div>
       </div>
     );
-  }
+  },
+  areChatMessageRowPropsEqual
 );
 ChatMessageRow.displayName = 'ChatMessageRow';

@@ -24,7 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import type { EngineSettings, LocalModel } from '../types/studio';
-import { BottomSheetSelect, SegmentedControl, SkeletonTile } from './ui/RonaPrimitives';
+import { BottomSheetSelect, SkeletonTile } from './ui/RonaPrimitives';
 import {
   AnimatedCheckmark,
   BlurUpImage,
@@ -257,8 +257,8 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
   onUpdateModel,
   onDeleteModel,
   onUpdateSettings,
-  onOpenSettingsApp,
-  onOpenTokenSettingsInApp,
+  onOpenSettingsApp: _onOpenSettingsApp,
+  onOpenTokenSettingsInApp: _onOpenTokenSettingsInApp,
   onOpenChat,
   onOpenSdStudio,
   initialContext,

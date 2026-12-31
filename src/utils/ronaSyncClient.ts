@@ -32,6 +32,7 @@ import {
   mergeDeletionTombstones,
   mergeExpressionImageMaps,
   sanitizeDeletionTombstones,
+  saveCharAssetsToIdb,
 } from './assetStore';
 
 export function shouldForceFullPullOnServerCursorReset(
@@ -1171,6 +1172,68 @@ function isValidCustomMediaUrl(url?: string | null): boolean {
   return trimmed.startsWith('data:') || !trimmed.startsWith('/assets/defaults/');
 }
 
+const PREFERRED_FALLBACK_EXPRESSION_KEYS = [
+  'neutral',
+  'default',
+  'normal',
+  'calm',
+  'idle',
+  'happy',
+  'smile',
+] as const;
+
+const PORTRAIT_ASSET_NAME_RE = /(?:avatar|portrait|profile|main|cover|icon|thumb|front)/i;
+
+/**
+ * Picks a safe representative avatar image from character `expressionImages` or `assets`
+ * when the primary `avatar` field is missing/empty or was overwritten by a broken token.
+ */
+export function pickFallbackAvatarFromCharacterMedia(
+  assets?: CharacterCard['assets'] | null,
+  expressionImages?: CharacterCard['expressionImages'] | null
+): string {
+  const exprEntries = expressionImages ? Object.entries(expressionImages) : [];
+  if (exprEntries.length > 0) {
+    const byLowerKey = new Map<string, string>();
+    for (const [k, entry] of exprEntries) {
+      const url = typeof entry?.dataUrl === 'string' ? entry.dataUrl.trim() : '';
+      if (url) byLowerKey.set(k.trim().toLowerCase(), url);
+    }
+    for (const pref of PREFERRED_FALLBACK_EXPRESSION_KEYS) {
+      const cand = byLowerKey.get(pref);
+      if (cand && isValidCustomMediaUrl(cand)) return cand;
+    }
+    for (const [, entry] of exprEntries) {
+      if (isValidCustomMediaUrl(entry?.dataUrl)) return entry.dataUrl.trim();
+    }
+    for (const pref of PREFERRED_FALLBACK_EXPRESSION_KEYS) {
+      const cand = byLowerKey.get(pref);
+      if (cand && isValidMediaDataUrl(cand)) return cand;
+    }
+    for (const [, entry] of exprEntries) {
+      if (isValidMediaDataUrl(entry?.dataUrl)) return entry.dataUrl.trim();
+    }
+  }
+
+  const assetList = Array.isArray(assets) ? assets : [];
+  if (assetList.length > 0) {
+    for (const a of assetList) {
+      const label = `${a?.name || ''} ${a?.alias || ''}`;
+      if (PORTRAIT_ASSET_NAME_RE.test(label) && isValidCustomMediaUrl(a?.dataUrl)) {
+        return a.dataUrl.trim();
+      }
+    }
+    for (const a of assetList) {
+      if (isValidCustomMediaUrl(a?.dataUrl)) return a.dataUrl.trim();
+    }
+    for (const a of assetList) {
+      if (isValidMediaDataUrl(a?.dataUrl)) return a.dataUrl.trim();
+    }
+  }
+
+  return '';
+}
+
 export function mergeCharacterForPushWithStoredMedia(
   c: CharacterCard,
   stored?: Awaited<ReturnType<typeof loadAllCharAssetsFromIdb>>[string] | null
@@ -1185,9 +1248,12 @@ export function mergeCharacterForPushWithStoredMedia(
     : undefined;
 
   if (!stored) {
+    const directAvatar = pickPreferredAvatarSrc(c.avatar, '');
+    const resolvedAvatar =
+      directAvatar || pickFallbackAvatarFromCharacterMedia(sanitizedCardAssets, sanitizedCardExprs);
     return {
       ...c,
-      avatar: pickPreferredAvatarSrc(c.avatar, ''),
+      avatar: resolvedAvatar,
       assets: sanitizedCardAssets,
       expressionImages:
         sanitizedCardExprs && Object.keys(sanitizedCardExprs).length > 0
@@ -1237,9 +1303,12 @@ export function mergeCharacterForPushWithStoredMedia(
     cardAssetsForPush,
     mergedAssetTombs
   );
+  const directAvatar = pickPreferredAvatarSrc(c.avatar, stored.avatar);
+  const resolvedAvatar =
+    directAvatar || pickFallbackAvatarFromCharacterMedia(mergedAssets, mergedExpr);
   return {
     ...c,
-    avatar: pickPreferredAvatarSrc(c.avatar, stored.avatar),
+    avatar: resolvedAvatar,
     assets: mergedAssets,
     expressionImages: Object.keys(mergedExpr).length > 0 ? mergedExpr : undefined,
     ...(Object.keys(mergedExprTombs).length > 0
@@ -1248,6 +1317,244 @@ export function mergeCharacterForPushWithStoredMedia(
     ...(Object.keys(mergedAssetTombs).length > 0
       ? { deletedAssetTombstones: mergedAssetTombs }
       : {}),
+  };
+}
+
+export interface HealBrokenCharacterBlobsResult {
+  healedCount: number;
+  healedCharIds: string[];
+  fallbackRecoveredCharIds: string[];
+  characters: CharacterCard[];
+  updated: boolean;
+}
+
+function parseInlineBlobToken(raw: unknown): { sha256: string; mimeType: string } | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith(INLINE_BLOB_TOKEN_PREFIX)) return null;
+  const rest = trimmed.slice(INLINE_BLOB_TOKEN_PREFIX.length);
+  const colonIdx = rest.indexOf(':');
+  const sha = (colonIdx >= 0 ? rest.slice(0, colonIdx) : rest).trim().toLowerCase();
+  const mime = (colonIdx >= 0 ? rest.slice(colonIdx + 1) : 'image/png').trim() || 'image/png';
+  if (!/^[a-f0-9]{64}$/.test(sha)) return null;
+  return { sha256: sha, mimeType: mime };
+}
+
+/**
+ * Scans local `characters` and IndexedDB `char_assets` on sync startup,
+ * directly downloads any leftover `__rona_blob__:<sha256>:<mime>` tokens from
+ * `/api/sync/blobs/:sha256`, and safely recovers empty representative avatars from
+ * remaining valid `char_assets` or `expressionImages`.
+ */
+export async function healLocalBrokenCharacterBlobs(
+  settings: PcConnSettings | null | undefined,
+  characters: CharacterCard[],
+  opts?: {
+    loadCharAssets?: () => Promise<Awaited<ReturnType<typeof loadAllCharAssetsFromIdb>> | null>;
+    saveCharAssets?: typeof saveCharAssetsToIdb;
+    downloadBlob?: (
+      conn: PcConnSettings,
+      sha256: string,
+      fallbackMime?: string
+    ) => Promise<string | null>;
+    onHealedCharacters?: (nextChars: CharacterCard[]) => void;
+  }
+): Promise<HealBrokenCharacterBlobsResult> {
+  const safeChars = Array.isArray(characters) ? characters : [];
+  const loadFn =
+    opts?.loadCharAssets ??
+    (typeof indexedDB !== 'undefined' ? loadAllCharAssetsFromIdb : null);
+  const saveFn =
+    opts?.saveCharAssets ??
+    (typeof indexedDB !== 'undefined' ? saveCharAssetsToIdb : null);
+  const downloadFn = opts?.downloadBlob ?? downloadBlobAsDataUrl;
+  const canDownload = Boolean(settings && resolvePcServerBase(settings));
+
+  const storedMap = loadFn
+    ? await loadFn().catch(
+        () => ({} as Awaited<ReturnType<typeof loadAllCharAssetsFromIdb>>)
+      )
+    : ({} as Awaited<ReturnType<typeof loadAllCharAssetsFromIdb>>);
+
+  const blobCache = new Map<string, string | null>();
+  const tryRestoreToken = async (raw?: string | null): Promise<string | null> => {
+    const parsed = parseInlineBlobToken(raw);
+    if (!parsed || !canDownload || !settings) return null;
+    if (blobCache.has(parsed.sha256)) {
+      return blobCache.get(parsed.sha256) ?? null;
+    }
+    let restored = await downloadFn(settings, parsed.sha256, parsed.mimeType).catch(() => null);
+    if (!restored) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 180));
+      restored = await downloadFn(settings, parsed.sha256, parsed.mimeType).catch(() => null);
+    }
+    blobCache.set(parsed.sha256, restored && isValidMediaDataUrl(restored) ? restored : null);
+    return blobCache.get(parsed.sha256) ?? null;
+  };
+
+  const restoreAssetsList = async (
+    list?: CharacterCard['assets'] | null
+  ): Promise<{ list: CharacterCard['assets']; healed: boolean }> => {
+    if (!Array.isArray(list) || list.length === 0) return { list: [], healed: false };
+    let healed = false;
+    const out: CharacterCard['assets'] = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      if (parseInlineBlobToken(item.dataUrl)) {
+        const restored = await tryRestoreToken(item.dataUrl);
+        if (restored) {
+          out.push({ ...item, dataUrl: restored });
+          healed = true;
+          continue;
+        }
+      }
+      if (isValidMediaDataUrl(item.dataUrl)) {
+        out.push(item);
+      }
+    }
+    return { list: out, healed };
+  };
+
+  const restoreExprMap = async (
+    map?: CharacterCard['expressionImages'] | null
+  ): Promise<{ map: Record<string, NonNullable<CharacterCard['expressionImages']>[string]>; healed: boolean }> => {
+    const out: Record<string, NonNullable<CharacterCard['expressionImages']>[string]> = {};
+    if (!map || typeof map !== 'object') return { map: out, healed: false };
+    let healed = false;
+    for (const [key, entry] of Object.entries(map)) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (parseInlineBlobToken(entry.dataUrl)) {
+        const restored = await tryRestoreToken(entry.dataUrl);
+        if (restored) {
+          out[key] = { ...entry, dataUrl: restored };
+          healed = true;
+          continue;
+        }
+      }
+      if (isValidMediaDataUrl(entry.dataUrl)) {
+        out[key] = entry;
+      }
+    }
+    return { map: out, healed };
+  };
+
+  const nextCharacters: CharacterCard[] = [...safeChars];
+  const healedCharIds: string[] = [];
+  const fallbackRecoveredCharIds: string[] = [];
+  let anyStateUpdated = false;
+
+  for (let idx = 0; idx < safeChars.length; idx += 1) {
+    const c = safeChars[idx];
+    if (!c?.id) continue;
+    const stored = storedMap?.[c.id];
+
+    const rawCardHasToken = hasUnrestoredInlineBlobToken(c);
+    const rawStoredHasToken = stored ? hasUnrestoredInlineBlobToken(stored) : false;
+    const rawCardAvatarBroken = isUnhydratedOrInvalidAvatarSrc(c.avatar);
+    const rawStoredAvatarBroken = stored ? isUnhydratedOrInvalidAvatarSrc(stored.avatar) : true;
+
+    const needsScan =
+      rawCardHasToken ||
+      rawStoredHasToken ||
+      rawCardAvatarBroken ||
+      (Boolean(stored) && rawStoredAvatarBroken);
+    if (!needsScan) continue;
+
+    const restoredCardAvatar = (await tryRestoreToken(c.avatar)) || c.avatar;
+    const restoredStoredAvatar = stored
+      ? (await tryRestoreToken(stored.avatar)) || stored.avatar
+      : '';
+
+    const cardAssetsRes = await restoreAssetsList(c.assets);
+    const storedAssetsRes = await restoreAssetsList(stored?.assets);
+    const cardExprRes = await restoreExprMap(c.expressionImages);
+    const storedExprRes = await restoreExprMap(stored?.expressionImages);
+
+    const mergedExprTombs = mergeDeletionTombstones(
+      stored?.deletedExpressionTombstones,
+      c.deletedExpressionTombstones
+    );
+    const mergedAssetTombs = mergeDeletionTombstones(
+      stored?.deletedAssetTombstones,
+      c.deletedAssetTombstones
+    );
+    const mergedAssets = mergeCharAssetsWithTombstones(
+      storedAssetsRes.list,
+      cardAssetsRes.list,
+      mergedAssetTombs
+    );
+    const mergedExpr = mergeExpressionImageMaps(
+      storedExprRes.map,
+      cardExprRes.map,
+      mergedExprTombs
+    );
+
+    const directAvatar = pickPreferredAvatarSrc(restoredCardAvatar, restoredStoredAvatar);
+    let finalAvatar = directAvatar;
+    let recoveredViaFallback = false;
+    if (!finalAvatar) {
+      const fb = pickFallbackAvatarFromCharacterMedia(mergedAssets, mergedExpr);
+      if (fb) {
+        finalAvatar = fb;
+        recoveredViaFallback = true;
+      }
+    }
+
+    const avatarHealed = Boolean(finalAvatar) && finalAvatar !== (c.avatar || '').trim();
+    const idbAvatarHealed =
+      Boolean(finalAvatar) && finalAvatar !== ((stored?.avatar || '').trim());
+    const mediaHealed =
+      cardAssetsRes.healed ||
+      storedAssetsRes.healed ||
+      cardExprRes.healed ||
+      storedExprRes.healed;
+
+    if (avatarHealed || mediaHealed || recoveredViaFallback) {
+      nextCharacters[idx] = {
+        ...c,
+        ...(finalAvatar ? { avatar: finalAvatar } : {}),
+        ...(mergedAssets.length > 0 || cardAssetsRes.healed ? { assets: mergedAssets } : {}),
+        ...(Object.keys(mergedExpr).length > 0
+          ? { expressionImages: mergedExpr }
+          : {}),
+      };
+      anyStateUpdated = true;
+      healedCharIds.push(c.id);
+      if (recoveredViaFallback) {
+        fallbackRecoveredCharIds.push(c.id);
+      }
+    }
+
+    if (
+      saveFn &&
+      (avatarHealed || idbAvatarHealed || mediaHealed || recoveredViaFallback) &&
+      (isValidAvatarSrc(finalAvatar) ||
+        mergedAssets.length > 0 ||
+        Object.keys(mergedExpr).length > 0)
+    ) {
+      await saveFn(
+        c.id,
+        mergedAssets,
+        isValidAvatarSrc(finalAvatar) ? finalAvatar : '',
+        Object.keys(mergedExpr).length > 0 ? mergedExpr : undefined,
+        {
+          deletedExpressionTombstones: mergedExprTombs,
+          deletedAssetTombstones: mergedAssetTombs,
+        }
+      ).catch(() => undefined);
+    }
+  }
+
+  if (anyStateUpdated) {
+    opts?.onHealedCharacters?.(nextCharacters);
+  }
+
+  return {
+    healedCount: healedCharIds.length,
+    healedCharIds,
+    fallbackRecoveredCharIds,
+    characters: nextCharacters,
+    updated: anyStateUpdated,
   };
 }
 
@@ -2926,7 +3233,8 @@ export function buildLocalChangesFromSnapshot(
     id: string,
     sourceObj: unknown,
     payload: unknown,
-    explicitOverrideTs = 0
+    explicitOverrideTs = 0,
+    allowNowBumpOnHashChange = true
   ) => {
     const key = `${namespace}:${id}`;
     const hash = hashSyncPayload(payload);
@@ -2942,14 +3250,18 @@ export function buildLocalChangesFromSnapshot(
       clearSyncTombstone(namespace, id);
     }
     // 실제 사용자 수정 시각(explicitTs)이 있으면 그대로 유지하고,
-    // 기동/초기 로드 시에는 절대 Date.now()로 덮어쓰지 않습니다.
+    // 기동/초기 로드 시 및 아바타 미복원/빈 값 상태에서는 절대 Date.now()로 덮어쓰지 않습니다.
     const stableTs =
       explicitTs > 0
         ? explicitTs
         : prev
           ? prev.hash === hash && prev.updatedAt > 0
             ? prev.updatedAt
-            : now
+            : allowNowBumpOnHashChange
+              ? now
+              : prev.updatedAt > 0
+                ? prev.updatedAt
+                : LEGACY_ENTITY_BASELINE_TS
           : LEGACY_ENTITY_BASELINE_TS;
     built.push({
       hash,
@@ -2967,14 +3279,26 @@ export function buildLocalChangesFromSnapshot(
       if (!c?.id) continue;
       // 미수정 기본 샘플 캐릭터("아리아 (샘플 캐릭터)", "새 캐릭터")는 PUSH에서 완전 제외합니다.
       if (isUnmodifiedDefaultCharacter(c)) continue;
+      const rawHadUnrestoredBlob = hasUnrestoredInlineBlobToken(c);
       const sanitizedChar = mergeCharacterForPushWithStoredMedia(c, null);
-      pushEntity('characters', `char:${sanitizedChar.id}`, sanitizedChar, {
-        kind: 'character',
-        data: {
-          ...sanitizedChar,
-          assets: Array.isArray(sanitizedChar.assets) ? sanitizedChar.assets : [],
+      const hasValidAvatar = isValidAvatarSrc(sanitizedChar.avatar);
+      // 로컬 아바타가 미복원 토큰이거나 빈 문자열인 경우 해시 변화로 stableTs = now가 부여되어
+      // PC 동기화 허브의 정상 아바타를 덮어쓰는 역전파를 차단합니다.
+      const allowNowBump = hasValidAvatar && !rawHadUnrestoredBlob;
+      pushEntity(
+        'characters',
+        `char:${sanitizedChar.id}`,
+        sanitizedChar,
+        {
+          kind: 'character',
+          data: {
+            ...sanitizedChar,
+            assets: Array.isArray(sanitizedChar.assets) ? sanitizedChar.assets : [],
+          },
         },
-      });
+        0,
+        allowNowBump
+      );
     }
     for (const p of snap.personas) {
       if (!p?.id) continue;
@@ -4744,6 +5068,37 @@ export async function runRonaSyncNow(
     };
 
     try {
+      // -1) Self-heal leftover local `__rona_blob__:` tokens or empty representative avatars
+      //     before Pull/Push so stale unhydrated tokens never propagate or stay broken.
+      let workingInitialSnap = initialSnap;
+      if (
+        workingInitialSnap &&
+        entityNsSet.has('characters') &&
+        workingInitialSnap.characters.length > 0
+      ) {
+        const healRes = await healLocalBrokenCharacterBlobs(
+          settings,
+          workingInitialSnap.characters,
+          {
+            loadCharAssets: opts?.galleryTestHooks?.loadCharAssets,
+          }
+        ).catch(() => null);
+        if (healRes?.updated) {
+          workingInitialSnap = {
+            ...workingInitialSnap,
+            characters: healRes.characters,
+          };
+          if (activeApplyCallback) {
+            beginEchoSuppression();
+            try {
+              activeApplyCallback({ characters: healRes.characters });
+            } finally {
+              endEchoSuppression();
+            }
+          }
+        }
+      }
+
       // 0) Priority tombstone push: flush queued deletions (including galleryMeta in manual/offline mode)
       // BEFORE /api/sync/status, /api/sync/pull, and Gallery Reconcile so deleted items never resurrect.
       const pendingDeletionTombstones = !opts?.pullOnly
@@ -5051,8 +5406,13 @@ export async function runRonaSyncNow(
 
       // 2) Delta-only push: skipped during pullOnly (except reasserting local delete tombstones)
       const rawSnapForPush =
-        postPullMergedSnap ?? opts?.overrideSnapshot ?? activeSnapshotProvider?.() ?? initialSnap;
+        postPullMergedSnap ??
+        opts?.overrideSnapshot ??
+        activeSnapshotProvider?.() ??
+        workingInitialSnap;
       let snapForPush = rawSnapForPush;
+      const blockedBrokenCharPushKeys = new Set<string>();
+      const emptyAvatarCharPushKeys = new Set<string>();
       if (!opts?.pullOnly && rawSnapForPush && entityNsSet.has('characters') && rawSnapForPush.characters.length > 0) {
         const loadCharAssetsForPush =
           opts?.galleryTestHooks?.loadCharAssets ??
@@ -5062,9 +5422,23 @@ export async function runRonaSyncNow(
           : null;
         snapForPush = {
           ...rawSnapForPush,
-          characters: rawSnapForPush.characters.map((c) =>
-            mergeCharacterForPushWithStoredMedia(c, storedCharMedia?.[c.id] ?? null)
-          ),
+          characters: rawSnapForPush.characters.map((c) => {
+            const stored = storedCharMedia?.[c.id] ?? null;
+            const hadUnrestoredToken =
+              hasUnrestoredInlineBlobToken(c) ||
+              (stored ? hasUnrestoredInlineBlobToken(stored) : false);
+            const merged = mergeCharacterForPushWithStoredMedia(c, stored);
+            if (!isValidAvatarSrc(merged.avatar)) {
+              const charKey = `characters:char:${c.id}`;
+              if (hadUnrestoredToken) {
+                // 미복원 토큰 상태에서 아바타 복구에 실패한 캐릭터는 원격 정상 아바타를 덮어쓰지 않도록 Push 차단
+                blockedBrokenCharPushKeys.add(charKey);
+              } else {
+                emptyAvatarCharPushKeys.add(charKey);
+              }
+            }
+            return merged;
+          }),
         };
       }
       const changedSnapshotItems: SyncPushChange[] = [];
@@ -5074,6 +5448,19 @@ export async function runRonaSyncNow(
           : [];
         for (const item of builtLocal) {
           const key = `${item.change.namespace}:${item.change.id}`;
+          if (blockedBrokenCharPushKeys.has(key)) {
+            continue;
+          }
+          const prevEntry = syncedHashes[key];
+          if (
+            emptyAvatarCharPushKeys.has(key) &&
+            prevEntry &&
+            prevEntry.updatedAt > 0 &&
+            item.change.updatedAt <= prevEntry.updatedAt
+          ) {
+            // 로컬에 유효한 아바타가 없고 명시적 최신 수정도 없는 기존 캐릭터는 빈 아바타로 원격을 덮어쓰지 않음
+            continue;
+          }
           hashByKey.set(key, { hash: item.hash, updatedAt: item.change.updatedAt });
           if (syncedHashes[key]?.hash !== item.hash) {
             changedSnapshotItems.push(item.change);
@@ -5090,7 +5477,17 @@ export async function runRonaSyncNow(
               const key = `${q.namespace}:${q.id}`;
               if (pushedKeys.has(key)) return false;
               if (q.deletedAt || q.deleted) return true;
+              if (blockedBrokenCharPushKeys.has(key)) return false;
               if (tombstones[key]?.deleted) return false;
+              if (q.namespace === 'characters' && q.id.startsWith('char:')) {
+                const payloadData = (q.payload as { data?: { avatar?: string } } | null)?.data;
+                if (
+                  hasUnrestoredInlineBlobToken(q.payload) ||
+                  (emptyAvatarCharPushKeys.has(key) && isUnhydratedOrInvalidAvatarSrc(payloadData?.avatar))
+                ) {
+                  return false;
+                }
+              }
               const qHash = hashSyncPayload(q.payload);
               return syncedHashes[key]?.hash !== qHash;
             })),

@@ -130,16 +130,16 @@ function createFakeIndexedDb() {
 }
 
 describe('Batch 23 (v1.0.410~v1.0.411): Settings Layout Stability, Shared Hub Header 44px & Minimal RONA-SDK P0/P1 Extensions', () => {
-  it('1) Bumps RONA-AI to v1.0.414 / versionCode 514 and preserves protected engine lock versions', () => {
+  it('1) Bumps RONA-AI to v1.0.415 / versionCode 515 and preserves protected engine lock versions', () => {
     const pkg = JSON.parse(readNorm('package.json'));
     const lockPkg = JSON.parse(readNorm('package-lock.json'));
-    assert.equal(pkg.version, '1.0.414');
-    assert.equal(lockPkg.version, '1.0.414');
-    assert.equal(lockPkg.packages[''].version, '1.0.414');
+    assert.equal(pkg.version, '1.0.415');
+    assert.equal(lockPkg.version, '1.0.415');
+    assert.equal(lockPkg.packages[''].version, '1.0.415');
 
     const gradle = readNorm('android/app/build.gradle');
-    assert.match(gradle, /koraVersionCode'\)\s*\?:\s*'514'/);
-    assert.match(gradle, /koraVersionName'\)\s*\?:\s*'1\.0\.414'/);
+    assert.match(gradle, /koraVersionCode'\)\s*\?:\s*'515'/);
+    assert.match(gradle, /koraVersionName'\)\s*\?:\s*'1\.0\.415'/);
 
     const lock = JSON.parse(readNorm('rona-artifacts.lock.json'));
     assert.equal(lock.artifacts['rona-engine-sdcpp']?.version, '1.0.6');
@@ -399,14 +399,16 @@ describe('Batch 23 (v1.0.410~v1.0.411): Settings Layout Stability, Shared Hub He
     assert.ok(themeStart > 0 && themeEnd > themeStart);
     const themeBlock = subViewsSrc.slice(themeStart, themeEnd);
 
-    // 1) Tile glass opacity 3-mode uniform grid
+    // 1) Tile transparency 0~100% continuous slider (replaces old 3-mode buttons)
     assert.ok(themeBlock.includes('타일 투명도'));
-    assert.ok(themeBlock.includes('grid grid-cols-3 gap-2'));
-    assert.ok(themeBlock.includes("{ id: 'crystal', label: '투명' }"));
-    assert.ok(themeBlock.includes("{ id: 'balanced', label: '균형' }"));
-    assert.ok(themeBlock.includes("{ id: 'solid', label: '선명' }"));
-    assert.ok(themeBlock.includes('onUpdateSettings({ uiGlassOpacity: mode.id })'));
-    assert.ok(themeBlock.includes('min-h-[42px] px-3 rounded-xl'));
+    assert.ok(themeBlock.includes('data-testid="theme-tile-transparency-slider"'));
+    assert.ok(themeBlock.includes('type="range"'));
+    assert.ok(themeBlock.includes('max={100}'));
+    assert.ok(themeBlock.includes('homeTileOpacity: nextOpacity'));
+    assert.ok(themeBlock.includes('0% 선명'));
+    assert.ok(themeBlock.includes('50% 균형'));
+    assert.ok(themeBlock.includes('100% 투명'));
+    assert.equal(themeBlock.includes("{ id: 'crystal', label: '투명' }"), false);
 
     // 2) Wallpaper 2-step delete + 0~85 dim slider, no preview img
     assert.ok(themeBlock.includes('배경화면'));

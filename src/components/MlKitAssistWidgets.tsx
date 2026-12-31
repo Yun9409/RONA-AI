@@ -437,7 +437,7 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
           disabled={disabled || (busyAction !== null && !translating)}
           className={`${btnBase} border ${
             translating
-              ? 'bg-sky-500/20 border-sky-500/40 text-sky-600 dark:text-sky-300 animate-pulse'
+              ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] animate-pulse'
               : 'bg-black/[0.045] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] text-zinc-700 dark:text-zinc-200 border-black/[0.05] dark:border-white/[0.08]'
           }`}
           title="실시간 음성 번역"
@@ -519,7 +519,7 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
       )}
 
       {!onNotice && inlineMsg && (
-        <span className="text-[12px] text-sky-600 dark:text-sky-300 px-1.5 py-0.5 rounded-md bg-sky-500/10 whitespace-nowrap shrink-0">
+        <span className="text-[12px] text-[var(--kora-accent-text)] px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] whitespace-nowrap shrink-0">
           {inlineMsg}
         </span>
       )}
@@ -538,7 +538,7 @@ export const MlKitTextAssistBar: React.FC<MlKitTextAssistBarProps> = ({
             key={opt.value}
             type="button"
             onClick={() => void handleRewrite(opt.value)}
-            className="text-left px-3 py-1.5 rounded-xl text-[12px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-300 transition"
+            className="text-left px-3 py-1.5 rounded-xl text-[12px] font-medium text-zinc-700 dark:text-zinc-200 hover:bg-[var(--kora-accent-soft)] hover:text-[var(--kora-accent-text)] transition"
           >
             {opt.label}
           </button>
@@ -643,7 +643,7 @@ export const MlKitTtsButton: React.FC<MlKitTtsButtonProps> = ({
                     compact ? 'min-h-[32px] px-2 text-[12px] rounded-lg' : 'min-h-[36px] px-2.5 text-[12px] rounded-lg'
                   } border ${
                     isPlayingThis
-                      ? 'bg-sky-500/20 border-sky-500/40 text-sky-600 dark:text-sky-300'
+                      ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent-border)] text-[var(--kora-accent-text)]'
                       : 'bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] text-zinc-600 dark:text-zinc-300 border-black/[0.05] dark:border-white/[0.08]'
                   }`
             } ${className}`
@@ -734,7 +734,7 @@ export const MlKitImageDescribeButton: React.FC<MlKitImageDescribeButtonProps> =
       disabled={disabled || running}
       className={`inline-flex items-center justify-center gap-1.5 leading-none whitespace-nowrap shrink-0 ${
         compact ? 'min-h-[32px] px-2.5 text-[12px] rounded-lg' : 'min-h-[36px] px-3 text-[12px] rounded-xl'
-      } font-semibold bg-sky-500/12 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/25 transition disabled:opacity-50 ${className}`}
+      } font-semibold bg-[var(--kora-accent-soft)] hover:bg-[var(--kora-accent)]/20 text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)]/60 transition disabled:opacity-50 ${className}`}
       title="온디바이스 이미지 묘사 추출"
     >
       {running ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : <Sparkles className="w-3.5 h-3.5 shrink-0" />}

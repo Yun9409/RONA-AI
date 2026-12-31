@@ -229,12 +229,6 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
       return;
     }
     onUpdateSettings(res.patch);
-    const merged: EngineSettings = { ...settings, ...res.patch };
-    if (isDesktopApp() || hasPcServerConfigured(merged)) {
-      void saveMobileNodeConfig(merged, {
-        auxiliary: { mode: 'mobile_node' },
-      }).catch(() => undefined);
-    }
     void loadServerCatalog();
     flashNotice('PC 메인 + 모바일 보조 분담 구성을 적용했습니다.');
   };
@@ -350,11 +344,6 @@ export const QuickModelRoutingSheet: React.FC<QuickModelRoutingSheetProps> = ({
         : undefined;
     const patch = buildUnifiedAuxRoutingPatch(settings, engine, localModelId);
     onUpdateSettings(patch);
-    if (isDesktopApp() && hasPcServerConfigured(settings) && !externalApiActive) {
-      void saveMobileNodeConfig(settings, {
-        auxiliary: { mode: patch.desktopAuxTarget || 'same_as_main' },
-      }).catch(() => undefined);
-    }
   };
 
   const handleSlotAuxChange = (

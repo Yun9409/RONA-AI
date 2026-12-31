@@ -493,8 +493,8 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
     defaultValue: string,
     nextVal: string
   ) => {
-    const curNodes = { ...(overrides?.modelInputs || {}) };
-    const curFields = { ...(curNodes[node.nodeId] || {}) };
+    const curNodes = { ...overrides?.modelInputs };
+    const curFields = { ...curNodes[node.nodeId] };
     if (nextVal === defaultValue) {
       delete curFields[inputKey];
     } else {
@@ -526,7 +526,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
   };
 
   const setPowerLoraSlots = (nodeId: string, nextSlots: ComfyPowerLoraSlotOverride[]) => {
-    const curPower = { ...(overrides?.powerLoras || {}), [nodeId]: nextSlots };
+    const curPower = { ...overrides?.powerLoras, [nodeId]: nextSlots };
     onChangeOverrides(
       pruneEmptyOverrides({
         ...overrides,
@@ -549,7 +549,7 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
   };
 
   const setSingleLoraState = (nodeId: string, nextState: ComfySingleLoraOverride) => {
-    const curSingle = { ...(overrides?.singleLoras || {}), [nodeId]: nextState };
+    const curSingle = { ...overrides?.singleLoras, [nodeId]: nextState };
     onChangeOverrides(
       pruneEmptyOverrides({
         ...overrides,
@@ -578,8 +578,8 @@ export const CharComfyWorkflowEditor: React.FC<CharComfyWorkflowEditorProps> = (
     slotIndex: number,
     nextSlot: ComfyStackLoraSlotOverride
   ) => {
-    const curStackNodes = { ...(overrides?.stackLoras || {}) };
-    const curNodeSlots = { ...(curStackNodes[nodeId] || {}), [slotIndex]: nextSlot };
+    const curStackNodes = { ...overrides?.stackLoras };
+    const curNodeSlots = { ...curStackNodes[nodeId], [slotIndex]: nextSlot };
     curStackNodes[nodeId] = curNodeSlots;
     onChangeOverrides(
       pruneEmptyOverrides({

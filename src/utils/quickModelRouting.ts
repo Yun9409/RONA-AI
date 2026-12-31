@@ -77,7 +77,7 @@ export function buildPcHybridSettingsPatch(settings: EngineSettings): QuickPrese
       pcServerLlmActive: true,
       activeLlmRuntime: 'api',
       desktopLlmTarget: 'pc_cuda',
-      desktopAuxTarget: 'mobile_node',
+      desktopAuxTarget: 'same_as_main',
       mlKitGenAi: {
         ...prevMlKit,
         enabled: true,
@@ -159,11 +159,9 @@ export function buildUnifiedAuxRoutingPatch(
   const slot =
     engine === 'local_model' ? { engine, localModelId: localModelId || '' } : { engine };
   const desktopAuxTarget: EngineSettings['desktopAuxTarget'] =
-    engine === 'main'
+    engine === 'main' || engine === 'aicore'
       ? 'same_as_main'
-      : engine === 'aicore'
-        ? 'mobile_node'
-        : 'local_cuda';
+      : 'local_cuda';
   return {
     desktopAuxTarget,
     ...(engine === 'aicore' ? { mlKitGenAi: { ...prevMlKit, enabled: true } } : {}),

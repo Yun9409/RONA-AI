@@ -26,10 +26,6 @@ import {
   unloadPcServerEngine,
 } from '../utils/pcServerClient';
 import {
-  fetchMobileNodeStatus,
-  saveMobileNodeConfig,
-} from '../utils/mobileNodeClient';
-import {
   getRonaSyncState,
   loadRonaSyncPrefs,
   recordSyncDeletion,
@@ -868,14 +864,13 @@ export async function handleDomainV15ExtensionRpc(
     };
 
     const buildMobileNodeState = async () => {
-      if (isDesktop && pcConfigured) {
-        const mn = await fetchMobileNodeStatus(settings).catch(() => null);
+      if (isDesktop) {
         return {
-          enabled: Boolean(mn?.config?.enabled),
-          running: Boolean(mn?.ping?.reachable),
-          peerUrl: mn?.config?.baseUrl || '',
+          enabled: false,
+          running: false,
+          peerUrl: '',
           peerToken: '',
-          peerStatus: mn as unknown as Record<string, unknown> | null,
+          peerStatus: null,
         };
       }
       if (isAndroid && typeof KoraOnDevice.getMobileNodeStatus === 'function') {
@@ -1027,14 +1022,7 @@ export async function handleDomainV15ExtensionRpc(
         return { handled: true, result: await buildMobileNodeState() };
 
       case 'deviceSync.updateMobileNodeConfig': {
-        if (isDesktop && pcConfigured) {
-          const peerUrl = typeof params.peerUrl === 'string' ? params.peerUrl.trim() : undefined;
-          const peerToken = typeof params.peerToken === 'string' ? params.peerToken.trim() : undefined;
-          await saveMobileNodeConfig(settings, {
-            enabled: Boolean(params.enabled),
-            ...(peerUrl !== undefined ? { baseUrl: peerUrl } : {}),
-            ...(peerToken ? { token: peerToken } : {}),
-          });
+        if (isDesktop) {
           return { handled: true, result: { ok: true, mobileNode: await buildMobileNodeState() } };
         }
         if (isAndroid) {

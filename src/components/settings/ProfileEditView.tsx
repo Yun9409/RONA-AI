@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { ArrowLeft, Check, Plus, Trash2, Upload, User } from 'lucide-react';
 import type { EngineSettings, UserPersona } from '../../types/studio';
+import { isUnhydratedOrInvalidAvatarSrc } from '../CharacterAvatar';
 
 interface ProfileEditViewProps {
   settings: EngineSettings;
@@ -37,6 +38,7 @@ export const ProfileEditView: React.FC<ProfileEditViewProps> = ({
 }) => {
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string>(loadUserAvatar);
+  const [avatarLoadError, setAvatarLoadError] = useState<boolean>(false);
   const activePersona = personas.find((p) => p.id === activePersonaId) || personas[0] || null;
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -54,6 +56,7 @@ export const ProfileEditView: React.FC<ProfileEditViewProps> = ({
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
       if (!dataUrl) return;
       setAvatarUrl(dataUrl);
+      setAvatarLoadError(false);
       try {
         localStorage.setItem(AVATAR_STORAGE_KEY, dataUrl);
       } catch {
@@ -134,8 +137,13 @@ export const ProfileEditView: React.FC<ProfileEditViewProps> = ({
         <section className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-5 space-y-4">
           <div className="flex items-center gap-4">
             <div className="w-16 h-16 rounded-2xl overflow-hidden bg-[var(--kora-surface-2)] border border-[var(--kora-border)] flex items-center justify-center shrink-0">
-              {avatarUrl ? (
-                <img src={avatarUrl} alt="내 아바타" className="w-full h-full object-cover" />
+              {avatarUrl && !avatarLoadError && !isUnhydratedOrInvalidAvatarSrc(avatarUrl) ? (
+                <img
+                  src={avatarUrl}
+                  alt="내 아바타"
+                  onError={() => setAvatarLoadError(true)}
+                  className="w-full h-full object-cover"
+                />
               ) : (
                 <User className="w-7 h-7 text-[var(--kora-text-muted)]" />
               )}
@@ -154,6 +162,7 @@ export const ProfileEditView: React.FC<ProfileEditViewProps> = ({
                   type="button"
                   onClick={() => {
                     setAvatarUrl('');
+                    setAvatarLoadError(false);
                     try {
                       localStorage.removeItem(AVATAR_STORAGE_KEY);
                     } catch {}

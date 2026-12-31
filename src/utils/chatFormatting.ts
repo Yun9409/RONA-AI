@@ -508,7 +508,13 @@ export type TokenKind =
   | 'singleQuote'
   | 'code'
   | 'strike'
-  | 'link';
+  | 'link'
+  | 'image'
+  | 'underline'
+  | 'sub'
+  | 'sup'
+  | 'mark'
+  | 'lineBreak';
 
 export interface FormattedToken {
   kind: TokenKind;
@@ -521,10 +527,155 @@ export interface FormattedToken {
 
 const MAX_PARSE_DEPTH = 4;
 
+const ESCAPABLE_MD_CHARS = new Set([
+  '*',
+  '_',
+  '~',
+  '`',
+  '\\',
+  '[',
+  ']',
+  '(',
+  ')',
+  '<',
+  '>',
+  '|',
+  '!',
+]);
+
+const SAFE_INLINE_HTML_TAG_MAP: Record<string, TokenKind> = {
+  b: 'bold',
+  strong: 'bold',
+  i: 'asterisk',
+  em: 'asterisk',
+  u: 'underline',
+  s: 'strike',
+  del: 'strike',
+  sub: 'sub',
+  sup: 'sup',
+  mark: 'mark',
+};
+
+function findBalancedParenClose(input: string, startAfterOpenParen: number): number {
+  let depth = 0;
+  const len = input.length;
+  for (let j = startAfterOpenParen; j < len; j += 1) {
+    const c = input[j];
+    if (c === '\n') return -1;
+    if (c === '\\' && j + 1 < len) {
+      j += 1;
+      continue;
+    }
+    if (c === '(') {
+      depth += 1;
+    } else if (c === ')') {
+      if (depth === 0) return j;
+      depth -= 1;
+    }
+  }
+  return -1;
+}
+
+function parseLinkDestination(rawInner: string): string {
+  const trimmed = rawInner.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('<')) {
+    const closeAngle = trimmed.indexOf('>');
+    if (closeAngle > 1) return trimmed.slice(1, closeAngle).trim();
+  }
+  // Strip optional markdown title `"..."` or `'...'` separated by whitespace
+  const spaceIdx = trimmed.search(/\s/);
+  return (spaceIdx > 0 ? trimmed.slice(0, spaceIdx) : trimmed).trim();
+}
+
+function isSafeChatHttpUrl(url: string): boolean {
+  return /^https?:\/\/[^\s<>'"]+$/i.test(url);
+}
+
+function isSafeChatImageUrl(url: string): boolean {
+  if (!url) return false;
+  if (/^https?:\/\/[^\s<>'"]+$/i.test(url)) return true;
+  if (/^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,[a-z0-9+/=]+$/i.test(url)) return true;
+  if (url.startsWith('/') && !url.startsWith('//') && !url.includes('..') && !url.includes('\\')) {
+    return true;
+  }
+  return false;
+}
+
+function scanAutolinkUrl(input: string, start: number): { url: string; end: number } | null {
+  if (!input.startsWith('https://', start) && !input.startsWith('http://', start)) {
+    return null;
+  }
+  const len = input.length;
+  let j = start;
+  let parenDepth = 0;
+  while (j < len) {
+    const c = input[j];
+    if (/[\s<>"'`[\]「」『』“”‘’]/.test(c)) break;
+    if (c === '(') {
+      parenDepth += 1;
+    } else if (c === ')') {
+      if (parenDepth === 0) break;
+      parenDepth -= 1;
+    }
+    j += 1;
+  }
+  // Trim trailing sentence punctuation (keeping balanced closing parens)
+  while (j > start && /[.,;:!?~]/.test(input[j - 1])) {
+    j -= 1;
+  }
+  const candidate = input.slice(start, j);
+  const protoLen = candidate.startsWith('https://') ? 8 : 7;
+  if (candidate.length <= protoLen + 1) return null;
+  if (!isSafeChatHttpUrl(candidate)) return null;
+  return { url: candidate, end: j };
+}
+
+function matchSafeInlineHtmlTag(
+  input: string,
+  start: number
+): { kind: TokenKind; inner: string; end: number } | null {
+  const openMatch = /^<(b|strong|i|em|u|s|del|sub|sup|mark)>/i.exec(input.slice(start, start + 12));
+  if (!openMatch) return null;
+  const tagName = openMatch[1].toLowerCase();
+  const kind = SAFE_INLINE_HTML_TAG_MAP[tagName];
+  if (!kind) return null;
+  const contentStart = start + openMatch[0].length;
+  const openRe = new RegExp(`<${tagName}>`, 'gi');
+  const closeRe = new RegExp(`</${tagName}\\s*>`, 'gi');
+  const combinedRe = new RegExp(`</?${tagName}\\s*>`, 'gi');
+  combinedRe.lastIndex = contentStart;
+  let depth = 1;
+  let m: RegExpExecArray | null;
+  while ((m = combinedRe.exec(input)) !== null) {
+    if (input.slice(contentStart, m.index).includes('\n\n')) {
+      return null;
+    }
+    if (m[0].startsWith('</')) {
+      depth -= 1;
+      if (depth === 0) {
+        return {
+          kind,
+          inner: input.slice(contentStart, m.index),
+          end: m.index + m[0].length,
+        };
+      }
+    } else if (openRe.test(m[0])) {
+      openRe.lastIndex = 0;
+      depth += 1;
+    }
+    closeRe.lastIndex = 0;
+  }
+  return null;
+}
+
 /**
  * Recursively tokenizes roleplay/chat text in RisuAI + Markdown style:
- * - `inline code` (stripped backticks, literal inner text)
- * - [label](https://...) safe links
+ * - backslash escapes (\*, \_, \~, \`, etc.)
+ * - `inline code` and ``multi-backtick inline code``
+ * - safe inline HTML (<br>, <b>, <i>, <u>, <s>, <sub>, <sup>, <mark>)
+ * - ![alt](url) safe inline images & [label](https://...) links with balanced parentheses
+ * - bare https://... autolinks
  * - ~~strikethrough~~
  * - ***bold italic***
  * - **bold** / __bold__ (supports nested *italic* including trailing *** and single newlines)
@@ -568,19 +719,114 @@ export function tokenizeChatText(
   while (i < len) {
     const ch = input[i];
 
-    // -2. Inline code `...`
-    if (ch === '`' && input[i + 1] !== '`') {
-      const end = input.indexOf('`', i + 1);
-      if (end > i + 1 && !input.slice(i + 1, end).includes('\n')) {
-        const inner = input.slice(i + 1, end);
+    // -3. Backslash escape (\*, \_, \~, \`, etc.)
+    if (ch === '\\' && i + 1 < len && ESCAPABLE_MD_CHARS.has(input[i + 1])) {
+      plainBuf += input[i + 1];
+      i += 2;
+      continue;
+    }
+
+    // -2. Inline code `...` and ``...`` (multi-backtick support)
+    if (ch === '`') {
+      let tickLen = 1;
+      while (i + tickLen < len && input[i + tickLen] === '`') {
+        tickLen += 1;
+      }
+      let searchPos = i + tickLen;
+      let closePos = -1;
+      while (searchPos < len) {
+        const idx = input.indexOf('`', searchPos);
+        if (idx < 0) break;
+        const segment = input.slice(i + tickLen, idx);
+        if (tickLen === 1 ? segment.includes('\n') : segment.includes('\n\n')) {
+          break;
+        }
+        let runLen = 1;
+        while (idx + runLen < len && input[idx + runLen] === '`') {
+          runLen += 1;
+        }
+        if (runLen === tickLen) {
+          closePos = idx;
+          break;
+        }
+        searchPos = idx + runLen;
+      }
+      if (closePos > i + tickLen) {
+        let inner = input.slice(i + tickLen, closePos);
+        if (
+          tickLen >= 2 &&
+          inner.length >= 2 &&
+          inner.startsWith(' ') &&
+          inner.endsWith(' ') &&
+          inner.trim().length > 0
+        ) {
+          inner = inner.slice(1, -1);
+        }
         flushPlain();
         tokens.push({ kind: 'code', text: inner });
-        i = end + 1;
+        i = closePos + tickLen;
+        continue;
+      }
+      plainBuf += '`'.repeat(tickLen);
+      i += tickLen;
+      continue;
+    }
+
+    // -1.8 Safe inline HTML (<br>, <b>, <i>, <u>, <s>, <sub>, <sup>, <mark>)
+    if (ch === '<') {
+      const brMatch = /^<br\s*\/?>/i.exec(input.slice(i, i + 10));
+      if (brMatch) {
+        flushPlain();
+        tokens.push({ kind: 'lineBreak', text: '\n' });
+        i += brMatch[0].length;
+        continue;
+      }
+      const htmlTag = matchSafeInlineHtmlTag(input, i);
+      if (htmlTag && !activeKinds.has(htmlTag.kind)) {
+        flushPlain();
+        tokens.push({
+          kind: htmlTag.kind,
+          text: htmlTag.inner,
+          children: parseChildren(htmlTag.inner, htmlTag.kind),
+        });
+        i = htmlTag.end;
         continue;
       }
     }
 
-    // -1. Markdown link [label](https://...)
+    // -1.5 Markdown image ![alt](url) with safe URL validation & balanced parentheses
+    if (ch === '!' && input[i + 1] === '[') {
+      const closeBracket = input.indexOf(']', i + 2);
+      if (
+        closeBracket >= i + 2 &&
+        input[closeBracket + 1] === '(' &&
+        !input.slice(i + 2, closeBracket).includes('\n')
+      ) {
+        const closeParen = findBalancedParenClose(input, closeBracket + 2);
+        if (closeParen > closeBracket + 2) {
+          const alt = input.slice(i + 2, closeBracket).trim();
+          const dest = parseLinkDestination(input.slice(closeBracket + 2, closeParen));
+          if (isSafeChatImageUrl(dest)) {
+            flushPlain();
+            tokens.push({
+              kind: 'image',
+              text: alt || dest,
+              href: dest,
+            });
+            i = closeParen + 1;
+            continue;
+          }
+          // Unsafe scheme (e.g. javascript:) -> strip destination safely into plain label
+          if (/^[a-z][a-z0-9+.-]*:/i.test(dest)) {
+            plainBuf += alt ? `[${alt}]` : '';
+            i = closeParen + 1;
+            continue;
+          }
+        }
+      }
+    }
+
+    // -1. Markdown link [label](https://...) with balanced parentheses (handles URLs containing (...))
     if (ch === '[') {
       const closeBracket = input.indexOf(']', i + 1);
       if (
@@ -588,10 +834,10 @@ export function tokenizeChatText(
         input[closeBracket + 1] === '(' &&
         !input.slice(i + 1, closeBracket).includes('\n')
       ) {
-        const closeParen = input.indexOf(')', closeBracket + 2);
+        const closeParen = findBalancedParenClose(input, closeBracket + 2);
         if (closeParen > closeBracket + 2) {
-          const href = input.slice(closeBracket + 2, closeParen).trim();
-          if (/^https?:\/\/\S+$/i.test(href)) {
+          const href = parseLinkDestination(input.slice(closeBracket + 2, closeParen));
+          if (isSafeChatHttpUrl(href)) {
             const label = input.slice(i + 1, closeBracket);
             flushPlain();
             tokens.push({
@@ -604,6 +850,25 @@ export function tokenizeChatText(
             continue;
           }
         }
+      }
+    }
+
+    // -0.75 Bare https:// / http:// autolink (preserves balanced parens inside URLs)
+    if (
+      !activeKinds.has('link') &&
+      ch === 'h' &&
+      !isAsciiWord(i > 0 ? input[i - 1] : undefined)
+    ) {
+      const auto = scanAutolinkUrl(input, i);
+      if (auto) {
+        flushPlain();
+        tokens.push({
+          kind: 'link',
+          text: auto.url,
+          href: auto.url,
+        });
+        i = auto.end;
+        continue;
       }
     }
 
@@ -676,6 +941,10 @@ export function tokenizeChatText(
       if (ch === '*') {
         let inInnerItalic = false;
         for (let j = i + 2; j < len; j += 1) {
+          if (input[j] === '\\' && j + 1 < len) {
+            j += 1;
+            continue;
+          }
           if (input[j] === '\n' && input[j + 1] === '\n') break;
           if (input[j] === '*' && input[j + 1] === '*') {
             // If an inner *italic* span is open and we hit ***, first * closes italic and next ** closes bold
@@ -699,9 +968,16 @@ export function tokenizeChatText(
           }
         }
       } else {
-        const found = input.indexOf('__', i + 2);
-        if (found > i + 2 && !isWs(input[found - 1]) && !input.slice(i + 2, found).includes('\n\n')) {
-          end = found;
+        for (let j = i + 2; j < len - 1; j += 1) {
+          if (input[j] === '\\' && j + 1 < len) {
+            j += 1;
+            continue;
+          }
+          if (input[j] === '\n' && input[j + 1] === '\n') break;
+          if (input[j] === '_' && input[j + 1] === '_' && !isWs(input[j - 1])) {
+            end = j;
+            break;
+          }
         }
       }
       if (end > i + 2) {
@@ -727,6 +1003,10 @@ export function tokenizeChatText(
       let end = -1;
       let inInnerBold = false;
       for (let j = i + 1; j < len; j += 1) {
+        if (input[j] === '\\' && j + 1 < len) {
+          j += 1;
+          continue;
+        }
         if (input[j] === '\n' && input[j + 1] === '\n') break;
         if (input[j] === '*' && input[j + 1] === '*') {
           if (!inInnerBold && !isWs(input[j + 2])) {
@@ -768,6 +1048,10 @@ export function tokenizeChatText(
     ) {
       let end = -1;
       for (let j = i + 1; j < len; j += 1) {
+        if (input[j] === '\\' && j + 1 < len) {
+          j += 1;
+          continue;
+        }
         if (input[j] === '\n' && input[j + 1] === '\n') break;
         if (
           input[j] === '_' &&
@@ -868,12 +1152,19 @@ export function tokenizeChatText(
   return tokens;
 }
 
+export interface MarkdownListItem {
+  text: string;
+  indent: number;
+  checked?: boolean;
+  marker?: string;
+}
+
 export type MarkdownBlock =
   | { kind: 'code'; lang: string; code: string }
   | { kind: 'heading'; level: number; text: string }
   | { kind: 'blockquote'; lines: string[] }
-  | { kind: 'ul'; items: string[] }
-  | { kind: 'ol'; items: string[] }
+  | { kind: 'ul'; items: string[]; entries?: MarkdownListItem[] }
+  | { kind: 'ol'; items: string[]; entries?: MarkdownListItem[] }
   | { kind: 'table'; headers: string[]; alignments: Array<'left' | 'center' | 'right'>; rows: string[][] }
   | { kind: 'details'; summary: string; body: string; defaultOpen?: boolean }
   | { kind: 'statusHtml'; html: string; styleCss?: string; title?: string }
@@ -922,7 +1213,7 @@ export function isStatusCodeBlock(lang: string, code: string): boolean {
     .map((l) => l.trim())
     .filter(Boolean);
   if (lines.length < 2) return false;
-  const kvCount = lines.filter((l) => /^[^:=[\]]{1,24}\s*[:=]\s*.+/.test(l) || /^[│┃|┌┐└┘├┤─═\[]/.test(l)).length;
+  const kvCount = lines.filter((l) => /^[^:=[\]]{1,24}\s*[:=]\s*.+/.test(l) || /^[│┃|┌┐└┘├┤─═[]/.test(l)).length;
   return kvCount >= 2;
 }
 
@@ -1278,11 +1569,21 @@ function decodeBasicHtmlEntities(raw: string): string {
     .replace(/&amp;/gi, '&');
 }
 
+function stripControlCharsAndSpaces(input: string): string {
+  let out = '';
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    if (code <= 0x20 || (code >= 0x7f && code <= 0x9f)) continue;
+    out += input[i];
+  }
+  return out;
+}
+
 function isSafeStatusHtmlUrl(attrName: string, rawVal: string): boolean {
-  const decoded = decodeBasicHtmlEntities(rawVal).replace(/[\u0000-\u0020\u007f-\u009f]+/g, '').trim();
+  const decoded = stripControlCharsAndSpaces(decodeBasicHtmlEntities(rawVal)).trim();
   if (!decoded) return false;
   const lower = decoded.toLowerCase();
-  if (lower.startsWith('#') || lower.startsWith('/') && !lower.startsWith('//')) {
+  if (lower.startsWith('#') || (lower.startsWith('/') && !lower.startsWith('//'))) {
     return true;
   }
   if (lower.startsWith('https:') || lower.startsWith('http:')) {
@@ -1306,7 +1607,7 @@ function sanitizeInlineStatusStyle(rawStyle: string): string {
     .replace(/behavior\s*:[^;]*/gi, '')
     .replace(/url\s*\(([^)]*)\)/gi, (fullMatch, rawInner: string) => {
       const inner = rawInner.trim().replace(/^(['"])([\s\S]*)\1$/, '$2').trim();
-      const compact = inner.replace(/[\u0000-\u0020\u007f-\u009f]+/g, '');
+      const compact = stripControlCharsAndSpaces(inner);
       const lower = compact.toLowerCase();
       if (!compact) return 'none';
       if (lower.startsWith('https://') || lower.startsWith('http://')) {
@@ -1543,9 +1844,93 @@ export function sanitizeLightweightStatusHtml(rawHtml: string): {
 
 function splitMarkdownTableRow(rowLine: string): string[] {
   let trimmed = rowLine.trim();
-  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
-  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
-  return trimmed.split('|').map((c) => c.trim());
+  if (trimmed.startsWith('|')) {
+    trimmed = trimmed.slice(1);
+  }
+  // Strip trailing pipe only when it is NOT escaped as \|
+  if (trimmed.endsWith('|')) {
+    let bsCount = 0;
+    for (let k = trimmed.length - 2; k >= 0 && trimmed[k] === '\\'; k -= 1) {
+      bsCount += 1;
+    }
+    if (bsCount % 2 === 0) {
+      trimmed = trimmed.slice(0, -1);
+    }
+  }
+  const cells: string[] = [];
+  let cur = '';
+  let inCodeTicks = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === '\\' && trimmed[i + 1] === '|') {
+      cur += '|';
+      i += 1;
+      continue;
+    }
+    if (ch === '`') {
+      let run = 1;
+      while (i + run < trimmed.length && trimmed[i + run] === '`') {
+        run += 1;
+      }
+      if (inCodeTicks === 0) {
+        inCodeTicks = run;
+      } else if (inCodeTicks === run) {
+        inCodeTicks = 0;
+      }
+      cur += '`'.repeat(run);
+      i += run - 1;
+      continue;
+    }
+    if (ch === '|' && inCodeTicks === 0) {
+      cells.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function parseCodeFenceOpen(line: string): { fenceChar: '`' | '~'; fenceLen: number; lang: string } | null {
+  const m = line.match(/^\s*(`{3,}|~{3,})[ \t]*(.*)$/);
+  if (!m) return null;
+  const fence = m[1];
+  const fenceChar = fence[0] as '`' | '~';
+  const info = (m[2] || '').trim();
+  // CommonMark: backtick fence info string cannot contain backticks (prevents matching inline ```code```)
+  if (fenceChar === '`' && info.includes('`')) return null;
+  const langMatch = info.match(/^([a-zA-Z0-9_.#+-]+)/);
+  const lang = langMatch ? langMatch[1] : '';
+  return { fenceChar, fenceLen: fence.length, lang };
+}
+
+function isCodeFenceClose(line: string, fenceChar: '`' | '~', fenceLen: number): boolean {
+  const trimmed = line.trim();
+  if (trimmed.length < fenceLen) return false;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    if (trimmed[i] !== fenceChar) return false;
+  }
+  return true;
+}
+
+function computeListIndentLevel(line: string): number {
+  const m = line.match(/^([ \t]*)/);
+  if (!m) return 0;
+  let spaces = 0;
+  for (let i = 0; i < m[1].length; i += 1) {
+    spaces += m[1][i] === '\t' ? 2 : 1;
+  }
+  return Math.min(6, Math.floor(spaces / 2));
+}
+
+function parseChecklistItem(rawText: string): { text: string; checked?: boolean } {
+  const m = rawText.match(/^\[([ xX])\](?:\s+(.*)|$)/);
+  if (!m) return { text: rawText };
+  return {
+    checked: m[1].toLowerCase() === 'x',
+    text: (m[2] || '').trim(),
+  };
 }
 
 function parseTableAlignRow(sepLine: string): Array<'left' | 'center' | 'right'> | null {
@@ -1584,17 +1969,17 @@ export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
   while (i < lines.length) {
     const line = lines[i];
 
-    // 1. Fenced code block ```lang ... ```
-    const fenceMatch = line.match(/^\s*```([a-zA-Z0-9_+-]*)\s*$/);
-    if (fenceMatch) {
-      const lang = (fenceMatch[1] || '').trim();
+    // 1. Fenced code block (``` / ```` / ~~~ / ~~~~, with ., #, +, - in language & optional info string)
+    const fenceOpen = parseCodeFenceOpen(line);
+    if (fenceOpen) {
+      const { fenceChar, fenceLen, lang } = fenceOpen;
       const codeLines: string[] = [];
       i += 1;
-      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+      while (i < lines.length && !isCodeFenceClose(lines[i], fenceChar, fenceLen)) {
         codeLines.push(lines[i]);
         i += 1;
       }
-      if (i < lines.length && /^\s*```\s*$/.test(lines[i])) {
+      if (i < lines.length && isCodeFenceClose(lines[i], fenceChar, fenceLen)) {
         i += 1;
       }
       blocks.push({ kind: 'code', lang, code: codeLines.join('\n') });
@@ -1695,7 +2080,7 @@ export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
         if (headers.length >= 1 && headers.some((h) => h.length > 0)) {
           i += 2;
           const rows: string[][] = [];
-          while (i < lines.length && lines[i].trim() && lines[i].includes('|') && !/^\s*```/.test(lines[i])) {
+          while (i < lines.length && lines[i].trim() && lines[i].includes('|') && !parseCodeFenceOpen(lines[i])) {
             rows.push(splitMarkdownTableRow(lines[i]));
             i += 1;
           }
@@ -1712,8 +2097,8 @@ export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
       continue;
     }
 
-    // 4. Heading (# .. ####)
-    const headingMatch = line.match(/^\s*(#{1,4})\s+(.+)$/);
+    // 4. Heading (# .. ######)
+    const headingMatch = line.match(/^\s*(#{1,6})\s+(.+)$/);
     if (headingMatch) {
       blocks.push({
         kind: 'heading',
@@ -1735,25 +2120,46 @@ export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
       continue;
     }
 
-    // 6. Unordered list (- / * / + )
+    // 6. Unordered list (- / * / + ) with preserved nested indent & checklist (- [ ] / - [x])
     if (/^\s*[-*+]\s+/.test(line)) {
       const items: string[] = [];
+      const entries: MarkdownListItem[] = [];
       while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*[-*+]\s+/, ''));
+        const indent = computeListIndentLevel(lines[i]);
+        const rawItem = lines[i].replace(/^\s*[-*+]\s+/, '');
+        const parsedCheck = parseChecklistItem(rawItem);
+        items.push(parsedCheck.text);
+        entries.push({
+          text: parsedCheck.text,
+          indent,
+          ...(parsedCheck.checked !== undefined ? { checked: parsedCheck.checked } : {}),
+        });
         i += 1;
       }
-      blocks.push({ kind: 'ul', items });
+      blocks.push({ kind: 'ul', items, entries });
       continue;
     }
 
-    // 7. Ordered list (1. ...)
+    // 7. Ordered list (1. ...) with preserved nested indent & optional checklist
     if (/^\s*\d+\.\s+/.test(line)) {
       const items: string[] = [];
+      const entries: MarkdownListItem[] = [];
       while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
+        const indent = computeListIndentLevel(lines[i]);
+        const markerMatch = lines[i].match(/^\s*(\d+\.)\s+(.*)$/);
+        const marker = markerMatch ? markerMatch[1] : undefined;
+        const rawItem = markerMatch ? markerMatch[2] : lines[i].replace(/^\s*\d+\.\s+/, '');
+        const parsedCheck = parseChecklistItem(rawItem);
+        items.push(parsedCheck.text);
+        entries.push({
+          text: parsedCheck.text,
+          indent,
+          ...(marker ? { marker } : {}),
+          ...(parsedCheck.checked !== undefined ? { checked: parsedCheck.checked } : {}),
+        });
         i += 1;
       }
-      blocks.push({ kind: 'ol', items });
+      blocks.push({ kind: 'ol', items, entries });
       continue;
     }
 
@@ -1768,12 +2174,12 @@ export function parseMarkdownBlocks(input: string): MarkdownBlock[] {
     while (
       i < lines.length &&
       lines[i].trim() &&
-      !/^\s*```/.test(lines[i]) &&
+      !parseCodeFenceOpen(lines[i]) &&
       !/^\s*<details\b/i.test(lines[i]) &&
       !isStructuralHtmlOpenLine(lines[i]) &&
       !(lines[i].includes('|') && i + 1 < lines.length && parseTableAlignRow(lines[i + 1])) &&
       !/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(lines[i]) &&
-      !/^\s*(#{1,4})\s+/.test(lines[i]) &&
+      !/^\s*(#{1,6})\s+/.test(lines[i]) &&
       !/^\s*>\s?/.test(lines[i]) &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
       !/^\s*\d+\.\s+/.test(lines[i])

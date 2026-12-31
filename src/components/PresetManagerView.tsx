@@ -248,7 +248,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
       item.id === toggleId ? { ...item, ...patch } : item
     );
     const nextVals: Record<string, string> = {
-      ...(activePreset.toggleValues || {}),
+      ...activePreset.toggleValues,
     };
     const changed = nextList.find((item) => item.id === toggleId);
     if (changed) {
@@ -291,7 +291,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
     const nextBlocks = blocks.map((b) =>
       b.id === block.id ? { ...b, enabled: nextEnabled } : b
     );
-    const nextVals = { ...(activePreset.toggleValues || {}) };
+    const nextVals = { ...activePreset.toggleValues };
     const canMatchByLabel = !activePreset.customToggleSpec;
     const nextToggles = (activePreset.toggles || []).map((t) => {
       const match =
@@ -893,7 +893,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                                   const nextToggles = (mod.toggles || []).map((t) =>
                                     t.id === toggleId ? { ...t, ...patch } : t
                                   );
-                                  const nextVals = { ...(mod.toggleValues || {}) };
+                                  const nextVals = { ...mod.toggleValues };
                                   const changed = nextToggles.find((t) => t.id === toggleId);
                                   if (changed && changed.key) {
                                     nextVals[changed.key] =
@@ -1190,7 +1190,7 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                         onUpdatePreset({
                           ...activePreset,
                           samplingOverrides: {
-                            ...(activePreset.samplingOverrides || {}),
+                            ...activePreset.samplingOverrides,
                             maxContext: val,
                           },
                         })

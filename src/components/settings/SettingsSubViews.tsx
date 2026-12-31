@@ -43,6 +43,13 @@ import {
 } from '../../utils/componentUpdater';
 import { clearRuntimeHttpCache } from '../../utils/localBackends';
 import { isDesktopApp, isNativeAndroidApp, KoraOnDevice } from '../../utils/nativeBridge';
+import {
+  applyHomeTileOpacityCssVars,
+  clampTileTransparency,
+  homeTileOpacityToTransparency,
+  transparencyToHomeTileOpacity,
+  transparencyToLegacyGlassMode,
+} from '../../utils/tileOpacity';
 import { resolveEffectiveTheme } from '../../utils/i18n';
 
 function formatBytesLabel(bytes: number | null): string {
@@ -118,10 +125,10 @@ export const ThemeGeneralSettingsView: React.FC<{
 }) => {
   const isDark = resolveEffectiveTheme(settings.theme) === 'dark';
   const activePalette: AppColorPalette = settings.themePalette === 'plana' ? 'plana' : 'arona';
-  const activeGlassMode: 'crystal' | 'balanced' | 'solid' =
-    settings.uiGlassOpacity === 'balanced' || settings.uiGlassOpacity === 'solid'
-      ? settings.uiGlassOpacity
-      : 'crystal';
+  const tileTransparency = homeTileOpacityToTransparency(
+    settings.homeTileOpacity,
+    settings.uiGlassOpacity
+  );
   const clampedWallpaperDim = Math.max(0, Math.min(85, Math.round(Number(wallpaperDim) || 0)));
   const [wallpaperDeleteConfirm, setWallpaperDeleteConfirm] = useState(false);
 
@@ -131,14 +138,15 @@ export const ThemeGeneralSettingsView: React.FC<{
     }
   }, [wallpaperDataUrl]);
 
-  const glassOpacityOptions: ReadonlyArray<{
-    id: 'crystal' | 'balanced' | 'solid';
-    label: string;
-  }> = [
-    { id: 'crystal', label: '투명' },
-    { id: 'balanced', label: '균형' },
-    { id: 'solid', label: '선명' },
-  ];
+  const handleTileTransparencyChange = (rawTransparency: number) => {
+    const nextTransparency = clampTileTransparency(rawTransparency);
+    const nextOpacity = transparencyToHomeTileOpacity(nextTransparency);
+    applyHomeTileOpacityCssVars(nextOpacity);
+    onUpdateSettings({
+      homeTileOpacity: nextOpacity,
+      uiGlassOpacity: transparencyToLegacyGlassMode(nextTransparency),
+    });
+  };
 
   return (
     <div data-testid="settings-theme-general-view" className="h-full flex flex-col overflow-hidden">
@@ -205,31 +213,47 @@ export const ThemeGeneralSettingsView: React.FC<{
               onChange={(v) => onUpdateSettings({ theme: v ? 'dark' : 'light' })}
             />
 
-            {/* Tile Glass Opacity Selector: crystal / balanced / solid */}
-            <div data-testid="theme-glass-opacity-row" className="px-3.5 py-3 space-y-2.5">
-              <span className="text-[13.5px] font-medium text-[var(--kora-text)] block">
-                타일 투명도
-              </span>
-              <div data-testid="theme-glass-opacity-grid" className="grid grid-cols-3 gap-2">
-                {glassOpacityOptions.map((mode) => {
-                  const isActive = activeGlassMode === mode.id;
-                  return (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      data-testid={`theme-glass-opacity-${mode.id}`}
-                      aria-pressed={isActive}
-                      onClick={() => onUpdateSettings({ uiGlassOpacity: mode.id })}
-                      className={`min-h-[42px] px-3 rounded-xl border text-[13px] font-semibold whitespace-nowrap transition-colors kora-press ${
-                        isActive
-                          ? 'border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
-                          : 'border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)] hover:border-[var(--kora-border-hover)]'
-                      }`}
-                    >
-                      {mode.label}
-                    </button>
-                  );
-                })}
+            {/* Tile Transparency Continuous Slider: 0% (Opaque) ~ 100% (Max Frosted Glass) */}
+            <div data-testid="theme-glass-opacity-row" className="px-3.5 py-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="theme-tile-transparency-slider"
+                  className="text-[13.5px] font-medium text-[var(--kora-text)]"
+                >
+                  타일 투명도
+                </label>
+                <span
+                  data-testid="theme-tile-transparency-value"
+                  className="px-2 py-0.5 rounded-md text-[12px] font-mono font-semibold tabular-nums bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]"
+                >
+                  {tileTransparency}%
+                </span>
+              </div>
+              <input
+                id="theme-tile-transparency-slider"
+                data-testid="theme-tile-transparency-slider"
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={tileTransparency}
+                aria-label="타일 투명도"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={tileTransparency}
+                aria-valuetext={`${tileTransparency}%`}
+                onChange={(e) => handleTileTransparencyChange(Number(e.target.value))}
+                style={
+                  {
+                    '--lana-slider-progress': `${tileTransparency}%`,
+                  } as React.CSSProperties
+                }
+                className="lana-range-slider w-full accent-[var(--kora-accent)]"
+              />
+              <div className="grid grid-cols-3 text-[12px] text-[var(--kora-text-muted)] tabular-nums">
+                <span className="text-left">0% 선명</span>
+                <span className="text-center">50% 균형</span>
+                <span className="text-right">100% 투명</span>
               </div>
             </div>
 

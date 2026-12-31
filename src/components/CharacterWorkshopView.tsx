@@ -6,11 +6,9 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  Copy,
   Database,
   Download,
   Globe2,
-  Image as ImageIcon,
   Images,
   Languages,
   Loader2,
@@ -20,7 +18,6 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
-  Search,
   Shirt,
   Sliders,
   Sparkles,
@@ -755,7 +752,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
   const [worldAiTopic, setWorldAiTopic] = useState('');
   const [worldAiLoreCount, setWorldAiLoreCount] = useState(4);
   const [aiLoreTopic, setAiLoreTopic] = useState('');
-  const [aiLoreBatchCount, setAiLoreBatchCount] = useState(3);
+  const [aiLoreBatchCount] = useState(3);
 
   const [aiBusyKey, setAiBusyKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -1869,7 +1866,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                       ? l.keys.map((k) => String(k).trim()).filter(Boolean)
                       : [];
                     return {
-                      ...(prevEntry || {}),
+                      ...prevEntry,
                       id: prevEntry?.id || `lore-ai-${Date.now()}-${idx}`,
                       name: incomingName || prevEntry?.name || `로어북 ${idx + 1}`,
                       keys:
@@ -4549,7 +4546,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              const nextMap = { ...(activeChar.expressionImages || {}) };
+                              const nextMap = { ...activeChar.expressionImages };
                               delete nextMap[exprKey];
                               void deleteCharExpressionImageFromIdb(activeChar.id, exprKey);
                               updateCharField({ expressionImages: nextMap });

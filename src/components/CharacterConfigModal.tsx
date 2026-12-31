@@ -3,7 +3,6 @@ import {
   ChevronDown,
   ChevronsDownUp,
   ChevronsUpDown,
-  Image as ImageIcon,
   Images,
   Plus,
   RefreshCw,
@@ -195,8 +194,8 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
   };
 
   const mergedScriptState: Record<string, string> = {
-    ...(card.risuVars || {}),
-    ...(session.scriptState || {}),
+    ...card.risuVars,
+    ...session.scriptState,
   };
 
   const handleSetScriptVar = (key: string, val: string) => {
@@ -215,12 +214,12 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
       session.scriptState && Object.prototype.hasOwnProperty.call(session.scriptState, key)
     );
     if (hasSessionOverride) {
-      const next = { ...(session.scriptState || {}) };
+      const next = { ...session.scriptState };
       delete next[key];
       onUpdateSession({ scriptState: next });
       return;
     }
-    const nextCardVars = { ...(card.risuVars || {}) };
+    const nextCardVars = { ...card.risuVars };
     delete nextCardVars[key];
     onUpdateCharacter({ ...card, risuVars: nextCardVars });
   };

@@ -8,16 +8,10 @@ import {
   Bot,
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
   Cpu,
   Database,
   Download,
   Edit3,
-  Eye,
-  EyeOff,
-  FastForward,
   GitBranch,
   Globe,
   Image as ImageIcon,
@@ -29,8 +23,6 @@ import {
   Palette,
   Plus,
   RefreshCw,
-  RotateCcw,
-  Send,
   Server,
   Settings2,
   Sliders,
@@ -44,7 +36,6 @@ import {
   Users,
   Volume2,
   VolumeX,
-  Wand2,
   X,
 } from 'lucide-react';
 import { KoreanStreamingSentenceSplitter } from '@rona/core-ai';
@@ -141,7 +132,6 @@ import {
 import {
   assembleThreeStageImagePrompt,
   buildScenePromptFromChat,
-  combineImagePrompt,
   composePromptWithLanaPreset,
   extractPromptFromMessageCodeBlock,
   generateStudioImage,
@@ -170,7 +160,7 @@ import {
 } from '../utils/modelHubAndComfy';
 import { ChatImageAnalysisCard } from './ChatImageAnalysisCard';
 import { PresetToggleControlList } from './PresetToggleControlList';
-import { MlKitTextAssistBar, MlKitTtsButton } from './MlKitAssistWidgets';
+import { MlKitTextAssistBar } from './MlKitAssistWidgets';
 import {
   enqueueStreamingTtsSentence,
   getEffectiveVoiceRouting,
@@ -214,7 +204,6 @@ import {
   parseEmotionAndCleanText,
   resolveExpressionImageForEmotion,
   shouldTriggerEmotionHaptic,
-  stripEmotionTags,
   stripEmotionTagsForStreaming,
 } from '../utils/emotionEngine';
 import { resolveEmotionVoiceModulation } from '../utils/voiceEmotionProsody';
@@ -251,19 +240,15 @@ import {
 import { parseMultiSelectIndices } from '../utils/risupCodec';
 import { isNativeAndroidApp } from '../utils/nativeBridge';
 import { useOverlayBackHandler } from '../utils/backNavigation';
-import { RisuMessageView, type RisuCardButtonEvent } from './RisuMessageView';
+import { type RisuCardButtonEvent } from './RisuMessageView';
 import {
   createTpsChannel,
   IsolatedChatComposer,
   type IsolatedChatComposerHandle,
-  MemoizedChatFormattedText,
-  MemoizedRisuMessageView,
   StreamingElapsedBadge,
   StreamingTpsBadge,
 } from './ChatPerfPrimitives';
 import { CharacterConfigModal } from './CharacterConfigModal';
-import { ChatFormattedText } from './ChatFormattedText';
-import { toggleMultiSelectIndex } from '../utils/risupCodec';
 import { UnifiedGalleryPickerModal } from './UnifiedGalleryPickerModal';
 import { RagContextBadge } from './RagContextBadge';
 import {
@@ -354,7 +339,7 @@ function appendDeletedMessageIds(
   removedIds: string[],
   nowMs = Date.now()
 ): Record<string, number> {
-  const next: Record<string, number> = { ...(existing || {}) };
+  const next: Record<string, number> = { ...existing };
   for (const id of removedIds) {
     if (id) next[id] = Math.max(next[id] || 0, nowMs);
   }
@@ -539,12 +524,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     extraSessionPatch?: Partial<ChatSession>
   ) => {
     updateActiveSession({
-      ...(extraSessionPatch || {}),
+      ...extraSessionPatch,
       messages: nextMsgs,
       ...(scriptStatePatch
         ? {
             scriptState: {
-              ...(activeSession?.scriptState || {}),
+              ...activeSession?.scriptState,
               ...scriptStatePatch,
             },
           }
@@ -1308,8 +1293,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       return { staticSystemPrompt: '', dynamicTurnContext: '' };
     }
     const cbsVars: Record<string, string> = {
-      ...(activeChar.risuVars || {}),
-      ...(activeSession?.scriptState || {}),
+      ...activeChar.risuVars,
+      ...activeSession?.scriptState,
       ...mergedToggleValues,
     };
 
@@ -1593,8 +1578,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
    */
   const buildApiMessagesForCompletion = (historySource: ChatMessage[]) => {
     const cbsVars: Record<string, string> = {
-      ...(activeChar?.risuVars || {}),
-      ...(activeSession?.scriptState || {}),
+      ...activeChar?.risuVars,
+      ...activeSession?.scriptState,
       ...mergedToggleValues,
     };
 
@@ -1791,8 +1776,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           ...(parsed.moduleToggles || []),
         ],
         moduleToggleValues: {
-          ...(activeChar.moduleToggleValues || {}),
-          ...(parsed.moduleToggleValues || {}),
+          ...activeChar.moduleToggleValues,
+          ...parsed.moduleToggleValues,
         },
       };
       onUpdateCharacter(merged);
@@ -1839,11 +1824,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const label = ev.label.trim();
 
     // Check if trigger sets a variable directly (e.g. "key=val" or "setvar::k::v")
-    const varMatch = raw.match(/^(?:setvar::)?([a-zA-Z0-9_.\-]+)\s*(?:::|=)\s*(.+)$/);
+    const varMatch = raw.match(/^(?:setvar::)?([a-zA-Z0-9_.-]+)\s*(?:::|=)\s*(.+)$/);
     if (varMatch && !raw.includes(' ')) {
       updateActiveSession({
         scriptState: {
-          ...(activeSession?.scriptState || {}),
+          ...activeSession?.scriptState,
           [varMatch[1]]: varMatch[2].trim(),
         },
       });
@@ -2273,8 +2258,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             userName: effectiveUserName,
             assets: [...(activeChar.assets || []), ...risuModBundle.assets],
             vars: {
-              ...(activeChar.risuVars || {}),
-              ...(activeSession?.scriptState || {}),
+              ...activeChar.risuVars,
+              ...activeSession?.scriptState,
               ...mergedToggleValues,
             },
             role: 'system',
@@ -2902,8 +2887,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             userName: effectiveUserName,
             assets: [...(activeChar.assets || []), ...risuModBundle.assets],
             vars: {
-              ...(activeChar.risuVars || {}),
-              ...(activeSession?.scriptState || {}),
+              ...activeChar.risuVars,
+              ...activeSession?.scriptState,
               ...mergedToggleValues,
             },
             role: 'char',
@@ -2951,8 +2936,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         .reverse()
         .find((m) => m.role === 'user')?.content;
       const baseVarValues: Record<string, string> = {
-        ...(activeChar.risuVars || {}),
-        ...(activeSession?.scriptState || {}),
+        ...activeChar.risuVars,
+        ...activeSession?.scriptState,
         ...mergedToggleValues,
       };
       const varProbe: Record<string, string> = { ...baseVarValues };
@@ -3007,7 +2992,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               ...(Object.keys(cleanMutatedVars).length > 0
                 ? {
                     scriptState: {
-                      ...(sess.scriptState || {}),
+                      ...sess.scriptState,
                       ...cleanMutatedVars,
                     },
                   }
@@ -3082,7 +3067,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         ...(Object.keys(cleanMutatedVars).length > 0
           ? {
               scriptState: {
-                ...(sess.scriptState || {}),
+                ...sess.scriptState,
                 ...cleanMutatedVars,
               },
             }
@@ -3469,8 +3454,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           userName: effectiveUserName,
           assets: [...(activeChar.assets || []), ...risuModBundle.assets],
           vars: {
-            ...(activeChar.risuVars || {}),
-            ...(activeSession?.scriptState || {}),
+            ...activeChar.risuVars,
+            ...activeSession?.scriptState,
             ...mergedToggleValues,
           },
           role: 'user',
@@ -3541,7 +3526,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const remaining = messages.filter((m) => m.id !== msgId);
     const deletedMessages = appendDeletedMessageIds(activeSession?.deletedMessages, [msgId]);
     updateMessagesInActiveSession(remaining, undefined, {
-      ...(clampLtmPatchForMessages(remaining) || {}),
+      ...clampLtmPatchForMessages(remaining),
       deletedMessages,
     });
   };
@@ -3589,7 +3574,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         delete deletedMessages[msgId];
       }
       updateMessagesInActiveSession(sliced, undefined, {
-        ...(clampLtmPatchForMessages(sliced) || {}),
+        ...clampLtmPatchForMessages(sliced),
         deletedMessages,
       });
       await runCompletionForHistory(sliced);
@@ -3624,7 +3609,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const trimmed = messages.slice(0, -1);
     const deletedMessages = appendDeletedMessageIds(activeSession?.deletedMessages, [last.id]);
     updateMessagesInActiveSession(trimmed, undefined, {
-      ...(clampLtmPatchForMessages(trimmed) || {}),
+      ...clampLtmPatchForMessages(trimmed),
       deletedMessages,
     });
     await runCompletionForHistory(trimmed, { isRegenerate: true });
@@ -4365,7 +4350,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         t.id === toggleId ? { ...t, ...patch } : t
       );
       const nextVals: Record<string, string> = {
-        ...(activeChar.moduleToggleValues || {}),
+        ...activeChar.moduleToggleValues,
       };
       const changed = nextList.find((t) => t.id === toggleId);
       if (changed) {
@@ -4392,7 +4377,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       t.id === toggleId ? { ...t, ...patch } : t
     );
     const nextVals: Record<string, string> = {
-      ...(activePreset.toggleValues || {}),
+      ...activePreset.toggleValues,
     };
     const changed = nextList.find((t) => t.id === toggleId);
     if (changed) {
@@ -4859,7 +4844,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     }}
                     className={`kora-press h-9 w-9 rounded-full flex items-center justify-center transition-colors shrink-0 ${
                       autoReadOn
-                        ? 'bg-sky-500/18 text-sky-600 dark:text-sky-300 border border-sky-500/35'
+                        ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)]'
                         : 'kora-btn-glass text-slate-600 dark:text-[#C4C7C5]'
                     }`}
                     aria-label={autoReadOn ? '자동 음성 낭독 끄기' : '자동 음성 낭독 켜기'}
@@ -4879,7 +4864,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 title={`모델 · 기능 빠른 전환 (${activeModelChipLabel})`}
               >
                 {isPcServerLlm(settings) ? (
-                  <Server className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                  <Server className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                 ) : settings.activeLlmRuntime === 'api' && settings.llmBaseUrl.trim() ? (
                   <Globe className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                 ) : (
@@ -4910,7 +4895,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
         {/* Active Custom Agent Banner */}
         {activeCustomAgent && (
-          <div className="mx-3 sm:mx-4 mt-2 px-3 py-1.5 rounded-xl bg-violet-500/12 border border-violet-500/25 flex items-center justify-between gap-2 text-xs text-violet-700 dark:text-violet-300 shrink-0">
+          <div className="mx-3 sm:mx-4 mt-2 px-3 py-1.5 rounded-xl bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] flex items-center justify-between gap-2 text-xs text-[var(--kora-accent-text)] shrink-0">
             <div className="flex items-center gap-1.5 min-w-0">
               <Bot className="w-3.5 h-3.5 shrink-0" />
               <span className="font-semibold truncate">
@@ -4923,7 +4908,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => handleSelectChatAgent('')}
-              className="inline-flex items-center justify-center min-h-[28px] px-2.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 text-[12px] font-semibold leading-none whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center min-h-[28px] px-2.5 rounded-lg bg-[var(--kora-accent)]/15 hover:bg-[var(--kora-accent)]/25 text-[12px] font-semibold leading-none whitespace-nowrap shrink-0"
             >
               해제
             </button>
@@ -4962,7 +4947,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={onOpenImageStudio}
-                    className="text-[#3B9EFF] font-semibold hover:underline whitespace-nowrap"
+                    className="text-[var(--kora-accent-text)] font-semibold hover:underline whitespace-nowrap"
                   >
                     통합 갤러리
                   </button>
@@ -5040,6 +5025,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   emotionDef={msgEmotionDef}
                   enableEmotionFx={emotionFxEnabled && !isUser && isLastMessage}
                   settings={settings}
+                  settingsRef={latestSettingsRef}
                   models={models}
                   comfySchemaCache={comfySchemaCache}
                   actionsRef={messageRowActionsRef}
@@ -5262,7 +5248,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           {mlKitToast && (
             <div
               data-testid="kora-mlkit-notice-banner"
-              className="max-w-3xl mx-auto mb-1.5 rounded-xl border border-sky-500/30 bg-sky-500/12 backdrop-blur-md px-3 py-1.5 text-[12px] text-sky-800 dark:text-sky-200 flex items-center justify-between gap-2"
+              className="max-w-3xl mx-auto mb-1.5 rounded-xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] backdrop-blur-md px-3 py-1.5 text-[12px] text-[var(--kora-accent-text)] flex items-center justify-between gap-2"
             >
               <span className="leading-snug min-w-0 flex-1">{mlKitToast}</span>
               <div className="flex items-center gap-2 shrink-0">
@@ -5273,7 +5259,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       setMlKitToast(null);
                       onOpenAiCore();
                     }}
-                    className="text-[12px] font-semibold text-sky-700 dark:text-sky-300 hover:underline whitespace-nowrap"
+                    className="text-[12px] font-semibold text-[var(--kora-accent-text)] hover:underline whitespace-nowrap"
                   >
                     AI Core 열기
                   </button>
@@ -5290,9 +5276,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           )}
 
           {quickImageDescription && (
-            <div className="max-w-3xl mx-auto mb-1.5 rounded-2xl border border-sky-500/25 bg-sky-500/10 backdrop-blur-md px-3 py-2 text-[12px] text-slate-800 dark:text-slate-100 space-y-1.5">
+            <div className="max-w-3xl mx-auto mb-1.5 rounded-2xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] backdrop-blur-md px-3 py-2 text-[12px] text-[var(--kora-text)] space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-sky-700 dark:text-sky-300">
+                <span className="font-bold text-[var(--kora-accent-text)]">
                   ML Kit 이미지 설명
                 </span>
                 <div className="flex items-center gap-2">
@@ -5307,7 +5293,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       setInputText(nextVal);
                       showMlKitToast('입력창에 이미지 설명을 삽입했습니다.');
                     }}
-                    className="text-[12px] text-sky-600 dark:text-sky-300 hover:underline"
+                    className="text-[12px] text-[var(--kora-accent-text)] hover:underline"
                   >
                     입력창에 삽입
                   </button>
@@ -5325,9 +5311,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           )}
 
           {quickChatSummary && (
-            <div className="max-w-3xl mx-auto mb-1.5 rounded-2xl border border-sky-500/25 bg-sky-500/10 backdrop-blur-md px-3 py-2 text-[12px] text-slate-800 dark:text-slate-100 space-y-1">
+            <div className="max-w-3xl mx-auto mb-1.5 rounded-2xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] backdrop-blur-md px-3 py-2 text-[12px] text-[var(--kora-text)] space-y-1">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-sky-700 dark:text-sky-300">
+                <span className="font-bold text-[var(--kora-accent-text)]">
                   ML Kit 최근 대화 요약
                 </span>
                 <button
@@ -5544,7 +5530,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         ComfyUI 워크플로우
                       </label>
                       {activeChar.comfyWorkflowJson?.trim() && (
-                        <div className="rounded-xl border border-[#3B9EFF]/40 bg-[#3B9EFF]/10 px-2.5 py-1.5 text-[12px] text-[#1A7FE8] dark:text-[#7CC4FF] font-semibold">
+                        <div className="rounded-xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] px-2.5 py-1.5 text-[12px] text-[var(--kora-accent-text)] font-semibold">
                           캐릭터 전용 워크플로우 우선 적용 중:{' '}
                           {activeChar.comfyWorkflowName || '등록된 JSON'}
                         </div>
@@ -6021,7 +6007,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                   const nextToggles = (mod.toggles || []).map((t) =>
                                     t.id === toggleId ? { ...t, ...patch } : t
                                   );
-                                  const nextVals = { ...(mod.toggleValues || {}) };
+                                  const nextVals = { ...mod.toggleValues };
                                   const changed = nextToggles.find((t) => t.id === toggleId);
                                   if (changed && changed.key) {
                                     nextVals[changed.key] =
@@ -6789,7 +6775,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     }}
                     className={`w-full min-h-[46px] p-2.5 rounded-2xl text-left border transition-colors ${
                       isPcServerLlm(settings)
-                        ? 'border-sky-500/60 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                        ? 'border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                         : 'border-white/10 bg-[var(--kora-surface-1)] hover:bg-[var(--kora-surface-2)] text-slate-800 dark:text-[#E3E3E3]'
                     }`}
                   >
@@ -6830,7 +6816,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           }}
                           className={`p-2.5 rounded-2xl text-left border transition-colors ${
                             isApiActive
-                              ? 'border-[#3B9EFF]/60 bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                              ? 'border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                               : 'border-white/10 bg-[var(--kora-surface-1)] hover:bg-[var(--kora-surface-2)] text-slate-800 dark:text-[#E3E3E3]'
                           }`}
                         >
@@ -6865,7 +6851,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           }}
                           className={`p-2.5 rounded-2xl text-left border transition-colors ${
                             isLocalActive
-                              ? 'border-[#3B9EFF]/60 bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                              ? 'border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                               : 'border-white/10 bg-[var(--kora-surface-1)] hover:bg-[var(--kora-surface-2)] text-slate-800 dark:text-[#E3E3E3]'
                           }`}
                         >
@@ -7093,11 +7079,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <div className="col-span-2 kora-glass-tile w-full px-3.5 py-2.5 rounded-2xl space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-800 dark:text-[#E3E3E3] flex items-center gap-1.5">
-                    <Bot className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+                    <Bot className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                     커스텀 에이전트
                   </span>
                   {activeCustomAgent && (
-                    <span className="text-[12px] font-mono text-violet-600 dark:text-violet-300">
+                    <span className="text-[12px] font-mono text-[var(--kora-accent-text)]">
                       {formatAgentEngineModeLabel(activeCustomAgent.engineMode)}
                     </span>
                   )}

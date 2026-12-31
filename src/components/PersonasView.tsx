@@ -36,7 +36,7 @@ import {
   resolveCharacterVoiceLabel,
   type PersonaQuickFilter,
 } from '../utils/personaDeckMath';
-import { getAvatarImageStyle } from './CharacterAvatar';
+import { CharacterAvatar, isUnhydratedOrInvalidAvatarSrc } from './CharacterAvatar';
 import { ProfileEditView } from './settings/ProfileEditView';
 
 type PersonasViewMode = 'deck' | 'grid';
@@ -983,30 +983,15 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                     className="absolute inset-0 z-[5] rounded-[26px] bg-transparent cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)]"
                   />
                   {/* Full-Bleed Portrait Artwork */}
-                  {char.avatar ? (
-                    <img
-                      src={char.avatar}
-                      alt={displayName}
-                      draggable={false}
-                      decoding="async"
-                      style={getAvatarImageStyle(char.avatarPosition)}
-                      className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-                    />
-                  ) : (
-                    <div
-                      className="absolute inset-0 flex items-center justify-center pointer-events-none"
-                      style={{
-                        background:
-                          'linear-gradient(155deg, var(--rona-aurora-1) 0%, var(--rona-aurora-2) 52%, rgba(11, 14, 23, 0.92) 100%)',
-                      }}
-                    >
-                      <div className="w-24 h-24 rounded-full border border-white/25 bg-white/10 backdrop-blur-md flex items-center justify-center shadow-inner">
-                        <span className="text-4xl font-bold text-white/95">
-                          {displayName.slice(0, 1)}
-                        </span>
-                      </div>
-                    </div>
-                  )}
+                  <CharacterAvatar
+                    src={char.avatar}
+                    alt={displayName}
+                    charId={char.id}
+                    fallbackLabel={displayName}
+                    position={char.avatarPosition}
+                    draggable={false}
+                    className="absolute inset-0 w-full h-full pointer-events-none"
+                  />
 
                   {/* Top Subtle Legibility Gradient */}
                   <div
@@ -1209,30 +1194,15 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                       }}
                       className="absolute inset-0 z-[5] rounded-2xl bg-transparent cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)]"
                     />
-                    {char.avatar ? (
-                      <img
-                        src={char.avatar}
-                        alt={displayName}
-                        loading="lazy"
-                        decoding="async"
-                        style={getAvatarImageStyle(char.avatarPosition)}
-                        className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-                      />
-                    ) : (
-                      <div
-                        className="absolute inset-0 flex items-center justify-center pointer-events-none"
-                        style={{
-                          background:
-                            'linear-gradient(155deg, var(--rona-aurora-1) 0%, var(--rona-aurora-2) 52%, rgba(11, 14, 23, 0.92) 100%)',
-                        }}
-                      >
-                        <div className="w-16 h-16 rounded-full border border-white/25 bg-white/10 backdrop-blur-md flex items-center justify-center">
-                          <span className="text-2xl font-bold text-white">
-                            {displayName.slice(0, 1)}
-                          </span>
-                        </div>
-                      </div>
-                    )}
+                    <CharacterAvatar
+                      src={char.avatar}
+                      alt={displayName}
+                      charId={char.id}
+                      fallbackLabel={displayName}
+                      position={char.avatarPosition}
+                      draggable={false}
+                      className="absolute inset-0 w-full h-full pointer-events-none"
+                    />
 
                     {/* Top veil */}
                     <div
@@ -1335,11 +1305,12 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
           }}
         >
           <span className="w-8 h-8 rounded-full overflow-hidden border border-[var(--kora-border-strong)] bg-[var(--kora-surface-2)] flex items-center justify-center shrink-0">
-            {userAvatarUrl ? (
-              <img
+            {userAvatarUrl && !isUnhydratedOrInvalidAvatarSrc(userAvatarUrl) ? (
+              <CharacterAvatar
                 src={userAvatarUrl}
                 alt={userDisplayName}
-                className="w-full h-full object-cover"
+                fallbackLabel={userDisplayName}
+                className="w-full h-full"
               />
             ) : (
               <User className="w-4 h-4 text-[var(--kora-accent-text)]" />
@@ -1519,20 +1490,14 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
 
               {/* Character Mini Header */}
               <div className="px-4 pt-3 pb-3.5 flex items-center gap-3 border-b border-[var(--kora-border)]">
-                <div className="w-12 h-16 rounded-xl overflow-hidden shrink-0 border border-[var(--kora-border-strong)] bg-[var(--kora-surface-2)] flex items-center justify-center">
-                  {actionSheetChar.avatar ? (
-                    <img
-                      src={actionSheetChar.avatar}
-                      alt={displayName}
-                      style={getAvatarImageStyle(actionSheetChar.avatarPosition)}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <span className="text-lg font-bold text-[var(--kora-text)]">
-                      {displayName.slice(0, 1)}
-                    </span>
-                  )}
-                </div>
+                <CharacterAvatar
+                  src={actionSheetChar.avatar}
+                  alt={displayName}
+                  charId={actionSheetChar.id}
+                  fallbackLabel={displayName}
+                  position={actionSheetChar.avatarPosition}
+                  className="w-12 h-16 rounded-xl shrink-0 border border-[var(--kora-border-strong)] bg-[var(--kora-surface-2)]"
+                />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <h3 className="text-[16px] font-bold text-[var(--kora-text)] truncate">
@@ -1816,21 +1781,14 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                       onClick={() => handleSelectSearchResult(char.id)}
                       className="w-full px-4 py-2.5 flex items-center gap-3 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.05] transition-colors"
                     >
-                      <div className="w-10 h-14 rounded-xl overflow-hidden shrink-0 border border-[var(--kora-border-strong)] bg-[var(--kora-surface-2)] flex items-center justify-center">
-                        {char.avatar ? (
-                          <img
-                            src={char.avatar}
-                            alt={displayName}
-                            loading="lazy"
-                            style={getAvatarImageStyle(char.avatarPosition)}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <span className="text-sm font-bold text-[var(--kora-text)]">
-                            {displayName.slice(0, 1)}
-                          </span>
-                        )}
-                      </div>
+                      <CharacterAvatar
+                        src={char.avatar}
+                        alt={displayName}
+                        charId={char.id}
+                        fallbackLabel={displayName}
+                        position={char.avatarPosition}
+                        className="w-10 h-14 rounded-xl shrink-0 border border-[var(--kora-border-strong)] bg-[var(--kora-surface-2)]"
+                      />
 
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 min-w-0">

@@ -2107,13 +2107,13 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
 
         {/* Detected Incomplete Resumable .part Downloads */}
         {isNative && partialVaultFiles.length > 0 && (
-          <div className="rounded-xl bg-sky-500/10 border border-sky-500/30 px-3 py-2.5 space-y-2">
+          <div className="rounded-xl bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] px-3 py-2.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-sky-800 dark:text-sky-200">
+                <p className="text-xs font-semibold text-[var(--kora-accent-text)]">
                   이어받기 대기 중인 미완료 다운로드 {partialVaultFiles.length}개
                 </p>
-                <p className="text-[12px] text-sky-700/85 dark:text-sky-300/80">
+                <p className="text-[12px] text-[var(--kora-text-secondary)]">
                   모델 허브에서 같은 파일을 다시 다운로드하면 끊긴 지점부터 이어받습니다. 필요 없다면 임시 파일을 정리할 수 있습니다.
                 </p>
               </div>
@@ -2295,7 +2295,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                <span className="px-2 py-0.5 rounded-md bg-violet-500/20 text-violet-700 dark:text-violet-200 text-[12px] font-mono font-semibold tabular-nums">
+                <span className="px-2 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-mono font-semibold tabular-nums">
                   {hubDlSnap.pcConvert.percent}%
                 </span>
                 <button
@@ -2354,14 +2354,14 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="px-1.5 py-0.5 rounded-md text-[12px] font-bold bg-[#3B9EFF]/15 text-[var(--kora-accent-text)] shrink-0">
+                        <span className="px-1.5 py-0.5 rounded-md text-[12px] font-bold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] shrink-0">
                           {categoryBadgeLabel(item.category)}
                         </span>
                         <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
                           {item.displayName}
                         </h3>
                         {isDefaultLocalLlm && (
-                          <span className="px-1.5 py-0.5 rounded-md text-[12px] font-semibold bg-[#3B9EFF]/18 text-[var(--kora-accent-text)] shrink-0">
+                          <span className="px-1.5 py-0.5 rounded-md text-[12px] font-semibold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)]/50 shrink-0">
                             기본 모델
                           </span>
                         )}
@@ -2370,7 +2370,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                             className={`px-1.5 py-0.5 rounded-md text-[12px] font-mono font-semibold shrink-0 border ${
                               item.modelVariant === 'sft'
                                 ? 'bg-amber-500/14 text-amber-700 dark:text-amber-300 border-amber-500/25'
-                                : 'bg-sky-500/14 text-sky-700 dark:text-sky-300 border-sky-500/25'
+                                : 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] border-[var(--kora-accent-border)]/50'
                             }`}
                           >
                             {item.modelVariant}
@@ -2389,7 +2389,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                           <span
                             className={`px-2 py-0.5 rounded-md text-[12px] font-semibold ${
                               item.baseModel
-                                ? 'bg-violet-500/18 text-violet-700 dark:text-violet-300 border border-violet-500/30'
+                                ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)]/60'
                                 : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
                             }`}
                           >
@@ -2400,14 +2400,14 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                               className={`px-1.5 py-0.5 rounded-md text-[12px] font-mono font-semibold border ${
                                 item.modelVariant === 'sft'
                                   ? 'bg-amber-500/14 text-amber-700 dark:text-amber-300 border-amber-500/25'
-                                  : 'bg-sky-500/14 text-sky-700 dark:text-sky-300 border-sky-500/25'
+                                  : 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] border-[var(--kora-accent-border)]/50'
                               }`}
                             >
                               {item.modelVariant}
                             </span>
                           )}
                           {item.isActive && (
-                            <span className="px-1.5 py-0.5 rounded-md text-[12px] font-semibold bg-pink-500/15 text-pink-600 dark:text-pink-300">
+                            <span className="px-1.5 py-0.5 rounded-md text-[12px] font-semibold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)]/50">
                               라나 목록 연결됨
                             </span>
                           )}
@@ -2450,7 +2450,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                         앱 내부 보관함 저장됨
                       </span>
                     ) : item.isolation === 'kora_vault' ? (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-500/12 text-sky-700 dark:text-sky-300 font-semibold">
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold">
                         <ShieldCheck className="w-3 h-3" />
                         기존 보관함
                       </span>
@@ -2986,7 +2986,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Upload className="w-4 h-4 text-[#3B9EFF]" />
+                <Upload className="w-4 h-4 text-[var(--kora-accent)]" />
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                   로컬 모델 파일 추가
                 </h2>
@@ -3052,7 +3052,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => void handleRegisterByCategory(opt.id)}
-                  className="kora-glass-tile text-left rounded-2xl px-3.5 py-2.5 hover:border-[#3B9EFF]/60 transition-colors space-y-0.5"
+                  className="kora-glass-tile text-left rounded-2xl px-3.5 py-2.5 hover:border-[var(--kora-accent-border)] transition-colors space-y-0.5"
                 >
                   <p className="text-xs font-bold text-slate-900 dark:text-white">{opt.title}</p>
                   <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400">

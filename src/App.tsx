@@ -199,8 +199,11 @@ import { bootstrapDesktopApp } from './utils/desktopBridgeAdapter';
 import {
   SYNC_LEGACY_BASELINE_TS,
   attachRonaSyncHost,
+  beginEchoSuppression,
   clearSyncTombstone,
   dedupeGreetingMessages,
+  endEchoSuppression,
+  healLocalBrokenCharacterBlobs,
   isEchoSuppressed,
   isSyncTombstoned,
   isSyncTombstonedAt,
@@ -214,6 +217,7 @@ import {
   loadLocalSecretTimestamps,
   loadUserProfileUpdatedAt,
   mergeSecretsEntriesNonEmptyLww,
+  pickFallbackAvatarFromCharacterMedia,
   pickPreferredAvatarSrc,
   readEntityTimestampMs,
   recordSyncDeletion,
@@ -3418,6 +3422,43 @@ export default function App() {
         scheduleAutoSyncPush();
       }
     });
+    let cancelledHeal = false;
+    void healLocalBrokenCharacterBlobs(
+      latestSettingsRef.current,
+      syncSnapshotRef.current.characters
+    )
+      .then((healRes) => {
+        if (cancelledHeal || !healRes.updated) return;
+        const healedById = new Map(healRes.characters.map((c) => [c.id, c]));
+        beginEchoSuppression();
+        try {
+          setCharacters((prev) =>
+            prev.map((c) => {
+              const healed = healedById.get(c.id);
+              if (!healed) return c;
+              const nextAvatar = pickPreferredAvatarSrc(c.avatar, healed.avatar);
+              const nextAssets =
+                c.assets && c.assets.length > 0 ? c.assets : healed.assets;
+              const nextExpr =
+                c.expressionImages && Object.keys(c.expressionImages).length > 0
+                  ? c.expressionImages
+                  : healed.expressionImages;
+              return {
+                ...c,
+                avatar: nextAvatar,
+                assets: nextAssets,
+                ...(nextExpr && Object.keys(nextExpr).length > 0
+                  ? { expressionImages: nextExpr }
+                  : {}),
+              };
+            })
+          );
+        } finally {
+          endEchoSuppression();
+        }
+      })
+      .catch(() => undefined);
+
     const detachSync = attachRonaSyncHost({
       getSettings: () => latestSettingsRef.current,
       getSnapshot: () => ({
@@ -3456,10 +3497,18 @@ export default function App() {
                   protectedCustomIds.add(card.id);
                 }
                 const resolvedAvatar = pickPreferredAvatarSrc(card.avatar, stored?.avatar);
+                const finalAvatar =
+                  resolvedAvatar ||
+                  pickFallbackAvatarFromCharacterMedia(
+                    stored?.assets?.length ? stored.assets : card.assets,
+                    stored?.expressionImages && Object.keys(stored.expressionImages).length > 0
+                      ? stored.expressionImages
+                      : card.expressionImages
+                  );
                 if (!stored || !storedHasCustom) {
-                  return resolvedAvatar === (card.avatar || '')
+                  return finalAvatar === (card.avatar || '')
                     ? card
-                    : { ...card, avatar: resolvedAvatar };
+                    : { ...card, avatar: finalAvatar };
                 }
                 const mergedExprTombs = mergeDeletionTombstones(
                   stored.deletedExpressionTombstones,
@@ -3481,7 +3530,7 @@ export default function App() {
                 );
                 return {
                   ...card,
-                  avatar: resolvedAvatar,
+                  avatar: finalAvatar,
                   assets: mergedAssets,
                   expressionImages: Object.keys(mergedExpr).length > 0 ? mergedExpr : undefined,
                   ...(Object.keys(mergedExprTombs).length > 0
@@ -3721,6 +3770,7 @@ export default function App() {
       },
     });
     return () => {
+      cancelledHeal = true;
       unsubAgentHub();
       detachSync();
     };

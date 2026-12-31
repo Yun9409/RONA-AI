@@ -2673,7 +2673,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                             {isOpen && (
                               <div
                                 data-no-i18n="true"
-                                className="mt-2 p-2.5 rounded-xl bg-slate-900/[0.04] dark:bg-black/30 border border-slate-200/60 dark:border-white/[0.08] text-xs text-slate-600 dark:text-slate-300/90 whitespace-pre-wrap break-words leading-relaxed max-h-56 overflow-y-auto"
+                                className="kora-selectable select-text mt-2 p-2.5 rounded-xl bg-slate-900/[0.04] dark:bg-black/30 border border-slate-200/60 dark:border-white/[0.08] text-xs text-slate-600 dark:text-slate-300/90 whitespace-pre-wrap break-words leading-relaxed max-h-56 overflow-y-auto"
                               >
                                 {msgThinking}
                               </div>
@@ -2714,7 +2714,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                             fontSize: `${settings.chatFontSize ?? 15}px`,
                             lineHeight: settings.chatLineHeight ?? 1.65,
                           }}
-                          className="min-w-0 max-w-full text-slate-800 dark:text-slate-100 break-words"
+                          className="kora-selectable select-text min-w-0 max-w-full text-slate-800 dark:text-slate-100 break-words"
                         >
                           {(() => {
                             if (isUser) {

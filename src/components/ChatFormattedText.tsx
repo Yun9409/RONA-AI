@@ -552,7 +552,11 @@ export const ChatFormattedText: React.FC<ChatFormattedTextProps> = React.memo(({
 
   return (
     <div
-      className={className ? `space-y-1.5 ${className}` : 'space-y-1.5'}
+      className={
+        className
+          ? `kora-selectable select-text space-y-1.5 ${className}`
+          : 'kora-selectable select-text space-y-1.5'
+      }
       style={{
         ...(resolvedPlain ? { color: resolvedPlain } : {}),
         fontSynthesis: 'weight style',

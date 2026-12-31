@@ -4952,7 +4952,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           <div className="mx-4 mt-3 px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-700 dark:text-rose-300 flex items-start justify-between gap-2 overflow-hidden">
             <div className="flex items-start gap-2 min-w-0 flex-1">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span className="min-w-0 break-words [overflow-wrap:anywhere]">{chatError}</span>
+              <span className="kora-selectable select-text min-w-0 break-words [overflow-wrap:anywhere]">{chatError}</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {onOpenImageStudio &&

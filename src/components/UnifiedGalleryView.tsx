@@ -104,7 +104,6 @@ import {
   ensureMlKitCapabilitiesChecked,
   getCachedGallerySemanticScores,
   getMlKitFeatureCapability,
-  isMlKitFeatureUsable,
   scheduleGallerySemanticSearch,
   shouldShowMlKitFeatureButton,
   subscribeMlKitCapabilities,
@@ -305,10 +304,6 @@ function resolveRemixMetadata(item: GeneratedImageItem | null): ResolvedRemixMet
   }
 
   return { hasPrompt: false, prompt: '', negativePrompt: '' };
-}
-
-function generateRandomSeed(previousSeed?: number): number {
-  return generateUniquePositiveSeed([previousSeed]);
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -2763,7 +2758,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                   aria-label="갤러리 열 수 줄이기"
                   disabled={columnCount <= MIN_GALLERY_COLUMNS}
                   onClick={() => applyUserColumnCount(columnCount - 1)}
-                  className="min-h-[44px] min-w-[36px] px-2 flex items-center justify-center text-[var(--kora-text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-40 whitespace-nowrap transition-colors"
+                  className="min-w-[44px] min-h-[44px] px-2 flex items-center justify-center text-[var(--kora-text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-40 whitespace-nowrap transition-colors"
                 >
                   <Minus className="w-3.5 h-3.5" />
                 </button>
@@ -2780,7 +2775,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                   aria-label="갤러리 열 수 늘리기"
                   disabled={columnCount >= MAX_GALLERY_COLUMNS}
                   onClick={() => applyUserColumnCount(columnCount + 1)}
-                  className="min-h-[44px] min-w-[36px] px-2 flex items-center justify-center text-[var(--kora-text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-40 whitespace-nowrap transition-colors"
+                  className="min-w-[44px] min-h-[44px] px-2 flex items-center justify-center text-[var(--kora-text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-40 whitespace-nowrap transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
@@ -3234,6 +3229,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
           {(() => {
             const isCompactDensity = columnCount >= 4;
             const isFocusSingleColumn = columnCount === 1;
+            const isThreeColumnDensity = columnCount === 3;
             const renderGalleryCard = (item: GeneratedImageItem, flatIndex: number) => {
               const cat = getGallerySourceCategory(item);
               const meta = SOURCE_META[cat] || SOURCE_META.webui;
@@ -3453,9 +3449,10 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                           </span>
                         ) : isVideo ? (
                           <span className="shrink-0 whitespace-nowrap text-[12px] leading-tight font-semibold px-1.5 py-0.5 rounded-md border border-indigo-400/40 bg-indigo-600/85 text-white font-mono">
-                            {durLabel ? `VIDEO · ${durLabel}` : 'VIDEO'}
+                            {!isThreeColumnDensity && durLabel ? `VIDEO · ${durLabel}` : 'VIDEO'}
                           </span>
                         ) : (
+                          !isThreeColumnDensity &&
                           item.width > 0 &&
                           item.height > 0 && (
                             <span className="shrink-0 whitespace-nowrap text-[12px] leading-tight font-mono font-medium px-1.5 py-0.5 rounded-md border border-white/15 bg-black/60 text-white/95 backdrop-blur-sm tabular-nums">
@@ -3709,7 +3706,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                       {copiedPrompt ? '복사됨' : '복사'}
                     </button>
                   </div>
-                  <p className="text-slate-800 dark:text-slate-100 bg-slate-900/[0.04] dark:bg-white/[0.05] rounded-xl p-2.5 break-words leading-relaxed max-h-28 overflow-y-auto">
+                  <p className="kora-selectable select-text text-slate-800 dark:text-slate-100 bg-slate-900/[0.04] dark:bg-white/[0.05] rounded-xl p-2.5 break-words leading-relaxed max-h-28 overflow-y-auto">
                     {selectedRemixMeta.prompt ||
                       selectedItem.prompt ||
                       selectedItem.fileName ||
@@ -3720,7 +3717,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                       <span className="text-[12px] font-semibold text-slate-400 dark:text-slate-500">
                         부정 프롬프트
                       </span>
-                      <p className="text-[12px] text-slate-600 dark:text-slate-300 bg-slate-900/[0.03] dark:bg-white/[0.03] rounded-xl px-2.5 py-1.5 break-words leading-relaxed max-h-20 overflow-y-auto">
+                      <p className="kora-selectable select-text text-[12px] text-slate-600 dark:text-slate-300 bg-slate-900/[0.03] dark:bg-white/[0.03] rounded-xl px-2.5 py-1.5 break-words leading-relaxed max-h-20 overflow-y-auto">
                         {selectedRemixMeta.negativePrompt}
                       </p>
                     </div>

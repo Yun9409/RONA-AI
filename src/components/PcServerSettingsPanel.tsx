@@ -1830,7 +1830,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
             <div className="rounded-xl px-3 py-2.5 text-[12px] bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-300 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-start gap-2 min-w-0 flex-1">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span className="min-w-0 break-words">
+                <span className="kora-selectable select-text min-w-0 break-words">
                   {isDesktop ? `로컬 엔진 연결 확인 중 · ${loadError}` : loadError}
                 </span>
               </div>

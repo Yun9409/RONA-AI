@@ -2502,7 +2502,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                   </div>
 
                   {item.fileName && item.fileName !== item.displayName && (
-                    <p className="text-[12px] font-mono text-slate-400 dark:text-slate-500 truncate">
+                    <p className="kora-selectable select-text text-[12px] font-mono text-slate-400 dark:text-slate-500 truncate">
                       원본 파일: {item.fileName}
                     </p>
                   )}
@@ -2514,7 +2514,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                         setNotice(`경로를 복사했습니다: ${item.filePath}`);
                       }}
                       title={item.filePath}
-                      className="block max-w-full text-left text-[12px] font-mono text-slate-400 dark:text-slate-500 hover:text-[var(--kora-accent-text)] truncate transition-colors"
+                      className="kora-selectable select-text block max-w-full text-left text-[12px] font-mono text-slate-400 dark:text-slate-500 hover:text-[var(--kora-accent-text)] truncate transition-colors"
                     >
                       {formatCompactVaultPath(item.filePath, item.isolation)}
                     </button>

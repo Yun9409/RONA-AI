@@ -433,7 +433,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
             {rollbackNotice && (
               <div className="text-emerald-600 dark:text-emerald-300">{rollbackNotice}</div>
             )}
-            {state.lastError && <div className="text-rose-600 dark:text-rose-300">{state.lastError}</div>}
+            {state.lastError && <div className="kora-selectable select-text text-rose-600 dark:text-rose-300">{state.lastError}</div>}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 shrink-0 w-full sm:w-auto">
             <button

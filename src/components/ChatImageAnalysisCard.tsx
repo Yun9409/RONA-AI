@@ -393,7 +393,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
                 </p>
                 <p
                   data-no-i18n="true"
-                  className={`text-[12px] text-slate-700 dark:text-slate-200 leading-relaxed break-words ${
+                  className={`kora-selectable select-text text-[12px] text-slate-700 dark:text-slate-200 leading-relaxed break-words ${
                     promptsExpanded ? 'whitespace-pre-wrap max-h-48 overflow-y-auto' : 'line-clamp-2'
                   }`}
                 >
@@ -408,7 +408,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
                 </p>
                 <p
                   data-no-i18n="true"
-                  className="text-[12px] text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap break-words max-h-32 overflow-y-auto"
+                  className="kora-selectable select-text text-[12px] text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap break-words max-h-32 overflow-y-auto"
                 >
                   {meta.negativePrompt}
                 </p>
@@ -559,7 +559,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
 
       {analyzeError && (
         <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 p-2 text-[12px] text-rose-700 dark:text-rose-300 space-y-1.5">
-          <p className="leading-relaxed break-words">{analyzeError}</p>
+          <p className="kora-selectable select-text leading-relaxed break-words">{analyzeError}</p>
           {onOpenModelSheet && (
             <button
               type="button"
@@ -586,7 +586,7 @@ export const ChatImageAnalysisCard: React.FC<ChatImageAnalysisCardProps> = ({
               닫기
             </button>
           </div>
-          <p className="text-[12px] text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
+          <p className="kora-selectable select-text text-[12px] text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
             {mlKitDesc}
           </p>
           <div className="grid grid-cols-3 gap-1.5">

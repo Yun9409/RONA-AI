@@ -22,6 +22,8 @@ export const WAVEFRONT_SAFETY_FALLBACK_MS = 760;
 export const DROPLET_RIPPLE_CLEANUP_MS = 680;
 /** GPU-friendly fixed base texture size (<= 512px) expanded exclusively via transform: scale3d() */
 export const DROPLET_BASE_RING_PX = 512;
+export const WAVEFRONT_TRAIL_DELAY_MS = 55;
+export const WAVEFRONT_TRAIL_SCALE_RATIO = 0.86;
 /** Bright wavefront crest sits at 97.5% of the fixed 512px ring radius (249.6px) */
 const WAVEFRONT_CREST_RADIUS_RATIO = 0.4875;
 
@@ -94,48 +96,44 @@ export const DropletTransitionOverlay: React.FC<DropletTransitionOverlayProps> =
   const half = baseSize / 2;
 
   if (event.mode === 'view-transition') {
+    const dir = event.direction || 'enter';
+    const left = event.x - half;
+    const top = event.y - half;
     return (
-      <div
-        key={event.id}
-        aria-hidden="true"
-        data-wavefront-ring-layer="true"
-        data-wavefront-direction={event.direction || 'enter'}
-        className="kora-wavefront-ring-layer fixed inset-0 z-[70] pointer-events-none overflow-hidden contain-strict"
-      >
+      <>
         <div
-          className="absolute"
+          key={`${event.id}-ring`}
+          aria-hidden="true"
+          data-wavefront-ring-layer="true"
+          data-wavefront-sync-ring="primary"
+          data-wavefront-direction={dir}
+          className="kora-wavefront-ring-layer fixed z-[70] rounded-full pointer-events-none"
           style={{
-            transform: `translate3d(${event.x}px, ${event.y}px, 0)`,
+            left,
+            top,
+            width: baseSize,
+            height: baseSize,
+            opacity: 1,
+            background: `radial-gradient(circle, transparent 87%, ${event.accent}24 92.5%, rgba(255,255,255,0.86) 97.2%, ${event.accent}68 99.2%, transparent 100%)`,
           }}
-        >
-          <div
-            data-wavefront-sync-ring="primary"
-            className="absolute rounded-full pointer-events-none"
-            style={{
-              left: -half,
-              top: -half,
-              width: baseSize,
-              height: baseSize,
-              opacity: 0,
-              willChange: 'transform, opacity',
-              background: `radial-gradient(circle, transparent 87%, ${event.accent}24 92.5%, rgba(255,255,255,0.86) 97.2%, ${event.accent}68 99.2%, transparent 100%)`,
-            }}
-          />
-          <div
-            data-wavefront-sync-ring="trail"
-            className="absolute rounded-full pointer-events-none"
-            style={{
-              left: -half,
-              top: -half,
-              width: baseSize,
-              height: baseSize,
-              opacity: 0,
-              willChange: 'transform, opacity',
-              background: `radial-gradient(circle, transparent 81%, ${event.accent}1C 89%, rgba(255,255,255,0.42) 95.5%, ${event.accent}34 98.4%, transparent 100%)`,
-            }}
-          />
-        </div>
-      </div>
+        />
+        <div
+          key={`${event.id}-trail`}
+          aria-hidden="true"
+          data-wavefront-trail-layer="true"
+          data-wavefront-sync-ring="trail"
+          data-wavefront-direction={dir}
+          className="kora-wavefront-trail-layer fixed z-[69] rounded-full pointer-events-none"
+          style={{
+            left,
+            top,
+            width: baseSize,
+            height: baseSize,
+            opacity: 1,
+            background: `radial-gradient(circle, transparent 81%, ${event.accent}1C 89%, rgba(255,255,255,0.42) 95.5%, ${event.accent}34 98.4%, transparent 100%)`,
+          }}
+        />
+      </>
     );
   }
 

@@ -694,7 +694,7 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
                     {isThinkingExpanded && (
                       <div
                         data-no-i18n="true"
-                        className="mt-2 p-2.5 rounded-xl bg-slate-900/[0.04] dark:bg-black/30 border border-slate-200/60 dark:border-white/[0.08] text-xs text-slate-600 dark:text-slate-300/90 whitespace-pre-wrap break-words leading-relaxed max-h-64 overflow-y-auto"
+                        className="kora-selectable select-text mt-2 p-2.5 rounded-xl bg-slate-900/[0.04] dark:bg-black/30 border border-slate-200/60 dark:border-white/[0.08] text-xs text-slate-600 dark:text-slate-300/90 whitespace-pre-wrap break-words leading-relaxed max-h-64 overflow-y-auto"
                       >
                         {msgThinking}
                       </div>
@@ -703,7 +703,7 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
                 )}
 
                 {useRisuFrame ? (
-                  <div data-no-i18n="true" className="min-w-0 max-w-full">
+                  <div data-no-i18n="true" className="kora-selectable select-text min-w-0 max-w-full">
                     <MemoizedRisuMessageView
                       html={processed.html}
                       backgroundHTML={processed.backgroundHtml}
@@ -722,7 +722,7 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
                     />
                   </div>
                 ) : (
-                  <div data-no-i18n="true" className="min-w-0 max-w-full break-words">
+                  <div data-no-i18n="true" className="kora-selectable select-text min-w-0 max-w-full break-words">
                     <MemoizedChatFormattedText
                       text={
                         isUser

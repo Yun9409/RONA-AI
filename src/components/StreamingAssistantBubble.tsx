@@ -271,7 +271,7 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
             {snap.thinking && thinkingOpen && (
               <div
                 data-no-i18n="true"
-                className="p-2.5 rounded-xl bg-slate-900/[0.04] dark:bg-black/30 border border-slate-200/60 dark:border-white/[0.08] text-xs text-slate-600 dark:text-slate-300/90 whitespace-pre-wrap break-words leading-relaxed max-h-56 overflow-y-auto"
+                className="kora-selectable select-text p-2.5 rounded-xl bg-slate-900/[0.04] dark:bg-black/30 border border-slate-200/60 dark:border-white/[0.08] text-xs text-slate-600 dark:text-slate-300/90 whitespace-pre-wrap break-words leading-relaxed max-h-56 overflow-y-auto"
               >
                 {snap.thinking}
               </div>
@@ -284,7 +284,7 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
                   fontSize: `${fontSize}px`,
                   lineHeight,
                 }}
-                className="text-slate-800 dark:text-slate-100 break-words"
+                className="kora-selectable select-text text-slate-800 dark:text-slate-100 break-words"
               >
                 <ChatFormattedText
                   text={displayContent}
@@ -361,13 +361,13 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
               {thinkingOpen && snap.thinking && (
                 <div
                   data-no-i18n="true"
-                  className="p-2.5 rounded-xl bg-slate-900/[0.04] dark:bg-black/30 border border-slate-200/60 dark:border-white/[0.08] text-[12.5px] text-slate-600 dark:text-slate-300 whitespace-pre-wrap break-words leading-relaxed max-h-56 overflow-y-auto"
+                  className="kora-selectable select-text p-2.5 rounded-xl bg-slate-900/[0.04] dark:bg-black/30 border border-slate-200/60 dark:border-white/[0.08] text-[12.5px] text-slate-600 dark:text-slate-300 whitespace-pre-wrap break-words leading-relaxed max-h-56 overflow-y-auto"
                 >
                   {snap.thinking}
                 </div>
               )}
               {displayContent && (
-                <div data-no-i18n="true" className="break-words">
+                <div data-no-i18n="true" className="kora-selectable select-text break-words">
                   <ChatFormattedText
                     text={displayContent}
                     colors={chatTextColors}
@@ -458,14 +458,14 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
             {snap.thinking && thinkingOpen && (
               <div
                 data-no-i18n="true"
-                className="p-2.5 rounded-xl bg-slate-900/[0.04] dark:bg-black/30 border border-slate-200/60 dark:border-white/[0.08] text-xs text-slate-600 dark:text-slate-300/90 whitespace-pre-wrap break-words leading-relaxed max-h-60 overflow-y-auto"
+                className="kora-selectable select-text p-2.5 rounded-xl bg-slate-900/[0.04] dark:bg-black/30 border border-slate-200/60 dark:border-white/[0.08] text-xs text-slate-600 dark:text-slate-300/90 whitespace-pre-wrap break-words leading-relaxed max-h-60 overflow-y-auto"
               >
                 {snap.thinking}
               </div>
             )}
 
             {displayContent && (
-              <div data-no-i18n="true" className="break-words">
+              <div data-no-i18n="true" className="kora-selectable select-text break-words">
                 <ChatFormattedText
                   text={displayContent}
                   colors={chatTextColors}

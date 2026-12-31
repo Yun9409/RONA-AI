@@ -516,6 +516,38 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  html,
+  body,
+  #root {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"],
+  pre,
+  code,
+  .select-text,
+  .kora-selectable {
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-touch-callout: default;
+  }
+
+  img,
+  svg,
+  a {
+    -webkit-user-drag: none;
+    user-drag: none;
+  }
+
+  .overflow-y-auto,
+  .overflow-auto {
+    overscroll-behavior: contain;
+  }
+
   button,
   [role="button"],
   .kora-press {
@@ -884,6 +916,7 @@
 
 .kora-glass-modal,
 .kora-sheet {
+  overscroll-behavior: contain;
   background-color: var(--kora-surface-modal);
   border: 1px solid var(--kora-border-strong);
   box-shadow: var(--kora-hairline-highlight), 0 24px 64px rgba(0, 0, 0, 0.36);
@@ -919,6 +952,7 @@
 
 /* Slide-Over Navigation Drawer */
 .kora-drawer {
+  overscroll-behavior: contain;
   background-color: var(--kora-drawer);
   border-right: 1px solid var(--kora-border);
   box-shadow: 16px 0 48px rgba(0, 0, 0, 0.28);
@@ -945,6 +979,7 @@
 
 /* Sidebar / Drawer Panel */
 .kora-glass-sidebar {
+  overscroll-behavior: contain;
   background-color: var(--kora-drawer);
   border-color: var(--kora-border);
 }
@@ -1837,20 +1872,41 @@ select optgroup {
   view-transition-name: kora-wavefront-ring;
 }
 
+.kora-wavefront-trail-layer {
+  view-transition-name: kora-wavefront-trail;
+}
+
 ::view-transition-group(kora-wavefront-ring) {
   z-index: 100;
   pointer-events: none;
+  overflow: visible;
   animation: none;
 }
 
-::view-transition-old(kora-wavefront-ring) {
+::view-transition-group(kora-wavefront-trail) {
+  z-index: 99;
+  pointer-events: none;
+  overflow: visible;
+  animation: none;
+}
+
+::view-transition-image-pair(kora-wavefront-ring),
+::view-transition-image-pair(kora-wavefront-trail) {
+  isolation: auto;
+  overflow: visible;
+}
+
+::view-transition-old(kora-wavefront-ring),
+::view-transition-old(kora-wavefront-trail) {
   display: none;
   animation: none;
 }
 
-::view-transition-new(kora-wavefront-ring) {
+::view-transition-new(kora-wavefront-ring),
+::view-transition-new(kora-wavefront-trail) {
   animation: none;
   mix-blend-mode: normal;
+  transform-origin: center center;
 }
 
 :root[data-view-transition] .kora-layer-app,

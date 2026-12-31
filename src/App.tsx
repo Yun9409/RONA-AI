@@ -728,43 +728,141 @@ function animateWavefrontSyncRings(
   radius: number,
   durationMs: number
 ): void {
-  if (typeof document === 'undefined') return;
-  const targetScale = computeWavefrontRingTargetScale(radius);
-  const fromScale = direction === 'enter' ? 0.004 : targetScale;
-  const toScale = direction === 'enter' ? targetScale : 0.004;
-  const primary = document.querySelector<HTMLElement>('[data-wavefront-sync-ring="primary"]');
-  if (primary && typeof primary.animate === 'function') {
-    primary.animate(
-      [
-        { transform: `scale3d(${fromScale}, ${fromScale}, 1)` },
-        { transform: `scale3d(${toScale}, ${toScale}, 1)` },
-      ],
-      { duration: durationMs, easing: WAVEFRONT_EASING, fill: 'both' }
-    );
-    primary.animate(
-      {
-        opacity: direction === 'enter' ? [0.18, 0.96, 0.72, 0] : [0, 0.76, 0.94, 0],
-      },
-      { duration: durationMs, easing: 'linear', fill: 'both' }
-    );
+  if (typeof document === 'undefined' || typeof document.documentElement?.animate !== 'function') {
+    return;
   }
-  const trail = document.querySelector<HTMLElement>('[data-wavefront-sync-ring="trail"]');
-  if (trail && typeof trail.animate === 'function') {
-    const trailFrom = Number((fromScale * 0.93).toFixed(4));
-    const trailTo = Number((toScale * 0.93).toFixed(4));
-    trail.animate(
-      [
-        { transform: `scale3d(${trailFrom}, ${trailFrom}, 1)` },
-        { transform: `scale3d(${trailTo}, ${trailTo}, 1)` },
-      ],
-      { duration: durationMs, easing: WAVEFRONT_EASING, fill: 'both' }
-    );
-    trail.animate(
+  const rootEl = document.documentElement;
+  const targetScale = computeWavefrontRingTargetScale(radius);
+  const trailTargetScale = Number((targetScale * 0.86).toFixed(4));
+
+  if (direction === 'enter') {
+    try {
+      rootEl.animate(
+        {
+          transform: [
+            'scale3d(0.04, 0.04, 1)',
+            `scale3d(${targetScale}, ${targetScale}, 1)`,
+          ],
+        },
+        {
+          duration: durationMs,
+          easing: WAVEFRONT_EASING,
+          fill: 'both',
+          pseudoElement: '::view-transition-new(kora-wavefront-ring)',
+        }
+      );
+      rootEl.animate(
+        {
+          opacity: [0.96, 0.72, 0],
+          offset: [0, 0.65, 1],
+        },
+        {
+          duration: durationMs,
+          easing: 'linear',
+          fill: 'both',
+          pseudoElement: '::view-transition-new(kora-wavefront-ring)',
+        }
+      );
+    } catch {
+      // Ignore if primary wavefront pseudo-element is unavailable
+    }
+
+    try {
+      const trailDuration = Math.max(240, durationMs - 55);
+      rootEl.animate(
+        {
+          transform: [
+            'scale3d(0.04, 0.04, 1)',
+            `scale3d(${trailTargetScale}, ${trailTargetScale}, 1)`,
+          ],
+        },
+        {
+          duration: trailDuration,
+          delay: 55,
+          easing: WAVEFRONT_EASING,
+          fill: 'both',
+          pseudoElement: '::view-transition-new(kora-wavefront-trail)',
+        }
+      );
+      rootEl.animate(
+        {
+          opacity: [0, 0.56, 0],
+          offset: [0, 0.35, 1],
+        },
+        {
+          duration: trailDuration,
+          delay: 55,
+          easing: 'linear',
+          fill: 'both',
+          pseudoElement: '::view-transition-new(kora-wavefront-trail)',
+        }
+      );
+    } catch {
+      // Ignore if trail wavefront pseudo-element is unavailable
+    }
+    return;
+  }
+
+  try {
+    rootEl.animate(
       {
-        opacity: direction === 'enter' ? [0, 0.52, 0.3, 0] : [0, 0.34, 0.5, 0],
+        transform: [
+          `scale3d(${targetScale}, ${targetScale}, 1)`,
+          'scale3d(0.04, 0.04, 1)',
+        ],
       },
-      { duration: durationMs, easing: 'linear', fill: 'both' }
+      {
+        duration: durationMs,
+        easing: WAVEFRONT_EASING,
+        fill: 'both',
+        pseudoElement: '::view-transition-new(kora-wavefront-ring)',
+      }
     );
+    rootEl.animate(
+      {
+        opacity: [0.85, 0.6, 0],
+        offset: [0, 0.65, 1],
+      },
+      {
+        duration: durationMs,
+        easing: 'linear',
+        fill: 'both',
+        pseudoElement: '::view-transition-new(kora-wavefront-ring)',
+      }
+    );
+  } catch {
+    // Ignore if primary wavefront pseudo-element is unavailable
+  }
+
+  try {
+    rootEl.animate(
+      {
+        transform: [
+          `scale3d(${trailTargetScale}, ${trailTargetScale}, 1)`,
+          'scale3d(0.04, 0.04, 1)',
+        ],
+      },
+      {
+        duration: durationMs,
+        easing: WAVEFRONT_EASING,
+        fill: 'both',
+        pseudoElement: '::view-transition-new(kora-wavefront-trail)',
+      }
+    );
+    rootEl.animate(
+      {
+        opacity: [0.42, 0.28, 0],
+        offset: [0, 0.6, 1],
+      },
+      {
+        duration: durationMs,
+        easing: 'linear',
+        fill: 'both',
+        pseudoElement: '::view-transition-new(kora-wavefront-trail)',
+      }
+    );
+  } catch {
+    // Ignore if trail wavefront pseudo-element is unavailable
   }
 }
 

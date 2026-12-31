@@ -130,16 +130,16 @@ function createFakeIndexedDb() {
 }
 
 describe('Batch 23 (v1.0.410~v1.0.411): Settings Layout Stability, Shared Hub Header 44px & Minimal RONA-SDK P0/P1 Extensions', () => {
-  it('1) Bumps RONA-AI to v1.0.412 / versionCode 512 and preserves protected engine lock versions', () => {
+  it('1) Bumps RONA-AI to v1.0.413 / versionCode 513 and preserves protected engine lock versions', () => {
     const pkg = JSON.parse(readNorm('package.json'));
     const lockPkg = JSON.parse(readNorm('package-lock.json'));
-    assert.equal(pkg.version, '1.0.412');
-    assert.equal(lockPkg.version, '1.0.412');
-    assert.equal(lockPkg.packages[''].version, '1.0.412');
+    assert.equal(pkg.version, '1.0.413');
+    assert.equal(lockPkg.version, '1.0.413');
+    assert.equal(lockPkg.packages[''].version, '1.0.413');
 
     const gradle = readNorm('android/app/build.gradle');
-    assert.match(gradle, /koraVersionCode'\)\s*\?:\s*'512'/);
-    assert.match(gradle, /koraVersionName'\)\s*\?:\s*'1\.0\.412'/);
+    assert.match(gradle, /koraVersionCode'\)\s*\?:\s*'513'/);
+    assert.match(gradle, /koraVersionName'\)\s*\?:\s*'1\.0\.413'/);
 
     const lock = JSON.parse(readNorm('rona-artifacts.lock.json'));
     assert.equal(lock.artifacts['rona-engine-sdcpp']?.version, '1.0.6');
@@ -382,5 +382,45 @@ describe('Batch 23 (v1.0.410~v1.0.411): Settings Layout Stability, Shared Hub He
       Object.defineProperty(globalThis, 'indexedDB', { value: prevIdb, configurable: true });
       Object.defineProperty(globalThis, 'IDBKeyRange', { value: prevKeyRange, configurable: true });
     }
+  });
+
+  it('6) Connects wallpaper props through EngineSettingsView to ThemeGeneralSettingsView with 3-mode tile opacity & 2-step wallpaper delete', () => {
+    const engineViewSrc = readNorm('src/components/EngineSettingsView.tsx');
+    assert.ok(engineViewSrc.includes("wallpaperDataUrl = '',"));
+    assert.ok(engineViewSrc.includes('wallpaperDim = 35,'));
+    assert.ok(engineViewSrc.includes('onChangeWallpaper,'));
+    assert.ok(engineViewSrc.includes('wallpaperDataUrl={wallpaperDataUrl}'));
+    assert.ok(engineViewSrc.includes('wallpaperDim={wallpaperDim}'));
+    assert.ok(engineViewSrc.includes('onChangeWallpaper={onChangeWallpaper}'));
+
+    const subViewsSrc = readNorm('src/components/settings/SettingsSubViews.tsx');
+    const themeStart = subViewsSrc.indexOf('export const ThemeGeneralSettingsView');
+    const themeEnd = subViewsSrc.indexOf('export const ChatStyleSettingsView', themeStart);
+    assert.ok(themeStart > 0 && themeEnd > themeStart);
+    const themeBlock = subViewsSrc.slice(themeStart, themeEnd);
+
+    // 1) Tile glass opacity 3-mode uniform grid
+    assert.ok(themeBlock.includes('타일 투명도'));
+    assert.ok(themeBlock.includes('grid grid-cols-3 gap-2'));
+    assert.ok(themeBlock.includes("{ id: 'crystal', label: '투명' }"));
+    assert.ok(themeBlock.includes("{ id: 'balanced', label: '균형' }"));
+    assert.ok(themeBlock.includes("{ id: 'solid', label: '선명' }"));
+    assert.ok(themeBlock.includes('onUpdateSettings({ uiGlassOpacity: mode.id })'));
+    assert.ok(themeBlock.includes('min-h-[42px] px-3 rounded-xl'));
+
+    // 2) Wallpaper 2-step delete + 0~85 dim slider, no preview img
+    assert.ok(themeBlock.includes('배경화면'));
+    assert.ok(themeBlock.includes('적용된 배경화면 없음'));
+    assert.ok(themeBlock.includes('배경화면 삭제'));
+    assert.ok(themeBlock.includes('배경화면을 삭제할까요?'));
+    assert.ok(themeBlock.includes('삭제 확인'));
+    assert.ok(themeBlock.includes("onChangeWallpaper?.('', wallpaperDim)"));
+    assert.ok(themeBlock.includes('배경 어둡기'));
+    assert.ok(themeBlock.includes('max={85}'));
+    assert.ok(themeBlock.includes('tabular-nums'));
+    assert.ok(themeBlock.includes('onChangeWallpaper?.(wallpaperDataUrl, Number(e.target.value))'));
+    assert.equal(themeBlock.includes('<img'), false);
+    assert.equal(/#(?:FFFFFF|F8FAFC)\b/i.test(themeBlock), false);
+    assert.equal(/\btext-white\b/.test(themeBlock), false);
   });
 });

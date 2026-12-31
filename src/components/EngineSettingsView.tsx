@@ -125,6 +125,9 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   presets = [],
   activePresetId = '',
   onSelectPreset,
+  wallpaperDataUrl = '',
+  wallpaperDim = 35,
+  onChangeWallpaper,
   initialSection,
   ltmSettings,
   ltmMemoryCount = 0,
@@ -229,6 +232,9 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
         <ThemeGeneralSettingsView
           settings={settings}
           onUpdateSettings={onUpdateSettings}
+          wallpaperDataUrl={wallpaperDataUrl}
+          wallpaperDim={wallpaperDim}
+          onChangeWallpaper={onChangeWallpaper}
           onBack={() => setSubview('home')}
           embeddedInSplitLayout={embedded}
         />

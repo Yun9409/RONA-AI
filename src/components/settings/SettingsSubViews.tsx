@@ -102,11 +102,43 @@ const ToggleRow: React.FC<{
 export const ThemeGeneralSettingsView: React.FC<{
   settings: EngineSettings;
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
+  wallpaperDataUrl?: string;
+  wallpaperDim?: number;
+  onChangeWallpaper?: (dataUrl: string, dim?: number) => void;
   onBack: () => void;
   embeddedInSplitLayout?: boolean;
-}> = ({ settings, onUpdateSettings, onBack, embeddedInSplitLayout = false }) => {
+}> = ({
+  settings,
+  onUpdateSettings,
+  wallpaperDataUrl = '',
+  wallpaperDim = 35,
+  onChangeWallpaper,
+  onBack,
+  embeddedInSplitLayout = false,
+}) => {
   const isDark = resolveEffectiveTheme(settings.theme) === 'dark';
   const activePalette: AppColorPalette = settings.themePalette === 'plana' ? 'plana' : 'arona';
+  const activeGlassMode: 'crystal' | 'balanced' | 'solid' =
+    settings.uiGlassOpacity === 'balanced' || settings.uiGlassOpacity === 'solid'
+      ? settings.uiGlassOpacity
+      : 'crystal';
+  const clampedWallpaperDim = Math.max(0, Math.min(85, Math.round(Number(wallpaperDim) || 0)));
+  const [wallpaperDeleteConfirm, setWallpaperDeleteConfirm] = useState(false);
+
+  useEffect(() => {
+    if (!wallpaperDataUrl) {
+      setWallpaperDeleteConfirm(false);
+    }
+  }, [wallpaperDataUrl]);
+
+  const glassOpacityOptions: ReadonlyArray<{
+    id: 'crystal' | 'balanced' | 'solid';
+    label: string;
+  }> = [
+    { id: 'crystal', label: '투명' },
+    { id: 'balanced', label: '균형' },
+    { id: 'solid', label: '선명' },
+  ];
 
   return (
     <div data-testid="settings-theme-general-view" className="h-full flex flex-col overflow-hidden">
@@ -172,6 +204,124 @@ export const ThemeGeneralSettingsView: React.FC<{
               checked={isDark}
               onChange={(v) => onUpdateSettings({ theme: v ? 'dark' : 'light' })}
             />
+
+            {/* Tile Glass Opacity Selector: crystal / balanced / solid */}
+            <div data-testid="theme-glass-opacity-row" className="px-3.5 py-3 space-y-2.5">
+              <span className="text-[13.5px] font-medium text-[var(--kora-text)] block">
+                타일 투명도
+              </span>
+              <div data-testid="theme-glass-opacity-grid" className="grid grid-cols-3 gap-2">
+                {glassOpacityOptions.map((mode) => {
+                  const isActive = activeGlassMode === mode.id;
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      data-testid={`theme-glass-opacity-${mode.id}`}
+                      aria-pressed={isActive}
+                      onClick={() => onUpdateSettings({ uiGlassOpacity: mode.id })}
+                      className={`min-h-[42px] px-3 rounded-xl border text-[13px] font-semibold whitespace-nowrap transition-colors kora-press ${
+                        isActive
+                          ? 'border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                          : 'border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)] hover:border-[var(--kora-border-hover)]'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Custom Wallpaper Delete (2-step) & Dim Slider */}
+            <div data-testid="theme-wallpaper-row" className="px-3.5 py-3 space-y-3">
+              <div className="flex items-center justify-between gap-3 min-w-0">
+                <span className="text-[13.5px] font-medium text-[var(--kora-text)] truncate">
+                  배경화면
+                </span>
+                {!wallpaperDataUrl ? (
+                  <span
+                    data-testid="theme-wallpaper-empty"
+                    className="text-[12px] text-[var(--kora-text-muted)] shrink-0"
+                  >
+                    적용된 배경화면 없음
+                  </span>
+                ) : !wallpaperDeleteConfirm ? (
+                  <button
+                    type="button"
+                    data-testid="theme-wallpaper-delete-btn"
+                    onClick={() => setWallpaperDeleteConfirm(true)}
+                    className="min-h-[42px] px-3.5 rounded-xl border border-[var(--kora-danger)]/40 bg-[var(--kora-danger)]/10 hover:bg-[var(--kora-danger)]/18 text-[var(--kora-danger)] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors kora-press"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>배경화면 삭제</span>
+                  </button>
+                ) : null}
+              </div>
+
+              {wallpaperDataUrl && wallpaperDeleteConfirm && (
+                <div
+                  data-testid="theme-wallpaper-delete-confirm"
+                  className="rounded-xl border border-[var(--kora-danger)]/40 bg-[var(--kora-danger)]/10 p-3 space-y-2.5"
+                >
+                  <p className="text-[12px] font-semibold text-[var(--kora-danger)]">
+                    배경화면을 삭제할까요?
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      data-testid="theme-wallpaper-delete-cancel"
+                      onClick={() => setWallpaperDeleteConfirm(false)}
+                      className="min-h-[42px] px-3 rounded-xl kora-btn-glass text-[13px] font-semibold whitespace-nowrap kora-press"
+                    >
+                      취소
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="theme-wallpaper-delete-confirm-btn"
+                      onClick={() => {
+                        onChangeWallpaper?.('', wallpaperDim);
+                        setWallpaperDeleteConfirm(false);
+                      }}
+                      className="min-h-[42px] px-3 rounded-xl border border-[var(--kora-danger)]/50 bg-[var(--kora-danger)]/18 hover:bg-[var(--kora-danger)]/26 text-[var(--kora-danger)] text-[13px] font-semibold whitespace-nowrap transition-colors kora-press"
+                    >
+                      삭제 확인
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {wallpaperDataUrl && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="theme-wallpaper-dim-slider"
+                      className="text-[12px] font-medium text-[var(--kora-text-secondary)]"
+                    >
+                      배경 어둡기
+                    </label>
+                    <span
+                      data-testid="theme-wallpaper-dim-value"
+                      className="text-[12px] font-semibold tabular-nums text-[var(--kora-text)]"
+                    >
+                      {clampedWallpaperDim}%
+                    </span>
+                  </div>
+                  <input
+                    id="theme-wallpaper-dim-slider"
+                    data-testid="theme-wallpaper-dim-slider"
+                    aria-label="배경 어둡기"
+                    type="range"
+                    min={0}
+                    max={85}
+                    step={1}
+                    value={clampedWallpaperDim}
+                    onChange={(e) => onChangeWallpaper?.(wallpaperDataUrl, Number(e.target.value))}
+                    className="w-full accent-[var(--kora-accent)] cursor-pointer"
+                  />
+                </div>
+              )}
+            </div>
             <ToggleRow
               label="Enter 키로 메시지 전송"
               checked={settings.enterToSend !== false}

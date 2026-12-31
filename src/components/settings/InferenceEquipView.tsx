@@ -587,7 +587,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
                     type="button"
                     onClick={() => {
                       const curKeyId = resolveLlmProviderKey(settings.llmBaseUrl);
-                      const nextMap = { ...(settings.providerApiKeys || {}) };
+                      const nextMap = { ...settings.providerApiKeys };
                       if (settings.llmAccessToken?.trim()) {
                         nextMap[curKeyId] = settings.llmAccessToken.trim();
                       }
@@ -644,7 +644,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
                   onUpdateSettings({
                     llmAccessToken: val,
                     providerApiKeys: {
-                      ...(settings.providerApiKeys || {}),
+                      ...settings.providerApiKeys,
                       [curKeyId]: val,
                     },
                   });

@@ -1,6 +1,6 @@
 import React, { createContext, lazy, Suspense, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { AlertTriangle, ArrowLeft, Check, Monitor, Moon, Sun, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Monitor, Moon, Sun, X } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { animate } from 'animejs';
 import { shouldRunSmoothMotion, stopAnime } from './utils/animeMotion';
@@ -101,7 +101,6 @@ import {
   mergeExpressionImageMaps,
   resolveCharacterHydratedMedia,
   saveCharAssetsToIdb,
-  saveCharExpressionImagesToIdb,
   updateCharAvatarInIdb,
   upsertCharAssetInIdb,
 } from './utils/assetStore';
@@ -180,7 +179,6 @@ import {
   subscribeRonaModules,
   syncRonaModulesFromNativeVault,
 } from './sdk/ronaExtensionStore';
-import { setPendingMiniAppLaunchPayload } from './sdk/ronaEventBus';
 import type { RonaInstalledModuleRecord, RonaModuleSlot } from './sdk/ronaSdkTypes';
 import {
   flushAllPendingPersistedWrites,
@@ -2404,7 +2402,7 @@ export default function App() {
         ),
         chatTextColors: {
           ...DEFAULT_ENGINE_SETTINGS.chatTextColors,
-          ...(migratedSaved.chatTextColors || {}),
+          ...migratedSaved.chatTextColors,
         },
         risuOtaManifestUrl: normalizeRisuOtaManifestUrl(migratedSaved.risuOtaManifestUrl),
         llmBaseUrl,
@@ -2612,7 +2610,7 @@ export default function App() {
                   ),
                   chatTextColors: {
                     ...DEFAULT_ENGINE_SETTINGS.chatTextColors,
-                    ...(baseSettings.chatTextColors || {}),
+                    ...baseSettings.chatTextColors,
                   },
                   risuOtaManifestUrl: normalizeRisuOtaManifestUrl(baseSettings.risuOtaManifestUrl),
                   pcServerAccessToken:
@@ -2739,7 +2737,7 @@ export default function App() {
             pcServerAccessToken: restoredPcToken,
             llmAccessToken: prev.llmAccessToken || stored.llmAccessToken || '',
             providerApiKeys: {
-              ...(stored.providerApiKeys || {}),
+              ...stored.providerApiKeys,
               ...(Object.fromEntries(
                 Object.entries(prev.providerApiKeys || {}).filter(([, v]) => Boolean(v?.trim()))
               )),
@@ -3611,7 +3609,7 @@ export default function App() {
           setSettings((prev) => {
             let nextSdStudio = prev.sdStudio;
             if (patch.sdPerModelSettings && nextSdStudio) {
-              const mergedPerModel = { ...(nextSdStudio.sdPerModelSettings || {}) };
+              const mergedPerModel = { ...nextSdStudio.sdPerModelSettings };
               for (const [k, incoming] of Object.entries(patch.sdPerModelSettings)) {
                 const cur = mergedPerModel[k];
                 const curTs = cur ? readEntityTimestampMs(cur, 0) : 0;
@@ -5166,12 +5164,12 @@ export default function App() {
               ...migrated,
               chatTextColors: {
                 ...DEFAULT_ENGINE_SETTINGS.chatTextColors,
-                ...(prev.chatTextColors || {}),
-                ...(migrated.chatTextColors || {}),
+                ...prev.chatTextColors,
+                ...migrated.chatTextColors,
               },
               pcServerAccessToken: prev.pcServerAccessToken,
               llmAccessToken: prev.llmAccessToken,
-              providerApiKeys: { ...(prev.providerApiKeys || {}) },
+              providerApiKeys: { ...prev.providerApiKeys },
               sdAccessToken: prev.sdAccessToken,
               imageAccessToken: prev.imageAccessToken,
               novelAiAccessToken: prev.novelAiAccessToken,
@@ -5578,10 +5576,10 @@ export default function App() {
             <button
               type="button"
               onClick={() => stepBackNavigation('ui')}
-              className="kora-press h-9 max-w-full min-w-0 px-2 -ml-1 rounded-xl flex items-center gap-2 text-sm font-semibold text-[var(--kora-text)] hover:bg-black/5 dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap"
+              className="kora-press h-11 min-h-[44px] min-w-[44px] max-w-full px-2 -ml-1 rounded-xl flex items-center gap-2 text-sm font-semibold text-[var(--kora-text)] hover:bg-black/5 dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap"
               aria-label={t('nav.back')}
             >
-              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <ArrowLeft className="w-5 h-5 shrink-0" />
               <span className="truncate text-[15px]">
                 {currentHeaderTitle}
               </span>
@@ -5593,7 +5591,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleCycleTheme}
-              className="kora-press h-9 w-9 rounded-xl text-[var(--kora-text-secondary)] hover:bg-black/5 dark:hover:bg-white/[0.08] flex items-center justify-center shrink-0"
+              className="kora-press h-11 w-11 min-w-[44px] min-h-[44px] rounded-xl text-[var(--kora-text-secondary)] hover:bg-black/5 dark:hover:bg-white/[0.08] flex items-center justify-center shrink-0"
               aria-label={t('theme.switchAria')}
               title={t('theme.switchAria')}
             >

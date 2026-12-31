@@ -129,17 +129,17 @@ function createFakeIndexedDb() {
   };
 }
 
-describe('Batch 23 (v1.0.410): Settings Layout Stability & Minimal RONA-SDK P0/P1 Extensions', () => {
-  it('1) Bumps RONA-AI to v1.0.410 / versionCode 510 and preserves protected engine lock versions', () => {
+describe('Batch 23 (v1.0.410~v1.0.411): Settings Layout Stability, Shared Hub Header 44px & Minimal RONA-SDK P0/P1 Extensions', () => {
+  it('1) Bumps RONA-AI to v1.0.411 / versionCode 511 and preserves protected engine lock versions', () => {
     const pkg = JSON.parse(readNorm('package.json'));
     const lockPkg = JSON.parse(readNorm('package-lock.json'));
-    assert.equal(pkg.version, '1.0.410');
-    assert.equal(lockPkg.version, '1.0.410');
-    assert.equal(lockPkg.packages[''].version, '1.0.410');
+    assert.equal(pkg.version, '1.0.411');
+    assert.equal(lockPkg.version, '1.0.411');
+    assert.equal(lockPkg.packages[''].version, '1.0.411');
 
     const gradle = readNorm('android/app/build.gradle');
-    assert.match(gradle, /koraVersionCode'\)\s*\?:\s*'510'/);
-    assert.match(gradle, /koraVersionName'\)\s*\?:\s*'1\.0\.410'/);
+    assert.match(gradle, /koraVersionCode'\)\s*\?:\s*'511'/);
+    assert.match(gradle, /koraVersionName'\)\s*\?:\s*'1\.0\.411'/);
 
     const lock = JSON.parse(readNorm('rona-artifacts.lock.json'));
     assert.equal(lock.artifacts['rona-engine-sdcpp']?.version, '1.0.6');
@@ -189,6 +189,33 @@ describe('Batch 23 (v1.0.410): Settings Layout Stability & Minimal RONA-SDK P0/P
         );
       }
     }
+
+    // Shared hub <header> in App.tsx (server_hub, hw_accel, etc.) matches 53px bar & 44px back/theme buttons
+    const appSrc = readNorm('src/App.tsx');
+    const appHeaderMatch = appSrc.match(/<header className="kora-header[\s\S]*?<\/header>/);
+    assert.ok(appHeaderMatch, 'App.tsx shared kora-header must exist');
+    const appHeader = appHeaderMatch[0];
+    assert.ok(
+      appHeader.includes('kora-header-inner h-[52px]'),
+      'App.tsx shared header must keep h-[52px] (53px with 1px border-b)'
+    );
+    assert.ok(
+      appHeader.includes('h-11 min-h-[44px] min-w-[44px]'),
+      'App.tsx shared header back button must enforce 44px height & touch target'
+    );
+    assert.ok(
+      appHeader.includes('<ArrowLeft className="w-5 h-5 shrink-0" />'),
+      'App.tsx shared header back icon must match SettingsHomeView w-5 h-5'
+    );
+    assert.ok(
+      appHeader.includes('h-11 w-11 min-w-[44px] min-h-[44px]'),
+      'App.tsx shared header theme toggle button must enforce 44x44px touch target'
+    );
+    assert.equal(
+      appHeader.includes('h-9 ') || appHeader.includes('h-9 w-9'),
+      false,
+      'App.tsx shared header must not keep legacy h-9 (36px) button sizing'
+    );
   });
 
   it('3) Extends RonaLlmChatRequest optional overrides & llm.getStatus() without mutating defaults when omitted', () => {

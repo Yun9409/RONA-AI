@@ -111,14 +111,10 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   personas,
   activePersonaId,
   onSelectPersona,
-  onAddPersona,
-  onUpdatePersona,
-  onDeletePersona,
   onUpdateSettings,
   onExportBackup,
   onImportBackup,
   onClearHistory,
-  onClearSavedTokens,
   onOpenServerHub,
   onOpenHwAccel,
   onOpenModelHub,
@@ -129,7 +125,6 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   presets = [],
   activePresetId = '',
   onSelectPreset,
-  onUpdateCharacter,
   initialSection,
   ltmSettings,
   ltmMemoryCount = 0,
@@ -138,7 +133,6 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   onOpenSdStudio,
   messageCount,
   modelCount,
-  activeCharacter,
   onBack,
 }) => {
   const isDesktopSplit = useIsDesktopSplitLayout();
@@ -170,16 +164,6 @@ export const EngineSettingsView: React.FC<EngineSettingsViewProps> = ({
   const installedMiniAppCount = installedOtaCount + installedBuiltinCount;
 
   useOverlayBackHandler(!isDesktopSplit && subview !== 'home', () => setSubview('home'));
-
-  const activePersona = useMemo(
-    () => personas.find((p) => p.id === activePersonaId) || personas[0] || null,
-    [personas, activePersonaId]
-  );
-
-  const profileSummary = useMemo(
-    () => activePersona?.name?.trim() || settings.userPersonaName?.trim() || '사용자',
-    [activePersona, settings.userPersonaName]
-  );
 
   const modelSummary = useMemo(() => {
     const mode = resolveCurrentRuntimeMode(settings);

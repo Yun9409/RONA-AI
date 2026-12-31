@@ -161,7 +161,6 @@ import {
   isPcServerFeatureEnabled,
   isPcServerImage,
   isPcServerLlm,
-  isPcServerSageAttentionEnabled,
   normalizePcServerAttnMode,
   normalizePcServerSettingsPatch,
   resolvePcServerBase,
@@ -201,7 +200,6 @@ import {
   loadRonaExtensionAssetFromIdb,
   normalizeExtensionRelativePath,
   ronaStorageGet,
-  ronaStorageGetBlob,
   ronaStorageGetBlobBinary,
   ronaStorageKeys,
   ronaStorageQueryPrefix,
@@ -1093,7 +1091,7 @@ export function buildIsolatedLocalModelSwitchPatch(
   const targetKey = normalizeSdPerModelKey(false, targetModel.id);
 
   const nextPerModel: Record<string, SdModelWorkState> = {
-    ...(studio.sdPerModelSettings || {}),
+    ...studio.sdPerModelSettings,
   };
   if (prevKey && prevKey !== targetKey) {
     const prevExisting =
@@ -1169,14 +1167,14 @@ export function buildIsolatedLocalModelSwitchPatch(
         autoUpscale: savedTarget.autoUpscale,
         autoUpscaleScale: savedTarget.autoUpscaleScale,
         hiresFix: resolvedHires,
-        generationOptions: { ...studio.generationOptions, ...(savedTarget.generationOptions || {}) },
-        advancedSampling: { ...studio.advancedSampling, ...(savedTarget.advancedSampling || {}) },
-        slg: { ...studio.slg, ...(savedTarget.slg || {}) },
-        controlNet: { ...studio.controlNet, ...(savedTarget.controlNet || {}) },
-        photoMaker: { ...studio.photoMaker, ...(savedTarget.photoMaker || {}) },
-        pulid: { ...studio.pulid, ...(savedTarget.pulid || {}) },
-        vaeTiling: { ...studio.vaeTiling, ...(savedTarget.vaeTiling || {}) },
-        stepCache: { ...studio.stepCache, ...(savedTarget.stepCache || {}) },
+        generationOptions: { ...studio.generationOptions, ...savedTarget.generationOptions },
+        advancedSampling: { ...studio.advancedSampling, ...savedTarget.advancedSampling },
+        slg: { ...studio.slg, ...savedTarget.slg },
+        controlNet: { ...studio.controlNet, ...savedTarget.controlNet },
+        photoMaker: { ...studio.photoMaker, ...savedTarget.photoMaker },
+        pulid: { ...studio.pulid, ...savedTarget.pulid },
+        vaeTiling: { ...studio.vaeTiling, ...savedTarget.vaeTiling },
+        stepCache: { ...studio.stepCache, ...savedTarget.stepCache },
         sdPerModelSettings: nextPerModel,
       },
     };
@@ -1262,7 +1260,7 @@ export function buildIsolatedModeOrServerSwitchPatch(
 
   const curStudio = patch.sdStudio ? resolveSdStudioSettings(patch.sdStudio) : baseStudio;
   const nextPerModel: Record<string, SdModelWorkState> = {
-    ...(curStudio.sdPerModelSettings || {}),
+    ...curStudio.sdPerModelSettings,
   };
 
   const prevRawId = prevServerActive ? prevServerModelId : prevLocalModelId;
@@ -3404,7 +3402,7 @@ export function createRonaHostBridge(
         stepCache: normalizeSdStepCacheConfig(
           {
             ...nextStudio.stepCache,
-            ...(rawStepCacheObj || {}),
+            ...rawStepCacheObj,
             ...(typeof fields.stepCacheMode === 'string'
               ? { mode: normalizeSdStepCacheMode(fields.stepCacheMode) }
               : {}),
@@ -3456,7 +3454,7 @@ export function createRonaHostBridge(
           ? extracted.promptPrefixId || existingEntry?.promptPrefixId || ''
           : '';
     const nextPerModelMap: Record<string, SdModelWorkState> = {
-      ...(mergedStudio.sdPerModelSettings || {}),
+      ...mergedStudio.sdPerModelSettings,
       [activeId]: {
         ...extracted,
         promptPrefixId: resolvedPrefixId,
@@ -3888,7 +3886,7 @@ export function createRonaHostBridge(
           if (params.sdPerModelSettings && typeof params.sdPerModelSettings === 'object' && !Array.isArray(params.sdPerModelSettings)) {
             const curStudioForMerge = patch.sdStudio ? resolveSdStudioSettings(patch.sdStudio) : studio;
             const mergedPerModel: Record<string, SdModelWorkState> = {
-              ...(curStudioForMerge.sdPerModelSettings || {}),
+              ...curStudioForMerge.sdPerModelSettings,
             };
             const toEpoch = (v: unknown): number => {
               if (typeof v === 'number' && Number.isFinite(v)) return v;
@@ -4339,26 +4337,10 @@ export function createRonaHostBridge(
         case 'videos.getCapabilities': {
           const s = options.getSettings();
           const sdStudio = resolveSdStudioSettings(s.sdStudio);
-          const localCandidates: string[] = [];
-          for (const m of sdStudio.models || []) {
-            if (m.name) localCandidates.push(m.name);
-            if (m.checkpointPath) localCandidates.push(m.checkpointPath);
-            if (m.diffusionModelPath) localCandidates.push(m.diffusionModelPath);
-          }
-          for (const m of options.getModels() || []) {
-            if (m.name) localCandidates.push(m.name);
-            if (m.fileName) localCandidates.push(m.fileName);
-            if (m.filePath) localCandidates.push(m.filePath);
-          }
           const isAndroid = isNativeAndroidApp();
           const vaultFiles = isAndroid
             ? (await KoraOnDevice.listSdVaultFiles().catch(() => null))?.files || []
             : [];
-          for (const vf of vaultFiles) {
-            if (vf.name) localCandidates.push(vf.name);
-            if (vf.path) localCandidates.push(vf.path);
-          }
-          const localDetectedModels = detectInstalledVideoModelKeys(localCandidates);
 
           const localBundles = isAndroid
             ? (['neodragon', 'wan22_5b', 'wan22_14b', 'minimax_h3'] as const).map((k) =>
@@ -5427,7 +5409,7 @@ export function createRonaHostBridge(
             }
           }
           const nextModels = studio.models.filter((m) => m.id !== modelId);
-          const nextPerModel = { ...(studio.sdPerModelSettings || {}) };
+          const nextPerModel = { ...studio.sdPerModelSettings };
           delete nextPerModel[modelId];
           delete nextPerModel[normalizeSdPerModelKey(false, modelId)];
           const clearedSelected = studio.selectedModelId === modelId;
@@ -5594,7 +5576,7 @@ export function createRonaHostBridge(
             sendOk({ scannedAt: Date.now(), counts: {}, warnings: [], models: [] });
             return;
           }
-          if (Boolean(params.rescan)) {
+          if (params.rescan) {
             invalidateSdStudioSnapshotCache();
           }
           sendOk(await fetchEffectiveServerModels(s, Boolean(params.rescan)));
@@ -6546,7 +6528,7 @@ export function createRonaHostBridge(
               ).catch(() => undefined);
               await ronaStorageRemove(options.packId, '__media_settings_v1', 'shared').catch(() => undefined);
             }
-            sendOk({ ...webFallbackSettings, ...(isolated || legacyShared || {}) });
+            sendOk({ ...webFallbackSettings, ...(isolated || legacyShared) });
             return;
           }
           sendOk(await KoraOnDevice.getMediaSettings());
@@ -6564,7 +6546,7 @@ export function createRonaHostBridge(
               HOST_PRIVATE_MEDIA_SETTINGS_KEY,
               'app'
             )) as Record<string, unknown> | null;
-            const merged = { ...(prev || {}), ...patch };
+            const merged = { ...prev, ...patch };
             await ronaStorageSet(
               HOST_PRIVATE_MEDIA_SETTINGS_PACK,
               HOST_PRIVATE_MEDIA_SETTINGS_KEY,

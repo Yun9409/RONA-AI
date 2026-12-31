@@ -226,7 +226,7 @@ export const ChatStyleSettingsView: React.FC<{
   const chatColors: ChatTextColorSettings = useMemo(
     () => ({
       ...DEFAULT_CHAT_TEXT_COLORS,
-      ...(settings.chatTextColors || {}),
+      ...settings.chatTextColors,
     }),
     [settings.chatTextColors]
   );

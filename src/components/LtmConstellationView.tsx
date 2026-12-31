@@ -1925,22 +1925,17 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                 return (
                   <div
                     key={mem.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => focusStarInView(mem.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        focusStarInView(mem.id);
-                      }
-                    }}
-                    className={`w-full text-left py-3 px-2.5 rounded-xl transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2 cursor-pointer ${
+                    className={`w-full text-left py-3 px-2.5 rounded-xl transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
                       isSelected
                         ? 'bg-indigo-500/12 dark:bg-indigo-400/14'
                         : 'hover:bg-white/30 dark:hover:bg-white/[0.04]'
                     }`}
                   >
-                    <div className="min-w-0 flex-1 space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => focusStarInView(mem.id)}
+                      className="min-w-0 flex-1 space-y-1 text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] rounded-lg"
+                    >
                       <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                         <span
                           className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -1967,7 +1962,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                         {mem.turnRange[0]}–{mem.turnRange[1]} · {mem.emotion}
                         {hasCharToChar ? ' · 캐릭터간 상호작용 포함' : ''} · {mem.createdAt}
                       </p>
-                    </div>
+                    </button>
 
                     <div className="shrink-0 flex sm:flex-col items-center sm:items-end justify-between gap-1.5">
                       <div className="text-right space-y-0.5">
@@ -1984,10 +1979,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onUpdateMemory({ ...mem, pinned: !mem.pinned });
-                          }}
+                          onClick={() => onUpdateMemory({ ...mem, pinned: !mem.pinned })}
                           className={`h-7 px-2 rounded-lg text-[12px] font-semibold flex items-center gap-1 transition-colors ${
                             mem.pinned
                               ? 'bg-amber-500/20 text-amber-600 dark:text-amber-300 border border-amber-400/40'
@@ -2000,8 +1992,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
+                          onClick={() => {
                             onDeleteMemory(mem.id);
                             if (selectedMemoryId === mem.id) {
                               setSelectedMemoryId(

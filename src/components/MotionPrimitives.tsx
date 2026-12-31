@@ -305,6 +305,7 @@ export function SlidingSegmentedTrack<T extends string>({
       {pill.ready && (
         <span
           aria-hidden="true"
+          data-spring="true"
           className="kora-segmented-thumb rona-sliding-pill pointer-events-none absolute top-1 bottom-1 left-0 rounded-[8px]"
           style={{
             width: `${pill.width}px`,

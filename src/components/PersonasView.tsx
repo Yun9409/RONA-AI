@@ -938,33 +938,6 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                   data-testid={`persona-item-${char.id}`}
                   data-deck-offset={Math.round(cardStyle.effOff)}
                   data-deck-active={isCenter ? 'true' : 'false'}
-                  role="button"
-                  tabIndex={isCenter ? 0 : -1}
-                  aria-label={
-                    isCenter
-                      ? `${displayName} 캐릭터 메뉴 열기`
-                      : `${displayName} 카드로 이동`
-                  }
-                  onClick={() => {
-                    if (suppressNextClickRef.current) return;
-                    if (!isCenter) {
-                      setFocusedIndex(index);
-                    } else {
-                      setActionSheetCharId(char.id);
-                      setConfirmDeleteCharId(null);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      if (!isCenter) {
-                        setFocusedIndex(index);
-                      } else {
-                        setActionSheetCharId(char.id);
-                        setConfirmDeleteCharId(null);
-                      }
-                    }
-                  }}
                   style={{
                     position: 'absolute',
                     left: '50%',
@@ -988,8 +961,27 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                       ? '0 22px 48px -14px rgba(2, 6, 23, 0.56), 0 0 0 1px var(--kora-accent-border), 0 0 28px -6px var(--rona-emblem-glow)'
                       : '0 12px 26px -10px rgba(2, 6, 23, 0.42)',
                   }}
-                  className="rounded-[26px] overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] bg-[#0f172a]"
+                  className="rounded-[26px] overflow-hidden bg-[#0f172a]"
                 >
+                  <button
+                    type="button"
+                    tabIndex={isCenter ? 0 : -1}
+                    aria-label={
+                      isCenter
+                        ? `${displayName} 캐릭터 메뉴 열기`
+                        : `${displayName} 카드로 이동`
+                    }
+                    onClick={() => {
+                      if (suppressNextClickRef.current) return;
+                      if (!isCenter) {
+                        setFocusedIndex(index);
+                      } else {
+                        setActionSheetCharId(char.id);
+                        setConfirmDeleteCharId(null);
+                      }
+                    }}
+                    className="absolute inset-0 z-[5] rounded-[26px] bg-transparent cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)]"
+                  />
                   {/* Full-Bleed Portrait Artwork */}
                   {char.avatar ? (
                     <img
@@ -1027,7 +1019,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                   />
 
                   {/* Top Row: Expression Badge (Left) + Favorite Heart (Right) */}
-                  <div className="absolute top-3 inset-x-3 z-10 flex items-center justify-between gap-2">
+                  <div className="absolute top-3 inset-x-3 z-10 flex items-center justify-between gap-2 pointer-events-none">
                     <span
                       data-testid={`persona-expr-badge-${char.id}`}
                       className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[12px] font-semibold tabular-nums backdrop-blur-md border ${
@@ -1053,7 +1045,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                       aria-label={isFav ? `${displayName} 즐겨찾기 해제` : `${displayName} 즐겨찾기`}
                       aria-pressed={isFav}
                       onClick={(e) => toggleFavorite(char.id, e)}
-                      className={`w-8 h-8 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors ${
+                      className={`pointer-events-auto w-8 h-8 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors ${
                         isFav
                           ? 'bg-rose-500/30 border-rose-300/60 text-rose-300'
                           : 'bg-black/38 border-white/20 text-white/85 hover:bg-black/55'
@@ -1194,21 +1186,6 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                   <div
                     key={char.id}
                     data-testid={`persona-item-${char.id}`}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => {
-                      setFocusedIndex(idx);
-                      setActionSheetCharId(char.id);
-                      setConfirmDeleteCharId(null);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setFocusedIndex(idx);
-                        setActionSheetCharId(char.id);
-                        setConfirmDeleteCharId(null);
-                      }
-                    }}
                     style={{
                       border:
                         isHighlighted || isHomeActive
@@ -1220,8 +1197,18 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                           ? '0 10px 24px -10px var(--rona-emblem-glow)'
                           : '0 8px 20px -10px rgba(2, 6, 23, 0.35)',
                     }}
-                    className="relative aspect-[2/3] rounded-2xl overflow-hidden cursor-pointer bg-[#0f172a] group transition-transform duration-150 active:scale-[0.985] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
+                    className="relative aspect-[2/3] rounded-2xl overflow-hidden bg-[#0f172a] group transition-transform duration-150 active:scale-[0.985]"
                   >
+                    <button
+                      type="button"
+                      aria-label={`${displayName} 캐릭터 메뉴 열기`}
+                      onClick={() => {
+                        setFocusedIndex(idx);
+                        setActionSheetCharId(char.id);
+                        setConfirmDeleteCharId(null);
+                      }}
+                      className="absolute inset-0 z-[5] rounded-2xl bg-transparent cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)]"
+                    />
                     {char.avatar ? (
                       <img
                         src={char.avatar}
@@ -1229,11 +1216,11 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                         loading="lazy"
                         decoding="async"
                         style={getAvatarImageStyle(char.avatarPosition)}
-                        className="absolute inset-0 w-full h-full object-cover"
+                        className="absolute inset-0 w-full h-full object-cover pointer-events-none"
                       />
                     ) : (
                       <div
-                        className="absolute inset-0 flex items-center justify-center"
+                        className="absolute inset-0 flex items-center justify-center pointer-events-none"
                         style={{
                           background:
                             'linear-gradient(155deg, var(--rona-aurora-1) 0%, var(--rona-aurora-2) 52%, rgba(11, 14, 23, 0.92) 100%)',
@@ -1258,7 +1245,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                     />
 
                     {/* Top badges */}
-                    <div className="absolute top-2 inset-x-2 z-10 flex items-center justify-between gap-1.5">
+                    <div className="absolute top-2 inset-x-2 z-10 flex items-center justify-between gap-1.5 pointer-events-none">
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[12px] font-semibold tabular-nums backdrop-blur-md bg-black/45 border border-white/18 text-white truncate max-w-[75%]">
                         {exprCount > 0 ? (
                           <>
@@ -1276,7 +1263,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                         aria-label={isFav ? `${displayName} 즐겨찾기 해제` : `${displayName} 즐겨찾기`}
                         aria-pressed={isFav}
                         onClick={(e) => toggleFavorite(char.id, e)}
-                        className={`w-7 h-7 rounded-full backdrop-blur-md border flex items-center justify-center shrink-0 transition-colors ${
+                        className={`pointer-events-auto w-7 h-7 rounded-full backdrop-blur-md border flex items-center justify-center shrink-0 transition-colors ${
                           isFav
                             ? 'bg-rose-500/30 border-rose-300/60 text-rose-300'
                             : 'bg-black/40 border-white/20 text-white/85 hover:bg-black/55'
@@ -1288,7 +1275,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
 
                     {/* Bottom overlay */}
                     <div
-                      className="absolute inset-x-0 bottom-0 z-10 px-2.5 pt-12 pb-2.5 text-left"
+                      className="absolute inset-x-0 bottom-0 z-10 px-2.5 pt-12 pb-2.5 text-left pointer-events-none"
                       style={{
                         background:
                           'linear-gradient(to top, rgba(6, 10, 20, 0.95) 0%, rgba(6, 10, 20, 0.78) 46%, rgba(6, 10, 20, 0) 100%)',

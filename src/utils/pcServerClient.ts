@@ -717,12 +717,12 @@ async function pcFetch(
     if (ctrl.signal.aborted) {
       throw new PcServerConnectionError(
         'timeout',
-        'PC 서버 응답 시간이 초과되었습니다(서버 처리 지연 또는 방화벽·네트워크 지연). 잠시 후 다시 시도해 주세요.'
+        'PC 서버 응답 시간이 초과되었습니다. 네트워크 상태나 방화벽 설정을 확인한 뒤 잠시 후 다시 시도해 주세요.'
       );
     }
     throw new PcServerConnectionError(
       'network',
-      'PC 서버에 연결할 수 없습니다(네트워크 단절 또는 서버 미실행). 서버 실행 여부와 주소·포트를 확인해 주세요.'
+      'PC 서버에 연결할 수 없습니다. 서버 실행 여부와 주소·포트를 확인해 주세요.'
     );
   } finally {
     if (timer !== null) clearTimeout(timer);

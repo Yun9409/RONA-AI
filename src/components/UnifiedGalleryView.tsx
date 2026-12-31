@@ -2771,7 +2771,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenWebUi}
-                className="h-9 px-4 rounded-xl bg-[#3B9EFF] hover:bg-[#2a8ff0] text-white text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="kora-btn-primary h-9 min-w-0 overflow-hidden px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
                 <Globe className="w-3.5 h-3.5 shrink-0" />
                 WebUI 열기
@@ -2921,7 +2921,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                           <span
                             className={`shrink-0 w-5 h-5 rounded-full border flex items-center justify-center transition-colors ${
                               isSelected
-                                ? 'bg-[#3B9EFF] border-white text-white shadow-sm'
+                                ? 'bg-[var(--kora-accent)] border-white text-[var(--kora-accent-ink)] shadow-sm'
                                 : 'bg-black/45 border-white/75 text-transparent'
                             }`}
                           >
@@ -3270,7 +3270,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                             aspectRatio: remixAspectRatio,
                           })
                         }
-                        className="w-full h-9 px-3 rounded-xl bg-[#3B9EFF] hover:bg-[#2a8ff0] text-white font-semibold flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:pointer-events-none transition-colors"
+                        className="kora-btn-primary w-full h-9 px-3 rounded-xl font-semibold flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:pointer-events-none transition-colors"
                       >
                         <Shuffle className="w-3.5 h-3.5 shrink-0" />
                         변형 생성 (랜덤 시드)
@@ -3456,7 +3456,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                                 aspectRatio: remixAspectRatio,
                               });
                             }}
-                            className="flex-1 h-8 px-2.5 rounded-xl bg-[#3B9EFF] hover:bg-[#2a8ff0] text-white text-[12px] font-semibold disabled:opacity-45"
+                            className="kora-btn-primary flex-1 h-8 px-2.5 rounded-xl text-[12px] font-semibold disabled:opacity-45"
                           >
                             수정 프롬프트로 생성
                           </button>
@@ -3586,7 +3586,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handleApplyAvatar(selectedItem)}
-                      className="w-full h-9 rounded-xl bg-[#3B9EFF]/15 hover:bg-[#3B9EFF]/25 text-[#3B9EFF] border border-[#3B9EFF]/35 font-semibold flex items-center justify-center gap-1.5"
+                      className="w-full h-9 rounded-xl bg-[var(--kora-accent-soft)] hover:opacity-90 text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)] font-semibold flex items-center justify-center gap-1.5 transition-opacity"
                     >
                       <UserCheck className="w-3.5 h-3.5" />
                       프로필 이미지로 적용
@@ -3629,12 +3629,12 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                   type="button"
                   disabled={detailDownloadState === 'saving'}
                   onClick={() => void handleDownload(selectedItem)}
-                  className={`flex-1 h-9 rounded-xl text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`flex-1 h-9 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                     detailDownloadState === 'done'
-                      ? 'bg-emerald-500 hover:bg-emerald-600'
+                      ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
                       : detailDownloadState === 'saving'
-                        ? 'bg-[#3B9EFF]/75 cursor-not-allowed'
-                        : 'bg-[#3B9EFF] hover:bg-[#2a8ff0]'
+                        ? 'kora-btn-primary opacity-75 cursor-not-allowed'
+                        : 'kora-btn-primary'
                   }`}
                 >
                   {detailDownloadState === 'saving' ? (

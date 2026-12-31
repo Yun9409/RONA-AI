@@ -12,9 +12,12 @@ interface DropletTransitionOverlayProps {
   event: DropletLaunchEvent | null;
 }
 
-export const WAVEFRONT_REVEAL_MS = 440;
-export const WAVEFRONT_EXIT_MS = 220;
-export const DROPLET_RIPPLE_CLEANUP_MS = 720;
+export const WAVEFRONT_REVEAL_MS = 360;
+export const WAVEFRONT_EXIT_MS = 260;
+export const WAVEFRONT_SAFETY_FALLBACK_MS = 650;
+export const DROPLET_RIPPLE_CLEANUP_MS = 680;
+/** GPU-friendly fixed base texture size (<= 512px) expanded exclusively via transform: scale3d() */
+export const DROPLET_BASE_RING_PX = 512;
 
 /**
  * Computes exact wavefront radius from touch coordinates (x, y) to the farthest viewport corner.
@@ -32,22 +35,49 @@ export function computeWavefrontRadius(
   return Math.ceil(Math.hypot(Math.max(safeX, safeW - safeX), Math.max(safeY, safeH - safeY)));
 }
 
-const TRAILING_RINGS = [
-  { delay: '70ms', dur: '520ms', scaleRatio: 0.78, peak: 0.42 },
-  { delay: '145ms', dur: '560ms', scaleRatio: 0.56, peak: 0.26 },
+const GPU_RIPPLE_RINGS = [
+  {
+    id: 'crest',
+    delay: '0ms',
+    dur: '380ms',
+    scaleMultiplier: 1.04,
+    peak: 0.72,
+    gradient: (accent: string) =>
+      `radial-gradient(circle, transparent 88.5%, ${accent}2E 93%, rgba(255,255,255,0.68) 97%, ${accent}4C 99%, transparent 100%)`,
+  },
+  {
+    id: 'mid',
+    delay: '55ms',
+    dur: '460ms',
+    scaleMultiplier: 0.84,
+    peak: 0.44,
+    gradient: (accent: string) =>
+      `radial-gradient(circle, transparent 84%, ${accent}22 90%, rgba(255,255,255,0.44) 95.5%, ${accent}30 98.2%, transparent 100%)`,
+  },
+  {
+    id: 'trail',
+    delay: '115ms',
+    dur: '540ms',
+    scaleMultiplier: 0.62,
+    peak: 0.28,
+    gradient: (accent: string) =>
+      `radial-gradient(circle, transparent 80%, ${accent}18 88%, rgba(255,255,255,0.32) 94.5%, ${accent}24 98%, transparent 100%)`,
+  },
 ] as const;
 
 /**
- * Touch-triggered wavefront liquid ripple overlay synchronized 1:1 with the incoming
- * `.kora-layer-app` circular clip-path wavefront reveal (440ms cubic-bezier(0.22, 1, 0.36, 1)).
+ * 100% GPU-composited touch aurora-glass ripple overlay.
+ * Uses fixed 512px base rings scaled exclusively via transform: scale3d() + opacity
+ * to keep 120fps fluid without giant offscreen texture allocations.
  */
 export const DropletTransitionOverlay: React.FC<DropletTransitionOverlayProps> = ({
   event,
 }) => {
   if (!event) return null;
 
-  const diameter = Math.max(280, Math.round(event.radius * 2));
-  const half = Math.round(diameter / 2);
+  const baseSize = DROPLET_BASE_RING_PX;
+  const half = baseSize / 2;
+  const baseTargetScale = Math.max(1, (event.radius * 2) / baseSize);
 
   return (
     <div
@@ -55,11 +85,11 @@ export const DropletTransitionOverlay: React.FC<DropletTransitionOverlayProps> =
       aria-hidden="true"
       className="fixed inset-0 z-[70] pointer-events-none overflow-hidden contain-strict"
     >
-      {/* Subtle luminous water-veil bridging outgoing Home & incoming screen */}
+      {/* Subtle luminous aurora glass veil bridging outgoing Home & incoming screen */}
       <div
         className="kora-transition-veil absolute inset-0"
         style={{
-          background: `radial-gradient(circle ${Math.round(event.radius * 0.72)}px at ${event.x}px ${event.y}px, ${event.accent}20 0%, rgba(255,255,255,0.06) 46%, transparent 100%)`,
+          background: `radial-gradient(circle ${Math.min(640, Math.round(event.radius * 0.68))}px at ${event.x}px ${event.y}px, ${event.accent}1E 0%, rgba(255,255,255,0.06) 46%, transparent 100%)`,
         }}
       />
 
@@ -70,66 +100,50 @@ export const DropletTransitionOverlay: React.FC<DropletTransitionOverlayProps> =
           transform: `translate3d(${event.x}px, ${event.y}px, 0)`,
         }}
       >
-        {/* 1. Soft Water-Surface Touch Glow Bloom */}
+        {/* 1. Compact Touch Glow Bloom (192px fixed texture -> scale3d) */}
         <div className="kora-touch-shimmer-scale absolute -left-24 -top-24 w-48 h-48 rounded-full">
           <div
             className="kora-touch-shimmer-fade w-full h-full rounded-full"
             style={{
-              background: `radial-gradient(circle, rgba(255,255,255,0.34) 0%, ${event.accent}28 38%, transparent 74%)`,
+              background: `radial-gradient(circle, rgba(255,255,255,0.36) 0%, ${event.accent}2A 38%, transparent 74%)`,
             }}
           />
         </div>
 
-        {/* 2. Leading Wavefront Crest Ring — synced 1:1 with clip-path circle(0 -> R) in 440ms */}
-        <div
-          className="kora-wavefront-lead-scale absolute rounded-full"
-          style={
-            {
-              left: -half,
-              top: -half,
-              width: diameter,
-              height: diameter,
-            } as React.CSSProperties
-          }
-        >
-          <div
-            className="kora-wavefront-lead-fade w-full h-full rounded-full"
-            style={{
-              background: `radial-gradient(circle, transparent 92.5%, ${event.accent}26 95.5%, rgba(255,255,255,0.62) 98.2%, ${event.accent}44 99.4%, transparent 100%)`,
-            }}
-          />
-        </div>
-
-        {/* 3. Two Feathered Trailing Concentric Liquid Ripples */}
-        {TRAILING_RINGS.map((ring, idx) => (
-          <div
-            key={idx}
-            className="kora-ripple-ring-scale absolute rounded-full"
-            style={
-              {
-                left: -half,
-                top: -half,
-                width: diameter,
-                height: diameter,
-                '--ring-delay': ring.delay,
-                '--ring-dur': ring.dur,
-                '--ring-end': ring.scaleRatio,
-              } as React.CSSProperties
-            }
-          >
+        {/* 2. Three High-Definition Fixed 512px GPU Radial Rings scaled via scale3d(0.1 -> targetScale) */}
+        {GPU_RIPPLE_RINGS.map((ring) => {
+          const targetScale = Number((baseTargetScale * ring.scaleMultiplier).toFixed(3));
+          return (
             <div
-              className="kora-ripple-ring-fade w-full h-full rounded-full"
+              key={ring.id}
+              data-gpu-ring={ring.id}
+              className="kora-ripple-ring-scale absolute rounded-full"
               style={
                 {
+                  left: -half,
+                  top: -half,
+                  width: baseSize,
+                  height: baseSize,
                   '--ring-delay': ring.delay,
                   '--ring-dur': ring.dur,
-                  '--ring-peak': ring.peak,
-                  background: `radial-gradient(circle, transparent 86%, ${event.accent}1A 91%, rgba(255,255,255,0.40) 95.5%, ${event.accent}28 98%, transparent 100%)`,
+                  '--ring-target-scale': targetScale,
                 } as React.CSSProperties
               }
-            />
-          </div>
-        ))}
+            >
+              <div
+                className="kora-ripple-ring-fade w-full h-full rounded-full"
+                style={
+                  {
+                    '--ring-delay': ring.delay,
+                    '--ring-dur': ring.dur,
+                    '--ring-peak': ring.peak,
+                    background: ring.gradient(event.accent),
+                  } as React.CSSProperties
+                }
+              />
+            </div>
+          );
+        })}
       </div>
     </div>
   );

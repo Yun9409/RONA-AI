@@ -338,20 +338,13 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                 }`}
               >
                 {/* Collapsed Slim Header */}
-                <div
-                  role="button"
-                  tabIndex={0}
-                  aria-expanded={isExpanded}
-                  onClick={() => toggleExpanded(entry.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      toggleExpanded(entry.id);
-                    }
-                  }}
-                  className="px-3.5 py-3 flex items-center justify-between gap-2.5 cursor-pointer select-none"
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
+                <div className="px-3.5 py-3 flex items-center justify-between gap-2.5 select-none">
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleExpanded(entry.id)}
+                    className="min-w-0 flex-1 space-y-1 text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] rounded-lg"
+                  >
                     <div className="flex items-center gap-1.5 min-w-0">
                       <ChevronDown
                         className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
@@ -375,7 +368,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
 
                     <div className="flex items-center gap-1 pl-5 overflow-hidden">
                       {previewKeys.length === 0 ? (
-                        <span className="text-[12px] text-slate-400 dark:text-[#9AA0A6] truncate">
+                        <span className="text-[12px] text-slate-500 dark:text-[#9AA0A6] truncate">
                           {entry.content
                             ? entry.content.slice(0, 48)
                             : '키워드·내용 미입력'}
@@ -391,19 +384,19 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                             </span>
                           ))}
                           {extraKeyCount > 0 && (
-                            <span className="text-[12px] text-slate-400 shrink-0">
+                            <span className="text-[12px] text-slate-500 dark:text-slate-400 shrink-0">
                               +{extraKeyCount}
                             </span>
                           )}
                           {aliasCount > 0 && (
-                            <span className="text-[12px] text-slate-400 shrink-0">
+                            <span className="text-[12px] text-slate-500 dark:text-slate-400 shrink-0">
                               · 별칭 {aliasCount}
                             </span>
                           )}
                         </>
                       )}
                     </div>
-                  </div>
+                  </button>
 
                   {/* Material 3 Active Toggle */}
                   <button
@@ -412,10 +405,7 @@ export const WorkshopLorebookList: React.FC<WorkshopLorebookListProps> = ({
                     aria-checked={entry.enabled}
                     aria-label={`${entry.name || '항목'} 활성화 전환`}
                     data-checked={entry.enabled ? 'true' : 'false'}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onUpdateEntry(entry.id, { enabled: !entry.enabled });
-                    }}
+                    onClick={() => onUpdateEntry(entry.id, { enabled: !entry.enabled })}
                     className="kora-toggle shrink-0"
                   >
                     <span

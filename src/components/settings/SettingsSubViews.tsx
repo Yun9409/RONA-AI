@@ -77,6 +77,7 @@ const ToggleRow: React.FC<{
     type="button"
     role="switch"
     aria-checked={checked}
+    aria-label={label}
     data-testid={testId}
     onClick={() => onChange(!checked)}
     className="w-full min-h-[48px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
@@ -624,6 +625,7 @@ export const ChatStyleSettingsView: React.FC<{
                 </div>
                 <input
                   type="range"
+                  aria-label="채팅 글자 크기"
                   min={12}
                   max={22}
                   step={1}
@@ -641,6 +643,7 @@ export const ChatStyleSettingsView: React.FC<{
                 </div>
                 <input
                   type="range"
+                  aria-label="채팅 줄 간격"
                   min={1.3}
                   max={2.1}
                   step={0.05}
@@ -1196,6 +1199,7 @@ export const DataBackupUpdateSettingsView: React.FC<{
             <input
               ref={backupInputRef}
               type="file"
+              aria-label="백업 파일 선택"
               accept=".json,application/json"
               className="hidden"
               onChange={async (e) => {

@@ -259,23 +259,28 @@ const CompactNumberRow: React.FC<CompactNumberRowProps> = ({
   openHelpId,
   onToggleHelp,
   onChange,
-}) => (
-  <div className="min-h-[46px] px-3.5 py-2 flex items-center justify-between gap-3">
-    <HelpLabel id={id} label={label} helpText={help} openHelpId={openHelpId} onToggleHelp={onToggleHelp} />
-    <input
-      type="number"
-      step={step}
-      min={min}
-      max={max}
-      value={Number.isFinite(value) ? value : 0}
-      onChange={(e) => {
-        const num = Number(e.target.value);
-        if (Number.isFinite(num)) onChange(num);
-      }}
-      className="kora-input w-24 h-8 px-2.5 rounded-lg text-right text-xs font-semibold tabular-nums shrink-0"
-    />
-  </div>
-);
+}) => {
+  const inputId = `adv-num-${id}`;
+  return (
+    <div className="min-h-[46px] px-3.5 py-2 flex items-center justify-between gap-3">
+      <HelpLabel id={id} label={label} helpText={help} openHelpId={openHelpId} onToggleHelp={onToggleHelp} />
+      <input
+        id={inputId}
+        type="number"
+        aria-label={label}
+        step={step}
+        min={min}
+        max={max}
+        value={Number.isFinite(value) ? value : 0}
+        onChange={(e) => {
+          const num = Number(e.target.value);
+          if (Number.isFinite(num)) onChange(num);
+        }}
+        className="kora-input w-24 h-8 px-2.5 rounded-lg text-right text-xs font-semibold tabular-nums shrink-0"
+      />
+    </div>
+  );
+};
 
 interface CompactToggleRowProps {
   id: string;
@@ -302,6 +307,7 @@ const CompactToggleRow: React.FC<CompactToggleRowProps> = ({
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={label}
       onClick={() => onChange(!checked)}
       className={`relative inline-flex h-[22px] w-10 shrink-0 items-center rounded-full transition-colors ${
         checked ? 'bg-[var(--kora-accent)]' : 'bg-black/15 dark:bg-white/15'
@@ -1039,10 +1045,12 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                     </select>
                   </div>
                   <div className="px-3.5 py-2.5 space-y-1.5">
-                    <label className="block text-xs font-medium text-[var(--kora-text-secondary)]">
+                    <label htmlFor="adv-llama-extra-args" className="block text-xs font-medium text-[var(--kora-text-secondary)]">
                       추가 실행 인자 (llama.cpp)
                     </label>
                     <input
+                      id="adv-llama-extra-args"
+                      aria-label="추가 실행 인자"
                       type="text"
                       value={settings.llamaExtraArgs || ''}
                       onChange={(e) => onUpdateSettings({ llamaExtraArgs: e.target.value })}
@@ -1087,6 +1095,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                       컨텍스트 초과 정리
                     </span>
                     <select
+                      aria-label="컨텍스트 초과 정리"
                       value={settings.contextOverflowStrategy || 'smart_trim'}
                       onChange={(e) =>
                         onUpdateSettings({
@@ -1105,6 +1114,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                       대화 템플릿
                     </span>
                     <select
+                      aria-label="대화 템플릿"
                       value={settings.chatTemplateMode || 'auto'}
                       onChange={(e) =>
                         onUpdateSettings({
@@ -1466,10 +1476,12 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
 
                   <div className="px-3.5 py-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div className="space-y-1">
-                      <label className="block text-xs font-medium text-[var(--kora-text-secondary)]">
+                      <label htmlFor="adv-local-upscaler" className="block text-xs font-medium text-[var(--kora-text-secondary)]">
                         로컬 업스케일러 경로 / 모델명
                       </label>
                       <input
+                        id="adv-local-upscaler"
+                        aria-label="로컬 업스케일러 경로 및 모델명"
                         type="text"
                         value={hiresFix.upscalerModel || ''}
                         onChange={(e) =>
@@ -1482,10 +1494,12 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="block text-xs font-medium text-[var(--kora-text-secondary)]">
+                      <label htmlFor="adv-pc-upscaler" className="block text-xs font-medium text-[var(--kora-text-secondary)]">
                         PC 서버 업스케일러 모델
                       </label>
                       <input
+                        id="adv-pc-upscaler"
+                        aria-label="PC 서버 업스케일러 모델"
                         type="text"
                         value={settings.pcServerSdUpscalerModel || ''}
                         onChange={(e) =>
@@ -1667,10 +1681,12 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                   </div>
 
                   <div className="px-3.5 py-2.5 space-y-1.5">
-                    <label className="block text-xs font-medium text-[var(--kora-text-secondary)]">
+                    <label htmlFor="adv-default-negative-prompt" className="block text-xs font-medium text-[var(--kora-text-secondary)]">
                       기본 Negative 프롬프트
                     </label>
                     <textarea
+                      id="adv-default-negative-prompt"
+                      aria-label="기본 Negative 프롬프트"
                       rows={2}
                       value={settings.imgNegativePrompt || ''}
                       onChange={(e) => onUpdateSettings({ imgNegativePrompt: e.target.value })}
@@ -1891,6 +1907,7 @@ export const AdvancedCompactSettingsView: React.FC<AdvancedCompactSettingsViewPr
                   <div className="flex gap-2">
                     <input
                       type="text"
+                      aria-label="새 샘플링 프리셋 이름"
                       value={newPresetName}
                       onChange={(e) => setNewPresetName(e.target.value)}
                       placeholder="현재 수치로 저장할 프리셋 이름"

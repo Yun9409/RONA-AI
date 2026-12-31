@@ -4624,58 +4624,50 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             return (
               <div
                 key={card.id}
-                onClick={() => {
-                  onSelectChar(card.id);
-                  setCharDrawerOpen(false);
-                }}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    onSelectChar(card.id);
-                    setCharDrawerOpen(false);
-                  }
-                }}
-                className={`group flex items-start gap-3 p-2.5 rounded-xl cursor-pointer transition-all border ${
+                className={`group flex items-start gap-2 p-2.5 rounded-xl transition-all border ${
                   isSelected
                     ? 'bg-[#3B9EFF]/12 border-[#3B9EFF]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
                     : 'bg-transparent border-transparent hover:bg-white/45 dark:hover:bg-white/[0.05] hover:border-slate-200/60 dark:hover:border-white/[0.08]'
                 }`}
               >
-                <CharacterAvatar
-                  src={card.avatar}
-                  charId={card.id}
-                  fallbackLabel={card.name}
-                  alt={card.name}
-                  position={card.avatarPosition}
-                  className="kora-glass-tile w-12 h-12 rounded-xl shrink-0"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectChar(card.id);
+                    setCharDrawerOpen(false);
+                  }}
+                  className="flex items-start gap-3 min-w-0 flex-1 text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] rounded-lg"
+                >
+                  <CharacterAvatar
+                    src={card.avatar}
+                    charId={card.id}
+                    fallbackLabel={card.name}
+                    alt={card.name}
+                    position={card.avatarPosition}
+                    className="kora-glass-tile w-12 h-12 rounded-xl shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                       {card.name}
                     </p>
-                    {characters.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteCharacter(card.id);
-                        }}
-                        className="opacity-60 sm:opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-rose-500 transition-opacity shrink-0"
-                        aria-label="캐릭터 삭제"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {card.subtitle}
+                    </p>
+                    <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 mt-1 truncate tabular-nums">
+                      채팅 {chatCount} · 로어북 {card.lorebook.length} · 정규식 {card.regexScripts.length}
+                    </p>
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                    {card.subtitle}
-                  </p>
-                  <p className="text-[12px] font-mono text-slate-400 dark:text-slate-500 mt-1 truncate tabular-nums">
-                    채팅 {chatCount} · 로어북 {card.lorebook.length} · 정규식 {card.regexScripts.length}
-                  </p>
-                </div>
+                </button>
+                {characters.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteCharacter(card.id)}
+                    className="opacity-60 sm:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1.5 text-slate-400 hover:text-rose-500 transition-opacity shrink-0"
+                    aria-label="캐릭터 삭제"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             );
           })}
@@ -5768,46 +5760,38 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 return (
                   <div
                     key={sess.id}
-                    onClick={() => {
-                      onSelectSession(activeChar.id, sess.id);
-                      setSessionsModalOpen(false);
-                    }}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        onSelectSession(activeChar.id, sess.id);
-                        setSessionsModalOpen(false);
-                      }
-                    }}
-                    className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start justify-between gap-3 ${
+                    className={`p-3.5 rounded-xl border transition-all flex items-start justify-between gap-3 ${
                       isCurr
                         ? 'bg-[#3B9EFF]/12 border-[#3B9EFF]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
                         : 'kora-glass-tile hover:border-[#3B9EFF]/45'
                     }`}
                   >
-                    <div className="min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectSession(activeChar.id, sess.id);
+                        setSessionsModalOpen(false);
+                      }}
+                      className="min-w-0 flex-1 text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] rounded-lg"
+                    >
                       <div className="flex items-center gap-2">
                         <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                           {sess.name}
                         </p>
-                        <span className="text-[12px] font-mono text-slate-400 tabular-nums shrink-0">
+                        <span className="text-[12px] font-mono text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
                           {sess.messages.length}턴
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-1">
                         {lastPreview}
                       </p>
-                      <p className="text-[12px] font-mono text-slate-400 mt-1">
+                      <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 mt-1">
                         최근 수정: {formatSessionUpdatedAt(sess.updatedAt)}
                       </p>
-                    </div>
+                    </button>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteSession(sess.id);
-                      }}
+                      onClick={() => handleDeleteSession(sess.id)}
                       className="p-2 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 shrink-0"
                       aria-label="채팅방 삭제"
                     >
@@ -6273,79 +6257,66 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       return (
                         <div
                           key={p.id}
-                          onClick={() => {
-                            onSelectPersona(p.id);
-                            onUpdateSettings({ userPersonaName: p.name });
-                          }}
-                          role="button"
-                          tabIndex={0}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              onSelectPersona(p.id);
-                              onUpdateSettings({ userPersonaName: p.name });
-                            }
-                          }}
-                          className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                          className={`p-3.5 rounded-xl border transition-all flex items-start justify-between gap-2 ${
                             selected
                               ? 'bg-[#3B9EFF]/12 border-[#3B9EFF]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
                               : 'kora-glass-tile hover:border-[#3B9EFF]/45'
                           }`}
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-2 text-xs">
-                                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                                  {p.name}
-                                </p>
-                                {p.memo && (
-                                  <>
-                                    <span aria-hidden="true" className="text-slate-400">
-                                      ·
-                                    </span>
-                                    <span className="text-[#1A7FE8] dark:text-[#6CB8FF]">{p.memo}</span>
-                                  </>
-                                )}
-                                {selected && (
-                                  <>
-                                    <span aria-hidden="true" className="text-slate-400">
-                                      ·
-                                    </span>
-                                    <span className="text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-0.5">
-                                      <Check className="w-3 h-3" /> 사용 중
-                                    </span>
-                                  </>
-                                )}
-                              </div>
-                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 line-clamp-2">
-                                {p.description || '(LLM 전달 내용 없음 — 이름만 전달됨)'}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectPersona(p.id);
+                              onUpdateSettings({ userPersonaName: p.name });
+                            }}
+                            className="min-w-0 flex-1 text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] rounded-lg"
+                          >
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                {p.name}
                               </p>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openEditPersonaForm(p);
-                                }}
-                                className="p-1.5 rounded-lg text-slate-500 hover:text-[#3B9EFF] hover:bg-white/50 dark:hover:bg-white/[0.08]"
-                                aria-label="페르소나 수정"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                              </button>
-                              {personas.length > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onDeletePersona(p.id);
-                                  }}
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10"
-                                  aria-label="페르소나 삭제"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                              {p.memo && (
+                                <>
+                                  <span aria-hidden="true" className="text-slate-400">
+                                    ·
+                                  </span>
+                                  <span className="text-[#1A7FE8] dark:text-[#6CB8FF]">{p.memo}</span>
+                                </>
+                              )}
+                              {selected && (
+                                <>
+                                  <span aria-hidden="true" className="text-slate-400">
+                                    ·
+                                  </span>
+                                  <span className="text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-0.5">
+                                    <Check className="w-3 h-3" /> 사용 중
+                                  </span>
+                                </>
                               )}
                             </div>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 line-clamp-2">
+                              {p.description || '(LLM 전달 내용 없음 — 이름만 전달됨)'}
+                            </p>
+                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openEditPersonaForm(p)}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-[#3B9EFF] hover:bg-white/50 dark:hover:bg-white/[0.08]"
+                              aria-label="페르소나 수정"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            {personas.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => onDeletePersona(p.id)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10"
+                                aria-label="페르소나 삭제"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </div>
                       );

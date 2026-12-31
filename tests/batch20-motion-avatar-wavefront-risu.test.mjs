@@ -7,8 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { isUnhydratedOrInvalidAvatarSrc } from '../src/components/CharacterAvatar.tsx';
 import {
   computeWavefrontRadius,
+  DROPLET_BASE_RING_PX,
   WAVEFRONT_EXIT_MS,
   WAVEFRONT_REVEAL_MS,
+  WAVEFRONT_SAFETY_FALLBACK_MS,
 } from '../src/components/DropletTransitionOverlay.tsx';
 import { shouldMarkRisuOtaUpdateAvailable } from '../src/utils/componentUpdater.ts';
 import {
@@ -24,14 +26,17 @@ function readNorm(relPath) {
   return readFileSync(path.join(ROOT, relPath), 'utf8').replace(/\r\n/g, '\n');
 }
 
-describe('Batch 20: RONA 12-motion system, wavefront reveal, resilient avatars, RisuAI ghost update guard & Batch 19 QA fixes', () => {
-  it('1) Batch 19 QA fixes: bumps RONA-AI to v1.0.405/505, raises switch buttons to min-h-[44px], and removes remaining parentheses', () => {
+describe('Batch 20 & 20-Fix: GPU 120fps aurora glass transitions, parallel local scan, QA accessibility fixes & RisuAI ghost update guard', () => {
+  it('1) Bumps RONA-AI to v1.0.406/506, preserves protected artifacts & keeps Batch 19 switch/copy guards', () => {
     const pkg = JSON.parse(readNorm('package.json'));
-    assert.equal(pkg.version, '1.0.405');
+    const lockPkg = JSON.parse(readNorm('package-lock.json'));
+    assert.equal(pkg.version, '1.0.406');
+    assert.equal(lockPkg.version, '1.0.406');
+    assert.equal(lockPkg.packages[''].version, '1.0.406');
 
     const gradle = readNorm('android/app/build.gradle');
-    assert.match(gradle, /koraVersionCode'\)\s*\?:\s*'505'/);
-    assert.match(gradle, /koraVersionName'\)\s*\?:\s*'1\.0\.405'/);
+    assert.match(gradle, /koraVersionCode'\)\s*\?:\s*'506'/);
+    assert.match(gradle, /koraVersionName'\)\s*\?:\s*'1\.0\.406'/);
 
     // Protected artifacts unchanged
     const lock = JSON.parse(readNorm('rona-artifacts.lock.json'));
@@ -104,9 +109,11 @@ describe('Batch 20: RONA 12-motion system, wavefront reveal, resilient avatars, 
     assert.ok(home.includes('charId={row.charId}'));
   });
 
-  it('3) Touch wavefront screen transition computes farthest-corner radius, syncs 440ms clip-path reveal & clears clip-path on settle', () => {
-    assert.equal(WAVEFRONT_REVEAL_MS, 440);
-    assert.equal(WAVEFRONT_EXIT_MS, 220);
+  it('3) GPU 120fps aurora glass transition removes clip-path & opaque layer bg, uses double-rAF + onAnimationEnd & fixed <=512px scale3d rings', () => {
+    assert.equal(WAVEFRONT_REVEAL_MS, 360);
+    assert.equal(WAVEFRONT_EXIT_MS, 260);
+    assert.equal(WAVEFRONT_SAFETY_FALLBACK_MS, 650);
+    assert.ok(DROPLET_BASE_RING_PX <= 512 && DROPLET_BASE_RING_PX > 0);
 
     // Top-left tap on 400x800 viewport -> farthest corner is (400, 800)
     const rCorner = computeWavefrontRadius(0, 0, 400, 800);
@@ -116,26 +123,135 @@ describe('Batch 20: RONA 12-motion system, wavefront reveal, resilient avatars, 
     const rCenter = computeWavefrontRadius(200, 400, 400, 800);
     assert.equal(rCenter, Math.ceil(Math.hypot(200, 400)));
 
+    const overlaySrc = readNorm('src/components/DropletTransitionOverlay.tsx');
+    assert.ok(overlaySrc.includes('DROPLET_BASE_RING_PX = 512'));
+    assert.ok(overlaySrc.includes('GPU_RIPPLE_RINGS'));
+    assert.ok(overlaySrc.includes('--ring-target-scale'));
+    assert.equal(overlaySrc.includes('Math.round(event.radius * 2)'), false);
+
     const css = readNorm('src/index.css');
-    assert.ok(css.includes('@keyframes koraWavefrontReveal'));
-    assert.ok(css.includes('clip-path: circle(0px at var(--ripple-x, 50%) var(--ripple-y, 50%))'));
-    assert.ok(css.includes('clip-path: circle(var(--ripple-r, 140vmax) at var(--ripple-x, 50%) var(--ripple-y, 50%))'));
-    assert.ok(css.includes('440ms cubic-bezier(0.22, 1, 0.36, 1)'));
-    assert.ok(css.includes('scale3d(0.975, 0.975, 1)'));
-    assert.ok(css.includes('.kora-layer-app[data-wavefront="settled"]'));
-    assert.ok(css.includes('clip-path: none !important;'));
-    assert.ok(css.includes('koraWavefrontExit 220ms cubic-bezier(0.22, 1, 0.36, 1)'));
+    assert.equal(css.includes('@keyframes koraWavefrontReveal'), false);
+    assert.equal(css.includes('clip-path: circle('), false);
+
+    // Extract .kora-layer-app base rule and verify zero clip-path / opaque background-color
+    const layerAppMatch = css.match(/\.kora-layer-app\s*\{[^}]*\}/);
+    assert.ok(layerAppMatch, '.kora-layer-app rule must exist');
+    assert.equal(layerAppMatch[0].includes('background-color'), false);
+    assert.equal(layerAppMatch[0].includes('clip-path'), false);
+    assert.ok(layerAppMatch[0].includes('contain: layout style'));
+
+    // Verify transform/opacity GPU transitions, spring linear() curve & reduced-motion guard
+    assert.ok(css.includes('@supports (animation-timing-function: linear(0, 1))'));
+    assert.ok(css.includes('@keyframes koraAuroraGlassEnter'));
+    assert.ok(css.includes('scale3d(0.86, 0.86, 1)'));
+    assert.ok(css.includes('koraAuroraGlassEnter 360ms'));
+    assert.ok(css.includes('@keyframes koraAuroraGlassExit'));
+    assert.ok(css.includes('scale3d(0.92, 0.92, 1)'));
+    assert.ok(css.includes('koraAuroraGlassExit 260ms'));
+    assert.ok(css.includes('scale3d(0.94, 0.94, 1)'));
+    assert.ok(css.includes('opacity: 0.45'));
+    assert.ok(css.includes('@keyframes koraHomeReturnSpring'));
+    assert.ok(css.includes('@keyframes koraModalSpringIn'));
+    assert.ok(css.includes('@keyframes koraSheetSpringIn'));
+    assert.ok(css.includes('scale3d(0.1, 0.1, 1)'));
+    assert.ok(css.includes('@media (prefers-reduced-motion: reduce)'));
 
     const appSrc = readNorm('src/App.tsx');
     assert.ok(appSrc.includes("'--ripple-x'"));
     assert.ok(appSrc.includes("'--ripple-y'"));
-    assert.ok(appSrc.includes("'--ripple-r'"));
+    assert.ok(appSrc.includes("phase: 'preparing'"));
+    assert.ok(appSrc.includes("phase: 'entering'"));
     assert.ok(appSrc.includes("phase: 'settled'"));
     assert.ok(appSrc.includes("phase: 'exiting'"));
+    assert.ok(appSrc.includes('onAnimationEnd={handleAnimationEnd}'));
+    assert.ok(appSrc.includes('WAVEFRONT_SAFETY_FALLBACK_MS'));
+    assert.ok(appSrc.includes('window.requestAnimationFrame'));
     assert.ok(appSrc.includes('kora-layer-home-receding'));
+    assert.ok(appSrc.includes('kora-layer-home-returning'));
+    assert.equal(appSrc.includes("clipPath: 'none'"), false);
   });
 
-  it('4) Global 12-motion CSS tokens, MotionPrimitives exports, reduced-motion guards, haptics & scanning skeletons are wired', () => {
+  it('4) ModelHubManageTab separates localRefreshing & pcRescanning with Promise.allSettled parallel scan, and pcServerClient removes timeout parentheses', () => {
+    const manageTab = readNorm('src/components/ModelHubManageTab.tsx');
+    assert.ok(manageTab.includes('const [localRefreshing, setLocalRefreshing] = useState(false);'));
+    assert.ok(manageTab.includes('const refreshLocalVault = useCallback('));
+    assert.ok(manageTab.includes('await Promise.allSettled(tasks);'));
+    assert.ok(manageTab.includes('data-testid="model-size-skeleton"'));
+    assert.ok(manageTab.includes("item.isolation === 'pc_server' ? pcRescanning : localRefreshing"));
+    assert.ok(manageTab.includes("'용량 미상'"));
+
+    // refreshAll must NOT serially await refreshPcModels(false) before local vault scan
+    const refreshAllStart = manageTab.indexOf('const refreshAll = useCallback(');
+    const refreshAllEnd = manageTab.indexOf('useEffect(() => {', refreshAllStart);
+    assert.ok(refreshAllStart > 0 && refreshAllEnd > refreshAllStart);
+    const refreshAllBody = manageTab.slice(refreshAllStart, refreshAllEnd);
+    assert.equal(refreshAllBody.includes('await refreshPcModels(false)'), false);
+    assert.ok(refreshAllBody.includes('Promise.allSettled'));
+
+    // refreshPcModels must NEVER touch localRefreshing
+    const refreshPcStart = manageTab.indexOf('const refreshPcModels = useCallback(');
+    const refreshPcEnd = manageTab.indexOf('const refreshLocalVault = useCallback(', refreshPcStart);
+    assert.ok(refreshPcStart > 0 && refreshPcEnd > refreshPcStart);
+    const refreshPcBody = manageTab.slice(refreshPcStart, refreshPcEnd);
+    assert.equal(refreshPcBody.includes('setLocalRefreshing'), false);
+
+    // pcServerClient timeout copy has no parenthetical explanation
+    const pcClient = readNorm('src/utils/pcServerClient.ts');
+    assert.ok(
+      pcClient.includes(
+        'PC 서버 응답 시간이 초과되었습니다. 네트워크 상태나 방화벽 설정을 확인한 뒤 잠시 후 다시 시도해 주세요.'
+      )
+    );
+    assert.equal(
+      pcClient.includes('PC 서버 응답 시간이 초과되었습니다(서버 처리 지연 또는 방화벽·네트워크 지연)'),
+      false
+    );
+  });
+
+  it('5) Resolves Batch 20 QA warnings: settings a11y labels, zero nested-interactive, gallery WCAG AA buttons & removes unused fetchUpstreamHead', () => {
+    // AdvancedCompactSettingsView & SettingsSubViews a11y labels
+    const advSettings = readNorm('src/components/settings/AdvancedCompactSettingsView.tsx');
+    assert.ok(advSettings.includes('aria-label={label}'));
+    assert.ok(advSettings.includes('id={inputId}'));
+    assert.ok(advSettings.includes('aria-label="컨텍스트 초과 정리"'));
+    assert.ok(advSettings.includes('aria-label="대화 템플릿"'));
+
+    const subViews = readNorm('src/components/settings/SettingsSubViews.tsx');
+    assert.ok(subViews.includes('aria-label={label}'));
+    assert.ok(subViews.includes('aria-label="채팅 글자 크기"'));
+    assert.ok(subViews.includes('aria-label="채팅 줄 간격"'));
+
+    // Zero role="button" containers nesting <button> across PersonasView, ChatWorkspace, WorkshopLorebookList & LtmConstellationView
+    for (const rel of [
+      'src/components/PersonasView.tsx',
+      'src/components/ChatWorkspace.tsx',
+      'src/components/CharacterWorkshopView.tsx',
+      'src/components/WorkshopLorebookList.tsx',
+      'src/components/LtmConstellationView.tsx',
+    ]) {
+      const src = readNorm(rel);
+      assert.equal(
+        src.includes('role="button"'),
+        false,
+        `${rel} must not contain nested role="button" containers`
+      );
+    }
+
+    // UnifiedGalleryView replaces low-contrast bg-[#3B9EFF] text-white buttons with .kora-btn-primary
+    const gallery = readNorm('src/components/UnifiedGalleryView.tsx');
+    assert.equal(gallery.includes('bg-[#3B9EFF] hover:bg-[#2a8ff0] text-white'), false);
+    assert.equal(gallery.includes('bg-[#3B9EFF] hover:bg-[#2a8ff0]'), false);
+    const webUiIdx = gallery.indexOf('WebUI 열기');
+    assert.ok(webUiIdx > 0);
+    const webUiWindow = gallery.slice(Math.max(0, webUiIdx - 260), webUiIdx + 40);
+    assert.ok(webUiWindow.includes('kora-btn-primary'));
+
+    // Unused fetchUpstreamHead removed from componentUpdater.ts
+    const updater = readNorm('src/utils/componentUpdater.ts');
+    assert.equal(updater.includes('fetchUpstreamHead'), false);
+  });
+
+  it('6) Global 12-motion CSS tokens, MotionPrimitives exports, reduced-motion guards, haptics & loading skeletons remain wired', () => {
     const css = readNorm('src/index.css');
     assert.ok(css.includes('--rona-ease-out: cubic-bezier(0.22, 1, 0.36, 1)'));
     assert.ok(css.includes('--rona-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1)'));
@@ -164,12 +280,6 @@ describe('Batch 20: RONA 12-motion system, wavefront reveal, resilient avatars, 
     assert.equal(triggerLightHaptic(10), false);
     assert.equal(triggerSuccessHaptic(14), false);
 
-    // ModelHubManageTab shows shimmer skeleton while scanning sizeBytes === 0, falling back to 용량 미상 only after scan
-    const manageTab = readNorm('src/components/ModelHubManageTab.tsx');
-    assert.ok(manageTab.includes('refreshing || pcRescanning'));
-    assert.ok(manageTab.includes('data-testid="model-size-skeleton"'));
-    assert.ok(manageTab.includes("'용량 미상'"));
-
     // ModelHubPanel removes raw /api/models/ path and plain README/Civitai loading strings
     const hub = readNorm('src/components/ModelHubPanel.tsx');
     assert.equal(hub.includes('/api/models/{repo.repoId} 파일 목록 및 용량 조회 중'), false);
@@ -187,8 +297,7 @@ describe('Batch 20: RONA 12-motion system, wavefront reveal, resilient avatars, 
     assert.equal(readNorm('src/components/UnifiedGalleryPickerModal.tsx').includes('통합 갤러리를 불러오는 중...'), false);
   });
 
-  it('5) RisuAI ghost update guard blocks c39132e -> c39132e updates when only builtAt changes without bundle hash diff', () => {
-    // Same commit SHA, newer CI builtAt, no bundle hashes -> MUST NOT report update available
+  it('7) RisuAI ghost update guard blocks c39132e -> c39132e updates when only builtAt changes without bundle hash diff', () => {
     assert.equal(
       shouldMarkRisuOtaUpdateAvailable({
         supportsRisuOta: true,
@@ -201,7 +310,6 @@ describe('Batch 20: RONA 12-motion system, wavefront reveal, resilient avatars, 
       false
     );
 
-    // Same commit SHA, identical bundle hash, newer builtAt -> MUST NOT report update available
     assert.equal(
       shouldMarkRisuOtaUpdateAvailable({
         supportsRisuOta: true,
@@ -216,7 +324,6 @@ describe('Batch 20: RONA 12-motion system, wavefront reveal, resilient avatars, 
       false
     );
 
-    // Same commit SHA, ONLY remote bundle hash present (local missing) -> MUST NOT report ghost update
     assert.equal(
       shouldMarkRisuOtaUpdateAvailable({
         supportsRisuOta: true,
@@ -231,7 +338,6 @@ describe('Batch 20: RONA 12-motion system, wavefront reveal, resilient avatars, 
       false
     );
 
-    // Same commit SHA, BOTH bundle hashes present and DIFFERENT -> genuine rebuild update
     assert.equal(
       shouldMarkRisuOtaUpdateAvailable({
         supportsRisuOta: true,
@@ -246,7 +352,6 @@ describe('Batch 20: RONA 12-motion system, wavefront reveal, resilient avatars, 
       true
     );
 
-    // Different commit SHA, newer builtAt -> genuine update available
     assert.equal(
       shouldMarkRisuOtaUpdateAvailable({
         supportsRisuOta: true,
@@ -259,7 +364,6 @@ describe('Batch 20: RONA 12-motion system, wavefront reveal, resilient avatars, 
       true
     );
 
-    // Different commit SHA, older remote builtAt -> blocked by downgrade guard
     assert.equal(
       shouldMarkRisuOtaUpdateAvailable({
         supportsRisuOta: true,

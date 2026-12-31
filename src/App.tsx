@@ -49,7 +49,7 @@ import {
   DROPLET_RIPPLE_CLEANUP_MS,
   DropletTransitionOverlay,
   WAVEFRONT_EXIT_MS,
-  WAVEFRONT_REVEAL_MS,
+  WAVEFRONT_SAFETY_FALLBACK_MS,
   type DropletLaunchEvent,
 } from './components/DropletTransitionOverlay';
 import { AnimatedCheckmark, SkeletonRowList } from './components/MotionPrimitives';
@@ -704,16 +704,23 @@ interface WavefrontTransitionState {
   x: number;
   y: number;
   radius: number;
-  phase: 'entering' | 'settled' | 'exiting';
+  phase: 'preparing' | 'entering' | 'settled' | 'exiting';
 }
 
-const WavefrontTransitionContext = createContext<WavefrontTransitionState | null>(null);
+interface WavefrontTransitionContextValue {
+  state: WavefrontTransitionState | null;
+  completeEnter: (id: number) => void;
+  completeExit: (id: number) => void;
+}
+
+const WavefrontTransitionContext = createContext<WavefrontTransitionContextValue | null>(null);
 
 const KeepAliveTabLayer: React.FC<{ active: boolean; children: React.ReactNode }> = ({
   active,
   children,
 }) => {
-  const wavefront = useContext(WavefrontTransitionContext);
+  const wavefrontCtx = useContext(WavefrontTransitionContext);
+  const wavefront = wavefrontCtx?.state ?? null;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const scrollMapRef = useRef<Map<HTMLElement, { top: number; left: number }>>(new Map());
   const activeRef = useRef<boolean>(active);
@@ -769,14 +776,36 @@ const KeepAliveTabLayer: React.FC<{ active: boolean; children: React.ReactNode }
         window.clearTimeout(exitTimerRef.current);
       }
       if (typeof window !== 'undefined') {
+        // Safety fallback only; normal completion is driven by onAnimationEnd
         exitTimerRef.current = window.setTimeout(() => {
           exitTimerRef.current = null;
           setExitingLocal(false);
-        }, WAVEFRONT_EXIT_MS);
+        }, WAVEFRONT_EXIT_MS + 140);
       }
     }
     prevActiveRef.current = active;
   }, [active, wavefront?.phase]);
+
+  const handleAnimationEnd = useCallback(
+    (e: React.AnimationEvent<HTMLDivElement>) => {
+      if (e.target !== e.currentTarget) return;
+      if (exitingLocal) {
+        if (exitTimerRef.current !== null && typeof window !== 'undefined') {
+          window.clearTimeout(exitTimerRef.current);
+          exitTimerRef.current = null;
+        }
+        setExitingLocal(false);
+        if (wavefront && wavefront.phase === 'exiting') {
+          wavefrontCtx?.completeExit(wavefront.id);
+        }
+        return;
+      }
+      if (active && wavefront && wavefront.phase === 'entering') {
+        wavefrontCtx?.completeEnter(wavefront.id);
+      }
+    },
+    [active, exitingLocal, wavefront, wavefrontCtx]
+  );
 
   const isVisible = active || exitingLocal;
   const layerPhase = exitingLocal
@@ -785,15 +814,15 @@ const KeepAliveTabLayer: React.FC<{ active: boolean; children: React.ReactNode }
       ? wavefront.phase
       : undefined;
 
-  const layerStyle: React.CSSProperties | undefined =
-    active && wavefront
+  const layerStyle: React.CSSProperties =
+    (active || exitingLocal) && wavefront
       ? ({
           '--ripple-x': `${wavefront.x}px`,
           '--ripple-y': `${wavefront.y}px`,
           '--ripple-r': `${wavefront.radius}px`,
-          ...(wavefront.phase === 'settled' ? { clipPath: 'none' } : {}),
+          contain: 'layout style',
         } as React.CSSProperties)
-      : undefined;
+      : { contain: 'layout style' };
 
   return (
     <div
@@ -801,6 +830,7 @@ const KeepAliveTabLayer: React.FC<{ active: boolean; children: React.ReactNode }
       aria-hidden={!active}
       data-wavefront={layerPhase}
       style={layerStyle}
+      onAnimationEnd={handleAnimationEnd}
       className={
         isVisible
           ? `kora-layer-app${exitingLocal ? ' kora-layer-app-exiting' : ''}`
@@ -991,6 +1021,8 @@ export default function App() {
   const dropletNavTimerRef = useRef<number | null>(null);
   const dropletClearTimerRef = useRef<number | null>(null);
   const wavefrontExitTimerRef = useRef<number | null>(null);
+  const wavefrontRaf1Ref = useRef<number | null>(null);
+  const wavefrontRaf2Ref = useRef<number | null>(null);
   activeTabRef.current = activeTab;
   drawerOpenRef.current = drawerOpen;
   vaultOpenRef.current = vaultOpen;
@@ -1249,6 +1281,12 @@ export default function App() {
       if (wavefrontExitTimerRef.current !== null) {
         window.clearTimeout(wavefrontExitTimerRef.current);
       }
+      if (wavefrontRaf1Ref.current !== null) {
+        window.cancelAnimationFrame(wavefrontRaf1Ref.current);
+      }
+      if (wavefrontRaf2Ref.current !== null) {
+        window.cancelAnimationFrame(wavefrontRaf2Ref.current);
+      }
       if (exitToastTimerRef.current !== null) {
         window.clearTimeout(exitToastTimerRef.current);
       }
@@ -1267,6 +1305,99 @@ export default function App() {
     };
   }, []);
 
+  const completeWavefrontEnter = useCallback((id: number) => {
+    if (dropletNavTimerRef.current !== null) {
+      window.clearTimeout(dropletNavTimerRef.current);
+      dropletNavTimerRef.current = null;
+    }
+    setHomeLaunching(false);
+    setWavefrontState((prev) =>
+      prev && prev.id === id && prev.phase !== 'settled'
+        ? { ...prev, phase: 'settled' }
+        : prev
+    );
+  }, []);
+
+  const completeWavefrontExit = useCallback((id: number) => {
+    if (wavefrontExitTimerRef.current !== null) {
+      window.clearTimeout(wavefrontExitTimerRef.current);
+      wavefrontExitTimerRef.current = null;
+    }
+    setWavefrontState((prev) =>
+      prev && prev.id === id && prev.phase === 'exiting' ? null : prev
+    );
+  }, []);
+
+  const wavefrontContextValue = useMemo<WavefrontTransitionContextValue>(
+    () => ({
+      state: wavefrontState,
+      completeEnter: completeWavefrontEnter,
+      completeExit: completeWavefrontExit,
+    }),
+    [wavefrontState, completeWavefrontEnter, completeWavefrontExit]
+  );
+
+  // Double-rAF pre-paint synchronization: wait 2 frames after new tab DOM commit before starting GPU enter
+  useEffect(() => {
+    if (!wavefrontState || wavefrontState.phase !== 'preparing' || activeTab === 'home') {
+      return;
+    }
+    const targetId = wavefrontState.id;
+    let cancelled = false;
+    const cancelPendingRafs = () => {
+      if (wavefrontRaf1Ref.current !== null) {
+        window.cancelAnimationFrame(wavefrontRaf1Ref.current);
+        wavefrontRaf1Ref.current = null;
+      }
+      if (wavefrontRaf2Ref.current !== null) {
+        window.cancelAnimationFrame(wavefrontRaf2Ref.current);
+        wavefrontRaf2Ref.current = null;
+      }
+    };
+    cancelPendingRafs();
+    wavefrontRaf1Ref.current = window.requestAnimationFrame(() => {
+      wavefrontRaf1Ref.current = null;
+      if (cancelled) return;
+      wavefrontRaf2Ref.current = window.requestAnimationFrame(() => {
+        wavefrontRaf2Ref.current = null;
+        if (cancelled) return;
+        setWavefrontState((prev) =>
+          prev && prev.id === targetId && prev.phase === 'preparing'
+            ? { ...prev, phase: 'entering' }
+            : prev
+        );
+      });
+    });
+    return () => {
+      cancelled = true;
+      cancelPendingRafs();
+    };
+  }, [wavefrontState?.id, wavefrontState?.phase, activeTab]);
+
+  // 650ms safety fallback only — primary completion runs via onAnimationEnd
+  useEffect(() => {
+    if (
+      !wavefrontState ||
+      (wavefrontState.phase !== 'entering' && wavefrontState.phase !== 'preparing')
+    ) {
+      return;
+    }
+    const targetId = wavefrontState.id;
+    if (dropletNavTimerRef.current !== null) {
+      window.clearTimeout(dropletNavTimerRef.current);
+    }
+    dropletNavTimerRef.current = window.setTimeout(() => {
+      dropletNavTimerRef.current = null;
+      completeWavefrontEnter(targetId);
+    }, WAVEFRONT_SAFETY_FALLBACK_MS);
+    return () => {
+      if (dropletNavTimerRef.current !== null) {
+        window.clearTimeout(dropletNavTimerRef.current);
+        dropletNavTimerRef.current = null;
+      }
+    };
+  }, [wavefrontState?.id, wavefrontState?.phase, completeWavefrontEnter]);
+
   const triggerWavefrontBackToHome = useCallback(() => {
     if (!shouldRunSmoothMotion(latestSettingsRef.current?.smoothMotionEnabled)) {
       setWavefrontState(null);
@@ -1275,19 +1406,21 @@ export default function App() {
     if (wavefrontExitTimerRef.current !== null) {
       window.clearTimeout(wavefrontExitTimerRef.current);
     }
+    const exitId = Date.now();
     setWavefrontState((prev) => {
       const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
       const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
       const x = prev?.x ?? Math.round(vw / 2);
       const y = prev?.y ?? Math.round(vh / 2);
       const radius = prev?.radius ?? computeWavefrontRadius(x, y, vw, vh);
-      return { id: Date.now(), x, y, radius, phase: 'exiting' };
+      return { id: exitId, x, y, radius, phase: 'exiting' };
     });
+    // Safety fallback; primary exit completion runs via onAnimationEnd
     wavefrontExitTimerRef.current = window.setTimeout(() => {
       wavefrontExitTimerRef.current = null;
-      setWavefrontState(null);
-    }, WAVEFRONT_EXIT_MS);
-  }, []);
+      completeWavefrontExit(exitId);
+    }, WAVEFRONT_EXIT_MS + 140);
+  }, [completeWavefrontExit]);
 
   const triggerHomeDropletLaunch = useCallback(
     (origin: LaunchOrigin | undefined, accent: string, action: () => void) => {
@@ -1298,6 +1431,7 @@ export default function App() {
       }
       if (dropletNavTimerRef.current !== null) {
         window.clearTimeout(dropletNavTimerRef.current);
+        dropletNavTimerRef.current = null;
       }
       if (dropletClearTimerRef.current !== null) {
         window.clearTimeout(dropletClearTimerRef.current);
@@ -1306,41 +1440,39 @@ export default function App() {
         window.clearTimeout(wavefrontExitTimerRef.current);
         wavefrontExitTimerRef.current = null;
       }
+      if (wavefrontRaf1Ref.current !== null) {
+        window.cancelAnimationFrame(wavefrontRaf1Ref.current);
+        wavefrontRaf1Ref.current = null;
+      }
+      if (wavefrontRaf2Ref.current !== null) {
+        window.cancelAnimationFrame(wavefrontRaf2Ref.current);
+        wavefrontRaf2Ref.current = null;
+      }
 
       const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
       const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
       const radius = computeWavefrontRadius(origin.x, origin.y, vw, vh);
       const id = Date.now() + Math.floor(Math.random() * 1000);
 
+      // 0ms: start touch ripple overlay & Home depth recession immediately; stage incoming layer in pre-paint state
       setHomeLaunching(true);
       setDropletEvent({
         id,
         x: origin.x,
         y: origin.y,
         radius,
-        accent: accent || '#3B9EFF',
+        accent: accent || '#38BDF8',
       });
       setWavefrontState({
         id,
         x: origin.x,
         y: origin.y,
         radius,
-        phase: 'entering',
+        phase: 'preparing',
       });
 
-      // Immediately mount incoming app layer synced 1:1 with the leading wavefront ring (0 -> R over 440ms)
-      startTransition(() => {
-        action();
-      });
-
-      // Release clip-path to none & retire receding Home layer immediately after 440ms wavefront finishes
-      dropletNavTimerRef.current = window.setTimeout(() => {
-        dropletNavTimerRef.current = null;
-        setHomeLaunching(false);
-        setWavefrontState((prev) =>
-          prev && prev.id === id ? { ...prev, phase: 'settled' } : prev
-        );
-      }, WAVEFRONT_REVEAL_MS);
+      // Commit target screen DOM; double-rAF effect promotes 'preparing' -> 'entering' once painted
+      action();
 
       dropletClearTimerRef.current = window.setTimeout(() => {
         dropletClearTimerRef.current = null;
@@ -5097,7 +5229,7 @@ export default function App() {
       )}
 
       {/* Main Content Viewport — Persistent Home Layer + Overlapping GPU-Composited Mini-App Layer */}
-      <WavefrontTransitionContext.Provider value={wavefrontState}>
+      <WavefrontTransitionContext.Provider value={wavefrontContextValue}>
       <main
         className={`relative z-10 flex-1 min-h-0 overflow-hidden ${
           showBottomDock || isImmersiveGame || activeTab === 'group'
@@ -5112,9 +5244,11 @@ export default function App() {
             className={`kora-layer-home ${
               homeLaunching
                 ? 'kora-layer-home-receding'
-                : activeTab !== 'home'
-                  ? 'kora-layer-home-hidden'
-                  : ''
+                : activeTab === 'home' && wavefrontState?.phase === 'exiting'
+                  ? 'kora-layer-home-returning'
+                  : activeTab !== 'home'
+                    ? 'kora-layer-home-hidden'
+                    : ''
             }`}
           >
             <HomeLauncher
@@ -5297,15 +5431,25 @@ export default function App() {
           <div
             aria-hidden={activeTab !== 'risu'}
             data-wavefront={activeTab === 'risu' ? wavefrontState?.phase : undefined}
+            onAnimationEnd={(e) => {
+              if (
+                e.target === e.currentTarget &&
+                activeTab === 'risu' &&
+                wavefrontState &&
+                wavefrontState.phase === 'entering'
+              ) {
+                completeWavefrontEnter(wavefrontState.id);
+              }
+            }}
             style={
               activeTab === 'risu' && wavefrontState
                 ? ({
                     '--ripple-x': `${wavefrontState.x}px`,
                     '--ripple-y': `${wavefrontState.y}px`,
                     '--ripple-r': `${wavefrontState.radius}px`,
-                    ...(wavefrontState.phase === 'settled' ? { clipPath: 'none' } : {}),
+                    contain: 'layout style',
                   } as React.CSSProperties)
-                : undefined
+                : { contain: 'layout style' }
             }
             className={
               activeTab === 'risu'

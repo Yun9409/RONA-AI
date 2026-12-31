@@ -254,7 +254,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
   const [assetNameMap, setAssetNameMap] = useState<Record<string, string>>(() =>
     loadVaultAssetDisplayNames()
   );
-  const [refreshing, setRefreshing] = useState(false);
+  const [localRefreshing, setLocalRefreshing] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -358,8 +358,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
       setPcServerModels([]);
       return;
     }
-    if (rescan) setPcRescanning(true);
-    else setRefreshing(true);
+    setPcRescanning(true);
     setError(null);
     try {
       const [cat, audioCat, audioSt] = await Promise.all([
@@ -389,18 +388,12 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
       setError(err instanceof Error ? err.message : 'PC 서버 모델 목록을 불러오지 못했습니다.');
     } finally {
       setPcRescanning(false);
-      setRefreshing(false);
     }
   }, [isDesktop]);
 
-  const refreshAll = useCallback(async (excludePaths?: string[]) => {
-    setLoraMetaMap(loadLoraMetadataMap());
-    setAssetNameMap(loadVaultAssetDisplayNames());
-    if (hasPcServerConfigured(settingsRef.current)) {
-      await refreshPcModels(false);
-    }
+  const refreshLocalVault = useCallback(async (excludePaths?: string[]) => {
     if (!isNative) return;
-    setRefreshing(true);
+    setLocalRefreshing(true);
     try {
       const [statusRes, sdVaultRes, storageRes, zonosRes, sherpaRes] = await Promise.all([
         KoraOnDevice.getEngineStatus({ light: true }).catch(() => null),
@@ -421,9 +414,24 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
       setAndroidZonosStatus(zonosRes);
       setAndroidSherpaStatus(sherpaRes);
     } finally {
-      setRefreshing(false);
+      setLocalRefreshing(false);
     }
-  }, [collectAllReferencedPaths, isNative, refreshPcModels]);
+  }, [collectAllReferencedPaths, isNative]);
+
+  const refreshAll = useCallback(async (excludePaths?: string[]) => {
+    setLoraMetaMap(loadLoraMetadataMap());
+    setAssetNameMap(loadVaultAssetDisplayNames());
+    const tasks: Array<Promise<unknown>> = [];
+    if (isNative) {
+      tasks.push(refreshLocalVault(excludePaths));
+    }
+    if (hasPcServerConfigured(settingsRef.current)) {
+      tasks.push(refreshPcModels(false));
+    }
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
+    }
+  }, [isNative, refreshLocalVault, refreshPcModels]);
 
   useEffect(() => {
     void refreshAll();
@@ -2080,16 +2088,22 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
             <button
               type="button"
               onClick={() => void refreshAll()}
-              disabled={refreshing || pcRescanning}
+              disabled={manageSource === 'pc' && pcServerReady ? pcRescanning : localRefreshing}
               className="kora-btn-glass h-10 min-w-0 overflow-hidden px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
             >
-              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${refreshing ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  (manageSource === 'pc' && pcServerReady ? pcRescanning : localRefreshing)
+                    ? 'animate-spin'
+                    : ''
+                }`}
+              />
               <span>새로고침</span>
             </button>
             {manageSource === 'pc' && pcServerReady ? (
               <button
                 type="button"
-                disabled={pcRescanning || refreshing}
+                disabled={pcRescanning}
                 onClick={() => void refreshPcModels(true)}
                 className="kora-btn-primary h-10 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
               >
@@ -2435,7 +2449,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                         item.voiceModel.sizeHint
                       ) : item.isolation === 'api' ? (
                         'API'
-                      ) : refreshing || pcRescanning ? (
+                      ) : (item.isolation === 'pc_server' ? pcRescanning : localRefreshing) ? (
                         <span
                           role="status"
                           aria-label="용량 확인 중"

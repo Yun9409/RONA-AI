@@ -802,23 +802,6 @@ async function fetchJsonSafe<T>(url: string, timeoutMs = 10000): Promise<T | nul
   return promise;
 }
 
-async function fetchUpstreamHead(
-  repo: string,
-  branch: string
-): Promise<{ sha: string; shortSha: string; date: string; message: string } | null> {
-  const data = await fetchJsonSafe<{
-    sha?: string;
-    commit?: { message?: string; committer?: { date?: string } };
-  }>(`https://api.github.com/repos/${repo}/commits/${branch}`, 8000);
-  if (!data?.sha) return null;
-  return {
-    sha: data.sha,
-    shortSha: data.sha.slice(0, 7),
-    date: data.commit?.committer?.date || '',
-    message: (data.commit?.message || '').split('\n')[0],
-  };
-}
-
 async function inspectInstalledRpgBridgeVersion(): Promise<string> {
   const key = '__rpg_bridge_version__';
   const existing = inFlightMetaRequests.get(key);

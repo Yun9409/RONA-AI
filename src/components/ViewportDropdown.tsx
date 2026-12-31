@@ -243,7 +243,7 @@ export const ViewportSelect: React.FC<ViewportSelectProps> = ({
       >
         <span className="truncate">{selectedOption?.label ?? value}</span>
         <ChevronDown
-          className={`w-3.5 h-3.5 shrink-0 opacity-70 transition-transform ${
+          className={`w-3.5 h-3.5 shrink-0 opacity-70 transition-transform duration-200 ease-[var(--rona-ease-spring)] ${
             open ? 'rotate-180' : ''
           }`}
         />
@@ -262,7 +262,7 @@ export const ViewportSelect: React.FC<ViewportSelectProps> = ({
                 onInteract();
               }
             }}
-            className={`z-[150] overflow-y-auto overscroll-contain rounded-xl border border-zinc-700/90 bg-zinc-900/98 p-1 shadow-2xl shadow-black/70 backdrop-blur-md ${menuClassName}`}
+            className={`rona-dropdown-pop z-[150] overflow-y-auto overscroll-contain rounded-xl border border-zinc-700/90 bg-zinc-900/98 p-1 shadow-2xl shadow-black/70 backdrop-blur-md ${menuClassName}`}
           >
             {options.map((opt) => {
               const active = opt.value === value;
@@ -406,7 +406,7 @@ export const ViewportComboInput: React.FC<ViewportComboInputProps> = ({
             ref={menuRef}
             role="listbox"
             style={style}
-            className="z-[145] overflow-y-auto overscroll-contain rounded-xl border border-zinc-700/90 bg-zinc-900/98 p-1 shadow-2xl shadow-black/70 backdrop-blur-md"
+            className="rona-dropdown-pop z-[145] overflow-y-auto overscroll-contain rounded-xl border border-zinc-700/90 bg-zinc-900/98 p-1 shadow-2xl shadow-black/70 backdrop-blur-md"
           >
             {filtered.map((item) => (
               <button

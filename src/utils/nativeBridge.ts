@@ -866,6 +866,9 @@ export interface RisuOtaStatus {
   commitDate: string;
   commitMessage: string;
   builtAt: string;
+  bundleSha256?: string;
+  sha256?: string;
+  bundleHash?: string;
 }
 
 export interface RisuOtaUpdateResult {

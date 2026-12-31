@@ -21,6 +21,7 @@ import type { RonaServerModelItem, RonaServerModelsCatalog } from '../sdk/ronaSd
 import type { ActiveLoraItem, EngineSettings } from '../types/studio';
 import { NumericInput } from './NumericInput';
 import { CollapsibleBlock } from './CollapsibleBlock';
+import { CountUpNumber, SkeletonPill, SkeletonRowList } from './MotionPrimitives';
 import { isDesktopApp, restartDesktopLocalServer } from '../utils/desktopBridgeAdapter';
 import {
   describePcServerStatus,
@@ -1633,8 +1634,8 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
           compact
           className={nestedCardCls}
           headerRight={
-            <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-slate-500/12 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-              {llmModels.length > 0 ? `${llmModels.length}개` : '대기'}
+            <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-slate-500/12 text-slate-600 dark:text-slate-300 whitespace-nowrap tabular-nums">
+              {llmModels.length > 0 ? <CountUpNumber value={llmModels.length} suffix="개" /> : '대기'}
             </span>
           }
         >
@@ -1822,10 +1823,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
             </div>
 
           {loadingSettings && !engineData && (
-            <div className="flex items-center gap-2 rounded-xl px-3 py-3 text-xs text-slate-600 dark:text-slate-300 bg-slate-500/8">
-              <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[var(--kora-accent-text)]" />
-              <span>PC 서버 엔진 설정을 불러오는 중입니다...</span>
-            </div>
+            <SkeletonRowList rows={3} className="py-1" />
           )}
 
           {loadError && !engineData && (
@@ -2149,15 +2147,17 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
             compact
             className={nestedCardCls}
             headerRight={
-              <span
-                className={`px-2 py-0.5 rounded-full text-[12px] font-semibold whitespace-nowrap ${
-                  engineData
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                {engineData ? '준비됨' : loadingSettings ? '불러오는 중' : '대기'}
-              </span>
+              engineData ? (
+                <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold whitespace-nowrap bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                  준비됨
+                </span>
+              ) : loadingSettings ? (
+                <SkeletonPill className="h-5 w-14" label="PC 엔진 설정 불러오는 중" />
+              ) : (
+                <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold whitespace-nowrap bg-slate-500/12 text-slate-500 dark:text-slate-400">
+                  대기
+                </span>
+              )
             }
           >
             {engineSettingsBody}

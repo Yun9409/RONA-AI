@@ -51,7 +51,8 @@ import type {
 } from '../types/studio';
 import { UnifiedGalleryPickerModal } from './UnifiedGalleryPickerModal';
 import { CommaTokenInput } from './CommaTokenInput';
-import { getAvatarImageStyle, normalizeAvatarPosition } from './CharacterAvatar';
+import { CharacterAvatar, normalizeAvatarPosition } from './CharacterAvatar';
+import { MarqueeText } from './MotionPrimitives';
 import {
   deleteCharExpressionImageFromIdb,
   ensureIndependentImageDataUrl,
@@ -3490,19 +3491,14 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                     className="kora-glass-tile w-24 h-24 sm:w-32 sm:h-32 rounded-2xl overflow-hidden flex items-center justify-center hover:border-[#3B9EFF]/60 transition-colors shrink-0"
                     title="통합 갤러리에서 아바타 선택"
                   >
-                    {activeChar.avatar ? (
-                      <img
-                        src={activeChar.avatar}
-                        alt={activeChar.name}
-                        style={getAvatarImageStyle(activeChar.avatarPosition)}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex flex-col items-center gap-1 text-slate-400">
-                        <ImageIcon className="w-6 h-6" />
-                        <span className="text-[12px]">이미지</span>
-                      </div>
-                    )}
+                    <CharacterAvatar
+                      src={activeChar.avatar}
+                      charId={activeChar.id}
+                      fallbackLabel={activeChar.name}
+                      alt={activeChar.name}
+                      position={activeChar.avatarPosition}
+                      className="w-full h-full"
+                    />
                   </button>
                   <div className="flex flex-col gap-2 flex-1 sm:flex-none w-full min-w-0">
                     <button
@@ -5205,12 +5201,15 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                         avatarPreviewCircle ? 'rounded-full' : 'rounded-2xl'
                       }`}
                     >
-                      <img
+                      <CharacterAvatar
                         src={activeChar.avatar}
+                        charId={activeChar.id}
+                        fallbackLabel={activeChar.name}
                         alt={activeChar.name}
+                        position={pos}
                         draggable={false}
-                        style={getAvatarImageStyle(pos)}
-                        className="w-full h-full object-cover pointer-events-none"
+                        className="w-full h-full"
+                        imgClassName="pointer-events-none"
                       />
                       <div
                         aria-hidden="true"
@@ -5364,7 +5363,7 @@ export const CharacterWorkshopView: React.FC<CharacterWorkshopViewProps> = ({
                   카드 관리 · 내보내기
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-[#9AA0A6]">
-                  {activeChar.name} · 가져오기, 번역, 프리셋, RAG 설정
+                  <MarqueeText text={`${activeChar.name} · 가져오기, 번역, 프리셋, RAG 설정`} />
                 </p>
               </div>
               <button

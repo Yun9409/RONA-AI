@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BlurUpImage, CountUpNumber, SkeletonThumbnailGrid } from './MotionPrimitives';
 import {
   ArrowUpDown,
   Check,
@@ -2088,9 +2089,14 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                   data-testid="gallery-result-count"
                   className="text-[12px] font-medium px-2 py-0.5 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] text-slate-600 dark:text-slate-300 tabular-nums"
                 >
-                  {hasAnyActiveFilter
-                    ? `${filteredItems.length} / ${items.length}개`
-                    : `${items.length}개`}
+                  {hasAnyActiveFilter ? (
+                    <>
+                      <CountUpNumber value={filteredItems.length} /> /{' '}
+                      <CountUpNumber value={items.length} suffix="개" />
+                    </>
+                  ) : (
+                    <CountUpNumber value={items.length} suffix="개" />
+                  )}
                 </span>
               </div>
               <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
@@ -2662,7 +2668,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#3B9EFF]/40 bg-[#3B9EFF]/10 px-3 py-2">
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold text-[#1A7FE8] dark:text-[#7CC4FF] tabular-nums">
-                {selectedIds.size}장 선택
+                <CountUpNumber value={selectedIds.size} suffix="장 선택" />
               </span>
               <button
                 type="button"
@@ -2725,9 +2731,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
       {/* Gallery Grid (Row-Major Left-to-Right Masonry) */}
       <div ref={gridScrollRef} className="flex-1 overflow-y-auto p-3 sm:p-5">
         {loading ? (
-          <div className="h-full flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
-            불러오는 중...
-          </div>
+          <SkeletonThumbnailGrid count={8} className="py-1" />
         ) : filteredItems.length === 0 ? (
           <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center gap-3 px-4">
             <div className="w-12 h-12 rounded-2xl bg-slate-900/[0.05] dark:bg-white/[0.06] flex items-center justify-center text-slate-400">
@@ -2863,7 +2867,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                         </div>
                       ) : waitingThumb ? (
                         <div
-                          className="w-full bg-slate-900/40 animate-pulse"
+                          className="kora-skeleton w-full"
                           style={{
                             aspectRatio:
                               item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : '4 / 3',
@@ -2879,14 +2883,15 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                           className="block w-full h-auto object-contain transition-opacity duration-150 group-hover:opacity-95"
                         />
                       ) : (
-                        <img
+                        <BlurUpImage
                           src={imgSrc}
                           alt={item.prompt || (isVideo ? '생성 영상' : '생성 이미지')}
                           loading="lazy"
                           decoding="async"
                           draggable={false}
                           onError={() => markMediaBroken(item.id)}
-                          className="block w-full h-auto object-contain transition-opacity duration-150 group-hover:opacity-95"
+                          containerClassName="w-full"
+                          className="block w-full h-auto object-contain group-hover:opacity-95"
                         />
                       )}
                       {isVideo && (

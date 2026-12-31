@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { EmbeddingProviderChoice, EngineSettings } from '../types/studio';
+import { SkeletonRowList } from './MotionPrimitives';
 import {
   deleteKnowledgeDocument,
   ingestKnowledgeDocument,
@@ -483,9 +484,7 @@ export const KnowledgeDocumentPanel: React.FC<KnowledgeDocumentPanelProps> = ({
         )}
 
         {loadingDocs ? (
-          <div className="py-4 text-center text-xs text-slate-500 dark:text-[#9AA0A6]">
-            지식 문서를 불러오는 중...
-          </div>
+          <SkeletonRowList rows={3} className="py-1" />
         ) : docs.length === 0 ? (
           <div className="rounded-xl bg-black/[0.025] dark:bg-white/[0.03] px-3 py-4 text-center text-[12px] text-slate-500 dark:text-[#9AA0A6]">
             등록된 지식 문서가 없습니다. PDF, TXT, MD 파일을 추가하면 한글 자모 정규화 및 문장 경계 분할 후 자동 색인됩니다.

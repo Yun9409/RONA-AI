@@ -18,6 +18,7 @@ import {
 import { createVisibilityAwareInterval } from '../utils/visibilityPolling';
 import type { EngineSettings } from '../types/studio';
 import { CollapsibleBlock } from './CollapsibleBlock';
+import { CountUpNumber, MarqueeText, SkeletonPill } from './MotionPrimitives';
 
 interface DesktopSettingsCardProps {
   settings?: Pick<EngineSettings, 'pcServerBaseUrl' | 'pcServerAccessToken'>;
@@ -203,14 +204,16 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
   };
 
   const gpu = serverInfo?.gpu;
-  const vramTotalGb = gpu && gpu.vramTotalMb > 0 ? (gpu.vramTotalMb / 1024).toFixed(1) : null;
-  const vramUsedGb = gpu && gpu.vramTotalMb > 0 ? (gpu.vramUsedMb / 1024).toFixed(1) : null;
+  const vramTotalGbNum = gpu && gpu.vramTotalMb > 0 ? gpu.vramTotalMb / 1024 : null;
+  const vramUsedGbNum = gpu && gpu.vramTotalMb > 0 ? gpu.vramUsedMb / 1024 : null;
+  const vramTotalGb = vramTotalGbNum !== null ? vramTotalGbNum.toFixed(1) : null;
+  const vramUsedGb = vramUsedGbNum !== null ? vramUsedGbNum.toFixed(1) : null;
   const vramPct =
     gpu && gpu.vramTotalMb > 0
       ? Math.min(100, Math.max(0, Math.round((gpu.vramUsedMb / gpu.vramTotalMb) * 100)))
       : 0;
   const backendBadge = gpu?.backend ? gpu.backend.toUpperCase() : 'CUDA';
-  const gpuLabel = gpu?.deviceName || (loading ? 'GPU 감지 중...' : 'PC GPU');
+  const gpuLabel = gpu?.deviceName || 'PC GPU';
   const summarySubtitle = [
     `${gpuLabel} (${backendBadge})`,
     vramTotalGb ? `VRAM ${vramUsedGb}/${vramTotalGb}GB` : null,
@@ -241,12 +244,16 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
       open={open}
       onOpenChange={onOpenChange}
       headerRight={
-        <span
-          data-testid="desktop-server-health-badge"
-          className={`px-2.5 py-0.5 rounded-full text-[12px] font-semibold whitespace-nowrap ${statusBadgeCls}`}
-        >
-          {statusBadgeText}
-        </span>
+        !serverInfo ? (
+          <SkeletonPill className="h-5 w-14" label="서버 상태 확인 중" />
+        ) : (
+          <span
+            data-testid="desktop-server-health-badge"
+            className={`px-2.5 py-0.5 rounded-full text-[12px] font-semibold whitespace-nowrap ${statusBadgeCls}`}
+          >
+            {statusBadgeText}
+          </span>
+        )
       }
     >
       <div className="space-y-3.5 pt-2">
@@ -269,8 +276,12 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <Cpu className="w-4 h-4 text-emerald-500 shrink-0" />
-              <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
-                {gpuLabel}
+              <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 min-w-0 max-w-[200px]">
+                {loading && !gpu?.deviceName ? (
+                  <SkeletonPill className="h-4 w-28" label="GPU 정보 불러오는 중" />
+                ) : (
+                  <MarqueeText text={gpuLabel} />
+                )}
               </span>
               <span className="px-2 py-0.5 rounded-md text-[12px] font-mono font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                 {backendBadge}
@@ -297,17 +308,19 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
             </div>
           )}
 
-          {vramTotalGb && (
+          {vramTotalGbNum !== null && vramUsedGbNum !== null && (
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[12px] text-slate-600 dark:text-slate-300 font-mono tabular-nums">
                 <span>VRAM 사용량</span>
                 <span>
-                  {vramUsedGb} / {vramTotalGb} GB ({vramPct}%)
+                  <CountUpNumber value={vramUsedGbNum} decimals={1} /> /{' '}
+                  <CountUpNumber value={vramTotalGbNum} decimals={1} suffix=" GB" /> ·{' '}
+                  <CountUpNumber value={vramPct} suffix="%" />
                 </span>
               </div>
               <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#3B9EFF] to-emerald-400 transition-all duration-300"
+                  className="h-full rounded-full bg-gradient-to-r from-[#3B9EFF] to-emerald-400 transition-[width] duration-500 ease-[var(--rona-ease-out)]"
                   style={{ width: `${vramPct}%` }}
                 />
               </div>
@@ -427,7 +440,9 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
         {/* 트레이 최소화 / 재시작 / 종료 버튼 */}
         {!serverInfo && !loading && (
           <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
-            <span>로컬 엔진 연결 확인 중</span>
+            <span className="inline-flex items-center gap-2">
+              <SkeletonPill className="h-3.5 w-24" label="로컬 엔진 연결 확인 중" />
+            </span>
             <button
               type="button"
               disabled={restartingEngine}

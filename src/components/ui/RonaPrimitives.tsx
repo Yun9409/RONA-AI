@@ -335,11 +335,11 @@ export const SkeletonTile: React.FC<SkeletonTileProps> = ({ lines = 2, className
     aria-hidden="true"
     className={`kora-surface rounded-[22px] p-4 space-y-3 ${className}`}
   >
-    <div className="w-10 h-10 rounded-[12px] bg-[var(--kora-surface-2)]" />
+    <div className="kora-skeleton w-10 h-10 rounded-[12px]" />
     <div className="space-y-2">
-      <div className="h-3.5 w-2/3 rounded-md bg-[var(--kora-surface-2)]" />
-      {lines >= 2 && <div className="h-3 w-full rounded-md bg-[var(--kora-surface-2)] opacity-75" />}
-      {lines >= 3 && <div className="h-3 w-4/5 rounded-md bg-[var(--kora-surface-2)] opacity-60" />}
+      <div className="kora-skeleton h-3.5 w-2/3 rounded-md" />
+      {lines >= 2 && <div className="kora-skeleton h-3 w-full rounded-md opacity-80" />}
+      {lines >= 3 && <div className="kora-skeleton h-3 w-4/5 rounded-md opacity-65" />}
     </div>
   </div>
 );

@@ -9,6 +9,7 @@ import React, {
 import { createPortal } from 'react-dom';
 import { BookOpen, Loader2, X } from 'lucide-react';
 import { useViewportFloatingPosition, ViewportSelect } from './ViewportDropdown';
+import { SkeletonPill } from './MotionPrimitives';
 import {
   applySelectedTagAtCursor,
   extractActiveTagToken,
@@ -431,9 +432,12 @@ export const PromptTagAutocompleteDropdown: React.FC<
             </div>
 
             {loading && matches.length === 0 ? (
-              <div className="py-3 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3B9EFF]" />
-                <span>태그 사전 불러오는 중...</span>
+              <div role="status" aria-label="태그 사전 불러오는 중" className="py-2 flex flex-wrap gap-1.5">
+                <SkeletonPill className="h-7 w-20" />
+                <SkeletonPill className="h-7 w-24" />
+                <SkeletonPill className="h-7 w-16" />
+                <SkeletonPill className="h-7 w-28" />
+                <SkeletonPill className="h-7 w-20" />
               </div>
             ) : (
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-1.5 pr-0.5">

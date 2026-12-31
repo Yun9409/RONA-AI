@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { CountUpNumber } from './MotionPrimitives';
 import {
   Check,
   ChevronDown,
@@ -652,7 +653,7 @@ export const LtmConstellationView: React.FC<LtmConstellationViewProps> = ({
                 기억
               </h1>
               <p className="text-xs text-[var(--kora-text-muted)] mt-0.5 tabular-nums">
-                기억 {memories.length}개 · {ltmSettings.turnInterval}턴마다 자동 정리
+                기억 <CountUpNumber value={memories.length} suffix="개" /> · {ltmSettings.turnInterval}턴마다 자동 정리
               </p>
             </div>
 

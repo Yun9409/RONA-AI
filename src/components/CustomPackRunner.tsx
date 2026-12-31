@@ -21,6 +21,7 @@ import {
   type RonaHostBridgeController,
 } from '../sdk/ronaHostBridge';
 import { normalizePickedGalleryItemForBridge } from '../sdk/galleryBridgeHelpers';
+import { SkeletonRowList, TypewriterText } from './MotionPrimitives';
 import type {
   RonaGalleryItem,
   RonaInstalledModuleRecord,
@@ -849,9 +850,19 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
 
   if (loading) {
     return (
-      <div className="kora-studio-canvas flex-1 flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
-        <RefreshCw className="w-5 h-5 text-[var(--kora-accent)] animate-spin" />
-        <p className="text-sm">{pack.name} 불러오는 중...</p>
+      <div className="kora-studio-canvas flex-1 flex flex-col items-center justify-center p-5">
+        <div className="kora-surface max-w-md w-full rounded-2xl p-5 space-y-3.5">
+          <div className="flex items-center gap-2.5">
+            <div className="kora-skeleton w-9 h-9 rounded-xl shrink-0" />
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="text-sm font-semibold text-[var(--kora-text)] truncate">{pack.name}</p>
+              <p className="text-xs text-[var(--kora-text-muted)]">
+                <TypewriterText text="미니앱 화면을 준비하고 있습니다..." />
+              </p>
+            </div>
+          </div>
+          <SkeletonRowList rows={2} />
+        </div>
       </div>
     );
   }

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SkeletonPill } from '../MotionPrimitives';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -782,7 +783,7 @@ export const DataBackupUpdateSettingsView: React.FC<{
   const isDesktop = isDesktopApp();
   const isNative = isNativeAndroidApp();
 
-  const [versionText, setVersionText] = useState('버전 확인 중');
+  const [versionText, setVersionText] = useState('');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
@@ -1146,7 +1147,7 @@ export const DataBackupUpdateSettingsView: React.FC<{
             </h1>
           </div>
           <span className="text-[12px] font-medium text-[var(--kora-text-muted)] tabular-nums shrink-0">
-            {versionText}
+            {versionText ? versionText : <SkeletonPill className="h-4 w-14" label="버전 확인 중" />}
           </span>
         </div>
       </header>
@@ -1225,8 +1226,13 @@ export const DataBackupUpdateSettingsView: React.FC<{
                   <p className="text-[13.5px] font-medium text-[var(--kora-text)] truncate">
                     앱 업데이트
                   </p>
-                  <p className="text-[12px] text-[var(--kora-text-muted)] tabular-nums truncate mt-0.5">
-                    현재 {versionText}
+                  <p className="text-[12px] text-[var(--kora-text-muted)] tabular-nums truncate mt-0.5 flex items-center gap-1">
+                    <span>현재</span>
+                    {versionText ? (
+                      <span>{versionText}</span>
+                    ) : (
+                      <SkeletonPill className="h-3.5 w-14" label="버전 확인 중" />
+                    )}
                     {hasDirectUpdate ? ` · 새 버전 v${directUpdateVersion} 있음` : ''}
                   </p>
                 </div>

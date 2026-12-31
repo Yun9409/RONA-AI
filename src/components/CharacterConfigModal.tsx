@@ -27,7 +27,7 @@ import { CollapsibleBlock } from './CollapsibleBlock';
 import { CommaTokenInput } from './CommaTokenInput';
 import { NumericInput } from './NumericInput';
 import { UnifiedGalleryPickerModal } from './UnifiedGalleryPickerModal';
-import { getAvatarImageStyle } from './CharacterAvatar';
+import { CharacterAvatar } from './CharacterAvatar';
 
 interface CharacterConfigModalProps {
   isOpen: boolean;
@@ -413,16 +413,14 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                   className="w-16 h-16 rounded-xl overflow-hidden bg-black/25 border border-slate-200/70 dark:border-white/10 flex items-center justify-center shrink-0 hover:border-[#3B9EFF]/60 transition-colors"
                   title="통합 갤러리에서 아바타 선택"
                 >
-                  {card.avatar ? (
-                    <img
-                      src={card.avatar}
-                      alt={card.name}
-                      style={getAvatarImageStyle(card.avatarPosition)}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <ImageIcon className="w-5 h-5 text-slate-400" />
-                  )}
+                  <CharacterAvatar
+                    src={card.avatar}
+                    charId={card.id}
+                    fallbackLabel={card.name}
+                    alt={card.name}
+                    position={card.avatarPosition}
+                    className="w-full h-full"
+                  />
                 </button>
                 <div className="flex-1 min-w-0 space-y-2">
                   <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">

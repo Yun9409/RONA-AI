@@ -21,6 +21,7 @@ import {
   type PcServerUpdateState,
 } from '../utils/pcServerClient';
 import { CollapsibleBlock } from './CollapsibleBlock';
+import { SkeletonPill } from './MotionPrimitives';
 
 export type RemoteUpdatePhase =
   | 'idle'
@@ -406,9 +407,13 @@ export const PcServerRemoteUpdateCard: React.FC<PcServerRemoteUpdateCardProps> =
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <Server className="w-4 h-4 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
-                현재 v{currentVersion || '확인 중'}
-                {latestVersion ? ` · 최신 v${latestVersion}` : ''}
+              <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate flex items-center gap-1.5">
+                {currentVersion ? (
+                  <span className="tabular-nums">현재 v{currentVersion}</span>
+                ) : (
+                  <SkeletonPill className="h-4 w-16" label="현재 버전 확인 중" />
+                )}
+                {latestVersion ? <span className="tabular-nums">· 최신 v{latestVersion}</span> : null}
               </p>
               <p className="text-[12px] text-slate-500 dark:text-slate-400 break-words">
                 설정, 프리셋, CUDA 런타임, 출력 이미지와 로그는 그대로 유지됩니다.

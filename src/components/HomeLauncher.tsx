@@ -27,7 +27,8 @@ import {
   resolveHomePinnedPacks,
 } from '../utils/miniAppLauncherStore';
 import { useOverlayBackHandler } from '../utils/backNavigation';
-import { getAvatarImageStyle } from './CharacterAvatar';
+import { CharacterAvatar } from './CharacterAvatar';
+import { CountUpNumber, MarqueeText } from './MotionPrimitives';
 import { WorkspaceBrandIcon, WorkspaceOutlineIcon } from './CartridgeIcon';
 
 export interface LaunchOrigin {
@@ -222,33 +223,21 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
               }}
               className="rona-hero-ring relative w-[clamp(224px,62vw,264px)] h-[clamp(224px,62vw,264px)] md:w-[clamp(260px,24vw,320px)] md:h-[clamp(260px,24vw,320px)] rounded-full p-[3px] focus:outline-none group shrink-0"
             >
-              <div className="w-full h-full rounded-full overflow-hidden bg-[#0e1322] relative flex items-center justify-center transition-transform duration-200 group-active:scale-95">
-                {activeChar?.avatar ? (
-                  <img
-                    src={activeChar.avatar}
-                    alt={activeDisplayName}
-                    style={getAvatarImageStyle(activeChar.avatarPosition)}
-                    className="w-full h-full object-cover select-none"
-                  />
-                ) : (
-                  <>
-                    <div
-                      className="absolute inset-0 opacity-30"
-                      style={{
-                        background:
-                          'linear-gradient(135deg, var(--rona-emblem-from), var(--rona-emblem-to))',
-                      }}
-                    />
-                    <span className="relative text-[56px] md:text-[64px] font-bold tracking-tight text-white drop-shadow">
-                      {activeInitial}
-                    </span>
-                  </>
-                )}
+              <div className="w-full h-full rounded-full overflow-hidden bg-[#0e1322] relative flex items-center justify-center transition-transform duration-200 ease-[var(--rona-ease-spring)] group-active:scale-95">
+                <CharacterAvatar
+                  src={activeChar?.avatar}
+                  charId={activeChar?.id}
+                  fallbackLabel={activeDisplayName}
+                  alt={activeDisplayName}
+                  position={activeChar?.avatarPosition}
+                  className="w-full h-full rounded-full text-[56px] md:text-[64px]"
+                  imgClassName="select-none"
+                />
               </div>
             </button>
 
-            <h1 className="mt-3.5 md:mt-5 text-[21px] md:text-[22px] font-bold tracking-tight text-[var(--kora-text)] max-w-[280px] truncate">
-              {activeDisplayName}
+            <h1 className="mt-3.5 md:mt-5 text-[21px] md:text-[22px] font-bold tracking-tight text-[var(--kora-text)] max-w-[280px] w-full flex justify-center">
+              <MarqueeText text={activeDisplayName} />
             </h1>
             <p className="mt-1 text-[13px] text-[var(--kora-text-muted)]">
               프로필을 탭하여 대화 시작
@@ -263,7 +252,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                 aria-label="고정된 미니앱"
                 className="w-full flex items-start flex-nowrap justify-evenly gap-1 md:flex-wrap md:items-center md:justify-evenly md:gap-4 lg:gap-6 md:px-6 md:py-5 md:rounded-2xl md:border md:border-[var(--kora-border)] md:bg-[var(--kora-surface-1)]/60"
               >
-                {pinnedApps.map((pack) => {
+                {pinnedApps.map((pack, idx) => {
                   const badge = getWorkspaceBadgeMeta(pack.kind, pack.accent);
                   const dedicatedIconSrc = getBuiltinCartridgeIconPath(pack);
                   const useDedicatedIcon =
@@ -277,7 +266,8 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                       type="button"
                       data-testid={`home-pinned-${pack.id}`}
                       onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
-                      className="flex flex-col items-center gap-1.5 group w-[48px] min-[390px]:w-[52px] sm:w-[56px] md:w-[88px] lg:w-[96px] shrink-0 focus:outline-none"
+                      style={{ '--rona-stagger-idx': idx } as React.CSSProperties}
+                      className="rona-stagger-item rona-spring-press flex flex-col items-center gap-1.5 group w-[48px] min-[390px]:w-[52px] sm:w-[56px] md:w-[88px] lg:w-[96px] shrink-0 focus:outline-none"
                     >
                       {useDedicatedIcon && dedicatedIconSrc ? (
                         <WorkspaceBrandIcon
@@ -315,7 +305,8 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                 type="button"
                 data-testid="home-nav-personas"
                 onClick={(e) => onOpenApp('personas', getClickOrigin(e), '#38BDF8')}
-                className="w-full h-14 rona-glass-interactive rounded-2xl px-4.5 flex items-center justify-between text-left"
+                style={{ '--rona-stagger-idx': 0 } as React.CSSProperties}
+                className="rona-stagger-item rona-spring-press w-full h-14 rona-glass-interactive rounded-2xl px-4.5 flex items-center justify-between text-left"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
                   <div className="w-8 h-8 rounded-full bg-sky-400/15 text-sky-400 dark:text-sky-300 flex items-center justify-center shrink-0">
@@ -332,7 +323,8 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                 type="button"
                 data-testid="home-nav-apps"
                 onClick={(e) => onOpenApp('apps', getClickOrigin(e), '#10B981')}
-                className="w-full h-14 rona-glass-interactive rounded-2xl px-4.5 flex items-center justify-between text-left"
+                style={{ '--rona-stagger-idx': 1 } as React.CSSProperties}
+                className="rona-stagger-item rona-spring-press w-full h-14 rona-glass-interactive rounded-2xl px-4.5 flex items-center justify-between text-left"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
                   <div className="w-8 h-8 rounded-full bg-emerald-400/15 text-emerald-500 dark:text-emerald-300 flex items-center justify-center shrink-0">
@@ -349,7 +341,8 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                 type="button"
                 data-testid="home-nav-settings"
                 onClick={(e) => onOpenApp('settings', getClickOrigin(e), '#94A3B8')}
-                className="w-full h-14 rona-glass-interactive rounded-2xl px-4.5 flex items-center justify-between text-left"
+                style={{ '--rona-stagger-idx': 2 } as React.CSSProperties}
+                className="rona-stagger-item rona-spring-press w-full h-14 rona-glass-interactive rounded-2xl px-4.5 flex items-center justify-between text-left"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
                   <div className="w-8 h-8 rounded-full bg-black/[0.06] dark:bg-white/10 text-[var(--kora-text-secondary)] flex items-center justify-center shrink-0">
@@ -386,7 +379,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                   최근 대화 기록
                 </h2>
                 <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums shrink-0">
-                  {recentConversations.length}건
+                  <CountUpNumber value={recentConversations.length} suffix="건" />
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -439,20 +432,14 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                       }}
                       className="w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
                     >
-                      <div className="w-10 h-10 rounded-full overflow-hidden border border-[var(--kora-border)] bg-[var(--kora-accent-soft)] flex items-center justify-center shrink-0">
-                        {row.charAvatar ? (
-                          <img
-                            src={row.charAvatar}
-                            alt={row.charName}
-                            style={getAvatarImageStyle(row.avatarPosition)}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <span className="text-xs font-bold text-[var(--kora-accent-text)]">
-                            {row.charName.slice(0, 1)}
-                          </span>
-                        )}
-                      </div>
+                      <CharacterAvatar
+                        src={row.charAvatar}
+                        charId={row.charId}
+                        fallbackLabel={row.charName}
+                        alt={row.charName}
+                        position={row.avatarPosition}
+                        className="w-10 h-10 rounded-full border border-[var(--kora-border)] shrink-0 text-xs"
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[13.5px] font-semibold text-[var(--kora-text)] truncate">

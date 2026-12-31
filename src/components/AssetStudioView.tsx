@@ -77,6 +77,7 @@ import {
   deleteCharAssetFromIdb,
   deleteCharExpressionImageFromIdb,
   ensureIndependentImageDataUrl,
+  loadCharAvatarsOnlyFromIdb,
   loadSingleCharAssetsFromIdb,
   mergeDeletionTombstones,
   normalizeSceneAssetKey,
@@ -109,6 +110,8 @@ import {
 } from '../utils/pcServerRouting';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { CharacterAvatar } from './CharacterAvatar';
+import { CountUpNumber, TypewriterText } from './MotionPrimitives';
+import { triggerSuccessHaptic } from '../utils/haptics';
 
 export interface AssetStudioViewProps {
   characters: CharacterCard[];
@@ -331,6 +334,31 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
   // Keep latest selected character ref so sequential queue updates never overwrite earlier cuts
   const latestCharRef = useRef<CharacterCard | null>(selectedChar);
   latestCharRef.current = selectedChar;
+
+  const [charAvatarsById, setCharAvatarsById] = useState<Record<string, string>>({});
+
+  // Lightweight pre-hydration of all character selector bar avatars from IndexedDB on entry
+  useEffect(() => {
+    if (!isActive || characters.length === 0) return;
+    let cancelled = false;
+    void loadCharAvatarsOnlyFromIdb()
+      .then((avatarMap) => {
+        if (cancelled || !avatarMap) return;
+        const next: Record<string, string> = {};
+        for (const [id, entry] of Object.entries(avatarMap)) {
+          if (entry?.avatar) {
+            next[id] = entry.avatar;
+          }
+        }
+        if (Object.keys(next).length > 0) {
+          setCharAvatarsById((prev) => ({ ...prev, ...next }));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isActive, characters.length]);
 
   // Directly hydrate the selected character's 20-cut expression & scene assets from IndexedDB
   // whenever entering Asset Studio or switching selectedCharId (independent of chat activeCharId).
@@ -1517,6 +1545,9 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
           `완료 ${outcome.completedCount}컷 · 실패 ${outcome.failedItems.length}컷 (${failedNames}). 아래 버튼으로 실패한 표정만 다시 생성할 수 있습니다.`
         );
       } else {
+        if (outcome.completedCount > 0) {
+          triggerSuccessHaptic(14);
+        }
         setNotice(
           saveToGalleryOnGenerate
             ? `${selectedChar.name}의 표정 ${outcome.completedCount}컷을 캐릭터 전용 에셋과 갤러리에 자동 저장했습니다.`
@@ -2294,7 +2325,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                 에셋 스튜디오
               </h1>
               <p className="text-[12px] text-[var(--kora-text-muted)] truncate">
-                외형·의상 고정 표정 번들 생성 · 저장됨 {savedCount}컷
+                외형·의상 고정 표정 번들 생성 · 저장됨 <CountUpNumber value={savedCount} suffix="컷" />
               </p>
             </div>
           </div>
@@ -2418,40 +2449,38 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                 등록된 캐릭터가 없습니다. 먼저 캐릭터를 만들어 주세요.
               </p>
             ) : (
-              <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+              <div className="rona-scroll-fade-x flex gap-2 overflow-x-auto pb-1 no-scrollbar">
                 {characters.map((c) => {
                   const isSelected = selectedChar?.id === c.id;
                   const inMemCount = Object.keys(c.expressionImages || {}).length;
                   const count =
                     inMemCount > 0 ? inMemCount : expressionCountsByChar?.[c.id] || 0;
+                  const resolvedCharAvatar =
+                    idbMediaByChar[c.id]?.avatar || charAvatarsById[c.id] || c.avatar || '';
                   return (
                     <button
                       key={c.id}
                       type="button"
                       disabled={busy}
                       onClick={() => onSelectChar(c.id)}
-                      className={`shrink-0 min-h-[46px] px-2.5 py-1.5 rounded-xl border flex items-center gap-2 transition-colors ${
+                      className={`rona-spring-press shrink-0 min-h-[46px] px-2.5 py-1.5 rounded-xl border flex items-center gap-2 transition-colors ${
                         isSelected
                           ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent)] text-[var(--kora-text)]'
                           : 'bg-black/[0.025] dark:bg-white/[0.03] border-[var(--kora-border)] text-[var(--kora-text-secondary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06]'
                       }`}
                     >
-                      {c.avatar ? (
-                        <CharacterAvatar
-                          src={c.avatar}
-                          alt={c.name}
-                          position={c.avatarPosition}
-                          className="w-7 h-7 rounded-lg shrink-0"
-                        />
-                      ) : (
-                        <div className="w-7 h-7 rounded-lg bg-slate-500/15 flex items-center justify-center shrink-0">
-                          <User className="w-3.5 h-3.5 text-slate-400" />
-                        </div>
-                      )}
+                      <CharacterAvatar
+                        src={resolvedCharAvatar}
+                        charId={c.id}
+                        fallbackLabel={c.name}
+                        alt={c.name}
+                        position={c.avatarPosition}
+                        className="w-7 h-7 rounded-lg shrink-0 text-[12px]"
+                      />
                       <div className="text-left min-w-0">
                         <p className="text-xs font-semibold truncate max-w-[110px]">{c.name}</p>
                         <p className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">
-                          표정 {count}컷
+                          표정 <CountUpNumber value={count} suffix="컷" />
                         </p>
                       </div>
                     </button>
@@ -3155,17 +3184,17 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
               {queueState.running && (
                 <div className="space-y-1.5 pt-1">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-[var(--kora-accent-text)] flex items-center gap-1.5">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>{queueState.statusText}</span>
+                    <span className="font-semibold text-[var(--kora-accent-text)] flex items-center gap-1.5 min-w-0">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      <TypewriterText text={queueState.statusText} className="truncate" />
                     </span>
-                    <span className="font-mono text-[12px] text-[var(--kora-text-muted)] tabular-nums">
-                      {queueState.completedCount}/{queueState.total} 완료
+                    <span className="font-mono text-[12px] text-[var(--kora-text-muted)] tabular-nums shrink-0">
+                      <CountUpNumber value={queueState.completedCount} />/{queueState.total} 완료
                     </span>
                   </div>
                   <div className="h-2 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-[var(--kora-accent)] transition-all duration-300"
+                      className="rona-progress-shimmer h-full rounded-full bg-[var(--kora-accent)] transition-[width] duration-500 ease-[var(--rona-ease-out)]"
                       style={{
                         width: `${Math.min(
                           100,
@@ -3196,7 +3225,7 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                {allDisplayEmotions.combined.map((item) => {
+                {allDisplayEmotions.combined.map((item, idx) => {
                   const saved = savedExpressions[item.key];
                   const isActiveCut =
                     (queueState.running && queueState.currentKey === item.key) ||
@@ -3213,7 +3242,8 @@ export const AssetStudioView: React.FC<AssetStudioViewProps> = ({
                   return (
                     <div
                       key={item.key}
-                      className="kora-glass-tile rounded-xl overflow-hidden flex flex-col border border-[var(--kora-border)]"
+                      style={{ '--rona-stagger-idx': idx } as React.CSSProperties}
+                      className="rona-stagger-item kora-glass-tile rounded-xl overflow-hidden flex flex-col border border-[var(--kora-border)]"
                     >
                       <div
                         className="relative w-full max-h-[380px] bg-black/[0.04] dark:bg-white/[0.04] flex items-center justify-center overflow-hidden"

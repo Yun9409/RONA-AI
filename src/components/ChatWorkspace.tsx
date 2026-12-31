@@ -204,7 +204,8 @@ import {
   ImageMetaGenerateModal,
   type MetaGenerateSubmission,
 } from './ImageMetaGenerateModal';
-import { CharacterAvatar, EmotionCharacterAvatar, getAvatarImageStyle } from './CharacterAvatar';
+import { CharacterAvatar, EmotionCharacterAvatar } from './CharacterAvatar';
+import { CountUpNumber, MarqueeText } from './MotionPrimitives';
 import {
   buildEmotionContinuityLine,
   buildEmotionSystemInstruction,
@@ -4641,19 +4642,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     : 'bg-transparent border-transparent hover:bg-white/45 dark:hover:bg-white/[0.05] hover:border-slate-200/60 dark:hover:border-white/[0.08]'
                 }`}
               >
-                <div className="kora-glass-tile w-12 h-12 rounded-xl overflow-hidden shrink-0 flex items-center justify-center">
-                  {card.avatar ? (
-                    <img
-                      src={card.avatar}
-                      alt={card.name}
-                      referrerPolicy="no-referrer"
-                      style={getAvatarImageStyle(card.avatarPosition)}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <User className="w-5 h-5 text-slate-400" />
-                  )}
-                </div>
+                <CharacterAvatar
+                  src={card.avatar}
+                  charId={card.id}
+                  fallbackLabel={card.name}
+                  alt={card.name}
+                  position={card.avatarPosition}
+                  className="kora-glass-tile w-12 h-12 rounded-xl shrink-0"
+                />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -4736,7 +4732,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   : ''
               }`}
             >
-              ~{contextUsage.estimatedInputTokens.toLocaleString()} /{' '}
+              ~<CountUpNumber value={contextUsage.estimatedInputTokens} /> /{' '}
               {contextUsage.inputBudget.toLocaleString()} tok
             </span>
           </div>
@@ -4785,25 +4781,21 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 className="kora-press min-h-[44px] min-w-0 flex-1 px-1.5 sm:px-2 rounded-2xl flex items-center gap-2 sm:gap-2.5 hover:bg-black/5 dark:hover:bg-white/[0.05] text-left"
                 title="캐릭터 목록 열기"
               >
-                {headerAvatarResolved.src ? (
-                  <EmotionCharacterAvatar
-                    src={headerAvatarResolved.src}
-                    alt={activeChar?.name || '캐릭터'}
-                    position={activeChar?.avatarPosition}
-                    emotionKey={activeEmotionDef?.key}
-                    emotionMotion={activeEmotionDef?.motion}
-                    emotionGlowColor={activeEmotionDef?.glowColor}
-                    enableEmotionFx={emotionFxEnabled}
-                    className="w-8 h-8 rounded-full shrink-0"
-                  />
-                ) : (
-                  <div className="kora-glass-tile w-8 h-8 rounded-full shrink-0 flex items-center justify-center">
-                    <User className="w-4 h-4 text-slate-400" />
-                  </div>
-                )}
+                <EmotionCharacterAvatar
+                  src={headerAvatarResolved.src || activeChar?.avatar}
+                  charId={activeChar?.id}
+                  fallbackLabel={activeChar?.name}
+                  alt={activeChar?.name || '캐릭터'}
+                  position={activeChar?.avatarPosition}
+                  emotionKey={activeEmotionDef?.key}
+                  emotionMotion={activeEmotionDef?.motion}
+                  emotionGlowColor={activeEmotionDef?.glowColor}
+                  enableEmotionFx={emotionFxEnabled}
+                  className="w-8 h-8 rounded-full shrink-0 text-xs"
+                />
                 <div className="min-w-0 flex-1">
-                  <h1 className="text-sm font-semibold text-slate-900 dark:text-[#E3E3E3] truncate">
-                    {activeChar?.name || '채팅'}
+                  <h1 className="text-sm font-semibold text-slate-900 dark:text-[#E3E3E3] min-w-0">
+                    <MarqueeText text={activeChar?.name || '채팅'} />
                   </h1>
                   <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6] truncate">
                     {activeSession?.name || '채팅 #1'}
@@ -4901,7 +4893,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 ) : (
                   <Cpu className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
                 )}
-                <span className="hidden sm:inline truncate">{activeModelChipLabel}</span>
+                <span className="hidden sm:inline-flex min-w-0 max-w-[116px]">
+                  <MarqueeText text={activeModelChipLabel} />
+                </span>
                 {startingLocalLlm || refreshingModels ? (
                   <RefreshCw className="w-3 h-3 animate-spin text-[var(--kora-accent-text)] shrink-0" />
                 ) : (
@@ -5073,6 +5067,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               return (
               <StreamingAssistantBubble
                 channel={streamChannelRef.current}
+                charId={activeChar.id}
                 speakerName={effectiveCharName}
                 avatar={streamAvatar.src || activeChar.avatar}
                 avatarPosition={activeChar.avatarPosition}
@@ -5192,7 +5187,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               />
             </div>
             <span className="text-[12px] font-mono text-slate-500 dark:text-[#9AA0A6] tabular-nums whitespace-nowrap shrink-0">
-              ~{contextUsage.estimatedInputTokens.toLocaleString()} /{' '}
+              ~<CountUpNumber value={contextUsage.estimatedInputTokens} /> /{' '}
               {contextUsage.inputBudget.toLocaleString()} tok
             </span>
           </div>

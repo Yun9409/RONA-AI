@@ -17,6 +17,7 @@ import { inspectInstalledComponents } from '../../utils/componentUpdater';
 import { isDesktopApp } from '../../utils/nativeBridge';
 import { resolveEffectiveTheme } from '../../utils/i18n';
 import { loadMiniAppAllowAllOrigins } from './MiniAppPermissionsView';
+import { CountUpNumber, MarqueeText, SkeletonPill } from '../MotionPrimitives';
 
 export type SettingsSubview =
   | 'home'
@@ -62,7 +63,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
   const activePalette: AppColorPalette = settings.themePalette === 'plana' ? 'plana' : 'arona';
   const chatViewMode = settings.chatViewMode === 'novel' ? 'novel' : 'bubble';
 
-  const [versionText, setVersionText] = useState('버전 확인 중');
+  const [versionText, setVersionText] = useState('');
   const [allowAllOrigins, setAllowAllOrigins] = useState<boolean>(loadMiniAppAllowAllOrigins);
 
   useEffect(() => {
@@ -111,7 +112,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
     <div data-testid="settings-screen" className={isSidebar ? 'h-full flex flex-col overflow-hidden' : 'h-full flex flex-col overflow-hidden'}>
       {/* Sticky Translucent Glass Header (omitted in split sidebar because outer shell owns full-width header) */}
       {!isSidebar && (
-      <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
+      <header className="rona-sticky-header sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
         <div className="max-w-2xl md:max-w-none w-full mx-auto h-13 px-4 md:px-8 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             {onBack && (
@@ -127,7 +128,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
             <h1 className="text-[15px] font-semibold text-[var(--kora-text)] truncate">설정</h1>
           </div>
           <span className="text-[12px] font-medium text-[var(--kora-text-muted)] tabular-nums shrink-0">
-            {versionText}
+            {versionText ? versionText : <SkeletonPill className="h-4 w-14" label="버전 확인 중" />}
           </span>
         </div>
       </header>
@@ -158,8 +159,8 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                   <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
                     AI 모델 설정
                   </p>
-                  <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
-                    {modelSummary || '모델을 선택해 주세요'}
+                  <p className="text-[12px] text-[var(--kora-text-muted)] mt-0.5 min-w-0">
+                    <MarqueeText text={modelSummary || '모델을 선택해 주세요'} />
                   </p>
                 </div>
               </div>
@@ -252,7 +253,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                   </p>
                   <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
                     {allowAllOrigins ? '전체 허용' : '허용 도메인 제한'} · 미니앱{' '}
-                    {installedMiniAppCount}개
+                    <CountUpNumber value={installedMiniAppCount} suffix="개" />
                   </p>
                 </div>
               </div>
@@ -315,8 +316,13 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                   <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
                     데이터 · 백업 · 업데이트
                   </p>
-                  <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5">
-                    백업 · 복원 · 업데이트 · {versionText}
+                  <p className="text-[12px] text-[var(--kora-text-muted)] truncate mt-0.5 flex items-center gap-1">
+                    <span>백업 · 복원 · 업데이트 ·</span>
+                    {versionText ? (
+                      <span className="tabular-nums">{versionText}</span>
+                    ) : (
+                      <SkeletonPill className="h-3.5 w-12" label="버전 확인 중" />
+                    )}
                   </p>
                 </div>
               </div>

@@ -18,6 +18,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { EngineSettings, GeneratedImageItem } from '../types/studio';
+import { SkeletonPill } from './MotionPrimitives';
 import {
   exportActiveKoreanTagCsv,
   loadActiveKoreanTagDictionaryAsync,
@@ -634,9 +635,11 @@ export const WebUiBrowserPanel: React.FC<WebUiBrowserPanelProps> = ({
               </button>
             </div>
             {tagDictLoading && tagQuery.trim() && tagMatches.length === 0 ? (
-              <div className="py-3 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3B9EFF]" />
-                <span>태그 사전 불러오는 중...</span>
+              <div role="status" aria-label="태그 사전 불러오는 중" className="py-2 flex flex-wrap gap-1.5">
+                <SkeletonPill className="h-7 w-20" />
+                <SkeletonPill className="h-7 w-24" />
+                <SkeletonPill className="h-7 w-16" />
+                <SkeletonPill className="h-7 w-28" />
               </div>
             ) : (
               tagMatches.length > 0 && (

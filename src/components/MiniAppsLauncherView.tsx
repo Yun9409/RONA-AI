@@ -71,6 +71,7 @@ import {
   type WorkspaceBrandIconSize,
 } from './CartridgeIcon';
 import { CartridgeVaultModal } from './CartridgeVaultModal';
+import { CountUpNumber } from './MotionPrimitives';
 
 const RISU_MANIFEST_URL =
   'https://github.com/Yun9409/rona-mod-risu-bridge/releases/download/risu-latest/risu-version.json';
@@ -636,7 +637,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
       ) : (
       <>
       {/* Sticky Translucent Glass Header (Apps Grid) */}
-      <header className="sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
+      <header className="rona-sticky-header sticky top-0 z-20 shrink-0 pt-[var(--safe-top)] bg-[var(--kora-header)] backdrop-blur-md border-b border-[var(--kora-border)]">
         <div className="max-w-2xl md:max-w-none w-full mx-auto h-13 px-3 sm:px-4 md:px-8 flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 min-w-0">
             <button
@@ -669,10 +670,16 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                   <CloudDownload className="w-3 h-3 shrink-0" />
                 )}
                 <span className="tabular-nums hidden min-[400px]:inline">
-                  {updatingAll ? '업데이트 중' : `업데이트 (${updateCount})`}
+                  {updatingAll ? (
+                    '업데이트 중'
+                  ) : (
+                    <>
+                      업데이트 <CountUpNumber value={updateCount} />
+                    </>
+                  )}
                 </span>
                 <span className="tabular-nums min-[400px]:hidden">
-                  {updatingAll ? '중' : updateCount}
+                  {updatingAll ? '중' : <CountUpNumber value={updateCount} />}
                 </span>
               </button>
             )}
@@ -692,7 +699,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
               <Pin className="w-3 h-3 shrink-0" />
               <span className="tabular-nums">
                 <span className="hidden min-[420px]:inline">고정 </span>
-                {pinnedApps.length}/{MAX_HOME_PINNED_APPS}
+                <CountUpNumber value={pinnedApps.length} />/{MAX_HOME_PINNED_APPS}
               </span>
             </button>
             <button
@@ -956,7 +963,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                 data-grid-cols={gridCols}
                 className={`grid ${gridClass} pt-1`}
               >
-                {reconciledItems.map((item) => {
+                {reconciledItems.map((item, itemIdx) => {
                   if (item.type === 'folder') {
                     const folderPacks = item.appIds
                       .map((id) => packMap.get(id))
@@ -1023,7 +1030,8 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                             setOpenFolderId(item.id);
                           }
                         }}
-                        className="relative flex flex-col items-center gap-1.5 group focus:outline-none select-none"
+                        style={{ '--rona-stagger-idx': itemIdx } as React.CSSProperties}
+                        className="rona-stagger-item rona-spring-press relative flex flex-col items-center gap-1.5 group focus:outline-none select-none"
                       >
                         {isHoverBefore && (
                           <span
@@ -1221,7 +1229,8 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                         }
                         onLaunchCartridge(pack);
                       }}
-                      className="relative flex flex-col items-center gap-1.5 group focus:outline-none select-none"
+                      style={{ '--rona-stagger-idx': itemIdx } as React.CSSProperties}
+                      className="rona-stagger-item rona-spring-press relative flex flex-col items-center gap-1.5 group focus:outline-none select-none"
                     >
                       {isHoverBefore && (
                         <span

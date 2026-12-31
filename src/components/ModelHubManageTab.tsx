@@ -2428,14 +2428,23 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                       )}
                     </div>
 
-                    <span className="text-xs font-mono tabular-nums text-[var(--kora-accent-text)] font-semibold shrink-0">
-                      {item.sizeBytes > 0
-                        ? formatHubBytesLabel(item.sizeBytes)
-                        : item.voiceModel?.sizeHint
-                          ? item.voiceModel.sizeHint
-                          : item.isolation === 'api'
-                            ? 'API'
-                            : '용량 미상'}
+                    <span className="text-xs font-mono tabular-nums text-[var(--kora-accent-text)] font-semibold shrink-0 transition-opacity duration-200">
+                      {item.sizeBytes > 0 ? (
+                        formatHubBytesLabel(item.sizeBytes)
+                      ) : item.voiceModel?.sizeHint ? (
+                        item.voiceModel.sizeHint
+                      ) : item.isolation === 'api' ? (
+                        'API'
+                      ) : refreshing || pcRescanning ? (
+                        <span
+                          role="status"
+                          aria-label="용량 확인 중"
+                          data-testid="model-size-skeleton"
+                          className="kora-skeleton inline-block h-4 w-14 rounded-md align-middle"
+                        />
+                      ) : (
+                        '용량 미상'
+                      )}
                     </span>
                   </div>
 

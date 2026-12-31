@@ -13,6 +13,7 @@ import {
   resolveGridThumbnailSrc,
 } from '../utils/galleryThumbnail';
 import { useOverlayBackHandler } from '../utils/backNavigation';
+import { BlurUpImage, CountUpNumber, SkeletonThumbnailGrid } from './MotionPrimitives';
 import {
   getCachedGallerySemanticScores,
   isMlKitFeatureUsable,
@@ -236,18 +237,15 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
               className="kora-input w-full h-10 pl-9 pr-3 rounded-xl text-xs text-slate-900 dark:text-white"
             />
           </div>
-          <span className="text-xs font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-            {filtered.length} / {imageOnly.length}장
+          <span className="text-xs font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0 tabular-nums">
+            <CountUpNumber value={filtered.length} /> / <CountUpNumber value={imageOnly.length} suffix="장" />
           </span>
         </div>
 
         {/* Gallery Grid */}
         <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 pb-[max(1.5rem,var(--safe-bottom))]">
           {loading && images.length === 0 ? (
-            <div className="py-16 flex flex-col items-center justify-center gap-2 text-slate-400">
-              <RefreshCw className="w-6 h-6 animate-spin text-[#3B9EFF]" />
-              <p className="text-xs">통합 갤러리를 불러오는 중...</p>
-            </div>
+            <SkeletonThumbnailGrid count={8} className="py-2" />
           ) : filtered.length === 0 ? (
             <div className="py-14 px-4 text-center rounded-2xl border border-dashed border-slate-300/70 dark:border-white/10 space-y-2">
               <Images className="w-8 h-8 text-slate-400 mx-auto" />
@@ -307,14 +305,14 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
                         </div>
                       ) : waitingThumb ? (
                         <div
-                          className="w-full bg-slate-900/40 animate-pulse"
+                          className="kora-skeleton w-full"
                           style={{
                             aspectRatio:
                               item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : '4 / 3',
                           }}
                         />
                       ) : (
-                        <img
+                        <BlurUpImage
                           src={imgSrc}
                           alt={item.prompt || '갤러리 이미지'}
                           loading="lazy"
@@ -327,7 +325,8 @@ export const UnifiedGalleryPickerModal: React.FC<UnifiedGalleryPickerModalProps>
                               return next;
                             })
                           }
-                          className="block w-full h-auto object-contain group-hover:scale-[1.03] transition-transform duration-200"
+                          containerClassName="w-full"
+                          className="block w-full h-auto object-contain group-hover:scale-[1.03]"
                         />
                       )}
                     </div>

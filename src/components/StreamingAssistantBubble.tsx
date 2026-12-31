@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Sparkles, User } from 'lucide-react';
 import type { AppThemeMode, CharacterAvatarPosition, ChatTextColorSettings } from '../types/studio';
 import { EmotionCharacterAvatar } from './CharacterAvatar';
+import { TypewriterText } from './MotionPrimitives';
 import { ChatFormattedText } from './ChatFormattedText';
 import {
   stripEmotionTagsForStreaming,
@@ -125,6 +126,7 @@ export function createStreamingChannel(minIntervalMs = 40): StreamingChannel {
 
 interface StreamingAssistantBubbleProps {
   channel: StreamingChannel;
+  charId?: string;
   speakerName: string;
   avatar?: string;
   avatarPosition?: CharacterAvatarPosition;
@@ -150,6 +152,7 @@ interface StreamingAssistantBubbleProps {
 export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> = React.memo(
   ({
     channel,
+    charId,
     speakerName,
     avatar,
     avatarPosition,
@@ -214,22 +217,18 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
       return (
         <div className="flex gap-2.5 justify-start">
           <div className="shrink-0 mt-0.5">
-            {avatar ? (
-              <EmotionCharacterAvatar
-                src={avatar}
-                alt={speakerName}
-                position={avatarPosition}
-                emotionKey={emotionKey}
-                emotionMotion={emotionMotion}
-                emotionGlowColor={emotionGlowColor}
-                enableEmotionFx={enableEmotionFx}
-                className="w-9 h-9 rounded-xl border border-white/40 dark:border-white/15"
-              />
-            ) : (
-              <div className="w-9 h-9 rounded-xl bg-teal-500/18 border border-teal-400/35 text-teal-700 dark:text-teal-200 text-xs font-bold flex items-center justify-center">
-                {avatarFallbackText || speakerName.slice(0, 2)}
-              </div>
-            )}
+            <EmotionCharacterAvatar
+              src={avatar}
+              charId={charId}
+              fallbackLabel={avatarFallbackText || speakerName}
+              alt={speakerName}
+              position={avatarPosition}
+              emotionKey={emotionKey}
+              emotionMotion={emotionMotion}
+              emotionGlowColor={emotionGlowColor}
+              enableEmotionFx={enableEmotionFx}
+              className="w-9 h-9 rounded-xl border border-white/40 dark:border-white/15 text-xs"
+            />
           </div>
 
           <div className={`${widthClass} kora-surface rounded-2xl px-3.5 py-2.5 space-y-2`}>
@@ -248,7 +247,7 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
               {(!snap.content || snap.isThinking) && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3B9EFF]">
                   <Sparkles className="w-3.5 h-3.5 animate-pulse shrink-0" />
-                  <span>Thinking...</span>
+                  <TypewriterText text="답변을 정리하는 중..." />
                 </span>
               )}
               {snap.thinking && (
@@ -318,13 +317,15 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
             {avatar && (
               <EmotionCharacterAvatar
                 src={avatar}
+                charId={charId}
+                fallbackLabel={avatarFallbackText || speakerName}
                 alt={speakerName}
                 position={avatarPosition}
                 emotionKey={emotionKey}
                 emotionMotion={emotionMotion}
                 emotionGlowColor={emotionGlowColor}
                 enableEmotionFx={enableEmotionFx}
-                className="w-6 h-6 rounded-full shrink-0 border border-white/25 dark:border-white/10"
+                className="w-6 h-6 rounded-full shrink-0 border border-white/25 dark:border-white/10 text-[12px]"
               />
             )}
             <span className="font-semibold text-slate-800 dark:text-slate-200">
@@ -344,7 +345,7 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
             {(!displayContent || snap.isThinking) && (
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--kora-accent-text)]">
                 <Sparkles className="w-3.5 h-3.5 animate-pulse shrink-0" />
-                <span>Thinking...</span>
+                <TypewriterText text="답변을 정리하는 중..." />
               </span>
             )}
               {snap.thinking && (
@@ -394,22 +395,18 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
 
     return (
       <div className="flex gap-3 justify-start">
-        {avatar ? (
-          <EmotionCharacterAvatar
-            src={avatar}
-            alt={speakerName}
-            position={avatarPosition}
-            emotionKey={emotionKey}
-            emotionMotion={emotionMotion}
-            emotionGlowColor={emotionGlowColor}
-            enableEmotionFx={enableEmotionFx}
-            className="w-9 h-9 rounded-xl shrink-0 mt-0.5 border border-white/25 dark:border-white/10"
-          />
-        ) : (
-          <div className="kora-glass-tile w-9 h-9 rounded-xl shrink-0 mt-0.5 flex items-center justify-center">
-            <User className="w-4 h-4 text-slate-400" />
-          </div>
-        )}
+        <EmotionCharacterAvatar
+          src={avatar}
+          charId={charId}
+          fallbackLabel={avatarFallbackText || speakerName}
+          alt={speakerName}
+          position={avatarPosition}
+          emotionKey={emotionKey}
+          emotionMotion={emotionMotion}
+          emotionGlowColor={emotionGlowColor}
+          enableEmotionFx={enableEmotionFx}
+          className="w-9 h-9 rounded-xl shrink-0 mt-0.5 border border-white/25 dark:border-white/10 text-xs"
+        />
 
         <div className={`${widthClass} space-y-1.5 items-start`}>
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
@@ -437,7 +434,7 @@ export const StreamingAssistantBubble: React.FC<StreamingAssistantBubbleProps> =
               {(!snap.content || snap.isThinking) && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3B9EFF]">
                   <Sparkles className="w-3.5 h-3.5 animate-pulse shrink-0" />
-                  <span>Thinking...</span>
+                  <TypewriterText text="답변을 정리하는 중..." />
                 </span>
               )}
               {snap.thinking && (

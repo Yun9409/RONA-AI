@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { triggerLightHaptic } from '../utils/haptics';
 
 interface CollapsibleBlockProps {
   title: string;
@@ -30,6 +31,7 @@ export const CollapsibleBlock: React.FC<CollapsibleBlockProps> = ({
   const isOpen = open !== undefined ? open : internalOpen;
 
   const toggle = () => {
+    triggerLightHaptic(8);
     const next = !isOpen;
     if (open === undefined) {
       setInternalOpen(next);
@@ -73,7 +75,7 @@ export const CollapsibleBlock: React.FC<CollapsibleBlockProps> = ({
             )}
           </div>
           <ChevronDown
-            className={`w-4 h-4 text-slate-500 dark:text-[#9AA0A6] shrink-0 transition-transform duration-200 ease-out ${
+            className={`w-4 h-4 text-slate-500 dark:text-[#9AA0A6] shrink-0 transition-transform duration-200 ease-[var(--rona-ease-spring)] ${
               isOpen ? 'rotate-180 text-[var(--kora-accent-text)]' : ''
             }`}
           />
@@ -88,7 +90,7 @@ export const CollapsibleBlock: React.FC<CollapsibleBlockProps> = ({
             initial={{ opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             className={compact ? 'px-3.5 pb-3.5 pt-1' : 'px-5 pb-5 pt-1'}
           >
             {children}

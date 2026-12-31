@@ -21,6 +21,7 @@ import { WorkspaceBrandIcon, WorkspaceOutlineIcon } from './CartridgeIcon';
 import { getBuiltinCartridgeIconPath } from '../utils/cartridgeStore';
 import { type SettingsSectionTab } from './EngineSettingsView';
 import { KoraLogo } from './KoraLogo';
+import { triggerLightHaptic } from '../utils/haptics';
 import { getWorkspaceBadgeMeta, type WorkspaceBadgeMeta } from '../utils/workspaceBadgeMeta';
 
 export { getWorkspaceBadgeMeta, type WorkspaceBadgeMeta };
@@ -133,7 +134,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
               initial={{ x: '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
-              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
               onClick={(e) => e.stopPropagation()}
               aria-label="전체 메뉴"
               className="kora-drawer w-[312px] max-w-[86vw] h-full flex flex-col pt-[var(--safe-top)] pb-[max(1.25rem,var(--safe-bottom))]"
@@ -383,8 +384,11 @@ export const BottomTabDock: React.FC<BottomTabDockProps> = memo(({ activeTab, on
               type="button"
               data-dock-tab={item.id}
               aria-current={active ? 'page' : undefined}
-              onClick={() => onSelectTab(item.id)}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+              onClick={() => {
+                triggerLightHaptic(8);
+                onSelectTab(item.id);
+              }}
+              className={`rona-spring-press min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
                 active
                   ? 'text-[var(--kora-accent-text)]'
                   : 'text-[var(--kora-text-muted)] hover:text-[var(--kora-text)]'

@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { CountUpNumber, MarqueeText } from './MotionPrimitives';
 import {
   ArrowDown,
   ArrowUp,
@@ -382,15 +383,19 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
                     프리셋 스튜디오
                   </h1>
                   <span
-                    className={`px-2 py-0.5 rounded-lg text-[12px] font-medium tabular-nums ${
+                    className={`px-2 py-0.5 rounded-lg text-[12px] font-medium tabular-nums max-w-[240px] inline-flex items-center ${
                       activePreset
                         ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                         : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-muted)]'
                     }`}
                   >
-                    {activePreset
-                      ? `활성: ${activePreset.name}`
-                      : `사용 안 함 · 보유 ${presets.length}개`}
+                    {activePreset ? (
+                      <MarqueeText text={`활성: ${activePreset.name}`} />
+                    ) : (
+                      <>
+                        사용 안 함 · 보유 <CountUpNumber value={presets.length} suffix="개" className="ml-1" />
+                      </>
+                    )}
                   </span>
                 </div>
                 <p className="text-xs text-[var(--kora-text-secondary)]">
@@ -417,12 +422,16 @@ export const PresetManagerView: React.FC<PresetManagerViewProps> = ({
               aria-label="활성 프리셋 선택"
               className="kora-input w-full h-10 px-3.5 rounded-xl text-sm text-left text-[var(--kora-text)] flex items-center justify-between gap-2 transition-colors hover:border-[var(--kora-border-strong)]"
             >
-              <span className="truncate font-medium">
-                {activePreset
-                  ? activePreset.sourceFormat
-                    ? `${activePreset.name} · ${activePreset.sourceFormat}`
-                    : activePreset.name
-                  : '프리셋 사용 안 함 · 컨텍스트 절약'}
+              <span className="min-w-0 flex-1 font-medium">
+                <MarqueeText
+                  text={
+                    activePreset
+                      ? activePreset.sourceFormat
+                        ? `${activePreset.name} · ${activePreset.sourceFormat}`
+                        : activePreset.name
+                      : '프리셋 사용 안 함 · 컨텍스트 절약'
+                  }
+                />
               </span>
               <ChevronDown className="w-4 h-4 text-[var(--kora-text-muted)] shrink-0" />
             </button>

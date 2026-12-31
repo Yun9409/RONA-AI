@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { MarqueeText, SkeletonRowList } from '../MotionPrimitives';
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -789,9 +790,7 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
                         </button>
                       )}
                       {pcModelsLoading ? (
-                        <p className="py-6 text-center text-xs text-[var(--kora-text-muted)]">
-                          PC 서버 언어 모델 목록을 불러오는 중...
-                        </p>
+                        <SkeletonRowList rows={4} className="py-2" />
                       ) : pcModelsError ? (
                         <p className="py-6 text-center text-xs text-rose-500">
                           {pcModelsError}
@@ -819,8 +818,8 @@ export const InferenceEquipView: React.FC<InferenceEquipViewProps> = ({
                               }`}
                             >
                               <div className="min-w-0 flex-1">
-                                <p className="text-sm font-semibold text-[var(--kora-text)] truncate">
-                                  {m.displayName || m.filename}
+                                <p className="text-sm font-semibold text-[var(--kora-text)] min-w-0">
+                                  <MarqueeText text={m.displayName || m.filename} />
                                 </p>
                                 <p className="text-[12px] text-[var(--kora-text-muted)] truncate tabular-nums">
                                   {isDesktop ? '이 PC' : 'PC 서버'}{sizeGb ? ` · ${sizeGb}` : ''}

@@ -12,6 +12,7 @@ import { scheduleAutoSyncPush } from '../utils/ronaSyncClient';
 import { registerGlobalFlushHook } from '../utils/studioPersistenceIdb';
 import { createVisibilityAwareInterval } from '../utils/visibilityPolling';
 import { useMiniAppBackHandler } from '../utils/backNavigation';
+import { SkeletonRowList, TypewriterText } from './MotionPrimitives';
 
 export interface PendingRisuCardImport {
   fileName: string;
@@ -700,9 +701,19 @@ export const RisuFullMiniApp: React.FC<RisuFullMiniAppProps> = ({
 
   if (bundleStatus === 'checking') {
     return (
-      <div className="kora-studio-canvas flex-1 flex flex-col items-center justify-center gap-3 text-slate-600 dark:text-slate-300 p-6">
-        <RefreshCw className="w-5 h-5 text-[#3B9EFF] animate-spin" />
-        <p className="text-sm font-medium">RisuAI 불러오는 중...</p>
+      <div className="kora-studio-canvas flex-1 flex flex-col items-center justify-center p-5">
+        <div className="kora-surface max-w-md w-full rounded-2xl p-5 space-y-3.5">
+          <div className="flex items-center gap-2.5">
+            <div className="kora-skeleton w-10 h-10 rounded-xl shrink-0" />
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="text-sm font-semibold text-[var(--kora-text)]">RisuAI</p>
+              <p className="text-xs text-[var(--kora-text-muted)]">
+                <TypewriterText text="실행 환경을 준비하고 있습니다..." />
+              </p>
+            </div>
+          </div>
+          <SkeletonRowList rows={2} />
+        </div>
       </div>
     );
   }

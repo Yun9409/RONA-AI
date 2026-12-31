@@ -101,6 +101,7 @@ import { isNativeAndroidApp } from '../utils/nativeBridge';
 import { appLanguageToTargetName } from '../utils/i18n';
 import { useOverlayBackHandler } from '../utils/backNavigation';
 import { CharacterAvatar } from './CharacterAvatar';
+import { MarqueeText } from './MotionPrimitives';
 import {
   applyPresetSampling,
   buildChatStyleRuleBlocks,
@@ -2076,8 +2077,8 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                 <Users className="w-4 h-4" />
               </span>
               <div className="min-w-0">
-                <h1 className="text-sm font-semibold text-slate-900 dark:text-[#E3E3E3] truncate">
-                  {activeGroup ? activeGroup.name : '그룹'}
+                <h1 className="text-sm font-semibold text-slate-900 dark:text-[#E3E3E3] max-w-[180px] sm:max-w-[260px]">
+                  <MarqueeText text={activeGroup ? activeGroup.name : '그룹'} />
                 </h1>
                 {activeGroup && (
                   <p className="text-[12px] text-slate-500 dark:text-[#9AA0A6] truncate">
@@ -2133,7 +2134,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
               ) : (
                 <Cpu className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
               )}
-              <span className="truncate">{activeModelChipLabel}</span>
+              <MarqueeText text={activeModelChipLabel} className="max-w-[120px]" />
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             </button>
 
@@ -2155,7 +2156,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
         {(activeGroup || createPanelOpen || ltmNotice || errorMsg) && (
         <section className="space-y-2 shrink-0">
           {activeGroup && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+            <div className="rona-scroll-fade-x flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
               {activeMembers.map((char) => (
                 <button
                   key={char.id}
@@ -2165,18 +2166,14 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                   title={`${char.name} 바로 발언시키기`}
                   className="kora-btn-glass kora-press h-8 pl-1.5 pr-2.5 rounded-full text-xs font-medium leading-none text-slate-800 dark:text-[#E3E3E3] inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45"
                 >
-                  {char.avatar ? (
-                    <CharacterAvatar
-                      src={char.avatar}
-                      alt={char.name}
-                      position={char.avatarPosition}
-                      className="w-5 h-5 rounded-full shrink-0"
-                    />
-                  ) : (
-                    <span className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 text-[12px] font-bold flex items-center justify-center shrink-0">
-                      {char.name.slice(0, 1)}
-                    </span>
-                  )}
+                  <CharacterAvatar
+                    src={char.avatar}
+                    charId={char.id}
+                    fallbackLabel={char.name}
+                    alt={char.name}
+                    position={char.avatarPosition}
+                    className="w-5 h-5 rounded-full shrink-0 text-[12px]"
+                  />
                   <span>{char.name}</span>
                 </button>
               ))}
@@ -2573,18 +2570,14 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                   >
                     {!isUser && !isNovelView && (
                       <div className="shrink-0 mt-0.5">
-                        {speakerCard?.avatar ? (
-                          <CharacterAvatar
-                            src={speakerCard.avatar}
-                            alt={msg.speakerName}
-                            position={speakerCard.avatarPosition}
-                            className="w-9 h-9 rounded-xl border border-white/40 dark:border-white/15"
-                          />
-                        ) : (
-                          <div className="w-9 h-9 rounded-xl bg-teal-500/18 border border-teal-400/35 text-teal-700 dark:text-teal-200 text-xs font-bold flex items-center justify-center">
-                            {msg.speakerName.slice(0, 2)}
-                          </div>
-                        )}
+                        <CharacterAvatar
+                          src={speakerCard?.avatar}
+                          charId={speakerCard?.id || msg.speakerCharId}
+                          fallbackLabel={msg.speakerName}
+                          alt={msg.speakerName}
+                          position={speakerCard?.avatarPosition}
+                          className="w-9 h-9 rounded-xl border border-white/40 dark:border-white/15 text-xs"
+                        />
                       </div>
                     )}
 

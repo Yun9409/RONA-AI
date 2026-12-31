@@ -709,6 +709,9 @@ export interface RemoteComponentManifest {
     commitMessage: string;
     manifestUrl?: string;
     bundleUrl?: string;
+    bundleSha256?: string;
+    sha256?: string;
+    bundleHash?: string;
   };
   llamaCpp?: {
     sha: string;
@@ -1033,6 +1036,64 @@ function isSameRisuSha(currentSha: string, latestSha: string): boolean {
   return false;
 }
 
+export interface RisuOtaUpdateDecisionInput {
+  supportsRisuOta: boolean;
+  risuInstalled: boolean;
+  currentRisuSha: string;
+  latestRisuSha: string;
+  currentRisuBuiltAt?: string;
+  latestRisuBuiltAt?: string;
+  currentBundleHash?: string;
+  latestBundleHash?: string;
+}
+
+/**
+ * Determines whether a RisuAI bundle update is truly available.
+ * When current and remote commit SHAs match, a newer CI `builtAt` timestamp alone
+ * MUST NOT trigger a ghost update — only an actual differing bundle hash triggers an update.
+ */
+export function shouldMarkRisuOtaUpdateAvailable(input: RisuOtaUpdateDecisionInput): boolean {
+  const {
+    supportsRisuOta,
+    risuInstalled,
+    currentRisuSha,
+    latestRisuSha,
+    currentRisuBuiltAt = '',
+    latestRisuBuiltAt = '',
+    currentBundleHash = '',
+    latestBundleHash = '',
+  } = input;
+
+  if (!supportsRisuOta || !risuInstalled) return false;
+  const curSha = currentRisuSha.trim();
+  const latSha = latestRisuSha.trim();
+  if (!curSha || !latSha) return false;
+
+  const curBuilt = currentRisuBuiltAt.trim();
+  const latBuilt = latestRisuBuiltAt.trim();
+  const currentBuiltMs = curBuilt ? Date.parse(curBuilt) : Number.NaN;
+  const latestBuiltMs = latBuilt ? Date.parse(latBuilt) : Number.NaN;
+  const isRemoteRisuOlder =
+    Boolean(curBuilt && latBuilt) &&
+    (Number.isFinite(currentBuiltMs) && Number.isFinite(latestBuiltMs)
+      ? latestBuiltMs < currentBuiltMs
+      : latBuilt < curBuilt);
+
+  if (isRemoteRisuOlder) return false;
+
+  const sameRisuSha = isSameRisuSha(curSha, latSha);
+  if (sameRisuSha) {
+    const curHash = currentBundleHash.trim().toLowerCase();
+    const latHash = latestBundleHash.trim().toLowerCase();
+    if (curHash && latHash) {
+      return curHash !== latHash;
+    }
+    return false;
+  }
+
+  return true;
+}
+
 /**
  * Checks both RONA Web Core Bundle OTA and RisuAI On-Demand Bundle OTA against
  * remote manifests so all updates share the same unified mini-app update model.
@@ -1056,7 +1117,14 @@ export async function checkUnifiedPlatformOtaUpdates(options?: {
       `${manifestUrl}${manifestUrl.includes('?') ? '&' : '?'}${bust}`,
       10000
     ),
-    fetchJsonSafe<{ sha?: string; shortSha?: string; builtAt?: string }>(
+    fetchJsonSafe<{
+      sha?: string;
+      shortSha?: string;
+      builtAt?: string;
+      bundleSha256?: string;
+      sha256?: string;
+      bundleHash?: string;
+    }>(
       `${risuManifestUrl}${risuManifestUrl.includes('?') ? '&' : '?'}${bust}`,
       8000
     ),
@@ -1103,23 +1171,31 @@ export async function checkUnifiedPlatformOtaUpdates(options?: {
     (latestRisuSha ? latestRisuSha.slice(0, 7) : '')
   ).trim();
   const latestRisuBuiltAt = (remoteRisuMeta?.builtAt || '').trim();
-  const sameRisuSha = isSameRisuSha(currentRisuSha, latestRisuSha);
-  const sameRisuBuild =
-    !latestRisuBuiltAt || !currentRisuBuiltAt || currentRisuBuiltAt === latestRisuBuiltAt;
-  const currentBuiltMs = currentRisuBuiltAt ? Date.parse(currentRisuBuiltAt) : Number.NaN;
-  const latestBuiltMs = latestRisuBuiltAt ? Date.parse(latestRisuBuiltAt) : Number.NaN;
-  const isRemoteRisuOlder =
-    Boolean(currentRisuBuiltAt && latestRisuBuiltAt) &&
-    (Number.isFinite(currentBuiltMs) && Number.isFinite(latestBuiltMs)
-      ? latestBuiltMs < currentBuiltMs
-      : latestRisuBuiltAt < currentRisuBuiltAt);
-  const risuAvailable =
-    supportsRisuOta &&
-    risuInstalled &&
-    Boolean(latestRisuSha) &&
-    Boolean(currentRisuSha) &&
-    !isRemoteRisuOlder &&
-    (!sameRisuSha || !sameRisuBuild);
+  const currentRisuBundleHash = (
+    nativeRisuStatus?.bundleSha256 ||
+    nativeRisuStatus?.sha256 ||
+    nativeRisuStatus?.bundleHash ||
+    ''
+  ).trim();
+  const latestRisuBundleHash = (
+    remoteRisuMeta?.bundleSha256 ||
+    remoteRisuMeta?.sha256 ||
+    remoteRisuMeta?.bundleHash ||
+    remoteManifest?.risu?.bundleSha256 ||
+    remoteManifest?.risu?.sha256 ||
+    remoteManifest?.risu?.bundleHash ||
+    ''
+  ).trim();
+  const risuAvailable = shouldMarkRisuOtaUpdateAvailable({
+    supportsRisuOta,
+    risuInstalled,
+    currentRisuSha,
+    latestRisuSha,
+    currentRisuBuiltAt,
+    latestRisuBuiltAt,
+    currentBundleHash: currentRisuBundleHash,
+    latestBundleHash: latestRisuBundleHash,
+  });
 
   return {
     webBundle: {

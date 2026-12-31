@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, lazy, Suspense, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Check, Monitor, Moon, Sun, X } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { animate } from 'animejs';
@@ -45,10 +45,15 @@ const NavigationDrawer = lazy(() =>
 import type { WorkshopTab } from './components/CharacterWorkshopView';
 import type { SettingsSectionTab } from './components/EngineSettingsView';
 import {
+  computeWavefrontRadius,
   DROPLET_RIPPLE_CLEANUP_MS,
   DropletTransitionOverlay,
+  WAVEFRONT_EXIT_MS,
+  WAVEFRONT_REVEAL_MS,
   type DropletLaunchEvent,
 } from './components/DropletTransitionOverlay';
+import { AnimatedCheckmark, SkeletonRowList } from './components/MotionPrimitives';
+import { triggerSuccessHaptic } from './utils/haptics';
 import {
   applyHomeTileOpacityCssVars,
   clampHomeTileOpacity,
@@ -694,14 +699,27 @@ const APP_TITLES: Record<Exclude<AppTab, 'pack'>, string> = {
 
 const MAX_KEEP_ALIVE_STACK = isDesktopApp() ? 6 : 4;
 
+interface WavefrontTransitionState {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  phase: 'entering' | 'settled' | 'exiting';
+}
+
+const WavefrontTransitionContext = createContext<WavefrontTransitionState | null>(null);
+
 const KeepAliveTabLayer: React.FC<{ active: boolean; children: React.ReactNode }> = ({
   active,
   children,
 }) => {
+  const wavefront = useContext(WavefrontTransitionContext);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const scrollMapRef = useRef<Map<HTMLElement, { top: number; left: number }>>(new Map());
   const activeRef = useRef<boolean>(active);
   const prevActiveRef = useRef<boolean>(active);
+  const [exitingLocal, setExitingLocal] = useState(false);
+  const exitTimerRef = useRef<number | null>(null);
   activeRef.current = active;
 
   useEffect(() => {
@@ -712,14 +730,31 @@ const KeepAliveTabLayer: React.FC<{ active: boolean; children: React.ReactNode }
       const target = e.target;
       if (target instanceof HTMLElement && root.contains(target)) {
         scrollMapRef.current.set(target, { top: target.scrollTop, left: target.scrollLeft });
+        const header = root.querySelector('.kora-header, .rona-sticky-header');
+        if (header instanceof HTMLElement) {
+          header.dataset.scrolled = target.scrollTop > 6 ? 'true' : 'false';
+        }
       }
     };
     root.addEventListener('scroll', onScroll, { capture: true, passive: true });
     return () => root.removeEventListener('scroll', onScroll, true);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (exitTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(exitTimerRef.current);
+      }
+    };
+  }, []);
+
   useLayoutEffect(() => {
     if (!prevActiveRef.current && active) {
+      if (exitTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+      setExitingLocal(false);
       for (const [el, pos] of scrollMapRef.current.entries()) {
         if (!el.isConnected) {
           scrollMapRef.current.delete(el);
@@ -728,15 +763,49 @@ const KeepAliveTabLayer: React.FC<{ active: boolean; children: React.ReactNode }
         if (el.scrollTop !== pos.top) el.scrollTop = pos.top;
         if (el.scrollLeft !== pos.left) el.scrollLeft = pos.left;
       }
+    } else if (prevActiveRef.current && !active && wavefront?.phase === 'exiting') {
+      setExitingLocal(true);
+      if (exitTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(exitTimerRef.current);
+      }
+      if (typeof window !== 'undefined') {
+        exitTimerRef.current = window.setTimeout(() => {
+          exitTimerRef.current = null;
+          setExitingLocal(false);
+        }, WAVEFRONT_EXIT_MS);
+      }
     }
     prevActiveRef.current = active;
-  }, [active]);
+  }, [active, wavefront?.phase]);
+
+  const isVisible = active || exitingLocal;
+  const layerPhase = exitingLocal
+    ? 'exiting'
+    : active && wavefront
+      ? wavefront.phase
+      : undefined;
+
+  const layerStyle: React.CSSProperties | undefined =
+    active && wavefront
+      ? ({
+          '--ripple-x': `${wavefront.x}px`,
+          '--ripple-y': `${wavefront.y}px`,
+          '--ripple-r': `${wavefront.radius}px`,
+          ...(wavefront.phase === 'settled' ? { clipPath: 'none' } : {}),
+        } as React.CSSProperties)
+      : undefined;
 
   return (
     <div
       ref={containerRef}
       aria-hidden={!active}
-      className={active ? 'kora-layer-app' : 'hidden'}
+      data-wavefront={layerPhase}
+      style={layerStyle}
+      className={
+        isVisible
+          ? `kora-layer-app${exitingLocal ? ' kora-layer-app-exiting' : ''}`
+          : 'hidden'
+      }
     >
       {children}
     </div>
@@ -855,6 +924,7 @@ export default function App() {
   const customFontDataUrlRef = useRef('');
   customFontDataUrlRef.current = customFont.dataUrl;
   const [dropletEvent, setDropletEvent] = useState<DropletLaunchEvent | null>(null);
+  const [wavefrontState, setWavefrontState] = useState<WavefrontTransitionState | null>(null);
   const [homeLaunching, setHomeLaunching] = useState(false);
 
   const [cartridges, setCartridges] = useState<KoraCartridge[]>(() => loadCartridges());
@@ -920,6 +990,7 @@ export default function App() {
   const hydratedAssetCharIdRef = useRef<string | null>(null);
   const dropletNavTimerRef = useRef<number | null>(null);
   const dropletClearTimerRef = useRef<number | null>(null);
+  const wavefrontExitTimerRef = useRef<number | null>(null);
   activeTabRef.current = activeTab;
   drawerOpenRef.current = drawerOpen;
   vaultOpenRef.current = vaultOpen;
@@ -1175,6 +1246,9 @@ export default function App() {
       if (dropletClearTimerRef.current !== null) {
         window.clearTimeout(dropletClearTimerRef.current);
       }
+      if (wavefrontExitTimerRef.current !== null) {
+        window.clearTimeout(wavefrontExitTimerRef.current);
+      }
       if (exitToastTimerRef.current !== null) {
         window.clearTimeout(exitToastTimerRef.current);
       }
@@ -1193,9 +1267,32 @@ export default function App() {
     };
   }, []);
 
+  const triggerWavefrontBackToHome = useCallback(() => {
+    if (!shouldRunSmoothMotion(latestSettingsRef.current?.smoothMotionEnabled)) {
+      setWavefrontState(null);
+      return;
+    }
+    if (wavefrontExitTimerRef.current !== null) {
+      window.clearTimeout(wavefrontExitTimerRef.current);
+    }
+    setWavefrontState((prev) => {
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+      const x = prev?.x ?? Math.round(vw / 2);
+      const y = prev?.y ?? Math.round(vh / 2);
+      const radius = prev?.radius ?? computeWavefrontRadius(x, y, vw, vh);
+      return { id: Date.now(), x, y, radius, phase: 'exiting' };
+    });
+    wavefrontExitTimerRef.current = window.setTimeout(() => {
+      wavefrontExitTimerRef.current = null;
+      setWavefrontState(null);
+    }, WAVEFRONT_EXIT_MS);
+  }, []);
+
   const triggerHomeDropletLaunch = useCallback(
     (origin: LaunchOrigin | undefined, accent: string, action: () => void) => {
       if (!origin || !shouldRunSmoothMotion(latestSettingsRef.current?.smoothMotionEnabled)) {
+        setWavefrontState(null);
         action();
         return;
       }
@@ -1205,23 +1302,45 @@ export default function App() {
       if (dropletClearTimerRef.current !== null) {
         window.clearTimeout(dropletClearTimerRef.current);
       }
+      if (wavefrontExitTimerRef.current !== null) {
+        window.clearTimeout(wavefrontExitTimerRef.current);
+        wavefrontExitTimerRef.current = null;
+      }
+
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+      const radius = computeWavefrontRadius(origin.x, origin.y, vw, vh);
+      const id = Date.now() + Math.floor(Math.random() * 1000);
 
       setHomeLaunching(true);
       setDropletEvent({
-        id: Date.now() + Math.floor(Math.random() * 1000),
+        id,
         x: origin.x,
         y: origin.y,
+        radius,
         accent: accent || '#3B9EFF',
       });
+      setWavefrontState({
+        id,
+        x: origin.x,
+        y: origin.y,
+        radius,
+        phase: 'entering',
+      });
 
-      // Begin overlapping cross-dissolve right as the touch ripple opens (zero blank gap)
+      // Immediately mount incoming app layer synced 1:1 with the leading wavefront ring (0 -> R over 440ms)
+      startTransition(() => {
+        action();
+      });
+
+      // Release clip-path to none & retire receding Home layer immediately after 440ms wavefront finishes
       dropletNavTimerRef.current = window.setTimeout(() => {
         dropletNavTimerRef.current = null;
-        startTransition(() => {
-          setHomeLaunching(false);
-          action();
-        });
-      }, 85);
+        setHomeLaunching(false);
+        setWavefrontState((prev) =>
+          prev && prev.id === id ? { ...prev, phase: 'settled' } : prev
+        );
+      }, WAVEFRONT_REVEAL_MS);
 
       dropletClearTimerRef.current = window.setTimeout(() => {
         dropletClearTimerRef.current = null;
@@ -1249,6 +1368,7 @@ export default function App() {
         let nextStack: AppTab[];
         if (resolvedTab === 'home') {
           nextStack = ['home'];
+          triggerWavefrontBackToHome();
         } else {
           const stack = tabStackRef.current;
           if (stack[stack.length - 1] !== resolvedTab) {
@@ -1289,6 +1409,9 @@ export default function App() {
         dismissExitToast();
         const nextStack = stack.slice(0, -1);
         const target = nextStack[nextStack.length - 1] || 'home';
+        if (target === 'home' && activeTabRef.current !== 'home') {
+          triggerWavefrontBackToHome();
+        }
         tabStackRef.current = nextStack;
         activeTabRef.current = target;
         startTransition(() => {
@@ -1299,6 +1422,7 @@ export default function App() {
       }
       if (activeTabRef.current !== 'home') {
         dismissExitToast();
+        triggerWavefrontBackToHome();
         const homeStack: AppTab[] = ['home'];
         tabStackRef.current = homeStack;
         activeTabRef.current = 'home';
@@ -3292,6 +3416,7 @@ export default function App() {
           },
           onUpdateSettings: updateSettings,
           onRegisteredToast: (ev) => {
+            triggerSuccessHaptic(14);
             setHubRegisteredToast(ev);
             if (hubToastTimerRef.current !== null) {
               window.clearTimeout(hubToastTimerRef.current);
@@ -3353,6 +3478,7 @@ export default function App() {
         showFlatDecodeWarning({ model: ev.modelName, seed: ev.seed });
       }
       if (activeTabRef.current === 'sd_studio') return;
+      triggerSuccessHaptic(14);
       setSdCompletedToast(ev);
       scheduleSdToastDismiss();
     };
@@ -4971,6 +5097,7 @@ export default function App() {
       )}
 
       {/* Main Content Viewport — Persistent Home Layer + Overlapping GPU-Composited Mini-App Layer */}
+      <WavefrontTransitionContext.Provider value={wavefrontState}>
       <main
         className={`relative z-10 flex-1 min-h-0 overflow-hidden ${
           showBottomDock || isImmersiveGame || activeTab === 'group'
@@ -4983,7 +5110,11 @@ export default function App() {
           <div
             aria-hidden={activeTab !== 'home'}
             className={`kora-layer-home ${
-              activeTab !== 'home' || homeLaunching ? 'kora-layer-home-hidden' : ''
+              homeLaunching
+                ? 'kora-layer-home-receding'
+                : activeTab !== 'home'
+                  ? 'kora-layer-home-hidden'
+                  : ''
             }`}
           >
             <HomeLauncher
@@ -5064,8 +5195,9 @@ export default function App() {
 
         <Suspense
           fallback={
-            <div className="kora-layer-app flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
-              불러오는 중...
+            <div className="kora-layer-app p-4 sm:p-6 max-w-2xl mx-auto w-full space-y-3">
+              <div className="kora-skeleton h-10 w-44 rounded-xl" />
+              <SkeletonRowList rows={4} />
             </div>
           }
         >
@@ -5164,6 +5296,17 @@ export default function App() {
         {risuVisited && (
           <div
             aria-hidden={activeTab !== 'risu'}
+            data-wavefront={activeTab === 'risu' ? wavefrontState?.phase : undefined}
+            style={
+              activeTab === 'risu' && wavefrontState
+                ? ({
+                    '--ripple-x': `${wavefrontState.x}px`,
+                    '--ripple-y': `${wavefrontState.y}px`,
+                    '--ripple-r': `${wavefrontState.radius}px`,
+                    ...(wavefrontState.phase === 'settled' ? { clipPath: 'none' } : {}),
+                  } as React.CSSProperties)
+                : undefined
+            }
             className={
               activeTab === 'risu'
                 ? 'kora-layer-app'
@@ -6393,6 +6536,7 @@ export default function App() {
         )}
         </Suspense>
       </main>
+      </WavefrontTransitionContext.Provider>
 
       {/* Edge Gallery Slide-Over Navigation Drawer (Mounted lazily on first open) */}
       {(drawerEverOpened || drawerOpen) && (
@@ -6498,7 +6642,7 @@ export default function App() {
             <div className="pointer-events-auto max-w-md w-full rounded-2xl border border-emerald-500/40 bg-slate-900/95 text-white px-3.5 py-2.5 shadow-2xl backdrop-blur-md flex items-center justify-between gap-2.5">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
-                  <Check className="w-3.5 h-3.5" />
+                  <AnimatedCheckmark size={16} />
                 </span>
                 <div className="min-w-0">
                   <p className="text-xs font-bold truncate">
@@ -6561,7 +6705,7 @@ export default function App() {
             <div className="pointer-events-auto max-w-md w-full rounded-2xl border border-[#3B9EFF]/45 bg-slate-900/95 text-white px-3.5 py-2.5 shadow-2xl backdrop-blur-md flex items-center justify-between gap-2.5">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="w-6 h-6 rounded-full bg-[#3B9EFF]/20 text-[#3B9EFF] flex items-center justify-center shrink-0">
-                  <Check className="w-3.5 h-3.5" />
+                  <AnimatedCheckmark size={16} />
                 </span>
                 <div className="min-w-0">
                   <p className="text-xs font-bold truncate">

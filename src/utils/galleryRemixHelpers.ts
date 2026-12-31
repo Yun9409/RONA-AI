@@ -1,3 +1,5 @@
+import type { EngineSettings, SdModelConfig, SdModelWorkState } from '../types/studio';
+
 export const SD_SEED_MIN = 1;
 export const SD_SEED_MAX = 2147483647;
 
@@ -19,7 +21,7 @@ export interface GalleryRemixAspectRatioOption {
 }
 
 export const GALLERY_REMIX_ASPECT_RATIOS: readonly GalleryRemixAspectRatioOption[] = [
-  { id: 'original', label: '원본 유지' },
+  { id: 'original', label: '원본 비율' },
   { id: '1:1', label: '1:1', width: 1024, height: 1024 },
   { id: '2:3', label: '2:3', width: 832, height: 1216 },
   { id: '3:2', label: '3:2', width: 1216, height: 832 },
@@ -28,6 +30,434 @@ export const GALLERY_REMIX_ASPECT_RATIOS: readonly GalleryRemixAspectRatioOption
   { id: '9:16', label: '9:16', width: 768, height: 1344 },
   { id: '16:9', label: '16:9', width: 1344, height: 768 },
 ] as const;
+
+export function detectGalleryRemixAspectRatioId(
+  width: number,
+  height: number,
+  sourceWidth?: number,
+  sourceHeight?: number,
+  fallbackWidth = 1024,
+  fallbackHeight = 1024
+): GalleryRemixAspectRatioId | null {
+  const safeW = snapDimensionMultipleOf64(width, 256, 2048);
+  const safeH = snapDimensionMultipleOf64(height, 256, 2048);
+  const origDims = resolveRemixTargetDimensions(
+    'original',
+    sourceWidth,
+    sourceHeight,
+    fallbackWidth,
+    fallbackHeight
+  );
+  if (safeW === origDims.width && safeH === origDims.height) {
+    return 'original';
+  }
+  for (const preset of GALLERY_REMIX_ASPECT_RATIOS) {
+    if (
+      typeof preset.width === 'number' &&
+      typeof preset.height === 'number' &&
+      preset.width === safeW &&
+      preset.height === safeH
+    ) {
+      return preset.id;
+    }
+  }
+  return null;
+}
+
+export interface GalleryRemixModelOption {
+  id: string;
+  label: string;
+  source: 'server' | 'ondevice' | 'external';
+}
+
+export function buildGalleryRemixModelOptions(options: {
+  settings: Pick<
+    EngineSettings,
+    | 'imageBackend'
+    | 'pcServerSdModelId'
+    | 'pcServerSdModelLabel'
+    | 'sdModelName'
+    | 'openRouterImageModel'
+    | 'novelAiModel'
+  >;
+  isServerImage: boolean;
+  serverModels?: ReadonlyArray<{ id: string; displayName?: string; category?: string }>;
+  onDeviceModels?: ReadonlyArray<Pick<SdModelConfig, 'id' | 'name'>>;
+  selectedOnDeviceModelId?: string;
+  activeBackendLabel?: string;
+}): {
+  options: GalleryRemixModelOption[];
+  defaultModelId: string;
+} {
+  const {
+    settings,
+    isServerImage,
+    serverModels = [],
+    onDeviceModels = [],
+    selectedOnDeviceModelId = '',
+    activeBackendLabel = '이미지 생성',
+  } = options;
+
+  if (isServerImage) {
+    const filtered = serverModels.filter(
+      (m) =>
+        m &&
+        typeof m.id === 'string' &&
+        m.id.trim().length > 0 &&
+        (!m.category || m.category === 'checkpoints' || m.category === 'diffusion_models')
+    );
+    const seen = new Set<string>();
+    const list: GalleryRemixModelOption[] = [];
+    for (const m of filtered) {
+      const id = m.id.trim();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      list.push({
+        id,
+        label: (m.displayName || '').trim() || id,
+        source: 'server',
+      });
+    }
+    const activeServerId = (settings.pcServerSdModelId || '').trim();
+    if (activeServerId && !seen.has(activeServerId)) {
+      list.unshift({
+        id: activeServerId,
+        label: (settings.pcServerSdModelLabel || '').trim() || activeServerId,
+        source: 'server',
+      });
+    }
+    const defaultModelId =
+      activeServerId && list.some((m) => m.id === activeServerId)
+        ? activeServerId
+        : list[0]?.id || activeServerId || '';
+    return { options: list, defaultModelId };
+  }
+
+  if (settings.imageBackend === 'sd') {
+    const seen = new Set<string>();
+    const list: GalleryRemixModelOption[] = [];
+    for (const m of onDeviceModels) {
+      const id = (m?.id || '').trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      list.push({
+        id,
+        label: (m.name || '').trim() || id,
+        source: 'ondevice',
+      });
+    }
+    const preferredId = (selectedOnDeviceModelId || '').trim();
+    const defaultModelId =
+      preferredId && list.some((m) => m.id === preferredId)
+        ? preferredId
+        : list[0]?.id || '';
+    return { options: list, defaultModelId };
+  }
+
+  const externalName =
+    settings.imageBackend === 'openrouter'
+      ? (settings.openRouterImageModel || '').trim() || activeBackendLabel
+      : settings.imageBackend === 'novelai'
+        ? (settings.novelAiModel || '').trim() || activeBackendLabel
+        : (settings.sdModelName || '').trim() || activeBackendLabel;
+  return {
+    options: [
+      {
+        id: externalName,
+        label: externalName,
+        source: 'external',
+      },
+    ],
+    defaultModelId: externalName,
+  };
+}
+
+function normalizeRemixPerModelKey(isServer: boolean, modelId?: string | null): string {
+  const clean = (modelId || '').trim();
+  if (isServer) {
+    if (!clean) return 'server:__default__';
+    return clean.startsWith('server:') ? clean : `server:${clean}`;
+  }
+  if (!clean) return 'local:__default__';
+  if (clean.startsWith('local:') || clean.startsWith('server:')) return clean;
+  return `local:${clean}`;
+}
+
+function resolvePrefixTextsFromWorkState(
+  baseSettings: EngineSettings,
+  work?: SdModelWorkState
+): { prefix: string; negativePrefix: string } {
+  let prefix = (work?.promptPrefixText || '').trim();
+  let negativePrefix = (work?.promptNegativePrefixText || '').trim();
+  if (work?.promptPrefixId && work.promptPrefixId !== 'none') {
+    const matchedPreset = (baseSettings.imgPromptPrefixPresets || []).find(
+      (p) => p.id === work.promptPrefixId
+    );
+    if (!prefix && matchedPreset?.prefix?.trim()) {
+      prefix = matchedPreset.prefix.trim();
+    }
+    if (!negativePrefix && matchedPreset?.negativePrefix?.trim()) {
+      negativePrefix = matchedPreset.negativePrefix.trim();
+    }
+  }
+  return { prefix, negativePrefix };
+}
+
+export interface GalleryRemixExecutionResolution {
+  settings: EngineSettings;
+  effectiveNegativePrompt: string;
+  resolvedPrefix: string;
+  resolvedNegativePrefix: string;
+  appliedSavedWork: boolean;
+}
+
+/**
+ * Builds isolated per-call EngineSettings for gallery variation / edited remix generation
+ * so switching models in the gallery popup applies that model's saved settings and prefix
+ * without leaking the previous model's settings or mutating global EngineSettings.
+ */
+export function resolveGalleryRemixExecutionSettings(
+  baseSettings: EngineSettings,
+  options: {
+    isServerImage: boolean;
+    selectedModelId?: string;
+    selectedModelLabel?: string;
+    targetWidth: number;
+    targetHeight: number;
+    seed: number;
+    negativePrompt: string;
+    localModelSwitchPatch?: Partial<EngineSettings>;
+  }
+): GalleryRemixExecutionResolution {
+  const safeWidth = snapDimensionMultipleOf64(options.targetWidth, 256, 2048);
+  const safeHeight = snapDimensionMultipleOf64(options.targetHeight, 256, 2048);
+  const baseStudio = baseSettings.sdStudio;
+  const perModel = baseStudio?.sdPerModelSettings || {};
+
+  let merged: EngineSettings = { ...baseSettings };
+  let appliedSavedWork = false;
+  let resolvedPrefix = (baseSettings.imgPromptPrefix || '').trim();
+  let resolvedNegativePrefix = (baseSettings.imgNegativePromptPrefix || '').trim();
+
+  if (options.isServerImage) {
+    const prevServerId = (baseSettings.pcServerSdModelId || '').trim();
+    const nextServerId = (options.selectedModelId ?? prevServerId).trim();
+    const isModelChanged = Boolean(nextServerId && nextServerId !== prevServerId);
+    const targetKey = normalizeRemixPerModelKey(true, nextServerId);
+    const savedWork =
+      perModel[targetKey] ?? (!isModelChanged ? perModel['server:__default__'] : undefined);
+
+    merged = {
+      ...merged,
+      pcServerSdModelId: nextServerId,
+      pcServerSdModelLabel:
+        (options.selectedModelLabel || '').trim() ||
+        (isModelChanged ? nextServerId : baseSettings.pcServerSdModelLabel || nextServerId),
+    };
+
+    if (savedWork) {
+      appliedSavedWork = true;
+      const fromWork = resolvePrefixTextsFromWorkState(baseSettings, savedWork);
+      resolvedPrefix = isModelChanged ? fromWork.prefix : resolvedPrefix || fromWork.prefix;
+      resolvedNegativePrefix = isModelChanged
+        ? fromWork.negativePrefix
+        : resolvedNegativePrefix || fromWork.negativePrefix;
+      merged = {
+        ...merged,
+        imgPromptPrefix: resolvedPrefix,
+        imgNegativePromptPrefix: resolvedNegativePrefix,
+        imgNegativePrompt:
+          typeof savedWork.negativePrompt === 'string'
+            ? savedWork.negativePrompt
+            : merged.imgNegativePrompt,
+        imgSteps: savedWork.steps,
+        imgCfgScale: savedWork.cfgScale,
+        imgDistilledCfg: savedWork.distilledCfg,
+        imgSampler: savedWork.sampler,
+        imgScheduler: savedWork.scheduler,
+        imgDenoisingStrength: savedWork.denoisingStrength,
+        activeLoras: Array.isArray(savedWork.loras)
+          ? savedWork.loras.map((l) => ({ ...l }))
+          : [],
+        ...(baseStudio
+          ? {
+              sdStudio: {
+                ...baseStudio,
+                autoUpscale: savedWork.autoUpscale,
+                autoUpscaleScale: savedWork.autoUpscaleScale,
+                hiresFix: {
+                  ...baseStudio.hiresFix,
+                  ...savedWork.hiresFix,
+                  steps: normalizeHiresFixStepsInput(savedWork.hiresFix?.steps),
+                },
+                generationOptions: {
+                  ...baseStudio.generationOptions,
+                  ...savedWork.generationOptions,
+                },
+                advancedSampling: {
+                  ...baseStudio.advancedSampling,
+                  ...savedWork.advancedSampling,
+                },
+                slg: { ...baseStudio.slg, ...savedWork.slg },
+                controlNet: { ...baseStudio.controlNet, ...savedWork.controlNet },
+                photoMaker: { ...baseStudio.photoMaker, ...savedWork.photoMaker },
+                pulid: { ...baseStudio.pulid, ...savedWork.pulid },
+                vaeTiling: { ...baseStudio.vaeTiling, ...savedWork.vaeTiling },
+                stepCache: { ...baseStudio.stepCache, ...savedWork.stepCache },
+              },
+            }
+          : {}),
+      };
+    } else if (isModelChanged) {
+      resolvedPrefix = '';
+      resolvedNegativePrefix = '';
+      merged = {
+        ...merged,
+        imgPromptPrefix: '',
+        imgNegativePromptPrefix: '',
+        activeLoras: [],
+        ...(baseStudio
+          ? {
+              sdStudio: {
+                ...baseStudio,
+                sdPerModelSettings: {
+                  ...perModel,
+                  [targetKey]: {
+                    ...(perModel['server:__default__'] || ({} as SdModelWorkState)),
+                    promptPrefixId: '',
+                    promptPrefixText: '',
+                    promptNegativePrefixText: '',
+                    loras: [],
+                  },
+                },
+              },
+            }
+          : {}),
+      };
+    }
+  } else if (baseSettings.imageBackend === 'sd') {
+    const models = baseStudio?.models || [];
+    const prevLocalId = (baseStudio?.selectedModelId || '').trim();
+    const nextLocalId = (options.selectedModelId ?? prevLocalId).trim();
+    const isModelChanged = Boolean(nextLocalId && nextLocalId !== prevLocalId);
+    const targetModel = models.find((m) => m.id === nextLocalId);
+    const targetKey = normalizeRemixPerModelKey(false, nextLocalId);
+    const savedWork =
+      perModel[targetKey] ??
+      (nextLocalId ? perModel[nextLocalId] : undefined) ??
+      (!isModelChanged ? perModel['local:__default__'] : undefined);
+
+    if (options.localModelSwitchPatch) {
+      merged = {
+        ...merged,
+        ...options.localModelSwitchPatch,
+        ...(options.localModelSwitchPatch.sdStudio
+          ? { sdStudio: options.localModelSwitchPatch.sdStudio }
+          : {}),
+      };
+    } else if (targetModel && baseStudio) {
+      merged = {
+        ...merged,
+        sdModelName: targetModel.name,
+        sdStudio: {
+          ...baseStudio,
+          selectedModelId: targetModel.id,
+        },
+      };
+    }
+
+    if (savedWork) {
+      appliedSavedWork = true;
+      const fromWork = resolvePrefixTextsFromWorkState(baseSettings, savedWork);
+      resolvedPrefix = isModelChanged
+        ? fromWork.prefix
+        : (merged.imgPromptPrefix || '').trim() || fromWork.prefix;
+      resolvedNegativePrefix = isModelChanged
+        ? fromWork.negativePrefix
+        : (merged.imgNegativePromptPrefix || '').trim() || fromWork.negativePrefix;
+      const curStudio = merged.sdStudio || baseStudio;
+      merged = {
+        ...merged,
+        imgPromptPrefix: resolvedPrefix,
+        imgNegativePromptPrefix: resolvedNegativePrefix,
+        imgNegativePrompt:
+          typeof savedWork.negativePrompt === 'string'
+            ? savedWork.negativePrompt
+            : merged.imgNegativePrompt,
+        imgSteps: savedWork.steps,
+        imgCfgScale: savedWork.cfgScale,
+        imgDistilledCfg: savedWork.distilledCfg,
+        imgSampler: savedWork.sampler,
+        imgScheduler: savedWork.scheduler,
+        imgDenoisingStrength: savedWork.denoisingStrength,
+        activeLoras: Array.isArray(savedWork.loras)
+          ? savedWork.loras.map((l) => ({ ...l }))
+          : [],
+        ...(curStudio
+          ? {
+              sdStudio: {
+                ...curStudio,
+                ...(nextLocalId ? { selectedModelId: nextLocalId } : {}),
+                autoUpscale: savedWork.autoUpscale,
+                autoUpscaleScale: savedWork.autoUpscaleScale,
+                hiresFix: {
+                  ...curStudio.hiresFix,
+                  ...savedWork.hiresFix,
+                  steps: normalizeHiresFixStepsInput(savedWork.hiresFix?.steps),
+                },
+                generationOptions: {
+                  ...curStudio.generationOptions,
+                  ...savedWork.generationOptions,
+                },
+                advancedSampling: {
+                  ...curStudio.advancedSampling,
+                  ...savedWork.advancedSampling,
+                },
+                slg: { ...curStudio.slg, ...savedWork.slg },
+                controlNet: { ...curStudio.controlNet, ...savedWork.controlNet },
+                photoMaker: { ...curStudio.photoMaker, ...savedWork.photoMaker },
+                pulid: { ...curStudio.pulid, ...savedWork.pulid },
+                vaeTiling: { ...curStudio.vaeTiling, ...savedWork.vaeTiling },
+                stepCache: { ...curStudio.stepCache, ...savedWork.stepCache },
+              },
+            }
+          : {}),
+      };
+    } else if (isModelChanged) {
+      resolvedPrefix = (options.localModelSwitchPatch?.imgPromptPrefix || '').trim();
+      resolvedNegativePrefix = (
+        options.localModelSwitchPatch?.imgNegativePromptPrefix || ''
+      ).trim();
+      merged = {
+        ...merged,
+        imgPromptPrefix: resolvedPrefix,
+        imgNegativePromptPrefix: resolvedNegativePrefix,
+        activeLoras: options.localModelSwitchPatch?.activeLoras || [],
+      };
+    }
+  }
+
+  const effectiveNegativePrompt = options.negativePrompt.trim()
+    ? options.negativePrompt
+    : (merged.imgNegativePrompt || '').trim();
+
+  merged = {
+    ...merged,
+    imgWidth: safeWidth,
+    imgHeight: safeHeight,
+    imgSeed: options.seed,
+    imgNegativePrompt: effectiveNegativePrompt,
+    ...(effectiveNegativePrompt.trim() ? { comfyPreserveWorkflowNegative: false } : {}),
+  };
+
+  return {
+    settings: merged,
+    effectiveNegativePrompt,
+    resolvedPrefix,
+    resolvedNegativePrefix,
+    appliedSavedWork,
+  };
+}
 
 export function snapDimensionMultipleOf64(
   value: number,

@@ -116,6 +116,7 @@ export function ensureMarkdownBoldInHtml(html: string): string {
         if (!inner.trim() || inner.startsWith(' ') || inner.endsWith(' ')) return m;
         return `<strong>${inner}</strong>`;
       });
+    // oxlint-disable-next-line no-control-regex
     return replaced.replace(/\u0001KTAG_(\d+)\u0001/g, (_m, i: string) => tags[Number(i)] || '');
   };
 
@@ -239,9 +240,9 @@ export function processRisuDisplayContent(
         } as CharacterCard)
       : undefined;
 
-  // Shield fenced code blocks (e.g. ```html ... ```) so code examples do NOT break fence detection
+  // Shield fenced code blocks (e.g. ```html ... ``` or ~~~ts ... ~~~) so code examples do NOT break fence detection
   const fenceHolders: string[] = [];
-  const textWithoutFences = (rawText || '').replace(/```[\s\S]*?```/g, (block) => {
+  const textWithoutFences = (rawText || '').replace(/(`{3,}|~{3,})[\s\S]*?\1/g, (block) => {
     const idx = fenceHolders.length;
     fenceHolders.push(block);
     return `__RONA_FENCE_${idx}__`;
@@ -258,8 +259,13 @@ export function processRisuDisplayContent(
   // Restore fences before running full core pipeline
   let restoredInput = prepped.replace(/__RONA_FENCE_(\d+)__/g, (_m, i: string) => fenceHolders[Number(i)] || '');
 
+  // Strip attribute-less simple safe inline HTML tags before checking for rich HTML outside fences
+  const preppedWithoutSafeInlineHtml = prepped.replace(
+    /<(?:br\s*\/?|\/?(?:b|i|u|s|sub|sup|mark))>/gi,
+    ''
+  );
   // Detect whether HTML exists ONLY outside fenced code blocks
-  const hasRealHtmlOutsideFences = /<[a-z][\s\S]*>/i.test(prepped);
+  const hasRealHtmlOutsideFences = /<[a-z][\s\S]*>/i.test(preppedWithoutSafeInlineHtml);
 
   const res = coreProcessRisuDisplayContent(restoredInput, effectiveCard, regexScripts, userName, extraCtx);
 
@@ -325,8 +331,8 @@ export function processRisuStreamingText(
 
   if (opts) {
     const varsClone: Record<string, string> = {
-      ...(opts.toggleValues || {}),
-      ...(opts.scriptState || {}),
+      ...opts.toggleValues,
+      ...opts.scriptState,
     };
     const mergedAssets: CharxAsset[] = [
       ...(opts.card?.assets || []),

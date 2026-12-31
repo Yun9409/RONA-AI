@@ -43,9 +43,20 @@ import {
   generateStudioImage,
   type ImageGenerationProgress,
 } from '../utils/imageBackends';
-import { revokePcServerObjectUrl } from '../utils/pcServerClient';
+import {
+  fetchPcServerModels,
+  isPcServerImage,
+  revokePcServerObjectUrl,
+} from '../utils/pcServerClient';
 import { extractImageMetadataFromDataUrl } from '../utils/imageMetadataExtractor';
-import { PromptTagAutocompleteDropdown, useTagInputFocus } from './TagAutocompletePanel';
+import type { RonaServerModelsCatalog } from '../sdk/ronaSdkTypes';
+import { buildIsolatedLocalModelSwitchPatch } from '../sdk/ronaHostBridge';
+import { resolveSdStudioSettings } from '../utils/sdStudioHelpers';
+import {
+  GalleryRemixModal,
+  type GalleryRemixCompletedResult,
+  type GalleryRemixModalMode,
+} from './GalleryRemixModal';
 import {
   clearAllGalleryItemsCompletely,
   computeDataUrlFingerprint,
@@ -75,8 +86,11 @@ import { hapticMedium, hapticSelection } from '../utils/haptics';
 import { MlKitImageDescribeButton } from './MlKitAssistWidgets';
 import {
   GALLERY_REMIX_ASPECT_RATIOS,
+  buildGalleryRemixModelOptions,
   generateUniquePositiveSeed,
+  resolveGalleryRemixExecutionSettings,
   resolveRemixTargetDimensions,
+  snapDimensionMultipleOf64,
   type GalleryRemixAspectRatioId,
 } from '../utils/galleryRemixHelpers';
 import {
@@ -812,27 +826,29 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
 
   // One-click remix state
   const [remixing, setRemixing] = useState(false);
+  const remixingRef = useRef(false);
+  remixingRef.current = remixing;
   const [remixStatus, setRemixStatus] = useState<string | null>(null);
   const [remixProgress, setRemixProgress] = useState<ImageGenerationProgress | null>(null);
   const [remixTargetDims, setRemixTargetDims] = useState<{ width: number; height: number } | null>(null);
   const [remixError, setRemixError] = useState<string | null>(null);
-  const [remixEditorOpen, setRemixEditorOpen] = useState(false);
+  const [remixModalMode, setRemixModalMode] = useState<GalleryRemixModalMode | null>(null);
+  const lastRemixModeRef = useRef<GalleryRemixModalMode>('variation');
+  const [remixSourceItem, setRemixSourceItem] = useState<GeneratedImageItem | null>(null);
+  const [remixSourceSeed, setRemixSourceSeed] = useState<number | undefined>(undefined);
   const [remixPositiveDraft, setRemixPositiveDraft] = useState('');
   const [remixNegativeDraft, setRemixNegativeDraft] = useState('');
   const [remixSeedDraft, setRemixSeedDraft] = useState('');
   const [remixAspectRatio, setRemixAspectRatio] = useState<GalleryRemixAspectRatioId>('original');
+  const [remixWidthDraft, setRemixWidthDraft] = useState('');
+  const [remixHeightDraft, setRemixHeightDraft] = useState('');
+  const [remixSelectedModelId, setRemixSelectedModelId] = useState('');
+  const [remixServerModels, setRemixServerModels] = useState<RonaServerModelsCatalog['models']>([]);
+  const [remixLoadingModels, setRemixLoadingModels] = useState(false);
+  const [remixCompletedResult, setRemixCompletedResult] =
+    useState<GalleryRemixCompletedResult | null>(null);
   const lastRemixSeedRef = useRef<number | undefined>(undefined);
   const remixAbortRef = useRef<AbortController | null>(null);
-  const {
-    focusedField: tagFocusField,
-    setFocusedField: setTagFocusField,
-    cursorPos: tagCursorPos,
-    setCursorPos: setTagCursorPos,
-    syncCursor: syncTagCursor,
-    handleFocus: handleTagFocus,
-    handleBlur: handleTagBlur,
-    markDropdownInteraction: markTagDropdownInteraction,
-  } = useTagInputFocus<'remixPositive' | 'remixNegative'>();
 
   // Multi-select state (entered by long-pressing any gallery item)
   const [selectionMode, setSelectionMode] = useState(false);
@@ -934,9 +950,9 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
 
   useEffect(() => {
     setZoomLightboxOpen(false);
-    setRemixEditorOpen(false);
-    setRemixError(null);
-    setRemixAspectRatio('original');
+    if (!remixingRef.current) {
+      setRemixAspectRatio('original');
+    }
   }, [selectedId]);
 
   const clearLongPressTimer = useCallback(() => {
@@ -1193,9 +1209,12 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
   useEffect(() => {
     const onMemoryCleanup = () => {
       setZoomLightboxOpen(false);
-      setSelectedId(null);
       setConfirmClearAll(false);
       exitSelectionMode();
+      if (!remixingRef.current) {
+        setSelectedId(null);
+        setRemixModalMode(null);
+      }
     };
     const onGalleryUpdated = (ev: Event) => {
       const detail = (ev as CustomEvent<{ addedCount?: number; deletedCount?: number; deletedIds?: string[] }>).detail;
@@ -1818,7 +1837,100 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
         : false,
     [selectedItem],
   );
-  const activeBackendLabel = BACKEND_LABEL_MAP[settings.imageBackend] || settings.imageBackend;
+  const isServerImageMode = isPcServerImage(settings);
+  const activeBackendLabel = isServerImageMode
+    ? 'PC 서버'
+    : BACKEND_LABEL_MAP[settings.imageBackend] || settings.imageBackend;
+  const sdStudio = useMemo(() => resolveSdStudioSettings(settings.sdStudio), [settings.sdStudio]);
+
+  const loadRemixServerModels = useCallback(
+    async (forceRescan = false) => {
+      if (!isServerImageMode) return;
+      if (!settings.pcServerBaseUrl?.trim() || settings.pcServerEnabled === false) return;
+      setRemixLoadingModels(true);
+      try {
+        const catalog = await fetchPcServerModels(settings, forceRescan);
+        if (!mountedRef.current) return;
+        setRemixServerModels(Array.isArray(catalog?.models) ? catalog.models : []);
+      } catch {
+        // Keep cached server model list when server is offline
+      } finally {
+        if (mountedRef.current) {
+          setRemixLoadingModels(false);
+        }
+      }
+    },
+    [isServerImageMode, settings],
+  );
+
+  const { options: remixModelOptions, defaultModelId: defaultRemixModelId } = useMemo(
+    () =>
+      buildGalleryRemixModelOptions({
+        settings,
+        isServerImage: isServerImageMode,
+        serverModels: remixServerModels,
+        onDeviceModels: sdStudio.models,
+        selectedOnDeviceModelId: sdStudio.selectedModelId,
+        activeBackendLabel,
+      }),
+    [
+      settings,
+      isServerImageMode,
+      remixServerModels,
+      sdStudio.models,
+      sdStudio.selectedModelId,
+      activeBackendLabel,
+    ],
+  );
+
+  useEffect(() => {
+    if (!remixModalMode) return;
+    if (
+      !remixSelectedModelId ||
+      (remixModelOptions.length > 0 &&
+        !remixModelOptions.some((opt) => opt.id === remixSelectedModelId))
+    ) {
+      setRemixSelectedModelId(defaultRemixModelId);
+    }
+  }, [remixModalMode, remixSelectedModelId, remixModelOptions, defaultRemixModelId]);
+
+  const remixModelPreviewMeta = useMemo(() => {
+    const activeId = remixSelectedModelId || defaultRemixModelId;
+    const pickedOpt = remixModelOptions.find((opt) => opt.id === activeId);
+    const pickedLocalModel =
+      !isServerImageMode && settings.imageBackend === 'sd'
+        ? sdStudio.models.find((m) => m.id === activeId)
+        : undefined;
+    const localPatch =
+      pickedLocalModel && pickedLocalModel.id !== sdStudio.selectedModelId
+        ? buildIsolatedLocalModelSwitchPatch(settings, pickedLocalModel, {
+            nextModels: sdStudio.models,
+          })
+        : undefined;
+    const resolved = resolveGalleryRemixExecutionSettings(settings, {
+      isServerImage: isServerImageMode,
+      selectedModelId: activeId,
+      selectedModelLabel: pickedOpt?.label,
+      targetWidth: settings.imgWidth || 1024,
+      targetHeight: settings.imgHeight || 1024,
+      seed: 1,
+      negativePrompt: '',
+      localModelSwitchPatch: localPatch,
+    });
+    return {
+      steps: resolved.settings.imgSteps,
+      cfgScale: resolved.settings.imgCfgScale,
+      hasPrefix: Boolean(resolved.resolvedPrefix),
+    };
+  }, [
+    remixSelectedModelId,
+    defaultRemixModelId,
+    remixModelOptions,
+    isServerImageMode,
+    settings,
+    sdStudio.models,
+    sdStudio.selectedModelId,
+  ]);
 
   const handleImportFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -2263,21 +2375,48 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
     showToast(`'${charName}' 에셋(${name})에 추가했습니다.`);
   };
 
-  const handleOpenRemixEditor = () => {
-    if (!selectedRemixMeta.hasPrompt) {
+  const handleOpenRemixModal = (
+    mode: GalleryRemixModalMode,
+    overridePositivePrompt?: string,
+  ) => {
+    if (remixingRef.current) {
+      lastRemixModeRef.current = mode;
+      setRemixModalMode(mode);
+      return;
+    }
+    const basePrompt = (overridePositivePrompt ?? selectedRemixMeta.prompt).trim();
+    if (!selectedItem || (!overridePositivePrompt && !selectedRemixMeta.hasPrompt) || !basePrompt) {
       showToast('이 이미지에는 프롬프트 메타데이터가 없어 리믹스할 수 없습니다.');
       return;
     }
-    if (remixEditorOpen) {
-      setRemixEditorOpen(false);
-      return;
-    }
-    setRemixPositiveDraft(selectedRemixMeta.prompt);
-    setRemixNegativeDraft(selectedRemixMeta.negativePrompt || settings.imgNegativePrompt || '');
+    const origDims = resolveRemixTargetDimensions(
+      'original',
+      selectedItem.width,
+      selectedItem.height,
+      settings.imgWidth,
+      settings.imgHeight,
+    );
+    setRemixSourceItem(selectedItem);
+    setRemixSourceSeed(selectedRemixMeta.seed);
+    setRemixPositiveDraft(basePrompt);
+    setRemixNegativeDraft(selectedRemixMeta.negativePrompt || '');
     setRemixSeedDraft('');
+    setRemixAspectRatio('original');
+    setRemixWidthDraft(String(origDims.width));
+    setRemixHeightDraft(String(origDims.height));
+    setRemixSelectedModelId(defaultRemixModelId);
+    setRemixCompletedResult(null);
     setRemixError(null);
-    setRemixEditorOpen(true);
+    lastRemixModeRef.current = mode;
+    setRemixModalMode(mode);
+    if (isServerImageMode) {
+      void loadRemixServerModels(false);
+    }
   };
+
+  const handleCloseRemixModal = useCallback(() => {
+    setRemixModalMode(null);
+  }, []);
 
   const handleCancelRemix = () => {
     remixAbortRef.current?.abort();
@@ -2288,44 +2427,93 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
     negativePrompt: string;
     seed?: number;
     aspectRatio?: GalleryRemixAspectRatioId;
+    width?: number;
+    height?: number;
+    modelId?: string;
   }) => {
-    if (remixing) return;
+    if (remixingRef.current) return;
     const trimmedPrompt = options.prompt.trim();
     if (!trimmedPrompt) {
       setRemixError('생성할 긍정 프롬프트를 입력해 주세요.');
       return;
     }
 
+    const activeSource = remixSourceItem || selectedItem;
+    const baseSeedForExclusion = remixSourceSeed ?? selectedRemixMeta.seed;
     const nextSeed =
       typeof options.seed === 'number' && Number.isFinite(options.seed) && options.seed >= 0
         ? Math.floor(options.seed)
-        : generateUniquePositiveSeed([selectedRemixMeta.seed, lastRemixSeedRef.current]);
+        : generateUniquePositiveSeed([baseSeedForExclusion, lastRemixSeedRef.current]);
     lastRemixSeedRef.current = nextSeed;
 
     const chosenRatio = options.aspectRatio ?? remixAspectRatio;
-    const targetDims = resolveRemixTargetDimensions(
+    const fallbackDims = resolveRemixTargetDimensions(
       chosenRatio,
-      selectedItem?.width,
-      selectedItem?.height,
+      activeSource?.width,
+      activeSource?.height,
       settings.imgWidth,
-      settings.imgHeight
+      settings.imgHeight,
     );
+    const targetDims =
+      typeof options.width === 'number' &&
+      Number.isFinite(options.width) &&
+      options.width > 0 &&
+      typeof options.height === 'number' &&
+      Number.isFinite(options.height) &&
+      options.height > 0
+        ? {
+            width: snapDimensionMultipleOf64(options.width, 256, 2048),
+            height: snapDimensionMultipleOf64(options.height, 256, 2048),
+          }
+        : fallbackDims;
+
+    const chosenRatioLabel =
+      GALLERY_REMIX_ASPECT_RATIOS.find((opt) => opt.id === chosenRatio)?.label || '원본 비율';
+    const chosenModelId = (options.modelId ?? remixSelectedModelId ?? defaultRemixModelId).trim();
+    const chosenModelOption = remixModelOptions.find((opt) => opt.id === chosenModelId);
+    const pickedLocalModel =
+      !isServerImageMode && settings.imageBackend === 'sd'
+        ? sdStudio.models.find((m) => m.id === chosenModelId)
+        : undefined;
+    const localModelSwitchPatch =
+      pickedLocalModel && pickedLocalModel.id !== sdStudio.selectedModelId
+        ? buildIsolatedLocalModelSwitchPatch(settings, pickedLocalModel, {
+            nextModels: sdStudio.models,
+          })
+        : undefined;
+
+    const resolvedExecution = resolveGalleryRemixExecutionSettings(settings, {
+      isServerImage: isServerImageMode,
+      selectedModelId: chosenModelId,
+      selectedModelLabel: chosenModelOption?.label,
+      targetWidth: targetDims.width,
+      targetHeight: targetDims.height,
+      seed: nextSeed,
+      negativePrompt: options.negativePrompt,
+      localModelSwitchPatch,
+    });
 
     const controller = new AbortController();
     remixAbortRef.current = controller;
+    remixingRef.current = true;
     setRemixing(true);
     setRemixError(null);
+    setRemixCompletedResult(null);
     setRemixProgress(null);
     setRemixTargetDims({ width: targetDims.width, height: targetDims.height });
-    setRemixStatus(`${activeBackendLabel}로 변형 이미지 생성 중 (${targetDims.width}×${targetDims.height})...`);
+    setRemixStatus(
+      `${activeBackendLabel} · ${chosenRatioLabel} · ${targetDims.width}×${targetDims.height} 생성 중`,
+    );
 
     const remixSettings: EngineSettings = {
-      ...settings,
+      ...resolvedExecution.settings,
       imgWidth: targetDims.width,
       imgHeight: targetDims.height,
       imgSeed: nextSeed,
-      imgNegativePrompt: options.negativePrompt,
-      ...(options.negativePrompt.trim() ? { comfyPreserveWorkflowNegative: false } : {}),
+      imgNegativePrompt: resolvedExecution.effectiveNegativePrompt,
+      ...(resolvedExecution.effectiveNegativePrompt.trim()
+        ? { comfyPreserveWorkflowNegative: false }
+        : {}),
     };
 
     try {
@@ -2334,8 +2522,8 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
         () =>
           generateStudioImage(remixSettings, {
             prompt: trimmedPrompt,
-            negativePrompt: options.negativePrompt,
-            promptOnly: true,
+            negativePrompt: resolvedExecution.effectiveNegativePrompt,
+            promptOnly: false,
             signal: controller.signal,
             onProgress: (prog) => {
               if (!mountedRef.current || controller.signal.aborted) return;
@@ -2375,7 +2563,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
           : nextSeed;
       lastRemixSeedRef.current = resolvedSeed;
 
-      const remixLoras = (settings.activeLoras || [])
+      const remixLoras = (remixSettings.activeLoras || [])
         .filter((l) => l && l.enabled !== false && l.name)
         .map((l) => l.name);
 
@@ -2390,12 +2578,12 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
           dataUrl: res.dataUrl,
           mediaType: 'image',
           prompt: trimmedPrompt,
-          negativePrompt: options.negativePrompt.trim(),
+          negativePrompt: resolvedExecution.effectiveNegativePrompt.trim(),
           width: dims.width || targetDims.width,
           height: dims.height || targetDims.height,
-          steps: settings.imgSteps,
-          cfgScale: settings.imgCfgScale,
-          sampler: settings.imgSampler,
+          steps: remixSettings.imgSteps,
+          cfgScale: remixSettings.imgCfgScale,
+          sampler: remixSettings.imgSampler,
           seed: resolvedSeed,
           model: res.model,
           ...(remixLoras.length > 0 ? { loras: remixLoras } : {}),
@@ -2410,12 +2598,25 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
       }
       if (!mountedRef.current) return;
 
+      const resolvedFullSaved = await resolveFullGalleryItem(metaItem).catch(() => metaItem);
+      if (!mountedRef.current) return;
+      const completedUrl =
+        resolvedFullSaved.dataUrl || metaItem.dataUrl || metaItem.thumbnailDataUrl || '';
+
+      setRemixCompletedResult({
+        id: metaItem.id,
+        dataUrl: completedUrl,
+        width: newItem.width,
+        height: newItem.height,
+        seed: resolvedSeed,
+        model: newItem.model,
+      });
+
       setItems((prev) => [metaItem, ...prev.filter((it) => it.id !== metaItem.id)]);
       window.dispatchEvent(
         new CustomEvent('kora:gallery-updated', { detail: { addedCount: 0 } }),
       );
       scheduleAutoSyncPush(true);
-      setRemixEditorOpen(false);
 
       const q = query.trim().toLowerCase();
       const matchesFilter =
@@ -2428,7 +2629,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
       if (matchesFilter && selectedId !== null) {
         setSelectedId(newItem.id);
       }
-      showToast(`변형 이미지를 생성하고 갤러리에 저장했습니다 (Seed: ${resolvedSeed})`);
+      showToast(`변형 이미지를 생성해 갤러리에 저장했습니다 · 시드 ${resolvedSeed}`, 'success');
     } catch (err) {
       if (!mountedRef.current) return;
       if (err instanceof Error && err.name === 'AbortError') {
@@ -2437,18 +2638,76 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
         const msg =
           err instanceof Error ? err.message : '변형 이미지 생성에 실패했습니다.';
         setRemixError(msg);
-        showToast(msg);
+        showToast(msg, 'error');
       }
     } finally {
       if (remixAbortRef.current === controller) {
         remixAbortRef.current = null;
       }
+      remixingRef.current = false;
       if (mountedRef.current) {
         setRemixing(false);
         setRemixStatus(null);
         setRemixProgress(null);
       }
     }
+  };
+
+  const handleSubmitRemixModal = () => {
+    const mode = remixModalMode || lastRemixModeRef.current;
+    if (mode === 'variation') {
+      const origDims = resolveRemixTargetDimensions(
+        'original',
+        remixSourceItem?.width ?? selectedItem?.width,
+        remixSourceItem?.height ?? selectedItem?.height,
+        settings.imgWidth,
+        settings.imgHeight,
+      );
+      void handleRemixGenerate({
+        prompt: remixPositiveDraft,
+        negativePrompt: remixNegativeDraft,
+        aspectRatio: 'original',
+        width: origDims.width,
+        height: origDims.height,
+        modelId: remixSelectedModelId || defaultRemixModelId,
+      });
+      return;
+    }
+
+    const rawW = Number.parseInt(remixWidthDraft, 10);
+    const rawH = Number.parseInt(remixHeightDraft, 10);
+    const fallbackDims = resolveRemixTargetDimensions(
+      remixAspectRatio,
+      remixSourceItem?.width ?? selectedItem?.width,
+      remixSourceItem?.height ?? selectedItem?.height,
+      settings.imgWidth,
+      settings.imgHeight,
+    );
+    const targetW = snapDimensionMultipleOf64(
+      Number.isFinite(rawW) && rawW > 0 ? rawW : fallbackDims.width,
+      256,
+      2048,
+    );
+    const targetH = snapDimensionMultipleOf64(
+      Number.isFinite(rawH) && rawH > 0 ? rawH : fallbackDims.height,
+      256,
+      2048,
+    );
+    setRemixWidthDraft(String(targetW));
+    setRemixHeightDraft(String(targetH));
+
+    const rawSeed = remixSeedDraft.trim();
+    const parsedSeed =
+      rawSeed !== '' && Number.isFinite(Number(rawSeed)) ? Number(rawSeed) : undefined;
+    void handleRemixGenerate({
+      prompt: remixPositiveDraft,
+      negativePrompt: remixNegativeDraft,
+      seed: parsedSeed,
+      aspectRatio: remixAspectRatio,
+      width: targetW,
+      height: targetH,
+      modelId: remixSelectedModelId || defaultRemixModelId,
+    });
   };
 
   const filterChips: Array<{ id: SourceFilter; label: string }> = [
@@ -3095,9 +3354,9 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
         </div>
 
         {selectionMode && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#3B9EFF]/40 bg-[#3B9EFF]/10 px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] px-3 py-2">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-[#1A7FE8] dark:text-[#7CC4FF] tabular-nums">
+              <span className="text-xs font-bold text-[var(--kora-accent-text)] tabular-nums">
                 <CountUpNumber value={selectedIds.size} suffix="장 선택" />
               </span>
               <button
@@ -3151,8 +3410,75 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
           </div>
         )}
 
+        {remixing && (
+          <div
+            data-testid="gallery-remix-top-banner"
+            className="rounded-2xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] px-3 py-2.5 space-y-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 flex-1 text-[12px] font-semibold text-[var(--kora-accent-text)]">
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <span className="truncate">{remixStatus || '변형 이미지 생성 중'}</span>
+                {typeof remixProgress?.percent === 'number' && (
+                  <span className="shrink-0 whitespace-nowrap tabular-nums">
+                    {Math.min(100, Math.max(0, Math.round(remixProgress.percent)))}%
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {!remixModalMode && remixSourceItem && (
+                  <button
+                    type="button"
+                    data-testid="gallery-remix-reopen-btn"
+                    onClick={() => setRemixModalMode(lastRemixModeRef.current)}
+                    className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-[12px] font-semibold text-[var(--kora-text)] whitespace-nowrap"
+                  >
+                    생성 창 보기
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="gallery-remix-top-cancel-btn"
+                  onClick={handleCancelRemix}
+                  className="min-h-[42px] px-3 rounded-xl border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Square className="w-3 h-3 fill-current shrink-0" />
+                  <span>중단</span>
+                </button>
+              </div>
+            </div>
+            {typeof remixProgress?.percent === 'number' && (
+              <div className="w-full h-1.5 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-[var(--kora-accent)] transition-[width] duration-200"
+                  style={{
+                    width: `${Math.min(100, Math.max(0, remixProgress.percent))}%`,
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {remixError && (
+          <div
+            data-testid="gallery-remix-error-banner"
+            className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 flex items-center justify-between gap-2 text-[12px] text-rose-700 dark:text-rose-300"
+          >
+            <span className="break-words flex-1">{remixError}</span>
+            <button
+              type="button"
+              onClick={() => setRemixError(null)}
+              aria-label="오류 닫기"
+              className="min-w-[42px] min-h-[42px] rounded-xl flex items-center justify-center text-rose-600 dark:text-rose-300 hover:bg-rose-500/15 shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {statusToast && (
-          <div className="text-[12px] font-medium text-[#3B9EFF] bg-[#3B9EFF]/10 border border-[#3B9EFF]/25 rounded-xl px-3 py-1.5">
+          <div className="text-[12px] font-medium text-[var(--kora-accent-text)] bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] rounded-xl px-3 py-1.5">
             {statusToast}
           </div>
         )}
@@ -3555,7 +3881,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                   ? 'bg-emerald-950/90 border-emerald-400/45 text-emerald-100'
                   : statusToastTone === 'error'
                     ? 'bg-rose-950/90 border-rose-400/45 text-rose-100'
-                    : 'bg-slate-900/90 border-[#3B9EFF]/45 text-sky-100'
+                    : 'bg-[var(--kora-surface-modal)] border-[var(--kora-accent-border)] text-[var(--kora-accent-text)]'
               }`}
               role="status"
               aria-live="polite"
@@ -3688,7 +4014,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 space-y-3.5 text-xs">
+              <div className="flex-1 md:overflow-y-auto p-4 space-y-3.5 text-xs">
                 {/* Prompt / File Name */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
@@ -3700,13 +4026,13 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                       onClick={() =>
                         void handleCopyPrompt(selectedRemixMeta.prompt || selectedItem.prompt)
                       }
-                      className="text-[12px] text-[#3B9EFF] flex items-center justify-center gap-1"
+                      className="text-[12px] font-semibold text-[var(--kora-accent-text)] flex items-center justify-center gap-1 whitespace-nowrap"
                     >
                       {copiedPrompt ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                       {copiedPrompt ? '복사됨' : '복사'}
                     </button>
                   </div>
-                  <p className="kora-selectable select-text text-slate-800 dark:text-slate-100 bg-slate-900/[0.04] dark:bg-white/[0.05] rounded-xl p-2.5 break-words leading-relaxed max-h-28 overflow-y-auto">
+                  <p className="kora-selectable select-text text-slate-800 dark:text-slate-100 bg-slate-900/[0.04] dark:bg-white/[0.05] rounded-xl p-2.5 break-words leading-relaxed max-h-28 overflow-y-auto overscroll-y-auto">
                     {selectedRemixMeta.prompt ||
                       selectedItem.prompt ||
                       selectedItem.fileName ||
@@ -3717,7 +4043,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                       <span className="text-[12px] font-semibold text-slate-400 dark:text-slate-500">
                         부정 프롬프트
                       </span>
-                      <p className="kora-selectable select-text text-[12px] text-slate-600 dark:text-slate-300 bg-slate-900/[0.03] dark:bg-white/[0.03] rounded-xl px-2.5 py-1.5 break-words leading-relaxed max-h-20 overflow-y-auto">
+                      <p className="kora-selectable select-text text-[12px] text-slate-600 dark:text-slate-300 bg-slate-900/[0.03] dark:bg-white/[0.03] rounded-xl px-2.5 py-1.5 break-words leading-relaxed max-h-20 overflow-y-auto overscroll-y-auto">
                         {selectedRemixMeta.negativePrompt}
                       </p>
                     </div>
@@ -3764,89 +4090,37 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
 
                 {/* One-Click Remix */}
                 {!isVideoGalleryItem(selectedItem) && (
-                  <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.08] space-y-2">
+                  <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.08] space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[12px] font-semibold text-slate-500 dark:text-slate-400">
                         원클릭 리믹스
                       </span>
-                      <span className="text-[12px] font-medium px-2 py-0.5 rounded-md bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] border border-[#3B9EFF]/25 truncate max-w-[140px]">
+                      <span className="text-[12px] font-semibold px-2 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)] truncate max-w-[140px]">
                         {activeBackendLabel}
                       </span>
                     </div>
 
-                    {/* Aspect Ratio Selector for Variation Generation */}
-                    {(() => {
-                      const previewDims = resolveRemixTargetDimensions(
-                        remixAspectRatio,
-                        selectedItem.width,
-                        selectedItem.height,
-                        settings.imgWidth,
-                        settings.imgHeight
-                      );
-                      return (
-                        <div className="space-y-1.5" data-testid="gallery-remix-aspect-ratio-box">
-                          <div className="flex items-center justify-between gap-2 text-[12px]">
-                            <span className="font-semibold text-slate-600 dark:text-slate-300">
-                              생성 비율
-                            </span>
-                            <span className="font-mono text-slate-500 dark:text-slate-400">
-                              {previewDims.width}×{previewDims.height}
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-4 gap-1">
-                            {GALLERY_REMIX_ASPECT_RATIOS.map((opt) => {
-                              const active = remixAspectRatio === opt.id;
-                              return (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  disabled={remixing}
-                                  data-testid={`gallery-remix-ratio-${opt.id}`}
-                                  aria-pressed={active}
-                                  onClick={() => setRemixAspectRatio(opt.id)}
-                                  className={`h-7 px-1.5 rounded-lg text-[12px] font-semibold border transition-colors whitespace-nowrap truncate ${
-                                    active
-                                      ? 'border-[#3B9EFF] bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF]'
-                                      : 'border-slate-200/80 dark:border-white/[0.1] bg-white/75 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 hover:border-[#3B9EFF]/50'
-                                  }`}
-                                >
-                                  {opt.label}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                    <div className="space-y-1.5">
+                    <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        disabled={!selectedRemixMeta.hasPrompt || remixing}
-                        onClick={() =>
-                          void handleRemixGenerate({
-                            prompt: selectedRemixMeta.prompt,
-                            negativePrompt:
-                              selectedRemixMeta.negativePrompt ||
-                              settings.imgNegativePrompt ||
-                              '',
-                            aspectRatio: remixAspectRatio,
-                          })
-                        }
-                        className="kora-btn-primary w-full h-9 px-3 rounded-xl font-semibold flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:pointer-events-none transition-colors"
+                        data-testid="gallery-open-variation-remix-btn"
+                        disabled={!selectedRemixMeta.hasPrompt && !remixing}
+                        onClick={() => handleOpenRemixModal('variation')}
+                        className="kora-btn-primary w-full min-h-[42px] px-3 rounded-xl text-[13px] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45 disabled:pointer-events-none transition-colors"
                       >
                         <Shuffle className="w-3.5 h-3.5 shrink-0" />
-                        변형 생성 (랜덤 시드)
+                        <span>변형 생성</span>
                       </button>
 
                       <button
                         type="button"
-                        disabled={!selectedRemixMeta.hasPrompt || remixing}
-                        onClick={handleOpenRemixEditor}
-                        className="w-full h-9 px-3 rounded-xl kora-btn-glass text-slate-800 dark:text-slate-100 font-semibold flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:pointer-events-none"
+                        data-testid="gallery-open-edit-remix-btn"
+                        disabled={!selectedRemixMeta.hasPrompt && !remixing}
+                        onClick={() => handleOpenRemixModal('edit')}
+                        className="w-full min-h-[42px] px-3 rounded-xl kora-btn-glass text-[13px] text-[var(--kora-text)] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45 disabled:pointer-events-none"
                       >
-                        <SlidersHorizontal className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
-                        프롬프트 불러오기 / 수정 재생성
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--kora-accent-text)] shrink-0" />
+                        <span>수정 재생성</span>
                       </button>
                     </div>
 
@@ -3872,9 +4146,9 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                         onNotice={(m) => setStatusToast(m)}
                       />
                       {mlKitDescriptions[selectedItem.id] && (
-                        <div className="rounded-xl border border-sky-500/25 bg-sky-500/10 p-2.5 space-y-1.5">
+                        <div className="rounded-xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] p-2.5 space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[12px] font-bold text-sky-700 dark:text-sky-300">
+                            <span className="text-[12px] font-bold text-[var(--kora-accent-text)]">
                               ML Kit 이미지 묘사
                             </span>
                             <button
@@ -3882,22 +4156,21 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                               onClick={() =>
                                 void handleCopyPrompt(mlKitDescriptions[selectedItem.id])
                               }
-                              className="text-[12px] text-sky-600 dark:text-sky-300 hover:underline"
+                              className="text-[12px] font-semibold text-[var(--kora-accent-text)] hover:underline whitespace-nowrap"
                             >
                               복사
                             </button>
                           </div>
-                          <p className="text-[12px] text-slate-800 dark:text-slate-100 leading-relaxed">
+                          <p className="text-[12px] text-[var(--kora-text)] leading-relaxed">
                             {mlKitDescriptions[selectedItem.id]}
                           </p>
                           <div className="flex flex-wrap gap-1.5">
                             <button
                               type="button"
-                              onClick={() => {
-                                setRemixPositiveDraft(mlKitDescriptions[selectedItem.id]);
-                                setRemixEditorOpen(true);
-                              }}
-                              className="px-2 py-1 rounded-lg bg-sky-500/20 text-sky-700 dark:text-sky-200 text-[12px] font-semibold"
+                              onClick={() =>
+                                handleOpenRemixModal('edit', mlKitDescriptions[selectedItem.id])
+                              }
+                              className="min-h-[42px] px-3 rounded-xl kora-btn-tonal text-[12px] font-semibold whitespace-nowrap"
                             >
                               리믹스 프롬프트로 사용
                             </button>
@@ -3906,149 +4179,20 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                       )}
                     </div>
 
-                    {remixEditorOpen && selectedRemixMeta.hasPrompt && (
-                      <div className="rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.03] dark:bg-white/[0.04] p-2.5 space-y-2">
-                        <div className="space-y-1">
-                          <label className="text-[12px] font-semibold text-slate-600 dark:text-slate-300 block">
-                            긍정 프롬프트
-                          </label>
-                          <textarea
-                            rows={4}
-                            value={remixPositiveDraft}
-                            onFocus={(e) => handleTagFocus('remixPositive', e.currentTarget)}
-                            onBlur={() => handleTagBlur('remixPositive')}
-                            onClick={(e) => syncTagCursor(e.currentTarget)}
-                            onKeyUp={(e) => syncTagCursor(e.currentTarget)}
-                            onSelect={(e) => syncTagCursor(e.currentTarget)}
-                            onChange={(e) => {
-                              syncTagCursor(e.currentTarget);
-                              setRemixPositiveDraft(e.target.value);
-                            }}
-                            placeholder="긍정 프롬프트를 수정하세요"
-                            className="w-full rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/80 dark:border-white/[0.1] p-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#3B9EFF]/60 resize-y"
-                          />
-                          <PromptTagAutocompleteDropdown
-                            value={remixPositiveDraft}
-                            onChange={setRemixPositiveDraft}
-                            active={tagFocusField === 'remixPositive'}
-                            cursorPos={tagCursorPos}
-                            onCursorAdvance={setTagCursorPos}
-                            onInteract={markTagDropdownInteraction}
-                            onClose={() => setTagFocusField(null)}
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[12px] font-semibold text-slate-600 dark:text-slate-300 block">
-                            부정 프롬프트
-                          </label>
-                          <textarea
-                            rows={2}
-                            value={remixNegativeDraft}
-                            onFocus={(e) => handleTagFocus('remixNegative', e.currentTarget)}
-                            onBlur={() => handleTagBlur('remixNegative')}
-                            onClick={(e) => syncTagCursor(e.currentTarget)}
-                            onKeyUp={(e) => syncTagCursor(e.currentTarget)}
-                            onSelect={(e) => syncTagCursor(e.currentTarget)}
-                            onChange={(e) => {
-                              syncTagCursor(e.currentTarget);
-                              setRemixNegativeDraft(e.target.value);
-                            }}
-                            placeholder="부정 프롬프트"
-                            className="w-full rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/80 dark:border-white/[0.1] p-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#3B9EFF]/60 resize-y"
-                          />
-                          {Number(settings.imgCfgScale) <= 1.0 && (
-                            <p className="text-[12px] text-amber-600 dark:text-amber-300 leading-snug">
-                              CFG 1.0 이하에서는 부정 프롬프트가 반영되지 않습니다
-                            </p>
-                          )}
-                          <PromptTagAutocompleteDropdown
-                            value={remixNegativeDraft}
-                            onChange={setRemixNegativeDraft}
-                            active={tagFocusField === 'remixNegative'}
-                            cursorPos={tagCursorPos}
-                            onCursorAdvance={setTagCursorPos}
-                            onInteract={markTagDropdownInteraction}
-                            onClose={() => setTagFocusField(null)}
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[12px] font-semibold text-slate-600 dark:text-slate-300 block">
-                            시드
-                          </label>
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="number"
-                              inputMode="numeric"
-                              value={remixSeedDraft}
-                              onChange={(e) => setRemixSeedDraft(e.target.value)}
-                              placeholder="비우면 랜덤 시드"
-                              className="flex-1 min-w-0 h-8 px-2.5 rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/80 dark:border-white/[0.1] text-xs font-mono text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#3B9EFF]/60"
-                            />
-                            {selectedRemixMeta.seed !== undefined && (
-                              <button
-                                type="button"
-                                onClick={() => setRemixSeedDraft(String(selectedRemixMeta.seed))}
-                                className="h-8 px-2 rounded-xl bg-slate-900/[0.06] dark:bg-white/[0.08] text-[12px] font-semibold text-slate-700 dark:text-slate-200 shrink-0"
-                              >
-                                원본
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setRemixSeedDraft('')}
-                              className="h-8 px-2 rounded-xl bg-slate-900/[0.06] dark:bg-white/[0.08] text-[12px] font-semibold text-slate-700 dark:text-slate-200 shrink-0"
-                            >
-                              랜덤
-                            </button>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 pt-0.5">
-                          <button
-                            type="button"
-                            disabled={remixing || !remixPositiveDraft.trim()}
-                            onClick={() => {
-                              const rawSeed = remixSeedDraft.trim();
-                              const parsedSeed =
-                                rawSeed !== '' && Number.isFinite(Number(rawSeed))
-                                  ? Number(rawSeed)
-                                  : undefined;
-                              void handleRemixGenerate({
-                                prompt: remixPositiveDraft,
-                                negativePrompt: remixNegativeDraft,
-                                seed: parsedSeed,
-                                aspectRatio: remixAspectRatio,
-                              });
-                            }}
-                            className="kora-btn-primary flex-1 h-8 px-2.5 rounded-xl text-[12px] font-semibold disabled:opacity-45"
-                          >
-                            수정 프롬프트로 생성
-                          </button>
-                          <button
-                            type="button"
-                            disabled={remixing}
-                            onClick={() => setRemixEditorOpen(false)}
-                            className="h-8 px-2.5 rounded-xl bg-slate-900/[0.06] dark:bg-white/[0.08] text-slate-700 dark:text-slate-200 text-[12px] font-semibold disabled:opacity-45"
-                          >
-                            취소
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
                     {remixing && (
-                      <div className="rounded-xl border border-[#3B9EFF]/35 bg-[#3B9EFF]/10 p-2.5 space-y-2">
+                      <div className="rounded-xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] p-2.5 space-y-2">
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 min-w-0 text-[12px] font-medium text-[#1A7FE8] dark:text-[#7CC4FF]">
+                          <div className="flex items-center gap-1.5 min-w-0 text-[12px] font-semibold text-[var(--kora-accent-text)]">
                             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                            <span className="truncate">{remixStatus || '생성 중...'}</span>
+                            <span className="truncate">{remixStatus || '생성 중'}</span>
                           </div>
                           <button
                             type="button"
                             onClick={handleCancelRemix}
-                            className="h-7 px-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-500 border border-rose-500/30 text-[12px] font-semibold flex items-center gap-1 shrink-0"
+                            className="min-h-[42px] px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-500/35 text-[12px] font-semibold flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
                           >
                             <Square className="w-3 h-3 fill-current" />
-                            중단
+                            <span>중단</span>
                           </button>
                         </div>
                         {typeof remixProgress?.percent === 'number' && (
@@ -4063,7 +4207,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                         )}
                         {remixProgress?.previewDataUrl && (
                           <div
-                            className="w-full max-w-[320px] max-h-[360px] mx-auto rounded-xl overflow-hidden border border-slate-300/60 dark:border-white/15 bg-black/10 dark:bg-black/35 flex items-center justify-center"
+                            className="w-full max-w-[320px] max-h-[360px] mx-auto rounded-xl overflow-hidden border border-[var(--kora-border-strong)] bg-[var(--kora-bg)] flex items-center justify-center"
                             style={{
                               aspectRatio: `${Math.max(256, remixTargetDims?.width || settings.imgWidth || 832)} / ${Math.max(256, remixTargetDims?.height || settings.imgHeight || 1216)}`,
                             }}
@@ -4080,12 +4224,12 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                     )}
 
                     {remixError && (
-                      <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 py-2 flex items-start justify-between gap-2 text-[12px] text-rose-600 dark:text-rose-300">
+                      <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-2.5 py-2 flex items-center justify-between gap-2 text-[12px] text-rose-700 dark:text-rose-300">
                         <span className="break-words">{remixError}</span>
                         <button
                           type="button"
                           onClick={() => setRemixError(null)}
-                          className="shrink-0 text-rose-500 hover:text-rose-400"
+                          className="shrink-0 min-w-[42px] min-h-[42px] rounded-xl flex items-center justify-center text-rose-600 dark:text-rose-300 hover:bg-rose-500/15"
                           aria-label="오류 닫기"
                         >
                           <X className="w-3.5 h-3.5" />
@@ -4105,10 +4249,10 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                         onSetWallpaper(full.dataUrl);
                         showToast('앱 배경화면으로 설정했습니다.');
                       }}
-                      className="w-full h-9 rounded-xl kora-btn-glass text-slate-800 dark:text-slate-100 font-semibold flex items-center justify-center gap-1.5"
+                      className="w-full min-h-[42px] rounded-xl kora-btn-glass text-[var(--kora-text)] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
                     >
-                      <Monitor className="w-3.5 h-3.5 text-[#3B9EFF]" />
-                      배경화면으로 설정
+                      <Monitor className="w-3.5 h-3.5 text-[var(--kora-accent-text)]" />
+                      <span>배경화면으로 설정</span>
                     </button>
                   </div>
                 )}
@@ -4231,6 +4375,46 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
         </motion.div>
       )}
       </AnimatePresence>
+
+      <GalleryRemixModal
+        open={remixModalMode !== null}
+        mode={remixModalMode || lastRemixModeRef.current}
+        activeEnvironmentLabel={activeBackendLabel}
+        isServerImage={isServerImageMode}
+        sourceWidth={remixSourceItem?.width ?? selectedItem?.width}
+        sourceHeight={remixSourceItem?.height ?? selectedItem?.height}
+        fallbackWidth={settings.imgWidth || 1024}
+        fallbackHeight={settings.imgHeight || 1024}
+        sourceSeed={remixSourceSeed}
+        modelOptions={remixModelOptions}
+        selectedModelId={remixSelectedModelId || defaultRemixModelId}
+        onSelectModelId={setRemixSelectedModelId}
+        loadingModels={remixLoadingModels}
+        onRefreshModels={isServerImageMode ? () => void loadRemixServerModels(true) : undefined}
+        modelPreviewMeta={remixModelPreviewMeta}
+        aspectRatio={remixAspectRatio}
+        onSelectAspectRatio={setRemixAspectRatio}
+        widthDraft={remixWidthDraft}
+        heightDraft={remixHeightDraft}
+        onChangeWidthDraft={setRemixWidthDraft}
+        onChangeHeightDraft={setRemixHeightDraft}
+        positiveDraft={remixPositiveDraft}
+        negativeDraft={remixNegativeDraft}
+        seedDraft={remixSeedDraft}
+        onChangePositiveDraft={setRemixPositiveDraft}
+        onChangeNegativeDraft={setRemixNegativeDraft}
+        onChangeSeedDraft={setRemixSeedDraft}
+        remixing={remixing}
+        remixStatus={remixStatus}
+        remixProgress={remixProgress}
+        remixTargetDims={remixTargetDims}
+        remixError={remixError}
+        completedResult={remixCompletedResult}
+        onDismissError={() => setRemixError(null)}
+        onClose={handleCloseRemixModal}
+        onCancel={handleCancelRemix}
+        onSubmit={handleSubmitRemixModal}
+      />
 
       <FullscreenImageZoomOverlay
         open={Boolean(zoomLightboxOpen && selectedItem && !isVideoGalleryItem(selectedItem))}

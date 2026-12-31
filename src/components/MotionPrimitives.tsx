@@ -361,7 +361,26 @@ export function SlidingSegmentedTrack<T extends string>({
 
 /* =========================================================================
  * 5. BlurUpImage — Skeleton shimmer + 350ms blur(8px) scale(1.02) reveal
+ *    with module-level decoded URL cache so revisited avatars/images never re-blur
  * ========================================================================= */
+const MAX_DECODED_IMAGE_CACHE = 600;
+export const decodedImageUrls = new Set<string>();
+
+export function isImageUrlDecoded(src?: string | null): boolean {
+  const key = typeof src === 'string' ? src.trim() : '';
+  return Boolean(key && decodedImageUrls.has(key));
+}
+
+export function markImageUrlDecoded(src?: string | null): void {
+  const key = typeof src === 'string' ? src.trim() : '';
+  if (!key || decodedImageUrls.has(key)) return;
+  if (decodedImageUrls.size >= MAX_DECODED_IMAGE_CACHE) {
+    const oldest = decodedImageUrls.values().next().value;
+    if (typeof oldest === 'string') decodedImageUrls.delete(oldest);
+  }
+  decodedImageUrls.add(key);
+}
+
 export interface BlurUpImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   containerClassName?: string;
   fallback?: React.ReactNode;
@@ -378,13 +397,18 @@ export const BlurUpImage: React.FC<BlurUpImageProps> = ({
   ...rest
 }) => {
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState<boolean>(() => isImageUrlDecoded(src));
   const [errored, setErrored] = useState(false);
 
   useEffect(() => {
     setErrored(false);
+    if (isImageUrlDecoded(src)) {
+      setLoaded(true);
+      return;
+    }
     const el = imgRef.current;
     if (el && el.complete && el.naturalWidth > 0) {
+      markImageUrlDecoded(src);
       setLoaded(true);
     } else {
       setLoaded(false);
@@ -395,9 +419,11 @@ export const BlurUpImage: React.FC<BlurUpImageProps> = ({
     return fallback ? <>{fallback}</> : null;
   }
 
+  const isLoaded = loaded || isImageUrlDecoded(src);
+
   return (
     <span className={`relative block overflow-hidden ${containerClassName}`}>
-      {!loaded && (
+      {!isLoaded && (
         <span
           aria-hidden="true"
           className="kora-skeleton absolute inset-0 block pointer-events-none"
@@ -408,14 +434,18 @@ export const BlurUpImage: React.FC<BlurUpImageProps> = ({
         src={src}
         alt={alt}
         onLoad={(e) => {
+          markImageUrlDecoded(src);
           setLoaded(true);
           onLoad?.(e);
         }}
         onError={(e) => {
+          if (typeof src === 'string' && src.trim()) {
+            decodedImageUrls.delete(src.trim());
+          }
           setErrored(true);
           onError?.(e);
         }}
-        className={`rona-blur-up-img ${loaded ? 'rona-blur-up-img-loaded' : ''} ${className}`}
+        className={`rona-blur-up-img ${isLoaded ? 'rona-blur-up-img-loaded' : ''} ${className}`}
         {...rest}
       />
     </span>

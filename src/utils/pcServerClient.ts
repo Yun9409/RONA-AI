@@ -700,7 +700,7 @@ async function pcFetch(
   }
   try {
     return await doFetch(`${base}${path}`, { ...init, headers, signal: ctrl.signal });
-  } catch (err) {
+  } catch {
     if (outer?.aborted) throw createAbortError();
     if (isDesktopApp()) {
       if (ctrl.signal.aborted) {

@@ -14,8 +14,10 @@ import {
   Heart,
   Images,
   Loader2,
+  Minus,
   Monitor,
   Play,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -69,6 +71,7 @@ import {
 import { KoraOnDevice, isNativeAndroidApp } from '../utils/nativeBridge';
 import { runWithImageBackendLifecycle } from '../utils/onDeviceLifecycle';
 import { useOverlayBackHandler } from '../utils/backNavigation';
+import { hapticMedium, hapticSelection } from '../utils/haptics';
 import { MlKitImageDescribeButton } from './MlKitAssistWidgets';
 import {
   GALLERY_REMIX_ASPECT_RATIOS,
@@ -107,6 +110,43 @@ import {
   subscribeMlKitCapabilities,
   type MlKitCapabilitiesSnapshot,
 } from '../utils/mlKitGenAiService';
+
+const GALLERY_COLUMNS_STORAGE_KEY = 'kora_gallery_columns_v1';
+const MIN_GALLERY_COLUMNS = 1;
+const MAX_GALLERY_COLUMNS = 5;
+const PINCH_ZOOM_IN_RATIO = 1.22;
+const PINCH_ZOOM_OUT_RATIO = 0.82;
+const LONG_PRESS_SELECT_MS = 380;
+const DRAG_AUTO_SCROLL_EDGE_PX = 64;
+
+function clampGalleryColumns(value: number): number {
+  if (!Number.isFinite(value)) return 2;
+  return Math.max(MIN_GALLERY_COLUMNS, Math.min(MAX_GALLERY_COLUMNS, Math.round(value)));
+}
+
+function readStoredGalleryColumns(): number | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(GALLERY_COLUMNS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isFinite(parsed) && parsed >= MIN_GALLERY_COLUMNS && parsed <= MAX_GALLERY_COLUMNS) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  return null;
+}
+
+function writeStoredGalleryColumns(cols: number): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(GALLERY_COLUMNS_STORAGE_KEY, String(clampGalleryColumns(cols)));
+  } catch {
+    // Ignore storage write error
+  }
+}
 
 interface UnifiedGalleryViewProps {
   settings: EngineSettings;
@@ -725,9 +765,21 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
   const [metaIndex, setMetaIndex] = useState<Record<string, GalleryIndexedMetadata>>(() =>
     readGalleryMetaIndex(),
   );
-  const [columnCount, setColumnCount] = useState<number>(() =>
-    resolveGalleryColumnCount(typeof window !== 'undefined' ? window.innerWidth : 390),
+  const [userColumnCount, setUserColumnCount] = useState<number | null>(() =>
+    readStoredGalleryColumns(),
   );
+  const userColumnCountRef = useRef<number | null>(userColumnCount);
+  userColumnCountRef.current = userColumnCount;
+  const [columnCount, setColumnCount] = useState<number>(() => {
+    const stored = readStoredGalleryColumns();
+    if (stored !== null) return stored;
+    return resolveGalleryColumnCount(typeof window !== 'undefined' ? window.innerWidth : 390);
+  });
+  const columnCountRef = useRef<number>(columnCount);
+  columnCountRef.current = columnCount;
+  const [columnHudBadge, setColumnHudBadge] = useState<string | null>(null);
+  const columnHudTimerRef = useRef<number | null>(null);
+  const [dragSelectActive, setDragSelectActive] = useState(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [statusToastTone, setStatusToastTone] = useState<'info' | 'success' | 'error'>('info');
 
@@ -807,6 +859,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const gridScrollRef = useRef<HTMLDivElement | null>(null);
+  const gridContentRef = useRef<HTMLDivElement | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const metaIndexRef = useRef<Record<string, GalleryIndexedMetadata>>(metaIndex);
   metaIndexRef.current = metaIndex;
@@ -816,8 +869,27 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
   const toastTimerRef = useRef<number | null>(null);
   const detailDownloadTimerRef = useRef<number | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
-  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const longPressFiredRef = useRef(false);
+  const suppressNextClickUntilRef = useRef<number>(0);
+  const pinchActiveRef = useRef(false);
+  const pinchAnchorDistRef = useRef<number | null>(null);
+  const pinchResetTimerRef = useRef<number | null>(null);
+  const wheelZoomLastAtRef = useRef<number>(0);
+  const dragSelectActiveRef = useRef(false);
+  const dragSelectAnchorIdxRef = useRef<number | null>(null);
+  const dragSelectLastIdxRef = useRef<number | null>(null);
+  const dragSelectTargetSelectedRef = useRef(true);
+  const dragSelectBaseSetRef = useRef<Set<string>>(new Set());
+  const dragSelectPointerIdRef = useRef<number | null>(null);
+  const dragSelectClientXRef = useRef<number | null>(null);
+  const dragSelectClientYRef = useRef<number | null>(null);
+  const dragAutoScrollRafRef = useRef<number | null>(null);
+  const selectedIdsRef = useRef<Set<string>>(selectedIds);
+  selectedIdsRef.current = selectedIds;
+  const selectionModeRef = useRef<boolean>(selectionMode);
+  selectionModeRef.current = selectionMode;
+  const visibleItemsRef = useRef<GeneratedImageItem[]>([]);
 
   const showToast = useCallback((msg: string, tone: 'info' | 'success' | 'error' = 'info') => {
     setStatusToast(msg);
@@ -853,6 +925,15 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
       if (longPressTimerRef.current !== null) {
         window.clearTimeout(longPressTimerRef.current);
       }
+      if (columnHudTimerRef.current !== null) {
+        window.clearTimeout(columnHudTimerRef.current);
+      }
+      if (pinchResetTimerRef.current !== null) {
+        window.clearTimeout(pinchResetTimerRef.current);
+      }
+      if (dragAutoScrollRafRef.current !== null) {
+        window.cancelAnimationFrame(dragAutoScrollRafRef.current);
+      }
     };
   }, []);
 
@@ -871,11 +952,153 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
     longPressStartRef.current = null;
   }, []);
 
+  const stopDragSelect = useCallback(() => {
+    if (dragAutoScrollRafRef.current !== null) {
+      window.cancelAnimationFrame(dragAutoScrollRafRef.current);
+      dragAutoScrollRafRef.current = null;
+    }
+    if (dragSelectActiveRef.current) {
+      suppressNextClickUntilRef.current = Date.now() + 260;
+    }
+    dragSelectActiveRef.current = false;
+    dragSelectAnchorIdxRef.current = null;
+    dragSelectLastIdxRef.current = null;
+    dragSelectPointerIdRef.current = null;
+    dragSelectClientXRef.current = null;
+    dragSelectClientYRef.current = null;
+    setDragSelectActive(false);
+  }, []);
+
+  const resolveGalleryIndexAtPoint = useCallback((clientX: number, clientY: number): number | null => {
+    if (typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') {
+      return null;
+    }
+    const hit = document.elementFromPoint(clientX, clientY);
+    const card = hit?.closest?.('[data-gallery-item-index]') as HTMLElement | null;
+    if (!card) return null;
+    const raw = card.dataset.galleryItemIndex;
+    const parsed = raw !== undefined ? Number.parseInt(raw, 10) : Number.NaN;
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
+  }, []);
+
+  const applyDragRangeSelection = useCallback((currentIdx: number) => {
+    const anchorIdx = dragSelectAnchorIdxRef.current;
+    if (anchorIdx === null || currentIdx === dragSelectLastIdxRef.current) return;
+    dragSelectLastIdxRef.current = currentIdx;
+    const start = Math.min(anchorIdx, currentIdx);
+    const end = Math.max(anchorIdx, currentIdx);
+    const list = visibleItemsRef.current;
+    const next = new Set(dragSelectBaseSetRef.current);
+    const shouldSelect = dragSelectTargetSelectedRef.current;
+    for (let i = start; i <= end; i += 1) {
+      const it = list[i];
+      if (!it) continue;
+      if (shouldSelect) next.add(it.id);
+      else next.delete(it.id);
+    }
+    const prev = selectedIdsRef.current;
+    let changed = next.size !== prev.size;
+    if (!changed) {
+      for (const id of next) {
+        if (!prev.has(id)) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed) {
+      selectedIdsRef.current = next;
+      setSelectedIds(next);
+      hapticSelection();
+    }
+  }, []);
+
+  const ensureDragAutoScrollLoop = useCallback(() => {
+    if (dragAutoScrollRafRef.current !== null || typeof window === 'undefined') return;
+    const step = () => {
+      if (!dragSelectActiveRef.current) {
+        dragAutoScrollRafRef.current = null;
+        return;
+      }
+      const scroller = gridScrollRef.current;
+      const clientY = dragSelectClientYRef.current;
+      const clientX = dragSelectClientXRef.current;
+      if (scroller && clientY !== null) {
+        const rect = scroller.getBoundingClientRect();
+        let delta = 0;
+        if (clientY < rect.top + DRAG_AUTO_SCROLL_EDGE_PX) {
+          const depth = Math.min(1, Math.max(0, (rect.top + DRAG_AUTO_SCROLL_EDGE_PX - clientY) / DRAG_AUTO_SCROLL_EDGE_PX));
+          delta = -Math.round(4 + depth * 12);
+        } else if (clientY > rect.bottom - DRAG_AUTO_SCROLL_EDGE_PX) {
+          const depth = Math.min(1, Math.max(0, (clientY - (rect.bottom - DRAG_AUTO_SCROLL_EDGE_PX)) / DRAG_AUTO_SCROLL_EDGE_PX));
+          delta = Math.round(4 + depth * 12);
+        }
+        if (delta !== 0) {
+          const before = scroller.scrollTop;
+          scroller.scrollTop += delta;
+          if (scroller.scrollTop !== before && clientX !== null) {
+            const idx = resolveGalleryIndexAtPoint(clientX, clientY);
+            if (idx !== null) applyDragRangeSelection(idx);
+          }
+        }
+      }
+      dragAutoScrollRafRef.current = window.requestAnimationFrame(step);
+    };
+    dragAutoScrollRafRef.current = window.requestAnimationFrame(step);
+  }, [applyDragRangeSelection, resolveGalleryIndexAtPoint]);
+
+  const startDragSelectAt = useCallback(
+    (flatIndex: number, itemId: string, pointerId: number | null, clientX: number, clientY: number) => {
+      const wasAlreadySelected = selectionModeRef.current && selectedIdsRef.current.has(itemId);
+      const targetSelected = !wasAlreadySelected;
+      dragSelectBaseSetRef.current = new Set(selectionModeRef.current ? selectedIdsRef.current : []);
+      dragSelectAnchorIdxRef.current = flatIndex;
+      dragSelectLastIdxRef.current = flatIndex;
+      dragSelectTargetSelectedRef.current = targetSelected;
+      dragSelectPointerIdRef.current = pointerId;
+      dragSelectClientXRef.current = clientX;
+      dragSelectClientYRef.current = clientY;
+      dragSelectActiveRef.current = true;
+      setDragSelectActive(true);
+      setSelectionMode(true);
+      selectionModeRef.current = true;
+      const next = new Set(dragSelectBaseSetRef.current);
+      if (targetSelected) next.add(itemId);
+      else next.delete(itemId);
+      selectedIdsRef.current = next;
+      setSelectedIds(next);
+      ensureDragAutoScrollLoop();
+    },
+    [ensureDragAutoScrollLoop],
+  );
+
+  const applyUserColumnCount = useCallback((nextRaw: number) => {
+    const clamped = clampGalleryColumns(nextRaw);
+    const changed = clamped !== columnCountRef.current;
+    userColumnCountRef.current = clamped;
+    columnCountRef.current = clamped;
+    setUserColumnCount(clamped);
+    setColumnCount(clamped);
+    writeStoredGalleryColumns(clamped);
+    if (changed) {
+      hapticSelection();
+    }
+    setColumnHudBadge(`${clamped}열`);
+    if (columnHudTimerRef.current !== null) {
+      window.clearTimeout(columnHudTimerRef.current);
+    }
+    columnHudTimerRef.current = window.setTimeout(() => {
+      columnHudTimerRef.current = null;
+      setColumnHudBadge(null);
+    }, 900);
+  }, []);
+
   const exitSelectionMode = useCallback(() => {
     clearLongPressTimer();
+    stopDragSelect();
     setSelectionMode(false);
     setSelectedIds(new Set());
-  }, [clearLongPressTimer]);
+  }, [clearLongPressTimer, stopDragSelect]);
 
   const toggleSelectItem = useCallback((id: string) => {
     setSelectedIds((prev) => {
@@ -1118,10 +1341,12 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
   );
 
   // Measure gallery scroll container width to choose responsive row-major column count (2~5 columns)
+  // Respects user-selected column count once persisted so window resizes never overwrite user preference.
   useEffect(() => {
     const node = gridScrollRef.current;
     const updateCols = (width: number) => {
       if (!width || width <= 0) return;
+      if (userColumnCountRef.current !== null) return;
       const nextCols = resolveGalleryColumnCount(width);
       setColumnCount((prev) => (prev === nextCols ? prev : nextCols));
     };
@@ -1140,6 +1365,174 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  // Two-finger pinch zoom (1~5 columns with GPU elastic scale feedback), Ctrl+Wheel zoom,
+  // and continuous long-press drag multi-select with 64px edge auto-scroll.
+  useEffect(() => {
+    const scroller = gridScrollRef.current;
+    if (!scroller) return;
+
+    const resetPinchScale = () => {
+      const contentEl = gridContentRef.current;
+      if (!contentEl) return;
+      contentEl.style.transition = 'transform 180ms var(--rona-ease-out)';
+      contentEl.style.transform = 'scale3d(1, 1, 1)';
+      if (pinchResetTimerRef.current !== null) {
+        window.clearTimeout(pinchResetTimerRef.current);
+      }
+      pinchResetTimerRef.current = window.setTimeout(() => {
+        pinchResetTimerRef.current = null;
+        if (gridContentRef.current) {
+          gridContentRef.current.style.transition = '';
+          gridContentRef.current.style.transform = '';
+        }
+      }, 190);
+    };
+
+    const getTouchDistance = (touches: TouchList): number => {
+      const t1 = touches[0];
+      const t2 = touches[1];
+      if (!t1 || !t2) return 0;
+      return Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        // Two-finger gesture immediately cancels long-press & drag-select and hands off to pinch zoom
+        clearLongPressTimer();
+        stopDragSelect();
+        pinchActiveRef.current = true;
+        pinchAnchorDistRef.current = Math.max(24, getTouchDistance(e.touches));
+        if (gridContentRef.current) {
+          gridContentRef.current.style.transition = 'none';
+        }
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        if (dragSelectActiveRef.current) {
+          stopDragSelect();
+        }
+        clearLongPressTimer();
+        const dist = getTouchDistance(e.touches);
+        if (!pinchActiveRef.current || pinchAnchorDistRef.current === null) {
+          pinchActiveRef.current = true;
+          pinchAnchorDistRef.current = Math.max(24, dist);
+          return;
+        }
+        e.preventDefault();
+        const ratio = dist / pinchAnchorDistRef.current;
+        const elastic = Math.max(0.95, Math.min(1.05, 1 + (ratio - 1) * 0.22));
+        if (gridContentRef.current) {
+          gridContentRef.current.style.transition = 'none';
+          gridContentRef.current.style.transform = `scale3d(${elastic.toFixed(4)}, ${elastic.toFixed(4)}, 1)`;
+        }
+        if (ratio >= PINCH_ZOOM_IN_RATIO) {
+          if (columnCountRef.current > MIN_GALLERY_COLUMNS) {
+            applyUserColumnCount(columnCountRef.current - 1);
+          }
+          pinchAnchorDistRef.current = Math.max(24, dist);
+          resetPinchScale();
+        } else if (ratio <= PINCH_ZOOM_OUT_RATIO) {
+          if (columnCountRef.current < MAX_GALLERY_COLUMNS) {
+            applyUserColumnCount(columnCountRef.current + 1);
+          }
+          pinchAnchorDistRef.current = Math.max(24, dist);
+          resetPinchScale();
+        }
+        return;
+      }
+
+      if (dragSelectActiveRef.current && e.touches.length === 1) {
+        const touch = e.touches[0];
+        if (!touch) return;
+        e.preventDefault();
+        dragSelectClientXRef.current = touch.clientX;
+        dragSelectClientYRef.current = touch.clientY;
+        const idx = resolveGalleryIndexAtPoint(touch.clientX, touch.clientY);
+        if (idx !== null) applyDragRangeSelection(idx);
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (pinchActiveRef.current && e.touches.length < 2) {
+        pinchActiveRef.current = false;
+        pinchAnchorDistRef.current = null;
+        resetPinchScale();
+      }
+      if (dragSelectActiveRef.current && e.touches.length === 0) {
+        stopDragSelect();
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      if (e.deltaY === 0) return;
+      e.preventDefault();
+      const now = Date.now();
+      if (now - wheelZoomLastAtRef.current < 140) return;
+      wheelZoomLastAtRef.current = now;
+      if (e.deltaY < 0) {
+        if (columnCountRef.current > MIN_GALLERY_COLUMNS) {
+          applyUserColumnCount(columnCountRef.current - 1);
+        }
+      } else if (columnCountRef.current < MAX_GALLERY_COLUMNS) {
+        applyUserColumnCount(columnCountRef.current + 1);
+      }
+    };
+
+    const onWindowPointerMove = (e: PointerEvent) => {
+      if (!dragSelectActiveRef.current) return;
+      if (dragSelectPointerIdRef.current !== null && e.pointerId !== dragSelectPointerIdRef.current) {
+        return;
+      }
+      dragSelectClientXRef.current = e.clientX;
+      dragSelectClientYRef.current = e.clientY;
+      const idx = resolveGalleryIndexAtPoint(e.clientX, e.clientY);
+      if (idx !== null) applyDragRangeSelection(idx);
+    };
+
+    const onWindowPointerUp = (e: PointerEvent) => {
+      if (
+        longPressStartRef.current &&
+        longPressStartRef.current.pointerId === e.pointerId
+      ) {
+        clearLongPressTimer();
+      }
+      if (!dragSelectActiveRef.current) return;
+      if (dragSelectPointerIdRef.current !== null && e.pointerId !== dragSelectPointerIdRef.current) {
+        return;
+      }
+      stopDragSelect();
+    };
+
+    scroller.addEventListener('touchstart', onTouchStart, { passive: true });
+    scroller.addEventListener('touchmove', onTouchMove, { passive: false });
+    scroller.addEventListener('touchend', onTouchEnd, { passive: true });
+    scroller.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    scroller.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('pointermove', onWindowPointerMove);
+    window.addEventListener('pointerup', onWindowPointerUp);
+    window.addEventListener('pointercancel', onWindowPointerUp);
+
+    return () => {
+      scroller.removeEventListener('touchstart', onTouchStart);
+      scroller.removeEventListener('touchmove', onTouchMove);
+      scroller.removeEventListener('touchend', onTouchEnd);
+      scroller.removeEventListener('touchcancel', onTouchEnd);
+      scroller.removeEventListener('wheel', onWheel);
+      window.removeEventListener('pointermove', onWindowPointerMove);
+      window.removeEventListener('pointerup', onWindowPointerUp);
+      window.removeEventListener('pointercancel', onWindowPointerUp);
+    };
+  }, [
+    applyDragRangeSelection,
+    applyUserColumnCount,
+    clearLongPressTimer,
+    resolveGalleryIndexAtPoint,
+    stopDragSelect,
+  ]);
 
   // Incrementally extract & cache PNG/WebP/JPEG metadata for stored images so Checkpoint/LoRA filters stay accurate
   useEffect(() => {
@@ -1323,6 +1716,14 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
     () => filteredItems.slice(0, visibleCount),
     [filteredItems, visibleCount],
   );
+  visibleItemsRef.current = visibleItems;
+  const visibleIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < visibleItems.length; i += 1) {
+      map.set(visibleItems[i].id, i);
+    }
+    return map;
+  }, [visibleItems]);
   const masonryColumns = useMemo(
     () => distributeItemsRowMajor(visibleItems, columnCount),
     [visibleItems, columnCount],
@@ -2350,6 +2751,40 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <div
+                role="group"
+                aria-label="갤러리 열 수 조절"
+                data-testid="gallery-column-stepper"
+                className="inline-flex items-center rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface-2)] overflow-hidden shrink-0"
+              >
+                <button
+                  type="button"
+                  data-testid="gallery-cols-dec"
+                  aria-label="갤러리 열 수 줄이기"
+                  disabled={columnCount <= MIN_GALLERY_COLUMNS}
+                  onClick={() => applyUserColumnCount(columnCount - 1)}
+                  className="min-h-[44px] min-w-[36px] px-2 flex items-center justify-center text-[var(--kora-text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-40 whitespace-nowrap transition-colors"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <span
+                  data-testid="gallery-cols-value"
+                  aria-live="polite"
+                  className="min-w-[38px] px-1.5 text-center text-[12px] font-semibold text-[var(--kora-text)] tabular-nums whitespace-nowrap select-none"
+                >
+                  {columnCount}열
+                </span>
+                <button
+                  type="button"
+                  data-testid="gallery-cols-inc"
+                  aria-label="갤러리 열 수 늘리기"
+                  disabled={columnCount >= MAX_GALLERY_COLUMNS}
+                  onClick={() => applyUserColumnCount(columnCount + 1)}
+                  className="min-h-[44px] min-w-[36px] px-2 flex items-center justify-center text-[var(--kora-text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-40 whitespace-nowrap transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
               <span className="text-[12px] font-medium text-[var(--kora-text-muted)] tabular-nums">
                 {hasAnyActiveFilter
                   ? `검색 결과 ${filteredItems.length}개`
@@ -2728,8 +3163,24 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
         )}
       </div>
 
-      {/* Gallery Grid (Row-Major Left-to-Right Masonry) */}
-      <div ref={gridScrollRef} className="flex-1 overflow-y-auto p-3 sm:p-5">
+      {/* Gallery Viewport (Pinch Zoom 1~5 Cols + Long-Press Drag Multi-Select) */}
+      <div className="relative flex-1 min-h-0 flex flex-col">
+        {columnHudBadge && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="gallery-column-hud"
+            className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1.5 rounded-full bg-slate-900/85 dark:bg-slate-950/90 text-white text-[13px] font-bold border border-white/15 shadow-lg backdrop-blur-md tabular-nums whitespace-nowrap"
+          >
+            {columnHudBadge}
+          </div>
+        )}
+        <div
+          ref={gridScrollRef}
+          className={`flex-1 overflow-y-auto ${columnCount >= 4 ? 'p-1.5 sm:p-3' : 'p-3 sm:p-5'} ${
+            dragSelectActive ? 'touch-none select-none' : ''
+          }`}
+        >
         {loading ? (
           <SkeletonThumbnailGrid count={8} className="py-1" />
         ) : filteredItems.length === 0 ? (
@@ -2780,127 +3231,190 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
           </div>
         ) : (
           <>
-          <div
-            data-testid="gallery-row-major-grid"
-            data-columns={columnCount}
-            className="flex items-start gap-2.5 sm:gap-3"
-          >
-            {masonryColumns.map((colItems, colIdx) => (
-              <div
-                key={`gallery-col-${colIdx}`}
-                className="flex-1 min-w-0 flex flex-col gap-2.5 sm:gap-3"
-              >
-                {colItems.map((item) => {
-                  const cat = getGallerySourceCategory(item);
-                  const meta = SOURCE_META[cat] || SOURCE_META.webui;
-                  const isSelected = selectionMode && selectedIds.has(item.id);
-                  const isFav = favoriteIds.has(item.id);
-                  const isVideo = isVideoGalleryItem(item);
-                  const gridThumb = isVideo ? null : resolveGridThumbnailSrc(item);
-                  const posterUrl = isVideo
-                    ? resolveGalleryPosterUrl(item)
-                    : runtimeThumbMap[item.id] || gridThumb?.src || '';
-                  const videoUrl = isVideo && !posterUrl ? resolveGalleryVideoUrl(item) : '';
-                  const imgSrc = posterUrl;
-                  const waitingThumb = !isVideo && !imgSrc && Boolean(gridThumb?.needsAsyncThumbnail);
-                  const isBroken =
-                    brokenMediaIds.has(item.id) ||
-                    (isVideo && !posterUrl ? !videoUrl : !imgSrc && !waitingThumb);
-                  const durLabel = formatDuration(item.durationSec);
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onPointerDown={(e) => {
-                        if (e.button !== 0 && e.pointerType === 'mouse') return;
-                        longPressFiredRef.current = false;
-                        clearLongPressTimer();
-                        longPressStartRef.current = { x: e.clientX, y: e.clientY };
-                        longPressTimerRef.current = window.setTimeout(() => {
-                          longPressFiredRef.current = true;
-                          longPressTimerRef.current = null;
-                          setSelectionMode(true);
-                          setSelectedIds((prev) => {
-                            const next = new Set(prev);
-                            next.add(item.id);
-                            return next;
-                          });
-                          try {
-                            navigator.vibrate?.(20);
-                          } catch {
-                            // Ignore
-                          }
-                        }, 450);
-                      }}
-                      onPointerMove={(e) => {
-                        const start = longPressStartRef.current;
-                        if (!start) return;
-                        if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) {
-                          clearLongPressTimer();
-                        }
-                      }}
-                      onPointerUp={clearLongPressTimer}
-                      onPointerCancel={clearLongPressTimer}
-                      onPointerLeave={clearLongPressTimer}
-                      onContextMenu={(e) => e.preventDefault()}
-                      onClick={() => {
-                        if (longPressFiredRef.current) {
-                          longPressFiredRef.current = false;
-                          return;
-                        }
-                        if (selectionMode) {
-                          toggleSelectItem(item.id);
-                          return;
-                        }
-                        setSelectedId(item.id);
-                      }}
-                      className={`group relative block w-full min-h-[72px] rounded-[16px] overflow-hidden bg-slate-900/20 border transition-[border-color,opacity,transform] duration-150 text-left select-none ${
-                        isSelected
-                          ? 'border-[var(--kora-accent)] ring-2 ring-[var(--kora-accent)] scale-[0.98]'
-                          : 'border-[var(--kora-border)] hover:border-[var(--kora-border-strong)]'
-                      }`}
+          {(() => {
+            const isCompactDensity = columnCount >= 4;
+            const isFocusSingleColumn = columnCount === 1;
+            const renderGalleryCard = (item: GeneratedImageItem, flatIndex: number) => {
+              const cat = getGallerySourceCategory(item);
+              const meta = SOURCE_META[cat] || SOURCE_META.webui;
+              const isSelected = selectionMode && selectedIds.has(item.id);
+              const isFav = favoriteIds.has(item.id);
+              const isVideo = isVideoGalleryItem(item);
+              const gridThumb = isVideo ? null : resolveGridThumbnailSrc(item);
+              const posterUrl = isVideo
+                ? resolveGalleryPosterUrl(item)
+                : runtimeThumbMap[item.id] || gridThumb?.src || '';
+              const videoUrl = isVideo && !posterUrl ? resolveGalleryVideoUrl(item) : '';
+              const imgSrc = posterUrl;
+              const waitingThumb = !isVideo && !imgSrc && Boolean(gridThumb?.needsAsyncThumbnail);
+              const isBroken =
+                brokenMediaIds.has(item.id) ||
+                (isVideo && !posterUrl ? !videoUrl : !imgSrc && !waitingThumb);
+              const durLabel = formatDuration(item.durationSec);
+              const cardShapeClass = isCompactDensity
+                ? 'aspect-square rounded-lg'
+                : isFocusSingleColumn
+                  ? 'min-h-[120px] rounded-2xl'
+                  : 'min-h-[72px] rounded-[16px]';
+
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-gallery-item-id={item.id}
+                  data-gallery-item-index={flatIndex}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0 && e.pointerType === 'mouse') return;
+                    if (pinchActiveRef.current) return;
+                    longPressFiredRef.current = false;
+                    clearLongPressTimer();
+                    const startX = e.clientX;
+                    const startY = e.clientY;
+                    const pointerId = e.pointerId;
+                    longPressStartRef.current = { x: startX, y: startY, pointerId };
+                    longPressTimerRef.current = window.setTimeout(() => {
+                      longPressTimerRef.current = null;
+                      if (pinchActiveRef.current) return;
+                      longPressFiredRef.current = true;
+                      hapticMedium();
+                      startDragSelectAt(flatIndex, item.id, pointerId, startX, startY);
+                    }, LONG_PRESS_SELECT_MS);
+                  }}
+                  onPointerMove={(e) => {
+                    if (dragSelectActiveRef.current) return;
+                    const start = longPressStartRef.current;
+                    if (!start) return;
+                    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) {
+                      clearLongPressTimer();
+                    }
+                  }}
+                  onPointerUp={clearLongPressTimer}
+                  onPointerCancel={clearLongPressTimer}
+                  onPointerLeave={(e) => {
+                    if (!dragSelectActiveRef.current && e.pointerType === 'mouse') {
+                      clearLongPressTimer();
+                    }
+                  }}
+                  onContextMenu={(e) => e.preventDefault()}
+                  onClick={() => {
+                    if (longPressFiredRef.current || Date.now() < suppressNextClickUntilRef.current) {
+                      longPressFiredRef.current = false;
+                      return;
+                    }
+                    if (selectionMode) {
+                      toggleSelectItem(item.id);
+                      hapticSelection();
+                      return;
+                    }
+                    setSelectedId(item.id);
+                  }}
+                  className={`group relative block w-full ${cardShapeClass} overflow-hidden bg-slate-900/20 border transition-[border-color,opacity,transform] duration-150 text-left select-none ${
+                    isSelected
+                      ? 'border-[var(--kora-accent)] ring-2 ring-[var(--kora-accent)] scale-[0.98]'
+                      : 'border-[var(--kora-border)] hover:border-[var(--kora-border-strong)]'
+                  }`}
+                >
+                  {isBroken ? (
+                    <div
+                      className={`${
+                        isCompactDensity ? 'w-full h-full' : 'aspect-[4/3] w-full p-2'
+                      } flex flex-col items-center justify-center gap-1 bg-slate-900/60 text-slate-400 text-center`}
                     >
-                      {isBroken ? (
-                        <div className="aspect-[4/3] w-full flex flex-col items-center justify-center gap-1 bg-slate-900/60 text-slate-400 p-2 text-center">
-                          <Images className="w-5 h-5 opacity-60" strokeWidth={1.75} />
-                          <span className="text-[12px] leading-tight">미디어를 불러올 수 없습니다</span>
-                        </div>
-                      ) : waitingThumb ? (
-                        <div
-                          className="kora-skeleton w-full"
-                          style={{
-                            aspectRatio:
-                              item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : '4 / 3',
-                          }}
-                        />
-                      ) : isVideo && !posterUrl ? (
-                        <video
-                          src={videoUrl}
-                          muted
-                          playsInline
-                          preload="metadata"
-                          onError={() => markMediaBroken(item.id)}
-                          className="block w-full h-auto object-contain transition-opacity duration-150 group-hover:opacity-95"
-                        />
-                      ) : (
-                        <BlurUpImage
-                          src={imgSrc}
-                          alt={item.prompt || (isVideo ? '생성 영상' : '생성 이미지')}
-                          loading="lazy"
-                          decoding="async"
-                          draggable={false}
-                          onError={() => markMediaBroken(item.id)}
-                          containerClassName="w-full"
-                          className="block w-full h-auto object-contain group-hover:opacity-95"
-                        />
+                      <Images className="w-5 h-5 opacity-60" strokeWidth={1.75} />
+                      {!isCompactDensity && (
+                        <span className="text-[12px] leading-tight">미디어를 불러올 수 없습니다</span>
                       )}
-                      {isVideo && (
-                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                          <span className="w-10 h-10 rounded-full bg-black/60 border border-white/35 text-white flex items-center justify-center shadow-md backdrop-blur-xs">
-                            <Play className="w-4 h-4 fill-current ml-0.5" />
+                    </div>
+                  ) : waitingThumb ? (
+                    <div
+                      className={`kora-skeleton w-full ${isCompactDensity ? 'h-full' : ''}`}
+                      style={
+                        isCompactDensity
+                          ? undefined
+                          : {
+                              aspectRatio:
+                                item.width > 0 && item.height > 0
+                                  ? `${item.width} / ${item.height}`
+                                  : '4 / 3',
+                            }
+                      }
+                    />
+                  ) : isVideo && !posterUrl ? (
+                    <video
+                      src={videoUrl}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      onError={() => markMediaBroken(item.id)}
+                      className={`block w-full ${
+                        isCompactDensity ? 'h-full object-cover' : 'h-auto object-contain'
+                      } transition-opacity duration-150 group-hover:opacity-95`}
+                    />
+                  ) : (
+                    <BlurUpImage
+                      src={imgSrc}
+                      alt={item.prompt || (isVideo ? '생성 영상' : '생성 이미지')}
+                      loading="lazy"
+                      decoding="async"
+                      draggable={false}
+                      onError={() => markMediaBroken(item.id)}
+                      containerClassName={isCompactDensity ? 'w-full h-full' : 'w-full'}
+                      className={`block w-full ${
+                        isCompactDensity ? 'h-full object-cover' : 'h-auto object-contain'
+                      } group-hover:opacity-95`}
+                    />
+                  )}
+                  {isVideo && (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                      <span
+                        className={`${
+                          isCompactDensity ? 'w-7 h-7' : 'w-10 h-10'
+                        } rounded-full bg-black/60 border border-white/35 text-white flex items-center justify-center shadow-md backdrop-blur-xs`}
+                      >
+                        <Play
+                          className={`${isCompactDensity ? 'w-3 h-3' : 'w-4 h-4'} fill-current ml-0.5`}
+                        />
+                      </span>
+                    </div>
+                  )}
+                  {isCompactDensity ? (
+                    (isFav || selectionMode) && (
+                      <div className="absolute inset-x-0 top-0 p-1 flex items-center justify-between gap-1 pointer-events-none">
+                        {isFav ? (
+                          <span
+                            aria-label="즐겨찾기됨"
+                            className="shrink-0 w-4 h-4 rounded-full bg-rose-500 text-white flex items-center justify-center shadow-sm"
+                          >
+                            <Heart className="w-2.5 h-2.5 fill-current" />
                           </span>
-                        </div>
-                      )}
+                        ) : (
+                          <span />
+                        )}
+                        {selectionMode && (
+                          <span
+                            data-gallery-drag-handle="true"
+                            aria-label="연속 선택 드래그 핸들"
+                            onPointerDown={(e) => {
+                              if (e.button !== 0 && e.pointerType === 'mouse') return;
+                              e.stopPropagation();
+                              clearLongPressTimer();
+                              longPressFiredRef.current = true;
+                              hapticSelection();
+                              startDragSelectAt(flatIndex, item.id, e.pointerId, e.clientX, e.clientY);
+                            }}
+                            className={`pointer-events-auto shrink-0 w-5 h-5 rounded-full border flex items-center justify-center touch-none transition-colors ${
+                              isSelected
+                                ? 'bg-[var(--kora-accent)] border-white text-[var(--kora-accent-ink)] shadow-sm'
+                                : 'bg-black/45 border-white/75 text-transparent'
+                            }`}
+                          >
+                            <Check className="w-3 h-3" />
+                          </span>
+                        )}
+                      </div>
+                    )
+                  ) : (
+                    <>
                       <div className="absolute inset-x-0 top-0 p-1.5 sm:p-2 flex items-center justify-between gap-1 overflow-hidden bg-gradient-to-b from-black/65 via-black/25 to-transparent">
                         <div className="flex items-center gap-1 min-w-0">
                           <span
@@ -2919,13 +3433,23 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                         </div>
                         {selectionMode ? (
                           <span
-                            className={`shrink-0 w-5 h-5 rounded-full border flex items-center justify-center transition-colors ${
+                            data-gallery-drag-handle="true"
+                            aria-label="연속 선택 드래그 핸들"
+                            onPointerDown={(e) => {
+                              if (e.button !== 0 && e.pointerType === 'mouse') return;
+                              e.stopPropagation();
+                              clearLongPressTimer();
+                              longPressFiredRef.current = true;
+                              hapticSelection();
+                              startDragSelectAt(flatIndex, item.id, e.pointerId, e.clientX, e.clientY);
+                            }}
+                            className={`shrink-0 w-6 h-6 rounded-full border flex items-center justify-center touch-none cursor-grab active:cursor-grabbing transition-colors ${
                               isSelected
                                 ? 'bg-[var(--kora-accent)] border-white text-[var(--kora-accent-ink)] shadow-sm'
                                 : 'bg-black/45 border-white/75 text-transparent'
                             }`}
                           >
-                            <Check className="w-3 h-3" />
+                            <Check className="w-3.5 h-3.5" />
                           </span>
                         ) : isVideo ? (
                           <span className="shrink-0 whitespace-nowrap text-[12px] leading-tight font-semibold px-1.5 py-0.5 rounded-md border border-indigo-400/40 bg-indigo-600/85 text-white font-mono">
@@ -2945,12 +3469,53 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                           {item.prompt || item.fileName || meta.label}
                         </p>
                       </div>
-                    </button>
-                  );
-                })}
+                    </>
+                  )}
+                </button>
+              );
+            };
+
+            if (isCompactDensity) {
+              return (
+                <div
+                  ref={gridContentRef}
+                  data-testid="gallery-row-major-grid"
+                  data-columns={columnCount}
+                  data-density="compact"
+                  style={{
+                    gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`,
+                    transformOrigin: 'center top',
+                  }}
+                  className="grid gap-1"
+                >
+                  {visibleItems.map((item, flatIndex) => renderGalleryCard(item, flatIndex))}
+                </div>
+              );
+            }
+
+            const columnGapClass = isFocusSingleColumn ? 'gap-3' : 'gap-2.5 sm:gap-3';
+            return (
+              <div
+                ref={gridContentRef}
+                data-testid="gallery-row-major-grid"
+                data-columns={columnCount}
+                data-density={isFocusSingleColumn ? 'focus' : 'standard'}
+                style={{ transformOrigin: 'center top' }}
+                className={`flex items-start ${columnGapClass}`}
+              >
+                {masonryColumns.map((colItems, colIdx) => (
+                  <div
+                    key={`gallery-col-${colIdx}`}
+                    className={`flex-1 min-w-0 flex flex-col ${columnGapClass}`}
+                  >
+                    {colItems.map((item) =>
+                      renderGalleryCard(item, visibleIndexById.get(item.id) ?? 0),
+                    )}
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            );
+          })()}
           {hasMoreVisible && (
             <div ref={loadMoreSentinelRef} className="pt-4 pb-2 flex justify-center">
               <button
@@ -2966,6 +3531,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
           )}
           </>
         )}
+        </div>
       </div>
 
       {/* Lightbox Modal */}

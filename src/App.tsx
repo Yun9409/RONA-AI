@@ -1,4 +1,5 @@
 import React, { createContext, lazy, Suspense, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { AlertTriangle, ArrowLeft, Check, Monitor, Moon, Sun, X } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { animate } from 'animejs';
@@ -46,9 +47,13 @@ import type { WorkshopTab } from './components/CharacterWorkshopView';
 import type { SettingsSectionTab } from './components/EngineSettingsView';
 import {
   computeWavefrontRadius,
+  computeWavefrontRingTargetScale,
   DROPLET_RIPPLE_CLEANUP_MS,
   DropletTransitionOverlay,
+  WAVEFRONT_EASING,
   WAVEFRONT_EXIT_MS,
+  WAVEFRONT_FALLBACK_HOME_FADE_MS,
+  WAVEFRONT_REVEAL_MS,
   WAVEFRONT_SAFETY_FALLBACK_MS,
   type DropletLaunchEvent,
 } from './components/DropletTransitionOverlay';
@@ -699,6 +704,70 @@ const APP_TITLES: Record<Exclude<AppTab, 'pack'>, string> = {
 
 const MAX_KEEP_ALIVE_STACK = isDesktopApp() ? 6 : 4;
 
+interface DocumentViewTransition {
+  ready: Promise<void>;
+  finished: Promise<void>;
+  updateCallbackDone?: Promise<void>;
+  skipTransition?: () => void;
+}
+
+function getStartViewTransition():
+  | ((updateCallback: () => void | Promise<void>) => DocumentViewTransition)
+  | null {
+  if (typeof document === 'undefined') return null;
+  const doc = document as Document & {
+    startViewTransition?: (cb: () => void | Promise<void>) => DocumentViewTransition;
+  };
+  return typeof doc.startViewTransition === 'function'
+    ? doc.startViewTransition.bind(doc)
+    : null;
+}
+
+function animateWavefrontSyncRings(
+  direction: 'enter' | 'exit',
+  radius: number,
+  durationMs: number
+): void {
+  if (typeof document === 'undefined') return;
+  const targetScale = computeWavefrontRingTargetScale(radius);
+  const fromScale = direction === 'enter' ? 0.004 : targetScale;
+  const toScale = direction === 'enter' ? targetScale : 0.004;
+  const primary = document.querySelector<HTMLElement>('[data-wavefront-sync-ring="primary"]');
+  if (primary && typeof primary.animate === 'function') {
+    primary.animate(
+      [
+        { transform: `scale3d(${fromScale}, ${fromScale}, 1)` },
+        { transform: `scale3d(${toScale}, ${toScale}, 1)` },
+      ],
+      { duration: durationMs, easing: WAVEFRONT_EASING, fill: 'both' }
+    );
+    primary.animate(
+      {
+        opacity: direction === 'enter' ? [0.18, 0.96, 0.72, 0] : [0, 0.76, 0.94, 0],
+      },
+      { duration: durationMs, easing: 'linear', fill: 'both' }
+    );
+  }
+  const trail = document.querySelector<HTMLElement>('[data-wavefront-sync-ring="trail"]');
+  if (trail && typeof trail.animate === 'function') {
+    const trailFrom = Number((fromScale * 0.93).toFixed(4));
+    const trailTo = Number((toScale * 0.93).toFixed(4));
+    trail.animate(
+      [
+        { transform: `scale3d(${trailFrom}, ${trailFrom}, 1)` },
+        { transform: `scale3d(${trailTo}, ${trailTo}, 1)` },
+      ],
+      { duration: durationMs, easing: WAVEFRONT_EASING, fill: 'both' }
+    );
+    trail.animate(
+      {
+        opacity: direction === 'enter' ? [0, 0.52, 0.3, 0] : [0, 0.34, 0.5, 0],
+      },
+      { duration: durationMs, easing: 'linear', fill: 'both' }
+    );
+  }
+}
+
 interface WavefrontTransitionState {
   id: number;
   x: number;
@@ -1023,6 +1092,11 @@ export default function App() {
   const wavefrontExitTimerRef = useRef<number | null>(null);
   const wavefrontRaf1Ref = useRef<number | null>(null);
   const wavefrontRaf2Ref = useRef<number | null>(null);
+  const fallbackHomeFadeTimerRef = useRef<number | null>(null);
+  const lastLaunchOriginRef = useRef<{ x: number; y: number; radius: number; accent: string } | null>(null);
+  const activeViewTransitionRef = useRef<DocumentViewTransition | null>(null);
+  const viewTransitionSeqRef = useRef(0);
+  const inViewTransitionCommitRef = useRef(false);
   activeTabRef.current = activeTab;
   drawerOpenRef.current = drawerOpen;
   vaultOpenRef.current = vaultOpen;
@@ -1287,6 +1361,12 @@ export default function App() {
       if (wavefrontRaf2Ref.current !== null) {
         window.cancelAnimationFrame(wavefrontRaf2Ref.current);
       }
+      if (fallbackHomeFadeTimerRef.current !== null) {
+        window.clearTimeout(fallbackHomeFadeTimerRef.current);
+      }
+      if (typeof document !== 'undefined') {
+        delete document.documentElement.dataset.viewTransition;
+      }
       if (exitToastTimerRef.current !== null) {
         window.clearTimeout(exitToastTimerRef.current);
       }
@@ -1398,6 +1478,41 @@ export default function App() {
     };
   }, [wavefrontState?.id, wavefrontState?.phase, completeWavefrontEnter]);
 
+  const cancelPendingWavefrontHandles = useCallback(() => {
+    if (dropletNavTimerRef.current !== null) {
+      window.clearTimeout(dropletNavTimerRef.current);
+      dropletNavTimerRef.current = null;
+    }
+    if (dropletClearTimerRef.current !== null) {
+      window.clearTimeout(dropletClearTimerRef.current);
+      dropletClearTimerRef.current = null;
+    }
+    if (wavefrontExitTimerRef.current !== null) {
+      window.clearTimeout(wavefrontExitTimerRef.current);
+      wavefrontExitTimerRef.current = null;
+    }
+    if (fallbackHomeFadeTimerRef.current !== null) {
+      window.clearTimeout(fallbackHomeFadeTimerRef.current);
+      fallbackHomeFadeTimerRef.current = null;
+    }
+    if (wavefrontRaf1Ref.current !== null) {
+      window.cancelAnimationFrame(wavefrontRaf1Ref.current);
+      wavefrontRaf1Ref.current = null;
+    }
+    if (wavefrontRaf2Ref.current !== null) {
+      window.cancelAnimationFrame(wavefrontRaf2Ref.current);
+      wavefrontRaf2Ref.current = null;
+    }
+    if (activeViewTransitionRef.current) {
+      try {
+        activeViewTransitionRef.current.skipTransition?.();
+      } catch {
+        // Ignore already-finished transition
+      }
+      activeViewTransitionRef.current = null;
+    }
+  }, []);
+
   const triggerWavefrontBackToHome = useCallback(() => {
     if (!shouldRunSmoothMotion(latestSettingsRef.current?.smoothMotionEnabled)) {
       setWavefrontState(null);
@@ -1410,9 +1525,9 @@ export default function App() {
     setWavefrontState((prev) => {
       const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
       const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
-      const x = prev?.x ?? Math.round(vw / 2);
-      const y = prev?.y ?? Math.round(vh / 2);
-      const radius = prev?.radius ?? computeWavefrontRadius(x, y, vw, vh);
+      const x = prev?.x ?? lastLaunchOriginRef.current?.x ?? Math.round(vw / 2);
+      const y = prev?.y ?? lastLaunchOriginRef.current?.y ?? Math.round(vh / 2);
+      const radius = computeWavefrontRadius(x, y, vw, vh);
       return { id: exitId, x, y, radius, phase: 'exiting' };
     });
     // Safety fallback; primary exit completion runs via onAnimationEnd
@@ -1422,64 +1537,238 @@ export default function App() {
     }, WAVEFRONT_EXIT_MS + 140);
   }, [completeWavefrontExit]);
 
+  const runBackToHomeTransition = useCallback(
+    (commitHomeState: () => void) => {
+      if (!shouldRunSmoothMotion(latestSettingsRef.current?.smoothMotionEnabled)) {
+        cancelPendingWavefrontHandles();
+        setHomeLaunching(false);
+        setWavefrontState(null);
+        setDropletEvent(null);
+        startTransition(() => {
+          commitHomeState();
+        });
+        return;
+      }
+
+      const startVT = getStartViewTransition();
+      if (!startVT) {
+        triggerWavefrontBackToHome();
+        startTransition(() => {
+          commitHomeState();
+        });
+        return;
+      }
+
+      cancelPendingWavefrontHandles();
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+      const last = lastLaunchOriginRef.current;
+      const x = last?.x ?? Math.round(vw / 2);
+      const y = last?.y ?? Math.round(vh / 2);
+      const radius = computeWavefrontRadius(x, y, vw, vh);
+      const accent = last?.accent || '#38BDF8';
+      const exitId = Date.now() + Math.floor(Math.random() * 1000);
+      const seq = ++viewTransitionSeqRef.current;
+
+      document.documentElement.dataset.viewTransition = 'exit';
+      let vt: DocumentViewTransition;
+      try {
+        vt = startVT(() => {
+          inViewTransitionCommitRef.current = true;
+          try {
+            flushSync(() => {
+              setHomeLaunching(false);
+              setWavefrontState(null);
+              setDropletEvent({
+                id: exitId,
+                x,
+                y,
+                radius,
+                accent,
+                mode: 'view-transition',
+                direction: 'exit',
+              });
+              commitHomeState();
+            });
+          } finally {
+            inViewTransitionCommitRef.current = false;
+          }
+        });
+      } catch {
+        delete document.documentElement.dataset.viewTransition;
+        triggerWavefrontBackToHome();
+        startTransition(() => {
+          commitHomeState();
+        });
+        return;
+      }
+
+      activeViewTransitionRef.current = vt;
+      void vt.ready
+        .then(() => {
+          if (viewTransitionSeqRef.current !== seq) return;
+          document.documentElement.animate(
+            {
+              clipPath: [
+                `circle(${radius}px at ${x}px ${y}px)`,
+                `circle(0px at ${x}px ${y}px)`,
+              ],
+            },
+            {
+              duration: WAVEFRONT_EXIT_MS,
+              easing: WAVEFRONT_EASING,
+              fill: 'both',
+              pseudoElement: '::view-transition-old(root)',
+            }
+          );
+          animateWavefrontSyncRings('exit', radius, WAVEFRONT_EXIT_MS);
+        })
+        .catch(() => {
+          // ViewTransition skipped or aborted cleanly
+        });
+
+      void vt.finished
+        .catch(() => {
+          // Ignore skip rejection
+        })
+        .finally(() => {
+          if (viewTransitionSeqRef.current !== seq) return;
+          activeViewTransitionRef.current = null;
+          delete document.documentElement.dataset.viewTransition;
+          setDropletEvent((prev) => (prev?.id === exitId ? null : prev));
+        });
+    },
+    [cancelPendingWavefrontHandles, triggerWavefrontBackToHome]
+  );
+
   const triggerHomeDropletLaunch = useCallback(
     (origin: LaunchOrigin | undefined, accent: string, action: () => void) => {
       if (!origin || !shouldRunSmoothMotion(latestSettingsRef.current?.smoothMotionEnabled)) {
+        cancelPendingWavefrontHandles();
+        setHomeLaunching(false);
         setWavefrontState(null);
+        setDropletEvent(null);
         action();
         return;
       }
-      if (dropletNavTimerRef.current !== null) {
-        window.clearTimeout(dropletNavTimerRef.current);
-        dropletNavTimerRef.current = null;
-      }
-      if (dropletClearTimerRef.current !== null) {
-        window.clearTimeout(dropletClearTimerRef.current);
-      }
-      if (wavefrontExitTimerRef.current !== null) {
-        window.clearTimeout(wavefrontExitTimerRef.current);
-        wavefrontExitTimerRef.current = null;
-      }
-      if (wavefrontRaf1Ref.current !== null) {
-        window.cancelAnimationFrame(wavefrontRaf1Ref.current);
-        wavefrontRaf1Ref.current = null;
-      }
-      if (wavefrontRaf2Ref.current !== null) {
-        window.cancelAnimationFrame(wavefrontRaf2Ref.current);
-        wavefrontRaf2Ref.current = null;
-      }
 
+      cancelPendingWavefrontHandles();
       const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
       const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
       const radius = computeWavefrontRadius(origin.x, origin.y, vw, vh);
+      const resolvedAccent = accent || '#38BDF8';
       const id = Date.now() + Math.floor(Math.random() * 1000);
+      lastLaunchOriginRef.current = { x: origin.x, y: origin.y, radius, accent: resolvedAccent };
 
-      // 0ms: start touch ripple overlay & Home depth recession immediately; stage incoming layer in pre-paint state
+      const startVT = getStartViewTransition();
+      if (startVT) {
+        const seq = ++viewTransitionSeqRef.current;
+        document.documentElement.dataset.viewTransition = 'enter';
+        let vt: DocumentViewTransition;
+        try {
+          vt = startVT(() => {
+            inViewTransitionCommitRef.current = true;
+            try {
+              flushSync(() => {
+                setHomeLaunching(false);
+                setWavefrontState({
+                  id,
+                  x: origin.x,
+                  y: origin.y,
+                  radius,
+                  phase: 'settled',
+                });
+                setDropletEvent({
+                  id,
+                  x: origin.x,
+                  y: origin.y,
+                  radius,
+                  accent: resolvedAccent,
+                  mode: 'view-transition',
+                  direction: 'enter',
+                });
+                action();
+              });
+            } finally {
+              inViewTransitionCommitRef.current = false;
+            }
+          });
+        } catch {
+          delete document.documentElement.dataset.viewTransition;
+          setDropletEvent(null);
+          action();
+          return;
+        }
+
+        activeViewTransitionRef.current = vt;
+        void vt.ready
+          .then(() => {
+            if (viewTransitionSeqRef.current !== seq) return;
+            document.documentElement.animate(
+              {
+                clipPath: [
+                  `circle(0px at ${origin.x}px ${origin.y}px)`,
+                  `circle(${radius}px at ${origin.x}px ${origin.y}px)`,
+                ],
+              },
+              {
+                duration: WAVEFRONT_REVEAL_MS,
+                easing: WAVEFRONT_EASING,
+                fill: 'both',
+                pseudoElement: '::view-transition-new(root)',
+              }
+            );
+            animateWavefrontSyncRings('enter', radius, WAVEFRONT_REVEAL_MS);
+          })
+          .catch(() => {
+            // ViewTransition skipped or aborted cleanly
+          });
+
+        void vt.finished
+          .catch(() => {
+            // Ignore skip rejection
+          })
+          .finally(() => {
+            if (viewTransitionSeqRef.current !== seq) return;
+            activeViewTransitionRef.current = null;
+            delete document.documentElement.dataset.viewTransition;
+            setDropletEvent((prev) => (prev?.id === id ? null : prev));
+          });
+        return;
+      }
+
+      // Safe fallback when document.startViewTransition is unsupported:
+      // Fade Home layer cleanly to opacity 0 (140ms) first to prevent translucent double-overlap, then reveal target screen.
       setHomeLaunching(true);
       setDropletEvent({
         id,
         x: origin.x,
         y: origin.y,
         radius,
-        accent: accent || '#38BDF8',
-      });
-      setWavefrontState({
-        id,
-        x: origin.x,
-        y: origin.y,
-        radius,
-        phase: 'preparing',
+        accent: resolvedAccent,
+        mode: 'fallback',
+        direction: 'enter',
       });
 
-      // Commit target screen DOM; double-rAF effect promotes 'preparing' -> 'entering' once painted
-      action();
+      fallbackHomeFadeTimerRef.current = window.setTimeout(() => {
+        fallbackHomeFadeTimerRef.current = null;
+        setHomeLaunching(false);
+        setWavefrontState({
+          id,
+          x: origin.x,
+          y: origin.y,
+          radius,
+          phase: 'preparing',
+        });
+        action();
+      }, WAVEFRONT_FALLBACK_HOME_FADE_MS);
 
       dropletClearTimerRef.current = window.setTimeout(() => {
         dropletClearTimerRef.current = null;
         setDropletEvent(null);
       }, DROPLET_RIPPLE_CLEANUP_MS);
     },
-    []
+    [cancelPendingWavefrontHandles]
   );
 
   const navigateToTab = useCallback(
@@ -1500,7 +1789,6 @@ export default function App() {
         let nextStack: AppTab[];
         if (resolvedTab === 'home') {
           nextStack = ['home'];
-          triggerWavefrontBackToHome();
         } else {
           const stack = tabStackRef.current;
           if (stack[stack.length - 1] !== resolvedTab) {
@@ -1520,17 +1808,33 @@ export default function App() {
         } catch {
           // Ignore history state restrictions in sandboxed frames
         }
-        startTransition(() => {
+        if (resolvedTab === 'home' && !inViewTransitionCommitRef.current) {
+          runBackToHomeTransition(() => {
+            setTabStack(nextStack);
+            setActiveTab('home');
+          });
+          return;
+        }
+        if (inViewTransitionCommitRef.current) {
           setTabStack(nextStack);
           setActiveTab(resolvedTab);
-        });
+        } else {
+          startTransition(() => {
+            setTabStack(nextStack);
+            setActiveTab(resolvedTab);
+          });
+        }
         return;
       }
-      startTransition(() => {
+      if (inViewTransitionCommitRef.current) {
         setActiveTab(resolvedTab);
-      });
+      } else {
+        startTransition(() => {
+          setActiveTab(resolvedTab);
+        });
+      }
     },
-    [dismissExitToast]
+    [dismissExitToast, runBackToHomeTransition]
   );
 
   const popHostTabOrExit = useCallback(
@@ -1541,11 +1845,16 @@ export default function App() {
         dismissExitToast();
         const nextStack = stack.slice(0, -1);
         const target = nextStack[nextStack.length - 1] || 'home';
-        if (target === 'home' && activeTabRef.current !== 'home') {
-          triggerWavefrontBackToHome();
-        }
+        const returningHome = target === 'home' && activeTabRef.current !== 'home';
         tabStackRef.current = nextStack;
         activeTabRef.current = target;
+        if (returningHome && !inViewTransitionCommitRef.current) {
+          runBackToHomeTransition(() => {
+            setTabStack(nextStack);
+            setActiveTab('home');
+          });
+          return 'handled';
+        }
         startTransition(() => {
           setTabStack(nextStack);
           setActiveTab(target);
@@ -1554,14 +1863,18 @@ export default function App() {
       }
       if (activeTabRef.current !== 'home') {
         dismissExitToast();
-        triggerWavefrontBackToHome();
         const homeStack: AppTab[] = ['home'];
         tabStackRef.current = homeStack;
         activeTabRef.current = 'home';
-        startTransition(() => {
+        if (!inViewTransitionCommitRef.current) {
+          runBackToHomeTransition(() => {
+            setTabStack(homeStack);
+            setActiveTab('home');
+          });
+        } else {
           setTabStack(homeStack);
           setActiveTab('home');
-        });
+        }
         return 'handled';
       }
       // Pure Home root with zero overlays open: require 2nd back press within 2s on hardware back
@@ -1590,7 +1903,7 @@ export default function App() {
       }
       return 'exit';
     },
-    [dismissExitToast]
+    [dismissExitToast, runBackToHomeTransition]
   );
 
   const stepBackNavigation = useCallback(

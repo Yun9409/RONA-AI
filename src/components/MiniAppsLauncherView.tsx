@@ -963,7 +963,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                 data-grid-cols={gridCols}
                 className={`grid ${gridClass} pt-1`}
               >
-                {reconciledItems.map((item, itemIdx) => {
+                {reconciledItems.map((item) => {
                   if (item.type === 'folder') {
                     const folderPacks = item.appIds
                       .map((id) => packMap.get(id))
@@ -1030,8 +1030,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                             setOpenFolderId(item.id);
                           }
                         }}
-                        style={{ '--rona-stagger-idx': itemIdx } as React.CSSProperties}
-                        className="rona-stagger-item rona-spring-press relative flex flex-col items-center gap-1.5 group focus:outline-none select-none"
+                        className="rona-spring-press relative flex flex-col items-center gap-1.5 group focus:outline-none select-none"
                       >
                         {isHoverBefore && (
                           <span
@@ -1229,8 +1228,7 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                         }
                         onLaunchCartridge(pack);
                       }}
-                      style={{ '--rona-stagger-idx': itemIdx } as React.CSSProperties}
-                      className="rona-stagger-item rona-spring-press relative flex flex-col items-center gap-1.5 group focus:outline-none select-none"
+                      className="rona-spring-press relative flex flex-col items-center gap-1.5 group focus:outline-none select-none"
                     >
                       {isHoverBefore && (
                         <span

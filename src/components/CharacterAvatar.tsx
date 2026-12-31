@@ -3,6 +3,11 @@ import { User } from 'lucide-react';
 import type { CharacterAvatarPosition } from '../types/studio';
 import type { EmotionMotionVariant } from '../utils/emotionEngine';
 import { loadSingleCharAssetsFromIdb } from '../utils/assetStore';
+import {
+  decodedImageUrls,
+  isImageUrlDecoded,
+  markImageUrlDecoded,
+} from './MotionPrimitives';
 
 const UNHYDRATED_AVATAR_MARKER_RE =
   /^(?:__?idb(?:_avatar|_media|_asset)?__?|idb:\/\/|idb:|unhydrated|pending|null|undefined|\[object\s+object\]|about:blank)/i;
@@ -58,7 +63,7 @@ function useResilientAvatarSource(src?: string | null, charId?: string) {
   const [recoveredSrc, setRecoveredSrc] = useState<string>('');
   const [recovering, setRecovering] = useState<boolean>(false);
   const [failed, setFailed] = useState<boolean>(false);
-  const [loaded, setLoaded] = useState<boolean>(false);
+  const [loaded, setLoaded] = useState<boolean>(() => isImageUrlDecoded(cleanDirectSrc));
   const attemptedKeyRef = useRef<string>('');
   const mountedRef = useRef<boolean>(true);
 
@@ -69,11 +74,11 @@ function useResilientAvatarSource(src?: string | null, charId?: string) {
     };
   }, []);
 
-  // Reset per source/charId change
+  // Reset per source/charId change (preserve instant clarity if already decoded)
   useEffect(() => {
     setRecoveredSrc('');
     setFailed(false);
-    setLoaded(false);
+    setLoaded(isImageUrlDecoded(cleanDirectSrc));
     setRecovering(false);
     attemptedKeyRef.current = '';
   }, [cleanDirectSrc, charId]);
@@ -124,14 +129,21 @@ function useResilientAvatarSource(src?: string | null, charId?: string) {
   }, [cleanDirectSrc, charId]);
 
   const activeSrc = recoveredSrc || (failed ? '' : cleanDirectSrc);
+  const isLoaded = loaded || isImageUrlDecoded(activeSrc);
 
   return {
     activeSrc,
     recovering,
     failed: failed || (!activeSrc && !recovering),
-    loaded,
-    handleLoad: () => setLoaded(true),
+    loaded: isLoaded,
+    handleLoad: () => {
+      markImageUrlDecoded(activeSrc);
+      setLoaded(true);
+    },
     handleError: () => {
+      if (activeSrc) {
+        decodedImageUrls.delete(activeSrc);
+      }
       setLoaded(false);
       if (!recoveredSrc && charId) {
         attemptIdbRecovery();

@@ -63,3 +63,17 @@ export function triggerSuccessHaptic(durationMs = 14): boolean {
     return false;
   }
 }
+
+/**
+ * Crisp selection tick (9ms) for gallery column changes and drag-selection range steps.
+ */
+export function hapticSelection(): boolean {
+  return triggerLightHaptic(9);
+}
+
+/**
+ * Medium confirmation pulse (15ms) for entering long-press multi-select mode.
+ */
+export function hapticMedium(): boolean {
+  return triggerSuccessHaptic(15);
+}

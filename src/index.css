@@ -1805,8 +1805,62 @@ select optgroup {
 }
 
 /* =====================================================================
- * GPU-Composited 120fps Aurora Glass Layer Transitions & Touch Ripples
- * (100% transform + opacity compositor-only — zero clip-path / opaque slabs)
+ * GPU Snapshot 3-Layer Wavefront Peel Transitions (View Transitions API)
+ * Layer 1 (bottom): Target screen snapshot
+ * Layer 2 (peeling): Active circular clipPath snapshot
+ * Layer 3 (top, z-index 100): Synchronized wavefront ring
+ * ===================================================================== */
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+:root[data-view-transition="enter"]::view-transition-old(root) {
+  z-index: 1;
+}
+
+:root[data-view-transition="enter"]::view-transition-new(root) {
+  z-index: 2;
+}
+
+:root[data-view-transition="exit"]::view-transition-new(root) {
+  z-index: 1;
+}
+
+:root[data-view-transition="exit"]::view-transition-old(root) {
+  z-index: 2;
+}
+
+.kora-wavefront-ring-layer {
+  view-transition-name: kora-wavefront-ring;
+}
+
+::view-transition-group(kora-wavefront-ring) {
+  z-index: 100;
+  pointer-events: none;
+  animation: none;
+}
+
+::view-transition-old(kora-wavefront-ring) {
+  display: none;
+  animation: none;
+}
+
+::view-transition-new(kora-wavefront-ring) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+:root[data-view-transition] .kora-layer-app,
+:root[data-view-transition] .kora-layer-home {
+  animation: none;
+  transition: none;
+}
+
+/* =====================================================================
+ * Fallback GPU-Composited Layer Transitions & Touch Ripples
  * ===================================================================== */
 
 @keyframes koraAppSmoothIn {
@@ -1883,10 +1937,13 @@ select optgroup {
     transform 360ms var(--rona-ease-spring-enter);
 }
 
-/* Outgoing Home layer recedes backward with spatial depth while incoming aurora layer blooms */
+/* Fallback (non-ViewTransition): exit Home cleanly to opacity 0 (140ms) before incoming app enters */
 .kora-layer-home-receding {
-  opacity: 0.45;
-  transform: translate3d(0, 0, 0) scale3d(0.94, 0.94, 1);
+  opacity: 0;
+  transform: translate3d(0, 0, 0) scale3d(0.96, 0.96, 1);
+  transition:
+    opacity 140ms var(--rona-ease-out),
+    transform 140ms var(--rona-ease-out);
   will-change: transform, opacity;
   pointer-events: none;
 }
@@ -2530,6 +2587,12 @@ input[type="range"].lana-range-slider::-moz-range-thumb {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0.01ms !important;
   }
 
   .kora-layer-app[data-wavefront="preparing"] {

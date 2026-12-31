@@ -20,7 +20,7 @@ import {
   type GenerateImageResult,
   type ImageBackendProbeResult,
 } from '@rona/core-image-hub';
-import type { EngineSettings, ImageBackendMode, LocalModel } from '../types/studio';
+import type { EngineSettings, ImageBackendMode, LocalModel, SdModelWorkState } from '../types/studio';
 import { isDesktopApp } from './desktopBridgeAdapter.ts';
 import { setPendingLocalSdUpscaleHint } from './nativeBridge.ts';
 import {
@@ -263,7 +263,7 @@ export function runWithAuxiliaryRouting<T>(
       ramThresholdGB: 3.5,
       auxIdleUnloadSec: 0,
       allowAiCoreCoexistWhenRamHigh: true,
-      ...(prev || {}),
+      ...prev,
       ltm: { engine: 'main' },
       scenePrompt: { engine: 'main' },
       utility: { engine: 'main' },
@@ -309,6 +309,7 @@ export function sanitizeHiresUpscalerModelStem(raw?: string | null): string {
 
 export interface ResolvedLanaPrefixPreset {
   prefix: string;
+  negativePrefix: string;
   suffix: string;
   negative: string;
 }
@@ -379,10 +380,10 @@ export function resolveActiveLanaPrefixPreset(
     candidateKeys.push('local:__default__');
   }
 
-  let matchedWork: (typeof perModel)[string] | undefined;
+  let matchedWork: SdModelWorkState | undefined;
   for (const key of candidateKeys) {
     if (perModel[key]) {
-      matchedWork = perModel[key];
+      matchedWork = perModel[key] as SdModelWorkState;
       break;
     }
   }
@@ -400,13 +401,26 @@ export function resolveActiveLanaPrefixPreset(
     }
   }
 
+  let negativePrefix = (settings.imgNegativePromptPrefix || '').trim();
+  if (!negativePrefix && matchedWork?.promptNegativePrefixText?.trim()) {
+    negativePrefix = matchedWork.promptNegativePrefixText.trim();
+  }
+  if (!negativePrefix && matchedWork?.promptPrefixId && matchedWork.promptPrefixId !== 'none') {
+    const presetItem = (settings.imgPromptPrefixPresets || []).find(
+      (p) => p.id === matchedWork!.promptPrefixId
+    );
+    if (presetItem?.negativePrefix?.trim()) {
+      negativePrefix = presetItem.negativePrefix.trim();
+    }
+  }
+
   const suffix = (settings.imgPromptSuffix || '').trim();
   const negative = (settings.imgNegativePrompt || '').trim();
-  return { prefix, suffix, negative };
+  return { prefix, negativePrefix, suffix, negative };
 }
 
 /**
- * Applies the active Lana prefix/suffix/negative preset once at the central image execution boundary
+ * Applies the active Lana prefix/negativePrefix/suffix/negative preset once at the central image execution boundary
  * so EVERY backend (on-device SD, PC server, Mobile Node, Forge, ComfyUI, NovelAI, OpenRouter, custom APIs)
  * receives the identical assembled prompt without drops or double-prepending.
  */
@@ -426,14 +440,18 @@ export function applyLanaPrefixPresetToRequest(
       ? composePromptWithLanaPreset(rawPrompt, { suffix: active.suffix })
       : rawPrompt;
 
-  const finalNegative = (params.negativePrompt ?? '').trim() || active.negative;
+  const rawNegative = (params.negativePrompt ?? '').trim() || active.negative;
+  const finalNegative = active.negativePrefix
+    ? composePromptWithLanaPreset(rawNegative, { prefix: active.negativePrefix })
+    : rawNegative;
 
   return {
     settings: {
       ...settings,
-      // Clear prefix/suffix on the execution clone once merged so downstream sd/pc_server
+      // Clear prefix/negativePrefix/suffix on the execution clone once merged so downstream sd/pc_server
       // backends never double-prepend while still sending the exact final prompt.
       imgPromptPrefix: '',
+      imgNegativePromptPrefix: '',
       imgPromptSuffix: '',
       imgNegativePrompt: finalNegative,
     },

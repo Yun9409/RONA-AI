@@ -1097,11 +1097,17 @@ export function buildIsolatedLocalModelSwitchPatch(
     const prevExisting =
       nextPerModel[prevKey] ?? (!prevIsServer && prevRawId ? nextPerModel[prevRawId] : undefined);
     const prevExtracted = extractSdModelWorkStateFromSettings(base);
+    const prevNegPrefix =
+      typeof base.imgNegativePromptPrefix === 'string'
+        ? base.imgNegativePromptPrefix
+        : prevExisting?.promptNegativePrefixText || '';
+    const prevHasAnyPrefix = Boolean(prevExtracted.promptPrefixText.trim() || prevNegPrefix.trim());
     nextPerModel[prevKey] = {
       ...prevExtracted,
-      promptPrefixId: prevExtracted.promptPrefixText.trim()
+      promptPrefixId: prevHasAnyPrefix
         ? prevExtracted.promptPrefixId || prevExisting?.promptPrefixId || ''
         : '',
+      promptNegativePrefixText: prevNegPrefix,
       updatedAt: new Date().toISOString(),
     };
   }
@@ -1126,6 +1132,10 @@ export function buildIsolatedLocalModelSwitchPatch(
   if (savedTarget) {
     const resolvedPrefixText =
       typeof savedTarget.promptPrefixText === 'string' ? savedTarget.promptPrefixText : '';
+    const resolvedNegPrefixText =
+      typeof savedTarget.promptNegativePrefixText === 'string'
+        ? savedTarget.promptNegativePrefixText
+        : '';
     const resolvedPrefixId =
       typeof savedTarget.promptPrefixId === 'string' ? savedTarget.promptPrefixId : '';
     const resolvedHires = savedTarget.hiresFix
@@ -1140,6 +1150,7 @@ export function buildIsolatedLocalModelSwitchPatch(
       prompt: sharedPrompt,
       promptPrefixId: resolvedPrefixId,
       promptPrefixText: resolvedPrefixText,
+      promptNegativePrefixText: resolvedNegPrefixText,
       hiresFix: resolvedHires,
       loras: Array.isArray(savedTarget.loras) ? savedTarget.loras.map((l) => ({ ...l })) : [],
       updatedAt: savedTarget.updatedAt || new Date().toISOString(),
@@ -1149,6 +1160,7 @@ export function buildIsolatedLocalModelSwitchPatch(
       ...archDefaultPatch,
       imgPositivePrompt: sharedPrompt,
       imgPromptPrefix: resolvedPrefixText,
+      imgNegativePromptPrefix: resolvedNegPrefixText,
       imgNegativePrompt:
         typeof savedTarget.negativePrompt === 'string' ? savedTarget.negativePrompt : '',
       imgWidth: savedTarget.width,
@@ -1194,6 +1206,7 @@ export function buildIsolatedLocalModelSwitchPatch(
     prompt: sharedPrompt,
     promptPrefixId: '',
     promptPrefixText: '',
+    promptNegativePrefixText: '',
     negativePrompt: cleanNegative,
     loras: [],
     hiresFix: cleanNewHires,
@@ -1204,6 +1217,7 @@ export function buildIsolatedLocalModelSwitchPatch(
     ...archDefaultPatch,
     imgPositivePrompt: sharedPrompt,
     imgPromptPrefix: '',
+    imgNegativePromptPrefix: '',
     imgNegativePrompt: cleanNegative,
     activeLoras: [],
     sdStudio: {
@@ -1271,11 +1285,17 @@ export function buildIsolatedModeOrServerSwitchPatch(
   if (prevKey && prevKey !== targetKey) {
     const prevExisting = nextPerModel[prevKey];
     const prevExtracted = extractSdModelWorkStateFromSettings(base);
+    const prevNegPrefix =
+      typeof base.imgNegativePromptPrefix === 'string'
+        ? base.imgNegativePromptPrefix
+        : prevExisting?.promptNegativePrefixText || '';
+    const prevHasAnyPrefix = Boolean(prevExtracted.promptPrefixText.trim() || prevNegPrefix.trim());
     nextPerModel[prevKey] = {
       ...prevExtracted,
-      promptPrefixId: prevExtracted.promptPrefixText.trim()
+      promptPrefixId: prevHasAnyPrefix
         ? prevExtracted.promptPrefixId || prevExisting?.promptPrefixId || ''
         : '',
+      promptNegativePrefixText: prevNegPrefix,
       updatedAt: new Date().toISOString(),
     };
   }
@@ -1293,6 +1313,12 @@ export function buildIsolatedModeOrServerSwitchPatch(
     if (params.promptPrefixText === undefined) {
       patch.imgPromptPrefix =
         typeof targetState.promptPrefixText === 'string' ? targetState.promptPrefixText : '';
+    }
+    if (params.promptNegativePrefixText === undefined) {
+      patch.imgNegativePromptPrefix =
+        typeof targetState.promptNegativePrefixText === 'string'
+          ? targetState.promptNegativePrefixText
+          : '';
     }
     if (effectivePrefixIdOverride === undefined) {
       effectivePrefixIdOverride =
@@ -1316,6 +1342,7 @@ export function buildIsolatedModeOrServerSwitchPatch(
   } else {
     // Brand-new model/mode with no saved history: never inherit previous model's prefix/negative/LoRAs.
     if (params.promptPrefixText === undefined) patch.imgPromptPrefix = '';
+    if (params.promptNegativePrefixText === undefined) patch.imgNegativePromptPrefix = '';
     if (effectivePrefixIdOverride === undefined) effectivePrefixIdOverride = '';
     if (params.negativePrompt === undefined) patch.imgNegativePrompt = '';
     if (params.activeLoras === undefined) patch.activeLoras = [];
@@ -1571,13 +1598,14 @@ export async function buildSdStudioSnapshot(
   const rawActiveId = isServerImg ? settings.pcServerSdModelId : studio.selectedModelId || selected?.id;
   const activeModelId = normalizeSdPerModelKey(isServerImg, rawActiveId);
   const legacyLocalId = !isServerImg ? (studio.selectedModelId || selected?.id || '').trim() : '';
-  const activeWork =
-    studio.sdPerModelSettings?.[activeModelId] ??
-    (legacyLocalId ? studio.sdPerModelSettings?.[legacyLocalId] : undefined);
-  const effectivePrefixPresets =
-    Array.isArray(settings.imgPromptPrefixPresets) && settings.imgPromptPrefixPresets.length > 0
-      ? settings.imgPromptPrefixPresets
-      : DEFAULT_IMAGE_PREFIX_PRESETS;
+  const activeWork: SdModelWorkState | undefined =
+    (studio.sdPerModelSettings?.[activeModelId] as SdModelWorkState | undefined) ??
+    (legacyLocalId
+      ? (studio.sdPerModelSettings?.[legacyLocalId] as SdModelWorkState | undefined)
+      : undefined);
+  const effectivePrefixPresets = Array.isArray(settings.imgPromptPrefixPresets)
+    ? settings.imgPromptPrefixPresets
+    : DEFAULT_IMAGE_PREFIX_PRESETS;
   return {
     imageBackend: effectiveBackend,
     selectedModelId: studio.selectedModelId || selected?.id || '',
@@ -1592,11 +1620,19 @@ export async function buildSdStudioSnapshot(
         ? activeWork.promptPrefixText
         : ''
       : settings.imgPromptPrefix || '',
+    promptNegativePrefixText: activeWork
+      ? typeof activeWork.promptNegativePrefixText === 'string'
+        ? activeWork.promptNegativePrefixText
+        : ''
+      : settings.imgNegativePromptPrefix || '',
     promptSuffixText: settings.imgPromptSuffix || '',
     promptPrefixPresets: effectivePrefixPresets.map((p) => ({
       id: p.id,
       label: p.label,
       prefix: p.prefix,
+      ...(typeof p.negativePrefix === 'string' && p.negativePrefix.trim()
+        ? { negativePrefix: p.negativePrefix }
+        : {}),
     })),
     width: settings.imgWidth,
     height: settings.imgHeight,
@@ -3119,19 +3155,24 @@ export function createRonaHostBridge(
     if (typeof fields.prompt === 'string') patch.imgPositivePrompt = fields.prompt;
     if (typeof fields.negativePrompt === 'string') patch.imgNegativePrompt = fields.negativePrompt;
     if (typeof fields.promptPrefixText === 'string') patch.imgPromptPrefix = fields.promptPrefixText;
+    if (typeof fields.promptNegativePrefixText === 'string') {
+      patch.imgNegativePromptPrefix = fields.promptNegativePrefixText;
+    }
     if (typeof fields.promptSuffixText === 'string') patch.imgPromptSuffix = fields.promptSuffixText;
     if (Array.isArray(fields.promptPrefixPresets)) {
       const normalized = fields.promptPrefixPresets
         .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
-        .map((p, idx) => ({
-          id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : `prefix-${Date.now()}-${idx}`,
-          label: typeof p.label === 'string' ? p.label.trim() : '',
-          prefix: typeof p.prefix === 'string' ? p.prefix : '',
-        }))
+        .map((p, idx) => {
+          const negPrefix = typeof p.negativePrefix === 'string' ? p.negativePrefix.trim() : '';
+          return {
+            id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : `prefix-${Date.now()}-${idx}`,
+            label: typeof p.label === 'string' ? p.label.trim() : '',
+            prefix: typeof p.prefix === 'string' ? p.prefix : '',
+            ...(negPrefix ? { negativePrefix: negPrefix } : {}),
+          };
+        })
         .filter((p) => p.label.length > 0);
-      if (normalized.length > 0) {
-        patch.imgPromptPrefixPresets = normalized;
-      }
+      patch.imgPromptPrefixPresets = normalized;
     }
     if (typeof fields.width === 'number' && Number.isFinite(fields.width) && fields.width >= 64) {
       patch.imgWidth = Math.min(4096, Math.max(64, Math.round(fields.width)));
@@ -3444,13 +3485,22 @@ export function createRonaHostBridge(
     const legacyLocalId = !isServerImg
       ? (mergedStudio.selectedModelId || getSelectedSdModelConfig(mergedSettings)?.id || '').trim()
       : '';
-    const existingEntry =
-      mergedStudio.sdPerModelSettings?.[activeId] ??
-      (legacyLocalId ? mergedStudio.sdPerModelSettings?.[legacyLocalId] : undefined);
+    const existingEntry: SdModelWorkState | undefined =
+      (mergedStudio.sdPerModelSettings?.[activeId] as SdModelWorkState | undefined) ??
+      (legacyLocalId
+        ? (mergedStudio.sdPerModelSettings?.[legacyLocalId] as SdModelWorkState | undefined)
+        : undefined);
+    const resolvedNegativePrefixText =
+      typeof mergedSettings.imgNegativePromptPrefix === 'string'
+        ? mergedSettings.imgNegativePromptPrefix
+        : existingEntry?.promptNegativePrefixText || '';
+    const hasAnyPrefix = Boolean(
+      extracted.promptPrefixText.trim() || resolvedNegativePrefixText.trim()
+    );
     const resolvedPrefixId =
       promptPrefixIdOverride !== undefined
         ? promptPrefixIdOverride
-        : extracted.promptPrefixText.trim()
+        : hasAnyPrefix
           ? extracted.promptPrefixId || existingEntry?.promptPrefixId || ''
           : '';
     const nextPerModelMap: Record<string, SdModelWorkState> = {
@@ -3458,6 +3508,7 @@ export function createRonaHostBridge(
       [activeId]: {
         ...extracted,
         promptPrefixId: resolvedPrefixId,
+        promptNegativePrefixText: resolvedNegativePrefixText,
         updatedAt: new Date().toISOString(),
       },
     };
@@ -3926,6 +3977,7 @@ export function createRonaHostBridge(
                 ...fallbackWork,
                 promptPrefixId: '',
                 promptPrefixText: '',
+                promptNegativePrefixText: '',
                 negativePrompt: '',
                 loras: [],
               };
@@ -3935,6 +3987,9 @@ export function createRonaHostBridge(
                 ...(typeof v.negativePrompt === 'string' ? { negativePrompt: v.negativePrompt } : {}),
                 ...(typeof v.promptPrefixId === 'string' ? { promptPrefixId: v.promptPrefixId } : {}),
                 ...(typeof v.promptPrefixText === 'string' ? { promptPrefixText: v.promptPrefixText } : {}),
+                ...(typeof v.promptNegativePrefixText === 'string'
+                  ? { promptNegativePrefixText: v.promptNegativePrefixText }
+                  : {}),
                 ...(typeof v.width === 'number' && Number.isFinite(v.width) ? { width: Math.round(v.width) } : {}),
                 ...(typeof v.height === 'number' && Number.isFinite(v.height) ? { height: Math.round(v.height) } : {}),
                 ...(typeof v.steps === 'number' && Number.isFinite(v.steps) ? { steps: Math.round(v.steps) } : {}),
@@ -4211,6 +4266,9 @@ export function createRonaHostBridge(
           const persistablePromptPatch: Partial<EngineSettings> = {
             ...(syncedGenPatch.imgPromptPrefix !== undefined
               ? { imgPromptPrefix: syncedGenPatch.imgPromptPrefix }
+              : {}),
+            ...(syncedGenPatch.imgNegativePromptPrefix !== undefined
+              ? { imgNegativePromptPrefix: syncedGenPatch.imgNegativePromptPrefix }
               : {}),
             ...(syncedGenPatch.imgPromptSuffix !== undefined
               ? { imgPromptSuffix: syncedGenPatch.imgPromptSuffix }

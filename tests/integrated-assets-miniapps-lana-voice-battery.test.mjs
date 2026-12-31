@@ -17,7 +17,7 @@ import {
   resolveActiveLanaPrefixPreset,
 } from '../src/utils/pcServerRouting';
 import { OFFLINE_BACKOFF_DELAYS_MS } from '../src/utils/visibilityPolling';
-import { DEFAULT_ENGINE_SETTINGS } from '../src/data/defaults';
+import { DEFAULT_ENGINE_SETTINGS, DEFAULT_IMAGE_PREFIX_PRESETS } from '../src/data/defaults';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -156,20 +156,26 @@ test('4 & 5. Home pinned apps space-evenly & unified 44px input heights/padding 
   assert.ok(pcPanelSrc.includes('min-h-[44px] px-3.5 py-2.5'));
 });
 
-test('6. Lana prefix/suffix/negative presets assemble consistently across all backends, Asset Studio, and Chat', () => {
+test('6. Lana positive/negative prefix presets assemble in front order across all backends and preserve empty preset list', () => {
+  // Default image prefix presets must be empty []
+  assert.deepEqual(DEFAULT_IMAGE_PREFIX_PRESETS, []);
+  assert.deepEqual(DEFAULT_ENGINE_SETTINGS.imgPromptPrefixPresets, []);
+
   const settingsWithPreset = {
     ...DEFAULT_ENGINE_SETTINGS,
     imageBackend: 'forge',
     imgPromptPrefix: 'masterpiece, best quality, anime style',
+    imgNegativePromptPrefix: 'lowres, worst quality',
     imgPromptSuffix: 'soft lighting, detailed eyes',
-    imgNegativePrompt: 'lowres, bad hands, blurry',
+    imgNegativePrompt: 'bad hands, lowres, blurry',
   };
 
-  // Resolves active prefix/suffix/negative cleanly
+  // Resolves active positive/negative prefix cleanly
   const resolved = resolveActiveLanaPrefixPreset(settingsWithPreset);
   assert.equal(resolved.prefix, 'masterpiece, best quality, anime style');
+  assert.equal(resolved.negativePrefix, 'lowres, worst quality');
   assert.equal(resolved.suffix, 'soft lighting, detailed eyes');
-  assert.equal(resolved.negative, 'lowres, bad hands, blurry');
+  assert.equal(resolved.negative, 'bad hands, lowres, blurry');
 
   // Deduping prompt merge preserves order: prefix -> body -> suffix
   const mergedPrompt = composePromptWithLanaPreset('1girl, masterpiece, silver hair', resolved);
@@ -178,32 +184,38 @@ test('6. Lana prefix/suffix/negative presets assemble consistently across all ba
     'masterpiece, best quality, anime style, 1girl, silver hair, soft lighting, detailed eyes'
   );
 
-  // applyLanaPrefixPresetToRequest applies preset even for Forge / ComfyUI / NovelAI / OpenRouter / Mobile Node
+  // applyLanaPrefixPresetToRequest prepends negativePrefix before negativePrompt with dedupe
+  // and clears imgPromptPrefix & imgNegativePromptPrefix on the execution clone to prevent double-prepending
   const applied = applyLanaPrefixPresetToRequest(settingsWithPreset, {
     prompt: '1girl, happy smile',
+    negativePrompt: 'bad hands, lowres, blurry',
     promptOnly: false,
   });
   assert.equal(
     applied.params.prompt,
     'masterpiece, best quality, anime style, 1girl, happy smile, soft lighting, detailed eyes'
   );
-  assert.equal(applied.params.negativePrompt, 'lowres, bad hands, blurry');
+  assert.equal(applied.params.negativePrompt, 'lowres, worst quality, bad hands, blurry');
   assert.equal(applied.settings.imgPromptPrefix, '');
+  assert.equal(applied.settings.imgNegativePromptPrefix, '');
+  assert.equal(applied.settings.imgNegativePrompt, 'lowres, worst quality, bad hands, blurry');
 
-  // Fallback recovery from sdPerModelSettings when top-level imgPromptPrefix is empty
+  // Fallback recovery from sdPerModelSettings when top-level imgPromptPrefix / imgNegativePromptPrefix are empty
   const perModelFallbackSettings = {
     ...DEFAULT_ENGINE_SETTINGS,
     imageBackend: 'sd',
     imgPromptPrefix: '',
+    imgNegativePromptPrefix: '',
     sdStudio: {
       ...DEFAULT_ENGINE_SETTINGS.sdStudio,
       selectedModelId: 'model-illustrious',
       sdPerModelSettings: {
         'model-illustrious': {
           prompt: '1girl',
-          negativePrompt: 'lowres',
+          negativePrompt: 'bad anatomy',
           promptPrefixId: 'illustrious-hq',
           promptPrefixText: 'masterpiece, absurdres',
+          promptNegativePrefixText: 'lowres, worst quality',
           width: 832,
           height: 1216,
           steps: 24,
@@ -217,18 +229,27 @@ test('6. Lana prefix/suffix/negative presets assemble consistently across all ba
       },
     },
   };
-  assert.equal(
-    resolveActiveLanaPrefixPreset(perModelFallbackSettings).prefix,
-    'masterpiece, absurdres'
-  );
+  const perModelResolved = resolveActiveLanaPrefixPreset(perModelFallbackSettings);
+  assert.equal(perModelResolved.prefix, 'masterpiece, absurdres');
+  assert.equal(perModelResolved.negativePrefix, 'lowres, worst quality');
 
-  // Host bridge persists preset on images.generate; Lana saves promptPrefixText (not positive prompt)
+  // Host bridge persists imgNegativePromptPrefix, preserves empty promptPrefixPresets [],
+  // and Lana sends promptPrefixText + promptNegativePrefixText without promptSuffixText
   const bridgeSrc = readFile(path.join(REPO_ROOT, 'src/sdk/ronaHostBridge.ts'));
   assert.ok(bridgeSrc.includes('applySettingsPatch(persistablePromptPatch)'));
+  assert.ok(bridgeSrc.includes('imgNegativePromptPrefix: syncedGenPatch.imgNegativePromptPrefix'));
+  assert.ok(
+    bridgeSrc.includes('const effectivePrefixPresets = Array.isArray(settings.imgPromptPrefixPresets)')
+  );
+  assert.equal(
+    bridgeSrc.includes('if (normalized.length > 0) {\n        patch.imgPromptPrefixPresets = normalized;'),
+    false
+  );
 
   const lanaSrc = readFile(path.join(WORKSPACE_ROOT, 'rona-mod-lana/src/App.tsx'));
-  assert.ok(lanaSrc.includes('const savedPrefix = live.promptPrefixText.trim() || live.prompt.trim()'));
-  assert.ok(lanaSrc.includes('promptSuffixText: promptSuffixRef.current'));
+  assert.ok(lanaSrc.includes('promptPrefixText: workState.promptPrefixText'));
+  assert.ok(lanaSrc.includes('promptNegativePrefixText: workState.promptNegativePrefixText'));
+  assert.equal(lanaSrc.includes('promptSuffixText'), false);
 });
 
 test('7. Voice Studio auto-applies optimal settings on model install and provides core 3 PC model roles & Voice Create tab', () => {
@@ -281,7 +302,7 @@ test('9. Zero forbidden internal/developer jargon across updated user-facing UI 
     path.join(REPO_ROOT, 'src/components/HomeLauncher.tsx'),
     path.join(REPO_ROOT, 'src/components/MiniAppsLauncherView.tsx'),
     path.join(WORKSPACE_ROOT, 'rona-mod-voice-studio/src/App.tsx'),
-    path.join(WORKSPACE_ROOT, 'rona-mod-lana/src/components/LanaPromptPresetsCard.tsx'),
+    path.join(WORKSPACE_ROOT, 'rona-mod-lana/src/components/LanaPromptComposer.tsx'),
     path.join(WORKSPACE_ROOT, 'rona-mod-workshop/src/App.tsx'),
   ];
   for (const filePath of uiFiles) {

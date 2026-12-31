@@ -406,6 +406,7 @@ export interface SdModelWorkState {
   negativePrompt: string;
   promptPrefixId?: string;
   promptPrefixText: string;
+  promptNegativePrefixText?: string;
   width: number;
   height: number;
   steps: number;
@@ -1140,6 +1141,7 @@ export interface ImagePrefixPreset {
   id: string;
   label: string;
   prefix: string;
+  negativePrefix?: string;
 }
 
 export type LlamaMoeMode = 'auto' | 'all_cpu' | 'partial_cpu' | 'off';
@@ -1292,6 +1294,7 @@ export interface EngineSettings {
   imgScheduler: string;
   imgSeed: number;
   imgPromptPrefix: string;
+  imgNegativePromptPrefix?: string;
   imgPromptSuffix?: string;
   imgPromptPrefixPresets?: ImagePrefixPreset[];
   imgPositivePrompt: string;

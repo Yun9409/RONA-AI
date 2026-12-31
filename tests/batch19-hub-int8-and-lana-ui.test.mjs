@@ -341,7 +341,8 @@ describe('Batch 19: Mobile Model Hub 8-bit original preservation, banner/badge c
     const composerSrc = readFileSync(lanaComposerPath, 'utf8').replace(/\r\n/g, '\n');
     assert.ok(composerSrc.includes('aria-label="긍정 프롬프트"'));
     assert.ok(composerSrc.includes('aria-label="부정 프롬프트"'));
-    assert.ok(composerSrc.includes('aria-label="프롬프트 접두사"'));
+    assert.ok(composerSrc.includes('aria-label="긍정 프롬프트 접두사"'));
+    assert.ok(composerSrc.includes('aria-label="부정 프롬프트 접두사"'));
 
     const samplingSrc = readFileSync(lanaSamplingPath, 'utf8').replace(/\r\n/g, '\n');
     assert.ok(samplingSrc.includes('aria-label="샘플러"'));

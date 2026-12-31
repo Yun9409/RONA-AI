@@ -130,16 +130,16 @@ function createFakeIndexedDb() {
 }
 
 describe('Batch 23 (v1.0.410~v1.0.411): Settings Layout Stability, Shared Hub Header 44px & Minimal RONA-SDK P0/P1 Extensions', () => {
-  it('1) Bumps RONA-AI to v1.0.411 / versionCode 511 and preserves protected engine lock versions', () => {
+  it('1) Bumps RONA-AI to v1.0.412 / versionCode 512 and preserves protected engine lock versions', () => {
     const pkg = JSON.parse(readNorm('package.json'));
     const lockPkg = JSON.parse(readNorm('package-lock.json'));
-    assert.equal(pkg.version, '1.0.411');
-    assert.equal(lockPkg.version, '1.0.411');
-    assert.equal(lockPkg.packages[''].version, '1.0.411');
+    assert.equal(pkg.version, '1.0.412');
+    assert.equal(lockPkg.version, '1.0.412');
+    assert.equal(lockPkg.packages[''].version, '1.0.412');
 
     const gradle = readNorm('android/app/build.gradle');
-    assert.match(gradle, /koraVersionCode'\)\s*\?:\s*'511'/);
-    assert.match(gradle, /koraVersionName'\)\s*\?:\s*'1\.0\.411'/);
+    assert.match(gradle, /koraVersionCode'\)\s*\?:\s*'512'/);
+    assert.match(gradle, /koraVersionName'\)\s*\?:\s*'1\.0\.412'/);
 
     const lock = JSON.parse(readNorm('rona-artifacts.lock.json'));
     assert.equal(lock.artifacts['rona-engine-sdcpp']?.version, '1.0.6');

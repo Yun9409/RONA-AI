@@ -4611,7 +4611,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 key={card.id}
                 className={`group flex items-start gap-2 p-2.5 rounded-xl transition-all border ${
                   isSelected
-                    ? 'bg-[#3B9EFF]/12 border-[#3B9EFF]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                    ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent-border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
                     : 'bg-transparent border-transparent hover:bg-white/45 dark:hover:bg-white/[0.05] hover:border-slate-200/60 dark:hover:border-white/[0.08]'
                 }`}
               >
@@ -4663,7 +4663,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setPresetModalOpen(true)}
-            className="kora-glass-tile w-full min-h-[44px] flex items-center justify-between px-3 py-2 rounded-xl hover:border-[#3B9EFF]/50 transition-colors text-left"
+            className="kora-glass-tile w-full min-h-[44px] flex items-center justify-between px-3 py-2 rounded-xl hover:border-[var(--kora-accent-border)] transition-colors text-left"
           >
             <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -4675,12 +4675,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   : `프리셋 꺼짐 · CharX 정규식 ${activeRegexCount}`}
               </p>
             </div>
-            <Sliders className="w-4 h-4 text-[#3B9EFF] shrink-0 ml-2" />
+            <Sliders className="w-4 h-4 text-[var(--kora-accent)] shrink-0 ml-2" />
           </button>
 
           <div className="flex items-center justify-between text-[12px] text-slate-500 dark:text-slate-400 px-1">
             <span className="flex items-center gap-1.5">
-              <Database className="w-3.5 h-3.5 text-[#3B9EFF]" />
+              <Database className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
               통합 계층형 RAG
             </span>
             <RagContextBadge
@@ -5176,7 +5176,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <img
                     src={pendingChatImage}
                     alt="첨부 이미지"
-                    className="w-12 h-12 rounded-xl object-cover border border-[#3B9EFF]/45 bg-black/20"
+                    className="w-12 h-12 rounded-xl object-cover border border-[var(--kora-accent-border)] bg-black/20"
                   />
                   <button
                     type="button"
@@ -5192,7 +5192,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   </button>
                 </div>
                 <div className="min-w-0 text-[12px] text-slate-600 dark:text-slate-300">
-                  <p className="font-semibold text-[#1A7FE8] dark:text-[#7CC4FF]">
+                  <p className="font-semibold text-[var(--kora-accent-text)]">
                     이미지 첨부됨 · 비전 및 메타데이터 분석
                   </p>
                   <p className="text-slate-500 dark:text-slate-400 truncate">
@@ -5359,13 +5359,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 }}
                 className={`kora-btn-glass h-11 w-11 rounded-xl flex items-center justify-center disabled:opacity-45 shrink-0 ${
                   pendingChatImage
-                    ? 'border border-[#3B9EFF]/60 text-[#3B9EFF]'
+                    ? 'border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)]'
                     : 'text-slate-700 dark:text-slate-200'
                 }`}
                 aria-label="비전 이미지 첨부"
                 title="비전 모델용 이미지 첨부"
               >
-                <ImagePlus className="w-4 h-4 text-[#3B9EFF] shrink-0" />
+                <ImagePlus className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
               </button>
               <AnchoredPortalPopover
                 open={attachMenuOpen}
@@ -5385,7 +5385,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     }}
                     className="kora-btn-glass w-full min-h-[38px] px-3 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-2 whitespace-nowrap"
                   >
-                    <Upload className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                    <Upload className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                     기기 이미지 업로드
                   </button>
                   <button
@@ -5396,7 +5396,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     }}
                     className="kora-btn-glass w-full min-h-[38px] px-3 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-2 whitespace-nowrap"
                   >
-                    <ImageIcon className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                    <ImageIcon className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                     RONA 갤러리에서 선택
                   </button>
               </AnchoredPortalPopover>
@@ -5413,7 +5413,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 >
                   <ImageIcon
                     className={`w-4 h-4 shrink-0 ${
-                      generatingSceneMsgId ? 'animate-pulse text-[#3B9EFF]' : 'text-[#3B9EFF]'
+                      generatingSceneMsgId ? 'animate-pulse text-[var(--kora-accent)]' : 'text-[var(--kora-accent)]'
                     }`}
                   />
                   <span className="hidden sm:inline text-xs font-semibold whitespace-nowrap">
@@ -5427,13 +5427,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     setAttachMenuOpen(false);
                     setSceneToolMenuOpen((v) => !v);
                   }}
-                  className="h-full w-7 text-slate-500 dark:text-slate-300 hover:text-[#3B9EFF] hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors"
+                  className="h-full w-7 text-slate-500 dark:text-slate-300 hover:text-[var(--kora-accent-text)] hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors"
                   aria-label="장면 생성 툴 및 워크플로우 선택"
                   title="장면 생성 툴 · 워크플로우 빠른 선택"
                 >
                   <ChevronDown
                     className={`w-3.5 h-3.5 transition-transform ${
-                      sceneToolMenuOpen ? 'rotate-180 text-[#3B9EFF]' : ''
+                      sceneToolMenuOpen ? 'rotate-180 text-[var(--kora-accent)]' : ''
                     }`}
                   />
                 </button>
@@ -5450,7 +5450,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <Layers className="w-3.5 h-3.5 text-[#3B9EFF]" />
+                      <Layers className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
                       장면 생성 툴 · 워크플로우
                     </span>
                     <button
@@ -5459,7 +5459,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         setSceneToolMenuOpen(false);
                         onOpenImageStudio?.();
                       }}
-                      className="text-[12px] font-semibold text-[#3B9EFF] hover:underline whitespace-nowrap"
+                      className="text-[12px] font-semibold text-[var(--kora-accent-text)] hover:underline whitespace-nowrap"
                     >
                       통합 갤러리
                     </button>
@@ -5484,7 +5484,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           onClick={() => onUpdateSettings({ imageBackend: tool.id })}
                           className={`min-h-[34px] px-2 rounded-xl border text-[12px] font-semibold whitespace-nowrap transition-colors ${
                             active
-                              ? 'border-[#3B9EFF]/70 bg-[#3B9EFF]/18 text-[#1A7FE8] dark:text-[#7CC4FF]'
+                              ? 'border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                               : 'kora-btn-glass text-slate-700 dark:text-slate-200'
                           }`}
                         >
@@ -5731,7 +5731,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 }
                 className="kora-btn-glass flex-1 h-10 px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
-                <GitBranch className="w-4 h-4 text-[#3B9EFF] shrink-0" />
+                <GitBranch className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
                 현재 대화 복제
               </button>
             </div>
@@ -5748,8 +5748,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     key={sess.id}
                     className={`p-3.5 rounded-xl border transition-all flex items-start justify-between gap-3 ${
                       isCurr
-                        ? 'bg-[#3B9EFF]/12 border-[#3B9EFF]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
-                        : 'kora-glass-tile hover:border-[#3B9EFF]/45'
+                        ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent-border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                        : 'kora-glass-tile hover:border-[var(--kora-accent-border)]'
                     }`}
                   >
                     <button
@@ -5922,7 +5922,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   onClick={() => setPresetTab(t.id)}
                   className={`px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                     presetTab === t.id
-                      ? 'border-[#3B9EFF] text-[#1A7FE8] dark:text-[#6CB8FF]'
+                      ? 'border-[var(--kora-accent)] text-[var(--kora-accent-text)]'
                       : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
@@ -6245,8 +6245,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           key={p.id}
                           className={`p-3.5 rounded-xl border transition-all flex items-start justify-between gap-2 ${
                             selected
-                              ? 'bg-[#3B9EFF]/12 border-[#3B9EFF]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
-                              : 'kora-glass-tile hover:border-[#3B9EFF]/45'
+                              ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent-border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                              : 'kora-glass-tile hover:border-[var(--kora-accent-border)]'
                           }`}
                         >
                           <button
@@ -6266,7 +6266,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                   <span aria-hidden="true" className="text-slate-400">
                                     ·
                                   </span>
-                                  <span className="text-[#1A7FE8] dark:text-[#6CB8FF]">{p.memo}</span>
+                                  <span className="text-[var(--kora-accent-text)]">{p.memo}</span>
                                 </>
                               )}
                               {selected && (
@@ -6288,7 +6288,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             <button
                               type="button"
                               onClick={() => openEditPersonaForm(p)}
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-[#3B9EFF] hover:bg-white/50 dark:hover:bg-white/[0.08]"
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-[var(--kora-accent-text)] hover:bg-white/50 dark:hover:bg-white/[0.08]"
                               aria-label="페르소나 수정"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
@@ -6385,7 +6385,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         <button
                           type="button"
                           onClick={() => setPreviewAsset(asset)}
-                          className="w-full h-36 bg-slate-900/5 dark:bg-black/30 overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B9EFF]"
+                          className="w-full h-36 bg-slate-900/5 dark:bg-black/30 overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                         >
                           <img
                             src={asset.dataUrl}
@@ -6612,7 +6612,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         onClick={() => setApplyAppearanceMode(opt.id)}
                         className={`h-8 rounded-lg border text-[12px] font-semibold ${
                           applyAppearanceMode === opt.id
-                            ? 'border-[#3B9EFF]/65 bg-[#3B9EFF]/18 text-[#1A7FE8] dark:text-[#7CC4FF]'
+                            ? 'border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                             : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                         }`}
                       >
@@ -6857,7 +6857,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         >
                           <div className="flex items-center justify-between gap-1">
                             <span className="inline-flex items-center gap-1 text-[12px] font-bold uppercase tracking-wide">
-                              <Cpu className="w-3 h-3 text-[#3B9EFF] shrink-0" />
+                              <Cpu className="w-3 h-3 text-[var(--kora-accent)] shrink-0" />
                               {isLiteRt ? 'LiteRT-LM' : 'llama.cpp'}
                             </span>
                             {isLocalActive && <Check className="w-3.5 h-3.5 shrink-0" />}

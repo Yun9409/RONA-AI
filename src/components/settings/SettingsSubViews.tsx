@@ -911,9 +911,7 @@ export const ChatStyleSettingsView: React.FC<{
                         ? editingIsLight
                           ? 'bg-[#DBEAFE] border-sky-300/70 text-slate-900'
                           : 'bg-[#25182B] border-pink-400/35 text-slate-100'
-                        : editingIsLight
-                          ? 'bg-[#0284C7] border-[#0284C7] text-white'
-                          : 'bg-[#38BDF8] border-[#38BDF8] text-[#090D16]'
+                        : 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                     }`}
                   >
                     <ChatFormattedText

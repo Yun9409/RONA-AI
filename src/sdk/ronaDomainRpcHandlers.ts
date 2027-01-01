@@ -155,6 +155,7 @@ import {
   getPromptsChatDetail,
   searchPromptsChat,
   type PromptsChatKind,
+  type PromptsChatSort,
 } from '../utils/promptsChatClient';
 import { isExternalCloudApiLlm } from '../utils/pcServerRouting';
 import { recordSyncDeletion } from '../utils/ronaSyncClient';
@@ -1261,6 +1262,7 @@ export async function handleDomainExtensionRpc(
         if (params.action === 'promptsChatSearch') {
           const kind: PromptsChatKind =
             params.kind === 'skill' || params.kind === 'bot' ? params.kind : 'prompt';
+          const sort: PromptsChatSort = params.sort === 'newest' ? 'newest' : 'popular';
           const result = await searchPromptsChat(
             {
               kind,
@@ -1269,6 +1271,7 @@ export async function handleDomainExtensionRpc(
               cursor: typeof params.cursor === 'string' ? params.cursor : undefined,
               category: typeof params.category === 'string' ? params.category : undefined,
               tag: typeof params.tag === 'string' ? params.tag : undefined,
+              sort,
             },
             typeof deps.isNativeAndroidOverride === 'boolean'
               ? { isNativeAndroid: deps.isNativeAndroidOverride }

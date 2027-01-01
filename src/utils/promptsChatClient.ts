@@ -2,6 +2,7 @@ import { CapacitorHttp, type HttpOptions, type HttpResponse } from '@capacitor/c
 import { isNativeAndroidApp } from './nativeBridge';
 
 export const PROMPTS_CHAT_MCP_URL = 'https://prompts.chat/api/mcp';
+export const PROMPTS_CHAT_API_PROMPTS_URL = 'https://prompts.chat/api/prompts';
 export const PROMPTS_CHAT_CSV_URLS = [
   'https://raw.githubusercontent.com/f/prompts.chat/main/prompts.csv',
   'https://prompts.chat/prompts.csv',
@@ -14,6 +15,7 @@ export const PROMPTS_CHAT_BOT_LIMITATION_NOTICE =
   '핵심 지침은 로나 에이전트로 바로 사용할 수 있으며, 정기 스케줄과 외부 이벤트 자동 실행은 수동 대화 방식으로 동작합니다.';
 
 export type PromptsChatKind = 'prompt' | 'skill' | 'bot';
+export type PromptsChatSort = 'popular' | 'newest';
 export type PromptsChatSource = 'mcp' | 'csv_fallback';
 
 export interface PromptsChatVariableSpec {
@@ -81,12 +83,14 @@ export interface PromptsChatSearchParams {
   cursor?: string;
   category?: string;
   tag?: string;
+  sort?: PromptsChatSort;
 }
 
 export interface PromptsChatSearchResult {
   ok: boolean;
   kind: PromptsChatKind;
   query: string;
+  sort?: PromptsChatSort;
   items: PromptsChatListItem[];
   total?: number;
   nextCursor?: string;
@@ -119,6 +123,7 @@ export interface PromptsChatClientDeps {
   now?: () => number;
   timeoutMs?: number;
   mcpUrl?: string;
+  promptsApiUrl?: string;
   csvUrls?: readonly string[];
 }
 
@@ -531,11 +536,166 @@ function normalizeTagStrings(raw: unknown): string[] {
     if (typeof item === 'string' && item.trim()) {
       tags.push(item.trim());
     } else if (item && typeof item === 'object') {
-      const name = String((item as { name?: unknown; slug?: unknown }).name || (item as { slug?: unknown }).slug || '').trim();
+      const obj = item as {
+        name?: unknown;
+        slug?: unknown;
+        tag?: { name?: unknown; slug?: unknown };
+      };
+      const name = String(obj.name || obj.slug || obj.tag?.name || obj.tag?.slug || '').trim();
       if (name) tags.push(name);
     }
   }
   return Array.from(new Set(tags));
+}
+
+function extractVoteCount(rec: Record<string, unknown>): number | undefined {
+  const candidates: unknown[] = [
+    rec.votes,
+    rec.voteCount,
+    rec.upvotes,
+    rec._count && typeof rec._count === 'object'
+      ? (rec._count as { votes?: unknown }).votes
+      : undefined,
+  ];
+  for (const val of candidates) {
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      return val;
+    }
+  }
+  return undefined;
+}
+
+function parseCreatedAtMs(raw?: string): number {
+  if (!raw || typeof raw !== 'string') return 0;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+export function sortPromptsChatItems(
+  items: PromptsChatListItem[],
+  sort: PromptsChatSort = 'popular'
+): PromptsChatListItem[] {
+  const copy = [...items];
+  if (sort === 'newest') {
+    copy.sort((a, b) => parseCreatedAtMs(b.createdAt) - parseCreatedAtMs(a.createdAt));
+    return copy;
+  }
+  copy.sort((a, b) => {
+    const voteDiff = (b.votes ?? 0) - (a.votes ?? 0);
+    if (voteDiff !== 0) return voteDiff;
+    return parseCreatedAtMs(b.createdAt) - parseCreatedAtMs(a.createdAt);
+  });
+  return copy;
+}
+
+async function searchPromptsChatViaRestPopular(
+  kind: 'prompt' | 'skill',
+  params: {
+    query: string;
+    limit: number;
+    cursor?: string;
+    category?: string;
+    tag?: string;
+    sort: PromptsChatSort;
+  },
+  deps?: PromptsChatClientDeps
+): Promise<PromptsChatSearchResult | null> {
+  const baseUrl = deps?.promptsApiUrl || PROMPTS_CHAT_API_PROMPTS_URL;
+  const pageMatch = params.cursor?.match(/^page:(\d+)$/);
+  const page = pageMatch ? Math.max(1, Number.parseInt(pageMatch[1], 10)) : 1;
+  const searchParams = new URLSearchParams();
+  searchParams.set('sort', params.sort === 'popular' ? 'upvotes' : 'newest');
+  searchParams.set('perPage', String(params.limit));
+  searchParams.set('page', String(page));
+  if (kind === 'skill') {
+    searchParams.set('type', 'SKILL');
+  }
+  if (params.query) {
+    searchParams.set('q', params.query);
+  }
+  if (params.category) {
+    searchParams.set('category', params.category);
+  }
+  if (params.tag) {
+    searchParams.set('tag', params.tag);
+  }
+
+  const res = await performHttpRequest(
+    {
+      url: `${baseUrl}?${searchParams.toString()}`,
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    },
+    deps
+  );
+  if (res.status < 200 || res.status >= 300) return null;
+
+  const parsed =
+    res.data && typeof res.data === 'object' && !Array.isArray(res.data)
+      ? (res.data as Record<string, unknown>)
+      : typeof res.data === 'string'
+        ? (tryParseJson(res.data) as Record<string, unknown> | null)
+        : null;
+  if (!parsed || !Array.isArray(parsed.prompts)) return null;
+
+  const mapped: PromptsChatListItem[] = parsed.prompts
+    .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+    .filter((rec) => {
+      if (kind === 'prompt' && String(rec.type || '').toUpperCase() === 'SKILL') {
+        return false;
+      }
+      return true;
+    })
+    .map((rec) => {
+      const id = String(rec.id || rec.slug || '').trim();
+      const title = String(rec.title || rec.name || rec.slug || id).trim();
+      const desc = String(rec.description || '').trim();
+      const preview = String(rec.contentPreview || rec.content || '').trim();
+      const fileNames = Array.isArray(rec.fileNames)
+        ? rec.fileNames.map((f) => String(f)).filter(Boolean)
+        : [];
+      return {
+        id,
+        slug: typeof rec.slug === 'string' ? rec.slug : undefined,
+        kind,
+        title,
+        description: desc || (preview ? makeShortPreview(preview, 140) : ''),
+        preview: preview ? makeShortPreview(preview, 220) : undefined,
+        author: normalizeAuthorString(rec.author),
+        category:
+          normalizeCategoryString(rec.category) || (kind === 'skill' ? 'Agent Skill' : undefined),
+        tags: normalizeTagStrings(rec.tags),
+        votes: extractVoteCount(rec),
+        ...(kind === 'skill'
+          ? {
+              fileNames,
+              fileCount: typeof rec.fileCount === 'number' ? rec.fileCount : fileNames.length,
+            }
+          : {}),
+        link: typeof rec.link === 'string' ? rec.link : undefined,
+        createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : undefined,
+        source: 'mcp' as const,
+      };
+    })
+    .filter((item) => Boolean(item.id));
+
+  if (mapped.length === 0) return null;
+
+  const sorted = sortPromptsChatItems(mapped, params.sort).slice(0, params.limit);
+  const totalPages = typeof parsed.totalPages === 'number' ? parsed.totalPages : 1;
+  const total = typeof parsed.total === 'number' ? parsed.total : sorted.length;
+
+  return {
+    ok: true,
+    kind,
+    query: params.query,
+    sort: params.sort,
+    items: sorted,
+    total,
+    nextCursor: page < totalPages ? `page:${page + 1}` : undefined,
+    source: 'mcp',
+    fallbackUsed: false,
+  };
 }
 
 function normalizeCategoryString(raw: unknown): string | undefined {
@@ -881,15 +1041,46 @@ export async function searchPromptsChat(
   const kind: PromptsChatKind =
     params.kind === 'skill' || params.kind === 'bot' ? params.kind : 'prompt';
   const query = String(params.query || '').trim();
+  const sort: PromptsChatSort = params.sort === 'newest' ? 'newest' : 'popular';
+  const apiSort = sort === 'popular' ? 'upvotes' : 'newest';
   const limit = Math.min(30, Math.max(1, Number(params.limit) || 18));
   const cursor = typeof params.cursor === 'string' && params.cursor.trim() ? params.cursor.trim() : undefined;
+  const hasCustomTransport = Boolean(deps?.fetchImpl || deps?.capacitorRequest);
+  const preferRestPopular =
+    sort === 'popular' &&
+    (Boolean(deps?.promptsApiUrl) || !hasCustomTransport || Boolean(cursor?.startsWith('page:')));
+  const mcpCandidateLimit =
+    sort === 'popular' && !query && !cursor ? Math.min(50, Math.max(limit * 2, 36)) : limit;
 
   if (kind === 'prompt') {
+    if (preferRestPopular) {
+      try {
+        const restResult = await searchPromptsChatViaRestPopular(
+          'prompt',
+          {
+            query,
+            limit,
+            cursor,
+            category: params.category,
+            tag: params.tag,
+            sort,
+          },
+          deps
+        );
+        if (restResult) {
+          return restResult;
+        }
+      } catch {
+        // Fall back to MCP and CSV seamlessly
+      }
+    }
+
     try {
       const args: Record<string, unknown> = {
         query,
-        limit,
-        ...(cursor ? { cursor } : {}),
+        limit: mcpCandidateLimit,
+        sort: apiSort,
+        ...(cursor && !cursor.startsWith('page:') ? { cursor } : {}),
         ...(params.category ? { category: params.category } : {}),
         ...(params.tag ? { tag: params.tag } : {}),
       };
@@ -900,30 +1091,33 @@ export async function searchPromptsChat(
       );
       const payload = extractMcpToolPayload(rpcRes);
       const rawList = Array.isArray(payload.prompts) ? payload.prompts : [];
-      const items: PromptsChatListItem[] = rawList
-        .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
-        .map((rec) => {
-          const id = String(rec.id || rec.slug || '').trim();
-          const title = String(rec.title || rec.name || rec.slug || id).trim();
-          const desc = String(rec.description || '').trim();
-          const preview = String(rec.contentPreview || rec.content || '').trim();
-          return {
-            id,
-            slug: typeof rec.slug === 'string' ? rec.slug : undefined,
-            kind: 'prompt' as const,
-            title,
-            description: desc || (preview ? makeShortPreview(preview, 140) : ''),
-            preview: preview ? makeShortPreview(preview, 220) : undefined,
-            author: normalizeAuthorString(rec.author),
-            category: normalizeCategoryString(rec.category),
-            tags: normalizeTagStrings(rec.tags),
-            votes: typeof rec.votes === 'number' ? rec.votes : undefined,
-            link: typeof rec.link === 'string' ? rec.link : undefined,
-            createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : undefined,
-            source: 'mcp' as const,
-          };
-        })
-        .filter((item) => Boolean(item.id));
+      const items: PromptsChatListItem[] = sortPromptsChatItems(
+        rawList
+          .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+          .map((rec) => {
+            const id = String(rec.id || rec.slug || '').trim();
+            const title = String(rec.title || rec.name || rec.slug || id).trim();
+            const desc = String(rec.description || '').trim();
+            const preview = String(rec.contentPreview || rec.content || '').trim();
+            return {
+              id,
+              slug: typeof rec.slug === 'string' ? rec.slug : undefined,
+              kind: 'prompt' as const,
+              title,
+              description: desc || (preview ? makeShortPreview(preview, 140) : ''),
+              preview: preview ? makeShortPreview(preview, 220) : undefined,
+              author: normalizeAuthorString(rec.author),
+              category: normalizeCategoryString(rec.category),
+              tags: normalizeTagStrings(rec.tags),
+              votes: extractVoteCount(rec),
+              link: typeof rec.link === 'string' ? rec.link : undefined,
+              createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : undefined,
+              source: 'mcp' as const,
+            };
+          })
+          .filter((item) => Boolean(item.id)),
+        sort
+      ).slice(0, limit);
 
       if (items.length === 0 && !query && !cursor) {
         const listed = await listPromptsChatPromptsViaMcp(undefined, deps);
@@ -932,7 +1126,8 @@ export async function searchPromptsChat(
             ok: true,
             kind,
             query,
-            items: listed.items.slice(0, limit),
+            sort,
+            items: sortPromptsChatItems(listed.items, sort).slice(0, limit),
             nextCursor: listed.nextCursor,
             source: 'mcp',
             fallbackUsed: false,
@@ -944,6 +1139,7 @@ export async function searchPromptsChat(
         ok: true,
         kind,
         query,
+        sort,
         items,
         total: typeof payload.total === 'number' ? payload.total : typeof payload.count === 'number' ? payload.count : items.length,
         nextCursor: typeof payload.nextCursor === 'string' && payload.nextCursor ? payload.nextCursor : undefined,
@@ -960,7 +1156,8 @@ export async function searchPromptsChat(
               ok: true,
               kind,
               query,
-              items: listed.items.slice(0, limit),
+              sort,
+              items: sortPromptsChatItems(listed.items, sort).slice(0, limit),
               nextCursor: listed.nextCursor,
               source: 'mcp',
               fallbackUsed: false,
@@ -999,6 +1196,7 @@ export async function searchPromptsChat(
           ok: true,
           kind,
           query,
+          sort,
           items,
           total: filtered.length,
           nextCursor: nextOffset < filtered.length ? String(nextOffset) : undefined,
@@ -1012,6 +1210,7 @@ export async function searchPromptsChat(
           ok: false,
           kind,
           query,
+          sort,
           items: [],
           source: 'mcp',
           fallbackUsed: false,
@@ -1022,11 +1221,34 @@ export async function searchPromptsChat(
   }
 
   if (kind === 'skill') {
+    if (preferRestPopular) {
+      try {
+        const restResult = await searchPromptsChatViaRestPopular(
+          'skill',
+          {
+            query,
+            limit,
+            cursor,
+            category: params.category,
+            tag: params.tag,
+            sort,
+          },
+          deps
+        );
+        if (restResult) {
+          return restResult;
+        }
+      } catch {
+        // Fall back to MCP seamlessly
+      }
+    }
+
     try {
       const args: Record<string, unknown> = {
         query,
-        limit,
-        ...(cursor ? { cursor } : {}),
+        limit: mcpCandidateLimit,
+        sort: apiSort,
+        ...(cursor && !cursor.startsWith('page:') ? { cursor } : {}),
         ...(params.category ? { category: params.category } : {}),
         ...(params.tag ? { tag: params.tag } : {}),
       };
@@ -1037,37 +1259,41 @@ export async function searchPromptsChat(
       );
       const payload = extractMcpToolPayload(rpcRes);
       const rawList = Array.isArray(payload.skills) ? payload.skills : [];
-      const items: PromptsChatListItem[] = rawList
-        .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
-        .map((rec) => {
-          const id = String(rec.id || rec.slug || '').trim();
-          const title = String(rec.title || rec.name || rec.slug || id).trim();
-          const fileNames = Array.isArray(rec.fileNames)
-            ? rec.fileNames.map((f) => String(f)).filter(Boolean)
-            : [];
-          return {
-            id,
-            slug: typeof rec.slug === 'string' ? rec.slug : undefined,
-            kind: 'skill' as const,
-            title,
-            description: String(rec.description || '').trim(),
-            author: normalizeAuthorString(rec.author),
-            category: normalizeCategoryString(rec.category) || 'Agent Skill',
-            tags: normalizeTagStrings(rec.tags),
-            votes: typeof rec.votes === 'number' ? rec.votes : undefined,
-            fileNames,
-            fileCount: typeof rec.fileCount === 'number' ? rec.fileCount : fileNames.length,
-            link: typeof rec.link === 'string' ? rec.link : undefined,
-            createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : undefined,
-            source: 'mcp' as const,
-          };
-        })
-        .filter((item) => Boolean(item.id));
+      const items: PromptsChatListItem[] = sortPromptsChatItems(
+        rawList
+          .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+          .map((rec) => {
+            const id = String(rec.id || rec.slug || '').trim();
+            const title = String(rec.title || rec.name || rec.slug || id).trim();
+            const fileNames = Array.isArray(rec.fileNames)
+              ? rec.fileNames.map((f) => String(f)).filter(Boolean)
+              : [];
+            return {
+              id,
+              slug: typeof rec.slug === 'string' ? rec.slug : undefined,
+              kind: 'skill' as const,
+              title,
+              description: String(rec.description || '').trim(),
+              author: normalizeAuthorString(rec.author),
+              category: normalizeCategoryString(rec.category) || 'Agent Skill',
+              tags: normalizeTagStrings(rec.tags),
+              votes: extractVoteCount(rec),
+              fileNames,
+              fileCount: typeof rec.fileCount === 'number' ? rec.fileCount : fileNames.length,
+              link: typeof rec.link === 'string' ? rec.link : undefined,
+              createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : undefined,
+              source: 'mcp' as const,
+            };
+          })
+          .filter((item) => Boolean(item.id)),
+        sort
+      ).slice(0, limit);
 
       return {
         ok: true,
         kind,
         query,
+        sort,
         items,
         total: typeof payload.total === 'number' ? payload.total : typeof payload.count === 'number' ? payload.count : items.length,
         nextCursor: typeof payload.nextCursor === 'string' && payload.nextCursor ? payload.nextCursor : undefined,
@@ -1079,6 +1305,7 @@ export async function searchPromptsChat(
         ok: false,
         kind,
         query,
+        sort,
         items: [],
         source: 'mcp',
         fallbackUsed: false,
@@ -1091,10 +1318,10 @@ export async function searchPromptsChat(
   try {
     const args: Record<string, unknown> = {
       ...(query ? { query } : {}),
-      limit,
+      limit: mcpCandidateLimit,
       ...(cursor ? { cursor } : {}),
       ...(params.category ? { category: params.category } : {}),
-      sort: 'newest',
+      sort: apiSort,
     };
     const rpcRes = await callPromptsChatMcpRpc(
       'tools/call',
@@ -1103,38 +1330,42 @@ export async function searchPromptsChat(
     );
     const payload = extractMcpToolPayload(rpcRes);
     const rawList = Array.isArray(payload.bots) ? payload.bots : [];
-    const items: PromptsChatListItem[] = rawList
-      .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
-      .map((rec) => {
-        const id = String(rec.id || rec.slug || '').trim();
-        const title = String(rec.name || rec.title || rec.slug || id).trim();
-        const platforms = Array.isArray(rec.platformNames)
-          ? rec.platformNames.map((p) => String(p)).filter(Boolean)
-          : Array.isArray(rec.platforms)
-            ? rec.platforms.map((p) => String(p)).filter(Boolean)
-            : [];
-        return {
-          id,
-          slug: typeof rec.slug === 'string' ? rec.slug : undefined,
-          kind: 'bot' as const,
-          title,
-          description: String(rec.description || '').trim(),
-          author: normalizeAuthorString(rec.author),
-          category: normalizeCategoryString(rec.category),
-          tags: normalizeTagStrings(rec.tags),
-          votes: typeof rec.votes === 'number' ? rec.votes : undefined,
-          platforms,
-          link: typeof rec.link === 'string' ? rec.link : undefined,
-          createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : undefined,
-          source: 'mcp' as const,
-        };
-      })
-      .filter((item) => Boolean(item.id));
+    const items: PromptsChatListItem[] = sortPromptsChatItems(
+      rawList
+        .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+        .map((rec) => {
+          const id = String(rec.id || rec.slug || '').trim();
+          const title = String(rec.name || rec.title || rec.slug || id).trim();
+          const platforms = Array.isArray(rec.platformNames)
+            ? rec.platformNames.map((p) => String(p)).filter(Boolean)
+            : Array.isArray(rec.platforms)
+              ? rec.platforms.map((p) => String(p)).filter(Boolean)
+              : [];
+          return {
+            id,
+            slug: typeof rec.slug === 'string' ? rec.slug : undefined,
+            kind: 'bot' as const,
+            title,
+            description: String(rec.description || '').trim(),
+            author: normalizeAuthorString(rec.author),
+            category: normalizeCategoryString(rec.category),
+            tags: normalizeTagStrings(rec.tags),
+            votes: extractVoteCount(rec),
+            platforms,
+            link: typeof rec.link === 'string' ? rec.link : undefined,
+            createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : undefined,
+            source: 'mcp' as const,
+          };
+        })
+        .filter((item) => Boolean(item.id)),
+      sort
+    ).slice(0, limit);
 
     return {
       ok: true,
       kind,
       query,
+      sort,
       items,
       total: typeof payload.total === 'number' ? payload.total : typeof payload.count === 'number' ? payload.count : items.length,
       nextCursor: typeof payload.nextCursor === 'string' && payload.nextCursor ? payload.nextCursor : undefined,
@@ -1146,6 +1377,7 @@ export async function searchPromptsChat(
       ok: false,
       kind,
       query,
+      sort,
       items: [],
       source: 'mcp',
       fallbackUsed: false,

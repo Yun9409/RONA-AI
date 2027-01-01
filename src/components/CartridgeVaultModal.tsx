@@ -153,7 +153,7 @@ const SLOT_DEFAULT_ACCENT: Record<RonaModuleSlot, string> = {
   'media-player': '#F43F5E',
   'aicore-lab': '#0284C7',
   'agent-hub': '#7C3AED',
-  'webui-studio': '#3B9EFF',
+  'webui-studio': 'var(--kora-accent)',
   'memory-docs': '#8B5CF6',
   memory_docs: '#8B5CF6',
   tag_dict: '#14B8A6',
@@ -1153,7 +1153,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                 const accentColor =
                   catalog?.accent ||
                   installed?.accent ||
-                  (slot ? SLOT_DEFAULT_ACCENT[slot] : '#3B9EFF');
+                  (slot ? SLOT_DEFAULT_ACCENT[slot] : 'var(--kora-accent)');
                 const isLana = slot === 'lana' || id === 'rona-mod-lana';
 
                 const versionLineParts: string[] = [];
@@ -1477,7 +1477,7 @@ export const CartridgeVaultModal: React.FC<CartridgeVaultModalProps> = ({
                         onClick={() => setIcon(opt.key)}
                         className={`kora-press h-9 w-full rounded-xl border flex items-center justify-center ${
                           icon === opt.key
-                            ? 'border-[#3B9EFF] bg-[#3B9EFF]/15 text-[#3B9EFF]'
+                            ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                             : 'border-[var(--kora-border)] text-[var(--kora-text-muted)]'
                         }`}
                         title={opt.label}

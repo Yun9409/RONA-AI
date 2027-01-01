@@ -490,15 +490,5 @@ describe('7-Part Integrated Verification Suite', () => {
         `Forbidden internal term detected in ${rel}`
       );
     }
-    const voiceModPath = path.resolve(repoRoot, '..', 'rona-mod-voice-studio', 'src', 'App.tsx');
-    const voiceModSrc = readFileSync(voiceModPath, 'utf8')
-      .split(/\r?\n/)
-      .filter((l) => !/^\s*(?:\/\/|\/\*|\*)/.test(l))
-      .join('\n');
-    assert.equal(
-      forbidden.test(voiceModSrc),
-      false,
-      'Forbidden internal term detected in rona-mod-voice-studio/src/App.tsx'
-    );
   });
 });

@@ -787,6 +787,8 @@ let stopBackgroundSyncPoll: (() => void) | null = null;
 let sseAbortController: AbortController | null = null;
 let sseReconnectTimer: number | null = null;
 let syncInFlight: Promise<boolean> | null = null;
+let syncInFlightIsPullOnly = false;
+let pendingFullSyncAfterPullOnly = false;
 let applyingRemoteDelta = false;
 let echoSuppressUntil = 0;
 let lastForegroundSyncAt = 0;
@@ -4976,7 +4978,12 @@ export async function runRonaSyncNow(
     galleryTestHooks?: GallerySyncTestHooks;
   }
 ): Promise<boolean> {
-  if (syncInFlight) return syncInFlight;
+  if (syncInFlight) {
+    if (syncInFlightIsPullOnly && !opts?.pullOnly) {
+      pendingFullSyncAfterPullOnly = true;
+    }
+    return syncInFlight;
+  }
   const isBackground = Boolean(opts?.background);
   if (!isBackground) {
     resetSyncOfflineBackoff();
@@ -5007,6 +5014,8 @@ export async function runRonaSyncNow(
   const prefs = loadRonaSyncPrefs();
   if (!prefs.enabled) return false;
 
+  const currentRunIsPullOnly = Boolean(opts?.pullOnly);
+  syncInFlightIsPullOnly = currentRunIsPullOnly;
   const task = (async () => {
     emitState({ syncing: true, progressText: '서버 상태 확인 중...', lastError: null });
     const deviceId = getRonaSyncDeviceId();
@@ -5897,6 +5906,21 @@ export async function runRonaSyncNow(
       return false;
     } finally {
       syncInFlight = null;
+      syncInFlightIsPullOnly = false;
+      if (pendingFullSyncAfterPullOnly) {
+        pendingFullSyncAfterPullOnly = false;
+        if (isDocumentHidden() || syncPausedInBackground) {
+          pendingPushWhilePaused = true;
+        } else {
+          void runRonaSyncNow(undefined, { background: true }).then((ok) => {
+            if (ok) {
+              syncOfflineFailures = 0;
+            } else {
+              syncOfflineFailures += 1;
+            }
+          });
+        }
+      }
     }
   })();
 
@@ -5930,6 +5954,7 @@ export function stopRonaSyncRuntime(): void {
     window.clearTimeout(autoPushTimer);
     autoPushTimer = null;
   }
+  pendingFullSyncAfterPullOnly = false;
   emitState({
     connected: false,
     syncing: false,
@@ -6179,6 +6204,9 @@ export function attachRonaSyncHost(opts: {
         restartSyncEventStream();
       } else if (!ok) {
         syncOfflineFailures = 1;
+        if (forceDueToPending) {
+          pendingPushWhilePaused = true;
+        }
       }
     });
   };

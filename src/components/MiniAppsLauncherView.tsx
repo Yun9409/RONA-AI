@@ -1094,7 +1094,6 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                     hoverDropZone?.targetId === item.id &&
                     hoverDropZone.mode === 'after' &&
                     mergeSourceAppId !== item.id;
-                  const isPinned = pinnedIdSet.has(item.id);
                   const updateInfo = updatesByPackId[item.id] || null;
                   const isUpdatingThis = updatingPackId === item.id;
 
@@ -1265,15 +1264,6 @@ export const MiniAppsLauncherView: React.FC<MiniAppsLauncherViewProps> = ({
                             ) : (
                               <ArrowUp className="w-2.5 h-2.5" strokeWidth={2.6} />
                             )}
-                          </span>
-                        )}
-                        {isPinned && (
-                          <span
-                            data-testid={`launcher-pin-badge-${item.id}`}
-                            title="홈에 고정됨"
-                            className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] ring-2 ring-[var(--kora-bg)] flex items-center justify-center shadow-sm"
-                          >
-                            <Pin className="w-2.5 h-2.5" strokeWidth={2.4} />
                           </span>
                         )}
                       </div>

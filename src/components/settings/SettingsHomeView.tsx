@@ -154,7 +154,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
               className={`${rowCls('inference')} ${isSidebar ? 'rounded-xl' : ''}`}
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
-                <Cpu className="w-4 h-4 text-sky-400 shrink-0" />
+                <Cpu className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
                     AI 모델 설정
@@ -176,7 +176,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                 className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
               >
                 <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <Server className="w-4 h-4 text-indigo-400 shrink-0" />
+                  <Server className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
                     {isDesktop ? '로컬 엔진 · 기기 연동' : 'PC 연결 · 서버'}
@@ -203,7 +203,7 @@ export const SettingsHomeView: React.FC<SettingsHomeViewProps> = ({
                 className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
               >
                 <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <Zap className="w-4 h-4 text-amber-400 shrink-0" />
+                  <Zap className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                   <div className="min-w-0 flex-1">
                     <p className="text-[14px] font-medium text-[var(--kora-text)] truncate">
                       기기 성능 · 하드웨어 가속

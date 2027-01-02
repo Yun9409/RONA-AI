@@ -61,39 +61,42 @@
     --safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
     --safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
 
-    /* Arona Light Theme — Sky Blue & Indigo Aurora Glassmorphism */
+    /* Arona Light Theme — Apple HIG x Material 3 Hybrid 5-Tier Surface & Chrome-Only Glass */
     color-scheme: light;
-    accent-color: #29b6f6;
+    accent-color: #0369a1;
     --kora-text: #0f172a;
     --kora-text-secondary: #334155;
-    --kora-text-muted: #64748b;
+    --kora-text-muted: #475569;
     --kora-bg: #eff7fd;
-    --kora-surface-1: rgba(255, 255, 255, 0.72);
-    --kora-surface-2: rgba(224, 242, 254, 0.62);
-    --kora-surface-3: rgba(186, 230, 253, 0.56);
+    --kora-surface-1: #ffffff;
+    --kora-surface-2: #e6f2fa;
+    --kora-surface-3: #d5e8f6;
+    --kora-input-bg: #f4f9fd;
+    --kora-input-focus-bg: #ffffff;
     --kora-drawer: rgba(244, 249, 253, 0.92);
     --kora-header: rgba(239, 247, 253, 0.78);
-    --kora-surface: rgba(255, 255, 255, 0.74);
+    --kora-surface: #ffffff;
     --kora-surface-modal: rgba(255, 255, 255, 0.94);
     --kora-surface-subtle: rgba(15, 23, 42, 0.04);
 
     --kora-border: rgba(15, 23, 42, 0.09);
     --kora-border-strong: rgba(15, 23, 42, 0.16);
-    --kora-border-hover: rgba(41, 182, 246, 0.48);
+    --kora-border-hover: rgba(3, 105, 161, 0.48);
     --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.80);
     --kora-matte-shadow: 0 2px 10px -4px rgba(14, 116, 144, 0.08);
 
-    --kora-accent: #29b6f6;
-    --kora-accent-hover: #0ea5e9;
+    --kora-accent: #0369a1;
+    --kora-accent-hover: #075985;
     --kora-accent-ink: #ffffff;
     --kora-accent-text: #0369a1;
-    --kora-accent-soft: rgba(41, 182, 246, 0.14);
-    --kora-accent-border: rgba(41, 182, 246, 0.42);
-    --kora-tonal-bg: rgba(224, 242, 254, 0.9);
+    --kora-accent-soft: rgba(3, 105, 161, 0.14);
+    --kora-accent-border: rgba(3, 105, 161, 0.38);
+    --kora-tonal-bg: #e0f2fe;
+    --kora-tonal-hover-bg: #cde9fd;
     --kora-tonal-text: #0369a1;
     --kora-badge-new-bg: #e0f2fe;
     --kora-badge-new-text: #0369a1;
-    --kora-cyan: #29b6f6;
+    --kora-cyan: #0369a1;
     --kora-danger: #e11d48;
     --kora-surface-glow: #38bdf8;
 
@@ -137,14 +140,21 @@
     --rona-caustic-a: rgba(56, 189, 248, 0.22);
     --rona-caustic-b: rgba(99, 102, 241, 0.16);
 
-    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-    --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+    /* Unified 3-Tier Motion Duration & Easing Tokens */
+    --rona-motion-fast: 150ms;
+    --rona-motion-normal: 220ms;
+    --rona-motion-slow: 300ms;
+    --rona-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --rona-ease-decelerate: cubic-bezier(0.22, 1, 0.36, 1);
+    --rona-ease-accelerate: cubic-bezier(0.3, 0, 1, 1);
+    --rona-ease-out: var(--rona-ease-decelerate);
+    --ease-out: var(--rona-ease-decelerate);
+    --ease-in-out: var(--rona-ease-standard);
     --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-    --rona-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
     --rona-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-    --rona-ease-spring-enter: cubic-bezier(0.22, 1, 0.36, 1);
-    --rona-ease-spring-exit: cubic-bezier(0.22, 1, 0.36, 1);
-    --rona-ease-spring-snappy: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --rona-ease-spring-enter: var(--rona-ease-decelerate);
+    --rona-ease-spring-exit: var(--rona-ease-decelerate);
+    --rona-ease-spring-snappy: var(--rona-ease-spring);
   }
 
   @supports (animation-timing-function: linear(0, 1)) {
@@ -169,24 +179,30 @@
   }
 
   :root:not(.dark)[data-palette="plana"] {
-    accent-color: #ec4899;
+    accent-color: #be185d;
+    --kora-text-muted: #475569;
     --kora-bg: #fdf4f8;
-    --kora-surface-2: rgba(252, 231, 243, 0.65);
-    --kora-surface-3: rgba(249, 168, 212, 0.45);
+    --kora-surface-1: #ffffff;
+    --kora-surface-2: #fce7f3;
+    --kora-surface-3: #fbcfe8;
+    --kora-input-bg: #fbf0f5;
+    --kora-input-focus-bg: #ffffff;
     --kora-drawer: rgba(253, 244, 248, 0.94);
     --kora-header: rgba(253, 244, 248, 0.80);
-    --kora-border-hover: rgba(236, 72, 153, 0.44);
-    --kora-accent: #ec4899;
-    --kora-accent-hover: #db2777;
+    --kora-surface: #ffffff;
+    --kora-border-hover: rgba(190, 24, 93, 0.44);
+    --kora-accent: #be185d;
+    --kora-accent-hover: #9d174d;
     --kora-accent-ink: #ffffff;
     --kora-accent-text: #be185d;
-    --kora-accent-soft: rgba(236, 72, 153, 0.14);
-    --kora-accent-border: rgba(236, 72, 153, 0.42);
-    --kora-tonal-bg: rgba(252, 231, 243, 0.92);
+    --kora-accent-soft: rgba(190, 24, 93, 0.14);
+    --kora-accent-border: rgba(190, 24, 93, 0.38);
+    --kora-tonal-bg: #fce7f3;
+    --kora-tonal-hover-bg: #fad1e8;
     --kora-tonal-text: #9d174d;
     --kora-badge-new-bg: #fce7f3;
     --kora-badge-new-text: #be185d;
-    --kora-cyan: #ec4899;
+    --kora-cyan: #be185d;
     --kora-surface-glow: #f472b6;
     --rona-aurora-1: rgba(236, 72, 153, 0.22);
     --rona-aurora-2: rgba(139, 92, 246, 0.18);
@@ -235,24 +251,26 @@
   }
 
   .dark {
-    /* Arona Dark Theme — Sky Blue & Indigo Aurora Night-Sky Glassmorphism (Default Dark) */
+    /* Arona Dark Theme — 5-Tier Surface Hierarchy & Chrome-Only Glass */
     color-scheme: dark;
     accent-color: #38bdf8;
     --kora-text: #f1f5f9;
     --kora-text-secondary: #cbd5e1;
     --kora-text-muted: #94a3b8;
     --kora-bg: #0b0e17;
-    --kora-surface-1: rgba(255, 255, 255, 0.055);
-    --kora-surface-2: rgba(255, 255, 255, 0.085);
-    --kora-surface-3: rgba(255, 255, 255, 0.13);
+    --kora-surface-1: #141926;
+    --kora-surface-2: #1c2334;
+    --kora-surface-3: #262f44;
+    --kora-input-bg: #101522;
+    --kora-input-focus-bg: #161d2e;
     --kora-drawer: rgba(13, 17, 29, 0.92);
     --kora-header: rgba(11, 14, 23, 0.74);
-    --kora-surface: rgba(255, 255, 255, 0.055);
+    --kora-surface: #141926;
     --kora-surface-modal: rgba(17, 22, 36, 0.95);
     --kora-surface-subtle: rgba(255, 255, 255, 0.045);
 
-    --kora-border: rgba(255, 255, 255, 0.085);
-    --kora-border-strong: rgba(255, 255, 255, 0.15);
+    --kora-border: rgba(255, 255, 255, 0.09);
+    --kora-border-strong: rgba(255, 255, 255, 0.16);
     --kora-border-hover: rgba(56, 189, 248, 0.42);
     --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
     --kora-matte-shadow: none;
@@ -264,6 +282,7 @@
     --kora-accent-soft: rgba(56, 189, 248, 0.16);
     --kora-accent-border: rgba(56, 189, 248, 0.35);
     --kora-tonal-bg: rgba(56, 189, 248, 0.16);
+    --kora-tonal-hover-bg: rgba(56, 189, 248, 0.26);
     --kora-tonal-text: #bae6fd;
     --kora-badge-new-bg: rgba(56, 189, 248, 0.18);
     --kora-badge-new-text: #7dd3fc;
@@ -298,20 +317,20 @@
     --rona-wave-crest: rgba(255, 255, 255, 0.08);
     --rona-caustic-a: rgba(56, 189, 248, 0.18);
     --rona-caustic-b: rgba(99, 102, 241, 0.16);
-
-    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-    --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-    --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-    --rona-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-    --rona-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   }
 
   .dark[data-palette="plana"] {
-    /* Plana Dark Theme — Rose Pink & Violet Aurora Night-Sky Glassmorphism */
+    /* Plana Dark Theme — 5-Tier Surface Hierarchy & Chrome-Only Glass */
     accent-color: #f472b6;
     --kora-bg: #0d0a14;
+    --kora-surface-1: #1a1424;
+    --kora-surface-2: #241b30;
+    --kora-surface-3: #312440;
+    --kora-input-bg: #140f1d;
+    --kora-input-focus-bg: #1e162b;
     --kora-drawer: rgba(18, 12, 28, 0.92);
     --kora-header: rgba(13, 10, 20, 0.74);
+    --kora-surface: #1a1424;
     --kora-surface-modal: rgba(22, 16, 34, 0.95);
     --kora-border-hover: rgba(244, 114, 182, 0.42);
     --kora-accent: #f472b6;
@@ -321,6 +340,7 @@
     --kora-accent-soft: rgba(244, 114, 182, 0.16);
     --kora-accent-border: rgba(244, 114, 182, 0.38);
     --kora-tonal-bg: rgba(244, 114, 182, 0.16);
+    --kora-tonal-hover-bg: rgba(244, 114, 182, 0.26);
     --kora-tonal-text: #fbcfe8;
     --kora-badge-new-bg: rgba(244, 114, 182, 0.18);
     --kora-badge-new-text: #f9a8d4;
@@ -390,39 +410,34 @@
     }
   }
 
-  /* Global iOS Liquid Glass Design Tokens (Light — Arona Theme) */
+  /* Global Chrome-Only Liquid Glass Design Tokens (Light — Arona & Plana) */
   :root[data-liquid-glass="on"] {
     --rona-tile-rgb: 255, 255, 255;
     --rona-tile-hover-rgb: 255, 255, 255;
-    --lg-t1-bg: rgba(255, 255, 255, 0.56);
-    --lg-header-bg: rgba(255, 255, 255, 0.60);
-    --lg-drawer-bg: rgba(244, 249, 253, 0.68);
-    --lg-modal-bg: rgba(255, 255, 255, 0.72);
-    --lg-t2-bg: var(--rona-glass-bg);
-    --lg-t2-hover-bg: var(--rona-glass-hover);
-    --lg-tile-bg: rgba(244, 249, 253, 0.52);
-    --lg-input-bg: rgba(255, 255, 255, 0.58);
+    --lg-t1-bg: rgba(255, 255, 255, 0.76);
+    --lg-header-bg: rgba(255, 255, 255, 0.78);
+    --lg-drawer-bg: rgba(244, 249, 253, 0.86);
+    --lg-modal-bg: rgba(255, 255, 255, 0.90);
+    --lg-t2-bg: var(--kora-surface-1);
+    --lg-t2-hover-bg: var(--kora-surface-2);
+    --lg-tile-bg: var(--kora-surface-2);
+    --lg-input-bg: var(--kora-input-bg);
 
     --lg-rim-t1: rgba(255, 255, 255, 0.94);
     --lg-rim-t2: rgba(255, 255, 255, 0.82);
     --lg-rim-nested: rgba(30, 41, 59, 0.08);
     --lg-spec-top: rgba(255, 255, 255, 0.98);
     --lg-spec-left: rgba(255, 255, 255, 0.80);
-    --lg-spec-bottom: rgba(56, 189, 248, 0.24);
-    --lg-text-shadow: 0 1px 1px rgba(255, 255, 255, 0.55);
+    --lg-spec-bottom: rgba(3, 105, 161, 0.18);
+    --lg-text-shadow: none;
 
     --lg-sheen-t1: linear-gradient(
       135deg var(--in-oklab),
-      rgba(255, 255, 255, 0.68) 0%,
-      rgba(255, 255, 255, 0.18) 44%,
-      rgba(41, 182, 246, 0.04) 100%
-    );
-    --lg-sheen-t2: linear-gradient(
-      150deg var(--in-oklab),
-      rgba(255, 255, 255, calc(0.42 * var(--rona-card-sheen-scale, 0.2))) 0%,
-      rgba(255, 255, 255, calc(0.08 * var(--rona-card-sheen-scale, 0.2))) 52%,
+      rgba(255, 255, 255, 0.42) 0%,
+      rgba(255, 255, 255, 0.10) 44%,
       transparent 100%
     );
+    --lg-sheen-t2: none;
     --lg-shadow-t1:
       0 14px 36px -12px rgba(14, 116, 144, 0.12),
       0 2px 8px -2px rgba(30, 41, 59, 0.06);
@@ -447,39 +462,34 @@
     --lg-input-bg: rgba(244, 249, 253, 0.95);
   }
 
-  /* Global iOS Liquid Glass Design Tokens (Dark — Plana Theme) */
+  /* Global Chrome-Only Liquid Glass Design Tokens (Dark — Arona & Plana) */
   .dark[data-liquid-glass="on"] {
-    --rona-tile-rgb: 24, 27, 36;
-    --rona-tile-hover-rgb: 34, 38, 52;
-    --lg-t1-bg: rgba(24, 27, 36, 0.44);
-    --lg-header-bg: rgba(15, 17, 23, 0.48);
-    --lg-drawer-bg: rgba(19, 22, 31, 0.56);
-    --lg-modal-bg: rgba(24, 27, 36, 0.60);
-    --lg-t2-bg: var(--rona-glass-bg);
-    --lg-t2-hover-bg: var(--rona-glass-hover);
-    --lg-tile-bg: rgba(241, 245, 249, 0.045);
-    --lg-input-bg: rgba(15, 17, 23, 0.48);
+    --rona-tile-rgb: 20, 25, 38;
+    --rona-tile-hover-rgb: 28, 35, 52;
+    --lg-t1-bg: rgba(20, 25, 38, 0.72);
+    --lg-header-bg: rgba(11, 14, 23, 0.76);
+    --lg-drawer-bg: rgba(17, 22, 36, 0.86);
+    --lg-modal-bg: rgba(20, 25, 38, 0.90);
+    --lg-t2-bg: var(--kora-surface-1);
+    --lg-t2-hover-bg: var(--kora-surface-2);
+    --lg-tile-bg: var(--kora-surface-2);
+    --lg-input-bg: var(--kora-input-bg);
 
-    --lg-rim-t1: rgba(255, 255, 255, 0.22);
-    --lg-rim-t2: rgba(255, 255, 255, 0.14);
+    --lg-rim-t1: rgba(255, 255, 255, 0.18);
+    --lg-rim-t2: rgba(255, 255, 255, 0.12);
     --lg-rim-nested: rgba(241, 245, 249, 0.09);
-    --lg-spec-top: rgba(255, 255, 255, 0.34);
-    --lg-spec-left: rgba(255, 255, 255, 0.20);
-    --lg-spec-bottom: rgba(244, 114, 182, 0.20);
-    --lg-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.48);
+    --lg-spec-top: rgba(255, 255, 255, 0.24);
+    --lg-spec-left: rgba(255, 255, 255, 0.14);
+    --lg-spec-bottom: rgba(56, 189, 248, 0.16);
+    --lg-text-shadow: none;
 
     --lg-sheen-t1: linear-gradient(
       135deg var(--in-oklab),
-      rgba(255, 255, 255, 0.15) 0%,
-      rgba(255, 255, 255, 0.035) 42%,
-      rgba(244, 114, 182, 0.04) 100%
-    );
-    --lg-sheen-t2: linear-gradient(
-      150deg var(--in-oklab),
-      rgba(255, 255, 255, calc(0.10 * var(--rona-card-sheen-scale, 0.2))) 0%,
-      rgba(255, 255, 255, calc(0.02 * var(--rona-card-sheen-scale, 0.2))) 52%,
+      rgba(255, 255, 255, 0.10) 0%,
+      rgba(255, 255, 255, 0.025) 42%,
       transparent 100%
     );
+    --lg-sheen-t2: none;
     --lg-shadow-t1:
       0 18px 46px -12px rgba(0, 0, 0, 0.64),
       0 2px 10px -2px rgba(0, 0, 0, 0.36);
@@ -592,6 +602,12 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  /* Global accessible keyboard focus ring across all 4 themes */
+  :focus-visible {
+    outline: 2px solid var(--kora-accent);
+    outline-offset: 2px;
+  }
 }
 
 /* Seamless 60fps GPU-Composited Aurora Night-Sky + Ambient Water Backdrop */
@@ -631,25 +647,23 @@
 }
 
 .rona-glass-card {
-  background-color: var(--rona-glass-bg);
-  border: 1px solid var(--rona-glass-border);
-  backdrop-filter: blur(var(--rona-card-blur-px, 12px));
-  -webkit-backdrop-filter: blur(var(--rona-card-blur-px, 12px));
+  background-color: var(--kora-surface-1);
+  border: 1px solid var(--kora-border);
+  box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
   transition:
-    background-color 180ms var(--rona-ease-out),
-    border-color 180ms var(--rona-ease-out),
-    transform 180ms var(--rona-ease-spring);
+    background-color var(--rona-motion-fast) var(--rona-ease-standard),
+    border-color var(--rona-motion-fast) var(--rona-ease-standard),
+    transform var(--rona-motion-normal) var(--rona-ease-spring);
 }
 
 .rona-glass-interactive {
-  background-color: var(--rona-glass-bg);
-  border: 1px solid var(--rona-glass-border);
-  backdrop-filter: blur(var(--rona-card-blur-px, 12px));
-  -webkit-backdrop-filter: blur(var(--rona-card-blur-px, 12px));
+  background-color: var(--kora-surface-1);
+  border: 1px solid var(--kora-border);
+  box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
   transition:
-    background-color 180ms var(--rona-ease-out),
-    border-color 180ms var(--rona-ease-out),
-    transform 220ms var(--rona-ease-spring);
+    background-color var(--rona-motion-fast) var(--rona-ease-standard),
+    border-color var(--rona-motion-fast) var(--rona-ease-standard),
+    transform var(--rona-motion-normal) var(--rona-ease-spring);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -888,20 +902,18 @@
   box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.56);
 }
 
-/* Surface-First Card with Arona/Plana Aurora Glass & 1px hairline border */
+/* Opaque / High-Opacity Content Surface Card (Chrome-Only Glass Principle: zero stacked blur) */
 .kora-surface,
 .kora-surface-card,
 .kora-glass-card {
   position: relative;
-  background-color: var(--rona-glass-bg);
-  border: 1px solid var(--rona-glass-border);
+  background-color: var(--kora-surface-1);
+  border: 1px solid var(--kora-border);
   box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
-  backdrop-filter: blur(var(--rona-card-blur-px, 12px));
-  -webkit-backdrop-filter: blur(var(--rona-card-blur-px, 12px));
   transition:
-    background-color 180ms var(--rona-ease-out),
-    border-color 180ms var(--rona-ease-out),
-    transform 220ms var(--rona-ease-spring);
+    background-color var(--rona-motion-fast) var(--rona-ease-standard),
+    border-color var(--rona-motion-fast) var(--rona-ease-standard),
+    transform var(--rona-motion-normal) var(--rona-ease-spring);
 }
 
 /* Elevated Modal & Sheet Surface */
@@ -1076,37 +1088,39 @@
   color: var(--kora-accent-ink);
   border: none;
   transition:
-    background-color 160ms var(--rona-ease-out),
-    transform 200ms var(--rona-ease-spring);
+    background-color var(--rona-motion-fast) var(--rona-ease-standard),
+    opacity var(--rona-motion-fast) var(--rona-ease-standard),
+    transform var(--rona-motion-normal) var(--rona-ease-spring);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .kora-btn-primary:hover:not(:disabled) {
+  .kora-btn-primary:hover:not(:disabled):not([aria-disabled="true"]) {
     background-color: var(--kora-accent-hover);
   }
 }
 
-.kora-btn-primary:active:not(:disabled) {
+.kora-btn-primary:active:not(:disabled):not([aria-disabled="true"]) {
   transform: scale3d(0.965, 0.965, 1);
 }
 
-/* Material 3 Tonal Secondary Button (e.g. Benchmark / Action Pill) */
+/* Material 3 Tonal Secondary Button (4-theme state-layer hover token) */
 .kora-btn-tonal {
   background-color: var(--kora-tonal-bg);
   color: var(--kora-tonal-text);
   border: none;
   transition:
-    filter 160ms var(--rona-ease-out),
-    transform 200ms var(--rona-ease-spring);
+    background-color var(--rona-motion-fast) var(--rona-ease-standard),
+    opacity var(--rona-motion-fast) var(--rona-ease-standard),
+    transform var(--rona-motion-normal) var(--rona-ease-spring);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .kora-btn-tonal:hover:not(:disabled) {
-    filter: brightness(1.08);
+  .kora-btn-tonal:hover:not(:disabled):not([aria-disabled="true"]) {
+    background-color: var(--kora-tonal-hover-bg);
   }
 }
 
-.kora-btn-tonal:active:not(:disabled) {
+.kora-btn-tonal:active:not(:disabled):not([aria-disabled="true"]) {
   transform: scale3d(0.965, 0.965, 1);
 }
 
@@ -1115,21 +1129,42 @@
   background-color: var(--kora-glass-btn);
   border: 1px solid var(--kora-border);
   transition:
-    transform 200ms var(--rona-ease-spring),
-    background-color 160ms var(--rona-ease-out),
-    border-color 160ms var(--rona-ease-out),
-    color 160ms var(--rona-ease-out);
+    transform var(--rona-motion-normal) var(--rona-ease-spring),
+    background-color var(--rona-motion-fast) var(--rona-ease-standard),
+    border-color var(--rona-motion-fast) var(--rona-ease-standard),
+    color var(--rona-motion-fast) var(--rona-ease-standard),
+    opacity var(--rona-motion-fast) var(--rona-ease-standard);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .kora-btn-glass:hover:not(:disabled) {
+  .kora-btn-glass:hover:not(:disabled):not([aria-disabled="true"]) {
     background-color: var(--kora-glass-btn-hover);
     border-color: var(--kora-border-strong);
   }
 }
 
-.kora-btn-glass:active:not(:disabled) {
+.kora-btn-glass:active:not(:disabled):not([aria-disabled="true"]) {
   transform: scale3d(0.965, 0.965, 1);
+}
+
+/* Unified Disabled & Focus-Visible States across Button Primitives */
+.kora-btn-primary:disabled,
+.kora-btn-primary[aria-disabled="true"],
+.kora-btn-tonal:disabled,
+.kora-btn-tonal[aria-disabled="true"],
+.kora-btn-glass:disabled,
+.kora-btn-glass[aria-disabled="true"] {
+  opacity: 0.48;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+.kora-btn-primary:focus-visible,
+.kora-btn-tonal:focus-visible,
+.kora-btn-glass:focus-visible {
+  outline: 2px solid var(--kora-accent);
+  outline-offset: 2px;
 }
 
 /* Tactile micro-press utility */
@@ -1230,15 +1265,15 @@
   }
 }
 
-/* Recessed Clean Input & Select */
+/* Recessed Clean Input & Select — Separated Tier-4 Surface */
 .kora-input {
-  background-color: var(--kora-surface-2);
-  color: #1E293B;
+  background-color: var(--kora-input-bg);
+  color: var(--kora-text);
   border: 1px solid var(--kora-border-strong);
   transition:
-    border-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1),
-    background-color 140ms cubic-bezier(0.16, 1, 0.3, 1);
+    border-color var(--rona-motion-fast) var(--rona-ease-standard),
+    box-shadow var(--rona-motion-fast) var(--rona-ease-standard),
+    background-color var(--rona-motion-fast) var(--rona-ease-standard);
 }
 
 /* Unified comfortable touch height & exact 44px vertical centering across all app form inputs */
@@ -1269,31 +1304,25 @@
 }
 
 .kora-input::placeholder {
-  color: #64748B;
+  color: var(--kora-text-muted);
 }
 
-  .dark .kora-input {
-    background-color: rgba(10, 14, 24, 0.55);
-    color: #f1f5f9;
-    border-color: var(--kora-border-strong);
-  }
-
-.dark .kora-input::placeholder {
-  color: #94A3B8;
+.kora-input:disabled,
+.kora-input[aria-disabled="true"] {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 
 .kora-input:focus {
-  outline: none;
-  background-color: #FFFFFF;
+  background-color: var(--kora-input-focus-bg);
   border-color: var(--kora-accent);
   box-shadow: 0 0 0 2px var(--kora-accent-soft);
 }
 
-  .dark .kora-input:focus {
-    background-color: rgba(15, 20, 34, 0.85);
-    border-color: var(--kora-accent);
-    box-shadow: 0 0 0 2px var(--kora-accent-soft);
-  }
+.kora-input:focus-visible {
+  outline: 2px solid var(--kora-accent);
+  outline-offset: 2px;
+}
 
 /* Base Fallback Primitives when Liquid Glass is OFF */
 .kora-composer-bar {
@@ -1355,17 +1384,16 @@
     radial-gradient(ellipse 60% 45% at 15% 85%, var(--rona-aurora-3), transparent 65%);
 }
 
-/* Tier 1: Emphasized Liquid Glass — Fixed Headers, Drawers, Modals, Composer Bars, Hero Cards */
+/* Tier 1: Chrome-Only Liquid Glass — Fixed Headers, Drawers, Modals, Composer Bars, Floating HUD */
 :root[data-liquid-glass="on"] .kora-header {
   background-color: var(--lg-header-bg);
   background-image: var(--lg-sheen-t1);
   border-bottom: 1px solid var(--lg-rim-t2);
   box-shadow:
     inset 0 -1px 0 var(--lg-spec-bottom),
-    0 4px 18px -8px rgba(0, 0, 0, 0.18);
-  text-shadow: var(--lg-text-shadow);
-  backdrop-filter: blur(18px) saturate(205%);
-  -webkit-backdrop-filter: blur(18px) saturate(205%);
+    0 4px 18px -8px rgba(0, 0, 0, 0.14);
+  backdrop-filter: blur(14px) saturate(160%);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
 }
 
 :root[data-liquid-glass="on"] .kora-drawer,
@@ -1377,8 +1405,8 @@
     inset -1px 0 0 var(--lg-spec-left),
     inset 0 1px 0 var(--lg-spec-top),
     var(--lg-shadow-t1);
-  backdrop-filter: blur(22px) saturate(205%);
-  -webkit-backdrop-filter: blur(22px) saturate(205%);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
 }
 
 :root[data-liquid-glass="on"] .kora-glass-modal,
@@ -1391,36 +1419,32 @@
     inset 1px 0 0 var(--lg-spec-left),
     inset 0 -1px 0 var(--lg-spec-bottom),
     var(--lg-shadow-t1);
-  text-shadow: var(--lg-text-shadow);
-  backdrop-filter: blur(22px) saturate(205%);
-  -webkit-backdrop-filter: blur(22px) saturate(205%);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
 }
 
 :root[data-liquid-glass="on"] .kora-glass-dark {
-  background-color: rgba(12, 16, 26, 0.56);
+  background-color: rgba(12, 16, 26, 0.72);
   background-image: linear-gradient(
     135deg var(--in-oklab),
-    rgba(255, 255, 255, 0.16) 0%,
-    rgba(255, 255, 255, 0.04) 44%,
-    rgba(56, 189, 248, 0.04) 100%
+    rgba(255, 255, 255, 0.10) 0%,
+    rgba(255, 255, 255, 0.03) 44%,
+    transparent 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.20);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.36),
-    inset 1px 0 0 rgba(255, 255, 255, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 1px 0 0 rgba(255, 255, 255, 0.14),
     0 16px 40px -10px rgba(0, 0, 0, 0.72);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(18px) saturate(195%);
-  -webkit-backdrop-filter: blur(18px) saturate(195%);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
 }
 
 :root[data-liquid-glass="on"] .kora-glass-bar {
   background-color: var(--lg-header-bg);
-  background-image: var(--lg-sheen-t2);
   border-color: var(--lg-rim-t2);
-  text-shadow: var(--lg-text-shadow);
-  backdrop-filter: blur(16px) saturate(195%);
-  -webkit-backdrop-filter: blur(16px) saturate(195%);
+  backdrop-filter: blur(14px) saturate(155%);
+  -webkit-backdrop-filter: blur(14px) saturate(155%);
 }
 
 :root[data-liquid-glass="on"] .kora-composer-bar {
@@ -1432,38 +1456,31 @@
     inset 1px 0 0 var(--lg-spec-left),
     inset 0 -1px 0 var(--lg-spec-bottom),
     var(--lg-shadow-t1);
-  text-shadow: var(--lg-text-shadow);
-  backdrop-filter: blur(18px) saturate(200%);
-  -webkit-backdrop-filter: blur(18px) saturate(200%);
+  backdrop-filter: blur(14px) saturate(160%);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
 }
 
-/* Tier 2: Lightweight Glass Surface — Repeating Cards, Forms, Lists, Chat Bubbles */
+/* Tier 2: Crisp Opaque Content Surface — Repeating Cards, Forms, Lists, Chat Bubbles (Zero Blur/Sheen) */
 :root[data-liquid-glass="on"] .kora-surface,
 :root[data-liquid-glass="on"] .kora-surface-card,
 :root[data-liquid-glass="on"] .kora-glass-card {
-  background-color: var(--rona-glass-bg);
-  background-image: var(--lg-sheen-t2);
-  border: 1px solid var(--rona-glass-border);
-  backdrop-filter: blur(var(--rona-card-blur-px, 8px));
-  -webkit-backdrop-filter: blur(var(--rona-card-blur-px, 8px));
-  box-shadow:
-    inset 0 1px 0 var(--lg-spec-top),
-    var(--lg-shadow-t2);
+  background-color: var(--kora-surface-1);
+  background-image: none;
+  border: 1px solid var(--kora-border);
+  box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
 }
 
 :root[data-liquid-glass="on"] .kora-surface-interactive,
 :root[data-liquid-glass="on"] .kora-cartridge {
-  background-color: var(--rona-glass-bg);
-  background-image: var(--lg-sheen-t2);
-  border: 1px solid var(--rona-glass-border);
-  box-shadow:
-    inset 0 1px 0 var(--lg-spec-top),
-    var(--lg-shadow-t2);
+  background-color: var(--kora-surface-1);
+  background-image: none;
+  border: 1px solid var(--kora-border);
+  box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
   transition:
-    background-color 160ms var(--ease-out),
-    border-color 160ms var(--ease-out),
-    box-shadow 160ms var(--ease-out),
-    transform 130ms var(--ease-out);
+    background-color var(--rona-motion-fast) var(--rona-ease-standard),
+    border-color var(--rona-motion-fast) var(--rona-ease-standard),
+    box-shadow var(--rona-motion-fast) var(--rona-ease-standard),
+    transform var(--rona-motion-fast) var(--rona-ease-standard);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1667,27 +1684,27 @@
   color: #FFFFFF;
 }
 
-/* Recessed Glass Inputs */
+/* Recessed Glass Inputs — Crisp Tier-4 Surface without Blur */
 :root[data-liquid-glass="on"] .kora-input {
-  background-color: var(--lg-input-bg);
-  border-color: var(--lg-rim-nested);
-  box-shadow: inset 0 1px 2px rgba(30, 41, 59, 0.06);
+  background-color: var(--kora-input-bg);
+  border-color: var(--kora-border-strong);
+  box-shadow: inset 0 1px 2px rgba(30, 41, 59, 0.05);
 }
 
 .dark[data-liquid-glass="on"] .kora-input {
-  background-color: var(--lg-input-bg);
-  border-color: var(--lg-rim-t2);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
+  background-color: var(--kora-input-bg);
+  border-color: var(--kora-border-strong);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.24);
 }
 
 :root[data-liquid-glass="on"] .kora-input:focus {
-  background-color: rgba(255, 255, 255, 0.90);
+  background-color: var(--kora-input-focus-bg);
   border-color: var(--kora-accent);
   box-shadow: 0 0 0 2px var(--kora-accent-soft);
 }
 
 .dark[data-liquid-glass="on"] .kora-input:focus {
-  background-color: rgba(24, 27, 36, 0.88);
+  background-color: var(--kora-input-focus-bg);
   border-color: var(--kora-accent);
   box-shadow: 0 0 0 2px var(--kora-accent-soft);
 }
@@ -1840,14 +1857,8 @@
 /* Ensure both light and dark native <select> option popups stay legible */
 select option,
 select optgroup {
-  background-color: #FFFFFF;
-  color: #1E293B;
-}
-
-.dark select option,
-.dark select optgroup {
-  background-color: #181B24;
-  color: #F1F5F9;
+  background-color: var(--kora-surface-1);
+  color: var(--kora-text);
 }
 
 /* =====================================================================

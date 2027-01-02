@@ -231,7 +231,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
       ? '응답 지연'
       : serverInfo.stateLabel || '실행 중';
   const statusBadgeCls = !serverInfo
-    ? 'bg-slate-500/12 text-slate-500 dark:text-[#9AA0A6]'
+    ? 'bg-slate-500/12 text-[var(--kora-text-muted)]'
     : !effectiveHttpHealthy
       ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
       : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300';
@@ -264,7 +264,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
           <button
             type="button"
             onClick={() => void refreshServerInfo()}
-            className="kora-btn-glass h-8 px-2.5 rounded-lg text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 shrink-0"
+            className="kora-btn-glass min-h-[44px] px-3 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             상태 갱신
@@ -318,9 +318,9 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
                   <CountUpNumber value={vramPct} suffix="%" />
                 </span>
               </div>
-              <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+              <div className="h-1.5 rounded-full bg-[var(--kora-surface-2)] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#3B9EFF] to-emerald-400 transition-[width] duration-500 ease-[var(--rona-ease-out)]"
+                  className="h-full rounded-full bg-gradient-to-r from-[var(--kora-accent)] to-emerald-400 transition-[width] duration-500 ease-[var(--rona-ease-out)]"
                   style={{ width: `${vramPct}%` }}
                 />
               </div>
@@ -345,14 +345,14 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
           {serverInfo && (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-white/[0.06] text-[12px]">
               <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-mono truncate">
-                <Server className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                <Server className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                 <span className="truncate">{serverInfo.lanUrl}</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => void handleCopyAddress()}
-                  className="kora-btn-glass h-7 px-2.5 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 text-slate-700 dark:text-slate-200"
+                  className="kora-btn-glass min-h-[44px] px-3 rounded-xl text-[12px] font-semibold inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 whitespace-nowrap"
                 >
                   {copiedUrl ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
                   {copiedUrl ? '복사됨' : '폰 연동 주소 복사'}
@@ -447,7 +447,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               type="button"
               disabled={restartingEngine}
               onClick={() => void handleRestartLocalEngine()}
-              className="kora-btn-glass min-h-[38px] px-3 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap disabled:opacity-50"
+              className="kora-btn-glass min-h-[44px] px-3 rounded-xl text-[12px] font-semibold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${restartingEngine ? 'animate-spin' : ''}`} />
               <span>로컬 엔진 재시작</span>
@@ -472,7 +472,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               data-testid="desktop-restart-local-engine-btn"
               disabled={restartingEngine}
               onClick={() => void handleRestartLocalEngine()}
-              className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+              className="kora-btn-glass min-h-[44px] px-3.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${restartingEngine ? 'animate-spin' : ''}`} />
               {restartingEngine ? '재시작 중...' : '로컬 엔진 재시작'}
@@ -480,7 +480,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
             <button
               type="button"
               onClick={() => void bridge.hideToTray()}
-              className="kora-btn-glass min-h-[42px] px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="kora-btn-glass min-h-[44px] px-3.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <HardDrive className="w-3.5 h-3.5" />
               트레이로 숨기기
@@ -491,7 +491,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
             type="button"
             disabled={quitting}
             onClick={() => void handleQuitApp()}
-            className="min-h-[42px] px-3.5 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-600 dark:text-rose-300 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-50"
+            className="min-h-[44px] px-3.5 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-600 dark:text-rose-300 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-50"
           >
             <Power className="w-3.5 h-3.5" />
             {quitting ? '종료 중...' : '앱 종료'}

@@ -151,7 +151,7 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = memo(
                   type="button"
                   onClick={onClose}
                   aria-label="메뉴 닫기"
-                  className="kora-press h-9 w-9 rounded-xl flex items-center justify-center text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] hover:bg-black/5 dark:hover:bg-white/[0.06]"
+                  className="kora-press h-11 w-11 min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] hover:bg-black/5 dark:hover:bg-white/[0.06]"
                 >
                   <X className="w-4 h-4" strokeWidth={1.75} />
                 </button>

@@ -5462,7 +5462,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           {mlKitToast && (
             <div
               data-testid="kora-mlkit-notice-banner"
-              className="max-w-3xl mx-auto mb-1.5 rounded-xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] backdrop-blur-md px-3 py-1.5 text-[12px] text-[var(--kora-accent-text)] flex items-center justify-between gap-2"
+              className="max-w-3xl mx-auto mb-2 rounded-xl border border-[var(--kora-accent-border)] bg-[var(--kora-surface-2)] px-3 py-1.5 text-[12px] text-[var(--kora-accent-text)] flex items-center justify-between gap-2"
             >
               <span className="leading-snug min-w-0 flex-1">{mlKitToast}</span>
               <div className="flex items-center gap-2 shrink-0">
@@ -5473,7 +5473,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       setMlKitToast(null);
                       onOpenAiCore();
                     }}
-                    className="text-[12px] font-semibold text-[var(--kora-accent-text)] hover:underline whitespace-nowrap"
+                    className="min-h-[44px] px-2 inline-flex items-center text-[12px] font-semibold text-[var(--kora-accent-text)] hover:underline whitespace-nowrap"
                   >
                     AI Core 열기
                   </button>
@@ -5481,7 +5481,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => setMlKitToast(null)}
-                  className="text-[12px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  className="min-h-[44px] px-2 inline-flex items-center text-[12px] text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]"
                 >
                   닫기
                 </button>
@@ -5490,7 +5490,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           )}
 
           {quickImageDescription && (
-            <div className="max-w-3xl mx-auto mb-1.5 rounded-2xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] backdrop-blur-md px-3 py-2 text-[12px] text-[var(--kora-text)] space-y-1.5">
+            <div className="max-w-3xl mx-auto mb-2 rounded-2xl border border-[var(--kora-accent-border)] bg-[var(--kora-surface-1)] px-3 py-2 text-[12px] text-[var(--kora-text)] space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-[var(--kora-accent-text)]">
                   ML Kit 이미지 설명
@@ -5507,14 +5507,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       setInputText(nextVal);
                       showMlKitToast('입력창에 이미지 설명을 삽입했습니다.');
                     }}
-                    className="text-[12px] text-[var(--kora-accent-text)] hover:underline"
+                    className="min-h-[44px] px-2 inline-flex items-center text-[12px] text-[var(--kora-accent-text)] hover:underline"
                   >
                     입력창에 삽입
                   </button>
                   <button
                     type="button"
                     onClick={() => setQuickImageDescription(null)}
-                    className="text-[12px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    className="min-h-[44px] px-2 inline-flex items-center text-[12px] text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]"
                   >
                     닫기
                   </button>
@@ -5525,7 +5525,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           )}
 
           {quickChatSummary && (
-            <div className="max-w-3xl mx-auto mb-1.5 rounded-2xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] backdrop-blur-md px-3 py-2 text-[12px] text-[var(--kora-text)] space-y-1">
+            <div className="max-w-3xl mx-auto mb-2 rounded-2xl border border-[var(--kora-accent-border)] bg-[var(--kora-surface-1)] px-3 py-2 text-[12px] text-[var(--kora-text)] space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-[var(--kora-accent-text)]">
                   ML Kit 최근 대화 요약
@@ -5533,7 +5533,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => setQuickChatSummary(null)}
-                  className="text-[12px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  className="min-h-[44px] px-2 inline-flex items-center text-[12px] text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]"
                 >
                   닫기
                 </button>

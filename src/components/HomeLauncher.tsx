@@ -221,7 +221,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                   onOpenApp('chat', origin, '#38BDF8');
                 }
               }}
-              className="rona-hero-ring relative w-[clamp(224px,62vw,264px)] h-[clamp(224px,62vw,264px)] md:w-[clamp(260px,24vw,320px)] md:h-[clamp(260px,24vw,320px)] rounded-full p-[3px] focus:outline-none group shrink-0"
+              className="rona-hero-ring relative w-[clamp(224px,62vw,264px)] h-[clamp(224px,62vw,264px)] md:w-[clamp(260px,24vw,320px)] md:h-[clamp(260px,24vw,320px)] rounded-full p-[3px] group shrink-0"
             >
               <div className="w-full h-full rounded-full overflow-hidden bg-[#0e1322] relative flex items-center justify-center transition-transform duration-200 ease-[var(--rona-ease-spring)] group-active:scale-95">
                 <CharacterAvatar
@@ -267,7 +267,7 @@ export const HomeLauncher: React.FC<HomeLauncherProps> = ({
                       data-testid={`home-pinned-${pack.id}`}
                       onClick={(e) => onLaunchCartridge(pack, getClickOrigin(e))}
                       style={{ '--rona-stagger-idx': idx } as React.CSSProperties}
-                      className="rona-stagger-item rona-spring-press flex flex-col items-center gap-1.5 group w-[48px] min-[390px]:w-[52px] sm:w-[56px] md:w-[88px] lg:w-[96px] shrink-0 focus:outline-none"
+                      className="rona-stagger-item rona-spring-press flex flex-col items-center gap-1.5 group w-[48px] min-[390px]:w-[52px] sm:w-[56px] md:w-[88px] lg:w-[96px] shrink-0 rounded-2xl"
                     >
                       {useDedicatedIcon && dedicatedIconSrc ? (
                         <WorkspaceBrandIcon

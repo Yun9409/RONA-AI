@@ -2128,7 +2128,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                 </button>
               </div>
             </div>
-            <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-[#1E2430] overflow-hidden">
+            <div className="w-full h-2 rounded-full bg-[var(--kora-surface-2)] overflow-hidden">
               <div
                 className="h-full bg-[var(--kora-accent)] transition-[width] duration-200"
                 style={{ width: `${Math.max(4, hubDlSnap.pcConvert.percent)}%` }}

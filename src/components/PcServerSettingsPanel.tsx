@@ -698,7 +698,7 @@ const btnCls =
 const btnPrimaryCls =
   'kora-btn-primary min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50';
 const chipCls =
-  'kora-btn-glass min-h-[28px] px-2.5 rounded-full text-[12px] font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap';
+  'kora-btn-glass min-h-[44px] px-3 rounded-full text-[12px] font-medium text-slate-600 dark:text-slate-300 inline-flex items-center justify-center whitespace-nowrap';
 
 function fmtBytes(n: number): string {
   if (!n) return '-';
@@ -861,12 +861,12 @@ const PresetForm: React.FC<PresetFormProps> = ({ sections, values, catalog, rec,
                             ? 'grid-cols-2 sm:grid-cols-4'
                             : 'grid-cols-3';
                     return (
-                      <div className={`grid ${chipGridCls} gap-1.5`}>
+                      <div className={`grid ${chipGridCls} gap-2`}>
                         {chips.map(([text, val]) => (
                           <button
                             key={text}
                             type="button"
-                            className={`${chipCls} h-8 w-full justify-center truncate`}
+                            className={`${chipCls} w-full justify-center truncate`}
                             onClick={() => {
                               if (f.kind === 'lines') {
                                 const arr = Array.isArray(cur) ? [...(cur as string[])] : [];
@@ -883,7 +883,7 @@ const PresetForm: React.FC<PresetFormProps> = ({ sections, values, catalog, rec,
                         {f.recKey && rec && (
                           <button
                             type="button"
-                            className={`${chipCls} h-8 w-full justify-center truncate`}
+                            className={`${chipCls} w-full justify-center truncate`}
                             onClick={() => onChange(f.key, f.recKey === 'threads' ? rec.recommendedThreads : rec.recommendedThreadsBatch)}
                           >
                             이 PC 권장 {f.recKey === 'threads' ? rec.recommendedThreads : rec.recommendedThreadsBatch}
@@ -997,7 +997,7 @@ export const PcServerConnectionCard: React.FC<PcServerConnectionCardProps> = ({
               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
               : configured
                 ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                : 'bg-slate-500/12 text-slate-500 dark:text-[#9AA0A6]'
+                : 'bg-slate-500/12 text-[var(--kora-text-muted)]'
           }`}
         >
           {badgeText}
@@ -1477,12 +1477,12 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                 : '현재 이 기기에서 이미지가 생성됩니다. PC 서버에서 생성하려면 전환하세요.'}
             </p>
           </div>
-          <div className="inline-flex rounded-xl p-0.5 bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-white/10 shrink-0">
+          <div className="inline-flex rounded-xl p-1 gap-1 bg-[var(--kora-surface-2)] border border-[var(--kora-border)] shrink-0">
             <button
               type="button"
               aria-pressed={!active}
               onClick={() => onUpdateSettings({ imageBackend: 'sd', pcServerImageActive: false })}
-              className={`h-8 px-2.5 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[44px] px-3 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap ${
                 !active
                   ? 'kora-btn-primary'
                   : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -1495,7 +1495,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
               aria-pressed={active}
               disabled={!configured}
               onClick={() => onUpdateSettings({ imageBackend: 'custom_api', pcServerImageActive: true })}
-              className={`h-8 px-2.5 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap disabled:opacity-45 ${
+              className={`min-h-[44px] px-3 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap disabled:opacity-45 ${
                 active
                   ? 'kora-btn-primary'
                   : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -1781,16 +1781,16 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                               activeLoras: activeLorasList.map((x) => (x.id === l.id ? { ...x, weight: n } : x)),
                             })
                           }
-                          className={`${numCls} h-8`}
+                          className={numCls}
                         />
                       </div>
                       <button
                         type="button"
                         onClick={() => onUpdateSettings({ activeLoras: activeLorasList.filter((x) => x.id !== l.id) })}
-                        className="shrink-0 text-slate-400 hover:text-rose-500"
+                        className="shrink-0 h-11 w-11 min-h-[44px] min-w-[44px] rounded-xl inline-flex items-center justify-center text-[var(--kora-text-muted)] hover:text-rose-500"
                         aria-label="LoRA 제거"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        <X className="w-4 h-4" />
                       </button>
                     </div>
                   ))}
@@ -1812,7 +1812,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                 type="button"
                 disabled={loadingSettings || Boolean(busy)}
                 onClick={() => void loadAll().catch(() => undefined)}
-                className={`${btnCls} min-h-[32px] px-2.5 text-[12px]`}
+                className={`${btnCls} text-[12px]`}
               >
                 {loadingSettings ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
                 다시 불러오기
@@ -1846,7 +1846,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                       setNotice({ kind: 'ok', text: '로컬 엔진을 다시 시작했습니다.' });
                     })
                   }
-                  className={`${btnCls} min-h-[38px] px-3 text-[12px] shrink-0`}
+                  className={`${btnCls} text-[12px] shrink-0`}
                 >
                   {busy === 'restart-local' ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1873,9 +1873,9 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                   role="tab"
                   aria-selected={activeEngineTab === 'image'}
                   onClick={() => setEngineTab('image')}
-                  className={`min-h-[38px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 transition-colors ${
+                  className={`min-h-[44px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 transition-colors ${
                     activeEngineTab === 'image'
-                      ? 'bg-white dark:bg-slate-800 text-[var(--kora-accent-text)] shadow-sm'
+                      ? 'bg-[var(--kora-surface-1)] text-[var(--kora-accent-text)] shadow-sm'
                       : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
@@ -1887,9 +1887,9 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                   role="tab"
                   aria-selected={activeEngineTab === 'llm'}
                   onClick={() => setEngineTab('llm')}
-                  className={`min-h-[38px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 transition-colors ${
+                  className={`min-h-[44px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 transition-colors ${
                     activeEngineTab === 'llm'
-                      ? 'bg-white dark:bg-slate-800 text-[var(--kora-accent-text)] shadow-sm'
+                      ? 'bg-[var(--kora-surface-1)] text-[var(--kora-accent-text)] shadow-sm'
                       : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
@@ -1919,7 +1919,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => setSdScope('default')}
-                          className={`h-8 w-full px-2 rounded-lg text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
+                          className={`min-h-[44px] w-full px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
                             sdScope === 'default'
                               ? 'kora-btn-primary'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -1930,7 +1930,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => setSdScope('model')}
-                          className={`h-8 w-full px-2 rounded-lg text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
+                          className={`min-h-[44px] w-full px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
                             sdScope === 'model'
                               ? 'kora-btn-primary'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -1943,7 +1943,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                             type="button"
                             disabled={Boolean(busy)}
                             onClick={() => void resetSdModelOverride()}
-                            className={`${btnCls} h-8 w-full px-2 text-[12px] text-rose-500 justify-center whitespace-nowrap min-w-0`}
+                            className={`${btnCls} w-full px-2.5 text-[12px] text-rose-500 justify-center whitespace-nowrap min-w-0`}
                           >
                             <X className="w-3 h-3 shrink-0" />
                             <span className="truncate">전용 삭제</span>
@@ -2042,7 +2042,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => setLlmScope('default')}
-                          className={`h-8 w-full px-2 rounded-lg text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
+                          className={`min-h-[44px] w-full px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
                             llmScope === 'default'
                               ? 'kora-btn-primary'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -2053,7 +2053,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => setLlmScope('model')}
-                          className={`h-8 w-full px-2 rounded-lg text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
+                          className={`min-h-[44px] w-full px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
                             llmScope === 'model'
                               ? 'kora-btn-primary'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -2066,7 +2066,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                             type="button"
                             disabled={Boolean(busy)}
                             onClick={() => void resetLlmModelOverride()}
-                            className={`${btnCls} h-8 w-full px-2 text-[12px] text-rose-500 justify-center whitespace-nowrap min-w-0`}
+                            className={`${btnCls} w-full px-2.5 text-[12px] text-rose-500 justify-center whitespace-nowrap min-w-0`}
                           >
                             <X className="w-3 h-3 shrink-0" />
                             <span className="truncate">전용 삭제</span>
@@ -2177,7 +2177,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
           <button
             type="button"
             onClick={onOpenServerSection}
-            className="kora-btn-glass min-h-[38px] px-3 rounded-lg text-[12px] font-semibold text-[var(--kora-accent-text)] shrink-0 whitespace-nowrap"
+            className="kora-btn-glass min-h-[44px] px-3.5 rounded-xl text-[12px] font-semibold text-[var(--kora-accent-text)] shrink-0 whitespace-nowrap"
           >
             {isDesktop ? '로컬 엔진 · 기기 연동 열기' : '홈 > 서버 · 기기 연동 열기'}
           </button>

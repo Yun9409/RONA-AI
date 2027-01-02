@@ -2769,7 +2769,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenSdStudio}
-                className="kora-btn-glass min-h-[44px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-[var(--kora-accent-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                className="kora-btn-glass min-h-[40px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-[var(--kora-accent-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">Lana</span>
@@ -2778,7 +2778,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
             <button
               type="button"
               onClick={onOpenWebUi}
-              className="kora-btn-glass min-h-[44px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-[var(--kora-accent-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+              className="kora-btn-glass min-h-[40px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-[var(--kora-accent-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
               <Globe className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">WebUI</span>
@@ -2787,7 +2787,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
               type="button"
               onClick={() => void runSync(false)}
               disabled={syncing}
-              className="kora-btn-glass min-h-[44px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-50 min-w-0"
+              className="kora-btn-glass min-h-[40px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-50 min-w-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncing ? 'animate-spin' : ''}`} />
               <span className="truncate">{hasMoreNative ? '더 불러오기' : '동기화'}</span>
@@ -2795,7 +2795,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="kora-btn-glass min-h-[44px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+              className="kora-btn-glass min-h-[40px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
             >
               <Upload className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">가져오기</span>
@@ -2835,7 +2835,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                         key={m.id}
                         type="button"
                         onClick={() => setMediaFilter(m.id)}
-                        className={`min-h-[44px] px-3 rounded-xl text-xs font-medium tabular-nums transition-colors whitespace-nowrap shrink-0 flex items-center justify-center gap-1 ${
+                        className={`min-h-[38px] px-3 rounded-xl text-xs font-medium tabular-nums transition-colors whitespace-nowrap shrink-0 flex items-center justify-center gap-1 ${
                           active
                             ? 'kora-btn-primary font-semibold'
                             : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
@@ -2856,14 +2856,14 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleClearAll()}
-                    className="min-h-[44px] px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[12px] font-semibold shrink-0 whitespace-nowrap"
+                    className="min-h-[38px] px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[12px] font-semibold shrink-0 whitespace-nowrap"
                   >
                     확인
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClearAll(false)}
-                    className="kora-btn-glass min-h-[44px] px-3 rounded-xl text-[var(--kora-text-secondary)] text-[12px] font-medium shrink-0 whitespace-nowrap"
+                    className="kora-btn-glass min-h-[38px] px-3 rounded-xl text-[var(--kora-text-secondary)] text-[12px] font-medium shrink-0 whitespace-nowrap"
                   >
                     취소
                   </button>
@@ -2874,7 +2874,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                   onClick={() => setConfirmClearAll(true)}
                   title="전체 비우기"
                   aria-label="전체 비우기"
-                  className="h-11 w-11 min-h-[44px] min-w-[44px] rounded-xl bg-slate-900/[0.05] dark:bg-white/[0.06] text-[var(--kora-text-secondary)] hover:text-rose-500 flex items-center justify-center shrink-0"
+                  className="h-10 w-10 min-h-[40px] min-w-[40px] rounded-xl bg-slate-900/[0.05] dark:bg-white/[0.06] text-[var(--kora-text-secondary)] hover:text-rose-500 flex items-center justify-center shrink-0"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -2930,7 +2930,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                       ? '장면 검색 켜기/끄기'
                       : embCap.reason || '장면 검색 상태 확인'
                   }
-                  className={`min-h-[44px] px-3 rounded-xl text-xs font-medium border flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  className={`min-h-[40px] px-3 rounded-xl text-xs font-medium border flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                     activeChip
                       ? 'kora-glass-pill text-[var(--kora-accent-text)]'
                       : 'kora-btn-glass text-[var(--kora-text-secondary)]'
@@ -2967,7 +2967,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 data-testid="gallery-filter-toggle"
                 aria-expanded={filtersOpen}
                 onClick={() => setFiltersOpen((v) => !v)}
-                className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                   filtersOpen || activeAttributeFilterCount > 0
                     ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                     : 'kora-btn-glass text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
@@ -3018,7 +3018,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                   aria-label="갤러리 열 수 줄이기"
                   disabled={columnCount <= MIN_GALLERY_COLUMNS}
                   onClick={() => applyUserColumnCount(columnCount - 1)}
-                  className="min-w-[44px] min-h-[44px] px-2 flex items-center justify-center text-[var(--kora-text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-40 whitespace-nowrap transition-colors"
+                  className="min-w-[38px] min-h-[38px] px-2 flex items-center justify-center text-[var(--kora-text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-40 whitespace-nowrap transition-colors"
                 >
                   <Minus className="w-3.5 h-3.5" />
                 </button>
@@ -3035,7 +3035,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                   aria-label="갤러리 열 수 늘리기"
                   disabled={columnCount >= MAX_GALLERY_COLUMNS}
                   onClick={() => applyUserColumnCount(columnCount + 1)}
-                  className="min-w-[44px] min-h-[44px] px-2 flex items-center justify-center text-[var(--kora-text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-40 whitespace-nowrap transition-colors"
+                  className="min-w-[38px] min-h-[38px] px-2 flex items-center justify-center text-[var(--kora-text)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-40 whitespace-nowrap transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
@@ -3050,7 +3050,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                   type="button"
                   data-testid="gallery-filter-reset-btn"
                   onClick={resetAllFilters}
-                  className="kora-btn-glass min-h-[44px] px-3 rounded-xl text-[12px] font-semibold text-[var(--kora-text)] inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="kora-btn-glass min-h-[38px] px-3 rounded-xl text-[12px] font-semibold text-[var(--kora-text)] inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                   <span>필터 초기화</span>
@@ -3127,7 +3127,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                           type="button"
                           data-testid={`gallery-aspect-${opt.id}`}
                           onClick={() => setAspectFilter(opt.id)}
-                          className={`min-h-[44px] px-3 rounded-xl text-[12px] font-semibold border transition-colors tabular-nums whitespace-nowrap ${
+                          className={`min-h-[38px] px-3 rounded-xl text-[12px] font-semibold border transition-colors tabular-nums whitespace-nowrap ${
                             active
                               ? 'border-[var(--kora-accent)] bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               : 'border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
@@ -3149,7 +3149,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                           type="button"
                           data-testid={`gallery-aspect-${preset.id}`}
                           onClick={() => setAspectFilter(active ? 'all' : preset.id)}
-                          className={`min-h-[44px] px-3 rounded-xl text-[12px] font-medium border transition-colors tabular-nums whitespace-nowrap ${
+                          className={`min-h-[38px] px-3 rounded-xl text-[12px] font-medium border transition-colors tabular-nums whitespace-nowrap ${
                             active
                               ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
                               : cnt > 0
@@ -3178,7 +3178,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setLoraMatchMode('any')}
-                          className={`min-h-[44px] px-3 whitespace-nowrap ${
+                          className={`min-h-[38px] px-3 whitespace-nowrap ${
                             loraMatchMode === 'any'
                               ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
@@ -3189,7 +3189,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setLoraMatchMode('all')}
-                          className={`min-h-[44px] px-3 whitespace-nowrap ${
+                          className={`min-h-[38px] px-3 whitespace-nowrap ${
                             loraMatchMode === 'all'
                               ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               : 'bg-[var(--kora-surface-2)] text-[var(--kora-text-secondary)]'
@@ -3203,7 +3203,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setSelectedLoras([])}
-                        className="min-h-[44px] px-2 text-[12px] font-medium text-[var(--kora-accent-text)] hover:underline whitespace-nowrap"
+                        className="min-h-[38px] px-2 text-[12px] font-medium text-[var(--kora-accent-text)] hover:underline whitespace-nowrap"
                       >
                         선택 해제
                       </button>
@@ -3233,7 +3233,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                             type="button"
                             onClick={() => setLoraSearch('')}
                             aria-label="LoRA 검색어 지우기"
-                            className="absolute right-0 top-1/2 -translate-y-1/2 h-11 w-11 min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-[var(--kora-text-muted)]"
+                            className="absolute right-0 top-1/2 -translate-y-1/2 h-[38px] w-[38px] min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-[var(--kora-text-muted)]"
                           >
                             <X className="w-4 h-4" />
                           </button>
@@ -3248,7 +3248,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                             key={lora.value}
                             type="button"
                             onClick={() => toggleLoraFilter(lora.value)}
-                            className={`min-h-[44px] px-3 rounded-xl text-[12px] font-medium border inline-flex items-center gap-1 transition-colors max-w-[220px] ${
+                            className={`min-h-[38px] px-3 rounded-xl text-[12px] font-medium border inline-flex items-center gap-1 transition-colors max-w-[220px] ${
                               active
                                 ? 'border-[var(--kora-accent)] bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] font-semibold'
                                 : 'border-[var(--kora-border)] bg-[var(--kora-surface-2)] text-[var(--kora-text)] hover:border-[var(--kora-accent)]/50'
@@ -3284,7 +3284,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setCheckpointFilter('')}
-                  className="min-h-[44px] px-3 rounded-full bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[12px] font-semibold text-[var(--kora-accent-text)] inline-flex items-center gap-1.5 max-w-[220px]"
+                  className="min-h-[38px] px-3 rounded-full bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[12px] font-semibold text-[var(--kora-accent-text)] inline-flex items-center gap-1.5 max-w-[220px]"
                 >
                   <span className="truncate">
                     모델: {facets.checkpoints.find((c) => c.value === checkpointFilter)?.label || checkpointFilter}
@@ -3299,7 +3299,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                     key={loraKey}
                     type="button"
                     onClick={() => toggleLoraFilter(loraKey)}
-                    className="min-h-[44px] px-3 rounded-full bg-violet-500/15 border border-violet-500/35 text-[12px] font-semibold text-violet-700 dark:text-violet-200 inline-flex items-center gap-1.5 max-w-[200px]"
+                    className="min-h-[38px] px-3 rounded-full bg-violet-500/15 border border-violet-500/35 text-[12px] font-semibold text-violet-700 dark:text-violet-200 inline-flex items-center gap-1.5 max-w-[200px]"
                   >
                     <span className="truncate">LoRA: {label}</span>
                     <X className="w-3.5 h-3.5 shrink-0" />
@@ -3310,7 +3310,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setAspectFilter('all')}
-                  className="min-h-[44px] px-3 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[12px] font-semibold text-emerald-700 dark:text-emerald-200 inline-flex items-center gap-1.5"
+                  className="min-h-[38px] px-3 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[12px] font-semibold text-emerald-700 dark:text-emerald-200 inline-flex items-center gap-1.5"
                 >
                   <span>
                     비율:{' '}
@@ -3324,7 +3324,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSourceFilter('all')}
-                  className="min-h-[44px] px-3 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] text-[12px] font-semibold text-[var(--kora-text-secondary)] inline-flex items-center gap-1.5"
+                  className="min-h-[38px] px-3 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] text-[12px] font-semibold text-[var(--kora-text-secondary)] inline-flex items-center gap-1.5"
                 >
                   <span>출처: {SOURCE_META[sourceFilter]?.label || sourceFilter}</span>
                   <X className="w-3.5 h-3.5 shrink-0" />
@@ -3334,7 +3334,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setMediaFilter('all')}
-                  className="min-h-[44px] px-3 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] text-[12px] font-semibold text-[var(--kora-text-secondary)] inline-flex items-center gap-1.5"
+                  className="min-h-[38px] px-3 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] text-[12px] font-semibold text-[var(--kora-text-secondary)] inline-flex items-center gap-1.5"
                 >
                   <span>유형: {mediaFilter === 'image' ? '이미지' : '영상'}</span>
                   <X className="w-3.5 h-3.5 shrink-0" />
@@ -3344,7 +3344,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setQuery('')}
-                  className="min-h-[44px] px-3 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] text-[12px] font-semibold text-[var(--kora-text-secondary)] inline-flex items-center gap-1.5 max-w-[180px]"
+                  className="min-h-[38px] px-3 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] text-[12px] font-semibold text-[var(--kora-text-secondary)] inline-flex items-center gap-1.5 max-w-[180px]"
                 >
                   <span className="truncate">검색: {query.trim()}</span>
                   <X className="w-3.5 h-3.5 shrink-0" />
@@ -3372,7 +3372,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                     setSelectedIds(new Set(filteredItems.map((it) => it.id)));
                   }
                 }}
-                className="kora-btn-glass min-h-[44px] px-3 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-100 whitespace-nowrap"
+                className="kora-btn-glass min-h-[40px] px-3 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-100 whitespace-nowrap"
               >
                 {filteredItems.length > 0 &&
                 filteredItems.every((it) => selectedIds.has(it.id))
@@ -3385,7 +3385,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 type="button"
                 disabled={batchBusy || selectedIds.size === 0}
                 onClick={() => void handleBatchSave()}
-                className="kora-btn-primary min-h-[44px] px-3.5 rounded-xl text-[12px] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+                className="kora-btn-primary min-h-[40px] px-3.5 rounded-xl text-[12px] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
                 일괄 저장
@@ -3394,7 +3394,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 type="button"
                 disabled={batchBusy || selectedIds.size === 0}
                 onClick={() => void handleBatchDelete()}
-                className="min-h-[44px] px-3.5 rounded-xl border border-rose-500/45 bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-300 text-[12px] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45 transition-colors"
+                className="min-h-[40px] px-3.5 rounded-xl border border-rose-500/45 bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-300 text-[12px] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45 transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5 shrink-0" />
                 일괄 삭제
@@ -3402,7 +3402,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
               <button
                 type="button"
                 onClick={exitSelectionMode}
-                className="kora-btn-glass h-11 w-11 min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300"
+                className="kora-btn-glass h-10 w-10 min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300"
                 aria-label="선택 모드 종료"
               >
                 <X className="w-4 h-4" />
@@ -3992,7 +3992,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                     data-testid="gallery-detail-favorite-btn"
                     onClick={() => handleToggleFavorite(selectedItem.id)}
                     aria-label={favoriteIds.has(selectedItem.id) ? '즐겨찾기 해제' : '즐겨찾기 추가'}
-                    className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors ${
+                    className={`w-10 h-10 min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center transition-colors ${
                       favoriteIds.has(selectedItem.id)
                         ? 'bg-rose-500/15 text-rose-500'
                         : 'hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08] text-[var(--kora-text-secondary)]'
@@ -4005,7 +4005,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedId(null)}
-                    className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08] flex items-center justify-center text-[var(--kora-text-secondary)]"
+                    className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-xl hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08] flex items-center justify-center text-[var(--kora-text-secondary)]"
                     aria-label="닫기"
                   >
                     <X className="w-4 h-4" />
@@ -4284,7 +4284,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleApplyAsset(selectedItem)}
-                        className="kora-btn-glass min-h-[44px] px-3 rounded-xl text-[var(--kora-text)] font-semibold shrink-0 whitespace-nowrap"
+                        className="kora-btn-glass min-h-[40px] px-3 rounded-xl text-[var(--kora-text)] font-semibold shrink-0 whitespace-nowrap"
                       >
                         에셋 추가
                       </button>
@@ -4292,7 +4292,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handleApplyAvatar(selectedItem)}
-                      className="w-full min-h-[44px] rounded-xl bg-[var(--kora-accent-soft)] hover:opacity-90 text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)] font-semibold flex items-center justify-center gap-1.5 transition-opacity"
+                      className="w-full min-h-[40px] rounded-xl bg-[var(--kora-accent-soft)] hover:opacity-90 text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)] font-semibold flex items-center justify-center gap-1.5 transition-opacity"
                     >
                       <UserCheck className="w-3.5 h-3.5" />
                       프로필 이미지로 적용
@@ -4320,7 +4320,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                           showToast('이 PNG에서 캐릭터 카드(ccv3/chara) 데이터를 파싱하지 못했습니다.');
                         }
                       }}
-                      className="w-full min-h-[44px] rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/35 font-semibold flex items-center justify-center gap-1.5"
+                      className="w-full min-h-[40px] rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/35 font-semibold flex items-center justify-center gap-1.5"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       PNG 캐릭터 카드로 가져오기
@@ -4335,7 +4335,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                   type="button"
                   disabled={detailDownloadState === 'saving'}
                   onClick={() => void handleDownload(selectedItem)}
-                  className={`flex-1 min-h-[44px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`flex-1 min-h-[40px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                     detailDownloadState === 'done'
                       ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
                       : detailDownloadState === 'saving'
@@ -4363,7 +4363,7 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleDelete(selectedItem.id)}
-                  className="min-h-[44px] px-3.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap"
+                  className="min-h-[40px] px-3.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   삭제

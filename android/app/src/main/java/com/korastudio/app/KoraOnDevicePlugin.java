@@ -9134,6 +9134,26 @@ public class KoraOnDevicePlugin extends Plugin {
                     if (normType.isEmpty()) {
                         normType = "q4_0";
                     }
+                    final boolean inputIsPreQuant8Bit = isPreQuantized8BitModelFile(inputFile);
+                    final String normTypeLower = normType.toLowerCase(Locale.ROOT);
+                    final boolean requestedSub8Bit = normTypeLower.startsWith("q4")
+                        || normTypeLower.startsWith("iq4")
+                        || normTypeLower.startsWith("q3")
+                        || normTypeLower.startsWith("q2");
+                    if (inputIsPreQuant8Bit && requestedSub8Bit) {
+                        String promoLog = "[SD] Pre-quantized 8-bit model detected in convertSdModel; promoting "
+                            + normType + " -> q8_0 (" + inputFile.getName() + ")";
+                        synchronized (sdLogRing) {
+                            if (sdLogRing.size() >= SD_LOG_RING_MAX) sdLogRing.removeFirst();
+                            sdLogRing.addLast(promoLog);
+                        }
+                        try {
+                            android.util.Log.i("KoraOnDevicePlugin", promoLog);
+                        } catch (Throwable ignored) {
+                            // Non-Android JVM test fallback
+                        }
+                        normType = "q8_0";
+                    }
                     if (!isSupportedSdConvertWeightType(normType)) {
                         call.reject("GGUF 변환에 지원되지 않는 weightType입니다: " + normType);
                         return;
@@ -10348,27 +10368,56 @@ public class KoraOnDevicePlugin extends Plugin {
                     final boolean primaryIsPreQuant8Bit =
                         (!effDiff.isEmpty() && isPreQuantized8BitModelFile(new File(effDiff)))
                             || (!effCkpt.isEmpty() && isPreQuantized8BitModelFile(new File(effCkpt)));
-                    if (primaryIsPreQuant8Bit) {
-                        String skipLog = "[SD] Pre-quantized 8-bit model detected; skipping auto GGUF conversion"
+                    final boolean primaryHasConvertibleSource =
+                        (!effDiff.isEmpty() && isConvertibleSourceModelPath(effDiff))
+                            || (!effCkpt.isEmpty() && isConvertibleSourceModelPath(effCkpt));
+                    final String normWeightLower = normWeightType.toLowerCase(Locale.ROOT);
+                    final boolean requestedSub8Bit = normWeightLower.startsWith("q4")
+                        || normWeightLower.startsWith("iq4")
+                        || normWeightLower.startsWith("q3")
+                        || normWeightLower.startsWith("q2");
+                    final String effConvertWeightType;
+                    if (primaryIsPreQuant8Bit && primaryHasConvertibleSource) {
+                        effConvertWeightType = (normWeightType.isEmpty()
+                                || "default".equalsIgnoreCase(normWeightType)
+                                || requestedSub8Bit)
+                            ? "q8_0"
+                            : normWeightType;
+                        String promoLog = "[SD] Pre-quantized 8-bit model detected; promoting auto GGUF conversion to "
+                            + effConvertWeightType
                             + (!normWeightType.isEmpty() ? " (requested=" + normWeightType + ")" : "");
                         synchronized (sdLogRing) {
                             if (sdLogRing.size() >= SD_LOG_RING_MAX) sdLogRing.removeFirst();
-                            sdLogRing.addLast(skipLog);
+                            sdLogRing.addLast(promoLog);
                         }
                         try {
-                            android.util.Log.i("KoraOnDevicePlugin", skipLog);
+                            android.util.Log.i("KoraOnDevicePlugin", promoLog);
                         } catch (Throwable ignored) {
                             // Non-Android JVM test fallback
                         }
+                    } else if (primaryIsPreQuant8Bit) {
+                        effConvertWeightType = "";
+                        String directLog = "[SD] Pre-quantized 8-bit GGUF model detected; running directly without conversion";
+                        synchronized (sdLogRing) {
+                            if (sdLogRing.size() >= SD_LOG_RING_MAX) sdLogRing.removeFirst();
+                            sdLogRing.addLast(directLog);
+                        }
+                        try {
+                            android.util.Log.i("KoraOnDevicePlugin", directLog);
+                        } catch (Throwable ignored) {
+                            // Non-Android JVM test fallback
+                        }
+                    } else {
+                        effConvertWeightType = normWeightType;
                     }
 
                     // If a valid pre-converted GGUF already exists (in rona_vault, legacy kora_vault, or alongside source), reuse it immediately
-                    if (isQuantizedGgufWeightType(normWeightType) && !primaryIsPreQuant8Bit) {
+                    if (isQuantizedGgufWeightType(effConvertWeightType)) {
                         if (!effDiff.isEmpty() && isConvertibleSourceModelPath(effDiff)) {
                             File srcDiffFile = new File(effDiff);
                             long minBytes = Math.max(1024L * 1024L, Math.min(16L * 1024L * 1024L, srcDiffFile.length() / 16L));
                             File existingGguf = findExistingConvertedGgufFile(
-                                srcDiffFile, normWeightType, sdVaultRoot, legacySdVaultRoot, minBytes
+                                srcDiffFile, effConvertWeightType, sdVaultRoot, legacySdVaultRoot, minBytes
                             );
                             if (existingGguf != null) {
                                 effDiff = canonicalPathOrAbs(existingGguf);
@@ -10384,7 +10433,7 @@ public class KoraOnDevicePlugin extends Plugin {
                             File srcCkptFile = new File(effCkpt);
                             long minBytes = Math.max(1024L * 1024L, Math.min(16L * 1024L * 1024L, srcCkptFile.length() / 16L));
                             File existingGguf = findExistingConvertedGgufFile(
-                                srcCkptFile, normWeightType, sdVaultRoot, legacySdVaultRoot, minBytes
+                                srcCkptFile, effConvertWeightType, sdVaultRoot, legacySdVaultRoot, minBytes
                             );
                             if (existingGguf != null) {
                                 effCkpt = canonicalPathOrAbs(existingGguf);
@@ -10496,18 +10545,18 @@ public class KoraOnDevicePlugin extends Plugin {
                         ? effThreads
                         : detectSdBatchCpuThreadCount(availCores, effThreads);
 
-                    if (isQuantizedGgufWeightType(normWeightType) && !primaryIsPreQuant8Bit) {
+                    if (isQuantizedGgufWeightType(effConvertWeightType)) {
                         boolean needsDiffConvert = !effDiff.isEmpty() && isConvertibleSourceModelPath(effDiff);
                         boolean needsCkptConvert = !needsDiffConvert && !effCkpt.isEmpty() && isConvertibleSourceModelPath(effCkpt);
                         if ((needsDiffConvert || needsCkptConvert) && !hasSdCli) {
-                            call.reject("내장 GGUF 양자화 변환 바이너리(libsd_cli.so)가 없어 " + normWeightType + " 변환을 실행할 수 없습니다.");
+                            call.reject("내장 GGUF 양자화 변환 바이너리(libsd_cli.so)가 없어 " + effConvertWeightType + " 변환을 실행할 수 없습니다.");
                             return;
                         }
                         if (needsDiffConvert) {
                             File srcFile = new File(effDiff);
-                            File outFile = buildConvertedGgufTargetFile(srcFile, normWeightType, sdVaultRoot);
+                            File outFile = buildConvertedGgufTargetFile(srcFile, effConvertWeightType, sdVaultRoot);
                             SdConvertOutcome outcome = convertSdModelInternal(
-                                sdCliBin, srcFile, outFile, normWeightType, tensorTypeRules, effThreads, false
+                                sdCliBin, srcFile, outFile, effConvertWeightType, tensorTypeRules, effThreads, false
                             );
                             effDiff = canonicalPathOrAbs(outcome.outputFile);
                             convertedModelPath = effDiff;
@@ -10519,9 +10568,9 @@ public class KoraOnDevicePlugin extends Plugin {
                             }
                         } else if (needsCkptConvert) {
                             File srcFile = new File(effCkpt);
-                            File outFile = buildConvertedGgufTargetFile(srcFile, normWeightType, sdVaultRoot);
+                            File outFile = buildConvertedGgufTargetFile(srcFile, effConvertWeightType, sdVaultRoot);
                             SdConvertOutcome outcome = convertSdModelInternal(
-                                sdCliBin, srcFile, outFile, normWeightType, tensorTypeRules, effThreads, false
+                                sdCliBin, srcFile, outFile, effConvertWeightType, tensorTypeRules, effThreads, false
                             );
                             effCkpt = canonicalPathOrAbs(outcome.outputFile);
                             convertedModelPath = effCkpt;

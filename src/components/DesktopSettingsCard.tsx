@@ -264,7 +264,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
           <button
             type="button"
             onClick={() => void refreshServerInfo()}
-            className="kora-btn-glass min-h-[44px] px-3 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            className="kora-btn-glass min-h-[38px] px-3 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             상태 갱신
@@ -352,7 +352,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleCopyAddress()}
-                  className="kora-btn-glass min-h-[44px] px-3 rounded-xl text-[12px] font-semibold inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                  className="kora-btn-glass min-h-[38px] px-3 rounded-xl text-[12px] font-semibold inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 whitespace-nowrap"
                 >
                   {copiedUrl ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
                   {copiedUrl ? '복사됨' : '폰 연동 주소 복사'}
@@ -447,7 +447,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               type="button"
               disabled={restartingEngine}
               onClick={() => void handleRestartLocalEngine()}
-              className="kora-btn-glass min-h-[44px] px-3 rounded-xl text-[12px] font-semibold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap disabled:opacity-50"
+              className="kora-btn-glass min-h-[38px] px-3 rounded-xl text-[12px] font-semibold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${restartingEngine ? 'animate-spin' : ''}`} />
               <span>로컬 엔진 재시작</span>
@@ -472,7 +472,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
               data-testid="desktop-restart-local-engine-btn"
               disabled={restartingEngine}
               onClick={() => void handleRestartLocalEngine()}
-              className="kora-btn-glass min-h-[44px] px-3.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+              className="kora-btn-glass min-h-[40px] px-3.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${restartingEngine ? 'animate-spin' : ''}`} />
               {restartingEngine ? '재시작 중...' : '로컬 엔진 재시작'}
@@ -480,7 +480,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
             <button
               type="button"
               onClick={() => void bridge.hideToTray()}
-              className="kora-btn-glass min-h-[44px] px-3.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="kora-btn-glass min-h-[40px] px-3.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <HardDrive className="w-3.5 h-3.5" />
               트레이로 숨기기
@@ -491,7 +491,7 @@ export const DesktopSettingsCard: React.FC<DesktopSettingsCardProps> = ({
             type="button"
             disabled={quitting}
             onClick={() => void handleQuitApp()}
-            className="min-h-[44px] px-3.5 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-600 dark:text-rose-300 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-50"
+            className="min-h-[40px] px-3.5 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-600 dark:text-rose-300 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-50"
           >
             <Power className="w-3.5 h-3.5" />
             {quitting ? '종료 중...' : '앱 종료'}

@@ -123,6 +123,7 @@ export interface MobileHubQ4ConvertJob {
   fileName: string;
   inputPath: string;
   sdModelId?: string;
+  preferredWeightType?: MobileHubAutoConvertWeightType;
 }
 
 export const INITIAL_HUB_Q4_CONVERT_STATE: HubQ4ConvertState = {
@@ -169,31 +170,27 @@ export function resolveCivitaiFileRuntimeBadge(params: {
     isMainImageModel &&
     isPreQuantized8BitModelFile({ fileName: params.fileName, fp: params.fp })
   ) {
-    return '8비트 원본 유지';
+    return 'Q8_0 자동 변환';
   }
   return (params.runtimeTag || '').trim() || 'SD Vault';
 }
 
 /**
  * Selects the default mobile GGUF target grade for automatic Hub conversion.
- * MOSS and Anima INT8/CONVROT8/FP8/MXFP8 source files default to `q8_0` to avoid double-quantization blur.
+ * Pre-quantized 8-bit (INT8/CONVROT8/FP8/MXFP8/E4M3/E5M2) source files default to `q8_0`
+ * to prevent 4-bit double-quantization blur.
  */
 export function resolveMobileHubAutoConvertWeightType(params: {
   fileName?: string;
   displayName?: string;
   inputPath?: string;
+  fp?: string;
 }): MobileHubAutoConvertWeightType {
-  const haystack = [params.fileName, params.displayName, params.inputPath]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-  const isMoss = haystack.includes('moss');
-  const isAnima = /(?:^|[^a-z0-9])anima(?![a-z])/.test(haystack);
-  if (!isMoss && !isAnima) return 'q4_0';
   const isInt8OrFp8 = isPreQuantized8BitModelFile({
     fileName: params.fileName,
     displayName: params.displayName,
     filePath: params.inputPath,
+    fp: params.fp,
   });
   return isInt8OrFp8 ? 'q8_0' : 'q4_0';
 }
@@ -230,16 +227,6 @@ export function shouldTriggerMobileHubQ4Conversion(params: {
   if (!params.isNative || !params.autoConvertQ4Enabled) return false;
   if (params.role !== 'sd_dit' && params.role !== 'sd_checkpoint') return false;
   if (!isMobileHubQ4ConvertibleFilePath(params.filePath)) return false;
-  if (
-    isPreQuantized8BitModelFile({
-      fileName: params.fileName,
-      displayName: params.displayName,
-      filePath: params.filePath,
-      fp: params.fp,
-    })
-  ) {
-    return false;
-  }
   return true;
 }
 
@@ -293,7 +280,10 @@ export function applyConvertedQ4PathToSdStudio(
     if (!matchesId && !matchesDiff && !matchesCkpt) return m;
 
     const useDiffField = m.kind === 'dit' || matchesDiff || Boolean(m.diffusionModelPath?.trim());
-    const nextTags = Array.from(new Set([...(m.tags || []), wt]));
+    const baseTags = (m.tags || []).filter((t) =>
+      wt.toLowerCase() === 'q8_0' ? !/^q4/i.test(t.trim()) : true
+    );
+    const nextTags = Array.from(new Set([...baseTags, wt]));
     const nextModel: SdModelConfig = {
       ...m,
       ...(useDiffField ? { diffusionModelPath: outPath } : { checkpointPath: outPath }),
@@ -341,11 +331,13 @@ export async function runMobileHubQ4ConversionJob(
   pendingCount = 0
 ): Promise<{ ok: boolean; outputPath?: string; error?: string }> {
   const startedAt = Date.now();
-  const targetWeightType = resolveMobileHubAutoConvertWeightType({
-    fileName: job.fileName,
-    displayName: job.displayName,
-    inputPath: job.inputPath,
-  });
+  const targetWeightType =
+    job.preferredWeightType ||
+    resolveMobileHubAutoConvertWeightType({
+      fileName: job.fileName,
+      displayName: job.displayName,
+      inputPath: job.inputPath,
+    });
   const targetGradeLabel = targetWeightType.toUpperCase();
   const emit = (patch: Partial<HubQ4ConvertState>) => {
     deps.onStateChange({

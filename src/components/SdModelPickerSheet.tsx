@@ -30,7 +30,10 @@ import { useOverlayBackHandler } from '../utils/backNavigation';
 import { isNativeAndroidApp, KoraOnDevice, type SdVaultFileEntry } from '../utils/nativeBridge';
 import { validateSdApiBodyTemplate } from '../utils/imageBackends';
 import type { ModelHubLaunchContext } from '../utils/modelHubAndComfy';
-import { isMobileHubQ4ConvertibleFilePath } from '../utils/modelHubQ4Convert';
+import {
+  isMobileHubQ4ConvertibleFilePath,
+  isPreQuantized8BitModelFile,
+} from '../utils/modelHubQ4Convert';
 import {
   autoPairFamilyEncodersAndVae,
   createSdModelConfig,
@@ -449,9 +452,20 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
     }
 
     let finalModelPath = addPath.trim() || cleanName;
-    const effectiveWeightType = normalizeSdWeightType(
-      addKind === 'dit' ? addWeightType || 'q4_0' : addWeightType
+    const isPreQuant8Bit =
+      addKind !== 'api' &&
+      isPreQuantized8BitModelFile({
+        displayName: cleanName,
+        filePath: addPath.trim(),
+      });
+    const rawEffectiveWeightType = normalizeSdWeightType(
+      addKind === 'dit' ? addWeightType || (isPreQuant8Bit ? 'q8_0' : 'q4_0') : addWeightType
     );
+    const isSub8BitWeightType = /^(?:q4|iq4|q3|q2)/i.test(rawEffectiveWeightType);
+    let effectiveWeightType =
+      isPreQuant8Bit && (isSub8BitWeightType || rawEffectiveWeightType === 'default')
+        ? 'q8_0'
+        : rawEffectiveWeightType;
 
     if (
       addKind !== 'api' &&
@@ -465,7 +479,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
         const status = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
         if (status && status.hasSdCliBinary === false) {
           throw new Error(
-            `기기 GGUF 변환 도구(libsd_cli.so)가 현재 앱에 없거나 실행할 수 없어 ${effectiveWeightType} 변환을 시작하지 못했습니다.`
+            `기기 GGUF 변환 도구가 현재 앱에 없거나 실행할 수 없어 ${effectiveWeightType} 변환을 시작하지 못했습니다.`
           );
         }
         setPickAddError(null);
@@ -488,6 +502,9 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
           throw new Error(conv?.logTail || 'GGUF 양자화 변환 출력 경로를 확인하지 못했습니다.');
         }
         finalModelPath = conv.outputPath;
+        if (typeof conv.weightType === 'string' && conv.weightType.trim()) {
+          effectiveWeightType = normalizeSdWeightType(conv.weightType);
+        }
         setAddPath(conv.outputPath);
         onVaultFilesUpdated?.();
         if (typeof window !== 'undefined') {
@@ -722,7 +739,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
         <div className="flex-1 overflow-y-auto p-4">
           {filteredModels.length === 0 ? (
             <div className="py-12 text-center space-y-3">
-              <Sparkles className="w-8 h-8 text-[#3B9EFF] mx-auto opacity-75" />
+              <Sparkles className="w-8 h-8 text-[var(--kora-accent)] mx-auto opacity-75" />
               <div className="space-y-1">
                 <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                   표시할 SD 모델이 없습니다
@@ -752,7 +769,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                         hfFilter: 'sd_dit',
                       });
                     }}
-                    className="kora-btn-glass h-9 px-4 rounded-xl text-xs font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] inline-flex items-center gap-1.5"
+                    className="kora-btn-glass h-9 px-4 rounded-xl text-xs font-semibold text-[var(--kora-accent-text)] inline-flex items-center gap-1.5"
                   >
                     <Download className="w-3.5 h-3.5" />
                     모델 허브에서 찾기 / 다운로드
@@ -781,8 +798,8 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                     key={m.id}
                     className={`group relative aspect-[3/4] rounded-2xl overflow-hidden border transition-all cursor-pointer select-none ${
                       selected
-                        ? 'border-[#3B9EFF] ring-2 ring-[#3B9EFF]/50 shadow-lg'
-                        : 'border-slate-200/70 dark:border-white/[0.1] hover:border-[#3B9EFF]/60'
+                        ? 'border-[var(--kora-accent)] ring-2 ring-[var(--kora-accent-border)] shadow-lg'
+                        : 'border-slate-200/70 dark:border-white/[0.1] hover:border-[var(--kora-accent-border)]'
                     }`}
                     onClick={() => {
                       onSelectModel(m);
@@ -966,7 +983,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                       });
                     }
                   }}
-                  className="w-full min-h-[40px] px-3.5 rounded-2xl border border-[#3B9EFF]/45 bg-[#3B9EFF]/12 hover:bg-[#3B9EFF]/20 text-xs font-bold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center justify-center gap-1.5 transition-colors"
+                  className="w-full min-h-[40px] px-3.5 rounded-2xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] hover:bg-[var(--kora-tonal-hover-bg)] text-xs font-bold text-[var(--kora-accent-text)] flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <Download className="w-3.5 h-3.5 shrink-0" />
                   <span>모델 허브에서 찾기 / 다운로드 (HuggingFace · Civitai 자동 등록)</span>
@@ -1014,7 +1031,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                         }}
                         className={`px-3 py-2 rounded-xl text-left border transition-colors ${
                           addCheckpointArch === opt.id
-                            ? 'bg-[#3B9EFF]/15 border-[#3B9EFF] text-[#1A7FE8] dark:text-[#7CC4FF]'
+                            ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent)] text-[var(--kora-accent-text)]'
                             : 'kora-btn-glass text-slate-700 dark:text-slate-300'
                         }`}
                       >
@@ -1070,9 +1087,9 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                         className="kora-btn-glass h-9 px-2.5 rounded-xl text-[12px] font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-50"
                       >
                         {pickingAddFile ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3B9EFF]" />
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--kora-accent)]" />
                         ) : (
-                          <FolderOpen className="w-3.5 h-3.5 text-[#3B9EFF]" />
+                          <FolderOpen className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
                         )}
                         {pickingAddFile ? '복사 중…' : '파일 선택'}
                       </button>
@@ -1124,7 +1141,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                                   {slot.label}
                                 </span>
                                 {resolvedVal && !isManual && (
-                                  <span className="px-1.5 py-0.2 rounded text-[12px] font-medium bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF] shrink-0">
+                                  <span className="px-1.5 py-0.2 rounded text-[12px] font-medium bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] shrink-0">
                                     보관함/계열 재사용
                                   </span>
                                 )}
@@ -1154,9 +1171,9 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                               className="kora-btn-glass h-7 px-2 rounded-lg text-[12px] font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-50"
                             >
                               {busy ? (
-                                <Loader2 className="w-3 h-3 animate-spin text-[#3B9EFF]" />
+                                <Loader2 className="w-3 h-3 animate-spin text-[var(--kora-accent)]" />
                               ) : (
-                                <FolderOpen className="w-3 h-3 text-[#3B9EFF]" />
+                                <FolderOpen className="w-3 h-3 text-[var(--kora-accent)]" />
                               )}
                               {busy ? '복사 중…' : resolvedVal ? '변경' : '파일 선택'}
                             </button>
@@ -1196,7 +1213,7 @@ export const SdModelPickerSheet: React.FC<SdModelPickerSheetProps> = ({
                       ※ q4_0·q8_0 등 GGUF 양자화 포맷 선택 시 기기 sd-cli가 등록/실행 단계에서 .gguf 파일로 자동 변환합니다. (f16·bf16·default는 런타임 로드 옵션으로 적용됩니다.)
                     </p>
                     {convertAddProgress && (
-                      <div className="flex items-center gap-2 rounded-xl border border-[#3B9EFF]/35 bg-[#3B9EFF]/10 px-3 py-2 text-[12px] text-[#1A7FE8] dark:text-[#7CC4FF]">
+                      <div className="flex items-center gap-2 rounded-xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] px-3 py-2 text-[12px] text-[var(--kora-accent-text)]">
                         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                         <span>{convertAddProgress}</span>
                       </div>

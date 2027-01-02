@@ -694,11 +694,11 @@ const numCls = 'kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs 
 const labelCls = 'text-[12px] font-semibold text-slate-600 dark:text-slate-300 break-words';
 const hintCls = 'text-[12px] text-slate-500 dark:text-slate-400 break-words';
 const btnCls =
-  'kora-btn-glass min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50';
+  'kora-btn-glass min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50';
 const btnPrimaryCls =
-  'kora-btn-primary min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50';
+  'kora-btn-primary min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50';
 const chipCls =
-  'kora-btn-glass min-h-[44px] px-3 rounded-full text-[12px] font-medium text-slate-600 dark:text-slate-300 inline-flex items-center justify-center whitespace-nowrap';
+  'kora-btn-glass min-h-[38px] px-3 rounded-full text-[12px] font-medium text-slate-600 dark:text-slate-300 inline-flex items-center justify-center whitespace-nowrap';
 
 function fmtBytes(n: number): string {
   if (!n) return '-';
@@ -1035,7 +1035,7 @@ export const PcServerConnectionCard: React.FC<PcServerConnectionCardProps> = ({
               <button
                 type="button"
                 onClick={() => setShowToken((v) => !v)}
-                className={`${btnCls} min-h-[44px] w-11 px-0`}
+                className={`${btnCls} min-h-[40px] w-10 px-0`}
                 aria-label="서버 비밀번호 표시 전환"
               >
                 {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1482,7 +1482,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
               type="button"
               aria-pressed={!active}
               onClick={() => onUpdateSettings({ imageBackend: 'sd', pcServerImageActive: false })}
-              className={`min-h-[44px] px-3 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[38px] px-3 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap ${
                 !active
                   ? 'kora-btn-primary'
                   : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -1495,7 +1495,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
               aria-pressed={active}
               disabled={!configured}
               onClick={() => onUpdateSettings({ imageBackend: 'custom_api', pcServerImageActive: true })}
-              className={`min-h-[44px] px-3 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap disabled:opacity-45 ${
+              className={`min-h-[38px] px-3 rounded-lg text-[12px] font-semibold transition-colors whitespace-nowrap disabled:opacity-45 ${
                 active
                   ? 'kora-btn-primary'
                   : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -1579,7 +1579,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowToken((v) => !v)}
-                  className={`${btnCls} min-h-[44px] w-11 px-0`}
+                  className={`${btnCls} min-h-[40px] w-10 px-0`}
                   aria-label="서버 비밀번호 표시 전환"
                 >
                   {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1787,7 +1787,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => onUpdateSettings({ activeLoras: activeLorasList.filter((x) => x.id !== l.id) })}
-                        className="shrink-0 h-11 w-11 min-h-[44px] min-w-[44px] rounded-xl inline-flex items-center justify-center text-[var(--kora-text-muted)] hover:text-rose-500"
+                        className="shrink-0 h-10 w-10 min-h-[40px] min-w-[40px] rounded-xl inline-flex items-center justify-center text-[var(--kora-text-muted)] hover:text-rose-500"
                         aria-label="LoRA 제거"
                       >
                         <X className="w-4 h-4" />
@@ -1873,7 +1873,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                   role="tab"
                   aria-selected={activeEngineTab === 'image'}
                   onClick={() => setEngineTab('image')}
-                  className={`min-h-[44px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 transition-colors ${
+                  className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 transition-colors ${
                     activeEngineTab === 'image'
                       ? 'bg-[var(--kora-surface-1)] text-[var(--kora-accent-text)] shadow-sm'
                       : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -1887,7 +1887,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                   role="tab"
                   aria-selected={activeEngineTab === 'llm'}
                   onClick={() => setEngineTab('llm')}
-                  className={`min-h-[44px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 transition-colors ${
+                  className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 min-w-0 transition-colors ${
                     activeEngineTab === 'llm'
                       ? 'bg-[var(--kora-surface-1)] text-[var(--kora-accent-text)] shadow-sm'
                       : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -1919,7 +1919,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => setSdScope('default')}
-                          className={`min-h-[44px] w-full px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
+                          className={`min-h-[38px] w-full px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
                             sdScope === 'default'
                               ? 'kora-btn-primary'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -1930,7 +1930,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => setSdScope('model')}
-                          className={`min-h-[44px] w-full px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
+                          className={`min-h-[38px] w-full px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
                             sdScope === 'model'
                               ? 'kora-btn-primary'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -2042,7 +2042,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => setLlmScope('default')}
-                          className={`min-h-[44px] w-full px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
+                          className={`min-h-[38px] w-full px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
                             llmScope === 'default'
                               ? 'kora-btn-primary'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -2053,7 +2053,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => setLlmScope('model')}
-                          className={`min-h-[44px] w-full px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
+                          className={`min-h-[38px] w-full px-3 rounded-xl text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 ${
                             llmScope === 'model'
                               ? 'kora-btn-primary'
                               : 'kora-btn-glass text-slate-600 dark:text-slate-300'
@@ -2177,7 +2177,7 @@ export const PcServerSettingsPanel: React.FC<PcServerSettingsPanelProps> = ({
           <button
             type="button"
             onClick={onOpenServerSection}
-            className="kora-btn-glass min-h-[44px] px-3.5 rounded-xl text-[12px] font-semibold text-[var(--kora-accent-text)] shrink-0 whitespace-nowrap"
+            className="kora-btn-glass min-h-[38px] px-3.5 rounded-xl text-[12px] font-semibold text-[var(--kora-accent-text)] shrink-0 whitespace-nowrap"
           >
             {isDesktop ? '로컬 엔진 · 기기 연동 열기' : '홈 > 서버 · 기기 연동 열기'}
           </button>

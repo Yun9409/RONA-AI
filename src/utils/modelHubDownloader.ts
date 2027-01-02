@@ -609,6 +609,7 @@ async function drainQ4ConversionQueue(): Promise<void> {
             const outFileName = outPath.split(/[\\/]/).pop() || doneJob.fileName;
             const appliedWeightType =
               (convRes.weightType || '').trim() ||
+              doneJob.preferredWeightType ||
               resolveMobileHubAutoConvertWeightType({
                 fileName: doneJob.fileName,
                 displayName: doneJob.displayName,
@@ -784,12 +785,14 @@ export function bindModelHubStoreCallbacks(bindings: HubStoreBindings): () => vo
           autoConvertQ4Enabled,
         })
       ) {
+        const badgeIsQ8 = typeof ev.badge === 'string' && /q8_0/i.test(ev.badge);
         enqueueMobileHubQ4Conversion({
           role: ev.role,
           displayName: ev.displayName,
           fileName: ev.fileName,
           inputPath: ev.filePath,
           sdModelId: ev.sdModelId,
+          ...(badgeIsQ8 ? { preferredWeightType: 'q8_0' as const } : {}),
         });
       }
       bindings.onRegisteredToast?.(ev);

@@ -1311,7 +1311,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 다운로드 후 Q4_0 자동 변환
               </p>
               <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-snug">
-                BF16·FP16 대용량 모델은 Q4_0으로 자동 압축하고 INT8·FP8 모델은 원본 그대로 등록합니다.
+                BF16·FP16 대용량 모델은 Q4_0으로 자동 압축하고 INT8·FP8 모델은 Q8_0 GGUF로 자동 변환합니다.
               </p>
             </div>
             <button
@@ -1322,7 +1322,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 triggerLightHaptic(9);
                 setMobileHubAutoQ4Enabled(!dlSnap.autoConvertQ4);
               }}
-              className={`min-h-[44px] px-3 rounded-xl text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-h-[38px] px-3 rounded-xl text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
                 dlSnap.autoConvertQ4
                   ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                   : 'kora-btn-glass text-[var(--kora-text-secondary)]'
@@ -1355,7 +1355,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                   triggerLightHaptic(9);
                   setPcHubAutoConvertEnabled(!dlSnap.pcAutoConvertGguf);
                 }}
-                className={`min-h-[44px] px-3 rounded-xl text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                className={`min-h-[38px] px-3 rounded-xl text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
                   dlSnap.pcAutoConvertGguf
                     ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                     : 'kora-btn-glass text-[var(--kora-text-secondary)]'
@@ -1444,7 +1444,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           ) : (
             <div className="space-y-2">
               {dlSnap.activeItem && (
-                <div className="rounded-xl bg-[#3B9EFF]/10 border border-[#3B9EFF]/35 p-3 space-y-1.5">
+                <div className="rounded-xl bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] p-3 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
                       진행 중 · {dlSnap.activeItem.fileName}
@@ -1494,7 +1494,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
 
       {/* Live Active Native / PC Download Progress Banner */}
       {activeDownloading && (dlSnap.nativeStatus || dlSnap.activeItem || pcDlActive) && (
-        <div className="rounded-2xl border border-[#3B9EFF]/40 bg-[#3B9EFF]/10 p-4 space-y-2">
+        <div className="rounded-2xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] p-4 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
@@ -1726,7 +1726,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 onClick={() => setTokenModalOpen(true)}
                 className="kora-btn-glass h-8 px-3 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
-                <KeyRound className="w-3.5 h-3.5 shrink-0 text-[#3B9EFF]" />
+                <KeyRound className="w-3.5 h-3.5 shrink-0 text-[var(--kora-accent)]" />
                 <span>토큰 · 미러 설정 열기</span>
               </button>
             </div>
@@ -1857,7 +1857,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                   onClick={() => setCuratedSheetOpen(true)}
                   className="kora-btn-glass h-8 px-2.5 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 min-w-0"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                   <span className="truncate">추천 온디바이스</span>
                   <ChevronDown className="w-3 h-3 shrink-0 opacity-70" />
                 </button>
@@ -1866,16 +1866,16 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                   onClick={() => handleSwitchPrimaryTab('manage')}
                   className="kora-btn-glass h-8 px-2.5 rounded-xl text-[12px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 min-w-0"
                 >
-                  <Layers className="w-3.5 h-3.5 text-[#0369A1] dark:text-[#3B9EFF] shrink-0" />
+                  <Layers className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                   <span className="truncate">모델 관리</span>
                 </button>
               </div>
             </div>
 
             {draftModeActive && (
-              <div className="rounded-xl bg-[#3B9EFF]/10 border border-[#3B9EFF]/35 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="rounded-xl bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0 space-y-0.5">
-                  <p className="text-xs font-bold text-[#1A7FE8] dark:text-[#7CC4FF]">
+                  <p className="text-xs font-bold text-[var(--kora-accent-text)]">
                     RONA 드래프트 모델 선택 모드
                   </p>
                   <p className="text-[12px] text-slate-600 dark:text-slate-300 leading-snug">
@@ -1927,7 +1927,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2 px-0.5 min-w-0">
                 <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 min-w-0 truncate">
-                  <ImageIcon className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                  <ImageIcon className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                   <span className="truncate">추천 이미지 모델 묶음</span>
                 </span>
                 <span className="text-[12px] text-slate-500 dark:text-slate-400 shrink-0 whitespace-nowrap">
@@ -2021,7 +2021,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           }}
                           className="kora-btn-glass h-9 px-2.5 rounded-xl text-[12px] font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1 min-w-0"
                         >
-                          <Search className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                          <Search className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                           <span className="truncate">저장소 찾기</span>
                         </button>
                       </div>
@@ -2037,7 +2037,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2 px-0.5 min-w-0">
                 <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 min-w-0 truncate">
-                  <Sparkles className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                   <span className="truncate">추천 ESRGAN 업스케일러</span>
                 </span>
                 <span className="text-[12px] text-slate-500 dark:text-slate-400 shrink-0 whitespace-nowrap">
@@ -2102,7 +2102,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2 px-0.5 min-w-0">
                 <span className="text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 min-w-0 truncate">
-                  <Film className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                  <Film className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                   <span className="truncate">추천 영상 모델</span>
                 </span>
                 <span className="text-[12px] text-slate-500 dark:text-slate-400 shrink-0 whitespace-nowrap">
@@ -2124,7 +2124,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                     <div
                       key={item.id}
                       className={`kora-surface rounded-2xl p-3 flex flex-col justify-between gap-2 min-w-0 ${
-                        isActiveSearch ? 'ring-1 ring-[#3B9EFF]' : ''
+                        isActiveSearch ? 'ring-1 ring-[var(--kora-accent)]' : ''
                       }`}
                     >
                       <div className="space-y-1.5 min-w-0">
@@ -2162,7 +2162,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-1">
-                          <span className="px-1.5 py-0.5 rounded-md bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] text-[12px] font-semibold">
+                          <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold">
                             {item.taskBadge}
                           </span>
                           <span
@@ -2227,7 +2227,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           }}
                           className="kora-btn-glass h-9 w-full px-2.5 rounded-xl text-[12px] font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1 min-w-0"
                         >
-                          <Search className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                          <Search className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                           <span className="truncate">저장소 찾기</span>
                         </button>
                       </div>
@@ -2297,7 +2297,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           </span>
                         )}
                         {repo.pipelineTag && (
-                          <span className="px-1.5 py-0.5 rounded-md bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF] text-[12px] font-mono">
+                          <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-mono">
                             {repo.pipelineTag}
                           </span>
                         )}
@@ -2372,7 +2372,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                               {hfDetail.baseModels.map((bm) => (
                                 <span
                                   key={bm}
-                                  className="px-2 py-0.5 rounded-md bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF] text-[12px] font-mono font-semibold"
+                                  className="px-2 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-mono font-semibold"
                                 >
                                   Base: {bm}
                                 </span>
@@ -2387,7 +2387,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                               href={hfDetail.sourceUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:underline shrink-0"
+                              className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--kora-accent-text)] hover:underline shrink-0"
                             >
                               <ExternalLink className="w-3 h-3" />
                               HuggingFace 원본 페이지 열기
@@ -2395,9 +2395,9 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                           </div>
 
                           {hfDetail.instancePrompt && (
-                            <div className="rounded-xl bg-[#3B9EFF]/10 border border-[#3B9EFF]/35 p-2.5 flex items-center justify-between gap-2">
+                            <div className="rounded-xl bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] p-2.5 flex items-center justify-between gap-2">
                               <div className="min-w-0">
-                                <span className="block text-[12px] font-bold text-[#1A7FE8] dark:text-[#7CC4FF]">
+                                <span className="block text-[12px] font-bold text-[var(--kora-accent-text)]">
                                   Instance / Trigger Prompt
                                 </span>
                                 <span className="text-xs font-mono text-slate-900 dark:text-white break-all">
@@ -2432,7 +2432,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
 
                           {hfDetail.readmeSafeHtml ? (
                             <div
-                              className="max-h-72 overflow-y-auto overscroll-contain rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/70 dark:border-white/[0.08] p-3 text-xs text-slate-700 dark:text-slate-200 leading-relaxed [&_h1]:text-sm [&_h1]:font-bold [&_h1]:mb-1.5 [&_h2]:text-xs [&_h2]:font-bold [&_h2]:mt-2.5 [&_h2]:mb-1 [&_h3]:text-xs [&_h3]:font-semibold [&_h3]:mt-2 [&_h3]:mb-1 [&_p]:mb-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ul]:mb-1.5 [&_ol]:list-decimal [&_ol]:pl-4 [&_ol]:mb-1.5 [&_pre]:bg-black/80 [&_pre]:text-slate-100 [&_pre]:p-2 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_pre]:text-[12px] [&_code]:font-mono [&_code]:text-[12px] [&_a]:text-[#3B9EFF] [&_a]:underline break-words"
+                              className="max-h-72 overflow-y-auto overscroll-contain rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/70 dark:border-white/[0.08] p-3 text-xs text-slate-700 dark:text-slate-200 leading-relaxed [&_h1]:text-sm [&_h1]:font-bold [&_h1]:mb-1.5 [&_h2]:text-xs [&_h2]:font-bold [&_h2]:mt-2.5 [&_h2]:mb-1 [&_h3]:text-xs [&_h3]:font-semibold [&_h3]:mt-2 [&_h3]:mb-1 [&_p]:mb-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ul]:mb-1.5 [&_ol]:list-decimal [&_ol]:pl-4 [&_ol]:mb-1.5 [&_pre]:bg-black/80 [&_pre]:text-slate-100 [&_pre]:p-2 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_pre]:text-[12px] [&_code]:font-mono [&_code]:text-[12px] [&_a]:text-[var(--kora-accent-text)] [&_a]:underline break-words"
                               dangerouslySetInnerHTML={{ __html: hfDetail.readmeSafeHtml }}
                             />
                           ) : (
@@ -2501,7 +2501,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                               setLocalNotice(`${label} ${targetFiles.length}개 파일을 다운로드 대기열에 추가했습니다.`);
                             };
                             return (
-                              <div className="rounded-xl border border-[#3B9EFF]/30 bg-[#3B9EFF]/8 p-2.5 space-y-2 min-w-0">
+                              <div className="rounded-xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] p-2.5 space-y-2 min-w-0">
                                 <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 break-words">
                                   Neodragon LiteRT 일괄 설치 · 자동 보관함 배치
                                 </p>
@@ -2526,7 +2526,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                       onClick={() => void enqueueBatch(missingSsd, 'T2V 첫 프레임 세트')}
                                       className="kora-btn-glass h-9 px-3 rounded-xl text-[12px] font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 min-w-0 disabled:opacity-60"
                                     >
-                                      <Download className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+                                      <Download className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                                       <span className="truncate">
                                         {missingSsd.length === 0
                                           ? `T2V 첫 프레임 보유 중 · ${ssdFiles.length}개`
@@ -3076,7 +3076,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                     onClick={() => selectCivitaiBaseModel('all')}
                     className={`w-full px-3 py-2 text-left text-xs font-semibold flex items-center justify-between gap-2 transition-colors ${
                       civitaiBase === 'all'
-                        ? 'bg-[#3B9EFF]/14 text-[#0284C7] dark:text-[#7CC4FF]'
+                        ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                         : 'text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
                     }`}
                   >
@@ -3107,7 +3107,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                             onClick={() => selectCivitaiBaseModel(bm)}
                             className={`w-full px-3 py-1.5 text-left text-xs flex items-center justify-between gap-2 transition-colors ${
                               isSelected
-                                ? 'bg-[#3B9EFF]/16 text-[#0284C7] dark:text-[#7CC4FF] font-semibold'
+                                ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
                                 : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
                             }`}
                           >
@@ -3175,7 +3175,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                 subtitle: activeVer?.name || item.baseModel || undefined,
                               })
                             }
-                            className="relative z-10 w-full block cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B9EFF]"
+                            className="relative z-10 w-full block cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                             aria-label={`${item.name} 원본 이미지 미리보기`}
                             title="탭하여 원본 전체 보기"
                           >
@@ -3199,7 +3199,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                               {item.type}
                             </span>
                             {(activeVer?.baseModel || item.baseModel) && (
-                              <span className="px-2 py-0.5 rounded-md bg-[#3B9EFF]/90 text-[12px] font-bold text-white truncate max-w-[150px]">
+                              <span className="px-2 py-0.5 rounded-md bg-[var(--kora-accent)] text-[12px] font-bold text-[var(--kora-accent-ink)] truncate max-w-[150px]">
                                 {activeVer?.baseModel || item.baseModel}
                               </span>
                             )}
@@ -3264,9 +3264,9 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                             <>
                               {/* Official Trigger Words */}
                               {displayTriggers.length > 0 && (
-                                <div className="rounded-xl bg-[#3B9EFF]/10 border border-[#3B9EFF]/30 p-2.5 space-y-1.5">
+                                <div className="rounded-xl bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] p-2.5 space-y-1.5">
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[12px] font-bold text-[#1A7FE8] dark:text-[#7CC4FF]">
+                                    <span className="text-[12px] font-bold text-[var(--kora-accent-text)]">
                                       트리거워드 {displayTriggers.length}개
                                     </span>
                                     <button
@@ -3293,7 +3293,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                         onClick={() =>
                                           handleCopyText(`civ-tw-${item.id}-${tw}`, tw)
                                         }
-                                        className="px-2 py-0.5 rounded-lg bg-white/80 dark:bg-white/[0.08] border border-[#3B9EFF]/30 text-[12px] font-mono text-slate-800 dark:text-slate-100 hover:border-[#3B9EFF]"
+                                        className="px-2 py-0.5 rounded-lg bg-white/80 dark:bg-white/[0.08] border border-[var(--kora-accent-border)] text-[12px] font-mono text-slate-800 dark:text-slate-100 hover:border-[var(--kora-accent)]"
                                         title="탭하여 복사"
                                       >
                                         {copiedKey === `civ-tw-${item.id}-${tw}` ? '✓ ' : ''}
@@ -3311,7 +3311,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                     버전 노트 ({activeVer?.name || '선택 버전'})
                                   </span>
                                   <div
-                                    className="max-h-40 overflow-y-auto overscroll-contain rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/70 dark:border-white/[0.08] p-2.5 text-[12px] text-slate-700 dark:text-slate-200 leading-relaxed [&_p]:mb-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4 [&_a]:text-[#3B9EFF] [&_a]:underline [&_code]:font-mono break-words"
+                                    className="max-h-40 overflow-y-auto overscroll-contain rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/70 dark:border-white/[0.08] p-2.5 text-[12px] text-slate-700 dark:text-slate-200 leading-relaxed [&_p]:mb-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4 [&_a]:text-[var(--kora-accent-text)] [&_a]:underline [&_code]:font-mono break-words"
                                     dangerouslySetInnerHTML={{ __html: activeVerNotesHtml }}
                                   />
                                 </div>
@@ -3324,7 +3324,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                     제작자 모델 설명 · 권장 설정
                                   </span>
                                   <div
-                                    className="max-h-60 overflow-y-auto overscroll-contain rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/70 dark:border-white/[0.08] p-2.5 text-[12px] text-slate-700 dark:text-slate-200 leading-relaxed [&_h1]:text-xs [&_h1]:font-bold [&_h1]:mb-1 [&_h2]:text-xs [&_h2]:font-bold [&_h2]:mt-2 [&_h2]:mb-1 [&_h3]:text-xs [&_h3]:font-semibold [&_p]:mb-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ul]:mb-1.5 [&_ol]:list-decimal [&_ol]:pl-4 [&_ol]:mb-1.5 [&_a]:text-[#3B9EFF] [&_a]:underline [&_code]:font-mono break-words"
+                                    className="max-h-60 overflow-y-auto overscroll-contain rounded-xl bg-white/80 dark:bg-black/30 border border-slate-200/70 dark:border-white/[0.08] p-2.5 text-[12px] text-slate-700 dark:text-slate-200 leading-relaxed [&_h1]:text-xs [&_h1]:font-bold [&_h1]:mb-1 [&_h2]:text-xs [&_h2]:font-bold [&_h2]:mt-2 [&_h2]:mb-1 [&_h3]:text-xs [&_h3]:font-semibold [&_p]:mb-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ul]:mb-1.5 [&_ol]:list-decimal [&_ol]:pl-4 [&_ol]:mb-1.5 [&_a]:text-[var(--kora-accent-text)] [&_a]:underline [&_code]:font-mono break-words"
                                     dangerouslySetInnerHTML={{ __html: detail.descriptionHtml }}
                                   />
                                 </div>
@@ -3343,7 +3343,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                     @{detail?.creator || item.creator}
                                   </span>
                                   {(activeVer?.baseModel || item.baseModel) && (
-                                    <span className="px-1.5 py-0.5 rounded-md bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF] text-[12px] font-mono">
+                                    <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-mono">
                                       {activeVer?.baseModel || item.baseModel}
                                     </span>
                                   )}
@@ -3360,7 +3360,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                   href={civitaiPageUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:underline shrink-0"
+                                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--kora-accent-text)] hover:underline shrink-0"
                                 >
                                   <ExternalLink className="w-3 h-3" />
                                   Civitai 원본 페이지 열기
@@ -3445,7 +3445,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                                         {' · '}
                                         <span
                                           className={
-                                            civitaiRuntimeBadge === '8비트 원본 유지'
+                                            civitaiRuntimeBadge === 'Q8_0 자동 변환'
                                               ? 'text-emerald-700 dark:text-emerald-300 font-sans font-semibold'
                                               : 'text-violet-600 dark:text-violet-300 font-sans font-semibold'
                                           }

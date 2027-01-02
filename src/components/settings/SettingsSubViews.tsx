@@ -186,7 +186,7 @@ export const ThemeGeneralSettingsView: React.FC<{
                   onClick={() => onUpdateSettings({ themePalette: 'arona' })}
                   className={`min-h-[38px] px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors ${
                     activePalette === 'arona'
-                      ? 'bg-sky-400/20 border border-sky-400/50 text-sky-600 dark:text-sky-200'
+                      ? 'bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)]'
                       : 'bg-black/[0.04] dark:bg-white/[0.06] border border-transparent text-[var(--kora-text-muted)]'
                   }`}
                 >
@@ -198,7 +198,7 @@ export const ThemeGeneralSettingsView: React.FC<{
                   onClick={() => onUpdateSettings({ themePalette: 'plana' })}
                   className={`min-h-[38px] px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors ${
                     activePalette === 'plana'
-                      ? 'bg-pink-400/20 border border-pink-400/50 text-pink-600 dark:text-pink-200'
+                      ? 'bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] text-[var(--kora-accent-text)]'
                       : 'bg-black/[0.04] dark:bg-white/[0.06] border border-transparent text-[var(--kora-text-muted)]'
                   }`}
                 >

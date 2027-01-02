@@ -1057,31 +1057,34 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           filePath: picked.path,
         });
         let effectiveModelPath = picked.path;
-        let convertedToQ4 = false;
+        let convertedWeightType: 'q4_0' | 'q8_0' | null = null;
         if (
           isNative &&
           isDit &&
-          !isPreQuant8Bit &&
           isMobileHubQ4ConvertibleFilePath(picked.path)
         ) {
+          const targetWeightType: 'q4_0' | 'q8_0' = isPreQuant8Bit ? 'q8_0' : 'q4_0';
+          const targetLabel = targetWeightType.toUpperCase();
           const st = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
           if (st && st.hasSdCliBinary === false) {
-            setError('기기 GGUF 변환 도구(libsd_cli.so)가 없어 Q4_0 변환을 실행할 수 없습니다.');
+            setError(`기기 GGUF 변환 도구가 없어 ${targetLabel} 변환을 실행할 수 없습니다.`);
             return;
           }
-          setNotice(`"${cleanName}" 모델을 Q4_0 GGUF로 변환 중입니다...`);
+          setNotice(`"${cleanName}" 모델을 ${targetLabel} GGUF로 변환 중입니다...`);
           const conv = await KoraOnDevice.convertSdModel({
             modelPath: picked.path,
-            weightType: 'q4_0',
+            weightType: targetWeightType,
           });
           if (!conv?.ok || !conv.outputPath) {
             setError(
-              `Q4_0 GGUF 변환 결과를 확인하지 못했습니다: ${conv?.logTail || '출력 경로 없음'}`
+              `${targetLabel} GGUF 변환 결과를 확인하지 못했습니다: ${conv?.logTail || '출력 경로 없음'}`
             );
             return;
           }
           effectiveModelPath = conv.outputPath;
-          convertedToQ4 = true;
+          const convWtLower = String(conv.weightType || '').trim().toLowerCase();
+          convertedWeightType =
+            convWtLower === 'q8_0' ? 'q8_0' : convWtLower === 'q4_0' ? 'q4_0' : targetWeightType;
         }
         const curStudio = resolveSdStudioSettings(settingsRef.current.sdStudio);
         const candidates = buildHubComponentCandidates({
@@ -1097,7 +1100,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           checkpointArch: !isDit ? inferSdCheckpointArchFromText(picked.name) : undefined,
           diffusionModelPath: isDit ? effectiveModelPath : undefined,
           checkpointPath: !isDit ? effectiveModelPath : undefined,
-          weightType: isDit && !isPreQuant8Bit ? 'q4_0' : 'default',
+          weightType: convertedWeightType || (isDit ? (isPreQuant8Bit ? 'q8_0' : 'q4_0') : 'default'),
           downloaded: true,
         };
         const paired = autoPairFamilyEncodersAndVae(baseInput, candidates, {
@@ -1137,8 +1140,8 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         setCategoryFilter('image');
         setNotice(
           `이미지 모델 "${created.name}" 등록 완료 (${
-            convertedToQ4
-              ? 'Q4_0 GGUF 변환됨'
+            convertedWeightType
+              ? `${convertedWeightType.toUpperCase()} GGUF 변환됨`
               : isPreQuant8Bit
                 ? '8비트 원본 유지'
                 : '앱 내부 보관함 저장'
@@ -2410,6 +2413,12 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                       : totalCols === 3
                         ? 'grid-cols-3'
                         : 'grid-cols-2';
+                  const itemIsPreQuant8Bit = isPreQuantized8BitModelFile({
+                    displayName: item.displayName,
+                    filePath: item.filePath,
+                  });
+                  const manualConvertTarget: 'q4_0' | 'q8_0' = itemIsPreQuant8Bit ? 'q8_0' : 'q4_0';
+                  const manualConvertLabel = manualConvertTarget.toUpperCase();
                   return (
                     <div className="space-y-1.5 pt-2 border-t border-slate-200/60 dark:border-white/[0.06]">
                       {showQ4Convert && item.sdModel && (
@@ -2421,29 +2430,31 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                             void (async () => {
                               setBusyKey(`convert:${item.key}`);
                               setError(null);
-                              setNotice(`"${item.displayName}" Q4_0 GGUF 변환 중입니다...`);
+                              setNotice(`"${item.displayName}" ${manualConvertLabel} GGUF 변환 중입니다...`);
                               let subHandle: { remove: () => Promise<void> } | null = null;
                               try {
                                 const st = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
                                 if (st && st.hasSdCliBinary === false) {
-                                  throw new Error('기기 GGUF 변환 도구(libsd_cli.so)가 없어 Q4_0 변환을 실행할 수 없습니다.');
+                                  throw new Error(`기기 GGUF 변환 도구가 없어 ${manualConvertLabel} 변환을 실행할 수 없습니다.`);
                                 }
                                 if (typeof KoraOnDevice.addListener === 'function') {
                                   subHandle = await KoraOnDevice.addListener('sdModelConvertProgress', (evt) => {
                                     if (evt.line) {
-                                      setNotice(`"${item.displayName}" Q4_0 변환 중: ${evt.line}`);
+                                      setNotice(`"${item.displayName}" ${manualConvertLabel} 변환 중: ${evt.line}`);
                                     }
                                   }).catch(() => null);
                                 }
                                 const conv = await KoraOnDevice.convertSdModel({
                                   modelPath: item.filePath,
-                                  weightType: 'q4_0',
+                                  weightType: manualConvertTarget,
                                   tensorTypeRules: sm.tensorTypeRules || undefined,
                                   cpuThreads: sm.cpuThreads,
                                 });
                                 if (!conv?.ok || !conv.outputPath) {
-                                  throw new Error(conv?.logTail || 'Q4_0 GGUF 출력 경로를 확인하지 못했습니다.');
+                                  throw new Error(conv?.logTail || `${manualConvertLabel} GGUF 출력 경로를 확인하지 못했습니다.`);
                                 }
+                                const appliedWeightType = (conv.weightType || '').trim() || manualConvertTarget;
+                                const appliedLabel = appliedWeightType.toUpperCase();
                                 const cur = settingsRef.current;
                                 const curStudio = resolveSdStudioSettings(cur.sdStudio);
                                 const useDiff = sm.kind === 'dit' || Boolean(sm.diffusionModelPath?.trim());
@@ -2454,8 +2465,17 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                                         ...(useDiff
                                           ? { diffusionModelPath: conv.outputPath }
                                           : { checkpointPath: conv.outputPath }),
-                                        weightType: 'q4_0',
-                                        tags: Array.from(new Set([...(m.tags || []), 'q4_0'])),
+                                        weightType: appliedWeightType,
+                                        tags: Array.from(
+                                          new Set([
+                                            ...(m.tags || []).filter((t) =>
+                                              appliedWeightType.toLowerCase() === 'q8_0'
+                                                ? !/^q4/i.test(t.trim())
+                                                : true
+                                            ),
+                                            appliedWeightType,
+                                          ])
+                                        ),
                                       }
                                     : m
                                 );
@@ -2469,12 +2489,12 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                                 window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
                                 await refreshAll();
                                 const outName = conv.outputPath.split(/[\\/]/).pop() || conv.outputPath;
-                                setNotice(`"${item.displayName}" Q4_0 GGUF 변환 완료: ${outName}`);
+                                setNotice(`"${item.displayName}" ${appliedLabel} GGUF 변환 완료: ${outName}`);
                               } catch (err) {
                                 setError(
                                   err instanceof Error
-                                    ? `Q4_0 GGUF 변환 실패: ${err.message}`
-                                    : 'Q4_0 GGUF 변환 중 오류가 발생했습니다.'
+                                    ? `${manualConvertLabel} GGUF 변환 실패: ${err.message}`
+                                    : `${manualConvertLabel} GGUF 변환 중 오류가 발생했습니다.`
                                 );
                               } finally {
                                 if (subHandle) {
@@ -2484,7 +2504,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                               }
                             })();
                           }}
-                          className="kora-btn-glass w-full h-8 px-2.5 rounded-xl text-[12px] font-semibold text-violet-700 dark:text-violet-300 inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                          className="kora-btn-glass w-full min-h-[38px] px-2.5 rounded-xl text-[12px] font-semibold text-violet-700 dark:text-violet-300 inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
                         >
                           {isConvertingQ4 ? (
                             <Loader2 className="w-3 h-3 animate-spin shrink-0" />
@@ -2492,7 +2512,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
                             <RefreshCw className="w-3 h-3 shrink-0" />
                           )}
                           <span className="truncate">
-                            {isConvertingQ4 ? 'Q4_0 GGUF 변환 중...' : 'Q4_0 GGUF 변환'}
+                            {isConvertingQ4 ? `${manualConvertLabel} GGUF 변환 중...` : `${manualConvertLabel} GGUF 변환`}
                           </span>
                         </button>
                       )}

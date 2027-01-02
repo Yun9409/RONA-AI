@@ -303,17 +303,17 @@
       ]
     },
     "rona-core-image-hub": {
-      "version": "1.0.23",
-      "tag": "v1.0.23",
+      "version": "1.0.24",
+      "tag": "v1.0.24",
       "repo": "Yun9409/rona-core-image-hub",
       "kind": "npm-tgz",
       "npmName": "@rona/core-image-hub",
       "assets": [
         {
-          "name": "rona-core-image-hub-1.0.23.tgz",
-          "url": "https://github.com/Yun9409/rona-core-image-hub/releases/download/v1.0.23/rona-core-image-hub-1.0.23.tgz",
-          "size": 178111,
-          "sha256": "95a7faaf1fd4c5fd3ee1f69429fc1e533dfbefb2d1b920e061e3e34402b0eb4c"
+          "name": "rona-core-image-hub-1.0.24.tgz",
+          "url": "https://github.com/Yun9409/rona-core-image-hub/releases/download/v1.0.24/rona-core-image-hub-1.0.24.tgz",
+          "size": 178219,
+          "sha256": "a74d0122ce06d137cff05b54ee68ff1ccbcd4ab2e3f07fba362e51e26c5c2347"
         }
       ]
     },

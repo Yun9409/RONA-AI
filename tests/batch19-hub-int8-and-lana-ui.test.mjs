@@ -64,13 +64,13 @@ describe('Batch 19: Mobile Model Hub 8-bit original preservation, banner/badge c
     }
   });
 
-  it('2) shouldTriggerMobileHubQ4Conversion skips 8-bit models and converts BF16/FP16/uncompressed models', () => {
-    const skipped8Bit = [
+  it('2) shouldTriggerMobileHubQ4Conversion triggers conversion for both 8-bit (q8_0) and BF16/FP16 (q4_0) models', () => {
+    const eightBitFiles = [
       'Dirty-MossV3-CONVROT8.safetensors',
       '1111_hina_MOSSImage_R4A_int8_convrot.safetensors',
       'MOSS_Image_FP8_E4M3FN.safetensors',
     ];
-    for (const fileName of skipped8Bit) {
+    for (const fileName of eightBitFiles) {
       assert.equal(
         shouldTriggerMobileHubQ4Conversion({
           isNative: true,
@@ -79,12 +79,17 @@ describe('Batch 19: Mobile Model Hub 8-bit original preservation, banner/badge c
           fileName,
           autoConvertQ4Enabled: true,
         }),
-        false,
-        `Mobile auto Q4 conversion must skip 8-bit file: ${fileName}`
+        true,
+        `Mobile auto conversion must trigger for 8-bit file: ${fileName}`
+      );
+      assert.equal(
+        resolveMobileHubAutoConvertWeightType({ fileName }),
+        'q8_0',
+        `Mobile auto conversion must select q8_0 for 8-bit file: ${fileName}`
       );
     }
 
-    // Even when filename is neutral, fp or displayName hints prevent double-quantization
+    // Even when filename is neutral, fp hint promotes to q8_0
     assert.equal(
       shouldTriggerMobileHubQ4Conversion({
         isNative: true,
@@ -94,7 +99,14 @@ describe('Batch 19: Mobile Model Hub 8-bit original preservation, banner/badge c
         fp: 'fp8',
         autoConvertQ4Enabled: true,
       }),
-      false
+      true
+    );
+    assert.equal(
+      resolveMobileHubAutoConvertWeightType({
+        fileName: 'model.safetensors',
+        fp: 'fp8',
+      }),
+      'q8_0'
     );
 
     // Uncompressed BF16 / FP16 / standard safetensors still convert to Q4_0 on mobile
@@ -138,7 +150,7 @@ describe('Batch 19: Mobile Model Hub 8-bit original preservation, banner/badge c
     );
   });
 
-  it('3) Civitai file badge hides runtimeTag for non-model files and shows 8비트 원본 유지 for 8-bit mobile models', () => {
+  it('3) Civitai file badge hides runtimeTag for non-model files and shows Q8_0 자동 변환 for 8-bit mobile models', () => {
     const nonModelFiles = [
       'workflow.json',
       'readme.txt',
@@ -180,7 +192,7 @@ describe('Batch 19: Mobile Model Hub 8-bit original preservation, banner/badge c
         isNative: true,
         targetRole: 'sd_dit',
       }),
-      '8비트 원본 유지'
+      'Q8_0 자동 변환'
     );
     assert.equal(
       resolveCivitaiFileRuntimeBadge({
@@ -190,7 +202,7 @@ describe('Batch 19: Mobile Model Hub 8-bit original preservation, banner/badge c
         isNative: true,
         targetRole: 'sd_checkpoint',
       }),
-      '8비트 원본 유지'
+      'Q8_0 자동 변환'
     );
     assert.equal(
       resolveCivitaiFileRuntimeBadge({
@@ -227,11 +239,11 @@ describe('Batch 19: Mobile Model Hub 8-bit original preservation, banner/badge c
     const downloader = readNorm('src/utils/modelHubDownloader.ts');
     const q4Convert = readNorm('src/utils/modelHubQ4Convert.ts');
 
-    // Mobile banner copy, wrapping, and 42px+ toggle
+    // Mobile banner copy, wrapping, and slim 38px+ toggle
     assert.ok(hubPanel.includes('다운로드 후 Q4_0 자동 변환'));
     assert.ok(
       hubPanel.includes(
-        'BF16·FP16 대용량 모델은 Q4_0으로 자동 압축하고 INT8·FP8 모델은 원본 그대로 등록합니다.'
+        'BF16·FP16 대용량 모델은 Q4_0으로 자동 압축하고 INT8·FP8 모델은 Q8_0 GGUF로 자동 변환합니다.'
       )
     );
     assert.equal(hubPanel.includes('기기 sd-cli로'), false);
@@ -244,14 +256,14 @@ describe('Batch 19: Mobile Model Hub 8-bit original preservation, banner/badge c
     assert.equal(hubPanel.includes('다운로드 후 GGUF 자동 변환 (PC)'), false);
     assert.equal(hubPanel.includes('.safetensors(BF16·FP16·FP8·INT8)'), false);
 
-    // Extract banner section and ensure leading-snug + min-h-[42px] and no truncate on banner text
+    // Extract banner section and ensure leading-snug + min-h-[38px] and no truncate on banner text
     const bannerStart = hubPanel.indexOf('다운로드 후 Q4_0 자동 변환');
     const bannerEnd = hubPanel.indexOf('PC_SD_CONVERT_GRADE_OPTIONS.map', bannerStart);
     assert.ok(bannerStart > 0 && bannerEnd > bannerStart);
     const bannerBlock = hubPanel.slice(bannerStart - 160, bannerEnd);
     assert.equal(bannerBlock.includes('truncate'), false, 'Auto-convert banners must not truncate copy');
     assert.ok(bannerBlock.includes('leading-snug'));
-    assert.ok(bannerBlock.includes('min-h-[42px]'));
+    assert.ok(bannerBlock.includes('min-h-[38px]'));
 
     // Civitai badge helper wired in ModelHubPanel
     assert.ok(hubPanel.includes('resolveCivitaiFileRuntimeBadge'));
@@ -289,16 +301,16 @@ describe('Batch 19: Mobile Model Hub 8-bit original preservation, banner/badge c
     assert.equal(res.error?.includes('libsd_cli.so'), false);
     assert.match(res.error || '', /GGUF 변환 도구가 현재 앱에 없거나 실행할 수 없어/);
 
-    // Protected artifacts unchanged & version bumped to 1.0.403 / 503
+    // Protected artifacts unchanged & version synced to 1.0.425 / 525
     const lock = JSON.parse(readNorm('rona-artifacts.lock.json'));
     assert.equal(lock.artifacts['rona-engine-sdcpp']?.version, '1.0.6');
-    assert.equal(lock.artifacts['rona-core-image-hub']?.version, '1.0.22');
+    assert.equal(lock.artifacts['rona-core-image-hub']?.version, '1.0.24');
     const pkg = JSON.parse(readNorm('package.json'));
-    assert.equal(pkg.version, '1.0.403');
+    assert.equal(pkg.version, '1.0.425');
     const gradle = readNorm('android/app/build.gradle');
     assert.ok(gradle.includes('com.rona:rona-engine-mlkit-genai:1.0.1'));
-    assert.match(gradle, /koraVersionCode'\)\s*\?:\s*'503'/);
-    assert.match(gradle, /koraVersionName'\)\s*\?:\s*'1\.0\.403'/);
+    assert.match(gradle, /ronaDefaultVersionCode\s*=\s*525/);
+    assert.match(gradle, /ronaDefaultVersionName\s*=\s*'1\.0\.425'/);
   });
 
   it('5) Sibling rona-mod-lana header layout and accessibility labels are aligned (when present)', () => {

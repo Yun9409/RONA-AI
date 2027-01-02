@@ -34,7 +34,10 @@ import { getDesktopBridge } from '../utils/desktopBridgeAdapter';
 import { isNativeAndroidApp, KoraOnDevice, type SdVaultCategory, type SdVaultFileEntry } from '../utils/nativeBridge';
 import type { RonaServerModelItem } from '../sdk/ronaSdkTypes';
 import { formatHubBytesLabel, type ModelHubLaunchContext } from '../utils/modelHubAndComfy';
-import { isMobileHubQ4ConvertibleFilePath } from '../utils/modelHubQ4Convert';
+import {
+  isMobileHubQ4ConvertibleFilePath,
+  isPreQuantized8BitModelFile,
+} from '../utils/modelHubQ4Convert';
 import {
   autoPairFamilyEncodersAndVae,
   buildHubComponentCandidates,
@@ -391,8 +394,18 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
 
   const handleConvertNow = async () => {
     if (convertingModel || !primaryModelPath) return;
+    const isPreQuant8Bit = isPreQuantized8BitModelFile({
+      displayName: draft.name,
+      filePath: primaryModelPath,
+    });
+    const rawWt =
+      normalizedDraftWeightType !== 'default'
+        ? normalizedDraftWeightType
+        : isPreQuant8Bit
+          ? 'q8_0'
+          : 'q4_0';
     const wt =
-      normalizedDraftWeightType !== 'default' ? normalizedDraftWeightType : 'q4_0';
+      isPreQuant8Bit && /^(?:q4|iq4|q3|q2)/i.test(rawWt) ? 'q8_0' : rawWt;
     setPickErrorMsg(null);
     setConvertNotice(`GGUF(${wt}) 변환 준비 중...`);
     setConvertingModel(true);
@@ -400,7 +413,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
     try {
       const status = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
       if (status && status.hasSdCliBinary === false) {
-        throw new Error('기기 GGUF 변환 도구(libsd_cli.so)가 현재 앱에 없거나 실행할 수 없습니다.');
+        throw new Error('기기 GGUF 변환 도구가 현재 앱에 없거나 실행할 수 없습니다.');
       }
       if (typeof KoraOnDevice.addListener === 'function') {
         subHandle = await KoraOnDevice.addListener('sdModelConvertProgress', (evt) => {
@@ -417,11 +430,15 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
       if (!res?.ok || !res.outputPath) {
         throw new Error(res?.logTail || 'GGUF 변환 출력 경로를 확인하지 못했습니다.');
       }
+      const appliedWt =
+        typeof res.weightType === 'string' && res.weightType.trim()
+          ? normalizeSdWeightType(res.weightType)
+          : wt;
       patchDraft({
         [primaryModelField]: res.outputPath,
-        weightType: wt,
+        weightType: appliedWt,
       });
-      setConvertNotice(`GGUF(${wt}) 변환 완료: ${res.outputPath}`);
+      setConvertNotice(`GGUF(${appliedWt}) 변환 완료: ${res.outputPath}`);
       onVaultFilesUpdated?.();
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('kora:sd-vault-updated'));
@@ -442,27 +459,44 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
   const handleSave = async () => {
     if (convertingModel) return;
     let nextDraft: SdModelConfig = { ...draft };
-    const wt = normalizeSdWeightType(nextDraft.weightType);
     const srcPath = (
       nextDraft[primaryModelField] ||
       nextDraft.diffusionModelPath ||
       nextDraft.checkpointPath ||
       ''
     ).trim();
+    const isPreQuant8Bit =
+      nextDraft.kind !== 'api' &&
+      isPreQuantized8BitModelFile({
+        displayName: nextDraft.name,
+        filePath: srcPath,
+      });
+    const rawWt = normalizeSdWeightType(nextDraft.weightType);
+    const isSub8Bit = /^(?:q4|iq4|q3|q2)/i.test(rawWt);
+    const isConvertibleSrc =
+      Boolean(srcPath) &&
+      (isSdModelConvertibleToGguf(srcPath) || isMobileHubQ4ConvertibleFilePath(srcPath));
+    let wt = rawWt;
+    if (isPreQuant8Bit) {
+      if (isSub8Bit || (isNativeAndroidApp() && isConvertibleSrc && rawWt === 'default')) {
+        wt = 'q8_0';
+        nextDraft = { ...nextDraft, weightType: wt };
+      }
+    }
 
     if (
       nextDraft.kind !== 'api' &&
       isNativeAndroidApp() &&
       srcPath &&
       isQuantizedSdWeightType(wt) &&
-      (isSdModelConvertibleToGguf(srcPath) || isMobileHubQ4ConvertibleFilePath(srcPath))
+      isConvertibleSrc
     ) {
       let subHandle: { remove: () => Promise<void> } | null = null;
       try {
         const status = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
         if (status && status.hasSdCliBinary === false) {
           throw new Error(
-            `기기 GGUF 변환 도구(libsd_cli.so)가 현재 앱에 없거나 실행할 수 없어 ${wt} 변환을 시작하지 못했습니다.`
+            `기기 GGUF 변환 도구가 현재 앱에 없거나 실행할 수 없어 ${wt} 변환을 시작하지 못했습니다.`
           );
         }
         setPickErrorMsg(null);
@@ -482,10 +516,17 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
         if (!conv?.ok || !conv.outputPath) {
           throw new Error(conv?.logTail || 'GGUF 양자화 변환 출력 경로를 확인하지 못했습니다.');
         }
+        const appliedWt =
+          typeof conv.weightType === 'string' && conv.weightType.trim()
+            ? normalizeSdWeightType(conv.weightType)
+            : wt;
         nextDraft = {
           ...nextDraft,
           [primaryModelField]: conv.outputPath,
-          weightType: wt,
+          weightType: appliedWt,
+          tags: (nextDraft.tags || []).filter((t) =>
+            appliedWt.toLowerCase() === 'q8_0' ? !/^q4/i.test(t.trim()) : true
+          ),
         };
         onVaultFilesUpdated?.();
         if (typeof window !== 'undefined') {
@@ -658,9 +699,9 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
         title="기기 파일 탐색기에서 선택해 앱 내부 보관함으로 복사"
       >
         {busy ? (
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#3B9EFF]" />
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--kora-accent)]" />
         ) : (
-          <FolderOpen className="w-3.5 h-3.5 text-[#3B9EFF]" />
+          <FolderOpen className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
         )}
         {busy ? '복사 중…' : '파일 선택'}
       </button>
@@ -680,7 +721,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
         ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
         : badgeTone === 'ok'
           ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
-          : 'bg-[#3B9EFF]/15 text-[#1A7FE8] dark:text-[#7CC4FF]';
+          : 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]';
     return (
       <button
         type="button"
@@ -824,7 +865,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                   nonce: Date.now(),
                 });
               }}
-              className="text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] hover:underline shrink-0 whitespace-nowrap"
+              className="text-[12px] font-semibold text-[var(--kora-accent-text)] hover:underline shrink-0 whitespace-nowrap"
             >
               [허브에서 등록]
             </button>
@@ -1128,7 +1169,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
           <div className={`${tileCls} rounded-2xl overflow-hidden`}>
             {renderAccordionHeader(
               'files',
-              <HardDrive className="w-4 h-4 text-[#3B9EFF] shrink-0" />,
+              <HardDrive className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />,
               '모델 파일',
               draft.checkpointPath || draft.diffusionModelPath ? '지정됨' : undefined
             )}
@@ -1255,7 +1296,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                               onClick={() => patchDraft({ taeDecodeMode: opt.value })}
                               className={`text-left px-2.5 py-2 rounded-xl border transition-colors ${
                                 active
-                                  ? 'border-[#3B9EFF]/60 bg-[#3B9EFF]/12 text-slate-900 dark:text-white'
+                                  ? 'border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-slate-900 dark:text-white'
                                   : 'border-slate-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-white/[0.02] text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'
                               }`}
                             >
@@ -1569,7 +1610,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                             )}
 
                             {isEditingPinnedMeta && (
-                              <div className="rounded-xl bg-white/80 dark:bg-black/30 border border-[#3B9EFF]/35 p-2 space-y-1.5">
+                              <div className="rounded-xl bg-white/80 dark:bg-black/30 border border-[var(--kora-accent-border)] p-2 space-y-1.5">
                                 <input
                                   type="text"
                                   value={editPinnedTriggers}
@@ -1668,7 +1709,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                               manageCategory: 'lora',
                             });
                           }}
-                          className="kora-btn-glass h-8 w-full px-2.5 rounded-xl text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
+                          className="kora-btn-glass h-8 w-full px-2.5 rounded-xl text-[12px] font-semibold text-[var(--kora-accent-text)] flex items-center justify-center gap-1 whitespace-nowrap min-w-0"
                         >
                           <Layers className="w-3.5 h-3.5 shrink-0" />
                           <span className="truncate">모델 허브</span>
@@ -1685,7 +1726,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                     </div>
 
                     {pinnedPickerOpen && (
-                      <div className="rounded-xl bg-slate-900/[0.04] dark:bg-white/[0.04] p-2.5 space-y-2 border border-[#3B9EFF]/35">
+                      <div className="rounded-xl bg-slate-900/[0.04] dark:bg-white/[0.04] p-2.5 space-y-2 border border-[var(--kora-accent-border)]">
                         {vaultLoras.length > 0 ? (
                           <>
                           <input
@@ -1736,7 +1777,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                                   className={`w-full text-left rounded-lg px-2.5 py-1.5 border flex items-center justify-between gap-2 ${
                                     already
                                       ? 'bg-emerald-500/10 border-emerald-500/30 opacity-70 cursor-default'
-                                      : 'kora-glass-tile hover:border-[#3B9EFF]/60'
+                                      : 'kora-glass-tile hover:border-[var(--kora-accent-border)]'
                                   }`}
                                 >
                                   <div className="min-w-0 space-y-0.5">
@@ -1769,7 +1810,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                                       )}
                                     </div>
                                   </div>
-                                  <span className="text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] shrink-0">
+                                  <span className="text-[12px] font-semibold text-[var(--kora-accent-text)] shrink-0">
                                     {already ? '추가됨' : '+ 추가'}
                                   </span>
                                 </button>
@@ -1990,7 +2031,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                         </select>
                       ) : (
                         <div className="h-9 px-3 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.04] dark:bg-white/[0.05] flex items-center justify-between gap-2 text-xs">
-                          <span className="font-mono font-semibold text-[#1A7FE8] dark:text-[#7CC4FF]">
+                          <span className="font-mono font-semibold text-[var(--kora-accent-text)]">
                             HTP0
                           </span>
                           <span className="text-[12px] text-slate-500 dark:text-slate-400">
@@ -2098,7 +2139,7 @@ export const SdModelConfigModal: React.FC<SdModelConfigModalProps> = ({
                           type="button"
                           disabled={convertingModel}
                           onClick={() => { void handleConvertNow(); }}
-                          className="kora-btn-glass h-8 w-full sm:w-auto px-3 rounded-xl text-[12px] font-semibold text-[#1A7FE8] dark:text-[#7CC4FF] flex items-center justify-center gap-1.5 disabled:opacity-45"
+                          className="kora-btn-glass h-8 w-full sm:w-auto px-3 rounded-xl text-[12px] font-semibold text-[var(--kora-accent-text)] flex items-center justify-center gap-1.5 disabled:opacity-45"
                         >
                           {convertingModel ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />

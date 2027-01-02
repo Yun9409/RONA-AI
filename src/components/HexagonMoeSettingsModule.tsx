@@ -159,12 +159,12 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
   ];
 
   return (
-    <div className="rounded-2xl border border-[#3B9EFF]/25 bg-[#3B9EFF]/[0.04] dark:bg-[#3B9EFF]/[0.06] p-3.5 space-y-4">
+    <div className="rounded-2xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)]/50 p-3.5 space-y-4">
       {/* Header & Active Runtime Badge */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <Zap className="w-3.5 h-3.5 text-[#3B9EFF] shrink-0" />
+            <Zap className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
             <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
               Hexagon NPU 제어
             </span>
@@ -222,7 +222,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
       <div className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-3 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-            <ImageIcon className="w-3.5 h-3.5 text-[#3B9EFF]" />
+            <ImageIcon className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
             <span>이미지 생성 Hexagon NPU 가속</span>
           </span>
           {effectiveHtpDevices.length > 0 &&
@@ -231,7 +231,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
                 {detectedCdspCount} CDSP: {effectiveHtpDevices.join(', ')}
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[12px] font-mono font-semibold bg-[#3B9EFF]/12 text-[#1A7FE8] dark:text-[#7CC4FF]">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[12px] font-mono font-semibold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]">
                 HTP0 · 단일 CDSP
               </span>
             ))}
@@ -299,7 +299,7 @@ export const HexagonMoeSettingsModule: React.FC<HexagonMoeSettingsModuleProps> =
       <div className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-1)] p-3 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-            <Cpu className="w-3.5 h-3.5 text-[#3B9EFF]" />
+            <Cpu className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
             <span>온디바이스 언어 모델 가속</span>
           </span>
           <button

@@ -5473,7 +5473,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       setMlKitToast(null);
                       onOpenAiCore();
                     }}
-                    className="min-h-[44px] px-2 inline-flex items-center text-[12px] font-semibold text-[var(--kora-accent-text)] hover:underline whitespace-nowrap"
+                    className="min-h-[38px] px-2 inline-flex items-center text-[12px] font-semibold text-[var(--kora-accent-text)] hover:underline whitespace-nowrap"
                   >
                     AI Core 열기
                   </button>
@@ -5481,7 +5481,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => setMlKitToast(null)}
-                  className="min-h-[44px] px-2 inline-flex items-center text-[12px] text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]"
+                  className="min-h-[38px] px-2 inline-flex items-center text-[12px] text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]"
                 >
                   닫기
                 </button>
@@ -5507,14 +5507,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       setInputText(nextVal);
                       showMlKitToast('입력창에 이미지 설명을 삽입했습니다.');
                     }}
-                    className="min-h-[44px] px-2 inline-flex items-center text-[12px] text-[var(--kora-accent-text)] hover:underline"
+                    className="min-h-[38px] px-2 inline-flex items-center text-[12px] text-[var(--kora-accent-text)] hover:underline"
                   >
                     입력창에 삽입
                   </button>
                   <button
                     type="button"
                     onClick={() => setQuickImageDescription(null)}
-                    className="min-h-[44px] px-2 inline-flex items-center text-[12px] text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]"
+                    className="min-h-[38px] px-2 inline-flex items-center text-[12px] text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]"
                   >
                     닫기
                   </button>
@@ -5533,7 +5533,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => setQuickChatSummary(null)}
-                  className="min-h-[44px] px-2 inline-flex items-center text-[12px] text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]"
+                  className="min-h-[38px] px-2 inline-flex items-center text-[12px] text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]"
                 >
                   닫기
                 </button>
@@ -7258,7 +7258,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     setModelSheetOpen(false);
                     onOpenModelsApp();
                   }}
-                  className="kora-btn-glass min-h-[44px] px-3 rounded-full text-xs font-semibold text-slate-800 dark:text-[#E3E3E3]"
+                  className="kora-btn-glass min-h-[38px] px-3 rounded-full text-xs font-semibold text-slate-800 dark:text-[#E3E3E3]"
                 >
                   로컬 모델 관리
                 </button>
@@ -7268,7 +7268,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     setModelSheetOpen(false);
                     onOpenSettingsApp();
                   }}
-                  className="kora-btn-tonal min-h-[44px] px-3 rounded-full text-xs font-semibold"
+                  className="kora-btn-tonal min-h-[38px] px-3 rounded-full text-xs font-semibold"
                 >
                   API · 엔진 설정
                 </button>

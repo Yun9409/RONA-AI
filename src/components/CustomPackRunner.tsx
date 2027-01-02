@@ -688,7 +688,7 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
                     kind: isDit ? 'dit' : 'checkpoint',
                     checkpointPath: isDit ? undefined : safeName || undefined,
                     diffusionModelPath: isDit ? safeName || undefined : undefined,
-                    weightType: isDit && !isPreQuant8BitLocal ? 'q4_0' : 'default',
+                    weightType: isDit ? (isPreQuant8BitLocal ? 'q8_0' : 'q4_0') : 'default',
                     downloaded: true,
                   });
                 })();

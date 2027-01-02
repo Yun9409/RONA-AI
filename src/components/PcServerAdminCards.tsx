@@ -73,9 +73,9 @@ const DIR_CATEGORIES: Array<{ key: DirFieldKey; label: string; countKey: string;
 const inputCls =
   'kora-input w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-mono text-slate-800 dark:text-slate-100';
 const btnCls =
-  'kora-btn-glass min-h-[44px] px-3.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50';
+  'kora-btn-glass min-h-[40px] px-3.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50';
 const btnPrimaryCls =
-  'kora-btn-primary min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50';
+  'kora-btn-primary min-h-[40px] px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50';
 
 interface AdminCardProps {
   settings: EngineSettings;
@@ -275,7 +275,7 @@ export const PcServerModelDirsCard: React.FC<AdminCardProps> = ({
                   type="button"
                   disabled={Boolean(busy)}
                   onClick={() => void loadConfig()}
-                  className="min-h-[44px] px-2 rounded-lg text-[12px] font-semibold text-[var(--kora-accent-text)] hover:text-[var(--kora-accent-hover)] inline-flex items-center gap-1"
+                  className="min-h-[38px] px-2 rounded-lg text-[12px] font-semibold text-[var(--kora-accent-text)] hover:text-[var(--kora-accent-hover)] inline-flex items-center gap-1"
                 >
                   <RefreshCw className={`w-3 h-3 ${busy === 'load' ? 'animate-spin' : ''}`} />
                   불러오기
@@ -345,7 +345,7 @@ export const PcServerModelDirsCard: React.FC<AdminCardProps> = ({
                               type="button"
                               onClick={() => handleRemoveCategoryDir(cat.key, idx)}
                               aria-label="경로 삭제"
-                              className="kora-btn-glass h-11 w-11 min-h-[44px] min-w-[44px] rounded-xl text-rose-500 flex items-center justify-center shrink-0"
+                              className="kora-btn-glass h-10 w-10 min-h-[40px] min-w-[40px] rounded-xl text-rose-500 flex items-center justify-center shrink-0"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -747,7 +747,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                       aria-checked={selected}
                       disabled={Boolean(busy)}
                       onClick={() => void handleEngineModeChange(val)}
-                      className={`min-h-[44px] px-2.5 rounded-xl text-[12px] font-semibold flex items-center justify-center text-center leading-tight transition-colors disabled:opacity-50 ${
+                      className={`min-h-[38px] px-2.5 rounded-xl text-[12px] font-semibold flex items-center justify-center text-center leading-tight transition-colors disabled:opacity-50 ${
                         selected
                           ? 'kora-btn-primary'
                           : 'kora-btn-glass text-slate-700 dark:text-slate-200'
@@ -790,7 +790,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                     setBusy('load');
                     void refresh().finally(() => setBusy(null));
                   }}
-                  className="min-h-[44px] px-2 rounded-lg text-[12px] font-semibold text-[var(--kora-accent-text)] hover:text-[var(--kora-accent-hover)] inline-flex items-center gap-1"
+                  className="min-h-[38px] px-2 rounded-lg text-[12px] font-semibold text-[var(--kora-accent-text)] hover:text-[var(--kora-accent-hover)] inline-flex items-center gap-1"
                 >
                   <RefreshCw className={`w-3 h-3 ${busy === 'load' ? 'animate-spin' : ''}`} />
                   새로고침
@@ -942,7 +942,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                 type="button"
                 disabled={Boolean(busy)}
                 onClick={() => void handleUnloadVram()}
-                className="min-h-[44px] px-3.5 rounded-xl text-xs font-semibold bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/25 text-rose-600 dark:text-rose-300 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                className="min-h-[38px] px-3.5 rounded-xl text-xs font-semibold bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/25 text-rose-600 dark:text-rose-300 inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
               >
                 {busy === 'unload' ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -959,7 +959,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                 <button
                   type="button"
                   onClick={() => setLogsOpen((v) => !v)}
-                  className="flex-1 min-h-[44px] flex items-center gap-1.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  className="flex-1 min-h-[38px] flex items-center gap-1.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200"
                 >
                   <Terminal className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                   <span>실시간 엔진 로그</span>
@@ -982,7 +982,7 @@ export const PcServerRuntimeCard: React.FC<AdminCardProps> = ({
                       setBusy('logs');
                       void refreshLogs().finally(() => setBusy(null));
                     }}
-                    className="min-h-[44px] px-2 rounded-lg text-[12px] font-semibold text-[var(--kora-accent-text)] hover:text-[var(--kora-accent-hover)] inline-flex items-center gap-1 shrink-0"
+                    className="min-h-[38px] px-2 rounded-lg text-[12px] font-semibold text-[var(--kora-accent-text)] hover:text-[var(--kora-accent-hover)] inline-flex items-center gap-1 shrink-0"
                   >
                     <RefreshCw className={`w-3 h-3 ${busy === 'logs' ? 'animate-spin' : ''}`} />
                     갱신
@@ -1218,7 +1218,7 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
                 <button
                   type="button"
                   onClick={handleGenerateToken}
-                  className="min-h-[44px] px-2 rounded-lg text-[12px] font-semibold text-[var(--kora-accent-text)] hover:text-[var(--kora-accent-hover)] inline-flex items-center gap-1 whitespace-nowrap"
+                  className="min-h-[38px] px-2 rounded-lg text-[12px] font-semibold text-[var(--kora-accent-text)] hover:text-[var(--kora-accent-hover)] inline-flex items-center gap-1 whitespace-nowrap"
                 >
                   <KeyRound className="w-3.5 h-3.5" />
                   랜덤 생성
@@ -1240,7 +1240,7 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowToken((v) => !v)}
-                  className="kora-btn-glass min-h-[44px] w-11 rounded-xl flex items-center justify-center shrink-0 text-slate-600 dark:text-slate-300"
+                  className="kora-btn-glass min-h-[40px] w-10 rounded-xl flex items-center justify-center shrink-0 text-slate-600 dark:text-slate-300"
                   aria-label="서버 비밀번호 표시 전환"
                 >
                   {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1248,7 +1248,7 @@ export const PcServerNetworkCard: React.FC<AdminCardProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleCopyToken()}
-                  className={`${btnCls} min-h-[44px] whitespace-nowrap`}
+                  className={`${btnCls} min-h-[40px] whitespace-nowrap`}
                 >
                   {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
                   {copied ? '복사됨' : '복사'}

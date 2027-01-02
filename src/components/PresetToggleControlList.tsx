@@ -103,9 +103,9 @@ export const PresetToggleControlList: React.FC<PresetToggleControlListProps> = (
                       onUpdateToggle(toggle.id, { multiSelect: true });
                     }
                   }}
-                  className={`min-h-[42px] px-3 rounded-xl text-[12px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                  className={`min-h-[38px] px-3 rounded-xl text-[12px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                     isMulti
-                      ? 'border-[#3B9EFF]/55 bg-[#3B9EFF]/14 text-[#1A7FE8] dark:text-[#7CC4FF]'
+                      ? 'border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                       : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                   }`}
                 >
@@ -153,9 +153,9 @@ export const PresetToggleControlList: React.FC<PresetToggleControlListProps> = (
                             enabled: nextVal !== '0',
                           });
                         }}
-                        className={`min-h-[42px] px-3 rounded-xl text-[13px] border transition-colors whitespace-nowrap shrink-0 ${
+                        className={`min-h-[38px] px-3 rounded-xl text-[13px] border transition-colors whitespace-nowrap shrink-0 ${
                           active
-                            ? 'bg-[#3B9EFF]/14 border-[#3B9EFF]/55 text-[#1A7FE8] dark:text-[#7CC4FF] font-semibold'
+                            ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent-border)] text-[var(--kora-accent-text)] font-semibold'
                             : 'kora-btn-glass text-slate-600 dark:text-slate-300'
                         }`}
                       >

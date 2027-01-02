@@ -61,9 +61,9 @@
     --safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
     --safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
 
-    /* Arona Light Theme — Apple HIG x Material 3 Hybrid 5-Tier Surface & Chrome-Only Glass */
+    /* Arona Light Theme — Official Arona Sky Blue & Frosted Glass */
     color-scheme: light;
-    accent-color: #0369a1;
+    accent-color: #29b6f6;
     --kora-text: #0f172a;
     --kora-text-secondary: #334155;
     --kora-text-muted: #475569;
@@ -81,22 +81,22 @@
 
     --kora-border: rgba(15, 23, 42, 0.09);
     --kora-border-strong: rgba(15, 23, 42, 0.16);
-    --kora-border-hover: rgba(3, 105, 161, 0.48);
+    --kora-border-hover: rgba(41, 182, 246, 0.48);
     --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.80);
     --kora-matte-shadow: 0 2px 10px -4px rgba(14, 116, 144, 0.08);
 
-    --kora-accent: #0369a1;
-    --kora-accent-hover: #075985;
-    --kora-accent-ink: #ffffff;
+    --kora-accent: #29b6f6;
+    --kora-accent-hover: #0ea5e9;
+    --kora-accent-ink: #082f49;
     --kora-accent-text: #0369a1;
-    --kora-accent-soft: rgba(3, 105, 161, 0.14);
-    --kora-accent-border: rgba(3, 105, 161, 0.38);
+    --kora-accent-soft: rgba(41, 182, 246, 0.14);
+    --kora-accent-border: rgba(41, 182, 246, 0.42);
     --kora-tonal-bg: #e0f2fe;
     --kora-tonal-hover-bg: #cde9fd;
     --kora-tonal-text: #0369a1;
     --kora-badge-new-bg: #e0f2fe;
     --kora-badge-new-text: #0369a1;
-    --kora-cyan: #0369a1;
+    --kora-cyan: #29b6f6;
     --kora-danger: #e11d48;
     --kora-surface-glow: #38bdf8;
 
@@ -179,7 +179,7 @@
   }
 
   :root:not(.dark)[data-palette="plana"] {
-    accent-color: #be185d;
+    accent-color: #ec4899;
     --kora-text-muted: #475569;
     --kora-bg: #fdf4f8;
     --kora-surface-1: #ffffff;
@@ -190,19 +190,19 @@
     --kora-drawer: rgba(253, 244, 248, 0.94);
     --kora-header: rgba(253, 244, 248, 0.80);
     --kora-surface: #ffffff;
-    --kora-border-hover: rgba(190, 24, 93, 0.44);
-    --kora-accent: #be185d;
-    --kora-accent-hover: #9d174d;
+    --kora-border-hover: rgba(236, 72, 153, 0.44);
+    --kora-accent: #ec4899;
+    --kora-accent-hover: #db2777;
     --kora-accent-ink: #ffffff;
     --kora-accent-text: #be185d;
-    --kora-accent-soft: rgba(190, 24, 93, 0.14);
-    --kora-accent-border: rgba(190, 24, 93, 0.38);
+    --kora-accent-soft: rgba(236, 72, 153, 0.14);
+    --kora-accent-border: rgba(236, 72, 153, 0.42);
     --kora-tonal-bg: #fce7f3;
     --kora-tonal-hover-bg: #fad1e8;
     --kora-tonal-text: #9d174d;
     --kora-badge-new-bg: #fce7f3;
     --kora-badge-new-text: #be185d;
-    --kora-cyan: #be185d;
+    --kora-cyan: #ec4899;
     --kora-surface-glow: #f472b6;
     --rona-aurora-1: rgba(236, 72, 153, 0.22);
     --rona-aurora-2: rgba(139, 92, 246, 0.18);
@@ -418,8 +418,8 @@
     --lg-header-bg: rgba(255, 255, 255, 0.78);
     --lg-drawer-bg: rgba(244, 249, 253, 0.86);
     --lg-modal-bg: rgba(255, 255, 255, 0.90);
-    --lg-t2-bg: var(--kora-surface-1);
-    --lg-t2-hover-bg: var(--kora-surface-2);
+    --lg-t2-bg: var(--rona-glass-bg);
+    --lg-t2-hover-bg: var(--rona-glass-hover);
     --lg-tile-bg: var(--kora-surface-2);
     --lg-input-bg: var(--kora-input-bg);
 
@@ -470,8 +470,8 @@
     --lg-header-bg: rgba(11, 14, 23, 0.76);
     --lg-drawer-bg: rgba(17, 22, 36, 0.86);
     --lg-modal-bg: rgba(20, 25, 38, 0.90);
-    --lg-t2-bg: var(--kora-surface-1);
-    --lg-t2-hover-bg: var(--kora-surface-2);
+    --lg-t2-bg: var(--rona-glass-bg);
+    --lg-t2-hover-bg: var(--rona-glass-hover);
     --lg-tile-bg: var(--kora-surface-2);
     --lg-input-bg: var(--kora-input-bg);
 
@@ -647,8 +647,10 @@
 }
 
 .rona-glass-card {
-  background-color: var(--kora-surface-1);
-  border: 1px solid var(--kora-border);
+  background-color: var(--rona-glass-bg);
+  border: 1px solid var(--rona-glass-border);
+  -webkit-backdrop-filter: blur(var(--rona-card-blur-px, 12px));
+  backdrop-filter: blur(var(--rona-card-blur-px, 12px));
   box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
   transition:
     background-color var(--rona-motion-fast) var(--rona-ease-standard),
@@ -657,8 +659,10 @@
 }
 
 .rona-glass-interactive {
-  background-color: var(--kora-surface-1);
-  border: 1px solid var(--kora-border);
+  background-color: var(--rona-glass-bg);
+  border: 1px solid var(--rona-glass-border);
+  -webkit-backdrop-filter: blur(var(--rona-card-blur-px, 12px));
+  backdrop-filter: blur(var(--rona-card-blur-px, 12px));
   box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
   transition:
     background-color var(--rona-motion-fast) var(--rona-ease-standard),
@@ -881,8 +885,8 @@
   position: relative;
   background-color: var(--kora-header);
   border-bottom: 1px solid var(--kora-border);
-  backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   transition:
     background-color 200ms var(--rona-ease-out),
     border-color 200ms var(--rona-ease-out),
@@ -892,8 +896,8 @@
 .kora-header[data-scrolled="true"],
 .rona-sticky-header[data-scrolled="true"] {
   border-bottom-color: var(--kora-border-strong);
-  backdrop-filter: blur(20px) saturate(1.18);
   -webkit-backdrop-filter: blur(20px) saturate(1.18);
+  backdrop-filter: blur(20px) saturate(1.18);
   box-shadow: 0 6px 20px -10px rgba(15, 23, 42, 0.24);
 }
 
@@ -902,13 +906,15 @@
   box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.56);
 }
 
-/* Opaque / High-Opacity Content Surface Card (Chrome-Only Glass Principle: zero stacked blur) */
+/* Frosted Glass Content Surface Card (linked to Tile Transparency slider) */
 .kora-surface,
 .kora-surface-card,
 .kora-glass-card {
   position: relative;
-  background-color: var(--kora-surface-1);
-  border: 1px solid var(--kora-border);
+  background-color: var(--rona-glass-bg);
+  border: 1px solid var(--rona-glass-border);
+  -webkit-backdrop-filter: blur(var(--rona-card-blur-px, 12px));
+  backdrop-filter: blur(var(--rona-card-blur-px, 12px));
   box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
   transition:
     background-color var(--rona-motion-fast) var(--rona-ease-standard),
@@ -945,8 +951,8 @@
   background-color: var(--kora-surface-modal);
   border: 1px solid var(--kora-border-strong);
   box-shadow: var(--kora-hairline-highlight), 0 24px 64px rgba(0, 0, 0, 0.36);
-  backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
   transition:
     opacity 200ms var(--rona-ease-out),
     transform 280ms var(--rona-ease-spring-snappy);
@@ -998,8 +1004,8 @@
 .kora-glass-bar {
   background-color: var(--kora-header);
   border-color: var(--kora-border);
-  backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
 }
 
 /* Sidebar / Drawer Panel */
@@ -1014,8 +1020,8 @@
   background-color: rgba(14, 16, 20, 0.90);
   border: none;
   box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
 }
 
 /* Interactive Surface Card */
@@ -1243,25 +1249,25 @@
   transition-timing-function: var(--rona-ease-spring-snappy);
 }
 
-/* Mobile WebView RAM, Battery & Thermal Optimization (Zero Stacked/Repeating Blur) */
+/* Mobile WebView RAM, Battery & Thermal Optimization (Respects Tile Transparency blur variable) */
 @media (max-width: 768px) {
   .kora-surface,
   .kora-surface-card,
   .kora-glass-card,
   .rona-glass-card {
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
+    -webkit-backdrop-filter: blur(var(--rona-card-blur-px, 12px));
+    backdrop-filter: blur(var(--rona-card-blur-px, 12px));
   }
   .kora-header,
   .rona-glass-interactive {
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(var(--rona-card-blur-px, 8px));
+    backdrop-filter: blur(var(--rona-card-blur-px, 8px));
   }
   .kora-glass-modal,
   .kora-sheet,
   .kora-glass-dark {
-    backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
   }
 }
 
@@ -1392,8 +1398,8 @@
   box-shadow:
     inset 0 -1px 0 var(--lg-spec-bottom),
     0 4px 18px -8px rgba(0, 0, 0, 0.14);
-  backdrop-filter: blur(14px) saturate(160%);
   -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
 }
 
 :root[data-liquid-glass="on"] .kora-drawer,
@@ -1405,8 +1411,8 @@
     inset -1px 0 0 var(--lg-spec-left),
     inset 0 1px 0 var(--lg-spec-top),
     var(--lg-shadow-t1);
-  backdrop-filter: blur(16px) saturate(160%);
   -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
 }
 
 :root[data-liquid-glass="on"] .kora-glass-modal,
@@ -1419,8 +1425,8 @@
     inset 1px 0 0 var(--lg-spec-left),
     inset 0 -1px 0 var(--lg-spec-bottom),
     var(--lg-shadow-t1);
-  backdrop-filter: blur(16px) saturate(160%);
   -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
 }
 
 :root[data-liquid-glass="on"] .kora-glass-dark {
@@ -1436,15 +1442,15 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.26),
     inset 1px 0 0 rgba(255, 255, 255, 0.14),
     0 16px 40px -10px rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(14px) saturate(150%);
   -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
 }
 
 :root[data-liquid-glass="on"] .kora-glass-bar {
   background-color: var(--lg-header-bg);
   border-color: var(--lg-rim-t2);
-  backdrop-filter: blur(14px) saturate(155%);
   -webkit-backdrop-filter: blur(14px) saturate(155%);
+  backdrop-filter: blur(14px) saturate(155%);
 }
 
 :root[data-liquid-glass="on"] .kora-composer-bar {
@@ -1456,25 +1462,29 @@
     inset 1px 0 0 var(--lg-spec-left),
     inset 0 -1px 0 var(--lg-spec-bottom),
     var(--lg-shadow-t1);
-  backdrop-filter: blur(14px) saturate(160%);
   -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
 }
 
-/* Tier 2: Crisp Opaque Content Surface — Repeating Cards, Forms, Lists, Chat Bubbles (Zero Blur/Sheen) */
+/* Tier 2: Frosted Glass Content Surface — Linked to Tile Transparency Slider */
 :root[data-liquid-glass="on"] .kora-surface,
 :root[data-liquid-glass="on"] .kora-surface-card,
 :root[data-liquid-glass="on"] .kora-glass-card {
-  background-color: var(--kora-surface-1);
+  background-color: var(--rona-glass-bg);
   background-image: none;
-  border: 1px solid var(--kora-border);
+  border: 1px solid var(--rona-glass-border);
+  -webkit-backdrop-filter: blur(var(--rona-card-blur-px, 12px));
+  backdrop-filter: blur(var(--rona-card-blur-px, 12px));
   box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
 }
 
 :root[data-liquid-glass="on"] .kora-surface-interactive,
 :root[data-liquid-glass="on"] .kora-cartridge {
-  background-color: var(--kora-surface-1);
+  background-color: var(--rona-glass-bg);
   background-image: none;
-  border: 1px solid var(--kora-border);
+  border: 1px solid var(--rona-glass-border);
+  -webkit-backdrop-filter: blur(var(--rona-card-blur-px, 12px));
+  backdrop-filter: blur(var(--rona-card-blur-px, 12px));
   box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
   transition:
     background-color var(--rona-motion-fast) var(--rona-ease-standard),
@@ -1511,8 +1521,8 @@
     inset 1px 0 0 var(--lg-spec-left),
     inset 0 -1px 0 var(--lg-spec-bottom),
     var(--lg-shadow-t1);
-  backdrop-filter: blur(16px) saturate(195%);
   -webkit-backdrop-filter: blur(16px) saturate(195%);
+  backdrop-filter: blur(16px) saturate(195%);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1729,8 +1739,8 @@
   :root[data-liquid-glass="on"] .kora-glass-bar,
   :root[data-liquid-glass="on"] .kora-composer-bar,
   :root[data-liquid-glass="on"] .kora-liquid-t1 {
-    backdrop-filter: blur(12px) saturate(185%);
     -webkit-backdrop-filter: blur(12px) saturate(185%);
+    backdrop-filter: blur(12px) saturate(185%);
   }
 
   :root[data-liquid-glass="on"] .kora-drawer,
@@ -1738,8 +1748,8 @@
   :root[data-liquid-glass="on"] .kora-glass-modal,
   :root[data-liquid-glass="on"] .kora-sheet,
   :root[data-liquid-glass="on"] .kora-glass-dark {
-    backdrop-filter: blur(14px) saturate(185%);
     -webkit-backdrop-filter: blur(14px) saturate(185%);
+    backdrop-filter: blur(14px) saturate(185%);
   }
 }
 
@@ -1834,8 +1844,8 @@
 :root[data-sd-generating="true"] .kora-glass-modal,
 :root[data-sd-generating="true"] .kora-sheet,
 :root[data-sd-generating="true"] [class*="backdrop-blur"] {
-  backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
   :root[data-sd-generating="true"] .kora-header,
@@ -1846,8 +1856,8 @@
   :root[data-sd-generating="true"] .kora-glass-card,
   :root[data-sd-generating="true"] .rona-glass-card,
   :root[data-sd-generating="true"] .rona-glass-interactive {
-    backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
 
 :root[data-sd-generating="true"] .kora-glass-dark {

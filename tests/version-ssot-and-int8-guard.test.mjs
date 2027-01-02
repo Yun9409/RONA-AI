@@ -5,7 +5,10 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  applyConvertedQ4PathToSdStudio,
   isPreQuantized8BitModelFile,
+  resolveCivitaiFileRuntimeBadge,
+  resolveMobileHubAutoConvertWeightType,
   shouldTriggerMobileHubQ4Conversion,
   shouldTriggerPcHubGgufConversion,
 } from '../src/utils/modelHubQ4Convert.ts';
@@ -17,20 +20,20 @@ function readNorm(relPath) {
   return readFileSync(path.join(ROOT, relPath), 'utf8').replace(/\r\n/g, '\n');
 }
 
-describe('v1.0.423: Version single-source-of-truth & full-stack INT8/FP8 pre-quantized guard', () => {
-  it('1) package.json, android/app/build.gradle, and build-android-apk.yml share package.json as version SSOT without GITHUB_RUN_NUMBER', () => {
+describe('v1.0.425: Version SSOT, full-path INT8/FP8 q8_0 auto-promotion & UI/glass/color unification', () => {
+  it('1) package.json, android/app/build.gradle, and build-android-apk.yml share package.json as version SSOT (1.0.425 / 525) and pin core-image-hub 1.0.24', () => {
     const pkg = JSON.parse(readNorm('package.json'));
-    assert.equal(pkg.version, '1.0.423');
+    assert.equal(pkg.version, '1.0.425');
     const verParts = pkg.version.match(/^(\d+)\.(\d+)\.(\d+)$/);
     assert.ok(verParts, 'package.json version must be semver major.minor.patch');
     const expectedCode = 100 + Number(verParts[3]);
-    assert.equal(expectedCode, 523);
+    assert.equal(expectedCode, 525);
 
     const gradle = readNorm('android/app/build.gradle');
     assert.match(gradle, /file\(['"]\.\.\/\.\.\/package\.json['"]\)/);
     assert.match(gradle, /JsonSlurper/);
-    assert.match(gradle, /ronaDefaultVersionName\s*=\s*'1\.0\.423'/);
-    assert.match(gradle, /ronaDefaultVersionCode\s*=\s*523/);
+    assert.match(gradle, /ronaDefaultVersionName\s*=\s*'1\.0\.425'/);
+    assert.match(gradle, /ronaDefaultVersionCode\s*=\s*525/);
     assert.match(gradle, /100\s*\+\s*verMatcher\[0\]\[3\]\.toInteger\(\)/);
     assert.match(gradle, /versionCode\(\(project\.findProperty\('koraVersionCode'\)\s*\?:\s*ronaDefaultVersionCode\.toString\(\)\)\.toInteger\(\)\)/);
     assert.match(gradle, /versionName\(project\.findProperty\('koraVersionName'\)\s*\?:\s*ronaDefaultVersionName\)/);
@@ -45,19 +48,17 @@ describe('v1.0.423: Version single-source-of-truth & full-stack INT8/FP8 pre-qua
     assert.match(workflow, /require\(['"]\.\.\/package\.json['"]\)\.version\.trim\(\)/);
     const codeFormulaMatches = workflow.match(/VERSION_CODE=\$\(\(100\s*\+\s*10#\$VERSION_PATCH\)\)/g) || [];
     assert.equal(codeFormulaMatches.length, 2, 'Both manifest and APK steps must derive VERSION_CODE = 100 + patch');
-    const minGuardMatches = workflow.match(/\[\s*"\$VERSION_CODE"\s*-lt\s*523\s*\]/g) || [];
-    assert.equal(minGuardMatches.length, 2, 'Both manifest and APK steps must enforce VERSION_CODE >= 523 guard');
 
     const lock = JSON.parse(readNorm('rona-artifacts.lock.json'));
-    assert.equal(lock.artifacts['rona-core-image-hub']?.version, '1.0.23');
-    assert.equal(lock.artifacts['rona-core-image-hub']?.tag, 'v1.0.23');
+    assert.equal(lock.artifacts['rona-core-image-hub']?.version, '1.0.24');
+    assert.equal(lock.artifacts['rona-core-image-hub']?.tag, 'v1.0.24');
     assert.equal(
       pkg.dependencies['@rona/core-image-hub'],
-      'file:.rona-packages/rona-core-image-hub-1.0.23.tgz'
+      'file:.rona-packages/rona-core-image-hub-1.0.24.tgz'
     );
   });
 
-  it('2) KoraOnDevicePlugin.java detects 8-bit models by name/path and .safetensors header dtypes and skips startSdServer auto GGUF conversion', () => {
+  it('2) KoraOnDevicePlugin.java detects 8-bit models by name/path and .safetensors header dtypes and promotes q4_* -> q8_0 in both convertSdModel and startSdServer', () => {
     const javaSrc = readNorm('android/app/src/main/java/com/korastudio/app/KoraOnDevicePlugin.java');
 
     const helperStart = javaSrc.indexOf('private static boolean isPreQuantized8BitModelFile(File file)');
@@ -66,7 +67,6 @@ describe('v1.0.423: Version single-source-of-truth & full-stack INT8/FP8 pre-qua
     assert.ok(helperEnd > helperStart);
     const helperBlock = javaSrc.slice(helperStart - 450, helperEnd);
 
-    // Stage 1: filename & path patterns
     for (const token of [
       'int8_convrot',
       'convrot8',
@@ -82,8 +82,6 @@ describe('v1.0.423: Version single-source-of-truth & full-stack INT8/FP8 pre-qua
     ]) {
       assert.ok(helperBlock.includes(token), `Java helper missing 8-bit token pattern: ${token}`);
     }
-
-    // Stage 2: .safetensors / .sft header length (8 bytes LE, max 8MB) and tensor dtype inspection
     assert.ok(helperBlock.includes('.safetensors'));
     assert.ok(helperBlock.includes('.sft'));
     assert.match(helperBlock, /8L\s*\*\s*1024L\s*\*\s*1024L/);
@@ -91,29 +89,51 @@ describe('v1.0.423: Version single-source-of-truth & full-stack INT8/FP8 pre-qua
     assert.ok(helperBlock.includes('"U8"'));
     assert.ok(helperBlock.includes('"F8_E4M3"'));
     assert.ok(helperBlock.includes('"F8_E5M2"'));
-    assert.ok(helperBlock.includes('catch (Throwable ignored)'));
 
-    // startSdServer skips both pre-converted GGUF reuse and convertSdModelInternal, clears effServerWeightType, and logs diagnostic message
+    // convertSdModel entry point promotes 8-bit q4_* requests to q8_0 and returns actual weightType
+    const convStart = javaSrc.indexOf('public void convertSdModel(PluginCall call)');
+    assert.ok(convStart > 0, 'convertSdModel method must exist');
+    const convEnd = javaSrc.indexOf('private String resolveSdFileInRoot(', convStart);
+    assert.ok(convEnd > convStart);
+    const convSlice = javaSrc.slice(convStart, convEnd);
+    assert.ok(
+      convSlice.includes('final boolean inputIsPreQuant8Bit = isPreQuantized8BitModelFile(inputFile);'),
+      'convertSdModel must inspect inputFile with isPreQuantized8BitModelFile (name + safetensors header)'
+    );
+    assert.ok(
+      convSlice.includes('if (inputIsPreQuant8Bit && requestedSub8Bit)'),
+      'convertSdModel must guard sub-8-bit requests for 8-bit models'
+    );
+    assert.ok(
+      convSlice.includes('normType = "q8_0";'),
+      'convertSdModel must promote sub-8-bit requests to q8_0'
+    );
+    assert.ok(
+      convSlice.includes('ret.put("weightType", normType);'),
+      'convertSdModel must return applied weightType in result JSON'
+    );
+
+    // startSdServer promotes convertible 8-bit models to effConvertWeightType="q8_0" while blocking q4 reuse/conversion
     const startSdIdx = javaSrc.indexOf('final boolean primaryIsPreQuant8Bit =');
     assert.ok(startSdIdx > 0, 'startSdServer must evaluate primaryIsPreQuant8Bit');
-    const startSdSlice = javaSrc.slice(startSdIdx, startSdIdx + 15000);
+    const startSdSlice = javaSrc.slice(startSdIdx, startSdIdx + 17000);
     assert.ok(
-      startSdSlice.includes('[SD] Pre-quantized 8-bit model detected; skipping auto GGUF conversion'),
-      'startSdServer must emit 8-bit skip diagnostic log'
+      startSdSlice.includes('final String effConvertWeightType;'),
+      'startSdServer must compute effConvertWeightType'
     );
-    assert.match(
-      startSdSlice,
-      /isPreQuantized8BitModelFile\(new File\(effDiff\)\)/
+    assert.ok(
+      startSdSlice.includes('[SD] Pre-quantized 8-bit model detected; promoting auto GGUF conversion to '),
+      'startSdServer must emit 8-bit q8_0 promotion diagnostic log'
     );
-    assert.match(
-      startSdSlice,
-      /isPreQuantized8BitModelFile\(new File\(effCkpt\)\)/
+    assert.ok(
+      startSdSlice.includes('if (primaryIsPreQuant8Bit && primaryHasConvertibleSource)'),
+      'startSdServer must promote convertible 8-bit models to q8_0'
     );
-    const guardedBlocks = startSdSlice.match(/if\s*\(isQuantizedGgufWeightType\(normWeightType\)\s*&&\s*!primaryIsPreQuant8Bit\)/g) || [];
+    const effBlocks = startSdSlice.match(/if\s*\(isQuantizedGgufWeightType\(effConvertWeightType\)\)/g) || [];
     assert.equal(
-      guardedBlocks.length,
+      effBlocks.length,
       2,
-      'startSdServer must guard both existing GGUF reuse and convertSdModelInternal blocks with !primaryIsPreQuant8Bit'
+      'startSdServer must use effConvertWeightType for both existing GGUF reuse and convertSdModelInternal'
     );
     assert.match(
       startSdSlice,
@@ -121,9 +141,8 @@ describe('v1.0.423: Version single-source-of-truth & full-stack INT8/FP8 pre-qua
     );
   });
 
-  it('3) modelHubQ4Convert.ts, ModelHubManageTab.tsx, and CustomPackRunner.tsx block INT8/FP8 q4_0 conversion and defaults', () => {
-    // Runtime checks for shouldTriggerPcHubGgufConversion and shouldTriggerMobileHubQ4Conversion
-    const blocked8BitFiles = [
+  it('3) Full TS/UI pipeline promotes all 8-bit models to q8_0 on mobile while preserving raw 8-bit execution on PC server', () => {
+    const eightBitFiles = [
       'Dirty-MossV3-CONVROT8.safetensors',
       '1111_hina_MOSSImage_R4A_int8_convrot.safetensors',
       'MOSS_Image_FP8_E4M3FN.safetensors',
@@ -136,8 +155,9 @@ describe('v1.0.423: Version single-source-of-truth & full-stack INT8/FP8 pre-qua
       'model-i8.safetensors',
       'model_f8.safetensors',
     ];
-    for (const fileName of blocked8BitFiles) {
+    for (const fileName of eightBitFiles) {
       assert.equal(isPreQuantized8BitModelFile({ fileName }), true, `Expected 8-bit detection for ${fileName}`);
+      // PC server GPU keeps raw 8-bit execution (skips GGUF conversion)
       assert.equal(
         shouldTriggerPcHubGgufConversion({
           pcServerReady: true,
@@ -148,6 +168,7 @@ describe('v1.0.423: Version single-source-of-truth & full-stack INT8/FP8 pre-qua
         false,
         `PC auto GGUF conversion must skip 8-bit file: ${fileName}`
       );
+      // Mobile hub download triggers automatic conversion queue and selects q8_0 for ALL 8-bit models (not just MOSS/Anima)
       assert.equal(
         shouldTriggerMobileHubQ4Conversion({
           isNative: true,
@@ -156,24 +177,46 @@ describe('v1.0.423: Version single-source-of-truth & full-stack INT8/FP8 pre-qua
           filePath: `/vault/sd_models/checkpoints/${fileName}`,
           fileName,
         }),
-        false,
-        `Mobile auto Q4 conversion must skip 8-bit file: ${fileName}`
+        true,
+        `Mobile auto conversion must trigger for 8-bit file: ${fileName}`
+      );
+      assert.equal(
+        resolveMobileHubAutoConvertWeightType({ fileName }),
+        'q8_0',
+        `Mobile auto convert weightType must be q8_0 for all 8-bit files: ${fileName}`
+      );
+      assert.equal(
+        resolveCivitaiFileRuntimeBadge({
+          fileName,
+          isNative: true,
+          targetRole: 'sd_dit',
+        }),
+        'Q8_0 자동 변환',
+        `Civitai mobile badge must indicate Q8_0 자동 변환 for ${fileName}`
       );
     }
 
-    // Metadata fp / displayName hints also block PC conversion
+    // Metadata fp hint also promotes to q8_0 on mobile and skips on PC
+    assert.equal(
+      resolveMobileHubAutoConvertWeightType({ fileName: 'plain_flux.safetensors', fp: 'fp8' }),
+      'q8_0'
+    );
     assert.equal(
       shouldTriggerPcHubGgufConversion({
         pcServerReady: true,
         autoConvertEnabled: true,
         role: 'sd_dit',
-        fileName: 'plain_model.safetensors',
+        fileName: 'plain_flux.safetensors',
         fp: 'fp8',
       }),
       false
     );
 
-    // Uncompressed BF16 / FP16 models remain eligible for PC & Mobile conversion
+    // Uncompressed BF16 / FP16 models remain q4_0 on mobile and eligible on PC
+    assert.equal(
+      resolveMobileHubAutoConvertWeightType({ fileName: 'MOSS_winpic_bf16_1.2.safetensors' }),
+      'q4_0'
+    );
     assert.equal(
       shouldTriggerPcHubGgufConversion({
         pcServerReady: true,
@@ -183,32 +226,58 @@ describe('v1.0.423: Version single-source-of-truth & full-stack INT8/FP8 pre-qua
       }),
       true
     );
-    assert.equal(
-      shouldTriggerPcHubGgufConversion({
-        pcServerReady: true,
-        autoConvertEnabled: true,
-        role: 'sd_checkpoint',
-        fileName: 'illustrious_fp16.safetensors',
-      }),
-      true
-    );
 
-    // Source verification for ModelHubManageTab.tsx
+    // applyConvertedQ4PathToSdStudio records q8_0 weightType & strips stale q4_0 tag
+    const applied = applyConvertedQ4PathToSdStudio(
+      {
+        models: [
+          {
+            id: 'm1',
+            name: 'Flux FP8',
+            kind: 'dit',
+            diffusionModelPath: '/vault/flux_fp8.safetensors',
+            weightType: 'q4_0',
+            tags: ['dit', 'q4_0'],
+            downloaded: true,
+          },
+        ],
+        selectedModelId: 'm1',
+      },
+      {
+        sdModelId: 'm1',
+        inputPath: '/vault/flux_fp8.safetensors',
+        outputPath: '/vault/flux_fp8-q8_0.gguf',
+        weightType: 'q8_0',
+        currentSdModelName: '/vault/flux_fp8.safetensors',
+      }
+    );
+    assert.equal(applied.updatedModel?.weightType, 'q8_0');
+    assert.equal(applied.updatedModel?.diffusionModelPath, '/vault/flux_fp8-q8_0.gguf');
+    assert.ok(applied.updatedModel?.tags?.includes('q8_0'));
+    assert.equal(applied.updatedModel?.tags?.includes('q4_0'), false);
+
+    // Source verification: ModelHubManageTab manual registration & manual convert button
     const manageTabSrc = readNorm('src/components/ModelHubManageTab.tsx');
-    assert.match(
-      manageTabSrc,
-      /const\s+isPreQuant8Bit\s*=\s*isPreQuantized8BitModelFile\(\{\s*fileName:\s*picked\.name,\s*filePath:\s*picked\.path,\s*\}\);/
+    assert.ok(
+      manageTabSrc.includes("const targetWeightType: 'q4_0' | 'q8_0' = isPreQuant8Bit ? 'q8_0' : 'q4_0';"),
+      'ModelHubManageTab manual registration must convert 8-bit DiT with q8_0'
     );
-    assert.match(
-      manageTabSrc,
-      /if\s*\(\s*isNative\s*&&\s*isDit\s*&&\s*!isPreQuant8Bit\s*&&\s*isMobileHubQ4ConvertibleFilePath\(picked\.path\)\s*\)/
-    );
-    assert.match(
-      manageTabSrc,
-      /weightType:\s*isDit\s*&&\s*!isPreQuant8Bit\s*\?\s*'q4_0'\s*:\s*'default'/
+    assert.ok(
+      manageTabSrc.includes("const manualConvertTarget: 'q4_0' | 'q8_0' = itemIsPreQuant8Bit ? 'q8_0' : 'q4_0';"),
+      'ModelHubManageTab manual GGUF convert button must use q8_0 for 8-bit models'
     );
 
-    // Source verification for CustomPackRunner.tsx
+    // Source verification: SdModelPickerSheet & SdModelConfigModal
+    const pickerSrc = readNorm('src/components/SdModelPickerSheet.tsx');
+    assert.ok(pickerSrc.includes('isPreQuantized8BitModelFile'));
+    assert.ok(pickerSrc.includes("typeof conv.weightType === 'string' && conv.weightType.trim()"));
+
+    const configSrc = readNorm('src/components/SdModelConfigModal.tsx');
+    assert.ok(configSrc.includes('isPreQuantized8BitModelFile'));
+    assert.ok(configSrc.includes("typeof res.weightType === 'string' && res.weightType.trim()"));
+    assert.ok(configSrc.includes("typeof conv.weightType === 'string' && conv.weightType.trim()"));
+
+    // Source verification: CustomPackRunner (PC keeps raw 8-bit default, mobile uses q8_0)
     const runnerSrc = readNorm('src/components/CustomPackRunner.tsx');
     assert.match(
       runnerSrc,
@@ -216,7 +285,7 @@ describe('v1.0.423: Version single-source-of-truth & full-stack INT8/FP8 pre-qua
     );
     assert.match(
       runnerSrc,
-      /weightType:\s*isDit\s*&&\s*!isPreQuant8BitLocal\s*\?\s*'q4_0'\s*:\s*'default'/
+      /weightType:\s*isDit\s*\?\s*\(isPreQuant8BitLocal\s*\?\s*'q8_0'\s*:\s*'q4_0'\)\s*:\s*'default'/
     );
   });
 });

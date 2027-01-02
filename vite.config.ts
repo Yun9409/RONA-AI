@@ -105,6 +105,9 @@ export default defineConfig(() => {
             if (id.includes('/fflate/')) {
               return 'fflate-vendor';
             }
+            if (id.includes('/fengari/')) {
+              return 'fengari-lua-vendor';
+            }
             if (id.includes('/@rona/core-i18n/')) {
               return 'rona-core-i18n';
             }

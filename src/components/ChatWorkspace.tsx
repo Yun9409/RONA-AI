@@ -237,6 +237,7 @@ import {
   processRisuDisplayContent,
   type RisuStreamingContext,
 } from '../utils/risuRenderer';
+import { runRisuTriggers } from '../utils/risuTriggerEngine';
 import { parseMultiSelectIndices } from '../utils/risupCodec';
 import { isNativeAndroidApp } from '../utils/nativeBridge';
 import { useOverlayBackHandler } from '../utils/backNavigation';
@@ -678,6 +679,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [assetSearch, setAssetSearch] = useState('');
   const [previewAsset, setPreviewAsset] = useState<CharxAsset | null>(null);
   const [charxEnabled, setCharxEnabled] = useState(true);
+  const startedTriggerSessionsRef = useRef<Set<string>>(new Set());
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [refreshingModels, setRefreshingModels] = useState(false);
   const [llmStatusMsg, setLlmStatusMsg] = useState<string | null>(null);
@@ -1017,6 +1019,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     return [...presetRx, ...charRx, ...modRx];
   }, [activePreset, activeChar, charxEnabled, risuModBundle.regexScripts]);
 
+  const allTriggerScripts = useMemo(() => {
+    const charTriggers = charxEnabled ? activeChar?.triggerscripts || [] : [];
+    const modTriggers = risuModBundle.triggerscripts || [];
+    return [...charTriggers, ...modTriggers];
+  }, [activeChar, charxEnabled, risuModBundle.triggerscripts]);
+
+  const effectiveAllowCardScripts = Boolean(
+    activeSession?.allowCardScripts ?? activeChar?.allowCardScripts ?? false
+  );
+
   const mergedToggleValues = useMemo(() => {
     const map: Record<string, string> = {};
     if (activePreset?.toggleValues) {
@@ -1109,6 +1121,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           extraBackgroundHtml: risuModBundle.backgroundHTML,
           extraAssets: risuModBundle.assets,
           activeModuleNames: risuModBundle.enabledModuleNames,
+          allowCardScripts: effectiveAllowCardScripts,
         }
       );
       prevMsgText = cleanContent;
@@ -1133,7 +1146,50 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     risuModBundle.backgroundHTML,
     risuModBundle.assets,
     risuModBundle.enabledModuleNames,
+    effectiveAllowCardScripts,
   ]);
+
+  // Run RisuAI `start` lifecycle triggers once when opening a fresh untouched session
+  useEffect(() => {
+    if (!activeChar || !activeSession) return;
+    if (allTriggerScripts.length === 0) return;
+    if (startedTriggerSessionsRef.current.has(activeSession.id)) return;
+    if (activeSession.messages.length > 1) {
+      startedTriggerSessionsRef.current.add(activeSession.id);
+      return;
+    }
+    startedTriggerSessionsRef.current.add(activeSession.id);
+    const startRes = runRisuTriggers({
+      mode: 'start',
+      triggers: allTriggerScripts,
+      messages: activeSession.messages,
+      vars: {
+        ...activeChar.risuVars,
+        ...activeSession.scriptState,
+        ...mergedToggleValues,
+      },
+      charName: effectiveCharName,
+      userName: effectiveUserName,
+      card: activeChar,
+      assets: [...(activeChar.assets || []), ...risuModBundle.assets],
+      activeModuleNames: risuModBundle.enabledModuleNames,
+      personaDesc: activePersona?.description,
+      authorNote: activeSession.authorNote,
+    });
+    if (Object.keys(startRes.mutatedVars).length > 0 || startRes.messagesMutated) {
+      patchTargetSession(activeChar.id, activeSession.id, (sess) => ({
+        ...sess,
+        ...(startRes.messagesMutated ? { messages: startRes.messages as ChatMessage[] } : {}),
+        ...(Object.keys(startRes.mutatedVars).length > 0
+          ? { scriptState: { ...sess.scriptState, ...startRes.mutatedVars } }
+          : {}),
+      }));
+    }
+    if (startRes.alerts.length > 0) {
+      setImportNotice(startRes.alerts.map((a) => a.message).join(' · '));
+      setTimeout(() => setImportNotice(null), 4000);
+    }
+  }, [activeChar?.id, activeSession?.id, allTriggerScripts.length]);
 
   const linkedWorldview = useMemo(
     () =>
@@ -1823,6 +1879,56 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const raw = (ev.trigger || ev.btnAttr || '').trim();
     const label = ev.label.trim();
 
+    // 1) Execute RisuAI v1/v2 manual or Lua onButtonClick triggers when defined on card/modules
+    if (activeChar && activeSession && allTriggerScripts.length > 0) {
+      const trigRes = runRisuTriggers({
+        mode: 'manual',
+        buttonCode: raw || label,
+        triggers: allTriggerScripts,
+        messages,
+        vars: {
+          ...activeChar.risuVars,
+          ...activeSession.scriptState,
+          ...mergedToggleValues,
+        },
+        charName: effectiveCharName,
+        userName: effectiveUserName,
+        card: activeChar,
+        assets: [...(activeChar.assets || []), ...risuModBundle.assets],
+        activeModuleNames: risuModBundle.enabledModuleNames,
+        personaDesc: activePersona?.description,
+        authorNote: activeSession.authorNote,
+      });
+      const hasMutation =
+        Object.keys(trigRes.mutatedVars).length > 0 ||
+        trigRes.messagesMutated ||
+        trigRes.alerts.length > 0 ||
+        trigRes.errors.length > 0;
+      if (hasMutation) {
+        if (trigRes.messagesMutated) {
+          updateMessagesInActiveSession(
+            trigRes.messages as ChatMessage[],
+            Object.keys(trigRes.mutatedVars).length > 0 ? trigRes.mutatedVars : undefined
+          );
+        } else if (Object.keys(trigRes.mutatedVars).length > 0) {
+          updateActiveSession({
+            scriptState: {
+              ...activeSession.scriptState,
+              ...trigRes.mutatedVars,
+            },
+          });
+        }
+        if (trigRes.alerts.length > 0) {
+          setImportNotice(trigRes.alerts.map((a) => a.message).join(' · '));
+          setTimeout(() => setImportNotice(null), 4000);
+        } else if (trigRes.errors.length > 0) {
+          setImportNotice(`트리거 실행 제한: ${trigRes.errors[0]}`);
+          setTimeout(() => setImportNotice(null), 4500);
+        }
+        return;
+      }
+    }
+
     // Check if trigger sets a variable directly (e.g. "key=val" or "setvar::k::v")
     const varMatch = raw.match(/^(?:setvar::)?([a-zA-Z0-9_.-]+)\s*(?:::|=)\s*(.+)$/);
     if (varMatch && !raw.includes(' ')) {
@@ -1887,6 +1993,38 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       firstMessageDisabled: false,
       scriptState: activeChar.risuVars ? { ...activeChar.risuVars } : {},
     };
+    if (allTriggerScripts.length > 0) {
+      startedTriggerSessionsRef.current.add(created.id);
+      const startRes = runRisuTriggers({
+        mode: 'start',
+        triggers: allTriggerScripts,
+        messages: created.messages,
+        vars: {
+          ...created.scriptState,
+          ...mergedToggleValues,
+        },
+        charName: effectiveCharName,
+        userName: effectiveUserName,
+        card: activeChar,
+        assets: [...(activeChar.assets || []), ...risuModBundle.assets],
+        activeModuleNames: risuModBundle.enabledModuleNames,
+        personaDesc: activePersona?.description,
+        authorNote: created.authorNote,
+      });
+      if (startRes.messagesMutated) {
+        created.messages = startRes.messages as ChatMessage[];
+      }
+      if (Object.keys(startRes.mutatedVars).length > 0) {
+        created.scriptState = {
+          ...created.scriptState,
+          ...startRes.mutatedVars,
+        };
+      }
+      if (startRes.alerts.length > 0) {
+        setImportNotice(startRes.alerts.map((a) => a.message).join(' · '));
+        setTimeout(() => setImportNotice(null), 4000);
+      }
+    }
     onUpdateSessions(activeChar.id, [created, ...charSessions], created.id);
     setSessionsModalOpen(false);
     setImportNotice(`새 대화(${created.name})를 시작했습니다.`);
@@ -3024,6 +3162,38 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       }
 
       const nextMessages = [...historyToSend, assistantMsg];
+      let finalCommittedMessages: ChatMessage[] = nextMessages;
+      if (allTriggerScripts.length > 0) {
+        const outputTrigRes = runRisuTriggers({
+          mode: 'output',
+          triggers: allTriggerScripts,
+          messages: nextMessages,
+          vars: {
+            ...baseVarValues,
+            ...cleanMutatedVars,
+          },
+          charName: effectiveCharName,
+          userName: effectiveUserName,
+          card: activeChar,
+          assets: [...(activeChar.assets || []), ...risuModBundle.assets],
+          activeModuleNames: risuModBundle.enabledModuleNames,
+          personaDesc: activePersona?.description,
+          authorNote: activeSession?.authorNote,
+        });
+        for (const [k, v] of Object.entries(outputTrigRes.mutatedVars)) {
+          cleanMutatedVars[k] = v;
+        }
+        if (outputTrigRes.messagesMutated) {
+          finalCommittedMessages = outputTrigRes.messages as ChatMessage[];
+        }
+        if (outputTrigRes.alerts.length > 0) {
+          setImportNotice(outputTrigRes.alerts.map((a) => a.message).join(' · '));
+          setTimeout(() => setImportNotice(null), 4000);
+        } else if (outputTrigRes.errors.length > 0) {
+          setImportNotice(`트리거 실행 제한: ${outputTrigRes.errors[0]}`);
+          setTimeout(() => setImportNotice(null), 4500);
+        }
+      }
 
       // Auto-crystallize LTM every 3-5 turns in the background (atomic session patch prevents stale overwrite!)
       let ltmPendingChunk: ChatMessage[] | null = null;
@@ -3036,7 +3206,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         activeSession &&
         !ltmBusyRef.current
       ) {
-        const dialogMsgs = nextMessages.filter((m) => !m.disabled && m.role !== 'system');
+        const dialogMsgs = finalCommittedMessages.filter((m) => !m.disabled && m.role !== 'system');
         const baselineCount =
           activeSession.ltmLastSummarizedCount !== undefined
             ? activeSession.ltmLastSummarizedCount
@@ -3058,11 +3228,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         }
       }
 
+      const outputMutatedMsgs = finalCommittedMessages !== nextMessages;
       patchTargetSession(targetCharId, targetSessionId, (sess) => ({
         ...sess,
-        messages: sess.messages.some((m) => m.id === assistantId)
-          ? sess.messages
-          : [...sess.messages, assistantMsg],
+        messages: outputMutatedMsgs
+          ? finalCommittedMessages
+          : sess.messages.some((m) => m.id === assistantId)
+            ? sess.messages
+            : [...sess.messages, assistantMsg],
         ...(resolvedTurnEmotion ? { lastEmotion: resolvedTurnEmotion } : {}),
         ...(Object.keys(cleanMutatedVars).length > 0
           ? {
@@ -3482,13 +3655,53 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       timestamp: userTs,
     };
 
-    const nextHistory = [...messages, userMsg];
-    updateMessagesInActiveSession(nextHistory);
+    let nextHistory = [...messages, userMsg];
+    let inputScriptStatePatch: Record<string, string> | undefined;
+    let shouldAbortCompletion = false;
+    if (allTriggerScripts.length > 0) {
+      const inputTrigRes = runRisuTriggers({
+        mode: 'input',
+        triggers: allTriggerScripts,
+        messages: nextHistory,
+        vars: {
+          ...activeChar.risuVars,
+          ...activeSession?.scriptState,
+          ...mergedToggleValues,
+        },
+        charName: effectiveCharName,
+        userName: effectiveUserName,
+        card: activeChar,
+        assets: [...(activeChar.assets || []), ...risuModBundle.assets],
+        activeModuleNames: risuModBundle.enabledModuleNames,
+        personaDesc: activePersona?.description,
+        authorNote: activeSession?.authorNote,
+      });
+      if (inputTrigRes.messagesMutated) {
+        nextHistory = inputTrigRes.messages as ChatMessage[];
+      }
+      if (Object.keys(inputTrigRes.mutatedVars).length > 0) {
+        inputScriptStatePatch = inputTrigRes.mutatedVars;
+      }
+      if (inputTrigRes.alerts.length > 0) {
+        setImportNotice(inputTrigRes.alerts.map((a) => a.message).join(' · '));
+        setTimeout(() => setImportNotice(null), 4000);
+      } else if (inputTrigRes.errors.length > 0) {
+        setImportNotice(`트리거 실행 제한: ${inputTrigRes.errors[0]}`);
+        setTimeout(() => setImportNotice(null), 4500);
+      }
+      if (inputTrigRes.stopPromptSending) {
+        shouldAbortCompletion = true;
+      }
+    }
+    updateMessagesInActiveSession(nextHistory, inputScriptStatePatch);
     composerRef.current?.clear();
     setInputText('');
     setPendingChatImage(null);
     setPendingChatImageMeta(null);
     setPendingChatVisionAnalysis(null);
+    if (shouldAbortCompletion) {
+      return;
+    }
 
     if (!attachedForTurn && isDirectImageGenTriggerCommand(processedInput)) {
       const latestAssistant = [...messages]
@@ -5021,6 +5234,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   effectiveUserName={effectiveUserName}
                   effectiveCharName={effectiveCharName}
                   activeChar={activeChar}
+                  allowCardScripts={effectiveAllowCardScripts}
                   avatarSrc={msgResolvedAvatar?.src || undefined}
                   emotionDef={msgEmotionDef}
                   enableEmotionFx={emotionFxEnabled && !isUser && isLastMessage}
@@ -5889,6 +6103,32 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
                   <span>.risum/.charx 병합</span>
+                </button>
+              </div>
+
+              <div className="kora-glass-tile min-h-[44px] px-3 py-2 rounded-xl flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[12.5px] font-semibold text-[var(--kora-text)]">
+                    카드 커스텀 스크립트 허용 (격리 실행)
+                  </p>
+                  <p className="text-[12px] text-[var(--kora-text-muted)]">
+                    기본 꺼짐 · 켜면 격리된 프레임에서만 상태창 스크립트를 실행합니다
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={effectiveAllowCardScripts}
+                  onClick={() =>
+                    updateActiveSession({ allowCardScripts: !effectiveAllowCardScripts })
+                  }
+                  className={`min-h-[42px] px-3 rounded-xl text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    effectiveAllowCardScripts
+                      ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                      : 'bg-slate-500/15 text-[var(--kora-text-muted)]'
+                  }`}
+                >
+                  {effectiveAllowCardScripts ? '허용' : '차단'}
                 </button>
               </div>
             </div>

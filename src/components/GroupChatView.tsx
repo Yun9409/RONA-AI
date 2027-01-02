@@ -2755,6 +2755,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                                 extraBackgroundHtml: msgModBundle.backgroundHTML,
                                 extraAssets: msgModBundle.assets,
                                 activeModuleNames: msgModBundle.enabledModuleNames,
+                                allowCardScripts: Boolean(speakerCard?.allowCardScripts),
                               }
                             );
                             if (settings.renderRisuCustomUi !== false && processed.hasRichUiOrAssets) {
@@ -2766,6 +2767,7 @@ export const GroupChatView: React.FC<GroupChatViewProps> = ({
                                   chatTextColors={settings.chatTextColors}
                                   isUser={false}
                                   largePortrait={speakerCard?.largePortrait}
+                                  allowCardScripts={Boolean(speakerCard?.allowCardScripts)}
                                   chatFontSize={settings.chatFontSize ?? 15}
                                   chatLineHeight={settings.chatLineHeight ?? 1.65}
                                 />

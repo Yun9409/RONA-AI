@@ -906,6 +906,25 @@ export const CharacterConfigModal: React.FC<CharacterConfigModalProps> = ({
                     className="w-4 h-4 accent-[var(--kora-accent)] shrink-0"
                   />
                 </label>
+
+                <label className="kora-glass-tile flex items-center justify-between gap-3 p-3 rounded-xl cursor-pointer">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                      카드 커스텀 스크립트 허용 (격리 실행)
+                    </p>
+                    <p className="text-[12px] text-slate-500 dark:text-slate-400">
+                      신뢰하는 카드의 동적 상태창 스크립트를 격리된 프레임에서만 실행합니다
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(card.allowCardScripts)}
+                    onChange={(e) =>
+                      onUpdateCharacter({ ...card, allowCardScripts: e.target.checked })
+                    }
+                    className="w-4 h-4 accent-[var(--kora-accent)] shrink-0"
+                  />
+                </label>
               </div>
             </div>
           </CollapsibleBlock>

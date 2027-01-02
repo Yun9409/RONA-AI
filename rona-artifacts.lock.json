@@ -318,17 +318,17 @@
       ]
     },
     "rona-core-codecs": {
-      "version": "1.0.2",
-      "tag": "v1.0.2",
+      "version": "1.0.3",
+      "tag": "v1.0.3",
       "repo": "Yun9409/rona-core-codecs",
       "kind": "npm-tgz",
       "npmName": "@rona/core-codecs",
       "assets": [
         {
-          "name": "rona-core-codecs-1.0.2.tgz",
-          "url": "https://github.com/Yun9409/rona-core-codecs/releases/download/v1.0.2/rona-core-codecs-1.0.2.tgz",
-          "size": 67594,
-          "sha256": "a1a479c4a09c9d777c0983ef5899e96026e419b539e9df9eb4c17f864c81f5dc"
+          "name": "rona-core-codecs-1.0.3.tgz",
+          "url": "https://github.com/Yun9409/rona-core-codecs/releases/download/v1.0.3/rona-core-codecs-1.0.3.tgz",
+          "size": 72611,
+          "sha256": "c55f5e068f609486aa40c6a4a881b32d8f18edefce5dfcf105f5df36316b2df5"
         }
       ]
     },

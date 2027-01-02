@@ -80,6 +80,7 @@ const NAMESPACE_ITEMS: Array<{ id: SyncNamespace; label: string }> = [
   { id: 'presets', label: '프리셋 · 에이전트' },
   { id: 'galleryMeta', label: '갤러리 이미지' },
   { id: 'risuData', label: 'RisuAI 데이터' },
+  { id: 'companion', label: '동반자 모델 · 설정' },
 ];
 
 const SYNC_MODE_ITEMS: Array<{ id: RonaSyncMode; label: string }> = [
@@ -184,6 +185,7 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
   };
 
   const risuHubCount = state.counts.risuData ?? 0;
+  const companionHubCount = state.counts.companion ?? 0;
   const secretsEnabled = prefs.syncApiTokens !== false;
   const savedApiKeyLabels = summarizeSavedApiKeys(settings);
   const totalCount =
@@ -192,7 +194,8 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
     state.counts.ltm +
     state.counts.presets +
     state.counts.galleryMeta +
-    risuHubCount;
+    risuHubCount +
+    companionHubCount;
 
   const badgeText = !prefs.enabled
     ? '끔'
@@ -225,11 +228,25 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
       ? `RisuAI 동기화 항목 ${risuHubCount}건`
       : null;
 
+  const companionSummaryText = state.lastCompanionSummary
+    ? (() => {
+        const cs = state.lastCompanionSummary;
+        const failTotal = cs.failedPush + cs.failedPull;
+        const countTag = `허브 ${companionHubCount}건`;
+        if (failTotal > 0) {
+          return `동반자 (${countTag}): 송신 ${cs.pushed}건 · 수신 ${cs.pulled}건 (실패 ${failTotal}건${cs.failureReason ? `: ${cs.failureReason}` : ''})`;
+        }
+        return `동반자 (${countTag}): 송신 ${cs.pushed}건 · 수신 ${cs.pulled}건`;
+      })()
+    : prefs.namespaces.includes('companion') && companionHubCount > 0
+      ? `동반자 모델 · 설정 ${companionHubCount}건`
+      : null;
+
   const subtitleText = !prefs.enabled
     ? '꺼짐 · PC 로컬 허브 양방향 병합'
     : state.syncing
       ? state.progressText || '기기 간 데이터 병합 중...'
-      : `${state.connected ? '연결됨' : '대기 중'} · 총 ${totalCount}개 항목${risuHubCount > 0 ? ` (RisuAI ${risuHubCount}건)` : ''}${gallerySummaryText ? ` · ${gallerySummaryText}` : ''} · ${formatLastSynced(state.lastSyncedAt)}`;
+      : `${state.connected ? '연결됨' : '대기 중'} · 총 ${totalCount}개 항목${companionHubCount > 0 ? ` (동반자 ${companionHubCount}건)` : ''}${risuHubCount > 0 ? ` (RisuAI ${risuHubCount}건)` : ''}${gallerySummaryText ? ` · ${gallerySummaryText}` : ''} · ${formatLastSynced(state.lastSyncedAt)}`;
 
   return (
     <CollapsibleBlock
@@ -419,6 +436,19 @@ export const DataSyncSettingsCard: React.FC<DataSyncSettingsCardProps> = ({
                 }
               >
                 {risuSummaryText}
+              </div>
+            )}
+            {companionSummaryText && (
+              <div
+                data-testid="sync-companion-summary"
+                className={
+                  state.lastCompanionSummary &&
+                  state.lastCompanionSummary.failedPush + state.lastCompanionSummary.failedPull > 0
+                    ? 'text-amber-600 dark:text-amber-300 font-medium'
+                    : 'text-[var(--kora-accent-text)] font-medium'
+                }
+              >
+                {companionSummaryText}
               </div>
             )}
             {state.preSyncSnapshotCount > 0 && state.lastPreSyncSnapshotAt && (

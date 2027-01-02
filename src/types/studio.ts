@@ -623,6 +623,46 @@ export interface PresetToggle {
   description?: string;
 }
 
+export type RisuTriggerMode =
+  | 'start'
+  | 'manual'
+  | 'output'
+  | 'input'
+  | 'display'
+  | 'request';
+
+export interface RisuTriggerCondition {
+  type: string;
+  var?: string;
+  value?: string;
+  operator?: string;
+  type2?: string;
+  depth?: number;
+  match_type?: string;
+  [key: string]: unknown;
+}
+
+export interface RisuTriggerEffect {
+  type: string;
+  indent?: number;
+  var?: string;
+  value?: string;
+  valueType?: string;
+  operator?: string;
+  code?: string;
+  trigger?: string;
+  [key: string]: unknown;
+}
+
+export interface RisuTriggerScript {
+  id?: string;
+  comment: string;
+  type: RisuTriggerMode;
+  conditions: RisuTriggerCondition[];
+  effect: RisuTriggerEffect[];
+  lowLevelAccess?: boolean;
+}
+
 export interface RisuModule {
   id: string;
   name: string;
@@ -633,6 +673,7 @@ export interface RisuModule {
   enabledGlobally: boolean;
   lorebook: LorebookEntry[];
   regexScripts: RegexScript[];
+  triggerscripts?: RisuTriggerScript[];
   backgroundHTML: string;
   customModuleToggle?: string;
   toggles?: PresetToggle[];
@@ -673,6 +714,7 @@ export interface CharacterCard {
   lorebook: LorebookEntry[];
   loreSettings?: LorebookSettings;
   regexScripts: RegexScript[];
+  triggerscripts?: RisuTriggerScript[];
   assets: CharxAsset[];
   backgroundHTML?: string;
   risuVars?: Record<string, string>;
@@ -697,6 +739,8 @@ export interface CharacterCard {
   largePortrait?: boolean;
   removedQuotes?: boolean;
   hideAllImages?: boolean;
+  /** Allow isolated `<script>` execution inside `sandbox="allow-scripts"` iframe (default false). */
+  allowCardScripts?: boolean;
   maxHistoryMessages?: number;
   /** Optional linked shared worldview ID (used in Workshop & 1:1 Chat RAG) */
   worldviewId?: string;
@@ -963,6 +1007,8 @@ export interface ChatSession {
   /** Optional per-chat RisuAI module activation overrides */
   enabledModuleIds?: string[];
   disabledModuleIds?: string[];
+  /** Optional per-chat override for isolated `<script>` execution (default false). */
+  allowCardScripts?: boolean;
 }
 
 export type ChatColorPresetId =

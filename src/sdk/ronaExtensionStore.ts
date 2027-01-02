@@ -2108,3 +2108,193 @@ export async function ronaStorageSetBlob(
     tx.onerror = () => reject(tx.error || new Error('Storage setBlob failed'));
   });
 }
+
+// ==================== Companion / Module Storage Snapshot Helpers ====================
+
+export const COMPANION_MODULE_ID = 'rona-mod-companion';
+
+export function resolveCompanionPackId(): string {
+  try {
+    const installed = getInstalledRonaModules();
+    const fallbackPackId = resolveModulePackId(COMPANION_MODULE_ID);
+    const matched = installed.find(
+      (m) => m.moduleId === COMPANION_MODULE_ID || m.packId === fallbackPackId
+    );
+    return matched?.packId || fallbackPackId;
+  } catch {
+    return resolveModulePackId(COMPANION_MODULE_ID);
+  }
+}
+
+export interface RonaExtensionKvSnapshotEntry {
+  key: string;
+  value: unknown;
+  updatedAt: string;
+}
+
+export interface RonaExtensionBlobSnapshotEntry {
+  key: string;
+  bytes: Uint8Array;
+  mimeType: string;
+  byteLength: number;
+  updatedAt: string;
+}
+
+export interface RonaExtensionStorageSnapshot {
+  packId: string;
+  kv: Record<string, RonaExtensionKvSnapshotEntry>;
+  blobs: Record<string, RonaExtensionBlobSnapshotEntry>;
+}
+
+export interface RonaExtensionStorageApplyPatch {
+  setKv?: Record<string, unknown>;
+  removeKv?: string[];
+  setBlobs?: Record<string, { bytes: Uint8Array; mimeType: string }>;
+  clearBlobs?: string[];
+}
+
+/**
+ * Reads all KV and Binary Blob records for a given extension pack (defaults to `rona-mod-companion`).
+ * Used by PC↔Mobile bidirectional sync without coupling to or modifying the mini-app codebase.
+ */
+export async function readRonaExtensionStorageSnapshot(
+  packId?: string,
+  opts?: {
+    scope?: 'app' | 'shared';
+    keyPrefix?: string;
+    includeEmptyBlobs?: boolean;
+  }
+): Promise<RonaExtensionStorageSnapshot> {
+  const targetPackId = (packId && packId.trim()) || resolveCompanionPackId();
+  const ns = resolveStorageNamespace(targetPackId, opts?.scope);
+  const keyPrefix = opts?.keyPrefix || '';
+  const includeEmpty = Boolean(opts?.includeEmptyBlobs);
+  const db = await openRonaExtensionsDb();
+
+  const [rawKvList, rawBlobList] = await Promise.all([
+    new Promise<RonaKvRecord[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_KV, 'readonly');
+      const req = tx.objectStore(STORE_KV).index('by_ns').getAll(IDBKeyRange.only(ns));
+      req.onsuccess = () => resolve((req.result as RonaKvRecord[]) || []);
+      req.onerror = () => reject(req.error || new Error('Snapshot KV read failed'));
+    }),
+    new Promise<RonaBlobRecord[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_BLOBS, 'readonly');
+      const req = tx.objectStore(STORE_BLOBS).index('by_ns').getAll(IDBKeyRange.only(ns));
+      req.onsuccess = () => resolve((req.result as RonaBlobRecord[]) || []);
+      req.onerror = () => reject(req.error || new Error('Snapshot Blobs read failed'));
+    }),
+  ]);
+
+  const kv: Record<string, RonaExtensionKvSnapshotEntry> = {};
+  for (const rec of rawKvList) {
+    if (!rec || typeof rec.key !== 'string') continue;
+    if (keyPrefix && !rec.key.startsWith(keyPrefix)) continue;
+    kv[rec.key] = {
+      key: rec.key,
+      value: rec.value,
+      updatedAt: rec.updatedAt || '',
+    };
+  }
+
+  const blobs: Record<string, RonaExtensionBlobSnapshotEntry> = {};
+  for (const rec of rawBlobList) {
+    if (!rec || typeof rec.key !== 'string') continue;
+    if (keyPrefix && !rec.key.startsWith(keyPrefix)) continue;
+    const ab = await extractBlobRecordBuffer(rec);
+    const bytes = ab ? new Uint8Array(ab) : new Uint8Array(0);
+    if (!includeEmpty && bytes.byteLength === 0) continue;
+    const mimeType =
+      rec.mimeType ||
+      (typeof Blob !== 'undefined' && rec.dataBuffer instanceof Blob && rec.dataBuffer.type) ||
+      'application/octet-stream';
+    blobs[rec.key] = {
+      key: rec.key,
+      bytes,
+      mimeType,
+      byteLength: bytes.byteLength,
+      updatedAt: rec.updatedAt || '',
+    };
+  }
+
+  return {
+    packId: targetPackId,
+    kv,
+    blobs,
+  };
+}
+
+/**
+ * Applies KV updates/deletions and Binary Blob writes/0-byte reclamations into IndexedDB
+ * for a given extension pack (defaults to `rona-mod-companion`).
+ */
+export async function applyRonaExtensionStorageSnapshot(
+  patch: RonaExtensionStorageApplyPatch,
+  packId?: string,
+  opts?: { scope?: 'app' | 'shared' }
+): Promise<void> {
+  const hasKvSet = Boolean(patch.setKv && Object.keys(patch.setKv).length > 0);
+  const hasKvRemove = Boolean(patch.removeKv && patch.removeKv.length > 0);
+  const hasBlobSet = Boolean(patch.setBlobs && Object.keys(patch.setBlobs).length > 0);
+  const hasBlobClear = Boolean(patch.clearBlobs && patch.clearBlobs.length > 0);
+  if (!hasKvSet && !hasKvRemove && !hasBlobSet && !hasBlobClear) return;
+
+  const targetPackId = (packId && packId.trim()) || resolveCompanionPackId();
+  const ns = resolveStorageNamespace(targetPackId, opts?.scope);
+  const nowIso = new Date().toISOString();
+  const db = await openRonaExtensionsDb();
+
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_KV, STORE_BLOBS], 'readwrite');
+    const kvStore = tx.objectStore(STORE_KV);
+    const blobStore = tx.objectStore(STORE_BLOBS);
+
+    if (patch.setKv) {
+      for (const [key, value] of Object.entries(patch.setKv)) {
+        kvStore.put({
+          nsKey: `${ns}::${key}`,
+          namespace: ns,
+          key,
+          value,
+          updatedAt: nowIso,
+        } satisfies RonaKvRecord);
+      }
+    }
+    if (patch.removeKv) {
+      for (const key of patch.removeKv) {
+        kvStore.delete(`${ns}::${key}`);
+      }
+    }
+    if (patch.setBlobs) {
+      for (const [key, item] of Object.entries(patch.setBlobs)) {
+        const normalized = normalizeBlobWriteData(item.bytes);
+        blobStore.put({
+          nsKey: `${ns}::${key}`,
+          namespace: ns,
+          key,
+          mimeType: item.mimeType || 'application/octet-stream',
+          dataBuffer: normalized.dataBuffer,
+          byteLength: normalized.byteLength,
+          updatedAt: nowIso,
+        } satisfies RonaBlobRecord);
+      }
+    }
+    if (patch.clearBlobs) {
+      const empty = normalizeBlobWriteData(new Uint8Array(0));
+      for (const key of patch.clearBlobs) {
+        blobStore.put({
+          nsKey: `${ns}::${key}`,
+          namespace: ns,
+          key,
+          mimeType: 'application/octet-stream',
+          dataBuffer: empty.dataBuffer,
+          byteLength: 0,
+          updatedAt: nowIso,
+        } satisfies RonaBlobRecord);
+      }
+    }
+
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Snapshot apply failed'));
+  });
+}

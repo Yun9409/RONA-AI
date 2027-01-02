@@ -87,6 +87,7 @@ export interface ChatMessageRowProps {
   effectiveUserName: string;
   effectiveCharName: string;
   activeChar: CharacterCard | undefined;
+  allowCardScripts?: boolean;
   avatarSrc: string | undefined;
   emotionDef: EmotionDefinition | null;
   enableEmotionFx: boolean;
@@ -162,6 +163,7 @@ export function areChatMessageRowPropsEqual(
     prev.effectiveUserName !== next.effectiveUserName ||
     prev.effectiveCharName !== next.effectiveCharName ||
     prev.activeChar !== next.activeChar ||
+    Boolean(prev.allowCardScripts) !== Boolean(next.allowCardScripts) ||
     prev.avatarSrc !== next.avatarSrc ||
     prev.emotionDef !== next.emotionDef ||
     prev.enableEmotionFx !== next.enableEmotionFx ||
@@ -208,6 +210,7 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
     effectiveUserName,
     effectiveCharName,
     activeChar,
+    allowCardScripts = false,
     avatarSrc,
     emotionDef,
     enableEmotionFx,
@@ -797,6 +800,7 @@ export const ChatMessageRow: React.FC<ChatMessageRowProps> = React.memo(
                       chatTextColors={settings.chatTextColors}
                       isUser={isUser}
                       largePortrait={activeChar?.largePortrait}
+                      allowCardScripts={Boolean(allowCardScripts)}
                       chatFontSize={settings.chatFontSize ?? 15}
                       chatLineHeight={settings.chatLineHeight ?? 1.65}
                       onCardButtonClick={(ev) => actionsRef.current.onCardButtonClick(ev)}

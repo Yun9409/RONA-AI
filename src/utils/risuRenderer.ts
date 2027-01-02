@@ -198,6 +198,7 @@ export interface ExtendedDisplayExtraCtx {
   activeModuleNames?: string[];
   hypaMemoryText?: string;
   enableQuoteMarkup?: boolean;
+  allowCardScripts?: boolean;
 }
 
 export function processRisuDisplayContent(
@@ -305,7 +306,9 @@ export function processRisuDisplayContent(
     ...res,
     html: finalHtml,
     plainText: restoredPlainText,
-    backgroundHtml: res.backgroundHtml ? sanitizeRisuHtml(res.backgroundHtml) : '',
+    backgroundHtml: res.backgroundHtml
+      ? sanitizeRisuHtml(res.backgroundHtml, { allowScripts: Boolean(extraCtx?.allowCardScripts) })
+      : '',
     hasRichUiOrAssets: finalHasRichUi,
   };
 }

@@ -59,6 +59,13 @@ import {
 } from './visibilityPolling';
 import { idbGetValue, idbSetValue } from './studioPersistenceIdb';
 import {
+  applyRonaExtensionStorageSnapshot,
+  readRonaExtensionStorageSnapshot,
+  resolveCompanionPackId,
+  type RonaExtensionStorageApplyPatch,
+  type RonaExtensionStorageSnapshot,
+} from '../sdk/ronaExtensionStore';
+import {
   buildRisuSyncRecordId,
   createDefaultRisuStorageAdapter,
   detectAndRecordRisuLocalChanges,
@@ -79,6 +86,7 @@ export type SyncNamespace =
   | 'presets'
   | 'galleryMeta'
   | 'risuData'
+  | 'companion'
   | 'secrets';
 
 export const ALL_SYNC_NAMESPACES: readonly SyncNamespace[] = [
@@ -88,6 +96,7 @@ export const ALL_SYNC_NAMESPACES: readonly SyncNamespace[] = [
   'presets',
   'galleryMeta',
   'risuData',
+  'companion',
   'secrets',
 ];
 
@@ -149,6 +158,15 @@ export interface RonaSyncRisuSummary {
   failureReason: string | null;
 }
 
+export interface RonaSyncCompanionSummary {
+  pushed: number;
+  pulled: number;
+  failedPush: number;
+  failedPull: number;
+  localTotal: number;
+  failureReason: string | null;
+}
+
 export interface RonaSyncRuntimeState {
   connected: boolean;
   syncing: boolean;
@@ -162,6 +180,7 @@ export interface RonaSyncRuntimeState {
   counts: Record<SyncNamespace, number> & { blobs: number };
   lastGallerySummary: RonaSyncGallerySummary | null;
   lastRisuSummary: RonaSyncRisuSummary | null;
+  lastCompanionSummary: RonaSyncCompanionSummary | null;
 }
 
 export interface RonaPreSyncSnapshot {
@@ -257,6 +276,8 @@ const PRE_SYNC_SNAPSHOTS_IDB_KEY = 'rona_sync_pre_pull_snapshots_v1';
 const PENDING_QUEUE_IDB_KEY = 'rona_sync_pending_queue_v1';
 const RISU_LEDGER_KEY = 'rona_sync_risu_ledger_v1';
 const RISU_OPTIN_MIGRATED_KEY = 'rona_sync_risu_optin_migrated_v1';
+const COMPANION_LEDGER_KEY = 'rona_sync_companion_ledger_v1';
+const COMPANION_OPTIN_MIGRATED_KEY = 'rona_sync_companion_optin_migrated_v1';
 const SECRETS_OPTIN_MIGRATED_KEY = 'rona_sync_secrets_optin_migrated_v1';
 const SECRET_TIMESTAMPS_KEY = 'rona_secret_ts_v1';
 const SECRET_CLEARED_TIMESTAMPS_KEY = 'rona_secret_cleared_ts_v1';
@@ -755,6 +776,7 @@ const DEFAULT_COUNTS: RonaSyncRuntimeState['counts'] = {
   presets: 0,
   galleryMeta: 0,
   risuData: 0,
+  companion: 0,
   secrets: 0,
   blobs: 0,
 };
@@ -774,6 +796,7 @@ let runtimeState: RonaSyncRuntimeState = {
   counts: { ...DEFAULT_COUNTS },
   lastGallerySummary: null,
   lastRisuSummary: null,
+  lastCompanionSummary: null,
 };
 
 const stateListeners = new Set<(st: RonaSyncRuntimeState) => void>();
@@ -891,6 +914,20 @@ export function loadRonaSyncPrefs(): RonaSyncPrefs {
         /* 무시 */
       }
     }
+    if (
+      Array.isArray(parsed.namespaces) &&
+      namespaces.length > 0 &&
+      !namespaces.includes('companion') &&
+      localStorage.getItem(COMPANION_OPTIN_MIGRATED_KEY) !== '1'
+    ) {
+      namespaces.push('companion');
+      mutatedPrefs = true;
+      try {
+        localStorage.setItem(COMPANION_OPTIN_MIGRATED_KEY, '1');
+      } catch {
+        /* 무시 */
+      }
+    }
     const syncApiTokens =
       typeof parsed.syncApiTokens === 'boolean' ? parsed.syncApiTokens : true;
     if (
@@ -967,6 +1004,7 @@ export function saveRonaSyncPrefs(patch: Partial<RonaSyncPrefs>): RonaSyncPrefs 
     localStorage.setItem(PREFS_KEY, JSON.stringify(next));
     if (Array.isArray(patch.namespaces)) {
       localStorage.setItem(RISU_OPTIN_MIGRATED_KEY, '1');
+      localStorage.setItem(COMPANION_OPTIN_MIGRATED_KEY, '1');
     }
     if (typeof patch.syncApiTokens === 'boolean' || Array.isArray(patch.namespaces)) {
       localStorage.setItem(SECRETS_OPTIN_MIGRATED_KEY, '1');
@@ -2032,6 +2070,7 @@ function countLocalEntitiesByNamespace(snap: RonaLocalSyncSnapshot): Record<Sync
     presets: presetCount,
     galleryMeta: 0,
     risuData: 0,
+    companion: 0,
     secrets: secretEntryCount,
   };
 }
@@ -2811,6 +2850,1205 @@ export async function syncRisuDataWithHub(
     localTotal: currentLocalList.length,
     failureReason: failureReasons.length > 0 ? failureReasons.join(', ') : null,
     dbUpdated,
+    tombstonesMutated,
+  };
+}
+
+// ───────────── 동반자(Companion) 모델 · 런타임 · 설정 양방향 Blob 동기화 ─────────────
+
+export interface CompanionStorageSyncAdapter {
+  readSnapshot: () => Promise<RonaExtensionStorageSnapshot>;
+  applyPatch: (patch: RonaExtensionStorageApplyPatch) => Promise<void>;
+}
+
+export interface CompanionLedgerEntry {
+  hash: string;
+  updatedAt: number;
+  deletedAt?: number;
+}
+
+interface CompanionBlobRefEntry {
+  ref: string;
+  mimeType: string;
+  byteLength: number;
+}
+
+interface CompanionAvatarPackPayload {
+  kind: 'companionAvatarPack';
+  pack: Record<string, unknown>;
+  blobs: Record<string, CompanionBlobRefEntry>;
+  updatedAt: number;
+}
+
+interface CompanionLocalCharPayload {
+  kind: 'companionLocalChar';
+  character: Record<string, unknown>;
+  blobs: Record<string, CompanionBlobRefEntry>;
+  updatedAt: number;
+}
+
+interface CompanionRuntimePayload {
+  kind: 'companionRuntime';
+  metaKey: 'companion:meta:cubism-core' | 'companion:meta:spine-runtime';
+  blobKey: 'companion:blob:cubism-core' | 'companion:blob:spine-runtime';
+  meta: Record<string, unknown>;
+  blobRef: string;
+  mimeType: string;
+  byteLength: number;
+  updatedAt: number;
+}
+
+interface CompanionKvPayload {
+  kind: 'companionKv';
+  kvKey: string;
+  value: unknown;
+  updatedAt: number;
+}
+
+type CompanionSyncPayload =
+  | CompanionAvatarPackPayload
+  | CompanionLocalCharPayload
+  | CompanionRuntimePayload
+  | CompanionKvPayload;
+
+const COMPANION_KEY_AVATARS_INDEX = 'companion:avatars:index';
+const COMPANION_KEY_LOCAL_CHARACTERS = 'companion:characters:local';
+const COMPANION_KEY_SETTINGS = 'companion:settings';
+const COMPANION_KEY_ACTIVE_STATE = 'companion:active:state';
+const COMPANION_KEY_BLOB_MANIFEST = 'companion:blob:manifest';
+const COMPANION_KEY_BLOB_SEQ = 'companion:blob:seq';
+const COMPANION_KEY_BLOB_FREELIST = 'companion:blob:freelist';
+const COMPANION_KEY_CUBISM_META = 'companion:meta:cubism-core';
+const COMPANION_KEY_CUBISM_BLOB = 'companion:blob:cubism-core';
+const COMPANION_KEY_SPINE_META = 'companion:meta:spine-runtime';
+const COMPANION_KEY_SPINE_BLOB = 'companion:blob:spine-runtime';
+const COMPANION_KEY_AVATAR_META_PREFIX = 'companion:avatar:meta:';
+const COMPANION_KEY_CHAT_PREFIX = 'companion:chat:history:';
+const COMPANION_BLOB_ITEM_PREFIX = 'companion:blob:item:';
+
+function loadCompanionLedger(): Record<string, CompanionLedgerEntry> {
+  try {
+    const raw = localStorage.getItem(COMPANION_LEDGER_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, CompanionLedgerEntry>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCompanionLedger(ledger: Record<string, CompanionLedgerEntry>): void {
+  try {
+    localStorage.setItem(COMPANION_LEDGER_KEY, JSON.stringify(ledger));
+  } catch {
+    /* 무시 */
+  }
+}
+
+export function createDefaultCompanionStorageAdapter(): CompanionStorageSyncAdapter {
+  return {
+    readSnapshot: () =>
+      readRonaExtensionStorageSnapshot(resolveCompanionPackId(), {
+        keyPrefix: 'companion:',
+      }),
+    applyPatch: (patch) => applyRonaExtensionStorageSnapshot(patch, resolveCompanionPackId()),
+  };
+}
+
+function makeCompanionBlobToken(sha256: string, mimeType: string): string {
+  const cleanMime = (mimeType || 'application/octet-stream').split(';')[0]?.trim() || 'application/octet-stream';
+  return `${INLINE_BLOB_TOKEN_PREFIX}${sha256.toLowerCase()}:${cleanMime}`;
+}
+
+function parseCompanionBlobToken(raw: unknown): { sha256: string; mimeType: string } | null {
+  if (typeof raw !== 'string') return null;
+  const m = /^__rona_blob__:([a-f0-9]{64})(?::(.+))?$/i.exec(raw.trim());
+  if (!m) return null;
+  return {
+    sha256: m[1].toLowerCase(),
+    mimeType: (m[2] || 'application/octet-stream').trim() || 'application/octet-stream',
+  };
+}
+
+function parseCompanionTimestampMs(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return Math.round(value);
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed > 0) return Math.round(parsed);
+  }
+  return 0;
+}
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return Boolean(v && typeof v === 'object' && !Array.isArray(v));
+}
+
+function collectPackBlobKeys(pack: Record<string, unknown>): Array<{ key: string; ownerType: string }> {
+  const out: Array<{ key: string; ownerType: string }> = [];
+  if (typeof pack.archiveBlobKey === 'string' && pack.archiveBlobKey.trim()) {
+    out.push({ key: pack.archiveBlobKey.trim(), ownerType: 'avatar-archive' });
+  }
+  if (typeof pack.thumbnailBlobKey === 'string' && pack.thumbnailBlobKey.trim()) {
+    out.push({ key: pack.thumbnailBlobKey.trim(), ownerType: 'avatar-thumb' });
+  }
+  if (isPlainRecord(pack.expressions)) {
+    for (const expr of Object.values(pack.expressions)) {
+      if (isPlainRecord(expr) && typeof expr.blobKey === 'string' && expr.blobKey.trim()) {
+        out.push({ key: expr.blobKey.trim(), ownerType: 'avatar-expression' });
+      }
+    }
+  }
+  return out;
+}
+
+function rewritePackBlobKeys(
+  pack: Record<string, unknown>,
+  remap: Map<string, string>
+): Record<string, unknown> {
+  if (remap.size === 0) return { ...pack };
+  const next: Record<string, unknown> = { ...pack };
+  if (typeof next.archiveBlobKey === 'string' && remap.has(next.archiveBlobKey)) {
+    next.archiveBlobKey = remap.get(next.archiveBlobKey);
+  }
+  if (typeof next.thumbnailBlobKey === 'string' && remap.has(next.thumbnailBlobKey)) {
+    next.thumbnailBlobKey = remap.get(next.thumbnailBlobKey);
+  }
+  if (isPlainRecord(next.expressions)) {
+    const nextExprs: Record<string, unknown> = {};
+    for (const [mood, expr] of Object.entries(next.expressions)) {
+      if (isPlainRecord(expr) && typeof expr.blobKey === 'string' && remap.has(expr.blobKey)) {
+        nextExprs[mood] = { ...expr, blobKey: remap.get(expr.blobKey) };
+      } else {
+        nextExprs[mood] = expr;
+      }
+    }
+    next.expressions = nextExprs;
+  }
+  return next;
+}
+
+function isSyncableDirectCompanionKvKey(key: string): boolean {
+  return (
+    key === COMPANION_KEY_SETTINGS ||
+    key === COMPANION_KEY_ACTIVE_STATE ||
+    key.startsWith(COMPANION_KEY_AVATAR_META_PREFIX) ||
+    key.startsWith(COMPANION_KEY_CHAT_PREFIX)
+  );
+}
+
+function isValidCompanionPayload(v: unknown): v is CompanionSyncPayload {
+  if (!isPlainRecord(v)) return false;
+  if (v.kind === 'companionAvatarPack') {
+    return isPlainRecord(v.pack) && typeof v.pack.id === 'string' && isPlainRecord(v.blobs);
+  }
+  if (v.kind === 'companionLocalChar') {
+    return isPlainRecord(v.character) && typeof v.character.id === 'string' && isPlainRecord(v.blobs);
+  }
+  if (v.kind === 'companionRuntime') {
+    return (
+      (v.metaKey === COMPANION_KEY_CUBISM_META || v.metaKey === COMPANION_KEY_SPINE_META) &&
+      (v.blobKey === COMPANION_KEY_CUBISM_BLOB || v.blobKey === COMPANION_KEY_SPINE_BLOB) &&
+      isPlainRecord(v.meta) &&
+      typeof v.blobRef === 'string'
+    );
+  }
+  if (v.kind === 'companionKv') {
+    return typeof v.kvKey === 'string' && isSyncableDirectCompanionKvKey(v.kvKey);
+  }
+  return false;
+}
+
+function computeMaxBlobItemSeq(keys: Iterable<string>, currentSeq: number): number {
+  let maxSeq = Number.isFinite(currentSeq) && currentSeq > 0 ? Math.floor(currentSeq) : 0;
+  for (const key of keys) {
+    if (!key.startsWith(COMPANION_BLOB_ITEM_PREFIX)) continue;
+    const n = Number(key.slice(COMPANION_BLOB_ITEM_PREFIX.length));
+    if (Number.isInteger(n) && n > maxSeq) maxSeq = n;
+  }
+  return maxSeq;
+}
+
+export async function syncCompanionDataWithHub(
+  settings: PcConnSettings,
+  deviceId: string,
+  pulledCompanionRecords: SyncRecord[],
+  tombstones: Record<string, SyncTombstoneEntry>,
+  syncedHashes: Record<string, SyncedHashEntry>,
+  opts?: {
+    pullOnly?: boolean;
+    pushOnly?: boolean;
+    forceFullPull?: boolean;
+    retryFailed?: boolean;
+    preStatusCompanionCount?: number;
+    now?: number;
+    adapter?: CompanionStorageSyncAdapter;
+    ledgerStorage?: {
+      load: () => Record<string, CompanionLedgerEntry>;
+      save: (l: Record<string, CompanionLedgerEntry>) => void;
+    };
+    onProgress?: (text: string) => void;
+  }
+): Promise<RonaSyncCompanionSummary & { tombstonesMutated: boolean }> {
+  const adapter = opts?.adapter ?? createDefaultCompanionStorageAdapter();
+  const now = opts?.now ?? Date.now();
+  const ledger = opts?.ledgerStorage ? opts.ledgerStorage.load() : loadCompanionLedger();
+  let ledgerDirty = false;
+  let tombstonesMutated = false;
+  let pushed = 0;
+  let pulled = 0;
+  let failedPush = 0;
+  let failedPull = 0;
+  const failureReasons: string[] = [];
+  const pushReason = (r: string) => {
+    if (r && !failureReasons.includes(r) && failureReasons.length < 3) {
+      failureReasons.push(r);
+    }
+  };
+
+  let snap = await adapter.readSnapshot().catch(
+    (): RonaExtensionStorageSnapshot => ({
+      packId: resolveCompanionPackId(),
+      kv: {},
+      blobs: {},
+    })
+  );
+
+  // Compute local blob SHA-256 index for deduplication & collision detection
+  const localBlobShaByKey = new Map<string, string>();
+  const localBlobKeyBySha = new Map<string, string>();
+  const recomputeLocalBlobHashes = async (curSnap: RonaExtensionStorageSnapshot) => {
+    localBlobShaByKey.clear();
+    localBlobKeyBySha.clear();
+    for (const [bKey, entry] of Object.entries(curSnap.blobs)) {
+      if (!entry || entry.bytes.byteLength === 0) continue;
+      const sha = await sha256Hex(entry.bytes);
+      localBlobShaByKey.set(bKey, sha);
+      if (!localBlobKeyBySha.has(sha)) localBlobKeyBySha.set(sha, bKey);
+    }
+  };
+  await recomputeLocalBlobHashes(snap);
+
+  const countCurrentLocalRecords = (curSnap: RonaExtensionStorageSnapshot): number => {
+    let count = 0;
+    const packs = Array.isArray(curSnap.kv[COMPANION_KEY_AVATARS_INDEX]?.value)
+      ? (curSnap.kv[COMPANION_KEY_AVATARS_INDEX].value as unknown[]).filter(
+          (p) => isPlainRecord(p) && typeof p.id === 'string'
+        )
+      : [];
+    count += packs.length;
+    const chars = Array.isArray(curSnap.kv[COMPANION_KEY_LOCAL_CHARACTERS]?.value)
+      ? (curSnap.kv[COMPANION_KEY_LOCAL_CHARACTERS].value as unknown[]).filter(
+          (c) => isPlainRecord(c) && typeof c.id === 'string'
+        )
+      : [];
+    count += chars.length;
+    if (isPlainRecord(curSnap.kv[COMPANION_KEY_CUBISM_META]?.value) && curSnap.blobs[COMPANION_KEY_CUBISM_BLOB]) {
+      count += 1;
+    }
+    if (isPlainRecord(curSnap.kv[COMPANION_KEY_SPINE_META]?.value) && curSnap.blobs[COMPANION_KEY_SPINE_BLOB]) {
+      count += 1;
+    }
+    for (const k of Object.keys(curSnap.kv)) {
+      if (isSyncableDirectCompanionKvKey(k)) count += 1;
+    }
+    return count;
+  };
+
+  const initialLocalCount = countCurrentLocalRecords(snap);
+  const hubById = new Map<string, SyncRecord>();
+  const ingestHub = (list: SyncRecord[]) => {
+    for (const r of list) {
+      if (!r || r.namespace !== 'companion' || !r.id) continue;
+      const prev = hubById.get(r.id);
+      if (!prev || (r.cursor || 0) >= (prev.cursor || 0)) {
+        hubById.set(r.id, r);
+      }
+    }
+  };
+  ingestHub(pulledCompanionRecords);
+
+  const preHubCount = opts?.preStatusCompanionCount ?? -1;
+  const needReconcilePull =
+    !opts?.pushOnly &&
+    (Boolean(opts?.forceFullPull) ||
+      Boolean(opts?.retryFailed) ||
+      (preHubCount >= 0 && preHubCount !== initialLocalCount) ||
+      (preHubCount > 0 && pulledCompanionRecords.length === 0));
+
+  if (needReconcilePull) {
+    const recRes = await syncFetch(settings, '/api/sync/pull', {
+      method: 'POST',
+      stageLabel: '동반자 모델 보정',
+      body: JSON.stringify({ sinceCursor: 0, namespaces: ['companion'] }),
+    }).catch(() => null);
+    if (recRes && recRes.ok) {
+      const recJson = (await recRes.json()) as { records?: SyncRecord[] };
+      if (Array.isArray(recJson.records)) {
+        ingestHub(recJson.records);
+      }
+    }
+  }
+
+  const reassertTombstones: SyncPushChange[] = [];
+
+  // 1) Pull remote -> local (LWW + content-addressed blob restoration + tombstone cleanup)
+  if (!opts?.pushOnly && hubById.size > 0) {
+    const localPacks: Record<string, unknown>[] = Array.isArray(snap.kv[COMPANION_KEY_AVATARS_INDEX]?.value)
+      ? (snap.kv[COMPANION_KEY_AVATARS_INDEX].value as unknown[]).filter(
+          (p): p is Record<string, unknown> => isPlainRecord(p) && typeof p.id === 'string'
+        ).map((p) => ({ ...p }))
+      : [];
+    const localChars: Record<string, unknown>[] = Array.isArray(snap.kv[COMPANION_KEY_LOCAL_CHARACTERS]?.value)
+      ? (snap.kv[COMPANION_KEY_LOCAL_CHARACTERS].value as unknown[]).filter(
+          (c): c is Record<string, unknown> => isPlainRecord(c) && typeof c.id === 'string'
+        ).map((c) => ({ ...c }))
+      : [];
+    const manifest: Record<string, Record<string, unknown>> = isPlainRecord(
+      snap.kv[COMPANION_KEY_BLOB_MANIFEST]?.value
+    )
+      ? { ...(snap.kv[COMPANION_KEY_BLOB_MANIFEST].value as Record<string, Record<string, unknown>>) }
+      : {};
+    let blobSeq = computeMaxBlobItemSeq(
+      [...Object.keys(snap.blobs), ...Object.keys(manifest)],
+      Number(snap.kv[COMPANION_KEY_BLOB_SEQ]?.value ?? 0)
+    );
+    const freelistSet = new Set<string>(
+      Array.isArray(snap.kv[COMPANION_KEY_BLOB_FREELIST]?.value)
+        ? (snap.kv[COMPANION_KEY_BLOB_FREELIST].value as unknown[]).filter(
+            (k): k is string => typeof k === 'string' && k.startsWith(COMPANION_BLOB_ITEM_PREFIX)
+          )
+        : []
+    );
+
+    const setKv: Record<string, unknown> = {};
+    const removeKvSet = new Set<string>();
+    const setBlobs: Record<string, { bytes: Uint8Array; mimeType: string }> = {};
+    const clearBlobsSet = new Set<string>();
+    let packsMutated = false;
+    let charsMutated = false;
+    let manifestMutated = false;
+    let activeStateRemovedAvatarIds: Set<string> | null = null;
+
+    // Track blob keys claimed by OTHER packs/chars to detect cross-device `item:N` collisions
+    const buildClaimedOwnerMap = (): Map<string, string> => {
+      const owners = new Map<string, string>();
+      for (const p of localPacks) {
+        const pid = String(p.id);
+        for (const { key } of collectPackBlobKeys(p)) owners.set(key, `avatar:${pid}`);
+      }
+      for (const c of localChars) {
+        const cid = String(c.id);
+        if (typeof c.portraitBlobKey === 'string' && c.portraitBlobKey.trim()) {
+          owners.set(c.portraitBlobKey.trim(), `localChar:${cid}`);
+        }
+      }
+      return owners;
+    };
+
+    const allocateFreshItemKey = (): string => {
+      blobSeq += 1;
+      const k = `${COMPANION_BLOB_ITEM_PREFIX}${blobSeq}`;
+      freelistSet.delete(k);
+      return k;
+    };
+
+    const resolveOrDownloadBlob = async (
+      preferredKey: string,
+      ownerRecordId: string,
+      sha256: string,
+      mimeType: string,
+      ownerMeta: { ownerType: string; ownerId: string }
+    ): Promise<{ ok: true; finalKey: string; bytes: Uint8Array; mimeType: string } | { ok: false; reason: string }> => {
+      const claimedOwners = buildClaimedOwnerMap();
+      const existingOwner = claimedOwners.get(preferredKey);
+      const localShaAtPreferred = localBlobShaByKey.get(preferredKey);
+      let targetKey = preferredKey;
+
+      if (
+        preferredKey.startsWith(COMPANION_BLOB_ITEM_PREFIX) &&
+        existingOwner &&
+        existingOwner !== ownerRecordId &&
+        localShaAtPreferred &&
+        localShaAtPreferred !== sha256
+      ) {
+        targetKey = allocateFreshItemKey();
+      }
+
+      // 1) Already byte-identical at targetKey? Zero download!
+      if (localBlobShaByKey.get(targetKey) === sha256 && snap.blobs[targetKey]) {
+        const existingBytes = snap.blobs[targetKey].bytes;
+        const resolvedMime = snap.blobs[targetKey].mimeType || mimeType;
+        manifest[targetKey] = {
+          blobKey: targetKey,
+          byteLength: existingBytes.byteLength,
+          mimeType: resolvedMime,
+          ownerType: ownerMeta.ownerType,
+          ownerId: ownerMeta.ownerId,
+          updatedAt: new Date(now).toISOString(),
+        };
+        freelistSet.delete(targetKey);
+        manifestMutated = true;
+        return { ok: true, finalKey: targetKey, bytes: existingBytes, mimeType: resolvedMime };
+      }
+
+      // 2) Byte-identical blob already exists locally under another key? Copy locally without network!
+      const localReuseKey = localBlobKeyBySha.get(sha256);
+      if (localReuseKey && snap.blobs[localReuseKey]) {
+        const reuseBytes = snap.blobs[localReuseKey].bytes.slice();
+        const resolvedMime = mimeType || snap.blobs[localReuseKey].mimeType;
+        setBlobs[targetKey] = { bytes: reuseBytes, mimeType: resolvedMime };
+        clearBlobsSet.delete(targetKey);
+        localBlobShaByKey.set(targetKey, sha256);
+        snap.blobs[targetKey] = {
+          key: targetKey,
+          bytes: reuseBytes,
+          mimeType: resolvedMime,
+          byteLength: reuseBytes.byteLength,
+          updatedAt: new Date(now).toISOString(),
+        };
+        manifest[targetKey] = {
+          blobKey: targetKey,
+          byteLength: reuseBytes.byteLength,
+          mimeType: resolvedMime,
+          ownerType: ownerMeta.ownerType,
+          ownerId: ownerMeta.ownerId,
+          updatedAt: new Date(now).toISOString(),
+        };
+        blobSeq = computeMaxBlobItemSeq([targetKey], blobSeq);
+        freelistSet.delete(targetKey);
+        manifestMutated = true;
+        return { ok: true, finalKey: targetKey, bytes: reuseBytes, mimeType: resolvedMime };
+      }
+
+      // 3) Download missing blob from hub
+      const dl = await downloadBlobAsBytesDetailed(settings, sha256);
+      if (!dl.ok) return dl;
+      const resolvedMime = mimeType || dl.mimeType;
+      setBlobs[targetKey] = { bytes: dl.bytes, mimeType: resolvedMime };
+      clearBlobsSet.delete(targetKey);
+      localBlobShaByKey.set(targetKey, sha256);
+      if (!localBlobKeyBySha.has(sha256)) localBlobKeyBySha.set(sha256, targetKey);
+      snap.blobs[targetKey] = {
+        key: targetKey,
+        bytes: dl.bytes,
+        mimeType: resolvedMime,
+        byteLength: dl.bytes.byteLength,
+        updatedAt: new Date(now).toISOString(),
+      };
+      manifest[targetKey] = {
+        blobKey: targetKey,
+        byteLength: dl.bytes.byteLength,
+        mimeType: resolvedMime,
+        ownerType: ownerMeta.ownerType,
+        ownerId: ownerMeta.ownerId,
+        updatedAt: new Date(now).toISOString(),
+      };
+      blobSeq = computeMaxBlobItemSeq([targetKey], blobSeq);
+      freelistSet.delete(targetKey);
+      manifestMutated = true;
+      return { ok: true, finalKey: targetKey, bytes: dl.bytes, mimeType: resolvedMime };
+    };
+
+    const remoteRecords = Array.from(hubById.values());
+    for (let i = 0; i < remoteRecords.length; i += 1) {
+      const rec = remoteRecords[i];
+      const recKey = `companion:${rec.id}`;
+      const isDeleted = rec.deleted === true || (typeof rec.deletedAt === 'number' && rec.deletedAt > 0);
+      const remoteTs =
+        typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) && rec.updatedAt > 0
+          ? Math.round(rec.updatedAt)
+          : 0;
+
+      if (isDeleted) {
+        const delTs =
+          typeof rec.deletedAt === 'number' && Number.isFinite(rec.deletedAt) && rec.deletedAt > 0
+            ? Math.round(rec.deletedAt)
+            : remoteTs || now;
+
+        if (rec.id.startsWith('avatar:')) {
+          const packId = rec.id.slice('avatar:'.length);
+          const idx = localPacks.findIndex((p) => String(p.id) === packId);
+          if (idx >= 0) {
+            const localTs = Math.max(
+              parseCompanionTimestampMs(localPacks[idx].updatedAt),
+              parseCompanionTimestampMs(localPacks[idx].createdAt),
+              ledger[rec.id]?.updatedAt || 0
+            );
+            if (localTs > delTs) {
+              continue;
+            }
+            const removed = localPacks.splice(idx, 1)[0];
+            packsMutated = true;
+            for (const { key } of collectPackBlobKeys(removed)) {
+              clearBlobsSet.add(key);
+              delete manifest[key];
+              if (key.startsWith(COMPANION_BLOB_ITEM_PREFIX)) freelistSet.add(key);
+              manifestMutated = true;
+            }
+            for (const kvKey of Object.keys(snap.kv)) {
+              if (kvKey === `${COMPANION_KEY_AVATAR_META_PREFIX}${packId}` || kvKey.startsWith(`${COMPANION_KEY_AVATAR_META_PREFIX}${packId}:`)) {
+                removeKvSet.add(kvKey);
+              }
+            }
+            if (!activeStateRemovedAvatarIds) activeStateRemovedAvatarIds = new Set<string>();
+            activeStateRemovedAvatarIds.add(packId);
+            pulled += 1;
+          }
+        } else if (rec.id.startsWith('localChar:')) {
+          const charId = rec.id.slice('localChar:'.length);
+          const idx = localChars.findIndex((c) => String(c.id) === charId);
+          if (idx >= 0) {
+            const localTs = Math.max(
+              parseCompanionTimestampMs(localChars[idx].updatedAt),
+              parseCompanionTimestampMs(localChars[idx].createdAt),
+              ledger[rec.id]?.updatedAt || 0
+            );
+            if (localTs > delTs) {
+              continue;
+            }
+            const removed = localChars.splice(idx, 1)[0];
+            charsMutated = true;
+            if (typeof removed.portraitBlobKey === 'string' && removed.portraitBlobKey.trim()) {
+              const pKey = removed.portraitBlobKey.trim();
+              clearBlobsSet.add(pKey);
+              delete manifest[pKey];
+              if (pKey.startsWith(COMPANION_BLOB_ITEM_PREFIX)) freelistSet.add(pKey);
+              manifestMutated = true;
+            }
+            removeKvSet.add(`${COMPANION_KEY_CHAT_PREFIX}${charId}`);
+            pulled += 1;
+          }
+        } else if (rec.id === 'runtime:cubism-core' || rec.id === 'runtime:spine-runtime') {
+          const metaKey = rec.id === 'runtime:cubism-core' ? COMPANION_KEY_CUBISM_META : COMPANION_KEY_SPINE_META;
+          const blobKey = rec.id === 'runtime:cubism-core' ? COMPANION_KEY_CUBISM_BLOB : COMPANION_KEY_SPINE_BLOB;
+          const existingMeta = snap.kv[metaKey]?.value;
+          const localTs = isPlainRecord(existingMeta)
+            ? Math.max(parseCompanionTimestampMs(existingMeta.installedAt), ledger[rec.id]?.updatedAt || 0)
+            : ledger[rec.id]?.updatedAt || 0;
+          if (existingMeta && localTs > delTs) continue;
+          if (existingMeta || snap.blobs[blobKey]) {
+            removeKvSet.add(metaKey);
+            clearBlobsSet.add(blobKey);
+            delete manifest[blobKey];
+            manifestMutated = true;
+            pulled += 1;
+          }
+        } else if (rec.id.startsWith('kv:')) {
+          const kvKey = rec.id.slice('kv:'.length);
+          if (isSyncableDirectCompanionKvKey(kvKey) && snap.kv[kvKey]) {
+            const localTs = Math.max(
+              parseCompanionTimestampMs(snap.kv[kvKey].updatedAt),
+              ledger[rec.id]?.updatedAt || 0
+            );
+            if (localTs > delTs) continue;
+            removeKvSet.add(kvKey);
+            pulled += 1;
+          }
+        }
+
+        const prevTomb = tombstones[recKey];
+        if (!prevTomb || delTs > prevTomb.deletedAt) {
+          tombstones[recKey] = { deleted: true, deletedAt: delTs };
+          tombstonesMutated = true;
+        }
+        ledger[rec.id] = { hash: '', updatedAt: delTs, deletedAt: delTs };
+        ledgerDirty = true;
+        delete syncedHashes[recKey];
+        continue;
+      }
+
+      if (!isValidCompanionPayload(rec.payload)) continue;
+      const payload = rec.payload;
+
+      const localTomb = tombstones[recKey];
+      if (localTomb?.deleted && remoteTs <= localTomb.deletedAt) {
+        if (!opts?.pullOnly) {
+          reassertTombstones.push({
+            id: rec.id,
+            namespace: 'companion',
+            updatedAt: localTomb.deletedAt,
+            deleted: true,
+            deletedAt: localTomb.deletedAt,
+          });
+        }
+        continue;
+      }
+
+      opts?.onProgress?.(`동반자 모델 · 설정 수신 중 (${i + 1}/${remoteRecords.length})...`);
+
+      if (payload.kind === 'companionAvatarPack') {
+        const remotePack = payload.pack;
+        const packId = String(remotePack.id);
+        const existingIdx = localPacks.findIndex((p) => String(p.id) === packId);
+        const existingPack = existingIdx >= 0 ? localPacks[existingIdx] : null;
+        const existingTs = existingPack
+          ? Math.max(
+              parseCompanionTimestampMs(existingPack.updatedAt),
+              parseCompanionTimestampMs(existingPack.createdAt),
+              ledger[rec.id]?.updatedAt || 0
+            )
+          : 0;
+
+        if (existingPack && existingTs > remoteTs) {
+          continue;
+        }
+
+        const remap = new Map<string, string>();
+        let allBlobsOk = true;
+        const packBlobList = collectPackBlobKeys(remotePack);
+        const ownerTypeByKey = new Map(packBlobList.map((b) => [b.key, b.ownerType]));
+
+        for (const [remoteBlobKey, blobInfo] of Object.entries(payload.blobs)) {
+          const parsedToken = parseCompanionBlobToken(blobInfo?.ref);
+          if (!parsedToken) continue;
+          const res = await resolveOrDownloadBlob(
+            remoteBlobKey,
+            rec.id,
+            parsedToken.sha256,
+            blobInfo.mimeType || parsedToken.mimeType,
+            {
+              ownerType: ownerTypeByKey.get(remoteBlobKey) || 'avatar-archive',
+              ownerId: packId,
+            }
+          );
+          if (!res.ok) {
+            failedPull += 1;
+            pushReason(res.reason);
+            allBlobsOk = false;
+            break;
+          }
+          if (res.finalKey !== remoteBlobKey) {
+            remap.set(remoteBlobKey, res.finalKey);
+          }
+        }
+        if (!allBlobsOk) continue;
+
+        const restoredPack = rewritePackBlobKeys(remotePack, remap);
+        const nextHash = hashSyncPayload(JSON.stringify(payload));
+        const alreadyIdentical =
+          existingPack &&
+          ledger[rec.id]?.hash === nextHash &&
+          !ledger[rec.id]?.deletedAt;
+
+        if (!alreadyIdentical) {
+          if (existingIdx >= 0) {
+            localPacks[existingIdx] = restoredPack;
+          } else {
+            localPacks.unshift(restoredPack);
+          }
+          packsMutated = true;
+          pulled += 1;
+        }
+        ledger[rec.id] = { hash: nextHash, updatedAt: Math.max(remoteTs, existingTs) || now };
+        ledgerDirty = true;
+        syncedHashes[recKey] = { hash: nextHash, updatedAt: ledger[rec.id].updatedAt };
+        if (localTomb) {
+          delete tombstones[recKey];
+          tombstonesMutated = true;
+        }
+        continue;
+      }
+
+      if (payload.kind === 'companionLocalChar') {
+        const remoteChar = payload.character;
+        const charId = String(remoteChar.id);
+        const existingIdx = localChars.findIndex((c) => String(c.id) === charId);
+        const existingChar = existingIdx >= 0 ? localChars[existingIdx] : null;
+        const existingTs = existingChar
+          ? Math.max(
+              parseCompanionTimestampMs(existingChar.updatedAt),
+              parseCompanionTimestampMs(existingChar.createdAt),
+              ledger[rec.id]?.updatedAt || 0
+            )
+          : 0;
+        if (existingChar && existingTs > remoteTs) continue;
+
+        const nextChar: Record<string, unknown> = { ...remoteChar };
+        let allBlobsOk = true;
+        for (const [remoteBlobKey, blobInfo] of Object.entries(payload.blobs)) {
+          const parsedToken = parseCompanionBlobToken(blobInfo?.ref);
+          if (!parsedToken) continue;
+          const res = await resolveOrDownloadBlob(
+            remoteBlobKey,
+            rec.id,
+            parsedToken.sha256,
+            blobInfo.mimeType || parsedToken.mimeType,
+            { ownerType: 'character-portrait', ownerId: charId }
+          );
+          if (!res.ok) {
+            failedPull += 1;
+            pushReason(res.reason);
+            allBlobsOk = false;
+            break;
+          }
+          if (nextChar.portraitBlobKey === remoteBlobKey && res.finalKey !== remoteBlobKey) {
+            nextChar.portraitBlobKey = res.finalKey;
+          }
+        }
+        if (!allBlobsOk) continue;
+
+        const nextHash = hashSyncPayload(JSON.stringify(payload));
+        if (!(existingChar && ledger[rec.id]?.hash === nextHash && !ledger[rec.id]?.deletedAt)) {
+          if (existingIdx >= 0) {
+            localChars[existingIdx] = nextChar;
+          } else {
+            localChars.unshift(nextChar);
+          }
+          charsMutated = true;
+          pulled += 1;
+        }
+        ledger[rec.id] = { hash: nextHash, updatedAt: Math.max(remoteTs, existingTs) || now };
+        ledgerDirty = true;
+        syncedHashes[recKey] = { hash: nextHash, updatedAt: ledger[rec.id].updatedAt };
+        if (localTomb) {
+          delete tombstones[recKey];
+          tombstonesMutated = true;
+        }
+        continue;
+      }
+
+      if (payload.kind === 'companionRuntime') {
+        const parsedToken = parseCompanionBlobToken(payload.blobRef);
+        if (!parsedToken) continue;
+        const existingMeta = snap.kv[payload.metaKey]?.value;
+        const existingTs = isPlainRecord(existingMeta)
+          ? Math.max(parseCompanionTimestampMs(existingMeta.installedAt), ledger[rec.id]?.updatedAt || 0)
+          : 0;
+        if (existingMeta && existingTs > remoteTs) continue;
+
+        const ownerType = payload.blobKey === COMPANION_KEY_CUBISM_BLOB ? 'cubism-core' : 'spine-runtime';
+        const res = await resolveOrDownloadBlob(
+          payload.blobKey,
+          rec.id,
+          parsedToken.sha256,
+          payload.mimeType || parsedToken.mimeType,
+          { ownerType, ownerId: ownerType }
+        );
+        if (!res.ok) {
+          failedPull += 1;
+          pushReason(res.reason);
+          continue;
+        }
+
+        const nextHash = hashSyncPayload(JSON.stringify(payload));
+        if (!(existingMeta && ledger[rec.id]?.hash === nextHash && !ledger[rec.id]?.deletedAt)) {
+          setKv[payload.metaKey] = payload.meta;
+          removeKvSet.delete(payload.metaKey);
+          pulled += 1;
+        }
+        ledger[rec.id] = { hash: nextHash, updatedAt: Math.max(remoteTs, existingTs) || now };
+        ledgerDirty = true;
+        syncedHashes[recKey] = { hash: nextHash, updatedAt: ledger[rec.id].updatedAt };
+        if (localTomb) {
+          delete tombstones[recKey];
+          tombstonesMutated = true;
+        }
+        continue;
+      }
+
+      if (payload.kind === 'companionKv') {
+        const kvKey = payload.kvKey;
+        const existingKv = snap.kv[kvKey];
+        const existingValHash = existingKv ? hashSyncPayload(JSON.stringify(existingKv.value)) : '';
+        const led = ledger[rec.id];
+        const existingTs = existingKv
+          ? led && !led.deletedAt && led.hash === existingValHash
+            ? led.updatedAt
+            : Math.max(parseCompanionTimestampMs(existingKv.updatedAt), led?.updatedAt || 0)
+          : 0;
+        if (existingKv && existingTs > remoteTs) continue;
+
+        const nextValHash = hashSyncPayload(JSON.stringify(payload.value));
+        if (!existingKv || existingValHash !== nextValHash) {
+          setKv[kvKey] = payload.value;
+          removeKvSet.delete(kvKey);
+          pulled += 1;
+        }
+        ledger[rec.id] = { hash: nextValHash, updatedAt: Math.max(remoteTs, existingTs) || now };
+        ledgerDirty = true;
+        syncedHashes[recKey] = { hash: nextValHash, updatedAt: ledger[rec.id].updatedAt };
+        if (localTomb) {
+          delete tombstones[recKey];
+          tombstonesMutated = true;
+        }
+      }
+    }
+
+    if (packsMutated) {
+      setKv[COMPANION_KEY_AVATARS_INDEX] = localPacks;
+    }
+    if (charsMutated) {
+      setKv[COMPANION_KEY_LOCAL_CHARACTERS] = localChars;
+    }
+    if (activeStateRemovedAvatarIds && activeStateRemovedAvatarIds.size > 0) {
+      const baseActive = isPlainRecord(setKv[COMPANION_KEY_ACTIVE_STATE])
+        ? { ...(setKv[COMPANION_KEY_ACTIVE_STATE] as Record<string, unknown>) }
+        : isPlainRecord(snap.kv[COMPANION_KEY_ACTIVE_STATE]?.value)
+          ? { ...(snap.kv[COMPANION_KEY_ACTIVE_STATE].value as Record<string, unknown>) }
+          : null;
+      if (baseActive && isPlainRecord(baseActive.avatarByCharacterId)) {
+        const nextMap = { ...(baseActive.avatarByCharacterId as Record<string, string>) };
+        let changed = false;
+        for (const [charId, boundAvatarId] of Object.entries(nextMap)) {
+          if (activeStateRemovedAvatarIds.has(boundAvatarId)) {
+            delete nextMap[charId];
+            changed = true;
+          }
+        }
+        if (changed) {
+          setKv[COMPANION_KEY_ACTIVE_STATE] = { ...baseActive, avatarByCharacterId: nextMap };
+        }
+      }
+    }
+    if (manifestMutated) {
+      setKv[COMPANION_KEY_BLOB_MANIFEST] = manifest;
+      setKv[COMPANION_KEY_BLOB_SEQ] = blobSeq;
+      setKv[COMPANION_KEY_BLOB_FREELIST] = Array.from(freelistSet);
+    }
+
+    const patch: RonaExtensionStorageApplyPatch = {
+      ...(Object.keys(setKv).length > 0 ? { setKv } : {}),
+      ...(removeKvSet.size > 0 ? { removeKv: Array.from(removeKvSet) } : {}),
+      ...(Object.keys(setBlobs).length > 0 ? { setBlobs } : {}),
+      ...(clearBlobsSet.size > 0 ? { clearBlobs: Array.from(clearBlobsSet) } : {}),
+    };
+    if (patch.setKv || patch.removeKv || patch.setBlobs || patch.clearBlobs) {
+      await adapter.applyPatch(patch);
+      snap = await adapter.readSnapshot().catch(() => snap);
+      await recomputeLocalBlobHashes(snap);
+    }
+  }
+
+  // 2) Push local Companion records & deletions -> hub
+  const currentLocalRecords = new Map<
+    string,
+    {
+      buildPayload: () => Promise<{ ok: true; payload: CompanionSyncPayload; hash: string } | { ok: false; reason: string }>;
+      updatedAt: number;
+    }
+  >();
+
+  const curPacks: Record<string, unknown>[] = Array.isArray(snap.kv[COMPANION_KEY_AVATARS_INDEX]?.value)
+    ? (snap.kv[COMPANION_KEY_AVATARS_INDEX].value as unknown[]).filter(
+        (p): p is Record<string, unknown> => isPlainRecord(p) && typeof p.id === 'string' && p.id.trim().length > 0
+      )
+    : [];
+  for (const pack of curPacks) {
+    const packId = String(pack.id);
+    const recId = `avatar:${packId}`;
+    const updatedAt =
+      Math.max(
+        parseCompanionTimestampMs(pack.updatedAt),
+        parseCompanionTimestampMs(pack.createdAt)
+      ) ||
+      ledger[recId]?.updatedAt ||
+      now;
+    currentLocalRecords.set(recId, {
+      updatedAt,
+      buildPayload: async () => {
+        const blobs: Record<string, CompanionBlobRefEntry> = {};
+        for (const { key } of collectPackBlobKeys(pack)) {
+          const bEntry = snap.blobs[key];
+          if (!bEntry || bEntry.bytes.byteLength === 0) continue;
+          const uploaded = await ensureRawBytesUploadedDetailed(
+            settings,
+            bEntry.bytes,
+            bEntry.mimeType,
+            `동반자 아바타(${String(pack.name || packId)})`
+          );
+          if (!uploaded.ok) return uploaded;
+          blobs[key] = {
+            ref: makeCompanionBlobToken(uploaded.sha256, uploaded.mimeType),
+            mimeType: uploaded.mimeType,
+            byteLength: bEntry.bytes.byteLength,
+          };
+        }
+        const payload: CompanionAvatarPackPayload = {
+          kind: 'companionAvatarPack',
+          pack,
+          blobs,
+          updatedAt,
+        };
+        return { ok: true, payload, hash: hashSyncPayload(JSON.stringify(payload)) };
+      },
+    });
+  }
+
+  const curChars: Record<string, unknown>[] = Array.isArray(snap.kv[COMPANION_KEY_LOCAL_CHARACTERS]?.value)
+    ? (snap.kv[COMPANION_KEY_LOCAL_CHARACTERS].value as unknown[]).filter(
+        (c): c is Record<string, unknown> => isPlainRecord(c) && typeof c.id === 'string' && c.id.trim().length > 0
+      )
+    : [];
+  for (const ch of curChars) {
+    const charId = String(ch.id);
+    const recId = `localChar:${charId}`;
+    const updatedAt =
+      Math.max(
+        parseCompanionTimestampMs(ch.updatedAt),
+        parseCompanionTimestampMs(ch.createdAt)
+      ) ||
+      ledger[recId]?.updatedAt ||
+      now;
+    currentLocalRecords.set(recId, {
+      updatedAt,
+      buildPayload: async () => {
+        const blobs: Record<string, CompanionBlobRefEntry> = {};
+        if (typeof ch.portraitBlobKey === 'string' && ch.portraitBlobKey.trim()) {
+          const pKey = ch.portraitBlobKey.trim();
+          const bEntry = snap.blobs[pKey];
+          if (bEntry && bEntry.bytes.byteLength > 0) {
+            const uploaded = await ensureRawBytesUploadedDetailed(
+              settings,
+              bEntry.bytes,
+              bEntry.mimeType,
+              `동반자 초상화(${String(ch.name || charId)})`
+            );
+            if (!uploaded.ok) return uploaded;
+            blobs[pKey] = {
+              ref: makeCompanionBlobToken(uploaded.sha256, uploaded.mimeType),
+              mimeType: uploaded.mimeType,
+              byteLength: bEntry.bytes.byteLength,
+            };
+          }
+        }
+        const payload: CompanionLocalCharPayload = {
+          kind: 'companionLocalChar',
+          character: ch,
+          blobs,
+          updatedAt,
+        };
+        return { ok: true, payload, hash: hashSyncPayload(JSON.stringify(payload)) };
+      },
+    });
+  }
+
+  const runtimeSpecs: Array<{
+    recId: string;
+    metaKey: 'companion:meta:cubism-core' | 'companion:meta:spine-runtime';
+    blobKey: 'companion:blob:cubism-core' | 'companion:blob:spine-runtime';
+    label: string;
+  }> = [
+    {
+      recId: 'runtime:cubism-core',
+      metaKey: COMPANION_KEY_CUBISM_META,
+      blobKey: COMPANION_KEY_CUBISM_BLOB,
+      label: 'Cubism Core 런타임',
+    },
+    {
+      recId: 'runtime:spine-runtime',
+      metaKey: COMPANION_KEY_SPINE_META,
+      blobKey: COMPANION_KEY_SPINE_BLOB,
+      label: 'Spine 런타임',
+    },
+  ];
+  for (const spec of runtimeSpecs) {
+    const metaVal = snap.kv[spec.metaKey]?.value;
+    const blobEntry = snap.blobs[spec.blobKey];
+    if (!isPlainRecord(metaVal) || !blobEntry || blobEntry.bytes.byteLength === 0) continue;
+    const updatedAt =
+      parseCompanionTimestampMs(metaVal.installedAt) ||
+      parseCompanionTimestampMs(snap.kv[spec.metaKey]?.updatedAt) ||
+      ledger[spec.recId]?.updatedAt ||
+      now;
+    currentLocalRecords.set(spec.recId, {
+      updatedAt,
+      buildPayload: async () => {
+        const uploaded = await ensureRawBytesUploadedDetailed(
+          settings,
+          blobEntry.bytes,
+          blobEntry.mimeType || 'text/javascript',
+          spec.label
+        );
+        if (!uploaded.ok) return uploaded;
+        const payload: CompanionRuntimePayload = {
+          kind: 'companionRuntime',
+          metaKey: spec.metaKey,
+          blobKey: spec.blobKey,
+          meta: metaVal,
+          blobRef: makeCompanionBlobToken(uploaded.sha256, uploaded.mimeType),
+          mimeType: uploaded.mimeType,
+          byteLength: blobEntry.bytes.byteLength,
+          updatedAt,
+        };
+        return { ok: true, payload, hash: hashSyncPayload(JSON.stringify(payload)) };
+      },
+    });
+  }
+
+  for (const [kvKey, kvEntry] of Object.entries(snap.kv)) {
+    if (!isSyncableDirectCompanionKvKey(kvKey)) continue;
+    const recId = `kv:${kvKey}`;
+    const valHash = hashSyncPayload(JSON.stringify(kvEntry.value));
+    const led = ledger[recId];
+    const updatedAt =
+      led && !led.deletedAt && led.hash === valHash
+        ? led.updatedAt
+        : parseCompanionTimestampMs(kvEntry.updatedAt) || now;
+    currentLocalRecords.set(recId, {
+      updatedAt,
+      buildPayload: async () => {
+        const payload: CompanionKvPayload = {
+          kind: 'companionKv',
+          kvKey,
+          value: kvEntry.value,
+          updatedAt,
+        };
+        return { ok: true, payload, hash: valHash };
+      },
+    });
+  }
+
+  if (!opts?.pullOnly) {
+    const pendingChanges: SyncPushChange[] = [...reassertTombstones];
+    const pendingHashById = new Map<string, string>();
+
+    const flushCompanionChanges = async (batch: SyncPushChange[]) => {
+      if (batch.length === 0) return;
+      const chunks = splitPushChangesIntoChunks(batch);
+      for (let cIdx = 0; cIdx < chunks.length; cIdx += 1) {
+        const pushRes = await syncFetch(settings, '/api/sync/push', {
+          method: 'POST',
+          stageLabel: `동반자 모델 · 설정 전송 (${cIdx + 1}/${chunks.length} 구간)`,
+          body: JSON.stringify({ deviceId, changes: chunks[cIdx] }),
+        });
+        if (pushRes.ok) {
+          pushed += chunks[cIdx].length;
+          for (const ch of chunks[cIdx]) {
+            const key = `companion:${ch.id}`;
+            if (ch.deleted || ch.deletedAt) {
+              const delTs = ch.deletedAt || ch.updatedAt || now;
+              delete syncedHashes[key];
+              ledger[ch.id] = { hash: '', updatedAt: delTs, deletedAt: delTs };
+              ledgerDirty = true;
+            } else {
+              const h = pendingHashById.get(ch.id) || hashSyncPayload(JSON.stringify(ch.payload));
+              syncedHashes[key] = { hash: h, updatedAt: ch.updatedAt };
+              ledger[ch.id] = { hash: h, updatedAt: ch.updatedAt };
+              ledgerDirty = true;
+            }
+          }
+        } else {
+          failedPush += chunks[cIdx].length;
+          pushReason(formatSyncHttpReason('동반자 동기화 전송', pushRes.status));
+        }
+      }
+    };
+
+    // Emit deletion tombstones for previously synced companion records removed locally
+    for (const [recId, led] of Object.entries(ledger)) {
+      if (led.deletedAt) continue;
+      if (currentLocalRecords.has(recId)) continue;
+      const hubRec = hubById.get(recId);
+      if (hubRec?.deleted || (hubRec?.deletedAt && hubRec.deletedAt > 0)) {
+        const delTs = hubRec.deletedAt || now;
+        ledger[recId] = { hash: '', updatedAt: delTs, deletedAt: delTs };
+        ledgerDirty = true;
+        continue;
+      }
+      const existingTomb = tombstones[`companion:${recId}`];
+      const delTs = existingTomb?.deleted && existingTomb.deletedAt > 0 ? existingTomb.deletedAt : now;
+      if (!existingTomb?.deleted || existingTomb.deletedAt !== delTs) {
+        tombstones[`companion:${recId}`] = { deleted: true, deletedAt: delTs };
+        tombstonesMutated = true;
+      }
+      pendingChanges.push({
+        id: recId,
+        namespace: 'companion',
+        updatedAt: delTs,
+        deleted: true,
+        deletedAt: delTs,
+      });
+    }
+
+    const entries = Array.from(currentLocalRecords.entries());
+    for (let i = 0; i < entries.length; i += 1) {
+      const [recId, item] = entries[i];
+      const recKey = `companion:${recId}`;
+      const hubRec = hubById.get(recId);
+      const hubDeleted = Boolean(hubRec?.deleted || (hubRec?.deletedAt && hubRec.deletedAt > 0));
+      const hubTs =
+        hubRec && typeof hubRec.updatedAt === 'number' && Number.isFinite(hubRec.updatedAt)
+          ? hubRec.updatedAt
+          : 0;
+      const hubDelTs =
+        hubRec && typeof hubRec.deletedAt === 'number' && hubRec.deletedAt > 0
+          ? hubRec.deletedAt
+          : hubDeleted
+            ? hubTs
+            : 0;
+
+      const localTomb = tombstones[recKey];
+      const effectiveDelTs = Math.max(localTomb?.deleted ? localTomb.deletedAt : 0, hubDelTs);
+      if (effectiveDelTs > 0) {
+        if (item.updatedAt <= effectiveDelTs) continue;
+        if (localTomb?.deleted) {
+          delete tombstones[recKey];
+          tombstonesMutated = true;
+        }
+      }
+      if (hubRec && !hubDeleted && hubTs > item.updatedAt) {
+        continue;
+      }
+
+      opts?.onProgress?.(`동반자 모델 · 설정 전송 중 (${i + 1}/${entries.length})...`);
+      const built = await item.buildPayload();
+      if (!built.ok) {
+        failedPush += 1;
+        pushReason(built.reason);
+        continue;
+      }
+
+      const hubHash =
+        hubRec && !hubDeleted && isValidCompanionPayload(hubRec.payload)
+          ? hubRec.payload.kind === 'companionKv'
+            ? hashSyncPayload(JSON.stringify(hubRec.payload.value))
+            : hashSyncPayload(JSON.stringify(hubRec.payload))
+          : '';
+      if (hubHash && hubHash === built.hash) {
+        const syncedTs = Math.max(item.updatedAt, hubTs);
+        ledger[recId] = { hash: built.hash, updatedAt: syncedTs };
+        ledgerDirty = true;
+        syncedHashes[recKey] = { hash: built.hash, updatedAt: syncedTs };
+        continue;
+      }
+      if (!hubRec && !opts?.forceFullPull && !opts?.retryFailed && syncedHashes[recKey]?.hash === built.hash) {
+        continue;
+      }
+
+      pendingHashById.set(recId, built.hash);
+      pendingChanges.push({
+        id: recId,
+        namespace: 'companion',
+        updatedAt: item.updatedAt,
+        payload: built.payload,
+      });
+
+      if (pendingChanges.length >= GALLERY_META_FLUSH_BATCH) {
+        const batch = pendingChanges.splice(0, pendingChanges.length);
+        await flushCompanionChanges(batch);
+      }
+    }
+
+    if (pendingChanges.length > 0) {
+      await flushCompanionChanges(pendingChanges);
+    }
+  }
+
+  if (ledgerDirty) {
+    if (opts?.ledgerStorage) opts.ledgerStorage.save(ledger);
+    else saveCompanionLedger(ledger);
+  }
+  saveSyncedHashes(syncedHashes);
+
+  return {
+    pushed,
+    pulled,
+    failedPush,
+    failedPull,
+    localTotal: currentLocalRecords.size,
+    failureReason: failureReasons.length > 0 ? failureReasons.join(', ') : null,
     tombstonesMutated,
   };
 }
@@ -4975,6 +6213,7 @@ export async function runRonaSyncNow(
     background?: boolean;
     overrideSnapshot?: RonaLocalSyncSnapshot;
     risuAdapter?: RisuStorageAdapter;
+    companionAdapter?: CompanionStorageSyncAdapter;
     galleryTestHooks?: GallerySyncTestHooks;
   }
 ): Promise<boolean> {
@@ -5023,7 +6262,7 @@ export async function runRonaSyncNow(
     const now = Date.now();
     const nsSet = new Set(prefs.namespaces);
     const entityNsSet = new Set<SyncNamespace>(
-      prefs.namespaces.filter((ns) => ns !== 'galleryMeta' && ns !== 'risuData')
+      prefs.namespaces.filter((ns) => ns !== 'galleryMeta' && ns !== 'risuData' && ns !== 'companion')
     );
     const syncedHashes = loadSyncedHashes();
     if (opts?.retryFailed || opts?.forceFullPull) {
@@ -5055,7 +6294,9 @@ export async function runRonaSyncNow(
     let hubDeletedGalleryIds: Set<string> | null = null;
     let preStatusGalleryCount = -1;
     let preStatusRisuCount = -1;
+    let preStatusCompanionCount = -1;
     let pulledRisuRecords: SyncRecord[] = [];
+    let pulledCompanionRecords: SyncRecord[] = [];
     let deltaEntityChanges: SyncPushChange[] = [];
     const hashByKey = new Map<string, { hash: string; updatedAt: number }>();
     let reassertedTombstones: SyncPushChange[] = [];
@@ -5169,6 +6410,7 @@ export async function runRonaSyncNow(
           if (preSt.counts) {
             preStatusGalleryCount = Number(preSt.counts.galleryMeta ?? 0);
             preStatusRisuCount = Number(preSt.counts.risuData ?? 0);
+            preStatusCompanionCount = Number(preSt.counts.companion ?? 0);
           }
           if (!shouldFullPull && preSt.counts && initialSnap) {
             const localCounts = countLocalEntitiesByNamespace(initialSnap);
@@ -5222,6 +6464,9 @@ export async function runRonaSyncNow(
           }
           if (nsSet.has('risuData')) {
             pulledRisuRecords = pullJson.records.filter((r) => r.namespace === 'risuData');
+          }
+          if (nsSet.has('companion')) {
+            pulledCompanionRecords = pullJson.records.filter((r) => r.namespace === 'companion');
           }
         }
 
@@ -5853,6 +7098,68 @@ export async function runRonaSyncNow(
         }
       }
 
+      // 3c) Isolated Companion model & settings sync (Live2D/Spine/VRM ZIP blobs, runtimes, settings, bindings)
+      let lastCompanionSummary: RonaSyncCompanionSummary | null = null;
+      let companionWarning: string | null = null;
+      if (nsSet.has('companion')) {
+        try {
+          const compRes = await syncCompanionDataWithHub(
+            settings,
+            deviceId,
+            pulledCompanionRecords,
+            tombstones,
+            syncedHashes,
+            {
+              pullOnly: opts?.pullOnly,
+              pushOnly: opts?.pushOnly,
+              forceFullPull: opts?.forceFullPull,
+              retryFailed: opts?.retryFailed,
+              preStatusCompanionCount,
+              now,
+              adapter: opts?.companionAdapter,
+              onProgress: (text) => emitState({ progressText: text }),
+            }
+          );
+          if (compRes.tombstonesMutated) {
+            saveSyncTombstones(tombstones);
+          }
+          lastCompanionSummary = {
+            pushed: compRes.pushed,
+            pulled: compRes.pulled,
+            failedPush: compRes.failedPush,
+            failedPull: compRes.failedPull,
+            localTotal: compRes.localTotal,
+            failureReason: compRes.failureReason,
+          };
+          if (compRes.pulled > 0 && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(
+              new CustomEvent('kora:companion-sync-updated', {
+                detail: { pulledCount: compRes.pulled },
+              })
+            );
+          }
+          if (compRes.failedPush > 0 || compRes.failedPull > 0) {
+            const cFails: string[] = [];
+            if (compRes.failedPush > 0) cFails.push(`송신 실패 ${compRes.failedPush}건`);
+            if (compRes.failedPull > 0) cFails.push(`수신 실패 ${compRes.failedPull}건`);
+            const suffix = compRes.failureReason ? ` (${compRes.failureReason})` : '';
+            companionWarning = `동반자: 송신 ${compRes.pushed}건 · 수신 ${compRes.pulled}건 · ${cFails.join(', ')}${suffix}`;
+          }
+        } catch (compErr) {
+          const cMsg = compErr instanceof Error ? compErr.message : String(compErr);
+          console.warn('[RONA Sync] 동반자 데이터 동기화 오류:', cMsg);
+          lastCompanionSummary = {
+            pushed: 0,
+            pulled: 0,
+            failedPush: 1,
+            failedPull: 0,
+            localTotal: 0,
+            failureReason: cMsg,
+          };
+          companionWarning = `동반자 동기화 오류: ${cMsg}`;
+        }
+      }
+
       // 4) Refresh status counts ONLY (NEVER overwrite pulledCursor from stJson.cursor!)
       const statusRes = await syncFetch(settings, '/api/sync/status', {
         timeoutMs: 12_000,
@@ -5871,7 +7178,7 @@ export async function runRonaSyncNow(
         }
       }
 
-      const combinedWarning = [galleryWarning, risuWarning].filter(Boolean).join(' / ') || null;
+      const combinedWarning = [galleryWarning, risuWarning, companionWarning].filter(Boolean).join(' / ') || null;
       const effectiveWarning =
         isBackground && combinedWarning && isLikelyPcOfflineError(combinedWarning)
           ? null
@@ -5888,6 +7195,7 @@ export async function runRonaSyncNow(
         counts,
         lastGallerySummary,
         lastRisuSummary,
+        lastCompanionSummary,
       });
       return true;
     } catch (err) {

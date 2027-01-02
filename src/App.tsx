@@ -3422,6 +3422,12 @@ export default function App() {
         scheduleAutoSyncPush();
       }
     });
+    const onCompanionStorageChanged = () => {
+      if (!isEchoSuppressed()) {
+        scheduleAutoSyncPush();
+      }
+    };
+    window.addEventListener('kora:companion-storage-changed', onCompanionStorageChanged);
     let cancelledHeal = false;
     void healLocalBrokenCharacterBlobs(
       latestSettingsRef.current,
@@ -3772,6 +3778,7 @@ export default function App() {
     return () => {
       cancelledHeal = true;
       unsubAgentHub();
+      window.removeEventListener('kora:companion-storage-changed', onCompanionStorageChanged);
       detachSync();
     };
   }, [

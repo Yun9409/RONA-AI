@@ -14,6 +14,34 @@ export interface RisuCardButtonEvent {
   btnAttr: string;
 }
 
+export interface RisuIframeSandboxResolution {
+  allowScriptMode: boolean;
+  sandboxAttr: 'allow-scripts' | 'allow-same-origin';
+  hasInlineScript: boolean;
+}
+
+/**
+ * Resolves the strict iframe sandbox attribute for RisuAI custom card UI.
+ * Security invariant: NEVER combines `allow-scripts` with `allow-same-origin`.
+ * - Default (`allowCardScripts = false`) or script-free HTML: `sandbox="allow-same-origin"` (all scripts stripped, `script-src 'none'`).
+ * - Opt-in `allowCardScripts = true` with `<script>` or inline `on*` handlers: `sandbox="allow-scripts"` ONLY (opaque null origin + postMessage bridge).
+ */
+export function resolveRisuIframeSandbox(
+  allowCardScripts: boolean,
+  html: string,
+  backgroundHTML?: string
+): RisuIframeSandboxResolution {
+  const combined = `${html || ''}\n${backgroundHTML || ''}`;
+  const hasInlineScript =
+    /<script\b/i.test(combined) || /\son[a-z]+\s*=/i.test(html || '');
+  const allowScriptMode = Boolean(allowCardScripts) && hasInlineScript;
+  return {
+    allowScriptMode,
+    sandboxAttr: allowScriptMode ? 'allow-scripts' : 'allow-same-origin',
+    hasInlineScript,
+  };
+}
+
 interface RisuMessageViewProps {
   html: string;
   backgroundHTML?: string;
@@ -21,6 +49,7 @@ interface RisuMessageViewProps {
   chatTextColors?: ChatTextColorSettings;
   isUser?: boolean;
   largePortrait?: boolean;
+  allowCardScripts?: boolean;
   chatFontSize?: number;
   chatLineHeight?: number;
   onCardButtonClick?: (ev: RisuCardButtonEvent) => void;
@@ -28,10 +57,11 @@ interface RisuMessageViewProps {
 }
 
 /**
- * Renders RisuAI custom card UI (HTML + CSS + embedded CharX/PNG/risum assets)
- * inside a script-disabled sandboxed iframe (`allow-same-origin` ONLY, zero JS execution).
- * Uses `display: flow-root` + exact `root.getBoundingClientRect().height` measurement
- * so iframe height never inflates or leaves trailing blank space below scoreboards.
+ * Renders RisuAI custom card UI (HTML + CSS + embedded CharX/PNG/risum assets).
+ * Uses `sandbox="allow-same-origin"` (zero JS) by default, and switches to an isolated
+ * opaque-origin `sandbox="allow-scripts"` iframe (NEVER combined with `allow-same-origin`)
+ * with postMessage height/button bridging ONLY when `allowCardScripts` is explicitly enabled
+ * and the card contains inline scripts.
  */
 export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
   html,
@@ -40,12 +70,16 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
   chatTextColors,
   isUser = false,
   largePortrait = false,
+  allowCardScripts = false,
   chatFontSize = 15,
   chatLineHeight = 1.65,
   onCardButtonClick,
   onGenerateCodePrompt,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const frameTokenRef = useRef<string>(
+    `krf-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`
+  );
   const onCardButtonClickRef = useRef(onCardButtonClick);
   onCardButtonClickRef.current = onCardButtonClick;
   const onGenerateCodePromptRef = useRef(onGenerateCodePrompt);
@@ -69,32 +103,49 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
     return () => mq.removeEventListener?.('change', bump);
   }, [theme]);
 
-  // Extract sanitized <style> blocks from card backgroundHTML and neutralize viewport-filling `100vh` rules
-  const cardStyles = useMemo(() => {
-    if (!backgroundHTML?.trim()) return '';
-    const sanitizedBg = sanitizeRisuHtml(backgroundHTML).replace(
+  const sandboxResolution = useMemo(
+    () => resolveRisuIframeSandbox(Boolean(allowCardScripts), html, backgroundHTML),
+    [allowCardScripts, html, backgroundHTML]
+  );
+  const allowScriptMode = sandboxResolution.allowScriptMode;
+  const sandboxAttr = sandboxResolution.sandboxAttr;
+
+  // Extract sanitized <style> (and optional inline <script> ONLY in isolated allow-scripts mode) from card backgroundHTML
+  const { cardStyles, cardBgScripts } = useMemo(() => {
+    if (!backgroundHTML?.trim()) return { cardStyles: '', cardBgScripts: '' };
+    const sanitizedBg = sanitizeRisuHtml(backgroundHTML, { allowScripts: allowScriptMode }).replace(
       /<\s*template\b[^>]*>[\s\S]*?<\s*\/\s*template\s*>/gi,
       ''
     );
     const styleMatches = sanitizedBg.match(/<style\b[^>]*>[\s\S]*?<\/style>/gi);
-    if (!styleMatches) return '';
-    return styleMatches
-      .join('\n')
-      .replace(/min-height\s*:\s*\d+(?:\.\d+)?(?:d|s|l)?vh\b/gi, 'min-height: 0')
-      .replace(/\bheight\s*:\s*100(?:d|s|l)?vh\b/gi, 'height: auto');
-  }, [backgroundHTML]);
+    const styles = styleMatches
+      ? styleMatches
+          .join('\n')
+          .replace(/min-height\s*:\s*\d+(?:\.\d+)?(?:d|s|l)?vh\b/gi, 'min-height: 0')
+          .replace(/\bheight\s*:\s*100(?:d|s|l)?vh\b/gi, 'height: auto')
+      : '';
+    const scriptMatches = allowScriptMode
+      ? sanitizedBg.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi)
+      : null;
+    const scripts = scriptMatches ? scriptMatches.join('\n') : '';
+    return { cardStyles: styles, cardBgScripts: scripts };
+  }, [backgroundHTML, allowScriptMode]);
 
   // Also neutralize viewport-filling rules in inline <style> tags inside message HTML
+  // Defense-in-depth: strip any residual `<script>` when NOT in isolated allow-scripts mode
   const normalizedHtml = useMemo(() => {
-    if (!html || !/<style\b/i.test(html)) return html;
-    return html.replace(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi, (_m, attrs: string, css: string) => {
+    const baseHtml = allowScriptMode
+      ? sanitizeRisuHtml(html || '', { allowScripts: true })
+      : sanitizeRisuHtml(html || '', { allowScripts: false });
+    if (!baseHtml || !/<style\b/i.test(baseHtml)) return baseHtml;
+    return baseHtml.replace(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi, (_m, attrs: string, css: string) => {
       const safeCss = css
         .replace(/min-height\s*:\s*\d+(?:\.\d+)?(?:d|s|l)?vh\b/gi, 'min-height: 0')
         .replace(/\bheight\s*:\s*100(?:d|s|l)?vh\b/gi, 'height: auto')
         .replace(/position\s*:\s*fixed\b/gi, 'position: relative');
       return `<style${attrs}>${safeCss}</style>`;
     });
-  }, [html]);
+  }, [html, allowScriptMode]);
 
   const hasCardStyles = Boolean(cardStyles.trim());
 
@@ -171,12 +222,93 @@ export const RisuMessageView: React.FC<RisuMessageViewProps> = React.memo(({
       }
     }
 
+    const cspContent = allowScriptMode
+      ? "default-src 'none'; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; style-src 'unsafe-inline'; img-src data: blob: https: http:; media-src data: blob: https: http:; font-src data: https: http:;"
+      : "default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data: blob: https: http:; media-src data: blob: https: http:; font-src data: https: http:;";
+
+    const bridgeScript = allowScriptMode
+      ? `<script>
+(function(){
+  var TOKEN = ${JSON.stringify(frameTokenRef.current)};
+  function post(payload){
+    try { window.parent.postMessage(Object.assign({ __koraRisuFrame: TOKEN }, payload), '*'); } catch(_e) {}
+  }
+  function measure(){
+    var root = document.getElementById('kora-risu-root');
+    if (!root) return;
+    var rectH = root.getBoundingClientRect().height;
+    var h = Math.ceil(rectH > 0 ? rectH : root.offsetHeight);
+    if (h > 8) post({ type: 'resize', height: h });
+  }
+  var rafId = null;
+  function schedule(){
+    if (rafId !== null) cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(function(){ rafId = null; measure(); });
+  }
+  function init(){
+    var root = document.getElementById('kora-risu-root');
+    if (!root) return;
+    schedule();
+    if (typeof ResizeObserver !== 'undefined') {
+      try { new ResizeObserver(schedule).observe(root); } catch(_e) {}
+    }
+    if (typeof MutationObserver !== 'undefined') {
+      try { new MutationObserver(schedule).observe(root, { attributes: true, childList: true, subtree: true }); } catch(_e) {}
+    }
+    var imgs = root.querySelectorAll('img');
+    for (var i = 0; i < imgs.length; i++) {
+      imgs[i].addEventListener('load', schedule, { once: true });
+      imgs[i].addEventListener('error', schedule, { once: true });
+    }
+    root.addEventListener('click', function(e){
+      var target = e.target;
+      if (!target || !target.closest) return;
+      var genBtn = target.closest('[data-kora-gen-code]');
+      if (genBtn) {
+        e.preventDefault();
+        var wrap = genBtn.closest('.kora-md-pre-wrap');
+        var codeEl = wrap && (wrap.querySelector('pre code') || wrap.querySelector('pre'));
+        if (codeEl && codeEl.textContent) post({ type: 'gen-code', code: codeEl.textContent });
+        return;
+      }
+      var copyBtn = target.closest('[data-kora-copy-code]');
+      if (copyBtn) {
+        e.preventDefault();
+        var cWrap = copyBtn.closest('.kora-md-pre-wrap');
+        var cEl = cWrap && (cWrap.querySelector('pre code') || cWrap.querySelector('pre'));
+        if (cEl && cEl.textContent) {
+          post({ type: 'copy-code', code: cEl.textContent });
+          copyBtn.textContent = '복사됨 ✓';
+          copyBtn.classList.add('copied');
+          setTimeout(function(){ copyBtn.textContent = '복사'; copyBtn.classList.remove('copied'); }, 1800);
+        }
+        return;
+      }
+      var btn = target.closest('[risu-btn], [risu-trigger], [data-risu-trigger], button, [role="button"]');
+      if (!btn) return;
+      var btnAttr = btn.getAttribute('risu-btn') || '';
+      var trigger = btn.getAttribute('risu-trigger') || btn.getAttribute('data-risu-trigger') || btnAttr || '';
+      var label = (btn.textContent || '').trim();
+      if (trigger || label) {
+        post({ type: 'card-button', trigger: trigger, label: label, btnAttr: btnAttr });
+      }
+      schedule();
+    });
+  }
+  window.addEventListener('load', function(){ init(); setTimeout(schedule, 150); setTimeout(schedule, 600); });
+  if (document.readyState === 'complete' || document.readyState === 'interactive') {
+    setTimeout(init, 0);
+  }
+})();
+</script>`
+      : '';
+
     return `<!doctype html>
 <html lang="ko">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data: blob: https: http:; media-src data: blob: https: http:; font-src data: https: http:;" />
+<meta http-equiv="Content-Security-Policy" content="${cspContent}" />
 <style>
   ${fontFaceRules.join('\n  ')}
   *, *::before, *::after { box-sizing: border-box; }
@@ -468,13 +600,52 @@ ${cardStyles}
 </head>
 <body>
   <div id="kora-risu-root" class="chattext risu-chat">${normalizedHtml}</div>
+  ${cardBgScripts}
+  ${bridgeScript}
 </body>
 </html>`;
-  }, [normalizedHtml, cardStyles, hasCardStyles, theme, sysDarkTick, fontMetaTick, chatTextColors, isUser, largePortrait, chatFontSize, chatLineHeight, Boolean(onGenerateCodePrompt)]);
+  }, [normalizedHtml, cardStyles, cardBgScripts, hasCardStyles, allowScriptMode, theme, sysDarkTick, fontMetaTick, chatTextColors, isUser, largePortrait, chatFontSize, chatLineHeight, Boolean(onGenerateCodePrompt)]);
 
   useEffect(() => {
     const iframe = iframeRef.current;
     if (!iframe) return;
+
+    // Isolated opaque-origin `sandbox="allow-scripts"` mode: communicate STRICTLY via postMessage
+    if (allowScriptMode) {
+      const expectedToken = frameTokenRef.current;
+      const handleMessage = (ev: MessageEvent) => {
+        if (!iframeRef.current || ev.source !== iframeRef.current.contentWindow) return;
+        const data = ev.data as Record<string, unknown> | null;
+        if (!data || typeof data !== 'object' || data.__koraRisuFrame !== expectedToken) return;
+        if (data.type === 'resize' && typeof data.height === 'number' && Number.isFinite(data.height)) {
+          const clamped = Math.min(Math.max(24, Math.ceil(data.height) + 2), 24000);
+          setHeight((prev) => (Math.abs(clamped - prev) >= 2 ? clamped : prev));
+          return;
+        }
+        if (data.type === 'card-button') {
+          onCardButtonClickRef.current?.({
+            trigger: typeof data.trigger === 'string' ? data.trigger : '',
+            label: typeof data.label === 'string' ? data.label : '',
+            btnAttr: typeof data.btnAttr === 'string' ? data.btnAttr : '',
+          });
+          return;
+        }
+        if (data.type === 'gen-code' && typeof data.code === 'string' && data.code.trim()) {
+          onGenerateCodePromptRef.current?.(data.code);
+          return;
+        }
+        if (data.type === 'copy-code' && typeof data.code === 'string') {
+          if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+            void navigator.clipboard.writeText(data.code).catch(() => undefined);
+          }
+        }
+      };
+      window.addEventListener('message', handleMessage);
+      return () => {
+        window.removeEventListener('message', handleMessage);
+      };
+    }
+
     let resizeObserver: ResizeObserver | null = null;
     let mutationObserver: MutationObserver | null = null;
     let rafId: number | null = null;
@@ -657,13 +828,13 @@ ${cardStyles}
         // Ignore
       }
     };
-  }, [srcDoc]);
+  }, [srcDoc, allowScriptMode]);
 
   return (
     <iframe
       ref={iframeRef}
       title="RisuAI 카드 메시지 뷰"
-      sandbox="allow-same-origin"
+      sandbox={sandboxAttr}
       scrolling="no"
       srcDoc={srcDoc}
       style={{ height: `${height}px` }}

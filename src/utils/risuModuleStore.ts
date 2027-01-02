@@ -7,8 +7,9 @@ import type {
   LorebookEntry,
   RegexScript,
   RisuModule,
+  RisuTriggerScript,
 } from '../types/studio';
-import { parseRisumBuffer } from './fileParsers.ts';
+import { parseRisumBuffer, parseTriggerScripts } from './fileParsers.ts';
 import { evaluateRisuCbs, type ExtendedCbsEvalContext } from './risuRenderer.ts';
 import { parseRisuCustomToggles } from './risupCodec.ts';
 import { idbGetValue, idbSetValue, PERSIST_KEYS } from './studioPersistenceIdb.ts';
@@ -155,6 +156,9 @@ export function normalizeRisuModuleObject(
     enabledGlobally: inner.enabledGlobally !== false,
     lorebook: normalizeLorebookList(inner.lorebook, id),
     regexScripts: normalizeRegexList(inner.regexScripts ?? inner.regex, id),
+    ...(parseTriggerScripts(inner.triggerscripts ?? inner.triggerscript ?? inner.trigger).length > 0
+      ? { triggerscripts: parseTriggerScripts(inner.triggerscripts ?? inner.triggerscript ?? inner.trigger) }
+      : {}),
     backgroundHTML: String(inner.backgroundHTML ?? inner.backgroundEmbedding ?? '').trim(),
     customModuleToggle,
     toggles: parsedToggles.toggles,
@@ -198,6 +202,9 @@ export async function parseRisuModuleBytes(
       enabledGlobally: true,
       lorebook: parsed.lorebook || [],
       regexScripts: parsed.regexScripts || [],
+      ...(parsed.triggerscripts && parsed.triggerscripts.length > 0
+        ? { triggerscripts: parsed.triggerscripts }
+        : {}),
       backgroundHTML: parsed.backgroundHTML || '',
       customModuleToggle: toggleSpec || undefined,
       toggles: parsedToggles.toggles,
@@ -256,6 +263,9 @@ export function exportRisuModuleJson(mod: RisuModule): string {
           type: r.phase,
           enabled: r.enabled,
         })),
+        ...(mod.triggerscripts && mod.triggerscripts.length > 0
+          ? { trigger: mod.triggerscripts }
+          : {}),
         backgroundEmbedding: mod.backgroundHTML || '',
         customModuleToggle: mod.customModuleToggle || '',
         toggleValues: mod.toggleValues || {},
@@ -487,6 +497,7 @@ export function applyRisuModuleRegexScripts(
 export interface CompiledModulesBundle {
   lorebook: LorebookEntry[];
   regexScripts: RegexScript[];
+  triggerscripts: RisuTriggerScript[];
   backgroundHTML: string;
   toggleValues: Record<string, string>;
   assets: CharxAsset[];
@@ -496,6 +507,7 @@ export interface CompiledModulesBundle {
 export function compileActiveModulesBundle(activeModules: RisuModule[]): CompiledModulesBundle {
   const lorebook: LorebookEntry[] = [];
   const regexScripts: RegexScript[] = [];
+  const triggerscripts: RisuTriggerScript[] = [];
   const bgParts: string[] = [];
   const toggleValues: Record<string, string> = {};
   const assets: CharxAsset[] = [];
@@ -509,6 +521,9 @@ export function compileActiveModulesBundle(activeModules: RisuModule[]): Compile
     }
     for (const r of mod.regexScripts || []) {
       if (r.enabled !== false) regexScripts.push(r);
+    }
+    for (const t of mod.triggerscripts || []) {
+      if (t) triggerscripts.push(t);
     }
     if (mod.backgroundHTML?.trim()) {
       bgParts.push(mod.backgroundHTML.trim());
@@ -540,6 +555,7 @@ export function compileActiveModulesBundle(activeModules: RisuModule[]): Compile
   return {
     lorebook,
     regexScripts,
+    triggerscripts,
     backgroundHTML: bgParts.join('\n'),
     toggleValues,
     assets,

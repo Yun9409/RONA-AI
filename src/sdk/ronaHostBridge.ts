@@ -7050,6 +7050,13 @@ export function createRonaHostBridge(
           const scope = params.scope === 'shared' ? 'shared' : 'app';
           const key = typeof params.key === 'string' ? params.key : '';
           await ronaStorageSet(options.packId, key, params.value ?? null, scope);
+          if (scope === 'app' && key.startsWith('companion:') && typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('kora:companion-storage-changed', {
+                detail: { packId: options.packId, key },
+              })
+            );
+          }
           sendOk(null);
           return;
         }
@@ -7057,6 +7064,13 @@ export function createRonaHostBridge(
           const scope = params.scope === 'shared' ? 'shared' : 'app';
           const key = typeof params.key === 'string' ? params.key : '';
           await ronaStorageRemove(options.packId, key, scope);
+          if (scope === 'app' && key.startsWith('companion:') && typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('kora:companion-storage-changed', {
+                detail: { packId: options.packId, key },
+              })
+            );
+          }
           sendOk(null);
           return;
         }
@@ -7115,6 +7129,13 @@ export function createRonaHostBridge(
                     : '';
           const mimeType = typeof params.mimeType === 'string' ? params.mimeType : 'application/octet-stream';
           await ronaStorageSetBlob(options.packId, key, rawData, mimeType, scope);
+          if (scope === 'app' && key.startsWith('companion:') && typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('kora:companion-storage-changed', {
+                detail: { packId: options.packId, key },
+              })
+            );
+          }
           sendOk(null);
           return;
         }

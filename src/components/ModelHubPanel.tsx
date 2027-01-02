@@ -1308,7 +1308,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
           <div className="kora-glass-tile rounded-xl px-3 py-2.5 flex items-center justify-between gap-2.5">
             <div className="min-w-0 flex-1 space-y-0.5">
               <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 leading-snug">
-                다운로드 후 Q4_0 자동 변환
+                다운로드 후 GGUF 자동 변환
               </p>
               <p className="text-[12px] text-slate-500 dark:text-slate-400 leading-snug">
                 BF16·FP16 대용량 모델은 Q4_0으로 자동 압축하고 INT8·FP8 모델은 Q8_0 GGUF로 자동 변환합니다.
@@ -1610,7 +1610,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
         </div>
       )}
 
-      {/* Live Q4_0 GGUF Quantization Conversion Progress Banner */}
+      {/* Live GGUF Quantization Conversion Progress Banner */}
       {q4Convert.active && (
         <div className="rounded-2xl border border-violet-500/40 bg-violet-500/10 p-4 space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -1618,11 +1618,11 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
               <p className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
                 <RefreshCw className="w-3.5 h-3.5 animate-spin text-violet-500 shrink-0" />
                 <span className="truncate">
-                  Q4_0 GGUF 변환 중: {q4Convert.displayName || q4Convert.fileName}
+                  {(q4Convert.weightType || 'q4_0').toUpperCase()} GGUF 변환 중: {q4Convert.displayName || q4Convert.fileName}
                 </span>
               </p>
               <p className="text-[12px] text-slate-600 dark:text-slate-300 truncate">
-                변환이 끝나면 Q4_0 GGUF 파일이 로컬 모델 목록에 자동 등록됩니다
+                변환이 끝나면 {(q4Convert.weightType || 'q4_0').toUpperCase()} GGUF 파일이 로컬 모델 목록에 자동 등록됩니다
                 {q4Convert.pendingCount > 0 ? ` · 변환 대기 ${q4Convert.pendingCount}개` : ''}
               </p>
             </div>
@@ -1742,7 +1742,7 @@ export const ModelHubPanel: React.FC<ModelHubPanelProps> = ({
                 className="kora-btn-primary h-8 px-3 rounded-xl text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
                 <RefreshCw className="w-3.5 h-3.5 shrink-0" />
-                <span>Q4_0 변환 다시 시도</span>
+                <span>{(q4Convert.weightType || 'q4_0').toUpperCase()} 변환 다시 시도</span>
               </button>
             </div>
           )}

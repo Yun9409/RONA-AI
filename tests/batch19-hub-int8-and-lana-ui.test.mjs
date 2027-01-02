@@ -240,7 +240,7 @@ describe('Batch 19: Mobile Model Hub 8-bit original preservation, banner/badge c
     const q4Convert = readNorm('src/utils/modelHubQ4Convert.ts');
 
     // Mobile banner copy, wrapping, and slim 38px+ toggle
-    assert.ok(hubPanel.includes('다운로드 후 Q4_0 자동 변환'));
+    assert.ok(hubPanel.includes('다운로드 후 GGUF 자동 변환'));
     assert.ok(
       hubPanel.includes(
         'BF16·FP16 대용량 모델은 Q4_0으로 자동 압축하고 INT8·FP8 모델은 Q8_0 GGUF로 자동 변환합니다.'
@@ -257,7 +257,7 @@ describe('Batch 19: Mobile Model Hub 8-bit original preservation, banner/badge c
     assert.equal(hubPanel.includes('.safetensors(BF16·FP16·FP8·INT8)'), false);
 
     // Extract banner section and ensure leading-snug + min-h-[38px] and no truncate on banner text
-    const bannerStart = hubPanel.indexOf('다운로드 후 Q4_0 자동 변환');
+    const bannerStart = hubPanel.indexOf('다운로드 후 GGUF 자동 변환');
     const bannerEnd = hubPanel.indexOf('PC_SD_CONVERT_GRADE_OPTIONS.map', bannerStart);
     assert.ok(bannerStart > 0 && bannerEnd > bannerStart);
     const bannerBlock = hubPanel.slice(bannerStart - 160, bannerEnd);
@@ -301,16 +301,16 @@ describe('Batch 19: Mobile Model Hub 8-bit original preservation, banner/badge c
     assert.equal(res.error?.includes('libsd_cli.so'), false);
     assert.match(res.error || '', /GGUF 변환 도구가 현재 앱에 없거나 실행할 수 없어/);
 
-    // Protected artifacts unchanged & version synced to 1.0.425 / 525
+    // Protected artifacts unchanged & version synced to 1.0.426 / 526
     const lock = JSON.parse(readNorm('rona-artifacts.lock.json'));
     assert.equal(lock.artifacts['rona-engine-sdcpp']?.version, '1.0.6');
     assert.equal(lock.artifacts['rona-core-image-hub']?.version, '1.0.24');
     const pkg = JSON.parse(readNorm('package.json'));
-    assert.equal(pkg.version, '1.0.425');
+    assert.equal(pkg.version, '1.0.426');
     const gradle = readNorm('android/app/build.gradle');
     assert.ok(gradle.includes('com.rona:rona-engine-mlkit-genai:1.0.1'));
-    assert.match(gradle, /ronaDefaultVersionCode\s*=\s*525/);
-    assert.match(gradle, /ronaDefaultVersionName\s*=\s*'1\.0\.425'/);
+    assert.match(gradle, /ronaDefaultVersionCode\s*=\s*526/);
+    assert.match(gradle, /ronaDefaultVersionName\s*=\s*'1\.0\.426'/);
   });
 
   it('5) Sibling rona-mod-lana header layout and accessibility labels are aligned (when present)', () => {

@@ -338,7 +338,8 @@ export async function runMobileHubQ4ConversionJob(
       displayName: job.displayName,
       inputPath: job.inputPath,
     });
-  const targetGradeLabel = targetWeightType.toUpperCase();
+  let currentWeightType: MobileHubAutoConvertWeightType = targetWeightType;
+  const getCurrentGradeLabel = () => currentWeightType.toUpperCase();
   const emit = (patch: Partial<HubQ4ConvertState>) => {
     deps.onStateChange({
       active: true,
@@ -347,7 +348,7 @@ export async function runMobileHubQ4ConversionJob(
       displayName: job.displayName,
       inputPath: job.inputPath,
       outputPath: '',
-      weightType: targetWeightType,
+      weightType: currentWeightType,
       progressLine: 'GGUF 변환 도구 확인 중...',
       percent: null,
       error: null,
@@ -364,23 +365,37 @@ export async function runMobileHubQ4ConversionJob(
     const engineStatus = await deps.getEngineStatus({ light: true }).catch(() => null);
     if (engineStatus && engineStatus.hasSdCliBinary === false) {
       throw new Error(
-        `GGUF 변환 도구가 현재 앱에 없거나 실행할 수 없어 ${targetGradeLabel} 변환을 시작하지 못했습니다.`
+        `GGUF 변환 도구가 현재 앱에 없거나 실행할 수 없어 ${getCurrentGradeLabel()} 변환을 시작하지 못했습니다.`
       );
     }
 
     if (deps.addProgressListener) {
-      const targetNorm = job.inputPath.trim().toLowerCase();
+      const targetNorm = job.inputPath.trim().replace(/\\/g, '/').toLowerCase();
+      const targetBase = targetNorm.split('/').pop() || '';
       listenerHandle = await deps
         .addProgressListener((evt) => {
-          const evtPath = (evt.inputPath || '').trim().toLowerCase();
-          if (evtPath && targetNorm && evtPath !== targetNorm) return;
+          const evtPath = (evt.inputPath || '').trim().replace(/\\/g, '/').toLowerCase();
+          const evtBase = evtPath ? evtPath.split('/').pop() || '' : '';
+          if (
+            evtPath &&
+            targetNorm &&
+            evtPath !== targetNorm &&
+            (!targetBase || !evtBase || evtBase !== targetBase)
+          ) {
+            return;
+          }
+          const evtWeightLower = String(evt.weightType || '').trim().toLowerCase();
+          if (evtWeightLower === 'q8_0' || evtWeightLower === 'q4_0') {
+            currentWeightType = evtWeightLower;
+          }
           const line = (evt.line || '').trim();
           const parsedPct =
             typeof evt.percent === 'number' && Number.isFinite(evt.percent)
               ? Math.min(100, Math.max(0, Math.round(evt.percent)))
               : parseSdConvertProgressPercent(line);
           emit({
-            progressLine: line || `${targetGradeLabel} GGUF 양자화 진행 중...`,
+            weightType: currentWeightType,
+            progressLine: line || `${getCurrentGradeLabel()} GGUF 양자화 진행 중...`,
             ...(parsedPct !== null ? { percent: parsedPct } : {}),
           });
         })
@@ -388,7 +403,8 @@ export async function runMobileHubQ4ConversionJob(
     }
 
     emit({
-      progressLine: `${targetGradeLabel} GGUF 양자화 변환 시작: ${job.fileName}`,
+      weightType: currentWeightType,
+      progressLine: `${getCurrentGradeLabel()} GGUF 양자화 변환 시작: ${job.fileName}`,
       percent: 5,
     });
 
@@ -401,14 +417,14 @@ export async function runMobileHubQ4ConversionJob(
       const detail = (res?.logTail || '').trim();
       throw new Error(
         detail
-          ? `${targetGradeLabel} GGUF 변환 결과를 확인하지 못했습니다: ${detail}`
-          : `${targetGradeLabel} GGUF 변환 출력 파일 경로를 확인하지 못했습니다.`
+          ? `${getCurrentGradeLabel()} GGUF 변환 결과를 확인하지 못했습니다: ${detail}`
+          : `${getCurrentGradeLabel()} GGUF 변환 출력 파일 경로를 확인하지 못했습니다.`
       );
     }
 
     const resWeightLower = String(res.weightType || '').trim().toLowerCase();
     const resolvedWeightType: MobileHubAutoConvertWeightType =
-      resWeightLower === 'q8_0' ? 'q8_0' : resWeightLower === 'q4_0' ? 'q4_0' : targetWeightType;
+      resWeightLower === 'q8_0' ? 'q8_0' : resWeightLower === 'q4_0' ? 'q4_0' : currentWeightType;
     const resolvedGradeLabel = resolvedWeightType.toUpperCase();
 
     deps.onConverted(job, res);
@@ -429,7 +445,8 @@ export async function runMobileHubQ4ConversionJob(
     return { ok: true, outputPath: res.outputPath };
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err || '');
-    const cleanMsg = rawMsg.trim() || `${targetGradeLabel} GGUF 변환 중 알 수 없는 오류가 발생했습니다.`;
+    const cleanMsg =
+      rawMsg.trim() || `${getCurrentGradeLabel()} GGUF 변환 중 알 수 없는 오류가 발생했습니다.`;
     deps.onStateChange({
       active: false,
       status: 'error',
@@ -437,7 +454,7 @@ export async function runMobileHubQ4ConversionJob(
       displayName: job.displayName,
       inputPath: job.inputPath,
       outputPath: '',
-      weightType: targetWeightType,
+      weightType: currentWeightType,
       progressLine: '',
       percent: null,
       error: cleanMsg,

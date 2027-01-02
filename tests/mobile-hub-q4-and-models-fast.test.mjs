@@ -259,10 +259,10 @@ describe('KoraOnDevicePlugin Q4_0 변환 강화 · models_fast 삭제 · 가드�
     assert.ok(javaSrc.includes('ret.put("alreadyMissing", alreadyMissing)'));
 
     // UI 연결 확인 (ModelHubPanel / ModelHubManageTab / SdModelConfigModal / SdModelPickerSheet)
-    assert.ok(hubPanelSrc.includes('Q4_0 GGUF 변환 중:'));
-    assert.ok(hubPanelSrc.includes('Q4_0 변환 다시 시도'));
+    assert.ok(hubPanelSrc.includes('GGUF 변환 중:'));
+    assert.ok(hubPanelSrc.includes('변환 다시 시도'));
     assert.ok(hubPanelSrc.includes('setMobileHubAutoQ4Enabled'));
-    assert.ok(manageTabSrc.includes('Q4_0 GGUF 변환'));
+    assert.ok(manageTabSrc.includes('GGUF 변환'));
     assert.ok(manageTabSrc.includes('await refreshAll(lm.filePath ? [lm.filePath] : undefined)'));
     assert.ok(configModalSrc.includes('status && status.hasSdCliBinary === false'));
     assert.ok(pickerSheetSrc.includes('status && status.hasSdCliBinary === false'));

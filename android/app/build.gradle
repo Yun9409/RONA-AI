@@ -1,7 +1,7 @@
 apply plugin: 'com.android.application'
 
-def ronaDefaultVersionName = '1.0.425'
-def ronaDefaultVersionCode = 525
+def ronaDefaultVersionName = '1.0.426'
+def ronaDefaultVersionCode = 526
 def ronaPackageJsonFile = file('../../package.json')
 if (ronaPackageJsonFile.exists()) {
     def ronaPkgJson = new groovy.json.JsonSlurper().parse(ronaPackageJsonFile)

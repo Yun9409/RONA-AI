@@ -295,15 +295,51 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
   const collectAllReferencedPaths = useCallback((excludePaths?: string[]): string[] => {
     const cur = settingsRef.current;
     const curStudio = resolveSdStudioSettings(cur.sdStudio);
-    const excluded = new Set(
-      (excludePaths || []).map((p) => p.trim().toLowerCase()).filter(Boolean)
-    );
+    const extractFileName = (raw: string): string => {
+      const normalized = raw.replace(/\\/g, '/');
+      const parts = normalized.split('/');
+      return (parts[parts.length - 1] || '').trim();
+    };
+    const excluded = new Set<string>();
+    for (const rawEx of excludePaths || []) {
+      const cleanEx = rawEx.trim();
+      if (!cleanEx) continue;
+      excluded.add(cleanEx.toLowerCase());
+      const exFile = extractFileName(cleanEx);
+      if (exFile) {
+        excluded.add(exFile.toLowerCase());
+        excluded.add(`checkpoints/${exFile.toLowerCase()}`);
+      }
+    }
     const out = new Set<string>();
-    const addIfNotExcluded = (raw?: string) => {
+    const addIfNotExcluded = (raw?: string, includeCheckpointRel = false) => {
       const clean = (raw || '').trim();
       if (!clean) return;
-      if (excluded.has(clean.toLowerCase())) return;
+      const cleanLower = clean.toLowerCase();
+      if (excluded.has(cleanLower)) return;
       out.add(clean);
+      if (!cleanLower.startsWith('content://')) {
+        const fileName = extractFileName(clean);
+        if (fileName && fileName !== '.' && fileName !== '..') {
+          const fileLower = fileName.toLowerCase();
+          if (!excluded.has(fileLower)) {
+            out.add(fileName);
+          }
+          const normLower = clean.replace(/\\/g, '/').toLowerCase();
+          const isOtherSdSubdir =
+            /(?:^|\/)(?:loras|vae|encoders|upscalers)\//.test(normLower);
+          const shouldAddCkptRel =
+            (!isOtherSdSubdir && includeCheckpointRel) ||
+            normLower.includes('/checkpoints/') ||
+            normLower.startsWith('checkpoints/');
+          if (shouldAddCkptRel) {
+            const ckptRel = `checkpoints/${fileName}`;
+            if (!excluded.has(ckptRel.toLowerCase())) {
+              out.add(ckptRel);
+            }
+          }
+        }
+      }
     };
     for (const m of modelsRef.current) {
       addIfNotExcluded(m.filePath);
@@ -317,7 +353,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
     }
     for (const sm of curStudio.models) {
       for (const p of collectSdModelVaultPaths(sm)) {
-        addIfNotExcluded(p);
+        addIfNotExcluded(p, true);
       }
       for (const pl of sm.pinnedLoras || []) {
         addIfNotExcluded(pl.filePath);

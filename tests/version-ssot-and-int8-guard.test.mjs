@@ -20,20 +20,20 @@ function readNorm(relPath) {
   return readFileSync(path.join(ROOT, relPath), 'utf8').replace(/\r\n/g, '\n');
 }
 
-describe('v1.0.425: Version SSOT, full-path INT8/FP8 q8_0 auto-promotion & UI/glass/color unification', () => {
-  it('1) package.json, android/app/build.gradle, and build-android-apk.yml share package.json as version SSOT (1.0.425 / 525) and pin core-image-hub 1.0.24', () => {
+describe('v1.0.426: Version SSOT, full-path INT8/FP8 q8_0 auto-promotion & UI/glass/color unification', () => {
+  it('1) package.json, android/app/build.gradle, and build-android-apk.yml share package.json as version SSOT (1.0.426 / 526) and pin core-image-hub 1.0.24', () => {
     const pkg = JSON.parse(readNorm('package.json'));
-    assert.equal(pkg.version, '1.0.425');
+    assert.equal(pkg.version, '1.0.426');
     const verParts = pkg.version.match(/^(\d+)\.(\d+)\.(\d+)$/);
     assert.ok(verParts, 'package.json version must be semver major.minor.patch');
     const expectedCode = 100 + Number(verParts[3]);
-    assert.equal(expectedCode, 525);
+    assert.equal(expectedCode, 526);
 
     const gradle = readNorm('android/app/build.gradle');
     assert.match(gradle, /file\(['"]\.\.\/\.\.\/package\.json['"]\)/);
     assert.match(gradle, /JsonSlurper/);
-    assert.match(gradle, /ronaDefaultVersionName\s*=\s*'1\.0\.425'/);
-    assert.match(gradle, /ronaDefaultVersionCode\s*=\s*525/);
+    assert.match(gradle, /ronaDefaultVersionName\s*=\s*'1\.0\.426'/);
+    assert.match(gradle, /ronaDefaultVersionCode\s*=\s*526/);
     assert.match(gradle, /100\s*\+\s*verMatcher\[0\]\[3\]\.toInteger\(\)/);
     assert.match(gradle, /versionCode\(\(project\.findProperty\('koraVersionCode'\)\s*\?:\s*ronaDefaultVersionCode\.toString\(\)\)\.toInteger\(\)\)/);
     assert.match(gradle, /versionName\(project\.findProperty\('koraVersionName'\)\s*\?:\s*ronaDefaultVersionName\)/);

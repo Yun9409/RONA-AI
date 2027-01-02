@@ -4738,22 +4738,113 @@ public class KoraOnDevicePlugin extends Plugin {
         return false;
     }
 
+    private static final Pattern CONVERTED_GGUF_QUANT_SUFFIX_PATTERN = Pattern.compile(
+        "(?i)[-_](?:q[2-8]_[01k](?:_[sml]|_xs|_xl)?|iq[1-4]_(?:xxs|xs|nl|s|m)|f16|fp16|bf16|f32|fp32|fp8_e4m3|fp8_e5m2)$"
+    );
+
+    private static String stripConvertedGgufQuantSuffix(String fileName) {
+        String lower = safeTrimStr(fileName).toLowerCase(Locale.ROOT);
+        if (!lower.endsWith(".gguf")) return "";
+        String base = lower.substring(0, lower.length() - 5);
+        if (base.isEmpty()) return "";
+        String stripped = CONVERTED_GGUF_QUANT_SUFFIX_PATTERN.matcher(base).replaceFirst("");
+        return stripped.equals(base) ? "" : stripped;
+    }
+
     @PluginMethod
     public void inspectVaultStorage(PluginCall call) {
         final JSArray rawRefs = call.getArray("referencedPaths");
         IO_EXECUTOR.execute(() -> {
             try {
                 final Context ctx = getContext();
+                final File llmDir = getKoraVaultLlmModelsDir(ctx);
+                final File legacyLlmDir = getLegacyKoraVaultLlmModelsDir(ctx);
+                final File sdDir = getKoraVaultSdModelsDir(ctx);
+                final File legacySdDir = getLegacyKoraVaultSdModelsDir(ctx);
+                final File ronaCkptDir = sdDir != null ? new File(sdDir, "checkpoints") : null;
+                final File legacyCkptDir = legacySdDir != null ? new File(legacySdDir, "checkpoints") : null;
+                final File legacyFastDir = ctx != null ? new File(ctx.getFilesDir(), "models_fast") : null;
+                final File[] refResolveDirs = new File[] {
+                    sdDir,
+                    legacySdDir,
+                    ronaCkptDir,
+                    legacyCkptDir,
+                    llmDir,
+                    legacyLlmDir,
+                    legacyFastDir,
+                };
+
                 final Set<String> refLower = new HashSet<>();
+                final Set<String> refVaultRelLower = new HashSet<>();
+                final Set<String> refFileNamesLower = new HashSet<>();
+                final Set<String> refSourceStemsLower = new HashSet<>();
                 if (rawRefs != null) {
                     for (int i = 0; i < rawRefs.length(); i++) {
                         String raw = safeTrimStr(rawRefs.optString(i, ""));
                         if (raw.isEmpty()) continue;
+                        String normalizedRaw = raw.replace('\\', '/');
+                        String rawLower = normalizedRaw.toLowerCase(Locale.ROOT);
                         refLower.add(raw.toLowerCase(Locale.ROOT));
-                        if (!raw.startsWith("content://")) {
+                        refLower.add(rawLower);
+                        if (!rawLower.startsWith("content://")) {
+                            String trimmedLead = rawLower;
+                            while (trimmedLead.startsWith("./")) {
+                                trimmedLead = trimmedLead.substring(2);
+                            }
+                            while (trimmedLead.startsWith("/")) {
+                                trimmedLead = trimmedLead.substring(1);
+                            }
+                            int ckptIdx = rawLower.lastIndexOf("/checkpoints/");
+                            if (ckptIdx >= 0) {
+                                refVaultRelLower.add(rawLower.substring(ckptIdx + 1));
+                            } else if (trimmedLead.startsWith("checkpoints/")) {
+                                refVaultRelLower.add(trimmedLead);
+                            }
+
+                            int slashIdx = normalizedRaw.lastIndexOf('/');
+                            String baseName = (slashIdx >= 0 ? normalizedRaw.substring(slashIdx + 1) : normalizedRaw).trim();
+                            if (!baseName.isEmpty() && !baseName.equals(".") && !baseName.equals("..")) {
+                                String baseNameLower = baseName.toLowerCase(Locale.ROOT);
+                                refFileNamesLower.add(baseNameLower);
+                                if (isConvertibleSourceModelPath(baseNameLower)) {
+                                    int dot = baseNameLower.lastIndexOf('.');
+                                    if (dot > 0) {
+                                        String stem = baseNameLower.substring(0, dot);
+                                        if (!stem.isEmpty()) {
+                                            refSourceStemsLower.add(stem);
+                                        }
+                                    }
+                                }
+                            }
+
                             File rf = new File(raw);
-                            if (rf.exists()) {
-                                refLower.add(canonicalPathOrAbs(rf).toLowerCase(Locale.ROOT));
+                            if (rf.isAbsolute()) {
+                                if (rf.exists()) {
+                                    refLower.add(rf.getAbsolutePath().toLowerCase(Locale.ROOT));
+                                    refLower.add(canonicalPathOrAbs(rf).toLowerCase(Locale.ROOT));
+                                }
+                            } else {
+                                String relCandidate = normalizedRaw;
+                                while (relCandidate.startsWith("./")) {
+                                    relCandidate = relCandidate.substring(2);
+                                }
+                                if (!relCandidate.isEmpty()) {
+                                    for (File baseDir : refResolveDirs) {
+                                        if (baseDir == null || !baseDir.isDirectory()) continue;
+                                        File resolved = new File(baseDir, relCandidate);
+                                        if (resolved.exists()) {
+                                            refLower.add(resolved.getAbsolutePath().toLowerCase(Locale.ROOT));
+                                            refLower.add(canonicalPathOrAbs(resolved).toLowerCase(Locale.ROOT));
+                                        }
+                                        if (!baseName.isEmpty() && !baseName.equals(relCandidate)) {
+                                            File byName = new File(baseDir, baseName);
+                                            if (byName.exists()) {
+                                                refLower.add(byName.getAbsolutePath().toLowerCase(Locale.ROOT));
+                                                refLower.add(canonicalPathOrAbs(byName).toLowerCase(Locale.ROOT));
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -4766,12 +4857,6 @@ public class KoraOnDevicePlugin extends Plugin {
                     ? (activeDlTargetLower + ".part")
                     : "";
 
-                File llmDir = getKoraVaultLlmModelsDir(ctx);
-                File legacyLlmDir = getLegacyKoraVaultLlmModelsDir(ctx);
-                File sdDir = getKoraVaultSdModelsDir(ctx);
-                File legacySdDir = getLegacyKoraVaultSdModelsDir(ctx);
-                File ronaCkptDir = sdDir != null ? new File(sdDir, "checkpoints") : null;
-
                 Set<String> seenCanon = new HashSet<>();
                 long llmBytes = 0L;
                 long sdBytes = 0L;
@@ -4779,7 +4864,6 @@ public class KoraOnDevicePlugin extends Plugin {
                 JSArray junkArr = new JSArray();
                 JSArray llmArr = new JSArray();
 
-                File legacyFastDir = ctx != null ? new File(ctx.getFilesDir(), "models_fast") : null;
                 File[] llmRoots = new File[] { llmDir, legacyLlmDir, legacyFastDir };
                 for (File root : llmRoots) {
                     if (root == null || !root.isDirectory()) continue;
@@ -4868,7 +4952,17 @@ public class KoraOnDevicePlugin extends Plugin {
                                 jObj.put("reason", "temp_part");
                                 junkArr.put(jObj);
                             } else if ("checkpoints".equals(cat) && !name.startsWith(".")) {
-                                boolean isReferenced = refLower.contains(absLower) || refLower.contains(canonLower);
+                                String nameLower = name.toLowerCase(Locale.ROOT);
+                                boolean isReferenced = refLower.contains(absLower)
+                                    || refLower.contains(canonLower)
+                                    || refVaultRelLower.contains("checkpoints/" + nameLower)
+                                    || refFileNamesLower.contains(nameLower);
+                                if (!isReferenced && nameLower.endsWith(".gguf")) {
+                                    String convertedStem = stripConvertedGgufQuantSuffix(nameLower);
+                                    if (!convertedStem.isEmpty() && refSourceStemsLower.contains(convertedStem)) {
+                                        isReferenced = true;
+                                    }
+                                }
                                 if (!isReferenced) {
                                     String reason = (isConvertibleSourceModelPath(name)
                                         && hasMatchingValidConvertedGguf(f, ronaCkptDir))
@@ -9153,6 +9247,15 @@ public class KoraOnDevicePlugin extends Plugin {
                             // Non-Android JVM test fallback
                         }
                         normType = "q8_0";
+                        emitSdConvertProgress(
+                            "progress",
+                            normType,
+                            canonicalPathOrAbs(inputFile),
+                            "",
+                            "8비트 모델 감지 · Q8_0 GGUF 변환으로 자동 전환",
+                            5,
+                            ""
+                        );
                     }
                     if (!isSupportedSdConvertWeightType(normType)) {
                         call.reject("GGUF 변환에 지원되지 않는 weightType입니다: " + normType);

@@ -202,13 +202,17 @@ describe('Batch 26 [2~4]: Gallery cleanup protection, mobile scroll, and remix m
     assert.equal(/\btext-white\b/.test(modalSrc), false, 'GalleryRemixModal.tsx must not hardcode text-white');
   });
 
-  it('links aspect ratios, 64px width/height snapping, model dropdown options, and per-model settings & prefixes', () => {
+  it('links aspect ratios, 32px width/height snapping (min 512), model dropdown options, and per-model settings & prefixes', () => {
     const labels = remixHelpers.GALLERY_REMIX_ASPECT_RATIOS.map((r) => r.label);
     assert.deepEqual(labels, ['원본 비율', '1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9']);
 
+    assert.equal(remixHelpers.GALLERY_REMIX_MIN_DIM, 512);
+    assert.equal(remixHelpers.snapDimensionMultipleOf32(850, 512, 2048), 864);
+    assert.equal(remixHelpers.snapDimensionMultipleOf32(1240, 512, 2048), 1248);
+    assert.equal(remixHelpers.snapDimensionMultipleOf32(256, 512, 2048), 512);
     assert.equal(remixHelpers.snapDimensionMultipleOf64(850, 256, 2048), 832);
-    assert.equal(remixHelpers.snapDimensionMultipleOf64(1200, 256, 2048), 1216);
-    assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(832, 1216, 1024, 1024), '2:3');
+    assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(832, 1248, 1024, 1024), '2:3');
+    assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(864, 1152, 1024, 1024), '3:4');
     assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(768, 1344, 1024, 1024), '9:16');
     assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(832, 1216, 830, 1210), 'original');
     assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(768, 1024, 1024, 1024), null);

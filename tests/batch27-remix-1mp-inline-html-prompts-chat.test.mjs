@@ -54,20 +54,28 @@ const { renderToStaticMarkup } = await import('react-dom/server');
 const { ChatFormattedText } = await import('../src/components/ChatFormattedText.tsx');
 const { GalleryRemixModal } = await import('../src/components/GalleryRemixModal.tsx');
 
-describe('Batch 27 [1]: Gallery upscaled image remix 1MP aspect-ratio-preserving normalization', () => {
-  it('normalizes upscaled 1:1, 2:3, 3:4, 4:3, 9:16 images to standard 1MP buckets without distortion', () => {
+describe('Batch 27 [1]: Gallery upscaled image remix 1MP aspect-ratio-preserving normalization (32px standard)', () => {
+  it('normalizes upscaled 1:1, 2:3, 3:2, 3:4, 4:3, 9:16, 16:9 images to unified 32px 1MP buckets without distortion', () => {
     const upscaledCases = [
-      { raw: [3328, 4864], expected: { width: 832, height: 1216 }, ratioLabel: '2:3 4x' },
-      { raw: [1664, 2432], expected: { width: 832, height: 1216 }, ratioLabel: '2:3 2x' },
-      { raw: [2048, 2048], expected: { width: 1024, height: 1024 }, ratioLabel: '1:1 2x' },
-      { raw: [4096, 4096], expected: { width: 1024, height: 1024 }, ratioLabel: '1:1 4x' },
-      { raw: [3584, 4608], expected: { width: 896, height: 1152 }, ratioLabel: '3:4 4x' },
-      { raw: [1792, 2304], expected: { width: 896, height: 1152 }, ratioLabel: '3:4 2x' },
-      { raw: [3072, 5376], expected: { width: 768, height: 1344 }, ratioLabel: '9:16 4x' },
-      { raw: [1536, 2688], expected: { width: 768, height: 1344 }, ratioLabel: '9:16 2x' },
-      { raw: [2304, 1792], expected: { width: 1152, height: 896 }, ratioLabel: '4:3 2x' },
-      { raw: [2688, 1536], expected: { width: 1344, height: 768 }, ratioLabel: '16:9 2x' },
-      { raw: [2432, 1664], expected: { width: 1216, height: 832 }, ratioLabel: '3:2 2x' },
+      { raw: [1728, 2304], expected: { width: 864, height: 1152 }, ratioLabel: '3:4 2x (1728x2304)' },
+      { raw: [1536, 2048], expected: { width: 864, height: 1152 }, ratioLabel: '3:4 (1536x2048)' },
+      { raw: [3456, 4608], expected: { width: 864, height: 1152 }, ratioLabel: '3:4 4x (3456x4608)' },
+      { raw: [2304, 1728], expected: { width: 1152, height: 864 }, ratioLabel: '4:3 2x (2304x1728)' },
+      { raw: [2048, 1536], expected: { width: 1152, height: 864 }, ratioLabel: '4:3 (2048x1536)' },
+      { raw: [4608, 3456], expected: { width: 1152, height: 864 }, ratioLabel: '4:3 4x (4608x3456)' },
+      { raw: [1664, 2496], expected: { width: 832, height: 1248 }, ratioLabel: '2:3 2x (1664x2496)' },
+      { raw: [3328, 4992], expected: { width: 832, height: 1248 }, ratioLabel: '2:3 4x (3328x4992)' },
+      { raw: [2000, 3000], expected: { width: 832, height: 1248 }, ratioLabel: '2:3 (2000x3000)' },
+      { raw: [2496, 1664], expected: { width: 1248, height: 832 }, ratioLabel: '3:2 2x (2496x1664)' },
+      { raw: [3000, 2000], expected: { width: 1248, height: 832 }, ratioLabel: '3:2 (3000x2000)' },
+      { raw: [3072, 5376], expected: { width: 768, height: 1344 }, ratioLabel: '9:16 4x (3072x5376)' },
+      { raw: [1536, 2688], expected: { width: 768, height: 1344 }, ratioLabel: '9:16 2x (1536x2688)' },
+      { raw: [1080, 1920], expected: { width: 768, height: 1344 }, ratioLabel: '9:16 FHD (1080x1920)' },
+      { raw: [2160, 3840], expected: { width: 768, height: 1344 }, ratioLabel: '9:16 4K (2160x3840)' },
+      { raw: [2688, 1536], expected: { width: 1344, height: 768 }, ratioLabel: '16:9 2x (2688x1536)' },
+      { raw: [1920, 1080], expected: { width: 1344, height: 768 }, ratioLabel: '16:9 FHD (1920x1080)' },
+      { raw: [2048, 2048], expected: { width: 1024, height: 1024 }, ratioLabel: '1:1 2x (2048x2048)' },
+      { raw: [4096, 4096], expected: { width: 1024, height: 1024 }, ratioLabel: '1:1 4x (4096x4096)' },
     ];
 
     for (const tc of upscaledCases) {
@@ -77,20 +85,23 @@ describe('Batch 27 [1]: Gallery upscaled image remix 1MP aspect-ratio-preserving
         tc.expected,
         `${tc.ratioLabel} (${tc.raw[0]}x${tc.raw[1]}) must normalize to ${tc.expected.width}x${tc.expected.height}`
       );
-      assert.equal(actual.width % 64, 0);
-      assert.equal(actual.height % 64, 0);
+      assert.equal(actual.width % 32, 0);
+      assert.equal(actual.height % 32, 0);
+      assert.ok(actual.width >= remixHelpers.GALLERY_REMIX_MIN_DIM);
+      assert.ok(actual.height >= remixHelpers.GALLERY_REMIX_MIN_DIM);
       assert.ok(actual.width * actual.height <= remixHelpers.GALLERY_REMIX_MAX_ORIGINAL_AREA);
     }
   });
 
-  it('preserves <= 1MP original images without downscaling', () => {
+  it('preserves <= 1MP original images without downscaling and enforces 512px minimum', () => {
     const standardCases = [
       [512, 768],
       [768, 512],
-      [832, 1216],
+      [832, 1248],
+      [1248, 832],
       [1024, 1024],
-      [896, 1152],
-      [1152, 896],
+      [864, 1152],
+      [1152, 864],
       [768, 1344],
       [1344, 768],
     ];
@@ -98,15 +109,21 @@ describe('Batch 27 [1]: Gallery upscaled image remix 1MP aspect-ratio-preserving
       const res = remixHelpers.resolveRemixTargetDimensions('original', w, h);
       assert.deepEqual(res, { width: w, height: h }, `${w}x${h} must stay untouched`);
     }
+    assert.deepEqual(remixHelpers.resolveRemixTargetDimensions('original', 256, 384), {
+      width: 512,
+      height: 512,
+    });
   });
 
-  it('detects normalized original aspect ratio consistently while keeping manual 256..2048 inputs intact', () => {
-    assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(832, 1216, 3328, 4864), 'original');
+  it('detects normalized original aspect ratio consistently while keeping manual 512..2048 step-32 inputs intact', () => {
+    assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(832, 1248, 3328, 4992), 'original');
+    assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(864, 1152, 1728, 2304), 'original');
     assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(1024, 1024, 4096, 4096), 'original');
-    assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(1152, 896, 2304, 1792), 'original');
-    assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(1024, 1024, 3328, 4864), '1:1');
-    assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(2048, 2048, 3328, 4864), null);
-    assert.equal(remixHelpers.snapDimensionMultipleOf64(2048, 256, 2048), 2048);
+    assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(1152, 864, 2304, 1728), 'original');
+    assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(1024, 1024, 3328, 4992), '1:1');
+    assert.equal(remixHelpers.detectGalleryRemixAspectRatioId(2048, 2048, 3328, 4992), null);
+    assert.equal(remixHelpers.snapDimensionMultipleOf32(2048, 512, 2048), 2048);
+    assert.equal(remixHelpers.snapDimensionMultipleOf32(256, 512, 2048), 512);
     assert.equal(remixHelpers.snapDimensionMultipleOf64(256, 256, 2048), 256);
 
     const html = renderToStaticMarkup(
@@ -116,7 +133,7 @@ describe('Batch 27 [1]: Gallery upscaled image remix 1MP aspect-ratio-preserving
         activeEnvironmentLabel: 'PC 서버',
         isServerImage: true,
         sourceWidth: 3328,
-        sourceHeight: 4864,
+        sourceHeight: 4992,
         fallbackWidth: 1024,
         fallbackHeight: 1024,
         modelOptions: [{ id: 'm1', label: 'Model 1', source: 'server' }],
@@ -125,7 +142,7 @@ describe('Batch 27 [1]: Gallery upscaled image remix 1MP aspect-ratio-preserving
         aspectRatio: 'original',
         onSelectAspectRatio: () => {},
         widthDraft: '832',
-        heightDraft: '1216',
+        heightDraft: '1248',
         onChangeWidthDraft: () => {},
         onChangeHeightDraft: () => {},
         positiveDraft: '1girl',
@@ -146,8 +163,48 @@ describe('Batch 27 [1]: Gallery upscaled image remix 1MP aspect-ratio-preserving
         onSubmit: () => {},
       })
     );
-    assert.ok(html.includes('832 × 1216'), 'variation modal must display 1MP normalized 832 × 1216');
-    assert.equal(html.includes('2048 × 2048'), false, 'must never squash 3328x4864 into 2048 × 2048');
+    assert.ok(html.includes('832 × 1248'), 'variation modal must display 1MP normalized 832 × 1248');
+    assert.equal(html.includes('2048 × 2048'), false, 'must never squash 3328x4992 into 2048 × 2048');
+
+    const editHtml = renderToStaticMarkup(
+      React.createElement(GalleryRemixModal, {
+        open: true,
+        mode: 'edit',
+        activeEnvironmentLabel: 'PC 서버',
+        isServerImage: true,
+        sourceWidth: 1728,
+        sourceHeight: 2304,
+        fallbackWidth: 1024,
+        fallbackHeight: 1024,
+        modelOptions: [{ id: 'm1', label: 'Model 1', source: 'server' }],
+        selectedModelId: 'm1',
+        onSelectModelId: () => {},
+        aspectRatio: '3:4',
+        onSelectAspectRatio: () => {},
+        widthDraft: '864',
+        heightDraft: '1152',
+        onChangeWidthDraft: () => {},
+        onChangeHeightDraft: () => {},
+        positiveDraft: '1girl',
+        negativeDraft: '',
+        seedDraft: '',
+        onChangePositiveDraft: () => {},
+        onChangeNegativeDraft: () => {},
+        onChangeSeedDraft: () => {},
+        remixing: false,
+        remixStatus: null,
+        remixProgress: null,
+        remixTargetDims: null,
+        remixError: null,
+        completedResult: null,
+        onDismissError: () => {},
+        onClose: () => {},
+        onCancel: () => {},
+        onSubmit: () => {},
+      })
+    );
+    assert.ok(editHtml.includes('min="512"'), 'edit modal dimension inputs must use min=512');
+    assert.ok(editHtml.includes('step="32"'), 'edit modal dimension inputs must use step=32');
   });
 });
 

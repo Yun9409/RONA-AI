@@ -54,7 +54,10 @@ import {
   isMmprojModelFile,
   unloadAllLocalLlm,
 } from '../utils/onDeviceLifecycle';
-import { isMobileHubQ4ConvertibleFilePath } from '../utils/modelHubQ4Convert';
+import {
+  isMobileHubQ4ConvertibleFilePath,
+  isPreQuantized8BitModelFile,
+} from '../utils/modelHubQ4Convert';
 import {
   autoPairFamilyEncodersAndVae,
   buildHubComponentCandidates,
@@ -1049,9 +1052,18 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           name: picked.name,
           diffusionModelPath: picked.path,
         });
+        const isPreQuant8Bit = isPreQuantized8BitModelFile({
+          fileName: picked.name,
+          filePath: picked.path,
+        });
         let effectiveModelPath = picked.path;
         let convertedToQ4 = false;
-        if (isNative && isDit && isMobileHubQ4ConvertibleFilePath(picked.path)) {
+        if (
+          isNative &&
+          isDit &&
+          !isPreQuant8Bit &&
+          isMobileHubQ4ConvertibleFilePath(picked.path)
+        ) {
           const st = await KoraOnDevice.getEngineStatus({ light: true }).catch(() => null);
           if (st && st.hasSdCliBinary === false) {
             setError('기기 GGUF 변환 도구(libsd_cli.so)가 없어 Q4_0 변환을 실행할 수 없습니다.');
@@ -1085,7 +1097,7 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
           checkpointArch: !isDit ? inferSdCheckpointArchFromText(picked.name) : undefined,
           diffusionModelPath: isDit ? effectiveModelPath : undefined,
           checkpointPath: !isDit ? effectiveModelPath : undefined,
-          weightType: isDit ? 'q4_0' : 'default',
+          weightType: isDit && !isPreQuant8Bit ? 'q4_0' : 'default',
           downloaded: true,
         };
         const paired = autoPairFamilyEncodersAndVae(baseInput, candidates, {
@@ -1125,7 +1137,11 @@ export const ModelHubManageTab: React.FC<ModelHubManageTabProps> = ({
         setCategoryFilter('image');
         setNotice(
           `이미지 모델 "${created.name}" 등록 완료 (${
-            convertedToQ4 ? 'Q4_0 GGUF 변환됨' : '앱 내부 보관함 저장'
+            convertedToQ4
+              ? 'Q4_0 GGUF 변환됨'
+              : isPreQuant8Bit
+                ? '8비트 원본 유지'
+                : '앱 내부 보관함 저장'
           }${
             linkedFieldsCount > 0 ? ` · 연관 파일 ${linkedFieldsCount}개 자동 연결됨` : ''
           })`

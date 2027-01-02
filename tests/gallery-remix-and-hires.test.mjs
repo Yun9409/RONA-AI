@@ -58,26 +58,28 @@ describe('RONA-AI gallery aspect ratio, batch seed uniqueness & Hires.fix helper
     }
   });
 
-  it('resolves all 8 gallery variation aspect ratios to 64-multiple dimensions', () => {
+  it('resolves all 8 gallery variation aspect ratios to unified 32-multiple 1MP dimensions (min 512)', () => {
     const expected = {
       '1:1': { width: 1024, height: 1024 },
-      '2:3': { width: 832, height: 1216 },
-      '3:2': { width: 1216, height: 832 },
-      '3:4': { width: 896, height: 1152 },
-      '4:3': { width: 1152, height: 896 },
+      '2:3': { width: 832, height: 1248 },
+      '3:2': { width: 1248, height: 832 },
+      '3:4': { width: 864, height: 1152 },
+      '4:3': { width: 1152, height: 864 },
       '9:16': { width: 768, height: 1344 },
       '16:9': { width: 1344, height: 768 },
     };
     for (const [id, dims] of Object.entries(expected)) {
       const res = helpers.resolveRemixTargetDimensions(id, 500, 700, 1024, 1024);
       assert.deepEqual(res, dims);
-      assert.equal(res.width % 64, 0);
-      assert.equal(res.height % 64, 0);
+      assert.equal(res.width % 32, 0);
+      assert.equal(res.height % 32, 0);
+      assert.ok(res.width >= 512 && res.height >= 512);
     }
     const orig = helpers.resolveRemixTargetDimensions('original', 830, 1210, 1024, 1024);
     assert.deepEqual(orig, { width: 832, height: 1216 });
-    assert.equal(orig.width % 64, 0);
-    assert.equal(orig.height % 64, 0);
+    assert.equal(orig.width % 32, 0);
+    assert.equal(orig.height % 32, 0);
+    assert.equal(helpers.snapDimensionMultipleOf32(256, 512, 2048), 512);
   });
 
   it('computes Hires.fix 1.5x / 2x dimensions rounded to 64, denoise bounds, and unified auto step rules', () => {

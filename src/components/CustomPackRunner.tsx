@@ -58,6 +58,7 @@ import {
   buildSettingsPatchForSdModelSwitch,
   createSdModelConfig,
   isDitModelCandidate,
+  isPreQuantized8BitModelFile,
   resolveSdStudioSettings,
   syncSdModelsRegistry,
 } from '../utils/sdStudioHelpers';
@@ -630,6 +631,11 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
               opts?.serverModelCategory === 'diffusion_models' ||
               rawTargetId.startsWith('diffusion_models:') ||
               isDitModelCandidate({ name: rawModelName });
+            const isPreQuant8BitServer = isPreQuantized8BitModelFile({
+              displayName: existingSaved?.name || rawModelName,
+              filePath:
+                rawTargetId || existingSaved?.diffusionModelPath || existingSaved?.checkpointPath,
+            });
             const activePinnedLoras = (cur.activeLoras || []).map((l) => ({ ...l }));
             const serverModalModel = createSdModelConfig({
               ...existingSaved,
@@ -647,7 +653,9 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
                 activePinnedLoras.length > 0
                   ? activePinnedLoras
                   : existingSaved?.pinnedLoras || [],
-              weightType: existingSaved?.weightType || (isDit ? 'q4_0' : 'default'),
+              weightType:
+                existingSaved?.weightType ||
+                (isDit && !isPreQuant8BitServer ? 'q4_0' : 'default'),
               downloaded: true,
             });
             setSdModelConfigReq({
@@ -670,13 +678,17 @@ export const CustomPackRunner: React.FC<CustomPackRunnerProps> = ({
               : (() => {
                   const safeName = cur.sdModelName || 'Custom Lana Model';
                   const isDit = isDitModelCandidate({ name: safeName });
+                  const isPreQuant8BitLocal = isPreQuantized8BitModelFile({
+                    displayName: safeName,
+                    filePath: safeName,
+                  });
                   return createSdModelConfig({
                     id: `sd-model-${Date.now()}`,
                     name: safeName,
                     kind: isDit ? 'dit' : 'checkpoint',
                     checkpointPath: isDit ? undefined : safeName || undefined,
                     diffusionModelPath: isDit ? safeName || undefined : undefined,
-                    weightType: isDit ? 'q4_0' : 'default',
+                    weightType: isDit && !isPreQuant8BitLocal ? 'q4_0' : 'default',
                     downloaded: true,
                   });
                 })();

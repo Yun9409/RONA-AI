@@ -1,4 +1,5 @@
-import type { HubTargetRole } from '@rona/core-image-hub';
+import { isPreQuantized8BitModelFile, type HubTargetRole } from '@rona/core-image-hub';
+export { isPreQuantized8BitModelFile };
 import type { SdModelConfig, SdStudioSettings } from '../types/studio';
 import type { PcSdConvertWeightType } from './pcServerClient';
 import type {
@@ -78,11 +79,25 @@ export function shouldTriggerPcHubGgufConversion(params: {
   pcServerReady: boolean;
   role: HubTargetRole;
   fileName: string;
+  displayName?: string;
+  filePath?: string;
+  fp?: string;
   autoConvertEnabled: boolean;
 }): boolean {
   if (!params.pcServerReady || !params.autoConvertEnabled) return false;
   if (params.role !== 'sd_dit' && params.role !== 'sd_checkpoint') return false;
-  return isMobileHubQ4ConvertibleFilePath(params.fileName);
+  if (!isMobileHubQ4ConvertibleFilePath(params.fileName)) return false;
+  if (
+    isPreQuantized8BitModelFile({
+      fileName: params.fileName,
+      displayName: params.displayName,
+      filePath: params.filePath,
+      fp: params.fp,
+    })
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export type MobileHubAutoConvertWeightType = 'q4_0' | 'q8_0';
@@ -135,27 +150,6 @@ export function isModelWeightFileName(fileName?: string): boolean {
   const lower = String(fileName || '').trim().toLowerCase();
   if (!lower) return false;
   return /\.(safetensors|sft|gguf|ckpt|pt|pth|bin)$/i.test(lower);
-}
-
-/**
- * Detects pre-quantized 8-bit model files (INT8 / CONVROT8 / FP8 / MXFP8 / E4M3 / E5M2)
- * so mobile Model Hub skips double-quantization and registers the original file directly.
- */
-export function isPreQuantized8BitModelFile(params: {
-  fileName?: string;
-  displayName?: string;
-  filePath?: string;
-  fp?: string;
-}): boolean {
-  const haystack = [params.fileName, params.displayName, params.filePath, params.fp]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-  if (!haystack) return false;
-  return (
-    /(?:int8_convrot|convrot8|int8|fp8|mxfp8|float8|f8_e4m3|f8_e5m2|e4m3|e5m2)/.test(haystack) ||
-    /(?:^|[^a-z0-9])(?:i8|f8)(?:[^a-z0-9]|$)/.test(haystack)
-  );
 }
 
 export function resolveCivitaiFileRuntimeBadge(params: {

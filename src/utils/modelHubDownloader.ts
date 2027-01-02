@@ -527,6 +527,8 @@ export async function enqueueOrStartHubDownload(item: HubDownloadItem): Promise<
         pcServerReady: true,
         role: target.targetRole,
         fileName: item.fileName,
+        displayName: item.name,
+        fp: item.civitaiFp,
         autoConvertEnabled: pcAutoConvertGguf,
       });
 

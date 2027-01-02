@@ -2,6 +2,7 @@ import type { EngineSettings, SdModelConfig, SdModelWorkState } from '../types/s
 
 export const SD_SEED_MIN = 1;
 export const SD_SEED_MAX = 2147483647;
+export const GALLERY_REMIX_MIN_DIM = 512;
 
 export type GalleryRemixAspectRatioId =
   | 'original'
@@ -23,10 +24,10 @@ export interface GalleryRemixAspectRatioOption {
 export const GALLERY_REMIX_ASPECT_RATIOS: readonly GalleryRemixAspectRatioOption[] = [
   { id: 'original', label: '원본 비율' },
   { id: '1:1', label: '1:1', width: 1024, height: 1024 },
-  { id: '2:3', label: '2:3', width: 832, height: 1216 },
-  { id: '3:2', label: '3:2', width: 1216, height: 832 },
-  { id: '3:4', label: '3:4', width: 896, height: 1152 },
-  { id: '4:3', label: '4:3', width: 1152, height: 896 },
+  { id: '2:3', label: '2:3', width: 832, height: 1248 },
+  { id: '3:2', label: '3:2', width: 1248, height: 832 },
+  { id: '3:4', label: '3:4', width: 864, height: 1152 },
+  { id: '4:3', label: '4:3', width: 1152, height: 864 },
   { id: '9:16', label: '9:16', width: 768, height: 1344 },
   { id: '16:9', label: '16:9', width: 1344, height: 768 },
 ] as const;
@@ -39,8 +40,8 @@ export function detectGalleryRemixAspectRatioId(
   fallbackWidth = 1024,
   fallbackHeight = 1024
 ): GalleryRemixAspectRatioId | null {
-  const safeW = snapDimensionMultipleOf64(width, 256, 2048);
-  const safeH = snapDimensionMultipleOf64(height, 256, 2048);
+  const safeW = snapDimensionMultipleOf32(width, GALLERY_REMIX_MIN_DIM, 2048);
+  const safeH = snapDimensionMultipleOf32(height, GALLERY_REMIX_MIN_DIM, 2048);
   const origDims = resolveRemixTargetDimensions(
     'original',
     sourceWidth,
@@ -229,8 +230,8 @@ export function resolveGalleryRemixExecutionSettings(
     localModelSwitchPatch?: Partial<EngineSettings>;
   }
 ): GalleryRemixExecutionResolution {
-  const safeWidth = snapDimensionMultipleOf64(options.targetWidth, 256, 2048);
-  const safeHeight = snapDimensionMultipleOf64(options.targetHeight, 256, 2048);
+  const safeWidth = snapDimensionMultipleOf32(options.targetWidth, GALLERY_REMIX_MIN_DIM, 2048);
+  const safeHeight = snapDimensionMultipleOf32(options.targetHeight, GALLERY_REMIX_MIN_DIM, 2048);
   const baseStudio = baseSettings.sdStudio;
   const perModel = baseStudio?.sdPerModelSettings || {};
 
@@ -461,6 +462,16 @@ export function resolveGalleryRemixExecutionSettings(
 
 export const GALLERY_REMIX_MAX_ORIGINAL_AREA = 1048576;
 
+export function snapDimensionMultipleOf32(
+  value: number,
+  minDim = GALLERY_REMIX_MIN_DIM,
+  maxDim = 4096
+): number {
+  const safe = Number.isFinite(value) && value > 0 ? value : 1024;
+  const snapped = Math.round(safe / 32) * 32;
+  return Math.min(maxDim, Math.max(minDim, snapped));
+}
+
 export function snapDimensionMultipleOf64(
   value: number,
   minDim = 256,
@@ -497,14 +508,56 @@ export function normalizeRemixOriginalDimensions(
   const area = rawW * rawH;
   if (area > GALLERY_REMIX_MAX_ORIGINAL_AREA) {
     const scale = Math.sqrt(GALLERY_REMIX_MAX_ORIGINAL_AREA / area);
+    const idealW = rawW * scale;
+    const idealH = rawH * scale;
+    const targetRatio = rawW / rawH;
+    const baseW = snapDimensionMultipleOf32(idealW, GALLERY_REMIX_MIN_DIM, 2048);
+    const baseH = snapDimensionMultipleOf32(idealH, GALLERY_REMIX_MIN_DIM, 2048);
+    const candidates: Array<{ width: number; height: number; relErr: number; area: number }> = [];
+    const seen = new Set<string>();
+
+    for (let dw = -3; dw <= 3; dw += 1) {
+      const w = baseW + dw * 32;
+      if (w < GALLERY_REMIX_MIN_DIM || w > 2048) continue;
+      for (let dh = -3; dh <= 3; dh += 1) {
+        const h = baseH + dh * 32;
+        if (h < GALLERY_REMIX_MIN_DIM || h > 2048) continue;
+        const candArea = w * h;
+        if (candArea > GALLERY_REMIX_MAX_ORIGINAL_AREA) continue;
+        const key = `${w}x${h}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const relErr = Math.abs(w / h - targetRatio) / targetRatio;
+        candidates.push({ width: w, height: h, relErr, area: candArea });
+      }
+    }
+
+    if (candidates.length > 0) {
+      const idealShort = Math.min(idealW, idealH);
+      const preferMin768 = idealShort >= 752;
+      const pool = preferMin768
+        ? (() => {
+            const ge768 = candidates.filter((c) => Math.min(c.width, c.height) >= 768);
+            return ge768.length > 0 ? ge768 : candidates;
+          })()
+        : candidates;
+
+      pool.sort((a, b) => {
+        const errDiff = a.relErr - b.relErr;
+        if (Math.abs(errDiff) > 1e-6) return errDiff;
+        return b.area - a.area;
+      });
+      return { width: pool[0].width, height: pool[0].height };
+    }
+
     return {
-      width: snapDimensionMultipleOf64(rawW * scale, 256, 2048),
-      height: snapDimensionMultipleOf64(rawH * scale, 256, 2048),
+      width: baseW,
+      height: baseH,
     };
   }
   return {
-    width: snapDimensionMultipleOf64(rawW, 256, 2048),
-    height: snapDimensionMultipleOf64(rawH, 256, 2048),
+    width: snapDimensionMultipleOf32(rawW, GALLERY_REMIX_MIN_DIM, 2048),
+    height: snapDimensionMultipleOf32(rawH, GALLERY_REMIX_MIN_DIM, 2048),
   };
 }
 

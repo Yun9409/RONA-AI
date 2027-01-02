@@ -4,9 +4,10 @@ import { AnimatePresence, motion } from 'motion/react';
 import type { ImageGenerationProgress } from '../utils/imageBackends';
 import {
   GALLERY_REMIX_ASPECT_RATIOS,
+  GALLERY_REMIX_MIN_DIM,
   detectGalleryRemixAspectRatioId,
   resolveRemixTargetDimensions,
-  snapDimensionMultipleOf64,
+  snapDimensionMultipleOf32,
   type GalleryRemixAspectRatioId,
   type GalleryRemixModelOption,
 } from '../utils/galleryRemixHelpers';
@@ -139,14 +140,14 @@ export const GalleryRemixModal: React.FC<GalleryRemixModalProps> = ({
     const wNum = Number.parseInt(widthDraft, 10);
     const hNum = Number.parseInt(heightDraft, 10);
     return {
-      width: snapDimensionMultipleOf64(
+      width: snapDimensionMultipleOf32(
         Number.isFinite(wNum) && wNum > 0 ? wNum : originalDims.width,
-        256,
+        GALLERY_REMIX_MIN_DIM,
         2048
       ),
-      height: snapDimensionMultipleOf64(
+      height: snapDimensionMultipleOf32(
         Number.isFinite(hNum) && hNum > 0 ? hNum : originalDims.height,
-        256,
+        GALLERY_REMIX_MIN_DIM,
         2048
       ),
     };
@@ -209,9 +210,9 @@ export const GalleryRemixModal: React.FC<GalleryRemixModalProps> = ({
 
   const handleSnapWidthBlur = () => {
     const raw = Number.parseInt(widthDraft, 10);
-    const snapped = snapDimensionMultipleOf64(
+    const snapped = snapDimensionMultipleOf32(
       Number.isFinite(raw) && raw > 0 ? raw : originalDims.width,
-      256,
+      GALLERY_REMIX_MIN_DIM,
       2048
     );
     onChangeWidthDraft(String(snapped));
@@ -228,9 +229,9 @@ export const GalleryRemixModal: React.FC<GalleryRemixModalProps> = ({
 
   const handleSnapHeightBlur = () => {
     const raw = Number.parseInt(heightDraft, 10);
-    const snapped = snapDimensionMultipleOf64(
+    const snapped = snapDimensionMultipleOf32(
       Number.isFinite(raw) && raw > 0 ? raw : originalDims.height,
-      256,
+      GALLERY_REMIX_MIN_DIM,
       2048
     );
     onChangeHeightDraft(String(snapped));
@@ -524,9 +525,9 @@ export const GalleryRemixModal: React.FC<GalleryRemixModalProps> = ({
                         data-testid="gallery-remix-width-input"
                         type="number"
                         inputMode="numeric"
-                        min={256}
+                        min={512}
                         max={2048}
-                        step={64}
+                        step={32}
                         disabled={remixing}
                         value={widthDraft}
                         onChange={(e) => onChangeWidthDraft(e.target.value)}
@@ -546,9 +547,9 @@ export const GalleryRemixModal: React.FC<GalleryRemixModalProps> = ({
                         data-testid="gallery-remix-height-input"
                         type="number"
                         inputMode="numeric"
-                        min={256}
+                        min={512}
                         max={2048}
-                        step={64}
+                        step={32}
                         disabled={remixing}
                         value={heightDraft}
                         onChange={(e) => onChangeHeightDraft(e.target.value)}

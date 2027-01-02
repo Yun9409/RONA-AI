@@ -86,11 +86,12 @@ import { hapticMedium, hapticSelection } from '../utils/haptics';
 import { MlKitImageDescribeButton } from './MlKitAssistWidgets';
 import {
   GALLERY_REMIX_ASPECT_RATIOS,
+  GALLERY_REMIX_MIN_DIM,
   buildGalleryRemixModelOptions,
   generateUniquePositiveSeed,
   resolveGalleryRemixExecutionSettings,
   resolveRemixTargetDimensions,
-  snapDimensionMultipleOf64,
+  snapDimensionMultipleOf32,
   type GalleryRemixAspectRatioId,
 } from '../utils/galleryRemixHelpers';
 import {
@@ -2462,8 +2463,8 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
       Number.isFinite(options.height) &&
       options.height > 0
         ? {
-            width: snapDimensionMultipleOf64(options.width, 256, 2048),
-            height: snapDimensionMultipleOf64(options.height, 256, 2048),
+            width: snapDimensionMultipleOf32(options.width, GALLERY_REMIX_MIN_DIM, 2048),
+            height: snapDimensionMultipleOf32(options.height, GALLERY_REMIX_MIN_DIM, 2048),
           }
         : fallbackDims;
 
@@ -2683,14 +2684,14 @@ export const UnifiedGalleryView: React.FC<UnifiedGalleryViewProps> = ({
       settings.imgWidth,
       settings.imgHeight,
     );
-    const targetW = snapDimensionMultipleOf64(
+    const targetW = snapDimensionMultipleOf32(
       Number.isFinite(rawW) && rawW > 0 ? rawW : fallbackDims.width,
-      256,
+      GALLERY_REMIX_MIN_DIM,
       2048,
     );
-    const targetH = snapDimensionMultipleOf64(
+    const targetH = snapDimensionMultipleOf32(
       Number.isFinite(rawH) && rawH > 0 ? rawH : fallbackDims.height,
-      256,
+      GALLERY_REMIX_MIN_DIM,
       2048,
     );
     setRemixWidthDraft(String(targetW));

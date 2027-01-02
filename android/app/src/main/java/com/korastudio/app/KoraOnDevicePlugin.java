@@ -8419,6 +8419,79 @@ public class KoraOnDevicePlugin extends Plugin {
             || "f32".equals(normalizedWeightType);
     }
 
+    private static final Pattern PRE_QUANT_8BIT_NAME_PAT = Pattern.compile(
+        "(?:int8_convrot|convrot8|int8|fp8|mxfp8|float8|f8_e4m3|f8_e5m2|e4m3|e5m2)",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern PRE_QUANT_8BIT_TOKEN_PAT = Pattern.compile(
+        "(?:^|[^a-z0-9])(?:i8|f8)(?:[^a-z0-9]|$)",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final long PRE_QUANT_SAFETENSORS_MAX_HEADER_BYTES = 8L * 1024L * 1024L;
+
+    private static boolean isPreQuantized8BitModelFile(File file) {
+        if (file == null) return false;
+        String name = safeTrimStr(file.getName());
+        String path = safeTrimStr(file.getPath());
+        String haystack = (name + " " + path).toLowerCase(Locale.ROOT);
+        if (!haystack.isEmpty()
+                && (PRE_QUANT_8BIT_NAME_PAT.matcher(haystack).find()
+                    || PRE_QUANT_8BIT_TOKEN_PAT.matcher(haystack).find())) {
+            return true;
+        }
+
+        String lowerName = name.toLowerCase(Locale.ROOT);
+        if (!file.isFile() || file.length() < 12L
+                || (!lowerName.endsWith(".safetensors") && !lowerName.endsWith(".sft"))) {
+            return false;
+        }
+
+        try (FileInputStream fis = new FileInputStream(file)) {
+            byte[] lenBuf = new byte[8];
+            int lenRead = 0;
+            while (lenRead < 8) {
+                int n = fis.read(lenBuf, lenRead, 8 - lenRead);
+                if (n < 0) return false;
+                lenRead += n;
+            }
+            long headerLen = 0L;
+            for (int i = 0; i < 8; i++) {
+                headerLen |= ((long) (lenBuf[i] & 0xFF)) << (i * 8);
+            }
+            long maxAllowed = Math.min(PRE_QUANT_SAFETENSORS_MAX_HEADER_BYTES, file.length() - 8L);
+            if (headerLen <= 2L || headerLen > maxAllowed) {
+                return false;
+            }
+            int size = (int) headerLen;
+            byte[] headerBytes = new byte[size];
+            int totalRead = 0;
+            while (totalRead < size) {
+                int n = fis.read(headerBytes, totalRead, size - totalRead);
+                if (n < 0) break;
+                totalRead += n;
+            }
+            if (totalRead < size) return false;
+
+            String headerJson = new String(headerBytes, StandardCharsets.UTF_8);
+            JSONObject root = new JSONObject(headerJson);
+            Iterator<String> keys = root.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                if ("__metadata__".equals(key)) continue;
+                JSONObject tensorObj = root.optJSONObject(key);
+                if (tensorObj == null) continue;
+                String dtype = tensorObj.optString("dtype", "").trim().toUpperCase(Locale.ROOT);
+                if ("I8".equals(dtype) || "U8".equals(dtype)
+                        || "F8_E4M3".equals(dtype) || "F8_E5M2".equals(dtype)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static boolean isConvertibleSourceModelPath(String path) {
         String lower = safeTrimStr(path).toLowerCase(Locale.ROOT);
         if (lower.isEmpty() || lower.endsWith(".gguf")) return false;
@@ -10272,8 +10345,25 @@ public class KoraOnDevicePlugin extends Plugin {
                     boolean sourceDeleted = false;
                     long freedSourceBytes = 0L;
 
+                    final boolean primaryIsPreQuant8Bit =
+                        (!effDiff.isEmpty() && isPreQuantized8BitModelFile(new File(effDiff)))
+                            || (!effCkpt.isEmpty() && isPreQuantized8BitModelFile(new File(effCkpt)));
+                    if (primaryIsPreQuant8Bit) {
+                        String skipLog = "[SD] Pre-quantized 8-bit model detected; skipping auto GGUF conversion"
+                            + (!normWeightType.isEmpty() ? " (requested=" + normWeightType + ")" : "");
+                        synchronized (sdLogRing) {
+                            if (sdLogRing.size() >= SD_LOG_RING_MAX) sdLogRing.removeFirst();
+                            sdLogRing.addLast(skipLog);
+                        }
+                        try {
+                            android.util.Log.i("KoraOnDevicePlugin", skipLog);
+                        } catch (Throwable ignored) {
+                            // Non-Android JVM test fallback
+                        }
+                    }
+
                     // If a valid pre-converted GGUF already exists (in rona_vault, legacy kora_vault, or alongside source), reuse it immediately
-                    if (isQuantizedGgufWeightType(normWeightType)) {
+                    if (isQuantizedGgufWeightType(normWeightType) && !primaryIsPreQuant8Bit) {
                         if (!effDiff.isEmpty() && isConvertibleSourceModelPath(effDiff)) {
                             File srcDiffFile = new File(effDiff);
                             long minBytes = Math.max(1024L * 1024L, Math.min(16L * 1024L * 1024L, srcDiffFile.length() / 16L));
@@ -10311,7 +10401,7 @@ public class KoraOnDevicePlugin extends Plugin {
 
                     boolean primaryIsGguf = (!effDiff.isEmpty() && effDiff.toLowerCase(Locale.ROOT).endsWith(".gguf"))
                         || (!effCkpt.isEmpty() && effCkpt.toLowerCase(Locale.ROOT).endsWith(".gguf"));
-                    String effServerWeightType = primaryIsGguf ? "" : normWeightType;
+                    String effServerWeightType = (primaryIsGguf || primaryIsPreQuant8Bit) ? "" : normWeightType;
 
                     String effDisplayName = !modelName.isEmpty()
                         ? modelName
@@ -10406,7 +10496,7 @@ public class KoraOnDevicePlugin extends Plugin {
                         ? effThreads
                         : detectSdBatchCpuThreadCount(availCores, effThreads);
 
-                    if (isQuantizedGgufWeightType(normWeightType)) {
+                    if (isQuantizedGgufWeightType(normWeightType) && !primaryIsPreQuant8Bit) {
                         boolean needsDiffConvert = !effDiff.isEmpty() && isConvertibleSourceModelPath(effDiff);
                         boolean needsCkptConvert = !needsDiffConvert && !effCkpt.isEmpty() && isConvertibleSourceModelPath(effCkpt);
                         if ((needsDiffConvert || needsCkptConvert) && !hasSdCli) {
@@ -10444,7 +10534,7 @@ public class KoraOnDevicePlugin extends Plugin {
                         }
                         primaryIsGguf = (!effDiff.isEmpty() && effDiff.toLowerCase(Locale.ROOT).endsWith(".gguf"))
                             || (!effCkpt.isEmpty() && effCkpt.toLowerCase(Locale.ROOT).endsWith(".gguf"));
-                        effServerWeightType = primaryIsGguf ? "" : normWeightType;
+                        effServerWeightType = (primaryIsGguf || primaryIsPreQuant8Bit) ? "" : normWeightType;
                         reqSignature = String.join("|",
                             String.valueOf(port),
                             effCkpt, effDiff, resHighNoise, resUncond,

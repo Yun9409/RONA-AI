@@ -73,8 +73,17 @@ jobs:
       - name: Package Web Core OTA bundle & kora-components.json manifest
         run: |
           mkdir -p /tmp/kora-ota
-          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
-          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          VERSION_NAME=$(node -p "require('./package.json').version.trim()")
+          if ! [[ "$VERSION_NAME" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "ERROR: Invalid package.json version: $VERSION_NAME" >&2
+            exit 1
+          fi
+          VERSION_PATCH="${BASH_REMATCH[3]}"
+          VERSION_CODE=$((100 + 10#$VERSION_PATCH))
+          if [ "$VERSION_CODE" -lt 523 ]; then
+            echo "ERROR: VERSION_CODE ($VERSION_CODE) must be >= 523 (package.json version=$VERSION_NAME)" >&2
+            exit 1
+          fi
           WEB_SHA="${GITHUB_SHA}"
           WEB_SHORT=$(echo "${GITHUB_SHA}" | cut -c1-7)
           BUILT_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
@@ -152,8 +161,17 @@ jobs:
           else
             echo "WARNING: KORA_KEYSTORE_BASE64 secret not set; falling back to ephemeral debug keystore"
           fi
-          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
-          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          VERSION_NAME=$(node -p "require('../package.json').version.trim()")
+          if ! [[ "$VERSION_NAME" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "ERROR: Invalid package.json version: $VERSION_NAME" >&2
+            exit 1
+          fi
+          VERSION_PATCH="${BASH_REMATCH[3]}"
+          VERSION_CODE=$((100 + 10#$VERSION_PATCH))
+          if [ "$VERSION_CODE" -lt 523 ]; then
+            echo "ERROR: VERSION_CODE ($VERSION_CODE) must be >= 523 (package.json version=$VERSION_NAME)" >&2
+            exit 1
+          fi
           echo "Assembling RONA-AI APK v${VERSION_NAME} (versionCode=${VERSION_CODE})"
           ./gradlew assembleRelease \
             -PkoraVersionCode="$VERSION_CODE" \
